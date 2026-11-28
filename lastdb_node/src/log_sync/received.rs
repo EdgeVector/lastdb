@@ -30,6 +30,5 @@ pub(crate) fn role_of(history: &VerifiedHistory, node: NodeKey) -> Option<Role> 
     if history.owner() == Some(node) {
         return Some(Role::Write);
     }
-    let grants = history.grants();
-    grants.role_of(&node).or_else(|| grants.any_role())
+    history.grants().reader_role(&node)
 }

@@ -52,6 +52,7 @@ mod bootstrap;
 mod bundle;
 mod encode;
 mod entry;
+mod grant_verify;
 mod grants;
 mod history;
 mod history_bundle;
@@ -92,6 +93,7 @@ pub use entry::{
     GrantBody, HeadsBody, IncorporatedFrom, LeaseBody, MutationFileRef, RelayUrl, RelaysBody,
     RevocationCutoff, SchemaBody, SignedEntry, SnapshotBody, SnapshotThrough,
 };
+pub use grant_verify::{verify_birth, verify_publisher_grant, VerifiedBirth};
 pub use grants::{AcceptedMeta, GrantState};
 pub use history::{GrantTip, RejectEvidence, VerifiedHistory};
 pub use history_util::next_lamport;

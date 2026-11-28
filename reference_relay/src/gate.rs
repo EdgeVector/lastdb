@@ -1,11 +1,12 @@
 //! Relay-side access gating from the grant index (see `docs/designs/relay-protocol.md`).
 
-use mutation_log::{DatabaseId, Hex32, NodeKey, Role, SignedEntry};
+use mutation_log::{
+    verify_birth, verify_publisher_grant, DatabaseId, Hex32, NodeKey, Role, SignedEntry,
+};
 use serde_json::Value;
 
 use crate::error::{ApiError, ApiResult};
 use crate::grant_index::{Birth, GrantIndex};
-use crate::grant_verify::{verify_birth, verify_publisher_grant};
 
 /// Verified side effects to fold into the index once the batch is stored.
 pub(crate) struct AppendPlan {

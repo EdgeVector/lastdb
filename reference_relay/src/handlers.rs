@@ -28,7 +28,7 @@ use crate::store_read::{read_limit, read_position, ReadPosition};
 /// Shared process state.
 pub(crate) struct AppState {
     pub(crate) store: Store,
-    pub(crate) public_base: String,
+    pub(crate) listen_addr: std::net::SocketAddr,
     pub(crate) secret: Vec<u8>,
     pub(crate) grants: Mutex<GrantIndex>,
     pub(crate) trim_lock: Mutex<()>,
@@ -132,7 +132,12 @@ pub(crate) async fn log_read(
         }
     };
     let prefix = if all_devices { "w:" } else { "d:" };
-    let items = read_items(&state, &req.database_id, stored)?;
+    let items = read_items(
+        &state,
+        &crate::presign::blob_origin(state.listen_addr, &headers),
+        &req.database_id,
+        stored,
+    )?;
     let (entries, cursor) = fit_response(items, cursor, prefix)?;
     // The request log counts entries, so a segment counts the entries it holds.
     let returned = EntriesReturned(entries_held(&entries));

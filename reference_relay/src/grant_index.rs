@@ -3,16 +3,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use mutation_log::{
-    position_of, DatabaseId, DeviceId, GrantBody, GrantState, Hex32, NodeKey, RecordPosition, Role,
+    position_of, DatabaseId, DeviceId, GrantBody, GrantState, NodeKey, RecordPosition, Role,
     SignedEntry,
 };
 
-/// Publisher identity proven by a verified `birth` entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Birth {
-    pub(crate) owner: NodeKey,
-    pub(crate) db_salt: Hex32,
-}
+pub(crate) use mutation_log::VerifiedBirth as Birth;
 
 struct DbGrants {
     birth: Birth,

@@ -2,11 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use mutation_log::{DatabaseId, Hex32, NodeKey, SignedEntry};
+use mutation_log::{verify_birth, verify_publisher_grant, DatabaseId, Hex32, NodeKey, SignedEntry};
 use tokio::fs;
 
 use crate::grant_index::GrantIndex;
-use crate::grant_verify::{verify_birth, verify_publisher_grant};
 
 /// Scan `<root>/logs` and fold each database's verified birth and publisher grants.
 pub(crate) async fn rebuild(root: &Path) -> GrantIndex {

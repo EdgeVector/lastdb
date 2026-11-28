@@ -28,6 +28,34 @@ struct SignedTarget<'a> {
     resource: &'a str,
 }
 
+/// Use the requested loopback origin for this relay's local object store, including
+/// when the node reaches the listener through a loopback port forward.
+pub(crate) fn blob_origin(
+    listen_addr: std::net::SocketAddr,
+    headers: &axum::http::HeaderMap,
+) -> String {
+    if listen_addr.ip().is_loopback() {
+        let authority = headers
+            .get(axum::http::header::HOST)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<axum::http::uri::Authority>().ok());
+        if let Some(host) = authority {
+            let name = host.host();
+            let ip = name
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<std::net::IpAddr>();
+            if !host.as_str().contains('@')
+                && (name.eq_ignore_ascii_case("localhost")
+                    || ip.is_ok_and(|ip| ip == listen_addr.ip()))
+            {
+                return format!("http://{host}");
+            }
+        }
+    }
+    format!("http://{}", listen_addr)
+}
+
 /// Build a short-lived download URL for `(database_id, sha256)` under `public_base`.
 pub(crate) fn make_get_url(
     public_base: &str,
