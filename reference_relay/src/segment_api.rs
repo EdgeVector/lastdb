@@ -48,16 +48,22 @@ pub(crate) async fn append_segment(
 /// the presigned URL of its blob, as `blob.get` answers it.
 pub(crate) fn read_items(
     state: &AppState,
+    origin: &str,
     database_id: &str,
     stored: Vec<Value>,
 ) -> ApiResult<Vec<ReadItem>> {
     stored
         .into_iter()
-        .map(|item| read_item(state, database_id, item))
+        .map(|item| read_item(state, origin, database_id, item))
         .collect()
 }
 
-fn read_item(state: &AppState, database_id: &str, item: Value) -> ApiResult<ReadItem> {
+fn read_item(
+    state: &AppState,
+    origin: &str,
+    database_id: &str,
+    item: Value,
+) -> ApiResult<ReadItem> {
     let Some(stored) = item.get("segment") else {
         return Ok(ReadItem::Entry(item));
     };
@@ -68,13 +74,8 @@ fn read_item(state: &AppState, database_id: &str, item: Value) -> ApiResult<Read
     {
         return Err(ApiError::not_found("segment.sha256"));
     }
-    let (url, expires_at_ms) = presign::make_get_url(
-        &state.public_base,
-        &state.secret,
-        database_id,
-        &stored.sha256,
-        now_ms(),
-    );
+    let (url, expires_at_ms) =
+        presign::make_get_url(origin, &state.secret, database_id, &stored.sha256, now_ms());
     Ok(ReadItem::Segment {
         segment: SegmentRef {
             node_key: stored.node_key,

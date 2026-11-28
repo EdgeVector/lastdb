@@ -26,15 +26,22 @@ async fn stamp_and_validate(host: &Host, mutation: &mut Mutation) -> Result<(), 
 }
 
 /// Stamp, validate and commit mutations built by the app API as one transaction.
-pub(in crate::exec) async fn commit_mutations(
+pub(in crate::exec) async fn prepare_mutations(
     host: &Host,
-    mut mutations: Vec<Mutation>,
-) -> Result<ResidentCommitReceipt, HostError> {
+    mutations: &mut [Mutation],
+) -> Result<(), HostError> {
     for (index, mutation) in mutations.iter_mut().enumerate() {
         stamp_and_validate(host, mutation)
             .await
             .map_err(|error| error.at(index))?;
     }
+    Ok(())
+}
+
+pub(in crate::exec) async fn commit_mutations(
+    host: &Host,
+    mutations: Vec<Mutation>,
+) -> Result<ResidentCommitReceipt, HostError> {
     run_core_commit(host, mutations, "Write failed").await
 }
 

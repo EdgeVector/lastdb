@@ -65,7 +65,7 @@ impl VerifiedHistory {
         }
         let decls = self.schema_decls.entry(namespace.clone()).or_default();
         decls.insert(
-            super::lease::pos_key(position),
+            crate::lease_book::pos_key(position),
             super::SchemaDecl {
                 pos: position,
                 entry: hash,
@@ -100,6 +100,27 @@ impl VerifiedHistory {
         }
         let Some((author, namespace, decoded)) = self.decoded_direct(header, body, is_publisher)
         else {
+            if is_publisher
+                && body.stream == crate::kinds::StreamKind::Direct
+                && body.namespace == crate::SEALED_NAMESPACE
+                && body.file.is_none()
+                && body.incorporated_from.is_none()
+            {
+                if let Some((namespace, definition)) = self
+                    .opener
+                    .as_deref()
+                    .and_then(|opener| opener.open_schema(header, &body.payload))
+                {
+                    self.apply_schema_effect(
+                        &crate::entry::SchemaBody {
+                            namespace,
+                            definition,
+                        },
+                        hash,
+                        position,
+                    );
+                }
+            }
             return;
         };
         let key = (namespace, decoded.record_key);

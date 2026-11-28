@@ -15,7 +15,6 @@ mod error;
 mod gate;
 mod grant_index;
 mod grant_load;
-mod grant_verify;
 mod handlers;
 mod heads;
 mod presign;
@@ -143,7 +142,7 @@ async fn run() -> Result<(), String> {
     let grants = grant_load::rebuild(store.root()).await;
     let state = Arc::new(AppState {
         store,
-        public_base: format!("http://{addr}"),
+        listen_addr: addr,
         secret,
         grants: Mutex::new(grants),
         trim_lock: Mutex::new(()),

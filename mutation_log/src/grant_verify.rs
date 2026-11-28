@@ -1,14 +1,21 @@
 //! Publisher-signature checks for the entries the relay folds into its grant index.
 
-use mutation_log::{
-    verify_birth_signature, verify_entry_signature, DatabaseId, EntryHash, Grantee, NodeKey, Role,
-    SignedEntry,
+use crate::{
+    verify_birth_signature, verify_entry_signature, DatabaseId, EntryHash, Grantee, Hex32, NodeKey,
+    Role, SignedEntry,
 };
 
-use crate::grant_index::Birth;
+/// Database identity established by its signed birth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerifiedBirth {
+    /// Publisher named by the database key.
+    pub owner: NodeKey,
+    /// Salt in the database key's birth proof.
+    pub db_salt: Hex32,
+}
 
 /// Verify a `birth` entry: entry signature, owner == signer, genesis position, and db-key birth proof.
-pub(crate) fn verify_birth(db: &DatabaseId, entry: &SignedEntry) -> Result<Birth, &'static str> {
+pub fn verify_birth(db: &DatabaseId, entry: &SignedEntry) -> Result<VerifiedBirth, &'static str> {
     let SignedEntry::Birth { header, body, .. } = entry else {
         return Err("entries.kind");
     };
@@ -27,14 +34,14 @@ pub(crate) fn verify_birth(db: &DatabaseId, entry: &SignedEntry) -> Result<Birth
     verify_entry_signature(entry).map_err(|_| "entries.signature")?;
     verify_birth_signature(*db, body.owner, body.db_salt, &body.birth_signature)
         .map_err(|_| "entries.birth_signature")?;
-    Ok(Birth {
+    Ok(VerifiedBirth {
         owner: body.owner,
         db_salt: body.db_salt,
     })
 }
 
 /// Verify a `grant` entry is signed by the database publisher and carries a valid role.
-pub(crate) fn verify_publisher_grant(
+pub fn verify_publisher_grant(
     db: &DatabaseId,
     publisher: &NodeKey,
     entry: &SignedEntry,

@@ -130,9 +130,13 @@ fn native_path(path: &str) -> bool {
             .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id))
 }
 
-/// Make the empty directory layout of a store at `destination`, which must not exist.
+/// Reserve a fresh destination for this restore.
+pub(super) fn reserve_destination(destination: &Path) -> std::io::Result<()> {
+    DirBuilder::new().mode(0o700).create(destination)
+}
+
+/// Make the store layout inside the reserved directory.
 pub(super) fn create_layout(destination: &Path) -> std::io::Result<()> {
-    DirBuilder::new().mode(0o700).create(destination)?;
     for name in [RUN_DIR, CAS_DIR] {
         let home = destination.join(name);
         DirBuilder::new().mode(0o700).create(&home)?;

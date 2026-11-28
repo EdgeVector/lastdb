@@ -124,6 +124,33 @@ pub enum Role {
 }
 
 impl Role {
+    /// Database grant name on the relay wire and in the grant index.
+    #[must_use]
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Submit => "submit",
+            Self::Write => "write",
+            Self::Revoked => "revoked",
+        }
+    }
+
+    /// Parse a role stored in the relay grant index.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Read, Self::Submit, Self::Write, Self::Revoked]
+            .into_iter()
+            .find(|role| role.wire() == name)
+    }
+
+    /// Resolve a non-publisher's read access. A named revoke overrides public read.
+    #[must_use]
+    pub fn reader_role(member: Option<Self>, public_read: bool) -> Option<Self> {
+        member
+            .or(public_read.then_some(Self::Read))
+            .filter(|r| *r != Self::Revoked)
+    }
+
     /// Wire `u8`: read=0, submit=1, write=2, revoked=3.
     #[must_use]
     pub const fn wire_byte(self) -> u8 {

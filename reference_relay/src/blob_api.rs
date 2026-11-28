@@ -37,7 +37,7 @@ pub(crate) async fn blob_put(
         return Err(ApiError::invalid("bytes"));
     }
     match stage {
-        Some(BlobPutStage::Begin) => blob_begin(&state, &req).await,
+        Some(BlobPutStage::Begin) => blob_begin(&state, &req, &headers).await,
         Some(BlobPutStage::Commit) => {
             let _blob_guard = state.blob_lock.lock().await;
             state
@@ -54,7 +54,11 @@ pub(crate) async fn blob_put(
     }
 }
 
-async fn blob_begin(state: &AppState, req: &BlobPutRequest) -> ApiResult<Json<BlobPutAnswer>> {
+async fn blob_begin(
+    state: &AppState,
+    req: &BlobPutRequest,
+    headers: &HeaderMap,
+) -> ApiResult<Json<BlobPutAnswer>> {
     if state.max_blob_bytes.is_some_and(|limit| req.bytes > limit) {
         return Err(ApiError::invalid("bytes"));
     }
@@ -77,7 +81,7 @@ async fn blob_begin(state: &AppState, req: &BlobPutRequest) -> ApiResult<Json<Bl
             .await?
     };
     let (url, expires_at_ms) = presign::make_put_url(
-        &state.public_base,
+        &presign::blob_origin(state.listen_addr, headers),
         &state.secret,
         &req.database_id,
         &token,
@@ -123,7 +127,7 @@ pub(crate) async fn blob_get(
         return Err(ApiError::not_found("blob.sha256"));
     }
     let (url, expires_at_ms) = presign::make_get_url(
-        &state.public_base,
+        &presign::blob_origin(state.listen_addr, &headers),
         &state.secret,
         &req.database_id,
         &req.sha256,

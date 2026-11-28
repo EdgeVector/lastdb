@@ -41,6 +41,7 @@ pub struct SnapshotBase {
     pub bytes: u64,
     /// Milliseconds spent fetching and installing the files.
     pub download_ms: u64,
+    publisher: NodeKey,
     through: Vec<SnapshotThrough>,
     /// When the snapshot entry was signed, the digest of its manifest, and the relay it came from.
     taken_at_ms: u64,
@@ -76,12 +77,6 @@ pub async fn install_newest_snapshot(
         node_hex.clone(),
         &device_id,
     )?;
-    let streams = match client.streams(&database_id, &node_hex).await {
-        Ok(streams) => streams,
-        // The relay does not know a database whose birth it does not hold.
-        Err(error) if super::is_unborn_403(&error) => return Ok(None),
-        Err(error) => return Err(error),
-    };
     let identity = AuthorIdentity {
         signing_key,
         node_key,
@@ -99,23 +94,40 @@ pub async fn install_newest_snapshot(
         device_hex: &snapshot_device_hex,
         birth_hash,
     };
+    let streams = match client.streams(stream.database_id, stream.node_hex).await {
+        Err(error) if super::is_unborn_403(&error) => return Ok(None),
+        result => result?,
+    };
+    install_database_snapshot(&home.join("data"), &stream, &client, &streams).await
+}
+
+/// Install a verified database snapshot into a fresh directory. The caller selects
+/// the store destination, relay credentials, publisher, birth and snapshot stream.
+async fn install_database_snapshot(
+    data: &Path,
+    stream: &SnapshotStream<'_>,
+    client: &RelayClient,
+    streams: &[crate::log_sync::relay::StreamHead],
+) -> Result<Option<SnapshotBase>, String> {
     // The relay keeps one snapshot: the newest. There is no older one to fall back to.
-    let Some(verified) = read_verified_head(&stream, &client, &streams).await? else {
+    let Some(verified) = read_verified_head(stream, client, streams).await? else {
         return Ok(None);
     };
     let started = Instant::now();
     let manifest_sha256 = verified.body.manifest_sha256.to_hex();
     let list = fetch_manifest(
-        &client,
-        &database_id,
+        client,
+        stream.database_id,
         &manifest_sha256,
         verified.body.manifest_bytes,
     )
     .await?;
-    let data = home.join("data");
-    let _ = manifest::remove_tree(&data);
-    if let Err(error) = install_files(&client, &database_id, &data, &list).await {
-        let _ = manifest::remove_tree(&data);
+    // Reserve the destination before installing files. Cleanup is confined to a directory
+    // created by this attempt, even when another restore selected the same destination.
+    manifest::reserve_destination(data)
+        .map_err(|error| format!("reserve snapshot destination: {error}"))?;
+    if let Err(error) = install_files(client, stream.database_id, data, &list).await {
+        let _ = manifest::remove_tree(data);
         return Err(error);
     }
     Ok(Some(SnapshotBase {
@@ -123,10 +135,11 @@ pub async fn install_newest_snapshot(
         files: list.files.len(),
         bytes: list.bytes(),
         download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        publisher: stream.node_key,
         through: verified.body.through,
         taken_at_ms: verified.authored_at_ms,
         manifest_sha256,
-        relay: relay_url.to_owned(),
+        relay: client.base.clone(),
     }))
 }
 
@@ -179,11 +192,13 @@ pub(super) async fn adopt(ctx: &Ctx<'_>, base: &SnapshotBase) -> Result<(), Stri
     let names: Vec<String> = base
         .through
         .iter()
-        .map(|position| ctx.stream_name(&position.device_id.to_hex()))
+        .map(|position| {
+            let stream = position.stream_id(base.publisher);
+            format!("{}:{}", stream.node_key.to_hex(), stream.device_id.to_hex())
+        })
         .collect();
     let heads = ctx
-        .host
-        .db
+        .store
         .mutation_manager()
         .replay_stream_heads(&names)
         .await

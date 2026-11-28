@@ -62,7 +62,7 @@ pub(super) async fn upload_log(
             return None;
         }
     }
-    let result = drain_log(client, &host.home, database_id).await;
+    let result = drain_log(client, &host.home, database_id, owned).await;
     match result {
         Ok(uploaded) => {
             let (head, confirmed, _) = pending_upload_state(&host.home, database_id, None);
@@ -301,7 +301,12 @@ fn database_pending(home: &Path, database_id: &str) -> bool {
 
 /// Upload until the cursor reaches the log head. Returns whether any batch
 /// was sent to the relay.
-async fn drain_log(client: &RelayClient, home: &Path, database_id: &str) -> Result<bool, String> {
+async fn drain_log(
+    client: &RelayClient,
+    home: &Path,
+    database_id: &str,
+    publisher: bool,
+) -> Result<bool, String> {
     let mut uploaded = false;
     loop {
         let found = history_store::pending(home, database_id, BATCH)?;
@@ -311,17 +316,21 @@ async fn drain_log(client: &RelayClient, home: &Path, database_id: &str) -> Resu
         let take = chunk_len(database_id, &found.batch)?;
         let chunk = &found.batch[..take];
         let files = entry_files(chunk);
-        // A file is on the relay before the entry that names it.
-        put_files(client, database_id, home, &files).await?;
-        let expected = chunk.len() as u64;
-        let (stored, duplicate) = client.append(database_id, chunk).await?;
-        if stored + duplicate < expected {
-            return Err(format!(
-                "relay log.append stored {stored} (duplicate {duplicate}) of {expected} log entries"
-            ));
-        }
-        // Ask again after append: a sweep between put and append can drop a blob.
-        put_files(client, database_id, home, &files).await?;
+        let paths: Vec<_> = files
+            .iter()
+            .map(|sha| record_files::staged_path(home, database_id, sha))
+            .collect();
+        let uploads: Vec<_> = files
+            .iter()
+            .zip(&paths)
+            .map(|(sha, path)| (sha.as_str(), path.as_path()))
+            .collect();
+        let transport = if publisher {
+            super::send::publisher_transport(client, database_id, chunk).await?
+        } else {
+            super::send::Transport::Inline
+        };
+        super::send::send_batch(client, database_id, chunk, &uploads, transport).await?;
         history_store::store_uploaded(home, database_id, found.uploaded + chunk.len())?;
         record_files::gc_staged(home, database_id, &files);
         uploaded = true;
@@ -338,24 +347,6 @@ fn entry_files(chunk: &[SignedEntry]) -> Vec<String> {
         }
     }
     out
-}
-
-async fn put_files(
-    client: &RelayClient,
-    database_id: &str,
-    home: &Path,
-    files: &[String],
-) -> Result<(), String> {
-    for sha256 in files {
-        let path = record_files::staged_path(home, database_id, sha256);
-        if !path.is_file() {
-            return Err(format!(
-                "staged file blob {sha256} is missing before upload"
-            ));
-        }
-        client.blob_put(database_id, sha256, &path).await?;
-    }
-    Ok(())
 }
 
 fn chunk_len(database_id: &str, batch: &[SignedEntry]) -> Result<usize, String> {

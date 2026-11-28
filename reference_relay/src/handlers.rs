@@ -28,7 +28,7 @@ use crate::store_read::{read_limit, read_position, ReadPosition};
 /// Shared process state.
 pub(crate) struct AppState {
     pub(crate) store: Store,
-    pub(crate) public_base: String,
+    pub(crate) listen_addr: std::net::SocketAddr,
     pub(crate) secret: Vec<u8>,
     pub(crate) grants: Mutex<GrantIndex>,
     pub(crate) trim_lock: Mutex<()>,
@@ -50,17 +50,6 @@ impl AppState {
     pub(crate) async fn check_read(&self, db: &DatabaseId, caller: &NodeKey) -> ApiResult<()> {
         let grants = self.grants.lock().await;
         gate::authorize_read(&grants, db, caller)
-    }
-
-    async fn check_log_read(
-        &self,
-        db: &DatabaseId,
-        caller: &NodeKey,
-        writer_key: &str,
-        all_devices: bool,
-    ) -> ApiResult<()> {
-        let grants = self.grants.lock().await;
-        gate::authorize_log_read(&grants, db, caller, writer_key, all_devices)
     }
 
     pub(crate) async fn check_blob_put(&self, db: &DatabaseId, caller: &NodeKey) -> ApiResult<()> {
@@ -111,13 +100,8 @@ pub(crate) async fn log_read(
     let caller = verified.node_key;
     let db = gate::parse_id(&req.database_id, "database_id")?;
     let position = read_position(&req)?;
-    let (writer_key, all_devices) = match &position {
-        ReadPosition::Device { writer_key, .. } => (writer_key.as_str(), false),
-        ReadPosition::Writer { writer_key, .. } => (writer_key.as_str(), true),
-    };
-    state
-        .check_log_read(&db, &caller, writer_key, all_devices)
-        .await?;
+    let all_devices = matches!(&position, ReadPosition::Writer { .. });
+    state.check_read(&db, &caller).await?;
     let limit = read_limit(req.limit)?;
     let (stored, cursor) = match position {
         ReadPosition::Device {
@@ -148,7 +132,12 @@ pub(crate) async fn log_read(
         }
     };
     let prefix = if all_devices { "w:" } else { "d:" };
-    let items = read_items(&state, &req.database_id, stored)?;
+    let items = read_items(
+        &state,
+        &crate::presign::blob_origin(state.listen_addr, &headers),
+        &req.database_id,
+        stored,
+    )?;
     let (entries, cursor) = fit_response(items, cursor, prefix)?;
     // The request log counts entries, so a segment counts the entries it holds.
     let returned = EntriesReturned(entries_held(&entries));
@@ -175,11 +164,17 @@ pub(crate) async fn log_streams(
     require_hex64(&req.database_id, "database_id")?;
     let caller = verified.node_key;
     let db = gate::parse_id(&req.database_id, "database_id")?;
-    require_hex64(&req.writer_key, "writer_key")?;
-    state
-        .check_log_read(&db, &caller, &req.writer_key, true)
-        .await?;
-    let streams = state.store.list_streams(&req.database_id, &req.writer_key);
+    let streams = if let Some(writer) = req.writer_key.as_deref() {
+        require_hex64(writer, "writer_key")?;
+        state.check_read(&db, &caller).await?;
+        state.store.list_streams(&req.database_id, writer)
+    } else {
+        let grants = state.grants.lock().await;
+        if grants.birth(&db).is_none_or(|birth| birth.owner != caller) {
+            return Err(ApiError::forbidden("publisher"));
+        }
+        state.store.heads.list(&req.database_id, None)
+    };
     Ok(Json(LogStreamsAnswer { streams }))
 }
 

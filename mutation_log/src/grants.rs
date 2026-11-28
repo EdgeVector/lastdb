@@ -32,6 +32,21 @@ impl GrantState {
             .filter(|r| *r != Role::Revoked)
     }
 
+    /// Named member role or public read, accounting for explicit removal.
+    #[must_use]
+    pub fn reader_role(&self, node_key: &NodeKey) -> Option<Role> {
+        Role::reader_role(
+            self.members.get(node_key).copied(),
+            self.any == Some(Role::Read),
+        )
+    }
+
+    /// Whether a non-publisher can read the database.
+    #[must_use]
+    pub fn may_read(&self, node_key: &NodeKey) -> bool {
+        self.reader_role(node_key).is_some()
+    }
+
     /// Members and their folded roles, ascending by node key.
     /// Includes `Role::Revoked` so owners can see who was removed; auth still
     /// uses [`Self::role_of`], which treats revoked as no grant.

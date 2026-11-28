@@ -1,7 +1,7 @@
 //! Position-bound AES-256-GCM sealing and opening for signed-history payloads.
 //!
 //! Both the personal database (`Sealer::for_node_seed`) and shared databases
-//! (`Sealer::for_read_key`, wrapped by [`crate::shared_seal`]) use [`Sealer`] so
+//! (`Sealer::for_read_key`) use [`Sealer`] so
 //! the relay learns nothing about record contents or schema definitions. Every
 //! payload is sealed with the database read key before the entry is signed —
 //! the accepted body of a personal `data` entry, the namespace-packed body of a
@@ -82,6 +82,14 @@ impl std::fmt::Debug for Sealer {
 }
 
 impl SealOpener for Sealer {
+    fn open_record(&self, header: &EntryHeader, sealed: &[u8]) -> Option<(String, Vec<u8>)> {
+        crate::accepted_body::history_record(&self.open(header, sealed)?)
+    }
+
+    fn open_schema(&self, header: &EntryHeader, sealed: &[u8]) -> Option<(String, Vec<u8>)> {
+        crate::accepted_body::history_schema(&self.open(header, sealed)?)
+    }
+
     fn open(&self, header: &EntryHeader, sealed: &[u8]) -> Option<Vec<u8>> {
         let aad = self.bound_data(&header.node_key, &header.device_id, header.writer_seq);
         decrypt_envelope_with_aad(&self.key, &aad, sealed).ok()

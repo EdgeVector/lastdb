@@ -16,12 +16,12 @@ modules = [
   "device_identity",
   "offline_home",
   "owner_seal",
-  "personal_author",
+  "database_author",
+  "accepted_body",
   "personal_identity",
   "personal_seal",
   "prepare_stop",
   "profile",
-  "shared_seal",
 ]
 
 [[layer]]
