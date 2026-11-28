@@ -3,8 +3,8 @@ use std::{collections::BTreeMap, io::ErrorKind, path::Path, sync::Arc};
 
 use axum::{
     body::Bytes,
-    extract::{OriginalUri, State},
-    http::HeaderMap,
+    extract::State,
+    http::{HeaderMap, Uri},
     Json,
 };
 use cloud_types::{
@@ -42,7 +42,7 @@ struct Database {
 
 pub(crate) async fn handle(
     State(state): State<Arc<AppState>>,
-    OriginalUri(uri): OriginalUri,
+    uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {

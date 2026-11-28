@@ -38,6 +38,21 @@ pub fn explicit_relay_url() -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+/// Open the configured relay with the same node and device identity used by sync.
+pub fn permission_client(home: &Path) -> Result<signed_history_client::RelayClient, String> {
+    let base = relay_base_url(home).ok_or("no cloud relay configured for this home")?;
+    let seed = crate::offline_home::Directory::open(home)
+        .map_err(|e| e.to_string())?
+        .identity_seed()?
+        .ok_or("relay permissions require an initialized LastDB identity")?;
+    let signer = app_identity_crypto::SigningKey::from_bytes(&seed);
+    let node = app_identity_crypto::hex_lower(signer.verifying_key().as_bytes());
+    let device = crate::device_identity::device_id(home)?.to_hex();
+    Ok(signed_history_client::RelayClient::new(
+        base, signer, node, device,
+    ))
+}
+
 /// The relay this node syncs with, if any.
 ///
 /// `LASTDB_RELAY_URL` names a relay explicitly, for a reference relay or a

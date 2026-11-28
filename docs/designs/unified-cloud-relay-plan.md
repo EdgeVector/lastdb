@@ -54,7 +54,16 @@ lastdb --data-dir /path/to/owner-home share sign-permissions permissions.json --
 lastdb share verify-permissions signed-permissions.json --database-id "$DATABASE_ID" --owner-key "$OWNER_PUBLIC_KEY"
 ```
 
-The signature covers a dedicated relay-v2 operation domain and the deterministic JSON encoding of the validated database, revision and complete replacement rows. The verifier returns the digest used for an idempotent receipt. A verified file can be forwarded without exposing the owner's private key. Signing and verification perform no cloud operation. Enforcement belongs to the relay that installs the update.
+The signature covers a dedicated relay-v2 operation domain and the deterministic JSON encoding of the validated database, revision and complete replacement rows. The verifier returns the digest used for an idempotent receipt. A verified file can be forwarded without exposing the owner's private key. Signing and verification perform no cloud operation. A home connected to a scoped relay can register its authority using its existing signed birth, install the signed file, inspect its own current scopes and renew a timed grant. All four requests use the same node identity and device as sync.
+
+```sh
+lastdb --data-dir /path/to/owner-home share relay register signed-birth.json
+lastdb --data-dir /path/to/owner-home share relay apply signed-permissions.json
+lastdb --data-dir /path/to/member-home share relay current "$DATABASE_ID"
+lastdb --data-dir /path/to/member-home share relay renew "$DATABASE_ID"
+```
+
+These commands manage the scoped permission records. The v1 transfer endpoints still enforce their existing policy until the data-plane cutover. An operator can use the scoped status response to verify staging, but must wait for the transfer fence before announcing that a database has migrated.
 
 ## Access without individual grants
 

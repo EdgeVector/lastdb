@@ -112,3 +112,15 @@ pub(crate) struct BackupRestoreArgs {
     #[arg(long)]
     pub(crate) json: bool,
 }
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum RelayPermissionsCommand {
+    /// Register the authority from this database's signed birth entry.
+    Register { birth: PathBuf },
+    /// Install a forwardable owner-signed permission update.
+    Apply { signed: PathBuf },
+    /// Show this node's effective fetch and push resources in a database.
+    Current { database_id: String },
+    /// Renew this node's existing scopes within the owner's signed limit.
+    Renew { database_id: String },
+}

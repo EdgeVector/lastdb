@@ -105,6 +105,7 @@ fn run_offline(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(), St
         _ => return Err("share requires an explicit absolute --data-dir identity home".into()),
     };
     match action {
+        ShareCommand::Relay(action) => permissions::relay(&identity_home, &action),
         ShareCommand::SignPermissions { config, out } => {
             permissions::sign(&identity_home, &config, &out)
         }

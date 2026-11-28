@@ -312,6 +312,9 @@ pub(crate) enum BackupCommand {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum ShareCommand {
+    /// Register a database or manage the current node's scoped relay permissions.
+    #[command(subcommand)]
+    Relay(RelayPermissionsCommand),
     /// Sign a relay permission update using this home's node identity.
     SignPermissions {
         /// JSON permission update with the database ID and expected policy revision.
