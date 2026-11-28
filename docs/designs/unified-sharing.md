@@ -11,8 +11,8 @@ Every database is the same thing: a store, one signed stream for each device tha
 and grants signed by the owner. Personal, share and org differ only in their grants. Each is a
 set of database writes, and permissions decide two things:
 
-- **Who can read or write a cloud resource.** LastDB translates its grants into read and
-  write permissions on opaque resource IDs. ExeMem authenticates each request and checks the
+- **Who can fetch from or push to a cloud resource.** LastDB translates its grants into
+  permissions on opaque resource IDs. ExeMem authenticates each request and checks the
   requested operation against the current permissions for that resource.
 - **Whose entries count.** Every node decides that for itself from the signed grants and leases.
 
@@ -27,60 +27,68 @@ does need beyond a share is in section 6.
 
 ### ExeMem resource permissions
 
-ExeMem receives a map of opaque resource IDs. Each resource has two maps, `read` and
-`write`, keyed by the caller's authenticated public key. The exact key wins, including an
-explicit `false`. A read with no exact match can use the optional `*` default. All other
-missing permissions deny access. Write access is independent of read access. Every
-caller, including the database owner's devices, needs an applicable permission.
+ExeMem receives a map of opaque resource IDs. Each resource has two maps keyed by
+authenticated public key:
+
+- `fetch` permits the caller to discover and download the resource's stored data.
+- `push` permits the caller to append entries or upload data to that resource.
+
+The two permissions are independent. For each operation an exact key wins, including
+an explicit `false`. A fetch with no exact match can use the optional `*` default.
+All other missing permissions deny access. Every caller, including the database
+owner's devices, needs the applicable permission.
+
+The [Cloud API v3 design](cloud-api.md#shape) used these verbs for log and file
+transfers. Today the relay exposes [log and blob routes](relay-protocol.md).
+The permission names describe what those routes do. LastDB retains `read` and
+`write` for local database access.
 
 | LastDB use case | Permissions sent to ExeMem |
 |---|---|
-| Single-node with cloud backup | One resource. The owner's key can read and write it. |
-| Single-user multi-device | The identical resource and permissions. Restoring the same identity on another device adds a local device ID under the same public key. |
-| Shared or organization | Separate resources for published history and pending submissions under the same database ID. LastDB chooses the read and write keys for each. |
+| Single-node with cloud backup | One resource. The owner's public key has both `fetch` and `push`. |
+| Single-user multi-device | The same resource and permissions. Each device has its own device ID and authenticates under the same public key. |
+| Shared or organization | The published and pending resources have different fetch and push maps under the same database ID. |
 
-The [personal example](database-configurations-personal.json) applies unchanged to the
-first two rows. In the [shared example](database-configurations.json), LastDB uses the resource
-beginning with `b733f3be` for published history and the one beginning with `3a2cc6ce`
-for pending submissions. The keys and IDs are illustrative. Both files are complete
-bodies under the same [JSON Schema](database-configurations.schema.json). The names of
-the use cases, device IDs and meanings of the resources stay in LastDB.
-A local-only node has no relay connection.
+The [personal example](database-configurations-personal.json) applies to the first
+two rows. In the [shared example](database-configurations.json), LastDB uses the
+resource beginning with `b733f3be` for published history and `3a2cc6ce` for pending
+submissions. The sample IDs and public keys are illustrative. Both documents use
+the same [JSON Schema](database-configurations.schema.json). The resource meanings,
+device IDs, and use-case labels stay in LastDB. A local-only node has no relay connection.
 
-For a shared database the owner's key can read and write both resources. A reader
-can read the published resource. A contributor can read published changes and write
-to the pending resource without reading anyone's submission. A direct writer can also
-append to the published resource. LastDB checks a direct entry against the signed grants
-and lease before applying it. Only the publisher can sign an accepted proposal or settle
-it. Receipt of bytes at ExeMem acknowledges storage. LastDB decides what changes a record.
+The owner's key can fetch from and push to both resources. A contributor can fetch
+published changes and push to the pending resource. Only the owner's key can fetch
+pending submissions. A direct writer can also push to the published resource.
+LastDB checks signatures, grants and leases before applying entries. Only the publisher
+can sign an accepted proposal or settle it. A push acknowledgement confirms storage.
 
-LastDB sends a complete owner-authorized permission replacement for the database, bound
-to its identity and revision. ExeMem applies it atomically across the named resources.
-Retries of the same revision and contents are idempotent. Conflicting or older revisions
-are refused. An omitted resource denies all access. Only the signer established for the database may replace its permissions or sign
-a destructive cleanup instruction. An ordinary data
-write grants storage of new bytes and carries no right to change permissions, overwrite
-history, or delete someone else's data. LastDB retains the encryption keys on revocation.
+LastDB sends a complete owner-authorized permission replacement bound to the database
+identity and revision. ExeMem applies it atomically. Equal retries are idempotent and
+older or conflicting revisions are refused. An omitted resource denies all access.
+Only the signer established for the database may replace its permissions or authorize
+destructive cleanup. Push permission allows appending new data. Appending cannot
+overwrite existing history, grant permissions, or erase data. LastDB retains the
+encryption keys on revocation.
 
-ExeMem checks reads for discovery, listing, pagination, snapshots, segments and blobs.
-It binds a cursor or object to its original resource. Private files stay in the pending
-resource, including when the same content hash occurs in another resource. Access to
-a published snapshot permits recovery using only published dependencies. Each log has
-an independent position. New relay reads and writes use current permissions. The current
-object-store URLs can live for 15 minutes after issue. Enforcing revocation on a new
-transfer using such a URL requires checking permissions at the transfer boundary.
+ExeMem checks fetch permission for discovery, listing, pagination, snapshots, segments
+and blobs, binding every cursor and object to its original resource. Files in the
+pending resource stay private, even if a different resource holds identical content.
+Each log has an independent position. A published snapshot can restore a reader from
+published dependencies alone. New relay requests use current permissions. Existing
+object-store URLs can live for 15 minutes. Revoking a new transfer made with such a
+URL requires checking permission at the transfer boundary.
 
 This is the target relay contract. Today the node takes `grant`, `revoke` and
-`lease_length` actions, and ExeMem's installed grant index still interprets LastDB roles.
-Cutover requires LastDB to emit signed permission replacements, ExeMem to authorize
-all resource operations against them, and a reader to restore without pending data. A resource under the new permissions
-must have no alternate read path through a database-wide legacy grant.
+`lease_length` actions and the relay still interprets LastDB roles. Cutover requires
+LastDB to emit signed permission replacements and ExeMem to check them on every data
+path, including requests that previously used database-wide grants. A member must
+be able to restore from published data while pending data stays private.
 
 ## 2. Trust
 
 | Party | Trusted with | Not trusted with |
 |---|---|---|
-| ExeMem | Authenticates the caller and enforces read and write permissions on the requested resource | Record acceptance, moderation and lease enforcement belong to LastDB |
+| ExeMem | Authenticates the caller and enforces fetch and push permissions on the requested resource | Record acceptance, moderation and lease enforcement belong to LastDB |
 | Node | Deciding what counts, by `AcceptEntry` over the signed grants and leases | — |
 | Encryption | Keeping content from anyone who should not read it, including proposals from other members | — |
 
@@ -158,8 +166,8 @@ Members do not all write directly. Moderation is a role, not a second path:
 | `write` | Direct entries under a live lease, proposals otherwise | Its direct entries under the lease, and the owner's accepting entries |
 
 LastDB puts authorized direct writes and publisher-signed accepted proposals in the
-published resource. Its permissions grant members read access there. LastDB grants
-read access to the pending resource only to the owner's key. A receiving device consumes the streams ExeMem serves it and
+published resource. Members have fetch permission there. Only the owner's key can fetch from
+the pending resource. A receiving device consumes the streams ExeMem serves it and
 verifies the database identity, signer, hash chain, grants and leases as applicable.
 
 The current node waits for every hash cited in `seen_heads`. Before LastDB restricts the
@@ -194,11 +202,11 @@ trust gets `submit`.
    the owner and to each moderator (one content key, wrapped for each), and `AcceptEntry`
    counting a decision signed by a current moderator. That changes the entry format and `AcceptEntry`, so it would be a stage of
    its own.
-3. **Removing a member.** LastDB sends revised read and write permissions covering every affected resource.
+3. **Removing a member.** LastDB sends revised fetch and push permissions for every affected resource.
    ExeMem enforces those permissions for subsequent requests by that identity. When public
-   reads are enabled, a named read denial overrides the default. LastDB retains the read key. A former member keeps the data it already downloaded (Tom, 2026-11-28).
+   fetching is enabled, an explicit fetch denial overrides the default. LastDB retains the read key. A former member keeps the data it already downloaded (Tom, 2026-11-28).
 4. **Groups.** Not needed. People's preset sets a role on each member's grant in LastDB.
-   ExeMem receives the resulting read and write permissions.
+   ExeMem receives the resulting fetch and push permissions.
 
 ## 7. Stages
 
@@ -223,7 +231,7 @@ changes the home copies records into a fresh home and updates `../home-format.md
 
 The relay permission cutover binds the two log positions and their blobs to separate
 resource IDs. LastDB installs the permission map before exposing either ID. Enable
-member reads once a fresh member can restore from the published resource alone and
+member fetches once a fresh member can restore from the published resource alone and
 the previous database-wide lookup cannot serve private bytes.
 
 Moderators other than the owner are not a stage now (6.2).
