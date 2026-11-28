@@ -14,7 +14,7 @@ use app_identity_crypto::SigningKey;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
 use mutation_log::{
     entry_hash, stream_id_of, AcceptOutcome, AuthorCtx, DatabaseId, EntryHash, NodeKey,
-    RejectReason, SignedEntry, StreamHead, VerifiedHistory,
+    RejectReason, SignedEntry, StreamHead, StreamId, VerifiedHistory,
 };
 
 use super::chain_error::ChainError;
@@ -83,27 +83,7 @@ pub(super) async fn author_publisher_locked(
     let history = histories
         .snapshot(target.database_id)
         .map_err(|error| unconfirmed(&error))?;
-    match history.owner() {
-        None => {
-            return Err(ChainError::Conflict(
-                "this database has no signed birth on this node",
-            ))
-        }
-        Some(owner) if owner != target.identity.node_key => {
-            return Err(ChainError::Forbidden(
-                "this node is not the publisher of this database",
-            ))
-        }
-        Some(_) => {}
-    }
-    let own = VerifiedHistory::stream(target.identity.node_key, target.identity.device_id);
-    if history.pending_on(&own) {
-        tracing::warn!(
-            target: "lastdbd::log_sync",
-            "authored stream has entries waiting for a dependency"
-        );
-        return Err(ChainError::Unconfirmed);
-    }
+    let own = publisher_stream(&history, target.identity)?;
     // The order value of the entry is above every entry it can cite, so it is the
     // entry's lamport as the author helpers compute it.
     let at_least = history.max_lamport().saturating_add(1);
@@ -114,15 +94,8 @@ pub(super) async fn author_publisher_locked(
         detail.to_owned()
     };
     let sign = |previous: Option<&LocalEntry>, order: u64| -> Result<SignedLocal, String> {
-        let stream_head = match previous {
-            Some(held) => Some(StreamHead {
-                entry_hash: EntryHash::from_hex(&held.hash)
-                    .map_err(|_| fail(ChainError::Unconfirmed, "a stream head has a bad hash"))?,
-                writer_seq: held.seq,
-                lamport: held.order,
-            }),
-            None => None,
-        };
+        let stream_head = head_of(previous)
+            .map_err(|()| fail(ChainError::Unconfirmed, "a stream head has a bad hash"))?;
         // The history must end where the store's stream ends; otherwise a write
         // committed after the fold above and this entry would not follow it.
         if history.stream_head(&own) != stream_head {
@@ -175,10 +148,16 @@ pub(super) async fn author_publisher_locked(
         entry_hash: entry_hash(&entry).map_err(|_| ChainError::Unconfirmed)?,
         writer_seq: entry.header().writer_seq,
     };
-    // The entry is committed and in the spool. When the history cannot take it
-    // now, the sender takes it from the spool before it goes up.
+    take_authored(histories, target, &entry);
+    Ok(authored)
+}
+
+/// Take a committed entry into the history and wake the sender. The entry is
+/// in the spool; when the history cannot take it now, the sender takes it from
+/// the spool before it goes up.
+fn take_authored(histories: &HistoryMap, target: &Target<'_>, entry: &SignedEntry) {
     if let Err(error) =
-        super::owned_capture::fold_authored(histories, target.home, target.database_id, &entry)
+        super::owned_capture::fold_authored(histories, target.home, target.database_id, entry)
     {
         tracing::warn!(
             target: "lastdbd::log_sync",
@@ -187,7 +166,49 @@ pub(super) async fn author_publisher_locked(
         );
     }
     super::wake::wake_loop();
-    Ok(authored)
+}
+
+/// This device's stream, once the history shows this node is the database's
+/// publisher and the stream has nothing waiting for a dependency.
+fn publisher_stream(
+    history: &VerifiedHistory,
+    identity: &AuthorIdentity,
+) -> Result<StreamId, ChainError> {
+    match history.owner() {
+        None => {
+            return Err(ChainError::Conflict(
+                "this database has no signed birth on this node",
+            ))
+        }
+        Some(owner) if owner != identity.node_key => {
+            return Err(ChainError::Forbidden(
+                "this node is not the publisher of this database",
+            ))
+        }
+        Some(_) => {}
+    }
+    let own = VerifiedHistory::stream(identity.node_key, identity.device_id);
+    if history.pending_on(&own) {
+        tracing::warn!(
+            target: "lastdbd::log_sync",
+            "authored stream has entries waiting for a dependency"
+        );
+        return Err(ChainError::Unconfirmed);
+    }
+    Ok(own)
+}
+
+/// The stream head a store's previous entry gives.
+fn head_of(previous: Option<&LocalEntry>) -> Result<Option<StreamHead>, ()> {
+    previous
+        .map(|held| {
+            Ok(StreamHead {
+                entry_hash: EntryHash::from_hex(&held.hash).map_err(|_| ())?,
+                writer_seq: held.seq,
+                lamport: held.order,
+            })
+        })
+        .transpose()
 }
 
 fn unconfirmed(error: &str) -> ChainError {

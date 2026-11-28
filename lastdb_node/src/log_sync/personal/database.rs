@@ -112,9 +112,8 @@ impl SyncDatabase {
     /// decision on this device's stream, and its birth is on a stream of its own:
     /// the one this device minted, or the one a second device of the owner pulled.
     pub(super) fn owned(host: &Host, database_id: &str) -> Result<Self, String> {
-        let store = match host.owned.resolve(database_id) {
-            Ok(ResolvedStore::Owned(store)) => store,
-            _ => return Err("this shared database is not open on this node".into()),
+        let Ok(ResolvedStore::Owned(store)) = host.owned.resolve(database_id) else {
+            return Err("this shared database is not open on this node".into());
         };
         let author = crate::database_author::owned(&host.home, database_id)
             .ok_or("this shared database does not sign its writes on this node")?;
