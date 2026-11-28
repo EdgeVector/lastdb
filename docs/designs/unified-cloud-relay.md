@@ -4,6 +4,8 @@
 
 **ExeMem answers one data-access question. May this authenticated user fetch from, or push to, this resource in this database?** DynamoDB holds that answer under the user's key. LastDB uses its existing personal database machinery to sign, encrypt, upload, replay and restore every database. Single-node, multi-device, sharing and organization are LastDB use cases. They do not appear in a relay request or DynamoDB permission row.
 
+The [implementation plan](unified-cloud-relay-plan.md) maps this design to the existing code and specifies 24-hour grants, owner renewal and bounded renewal through ExeMem.
+
 ## 1. Identities and ownership
 
 | Identifier | Meaning |
@@ -50,6 +52,10 @@ For example, the DynamoDB item for B above has `PK = USER#B`, `SK = DB#D`, `fetc
 - **List my databases.** Query the authenticated user's partition with the `DB#` sort-key prefix and follow pagination. Return only active, nonempty memberships and the caller's own allowed resources. A push-only user can learn a destination ID without seeing its contents. Public links can be opened by known database ID. They do not create a global discoverable catalog. LastDB verifies a signed invitation or catalog before attaching a database.
 - **Remove a user.** Replace that user's lists with two empty arrays, retaining the row. This also blocks a public-fetch fallback. A fresh grant can replace the empty row. To return someone to public-only access, the authority must explicitly grant the intended public fetch resources.
 - **Data storage.** Keep stream heads, sequence indexes, blob metadata and durable upload reservations in database/resource-scoped storage. Namespace provider object keys by database and resource, then digest. One encrypted object uploaded to two resources has separate access bindings. Knowing a digest grants nothing.
+
+### Time-limited access
+
+The owner can grant standing access, fixed access until `expires_at`, or access renewable in 24-hour windows up to a signed `renew_until`. ExeMem stores these bounds on the named user row and initializes its effective deadline, `active_until`, from `expires_at`. An authenticated renewal can extend that effective deadline only within the unchanged scope and ceiling. An owner update replaces the policy and renewal state. A fixed grant can be extended only by a new owner-signed update. Empty or expired named rows continue to override public fetch. ExeMem checks its clock at transfer and commit admission. The [grant lifecycle](unified-cloud-relay-plan.md#what-a-24-hour-grant-means) specifies concurrency, missed renewals and expiry. LastDB's direct-write lease is independent.
 
 ### Updates under concurrency
 
@@ -101,6 +107,7 @@ Keep a single logical API for metadata and transfers. `fetch` and `push` name pe
 |---|---|---|
 | Register database | Proof binding database ID to configuration authority and billing eligibility | A new closed scope. Replays with the same binding are idempotent. A different binding conflicts. |
 | Apply permissions | Authority signature and matching revision | Atomic update of the specified users. Returns committed revision and receipt. |
+| Renew own access | Signed request by the named node, current renewable row and matching policy revision | Extend that row's effective deadline within the existing scope and owner-signed ceiling. Return the effective deadline. |
 | List my access | Authenticated caller asking for its own memberships | Paginated database/resource IDs and operation lists. No listing of other users' permissions. |
 | List streams, fetch entries/segments, list/fetch blobs | `fetch` on the exact resource | Scoped metadata or verified bytes. A cursor, digest or range request undergoes the same authorization. |
 | Append entries/segments, begin/transfer/commit blobs | `push` on the exact resource | Durable acknowledgement for the caller's upload or stream. Push-only responses expose no other writer's state or object-existence oracle. |

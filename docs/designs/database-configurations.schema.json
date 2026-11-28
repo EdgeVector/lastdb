@@ -43,7 +43,8 @@
                 "push": {
                   "type": "array",
                   "maxItems": 0
-                }
+                },
+                "renew_until": false
               }
             }
           ]
@@ -81,8 +82,59 @@
         },
         "push": {
           "$ref": "#/definitions/resources"
+        },
+        "expires_at": {
+          "$ref": "#/definitions/utcInstant"
+        },
+        "renew_until": {
+          "$ref": "#/definitions/utcInstant"
         }
-      }
+      },
+      "dependencies": {
+        "renew_until": [
+          "expires_at"
+        ]
+      },
+      "description": "An omitted expiry grants standing access. A finite expires_at with no renew_until is fixed. A named nonempty grant may additionally have an owner-signed renewal ceiling. The service validates dates and ordering and rejects a renewal ceiling earlier than expiry.",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "fetch": {
+                "maxItems": 0,
+                "type": "array"
+              },
+              "push": {
+                "maxItems": 0,
+                "type": "array"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "expires_at"
+                  ]
+                },
+                {
+                  "required": [
+                    "renew_until"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "utcInstant": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "minLength": 20,
+      "maxLength": 20
     }
   }
 }

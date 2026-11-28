@@ -16,7 +16,8 @@
       "fetch": [
         "b733f3be7785c1417a70fd7c58f81cf9edb127837c217d8f8507d051b048a4f0"
       ],
-      "push": []
+      "push": [],
+      "expires_at": "2026-11-29T10:00:00Z"
     },
     "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c": {
       "fetch": [
@@ -24,7 +25,9 @@
       ],
       "push": [
         "3a2cc6ce67e5e062184c46cc88c3246da30d4204ca3deaec95ba3fe22c464d3c"
-      ]
+      ],
+      "expires_at": "2026-11-29T10:00:00Z",
+      "renew_until": "2026-12-05T10:00:00Z"
     },
     "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025": {
       "fetch": [
