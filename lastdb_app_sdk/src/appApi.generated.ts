@@ -330,6 +330,51 @@ export interface WriteResult {
   revisions: string[];
 }
 
+/** Exactly one of literal or field. A literal is nonempty text without NUL. A field gives the text of that field's value: a nonempty string as written, a number in JSON form, or true or false. Null, an empty string, an array, an object, and text with NUL have no text. */
+export interface AlternateKeyHash {
+  literal?: string;
+  field?: string;
+}
+
+/** Exactly one of field or primary_range. order newest_first reads the field as a time: an RFC 3339 date-time with an offset, or an integer of milliseconds since 1970-01-01T00:00:00Z. Its text is 22 decimal digits, 10^22 - 1 - (nanoseconds since 1970 + 10^21), so the newest time sorts first. primary_range is the record's own primary range and needs a hash_range schema. */
+export interface AlternateKeyRangePart {
+  field?: string;
+  order?: 'newest_first';
+  primary_range?: boolean;
+}
+
+/** One alternate key computed from record fields. The range parts are joined by #. A key with no range parts has no range. A record without a value for a part gets no entry and is counted as missing, unless missing is omit. A hash or range longer than 1024 bytes has no value. */
+export interface AlternateKeyRecipe {
+  hash: AlternateKeyHash;
+  /** Maximum items 8. */
+  range?: AlternateKeyRangePart[];
+  missing?: 'omit';
+}
+
+export interface AlternateKeyStatus {
+  name: string;
+  definition: AlternateKeyRecipe;
+  /** A read through a building key is refused with the message alternate key building. */
+  state: 'building' | 'ready';
+  /** Records with an entry. Integer. Minimum 0. */
+  entries: number;
+  /** Records without an entry because a part has no value. Integer. Minimum 0. */
+  missing: number;
+}
+
+export interface AlternateKeysReply {
+  /** The schema's runtime name. */
+  schema: string;
+  keys: AlternateKeyStatus[];
+}
+
+/** The whole key set of one schema, at most 16 keys. A new or changed key builds; a key left out is removed. A key name follows the field name rules and is not primary. */
+export interface AlternateKeysRequest {
+  database?: DatabaseName;
+  schema: SchemaName;
+  keys: { [key: string]: AlternateKeyRecipe };
+}
+
 export interface ChangeEntry {
   /** Rises by one per changed record, in commit order. Integer. Minimum 0. */
   seq: number;

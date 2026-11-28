@@ -26,6 +26,7 @@ use crate::share_cache::ShareCacheError;
 const NOT_REGISTERED: &str = "database is not registered on this node";
 const READ_ONLY: &str = "a received database is read only";
 const CHANGES_UNSERVED: &str = "a received database is not served by /v1/x/changes";
+const ALTERNATE_KEYS_UNSERVED: &str = "a received database is not served by /v1/x/alternate-keys";
 const STORE_UNAVAILABLE: &str = "database store is unavailable";
 const REGISTRY_UNAVAILABLE: &str = "database registry is unavailable";
 enum Place {
@@ -38,6 +39,7 @@ enum OnReceived {
     Read,
     Write,
     RefuseChanges,
+    RefuseAlternateKeys,
 }
 
 pub(super) async fn read_in<T>(
@@ -54,6 +56,16 @@ pub(super) async fn write_in<T>(
     future: impl Future<Output = Result<T, HostError>>,
 ) -> Result<T, HostError> {
     dispatch(selector, host, OnReceived::Write, future).await
+}
+
+/// The store of `/v1/x/alternate-keys`. A received database has no follower
+/// of its own writes, so it is refused like `changes`.
+pub(super) async fn alternate_keys_in<T>(
+    selector: Option<&str>,
+    host: &Host,
+    future: impl Future<Output = Result<T, HostError>>,
+) -> Result<T, HostError> {
+    dispatch(selector, host, OnReceived::RefuseAlternateKeys, future).await
 }
 
 pub(super) async fn changes_in<T>(
@@ -80,6 +92,7 @@ async fn dispatch<T>(
             }
             OnReceived::Write => Err(HostError::new(403, READ_ONLY)),
             OnReceived::RefuseChanges => Err(HostError::new(404, CHANGES_UNSERVED)),
+            OnReceived::RefuseAlternateKeys => Err(HostError::new(404, ALTERNATE_KEYS_UNSERVED)),
         },
     }
 }

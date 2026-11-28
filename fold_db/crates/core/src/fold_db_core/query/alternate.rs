@@ -13,7 +13,11 @@ use std::sync::Arc;
 impl QueryExecutor {
     pub async fn count_alternate_rows(&self, query: &Query) -> Result<usize, SchemaError> {
         self.in_read_scope(async {
-            let (schema, name) = self.require_declared_alternate(query).await?;
+            let (schema, name) = self.alternate_target(query).await?;
+            if let Some(recipe) = self.alt_keys.declared(&schema.name, name)? {
+                return self.sidecar_count(&schema, name, &recipe, query).await;
+            }
+            require_schema_alternate(&schema, name)?;
             let filter = query
                 .filter
                 .as_ref()
@@ -99,8 +103,14 @@ impl QueryExecutor {
         limit: usize,
         cursor: Option<QueryCursor>,
     ) -> Result<CheckedEntries, SchemaError> {
-        let (schema, name) = self.require_declared_alternate(&query).await?;
+        let (schema, name) = self.alternate_target(&query).await?;
         let name = name.to_owned();
+        if let Some(recipe) = self.alt_keys.declared(&schema.name, &name)? {
+            return self
+                .sidecar_entries(&schema, &name, &recipe, query, limit, cursor)
+                .await;
+        }
+        require_schema_alternate(&schema, &name)?;
         query.key_name = None;
         let filter = query
             .filter
@@ -139,7 +149,7 @@ impl QueryExecutor {
         })
     }
 
-    async fn primary_records(
+    pub(super) async fn primary_records(
         &self,
         mut query: Query,
         entries: &[AlternateEntry],
@@ -165,7 +175,8 @@ impl QueryExecutor {
             .collect())
     }
 
-    async fn require_declared_alternate<'a>(
+    /// The schema and key name of an alternate query, with its controls checked.
+    async fn alternate_target<'a>(
         &self,
         query: &'a Query,
     ) -> Result<(Schema, &'a str), SchemaError> {
@@ -187,20 +198,24 @@ impl QueryExecutor {
             .key_name
             .as_deref()
             .ok_or_else(|| alternate_keys::invalid("alternate name is absent"))?;
-        schema
-            .require_record_keys()?
-            .alternates
-            .contains_key(name)
-            .then_some((schema, name))
-            .ok_or_else(|| alternate_keys::invalid("alternate key is not declared"))
+        Ok((schema, name))
     }
 }
 
-struct CheckedEntries {
-    entries: Vec<AlternateEntry>,
-    records: HashMap<KeyValue, Arc<StoredRecord>>,
-    has_more: bool,
-    comparison: String,
+fn require_schema_alternate(schema: &Schema, name: &str) -> Result<(), SchemaError> {
+    schema
+        .require_record_keys()?
+        .alternates
+        .contains_key(name)
+        .then_some(())
+        .ok_or_else(|| alternate_keys::invalid("alternate key is not declared"))
+}
+
+pub(super) struct CheckedEntries {
+    pub(super) entries: Vec<AlternateEntry>,
+    pub(super) records: HashMap<KeyValue, Arc<StoredRecord>>,
+    pub(super) has_more: bool,
+    pub(super) comparison: String,
 }
 
 /// An alternate entry is a link; the primary record is the truth.
@@ -226,7 +241,7 @@ fn check_entries(
     Ok(())
 }
 
-fn parse_alternate_cursor(
+pub(super) fn parse_alternate_cursor(
     cursor: Option<QueryCursor>,
     comparison: &str,
 ) -> Result<Option<AlternateEntry>, SchemaError> {

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, fmt};
 
+pub mod alternate_key_recipe;
 mod declarative_schemas;
 mod manifest_schema;
 mod range_profile;

@@ -38,6 +38,9 @@ POST /v1/read
 - `range` is the records under one `hash`: all of them, those with a `prefix`,
   or those from `start` up to `end`.
 - `via` reads through a named alternate key. The reply holds the primary keys.
+  The key is one the schema declares, or one this device declares with
+  [`alternate-keys`](#alternate-keys). A name declared in both places is read
+  from the device's declaration.
 - `limit` bounds a page. `next_cursor` is an opaque string; send it back as `cursor`.
 - `keys_only` returns keys without records. An app can list the keys of a schema
   a page at a time. There is no filter on a field value.
@@ -120,8 +123,9 @@ A file is a path in and a path out. No file bytes pass through the app API.
 Read and write are the core. Anything more is an extension that an app asks for
 by name, so a new feature does not raise a version.
 
-- An extension has a name, one lowercase word, and no version beside it.
-- It is served at `POST /v1/x/<name>` with a JSON body.
+- An extension has a lowercase name (words joined by `-`) and no version beside it.
+- It is served at `POST /v1/x/<name>` with a JSON body. `alternate-keys` is
+  served at `PUT` and `GET` instead.
 - It uses the same error shape as the core and the same optional `database` field.
 - Adding an extension changes no version number. `scripts/lints/api_surface.py`
   lists extensions by name in `lastdb_node/api-surface.json` and refuses the
@@ -155,6 +159,72 @@ POST /v1/x/changes
   saved, or `gap` is true, it rebuilds from key pages.
 - The owner uses the same `POST /v1/x/changes` call.
 - `POST /v1/x/changes` does not serve a received database. That request is `not_found` and its message is `a received database is not served by /v1/x/changes`. The node does not open the receiver store. An unknown identifier is `not_found` with the message `database is not registered on this node`. Omit `database` to use the personal database.
+
+### alternate-keys
+
+An app declares alternate keys of a schema on this device, computed from the
+records' fields. The declaration is not part of the schema: LastDB keeps the
+entries in a local sidecar of the store (`data/local/alt-keys/`, see
+[the home format](home-format.md#device-only-derived-data-datalocal)). The
+sidecar is never uploaded and never restored. LastDB builds it from the records
+and keeps it current from the store's own change list, so a write sends no
+alternate values for these keys. Each device declares its keys again; a restore
+or a new device builds them from the records.
+
+```
+PUT /v1/x/alternate-keys
+{ "schema": "notes/Note",
+  "keys": {
+    "by_author": { "hash": { "field": "author" },
+                   "range": [ { "field": "created_at", "order": "newest_first" },
+                              { "primary_range": true } ] },
+    "inbox":     { "hash": { "literal": "inbox" },
+                   "range": [ { "field": "received_at" } ], "missing": "omit" } } }
+
+200
+{ "schema": "notes/Note",
+  "keys": [ { "name": "by_author", "definition": { … }, "state": "building", "entries": 0, "missing": 0 },
+            { "name": "inbox", "definition": { … }, "state": "ready", "entries": 412, "missing": 0 } ] }
+
+GET /v1/x/alternate-keys?schema=notes/Note&database=work
+```
+
+- `PUT` replaces the schema's whole key set. Sending the same set again changes
+  nothing. A new or changed key starts `building`. A key left out is removed,
+  and its entries are deleted.
+- `GET` returns the same reply: each key's definition, its state, the records
+  with an entry, and the records left out as missing.
+- The hash is a `literal` or a `field`. The range is a list of parts joined by
+  `#`. A part is a `field`, a `field` with `"order": "newest_first"`, or
+  `"primary_range": true` (the record's own primary range, for a schema with a
+  `hash_range` key). A key with no range parts has no range.
+- The text of a field is a nonempty string as written, a number in its JSON
+  form, or `true` or `false`. Null, an empty string, an array, an object, and
+  text with a NUL have no text.
+- `newest_first` reads the field as a time: an RFC 3339 date-time with an
+  offset, or an integer of milliseconds since 1970-01-01T00:00:00Z. Its text
+  is 22 decimal digits, `10^22 - 1 - (nanoseconds since 1970 + 10^21)`, zero
+  padded, so a later time sorts first. Any other value has no text.
+- A record that has no text for a part gets no entry. It is counted in
+  `missing`, unless the key says `"missing": "omit"`. A hash or a range longer
+  than 1024 bytes also has no text.
+- A schema declares at most 16 keys and a range at most 8 parts. A key name
+  follows the field name rules and is not `primary`.
+- A read through the key is a `/v1/read` with `via`, as for a schema's own
+  alternate key, and `keys_only` still returns primary keys. The read first
+  waits, for at most 2 seconds, until the sidecar holds every write that the
+  read can see; past that it is refused with `invalid_request` and the message
+  `alternate key catching up`. A read through a key that is still building is
+  refused with `alternate key building`. Each entry is checked against its
+  record: the key value is computed again, and an entry that no longer matches
+  is left out.
+- A key name that the schema also declares is read from this declaration.
+  Writes still keep the schema's own entries for that name, through
+  `alternates` in each write.
+- On the app socket the call takes the grant `declare_schema` takes: the
+  `databases` extension. The schema name must be exact.
+- `database` selects an owned database. A received database is `not_found`
+  with the message `a received database is not served by /v1/x/alternate-keys`.
 
 ### databases
 

@@ -46,6 +46,7 @@
     "/v1/write"
   ],
   "extensions": [
+    "alternate-keys",
     "changes",
     "databases"
   ],
