@@ -62,7 +62,7 @@ pub(super) async fn upload_log(
             return None;
         }
     }
-    let result = drain_log(client, &host.home, database_id).await;
+    let result = drain_log(client, &host.home, database_id, owned).await;
     match result {
         Ok(uploaded) => {
             let (head, confirmed, _) = pending_upload_state(&host.home, database_id, None);
@@ -301,7 +301,12 @@ fn database_pending(home: &Path, database_id: &str) -> bool {
 
 /// Upload until the cursor reaches the log head. Returns whether any batch
 /// was sent to the relay.
-async fn drain_log(client: &RelayClient, home: &Path, database_id: &str) -> Result<bool, String> {
+async fn drain_log(
+    client: &RelayClient,
+    home: &Path,
+    database_id: &str,
+    publisher: bool,
+) -> Result<bool, String> {
     let mut uploaded = false;
     loop {
         let found = history_store::pending(home, database_id, BATCH)?;
@@ -320,14 +325,12 @@ async fn drain_log(client: &RelayClient, home: &Path, database_id: &str) -> Resu
             .zip(&paths)
             .map(|(sha, path)| (sha.as_str(), path.as_path()))
             .collect();
-        super::send::send_batch(
-            client,
-            database_id,
-            chunk,
-            &uploads,
-            super::send::Transport::Inline,
-        )
-        .await?;
+        let transport = if publisher {
+            super::send::publisher_transport(client, database_id, chunk).await?
+        } else {
+            super::send::Transport::Inline
+        };
+        super::send::send_batch(client, database_id, chunk, &uploads, transport).await?;
         history_store::store_uploaded(home, database_id, found.uploaded + chunk.len())?;
         record_files::gc_staged(home, database_id, &files);
         uploaded = true;

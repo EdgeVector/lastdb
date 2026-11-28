@@ -13,6 +13,56 @@ pub(super) enum Transport {
     SegmentAfter(u64),
 }
 
+/// Select the personal sender's segment transport for a publisher's contiguous device entries.
+pub(super) async fn publisher_transport(
+    client: &RelayClient,
+    database: &str,
+    entries: &[SignedEntry],
+) -> Result<Transport, String> {
+    let Some(first) = entries.first() else {
+        return Ok(Transport::Inline);
+    };
+    if !entries.iter().any(segment_entry)
+        || !entries.windows(2).all(|pair| {
+            let (a, b) = (pair[0].header(), pair[1].header());
+            a.node_key == b.node_key
+                && a.device_id == b.device_id
+                && a.writer_seq.checked_add(1) == Some(b.writer_seq)
+        })
+    {
+        return Ok(Transport::Inline);
+    }
+    let header = first.header();
+    let writer = header.node_key.to_hex();
+    let device = header.device_id.to_hex();
+    let listed = match client.streams(database, &writer).await {
+        Ok(listed) => listed,
+        Err(error)
+            if matches!(first, SignedEntry::Birth { .. })
+                && super::personal::is_unborn_403(&error) =>
+        {
+            Vec::new()
+        }
+        Err(error) => return Err(error),
+    };
+    let Some(head) = listed.iter().find(|stream| stream.is(&writer, &device)) else {
+        return Ok(Transport::SegmentAfter(0));
+    };
+    if let Some(local) = entries
+        .iter()
+        .find(|entry| entry.header().writer_seq == head.head_seq)
+    {
+        if entry_hash(local)
+            .map_err(|error| error.to_string())?
+            .to_hex()
+            != head.head_hash
+        {
+            return Err("the publisher stream differs from its acknowledged head".into());
+        }
+    }
+    Ok(Transport::SegmentAfter(head.head_seq))
+}
+
 pub(super) async fn send_batch(
     client: &RelayClient,
     database_id: &str,
