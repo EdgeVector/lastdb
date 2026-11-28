@@ -1,5 +1,6 @@
 //! The scoped relay's owner-authorized permissions. No I/O or local database roles.
 mod instant;
+pub mod request;
 mod signed;
 mod update;
 
@@ -62,12 +63,22 @@ impl Grant {
         if self.fetch.is_empty() && self.push.is_empty() && self.expires_at.is_some() {
             return Err("an explicit denial must persist");
         }
-        if let Some(ceiling) = self.renew_until {
-            if self.expires_at.is_none_or(|first| first > ceiling) {
-                return Err("renew_until requires expires_at at or before the ceiling");
-            }
+        if self
+            .renew_until
+            .is_some_and(|ceiling| self.expires_at.is_none_or(|first| first > ceiling))
+        {
+            return Err("renew_until requires expires_at at or before the ceiling");
         }
         Ok(())
+    }
+
+    /// Resource IDs in the owner-authorized scope. The relay checks expiry before serving them.
+    #[must_use]
+    pub fn resources(&self, operation: Operation) -> &BTreeSet<Id> {
+        match operation {
+            Operation::Fetch => &self.fetch,
+            Operation::Push => &self.push,
+        }
     }
 
     /// Initialize active_until after every owner-authorized row replacement.
@@ -95,10 +106,7 @@ impl Grant {
     ) -> bool {
         self.valid_effective_deadline(active_until)
             && active_until.is_none_or(|end| now < end.unix_seconds())
-            && match op {
-                Operation::Fetch => self.fetch.contains(resource),
-                Operation::Push => self.push.contains(resource),
-            }
+            && self.resources(op).contains(resource)
     }
 
     /// Calculate a new deadline for the authenticated subject. The caller must condition its

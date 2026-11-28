@@ -53,6 +53,12 @@ impl SignedUpdate {
             .map_err(|_| "invalid permission signature")
     }
 
+    /// Verify using the raw node public key stored on the database's control record.
+    pub fn verify_owner(&self, database: &super::Id, key: &[u8; 32]) -> Result<(), &'static str> {
+        let authority = VerifyingKey::from_bytes(key).map_err(|_| "invalid database authority")?;
+        self.verify(database, &authority)
+    }
+
     /// SHA-256 of the normalized signed payload names the retry receipt. Signatures are verified
     /// independently on every submission before consulting a receipt.
     pub fn digest(&self) -> Result<String, &'static str> {
