@@ -156,6 +156,10 @@ pub struct GrantBody {
     /// Carried for the wire format only; nothing reads it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cutoffs: Vec<RevocationCutoff>,
+    /// When the grant ends, in milliseconds since the epoch (exclusive). Absent: it never ends.
+    /// A relay stops serving the grantee at this time by its own clock. Never set on `revoked`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
 }
 
 /// Schema declaration body fields.

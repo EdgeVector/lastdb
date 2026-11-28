@@ -155,7 +155,8 @@ fn authorize_proposal<'s>(
     // a proposal changes a record is decided by the publisher against current
     // folded grants.
     let window = GrantState::fold_window_from_seen(&h.seen_heads, |h| lookup(h));
-    match window.role_of(&h.node_key) {
+    // The grant must be in force at the proposal's own signed order value.
+    match window.role_at(&h.node_key, h.lamport) {
         Some(Role::Submit | Role::Write) => None,
         _ => Some(RejectReason::Unauthorized(
             "proposal requires submit or write grant",
@@ -171,6 +172,9 @@ pub fn check_grant(body: &crate::entry::GrantBody) -> Option<RejectReason> {
         return Some(RejectReason::Malformed(
             "any grant role must be read or revoked",
         ));
+    }
+    if body.role == Role::Revoked && body.until_ms.is_some() {
+        return Some(RejectReason::Malformed("a revoke carries no until_ms"));
     }
     None
 }
