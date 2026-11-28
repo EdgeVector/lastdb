@@ -11,8 +11,9 @@ Every database is the same thing: a store, one signed stream for each device tha
 and grants signed by the owner. Personal, share and org differ only in their grants. Each is a
 set of database writes, and permissions decide two things:
 
-- **Who reads the database.** The relay serves its streams to the readers the grants name, and
-  the read key opens what counts.
+- **Who can read or write a cloud resource.** LastDB translates its grants into read and
+  write permissions on opaque resource IDs. ExeMem authenticates each request and checks the
+  requested operation against the current permissions for that resource.
 - **Whose entries count.** Every node decides that for itself from the signed grants and leases.
 
 | Kind | Grants | Who writes directly | Who proposes |
@@ -24,45 +25,62 @@ set of database writes, and permissions decide two things:
 Org is a share with more members and a preset of roles. It needs no code path of its own. What it
 does need beyond a share is in section 6.
 
-### Database configurations
+### ExeMem resource permissions
 
-[The JSON examples](database-configurations.json) show the cloud-backed single-node,
-single-user multi-device, and shared or organization cases. The outer names label
-the examples. Each database uses the same [configuration schema](database-configurations.schema.json). The relay connection
-belongs to the node. A local-only home uses the same personal configuration without
-connecting to a relay. A single device may also use ExeMem for backup. Restoring
-another device from the same recovery phrase adds a device stream under the same
-publisher key and keeps the database configuration identical.
+ExeMem receives a map of opaque resource IDs. Each resource has two maps, `read` and
+`write`, keyed by the caller's authenticated public key. The exact key wins, including an
+explicit `false`. A read with no exact match can use the optional `*` default. All other
+missing permissions deny access. Write access is independent of read access. Every
+caller, including the database owner's devices, needs an applicable permission.
 
-`database` selects the database on the node. Its signed birth identifies the
-publisher, whose devices can read and write directly. `grants` maps other node
-public keys to their roles. An empty map gives access only to the publisher.
-A public distribution can grant `any` the `read` role. An explicit `revoked`
-member entry takes precedence over that public grant. `leaseLengthMs` is the
-publisher's lease duration for members with `write`. A null duration means there
-are no new leases. The one-hour duration and public keys in the team example are
-illustrative.
+| LastDB use case | Permissions sent to ExeMem |
+|---|---|
+| Single-node with cloud backup | One resource. The owner's key can read and write it. |
+| Single-user multi-device | The identical resource and permissions. Restoring the same identity on another device adds a local device ID under the same public key. |
+| Shared or organization | Separate resources for published history and pending submissions under the same database ID. LastDB chooses the read and write keys for each. |
 
-These are declarative examples for the unified design. The current node takes
-individual `grant`, `revoke` and `lease_length` actions on `/v1/x/databases`.
-The publisher signs grant changes and issues the leases. The examples describe
-the resulting membership and the publisher's lease setting. They do not replace
-the signed grants or turn an omitted key into a signed revoke.
+The [personal example](database-configurations-personal.json) applies unchanged to the
+first two rows. In the [shared example](database-configurations.json), LastDB uses the resource
+beginning with `b733f3be` for published history and the one beginning with `3a2cc6ce`
+for pending submissions. The keys and IDs are illustrative. Both files are complete
+bodies under the same [JSON Schema](database-configurations.schema.json). The names of
+the use cases, device IDs and meanings of the resources stay in LastDB.
+A local-only node has no relay connection.
 
-`serveLogs` is the common target rule at ExeMem. It resolves the publisher first,
-then a caller with an effective read grant, then every other caller. This rule
-applies to listing and reading a log, following a cursor, and fetching its
-snapshots, segments or blobs. A submitter can deposit a proposal without acquiring
-read access to the pending log. The two logs share a database ID and have
-independent positions. A snapshot for readers contains published data and public
-verification state. Pending entries and their private files stay on the
-publisher's side.
+For a shared database the owner's key can read and write both resources. A reader
+can read the published resource. A contributor can read published changes and write
+to the pending resource without reading anyone's submission. A direct writer can also
+append to the published resource. LastDB checks a direct entry against the signed grants
+and lease before applying it. Only the publisher can sign an accepted proposal or settle
+it. Receipt of bytes at ExeMem acknowledges storage. LastDB decides what changes a record.
+
+LastDB sends a complete owner-authorized permission replacement for the database, bound
+to its identity and revision. ExeMem applies it atomically across the named resources.
+Retries of the same revision and contents are idempotent. Conflicting or older revisions
+are refused. An omitted resource denies all access. Only the signer established for the database may replace its permissions or sign
+a destructive cleanup instruction. An ordinary data
+write grants storage of new bytes and carries no right to change permissions, overwrite
+history, or delete someone else's data. LastDB retains the encryption keys on revocation.
+
+ExeMem checks reads for discovery, listing, pagination, snapshots, segments and blobs.
+It binds a cursor or object to its original resource. Private files stay in the pending
+resource, including when the same content hash occurs in another resource. Access to
+a published snapshot permits recovery using only published dependencies. Each log has
+an independent position. New relay reads and writes use current permissions. The current
+object-store URLs can live for 15 minutes after issue. Enforcing revocation on a new
+transfer using such a URL requires checking permissions at the transfer boundary.
+
+This is the target relay contract. Today the node takes `grant`, `revoke` and
+`lease_length` actions, and ExeMem's installed grant index still interprets LastDB roles.
+Cutover requires LastDB to emit signed permission replacements, ExeMem to authorize
+all resource operations against them, and a reader to restore without pending data. A resource under the new permissions
+must have no alternate read path through a database-wide legacy grant.
 
 ## 2. Trust
 
 | Party | Trusted with | Not trusted with |
 |---|---|---|
-| Relay | Routing: who may deposit on a stream, and who may read the database | What counts. It cannot forge, change or count an entry. At worst it withholds |
+| ExeMem | Authenticates the caller and enforces read and write permissions on the requested resource | Record acceptance, moderation and lease enforcement belong to LastDB |
 | Node | Deciding what counts, by `AcceptEntry` over the signed grants and leases | — |
 | Encryption | Keeping content from anyone who should not read it, including proposals from other members | — |
 
@@ -112,11 +130,11 @@ A personal database is this path with no grants: `AcceptEntry` counts only the o
 | No snapshot, and the relay keeps every entry | Snapshot and reclaim, so the relay holds about what the store holds |
 | Files refused | Files, through the spool as in personal |
 
-What stays the same: the wire format of an entry, `AcceptEntry`, grants, leases, proposals and
-their statuses, the relay API, and the app API. What an entry holds changes: a shared write
-carries the personal payload, cites only the entries the store keeps (birth, the grant or lease
-it relies on, the proposal it decides), and a proposal names the stamp of the record it expects,
-not an entry hash. No shared database is in use, so there is no migration (Tom, 2026-11-28).
+LastDB keeps signed grants, leases, proposals and their statuses. A shared write carries the
+personal payload. A published entry cites the public birth and any public grant or lease it
+relies on. A publisher can retain the reference to the private proposal it decided as an
+identifier, outside the dependencies a reader must fetch. A proposal names the stamp of the
+record it expects. No shared database is in use, so there is no migration (Tom, 2026-11-28).
 
 The full history goes away. The node keeps, as signed-log rows in the store: the birth, every
 grant, every lease, each undecided proposal, each decision, the direct entries under a lease that
@@ -139,13 +157,13 @@ Members do not all write directly. Moderation is a role, not a second path:
 | `submit` | Proposals | Only the owner's accepting entry |
 | `write` | Direct entries under a live lease, proposals otherwise | Its direct entries under the lease, and the owner's accepting entries |
 
-ExeMem serves active readers the published log. This includes authorized direct member
-writes and publisher-signed accepted proposals. Only publisher devices can read or
-settle the pending log. A receiving device consumes the streams ExeMem serves it and
+LastDB puts authorized direct writes and publisher-signed accepted proposals in the
+published resource. Its permissions grant members read access there. LastDB grants
+read access to the pending resource only to the owner's key. A receiving device consumes the streams ExeMem serves it and
 verifies the database identity, signer, hash chain, grants and leases as applicable.
 
-The current node waits for every hash cited in `seen_heads`. Before ExeMem enables the
-filter, a published decision must replay from published dependencies alone. A reference
+The current node waits for every hash cited in `seen_heads`. Before LastDB restricts the
+pending resource, a published decision must replay from published dependencies alone. A reference
 to a private proposal can identify it to the publisher without becoming a dependency
 for a reader. A writer that can both propose and write directly must use independent
 private and published positions so a hidden entry cannot leave a gap in the published
@@ -176,11 +194,11 @@ trust gets `submit`.
    the owner and to each moderator (one content key, wrapped for each), and `AcceptEntry`
    counting a decision signed by a current moderator. That changes the entry format and `AcceptEntry`, so it would be a stage of
    its own.
-3. **Removing a member.** ExeMem applies the publisher-signed revoke to every new read and write by
-   that identity, including publisher-stream reads and blob requests. LastDB retains the database
-   read key. A former member keeps the data it already downloaded (Tom, 2026-11-28).
-4. **Groups.** Not needed. People's preset sets a role on each member's grant, and the node and
-   relay see only the grants.
+3. **Removing a member.** LastDB sends revised read and write permissions covering every affected resource.
+   ExeMem enforces those permissions for subsequent requests by that identity. When public
+   reads are enabled, a named read denial overrides the default. LastDB retains the read key. A former member keeps the data it already downloaded (Tom, 2026-11-28).
+4. **Groups.** Not needed. People's preset sets a role on each member's grant in LastDB.
+   ExeMem receives the resulting read and write permissions.
 
 ## 7. Stages
 
@@ -202,5 +220,10 @@ changes the home copies records into a fresh home and updates `../home-format.md
 3. `created_by` the same on every node. The per-part apply rule comes with 2.4.
 4. Snapshot and reclaim for shared databases.
 5. Files in shared databases. Done in #1956.
+
+The relay permission cutover binds the two log positions and their blobs to separate
+resource IDs. LastDB installs the permission map before exposing either ID. Enable
+member reads once a fresh member can restore from the published resource alone and
+the previous database-wide lookup cannot serve private bytes.
 
 Moderators other than the owner are not a stage now (6.2).

@@ -1,0 +1,12 @@
+{
+  "resources": {
+    "224ce8a752b3446aeaf01b3658f93bdfefdc2d93142828207e1a5ec6aedb5fb6": {
+      "read": {
+        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true
+      },
+      "write": {
+        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true
+      }
+    }
+  }
+}

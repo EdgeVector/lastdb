@@ -1,100 +1,61 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Unified database configuration examples",
+  "title": "ExeMem resource permissions",
+  "description": "A complete permission map within one authenticated database scope.",
   "type": "object",
-  "additionalProperties": false,
   "required": [
-    "serveLogs",
-    "configurations"
+    "resources"
   ],
+  "additionalProperties": false,
   "properties": {
-    "$schema": {
-      "type": "string"
-    },
-    "serveLogs": {
-      "description": "The relay applies the first matching class to the authenticated caller. Only a publisher can read pending entries.",
-      "const": {
-        "publisher": [
-          "published",
-          "pending"
-        ],
-        "activeReader": [
-          "published"
-        ],
-        "otherwise": []
-      }
-    },
-    "configurations": {
+    "resources": {
       "type": "object",
-      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/definitions/id"
+      },
       "additionalProperties": {
-        "$ref": "#/definitions/database"
+        "$ref": "#/definitions/resource"
       }
     }
   },
   "definitions": {
-    "database": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "minLength": 64,
+      "maxLength": 64
+    },
+    "resource": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "database",
-        "grants",
-        "leaseLengthMs"
+        "read",
+        "write"
       ],
       "properties": {
-        "database": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[A-Za-z0-9_-]+$"
-        },
-        "grants": {
+        "read": {
           "type": "object",
-          "properties": {
-            "any": {
-              "const": "read"
-            }
+          "propertyNames": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/id"
+              },
+              {
+                "const": "*"
+              }
+            ]
           },
-          "patternProperties": {
-            "^[0-9a-f]{64}$": {
-              "enum": [
-                "read",
-                "submit",
-                "write",
-                "revoked"
-              ]
-            }
-          },
-          "additionalProperties": false
-        },
-        "leaseLengthMs": {
-          "anyOf": [
-            {
-              "type": "null"
-            },
-            {
-              "type": "integer",
-              "minimum": 10000,
-              "maximum": 7776000000
-            }
-          ]
-        }
-      },
-      "if": {
-        "properties": {
-          "database": {
-            "const": "personal"
+          "additionalProperties": {
+            "type": "boolean"
           }
-        }
-      },
-      "then": {
-        "properties": {
-          "grants": {
-            "type": "object",
-            "maxProperties": 0
+        },
+        "write": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/definitions/id"
           },
-          "leaseLengthMs": {
-            "type": "null"
+          "additionalProperties": {
+            "type": "boolean"
           }
         }
       }

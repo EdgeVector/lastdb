@@ -1,34 +1,26 @@
 {
-  "$schema": "./database-configurations.schema.json",
-  "serveLogs": {
-    "publisher": [
-      "published",
-      "pending"
-    ],
-    "activeReader": [
-      "published"
-    ],
-    "otherwise": []
-  },
-  "configurations": {
-    "singleNode": {
-      "database": "personal",
-      "grants": {},
-      "leaseLengthMs": null
-    },
-    "multiDevice": {
-      "database": "personal",
-      "grants": {},
-      "leaseLengthMs": null
-    },
-    "sharedOrOrg": {
-      "database": "team",
-      "grants": {
-        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a": "read",
-        "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c": "submit",
-        "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025": "write"
+  "resources": {
+    "b733f3be7785c1417a70fd7c58f81cf9edb127837c217d8f8507d051b048a4f0": {
+      "read": {
+        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true,
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a": true,
+        "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c": true,
+        "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025": true
       },
-      "leaseLengthMs": 3600000
+      "write": {
+        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true,
+        "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025": true
+      }
+    },
+    "3a2cc6ce67e5e062184c46cc88c3246da30d4204ca3deaec95ba3fe22c464d3c": {
+      "read": {
+        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true
+      },
+      "write": {
+        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true,
+        "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c": true,
+        "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025": true
+      }
     }
   }
 }
