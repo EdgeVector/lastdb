@@ -53,7 +53,7 @@ pub(crate) fn blob_origin(
             }
         }
     }
-    format!("http://{}", listen_addr)
+    format!("http://{listen_addr}")
 }
 
 /// Build a short-lived download URL for `(database_id, sha256)` under `public_base`.
