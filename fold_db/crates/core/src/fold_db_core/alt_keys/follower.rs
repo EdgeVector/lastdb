@@ -4,14 +4,17 @@
 //! the changed records by key in one batch, and writes one sidecar commit
 //! that deletes the old entries, writes the new ones, and moves the mark. The
 //! task then does one step of build or clear work. A record commit only wakes
-//! the task. On a gap, a new change list, or an error, every key builds again.
+//! the task. On a gap, a new change list, or damage to the sidecar itself (a
+//! failed sidecar read or commit, or a row that does not decode), every key
+//! builds again. Any other error, such as a busy node, keeps the high-water
+//! mark and the key states, and the same step runs again after a backoff.
 //!
 //! One task does every sidecar write under `AltKeys.lock`, so each commit
 //! comes from a read taken after the previous commit. A later commit for a
 //! record therefore always reflects a later read of it.
 
 use super::rows::{self, Hw, KeyDef, KeyState, Slot};
-use super::{build, AltKeys, Defs};
+use super::{build, AltKeys, Defs, Retries};
 use crate::db_operations::{Change, ChangePage, DbOperations, CHANGES_PAGE};
 use crate::schema::types::{KeyValue, Schema, SchemaError};
 use crate::schema::SchemaCore;
@@ -58,6 +61,7 @@ async fn run(
     wake: &tokio::sync::Notify,
 ) {
     let (mut reconciled, mut backoff) = (false, FIRST_BACKOFF);
+    let mut retries = Retries::default();
     loop {
         let (Some(a), Some(d), Some(s)) = (alt.upgrade(), db.upgrade(), schemas.upgrade()) else {
             return;
@@ -84,8 +88,12 @@ async fn run(
                 Some(IDLE)
             }
             Err(error) => {
-                tracing::warn!(%error, "the alternate-key follower failed; every declared key builds again");
-                a.stale.store(true, Ordering::Release);
+                if a.home.as_ref().is_some_and(|home| home.take_damaged()) {
+                    tracing::warn!(%error, "the alternate-key sidecar is damaged; every declared key builds again");
+                    a.stale.store(true, Ordering::Release);
+                } else {
+                    retries.failed(&error);
+                }
                 let wait = backoff;
                 backoff = (backoff * 2).min(LAST_BACKOFF);
                 Some(wait)
@@ -120,7 +128,10 @@ async fn step(alt: &AltKeys, db: &DbOperations, schemas: &SchemaCore) -> Result<
     let names: Vec<String> = followed.keys().cloned().collect();
     let limit = if names.is_empty() { 0 } else { CHANGES_PAGE };
     let page = db.changes_after(hw.seq, limit, &names).await?;
-    if alt.stale.swap(false, Ordering::AcqRel) || hw.id.is_empty() || page.gap || page.id != hw.id {
+    // A read through a key can find a damaged row too; it marks the home.
+    let damaged = home.take_damaged();
+    let stale = alt.stale.swap(false, Ordering::AcqRel);
+    if stale || damaged || hw.id.is_empty() || page.gap || page.id != hw.id {
         restart(alt, &home, defs, &page).await?;
         return Ok(true);
     }
@@ -295,7 +306,11 @@ impl Plan {
         let old = home.get_many(keys).await?;
         let mut by_pk: HashMap<String, Option<Slot>> = HashMap::new();
         for ((primary, record), old) in current.into_iter().zip(old) {
-            let old = old.as_deref().map(rows::decode::<Slot>).transpose()?;
+            let old = old
+                .as_deref()
+                .map(rows::decode::<Slot>)
+                .transpose()
+                .inspect_err(|_| home.mark_damaged())?;
             let new = slot_of(recipe, record.as_deref());
             if old == new {
                 continue;

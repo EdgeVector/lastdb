@@ -2,6 +2,7 @@
 
 use super::{AlternateKeyPage, AlternatePage, QueryExecutor, Record};
 use crate::alternate_keys::{self, AlternateEntry};
+use crate::fold_db_core::alt_keys::CATCHING_UP;
 use crate::schema::types::field::HashRangeFilter;
 use crate::schema::types::operations::SortOrder;
 use crate::schema::types::{KeyValue, Query, QueryCursor, Schema, SchemaError};
@@ -10,48 +11,64 @@ use lastdb_model::record_value::StoredRecord;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Read views one sidecar page or count tries. The sidecar is never older
+/// than a read's view of the records, but it can be newer. A record that
+/// moved inside the requested range after the view was taken has no entry
+/// that matches the view, so the page or count is taken again in a new view,
+/// and refused with `alternate key catching up` after the last try.
+const READ_TRIES: usize = 3;
+
 impl QueryExecutor {
+    /// Count in a new read view each try (see [`READ_TRIES`]).
     pub async fn count_alternate_rows(&self, query: &Query) -> Result<usize, SchemaError> {
-        self.in_read_scope(async {
-            let (schema, name) = self.alternate_target(query).await?;
-            if let Some(recipe) = self.alt_keys.declared(&schema.name, name)? {
-                return self.sidecar_count(&schema, name, &recipe, query).await;
+        for _ in 0..READ_TRIES {
+            if let Some(count) = self.in_read_scope(self.count_alternate_once(query)).await? {
+                return Ok(count);
             }
-            require_schema_alternate(&schema, name)?;
-            let filter = query
-                .filter
-                .as_ref()
-                .ok_or_else(|| alternate_keys::invalid("alternate count requires a key"))?;
-            let store = self.db_ops.records();
-            let (mut after, mut count) = (None, 0usize);
-            loop {
-                let entries = store
-                    .select_alternate_entries(&schema, name, filter, after.as_ref(), 128)
-                    .await?;
-                let addrs = entries
-                    .iter()
-                    .map(|e| store.record_key(&schema, &e.primary))
-                    .collect::<Result<Vec<_>, _>>()?;
-                for (e, r) in entries.iter().zip(store.read_records(&addrs).await?) {
-                    if !r.is_some_and(|r| {
-                        r.is_live()
-                            && r.alternates.get(name).and_then(Option::as_ref) == Some(&e.matched)
-                    }) {
-                        return Err(alternate_keys::invalid(
-                            "alternate count found an entry without its current primary record",
-                        ));
-                    }
+        }
+        Err(SchemaError::Blocked(CATCHING_UP.into()))
+    }
+
+    /// One count in one read view. `None` when a record moved inside the
+    /// requested range of a sidecar key during the count.
+    async fn count_alternate_once(&self, query: &Query) -> Result<Option<usize>, SchemaError> {
+        let (schema, name) = self.alternate_target(query).await?;
+        if let Some(recipe) = self.alt_keys.declared(&schema.name, name)? {
+            return self.sidecar_count(&schema, name, &recipe, query).await;
+        }
+        require_schema_alternate(&schema, name)?;
+        let filter = query
+            .filter
+            .as_ref()
+            .ok_or_else(|| alternate_keys::invalid("alternate count requires a key"))?;
+        let store = self.db_ops.records();
+        let (mut after, mut count) = (None, 0usize);
+        loop {
+            let entries = store
+                .select_alternate_entries(&schema, name, filter, after.as_ref(), 128)
+                .await?;
+            let addrs = entries
+                .iter()
+                .map(|e| store.record_key(&schema, &e.primary))
+                .collect::<Result<Vec<_>, _>>()?;
+            for (e, r) in entries.iter().zip(store.read_records(&addrs).await?) {
+                if !r.is_some_and(|r| {
+                    r.is_live()
+                        && r.alternates.get(name).and_then(Option::as_ref) == Some(&e.matched)
+                }) {
+                    return Err(alternate_keys::invalid(
+                        "alternate count found an entry without its current primary record",
+                    ));
                 }
-                count = count
-                    .checked_add(entries.len())
-                    .ok_or_else(|| alternate_keys::invalid("alternate count overflow"))?;
-                if entries.len() < 128 {
-                    return Ok(count);
-                }
-                after = entries.last().cloned();
             }
-        })
-        .await
+            count = count
+                .checked_add(entries.len())
+                .ok_or_else(|| alternate_keys::invalid("alternate count overflow"))?;
+            if entries.len() < 128 {
+                return Ok(Some(count));
+            }
+            after = entries.last().cloned();
+        }
     }
 
     pub async fn query_alternate_page(
@@ -60,20 +77,18 @@ impl QueryExecutor {
         limit: usize,
         cursor: Option<QueryCursor>,
     ) -> Result<AlternatePage, SchemaError> {
-        self.in_read_scope(async {
-            let checked = self.read_alternate_entries(query, limit, cursor).await?;
-            Ok(AlternatePage {
-                values: checked
-                    .records
-                    .into_iter()
-                    .map(|(k, r)| (k, Record::from_stored(&r)))
-                    .collect(),
-                entries: checked.entries,
-                has_more: checked.has_more,
-                comparison: checked.comparison,
-            })
+        let checked = self.alternate_entries(query, limit, cursor).await?;
+        Ok(AlternatePage {
+            values: checked
+                .records
+                .into_iter()
+                .map(|(k, r)| (k, Record::from_stored(&r)))
+                .collect(),
+            entries: checked.entries,
+            has_more: checked.has_more,
+            comparison: checked.comparison,
+            resume: checked.resume,
         })
-        .await
     }
 
     /// The same page as `query_alternate_page`, with the same checks of each
@@ -84,25 +99,41 @@ impl QueryExecutor {
         limit: usize,
         cursor: Option<QueryCursor>,
     ) -> Result<AlternateKeyPage, SchemaError> {
-        self.in_read_scope(async {
-            let checked = self.read_alternate_entries(query, limit, cursor).await?;
-            Ok(AlternateKeyPage {
-                entries: checked.entries,
-                has_more: checked.has_more,
-                comparison: checked.comparison,
-            })
+        let checked = self.alternate_entries(query, limit, cursor).await?;
+        Ok(AlternateKeyPage {
+            entries: checked.entries,
+            has_more: checked.has_more,
+            comparison: checked.comparison,
+            resume: checked.resume,
         })
-        .await
+    }
+
+    /// One page, taken in a new read view each try (see [`READ_TRIES`]).
+    async fn alternate_entries(
+        &self,
+        query: Query,
+        limit: usize,
+        cursor: Option<QueryCursor>,
+    ) -> Result<CheckedEntries, SchemaError> {
+        for _ in 0..READ_TRIES {
+            let read = self.read_alternate_entries(query.clone(), limit, cursor.clone());
+            if let Some(checked) = self.in_read_scope(read).await? {
+                return Ok(checked);
+            }
+        }
+        Err(SchemaError::Blocked(CATCHING_UP.into()))
     }
 
     /// One page of alternate entries and their primary records. Each entry must
     /// name a live primary record whose stored alternate address is the entry.
+    /// `None` when a record moved inside the requested range of a sidecar key
+    /// during the read.
     async fn read_alternate_entries(
         &self,
         mut query: Query,
         limit: usize,
         cursor: Option<QueryCursor>,
-    ) -> Result<CheckedEntries, SchemaError> {
+    ) -> Result<Option<CheckedEntries>, SchemaError> {
         let (schema, name) = self.alternate_target(&query).await?;
         let name = name.to_owned();
         if let Some(recipe) = self.alt_keys.declared(&schema.name, &name)? {
@@ -141,12 +172,14 @@ impl QueryExecutor {
         entries.truncate(limit);
         let records = self.primary_records(query, &entries).await?;
         check_entries(&entries, &records, &name)?;
-        Ok(CheckedEntries {
+        let resume = entries.last().cloned();
+        Ok(Some(CheckedEntries {
             entries,
             records,
             has_more,
             comparison,
-        })
+            resume,
+        }))
     }
 
     pub(super) async fn primary_records(
@@ -216,6 +249,7 @@ pub(super) struct CheckedEntries {
     pub(super) records: HashMap<KeyValue, Arc<StoredRecord>>,
     pub(super) has_more: bool,
     pub(super) comparison: String,
+    pub(super) resume: Option<AlternateEntry>,
 }
 
 /// An alternate entry is a link; the primary record is the truth.

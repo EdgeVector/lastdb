@@ -26,6 +26,9 @@ pub struct AlternatePage {
     pub entries: Vec<AlternateEntry>,
     pub has_more: bool,
     pub comparison: String,
+    /// The entry the next page starts after. It can be an entry that this
+    /// page left out because it no longer matches its record.
+    pub resume: Option<AlternateEntry>,
 }
 
 pub struct QueryExecutor {
@@ -63,6 +66,8 @@ pub struct AlternateKeyPage {
     pub entries: Vec<AlternateEntry>,
     pub has_more: bool,
     pub comparison: String,
+    /// The entry the next page starts after, as in [`AlternatePage`].
+    pub resume: Option<AlternateEntry>,
 }
 
 fn exposed_metadata(meta: &StoredMeta) -> Option<HashMap<String, String>> {

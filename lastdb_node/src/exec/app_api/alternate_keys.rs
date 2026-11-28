@@ -4,7 +4,8 @@
 //! The keys live in the store's local sidecar (`data/local/alt-keys/`), not
 //! in the schema, the records, the cloud log, or a snapshot. A `PUT` replaces
 //! the schema's whole key set and is idempotent. On the app socket the call
-//! takes the same grant as `declare_schema`: the `databases` extension.
+//! takes the `databases` extension, and the app's write grant for the schema
+//! (`PUT`) or its read grant (`GET`). The owner socket is not limited.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +15,9 @@ use schema_types::alternate_key_recipe::{AlternateKeyRecipe, AlternateKeySet};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{bad, database, fail, ok, require_exact_name, require_extension};
+use super::{
+    bad, database, fail, ok, require_exact_name, require_extension, require_read, require_write,
+};
 use crate::exec::reply::HostError;
 use crate::exec::schema_routes::resolve_schema_name;
 use crate::exec::wire::query_value;
@@ -51,7 +54,7 @@ async fn declare(host: &Host, body: &[u8]) -> Result<Value, HostError> {
     let request: DeclareBody = serde_json::from_slice(body)
         .map_err(|error| bad(format!("invalid /v1/x/alternate-keys body: {error}")))?;
     database::alternate_keys_in(request.database.as_deref(), host, async {
-        let schema = schema_name(host, &request.schema)?;
+        let schema = schema_name(host, &request.schema, require_write)?;
         let set = AlternateKeySet {
             schema: schema.clone(),
             keys: request.keys.clone(),
@@ -68,18 +71,25 @@ async fn status(host: &Host, target: &str) -> Result<Value, HostError> {
         .ok_or_else(|| bad("the schema query parameter is required"))?;
     let selector = query_value(target, "database");
     database::alternate_keys_in(selector.as_deref(), host, async {
-        let schema = schema_name(host, &requested)?;
+        let schema = schema_name(host, &requested, require_read)?;
         let keys = host.records().alternate_key_status(&schema).await?;
         Ok(reply(&schema, &keys))
     })
     .await
 }
 
-/// The schema's runtime name. On the app socket the name must be exact.
-fn schema_name(host: &Host, name: &str) -> Result<String, HostError> {
+/// The schema's runtime name. On the app socket the app's grant must allow
+/// the schema (`grant`: the write grant for a declaration, the read grant for
+/// the status), and the name must be exact.
+fn schema_name(
+    host: &Host,
+    name: &str,
+    grant: fn(&str) -> Result<(), HostError>,
+) -> Result<String, HostError> {
     if name.is_empty() {
         return Err(bad("a schema name must not be empty"));
     }
+    grant(name)?;
     require_exact_name(host, name)?;
     Ok(resolve_schema_name(host, name)?.unwrap_or_else(|| name.to_owned()))
 }

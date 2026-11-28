@@ -179,7 +179,9 @@ impl AlternateKeyRecipe {
                 (Some(field), None) => fields.get(field).and_then(text_of),
                 (None, _) => primary_range.filter(|r| valid_text(r)).map(str::to_owned),
             };
-            let Some(value) = value else {
+            // A part with the separator in it has no text, so two parts never
+            // join into the text of other parts.
+            let Some(value) = value.filter(|v| !v.contains(RANGE_SEPARATOR)) else {
                 return absent();
             };
             parts.push(value);
