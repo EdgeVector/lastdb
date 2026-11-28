@@ -132,8 +132,25 @@ impl RelayClient {
 
     /// Send `request` to the route of `E` and parse its 200 answer.
     async fn call<E: Endpoint>(&self, request: &E::Request) -> Result<E::Answer, String> {
-        let path = E::ROUTE.path();
-        let database_id = E::database_id(request);
+        self.post(E::ROUTE.path(), E::database_id(request), request)
+            .await
+    }
+
+    /// Send an authenticated, device-bound scoped relay control request.
+    pub async fn permissions<R: relay_protocol::permissions::request::ControlRequest>(
+        &self,
+        request: &R,
+    ) -> Result<R::Reply, String> {
+        self.post(R::ROUTE.path(), request.database().as_str(), request)
+            .await
+    }
+
+    async fn post<T: serde::Serialize, A: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        database_id: &str,
+        request: &T,
+    ) -> Result<A, String> {
         let raw = serde_json::to_vec(request).map_err(|_| "cannot encode relay body")?;
         let url = format!("{}{path}", self.base);
         let mut retried = 0u32;
@@ -261,18 +278,19 @@ fn sign_headers(
         .map_or_else(|_| "0".into(), |d| d.as_secs().to_string());
     let nonce = hex_lower(&rand_32());
     let body_hash = hex_lower(&Sha256::digest(body));
-    let message = relay_protocol::signed_message(
+    let (version, message) = relay_protocol::permissions::request::signing_input(
         path,
         node_key_hex,
         database_id,
+        device_id,
         &body_hash,
         &issued_at,
         &nonce,
-    );
+    )?;
     let sig = sign(key, message.as_bytes());
     let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sig);
     Ok(vec![
-        (headers::PROTOCOL, relay_protocol::PROTOCOL.into()),
+        (headers::PROTOCOL, version.into()),
         (headers::NODE_KEY, node_key_hex.to_owned()),
         (headers::DATABASE_ID, database_id.to_owned()),
         (headers::DEVICE_ID, device_id.to_owned()),

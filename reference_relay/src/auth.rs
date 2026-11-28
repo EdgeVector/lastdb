@@ -8,7 +8,7 @@ use axum::http::HeaderMap;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use mutation_log::NodeKey;
-use relay_protocol::{headers, signed_message, PROTOCOL};
+use relay_protocol::headers;
 use sha2::{Digest, Sha256};
 
 use crate::error::{ApiError, ApiResult};
@@ -33,12 +33,13 @@ impl Caller {
 }
 
 /// Verify the protocol's request headers ([`relay_protocol::headers`]) over the raw request body
-/// for `path`. The signature covers [`signed_message`].
+/// for `path`. The protocol selects the signed fields for that route.
 pub(crate) fn verify_request(map: &HeaderMap, path: &str, body: &[u8]) -> ApiResult<Caller> {
     let protocol = header(map, headers::PROTOCOL)?;
-    if protocol != PROTOCOL {
+    if protocol != relay_protocol::permissions::request::version_for_path(path) {
         return Err(ApiError::upgrade_required("request.protocol"));
     }
+
     let node_key = header(map, headers::NODE_KEY)?;
     let database_id = header(map, headers::DATABASE_ID)?;
     let device_id = header(map, headers::DEVICE_ID)?;
@@ -48,14 +49,16 @@ pub(crate) fn verify_request(map: &HeaderMap, path: &str, body: &[u8]) -> ApiRes
     validate_formats(&node_key, &database_id, &device_id, &issued_at, &nonce)?;
     check_skew(&issued_at)?;
     let body_hash = hex_lower(&Sha256::digest(body));
-    let message = signed_message(
+    let (_, message) = relay_protocol::permissions::request::signing_input(
         path,
         &node_key,
         &database_id,
+        &device_id,
         &body_hash,
         &issued_at,
         &nonce,
-    );
+    )
+    .map_err(ApiError::unauthorized)?;
     let vk = verifying_key_hex(&node_key)?;
     let sig = decode_signature(&signature)?;
     verify(&vk, &sig, message.as_bytes()).map_err(|_| ApiError::unauthorized("signature"))?;

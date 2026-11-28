@@ -197,18 +197,19 @@ fn sign_headers(
         .map_or_else(|_| "0".into(), |d| d.as_secs().to_string());
     let nonce = hex_lower(&rand_32());
     let body_hash = hex_lower(&Sha256::digest(body));
-    let message = relay_protocol::signed_message(
+    let (version, message) = relay_protocol::permissions::request::signing_input(
         path,
         node_key_hex,
         database_id,
+        device_id,
         &body_hash,
         &issued_at,
         &nonce,
-    );
+    )?;
     let sig = sign(key, message.as_bytes());
     let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sig);
     Ok(vec![
-        (headers::PROTOCOL, relay_protocol::PROTOCOL.into()),
+        (headers::PROTOCOL, version.into()),
         (headers::NODE_KEY, node_key_hex.to_owned()),
         (headers::DATABASE_ID, database_id.to_owned()),
         (headers::DEVICE_ID, device_id.to_owned()),

@@ -31,6 +31,7 @@ pub(crate) struct AppState {
     pub(crate) listen_addr: std::net::SocketAddr,
     pub(crate) secret: Vec<u8>,
     pub(crate) grants: Mutex<GrantIndex>,
+    pub(crate) permission_lock: Mutex<()>,
     pub(crate) trim_lock: Mutex<()>,
     /// A commit of a blob and a drop of blobs do not run beside each other.
     pub(crate) blob_lock: Mutex<()>,

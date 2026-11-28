@@ -110,3 +110,96 @@ pub struct AccessReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_until: Option<Instant>,
 }
+
+/// The one signing preimage selector shared by node clients and both relay implementations.
+/// Preserve the established v1 signing bytes, and refuse unknown routes.
+pub fn signing_input(
+    path: &str,
+    node_key: &str,
+    database_id: &str,
+    device_id: &str,
+    body_hash: &str,
+    issued_at: &str,
+    nonce: &str,
+) -> Result<(&'static str, String), &'static str> {
+    if let Some(route) = ControlRoute::from_path(path) {
+        let address = RequestAddress {
+            node_key: node_key.to_owned().try_into().map_err(|_| "node_key")?,
+            database_id: database_id
+                .to_owned()
+                .try_into()
+                .map_err(|_| "database_id")?,
+            device_id: device_id.to_owned().try_into().map_err(|_| "device_id")?,
+            issued_at: issued_at.to_owned().try_into().map_err(|_| "issued_at")?,
+            nonce: nonce.to_owned().try_into().map_err(|_| "nonce")?,
+        };
+        let digest = body_hash.to_owned().try_into().map_err(|_| "body")?;
+        return Ok((VERSION, route.signed_message(&address, &digest)));
+    }
+    crate::Route::from_path(path).ok_or("request.route")?;
+    Ok((
+        crate::PROTOCOL,
+        crate::signed_message(path, node_key, database_id, body_hash, issued_at, nonce),
+    ))
+}
+
+/// A typed request the common signed HTTP client can send to a control endpoint.
+pub trait ControlRequest: Serialize {
+    type Reply: serde::de::DeserializeOwned;
+    const ROUTE: ControlRoute;
+    fn database(&self) -> &Id;
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegisteredDatabase {
+    pub database_id: Id,
+    pub authority: Id,
+}
+
+macro_rules! control {
+    ($request:ty, $reply:ty, $route:ident, $this:ident, $db:expr) => {
+        impl ControlRequest for $request {
+            type Reply = $reply;
+            const ROUTE: ControlRoute = ControlRoute::$route;
+            fn database(&$this) -> &Id { $db }
+        }
+    };
+}
+
+control!(
+    RegisterDatabase,
+    RegisteredDatabase,
+    Register,
+    self,
+    &self.database_id
+);
+control!(
+    super::SignedUpdate,
+    UpdateReceipt,
+    Apply,
+    self,
+    &self.update.database_id
+);
+control!(
+    RenewPermissions,
+    RenewalReceipt,
+    Renew,
+    self,
+    &self.database_id
+);
+control!(
+    CurrentAccess,
+    AccessReceipt,
+    CurrentAccess,
+    self,
+    &self.database_id
+);
+
+#[must_use]
+pub fn version_for_path(path: &str) -> &'static str {
+    if ControlRoute::from_path(path).is_some() {
+        VERSION
+    } else {
+        crate::PROTOCOL
+    }
+}

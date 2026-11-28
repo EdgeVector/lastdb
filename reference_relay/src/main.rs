@@ -17,6 +17,7 @@ mod grant_index;
 mod grant_load;
 mod handlers;
 mod heads;
+mod permissions;
 mod presign;
 mod refusal;
 mod request_log;
@@ -145,6 +146,7 @@ async fn run() -> Result<(), String> {
         listen_addr: addr,
         secret,
         grants: Mutex::new(grants),
+        permission_lock: Mutex::new(()),
         trim_lock: Mutex::new(()),
         blob_lock: Mutex::new(()),
         max_blob_bytes: cli.max_blob_bytes,
@@ -153,7 +155,15 @@ async fn run() -> Result<(), String> {
         upload_fault: cli.upload_fault,
         upload_fault_done: std::sync::atomic::AtomicBool::new(false),
     });
+    use relay_protocol::permissions::request::ControlRoute;
     let mut app = Router::new()
+        .route(ControlRoute::Register.path(), post(permissions::handle))
+        .route(ControlRoute::Apply.path(), post(permissions::handle))
+        .route(ControlRoute::Renew.path(), post(permissions::handle))
+        .route(
+            ControlRoute::CurrentAccess.path(),
+            post(permissions::handle),
+        )
         .route(
             Route::LogAppend.path(),
             post(log_append).layer(middleware::from_fn(run_detached)),
@@ -217,9 +227,15 @@ async fn announce_revision(
     request: Request,
     next: Next,
 ) -> Response {
-    let protocol = Route::from_path(request.uri().path()).is_some();
+    let path = request.uri().path();
+    let revision = if relay_protocol::permissions::request::ControlRoute::from_path(path).is_some()
+    {
+        Some(HeaderValue::from_static("2.0"))
+    } else {
+        announced.filter(|_| Route::from_path(path).is_some())
+    };
     let mut response = next.run(request).await;
-    if let Some(value) = announced.filter(|_| protocol) {
+    if let Some(value) = revision {
         response
             .headers_mut()
             .insert(relay_protocol::answer_headers::REVISION, value);
