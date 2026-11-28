@@ -218,9 +218,16 @@ GET /v1/x/alternate-keys?schema=notes/Note&database=work
   read can see; past that it is refused with `invalid_request` and the message
   `alternate key catching up`. A read through a key that is still building is
   refused with `alternate key building`. Each entry is checked against its
-  record: the key value is computed again, and an entry that no longer matches
-  is left out. A page whose examined entries were all left out comes back
-  empty with `has_more` and a cursor past them; read on with that cursor.
+  record in the read's view: the key value is computed again, and an entry
+  that does not match is left out. A page whose examined entries were all left
+  out comes back empty with `has_more` and a cursor past them; read on with
+  that cursor.
+- The sidecar can be newer than the read's view. When a record's value in the
+  view lies inside the requested range but its entry has moved to another
+  value, LastDB reads the page again in a new view, up to 3 times, then
+  refuses it with `alternate key catching up`. A count works the same way.
+  Every record in one reply comes from one view. A record that is deleted, or
+  moves out of the requested range, while the read runs can be left out.
 - A key name that the schema also declares is read from this declaration.
   Writes still keep the schema's own entries for that name, through
   `alternates` in each write.

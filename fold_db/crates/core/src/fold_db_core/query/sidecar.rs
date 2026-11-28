@@ -1,9 +1,22 @@
 //! Reads through an alternate key that the local sidecar declares.
 //!
 //! The read first waits until the sidecar holds every change up to the change
-//! list head of its own view. Each entry is then checked against its record:
-//! the key value is computed again from the record's fields, and an entry that
-//! no longer matches is left out.
+//! list head of its own view, so the sidecar is never older than the view. It
+//! can be newer. Each entry is then checked against the record in the view:
+//! the key value is computed again from the record's fields.
+//!
+//! - It matches the entry: the record is kept.
+//! - The record is absent or not live in the view, or its value in the view
+//!   lies outside the requested range: the record did not match in the view,
+//!   so the entry is left out.
+//! - Its value in the view is another value inside the requested range: the
+//!   record moved inside the range after the view was taken, and its entry
+//!   for the view's value is gone. The page cannot be complete in this view,
+//!   so the caller reads it again in a new view.
+//!
+//! Every record in a reply comes from the one view of that try. A record that
+//! matched in the view but was deleted, or moved out of the requested range,
+//! after the view was taken is left out.
 
 use super::alternate::{parse_alternate_cursor, CheckedEntries};
 use super::QueryExecutor;
@@ -21,12 +34,22 @@ const MAX_ROUNDS: usize = 16;
 /// Entries one count step reads.
 const COUNT_PAGE: usize = 128;
 
-/// The key a read goes through, and the end of its rows.
+/// The key a read goes through, and the rows of the requested range.
 struct Target<'a> {
     schema: &'a str,
     name: &'a str,
     recipe: &'a AlternateKeyRecipe,
+    /// The first row of the requested range, after any cursor.
+    from: Vec<u8>,
     end: Vec<u8>,
+}
+
+/// What the check of one entry against the record in the view found.
+enum Check {
+    Keep,
+    LeaveOut,
+    /// The record moved inside the requested range after the view was taken.
+    Moved,
 }
 
 /// The entries that still match their records.
@@ -40,6 +63,8 @@ struct Matched {
     next: Vec<u8>,
     /// The last entry examined, kept or left out.
     last: Option<AlternateEntry>,
+    /// A record moved inside the requested range; see [`Check::Moved`].
+    moved: bool,
 }
 
 impl QueryExecutor {
@@ -51,7 +76,7 @@ impl QueryExecutor {
         mut query: Query,
         limit: usize,
         cursor: Option<QueryCursor>,
-    ) -> Result<CheckedEntries, SchemaError> {
+    ) -> Result<Option<CheckedEntries>, SchemaError> {
         query.key_name = None;
         let filter = query
             .filter
@@ -77,11 +102,15 @@ impl QueryExecutor {
             schema: &schema.name,
             name,
             recipe,
+            from: start.clone(),
             end,
         };
         let mut found = self
             .matching_entries(&target, &query, start, limit.saturating_add(1))
             .await?;
+        if found.moved {
+            return Ok(None);
+        }
         let has_more = found.entries.len() > limit || !found.exhausted;
         // A full page continues after its last entry. A short page continues
         // after the last entry examined, so a page of entries that no longer
@@ -99,13 +128,13 @@ impl QueryExecutor {
         }
         let kept: HashSet<&KeyValue> = found.entries.iter().map(|e| &e.primary).collect();
         found.records.retain(|key, _| kept.contains(key));
-        Ok(CheckedEntries {
+        Ok(Some(CheckedEntries {
             entries: found.entries,
             records: found.records,
             has_more,
             comparison,
             resume,
-        })
+        }))
     }
 
     pub(super) async fn sidecar_count(
@@ -114,7 +143,7 @@ impl QueryExecutor {
         name: &str,
         recipe: &AlternateKeyRecipe,
         query: &Query,
-    ) -> Result<usize, SchemaError> {
+    ) -> Result<Option<usize>, SchemaError> {
         let filter = query
             .filter
             .as_ref()
@@ -127,6 +156,7 @@ impl QueryExecutor {
             schema: &schema.name,
             name,
             recipe,
+            from: start.clone(),
             end,
         };
         let mut count = 0usize;
@@ -134,11 +164,14 @@ impl QueryExecutor {
             let found = self
                 .matching_entries(&target, &primary, start, COUNT_PAGE)
                 .await?;
+            if found.moved {
+                return Ok(None);
+            }
             count = count
                 .checked_add(found.entries.len())
                 .ok_or_else(|| alternate_keys::invalid("alternate count overflow"))?;
             if found.exhausted {
-                return Ok(count);
+                return Ok(Some(count));
             }
             start = found.next;
         }
@@ -150,7 +183,8 @@ impl QueryExecutor {
         self.alt_keys.wait_caught_up(&head.id, head.head).await
     }
 
-    /// Up to `want` entries from `start` whose records still give their key value.
+    /// Up to `want` entries from `start` whose records in the view give their
+    /// key value. It stops at the first record that moved.
     async fn matching_entries(
         &self,
         target: &Target<'_>,
@@ -174,15 +208,20 @@ impl QueryExecutor {
             }
             let records = self.primary_records(query.clone(), &found).await?;
             for entry in found {
-                let Some(record) = records
-                    .get(&entry.primary)
-                    .filter(|r| still_matches(target.recipe, r, &entry.matched))
-                else {
-                    continue;
-                };
-                out.records
-                    .insert(entry.primary.clone(), Arc::clone(record));
-                out.entries.push(entry);
+                let record = records.get(&entry.primary);
+                match check(target, record.map(Arc::as_ref), &entry) {
+                    Check::Keep => {}
+                    Check::LeaveOut => continue,
+                    Check::Moved => {
+                        out.moved = true;
+                        return Ok(out);
+                    }
+                }
+                if let Some(record) = record {
+                    out.records
+                        .insert(entry.primary.clone(), Arc::clone(record));
+                    out.entries.push(entry);
+                }
             }
             if out.exhausted || out.entries.len() >= want {
                 break;
@@ -193,13 +232,25 @@ impl QueryExecutor {
     }
 }
 
-/// True when the live record still gives the key value `matched`.
-fn still_matches(recipe: &AlternateKeyRecipe, record: &StoredRecord, matched: &KeyValue) -> bool {
-    record.is_live()
-        && match recipe.compute(&record.fields, record.key.range.as_deref()) {
-            KeyOutcome::Entry { hash, range } => {
-                matched.hash.as_deref() == Some(hash.as_str()) && matched.range == range
-            }
-            KeyOutcome::Omitted | KeyOutcome::Missing => false,
-        }
+/// Check one entry against its record in the view.
+fn check(target: &Target<'_>, record: Option<&StoredRecord>, entry: &AlternateEntry) -> Check {
+    let Some(record) = record.filter(|r| r.is_live()) else {
+        return Check::LeaveOut;
+    };
+    let KeyOutcome::Entry { hash, range } = target
+        .recipe
+        .compute(&record.fields, record.key.range.as_deref())
+    else {
+        return Check::LeaveOut;
+    };
+    let value = KeyValue::new(Some(hash), range);
+    if value == entry.matched {
+        return Check::Keep;
+    }
+    let row = rows::ak_key(target.schema, target.name, &value, &entry.primary).into_bytes();
+    if row >= target.from && row < target.end {
+        Check::Moved
+    } else {
+        Check::LeaveOut
+    }
 }

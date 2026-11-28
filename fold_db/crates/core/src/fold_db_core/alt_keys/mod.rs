@@ -33,8 +33,8 @@ use tokio::sync::{watch, Mutex, Notify};
 
 /// The longest a read waits for the sidecar to reach the change list head.
 const CATCH_UP: Duration = Duration::from_secs(2);
-/// Most definition rows one store loads.
-const MAX_DEFS: usize = 4096;
+/// Definition rows one load page reads.
+const DEFS_PAGE: usize = 1024;
 /// The most often the follower logs a step it runs again.
 const WARN_EVERY: Duration = Duration::from_secs(60);
 
@@ -271,21 +271,29 @@ impl Retries {
     }
 }
 
+/// Every definition row, page by page, and the high-water mark.
 async fn load(home: &Arc<SidecarHome>) -> Result<(Defs, Hw), SchemaError> {
     let prefix = rows::DEF_PREFIX;
-    let found = home
-        .range(
-            prefix.as_bytes().to_vec(),
-            rows::prefix_end(prefix),
-            MAX_DEFS,
-        )
-        .await?;
+    let (mut start, end) = (prefix.as_bytes().to_vec(), rows::prefix_end(prefix));
     let mut defs = Defs::new();
-    for (key, value) in found {
-        if let Some((schema, name)) = rows::parse_def_key(&key) {
-            defs.entry(schema)
-                .or_default()
-                .insert(name, rows::decode(&value)?);
+    loop {
+        let found = home.range(start, end.clone(), DEFS_PAGE).await?;
+        let full = found.len() == DEFS_PAGE;
+        let mut last = None;
+        for (key, value) in found {
+            if let Some((schema, name)) = rows::parse_def_key(&key) {
+                defs.entry(schema)
+                    .or_default()
+                    .insert(name, rows::decode(&value)?);
+            }
+            last = Some(key);
+        }
+        match last.filter(|_| full) {
+            Some(key) => {
+                start = key.into_bytes();
+                start.push(0);
+            }
+            None => break,
         }
     }
     let hw = home.get_many(vec![rows::HW_KEY.to_owned()]).await?;
