@@ -28,16 +28,20 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{watch, Mutex, Notify};
 
 /// The longest a read waits for the sidecar to reach the change list head.
 const CATCH_UP: Duration = Duration::from_secs(2);
 /// Most definition rows one store loads.
 const MAX_DEFS: usize = 4096;
+/// The most often the follower logs a step it runs again.
+const WARN_EVERY: Duration = Duration::from_secs(60);
 
 pub(crate) const BUILDING: &str = "alternate key building";
 pub(crate) const CATCHING_UP: &str = "alternate key catching up";
+/// A page found no entry that still matches and could not move its cursor.
+pub(crate) const PAGE_FILTERED: &str = "alternate key page filtered; retry";
 const UNAVAILABLE: &str = "the alternate-key sidecar of this store is unavailable";
 
 type Defs = BTreeMap<String, BTreeMap<String, KeyDef>>;
@@ -161,8 +165,13 @@ impl AltKeys {
         end: Vec<u8>,
         limit: usize,
     ) -> Result<Vec<AlternateEntry>, SchemaError> {
-        let rows = self.home()?.range(start, end, limit).await?;
-        rows.iter().map(|(_, value)| rows::decode(value)).collect()
+        let home = self.home()?;
+        let found = home.range(start, end, limit).await?;
+        found
+            .iter()
+            .map(|(_, value)| rows::decode(value))
+            .collect::<Result<_, _>>()
+            .inspect_err(|_| home.mark_damaged())
     }
 
     /// Replace the key set of `schema`. A new or changed key builds; a removed
@@ -236,6 +245,29 @@ impl AltKeys {
                 tracing::warn!(%error, "the alternate-key sidecar did not close cleanly");
             }
         }
+    }
+}
+
+/// Rate-limited logs of the steps the follower runs again.
+#[derive(Default)]
+struct Retries {
+    logged: Option<Instant>,
+    /// Steps that failed since the last log.
+    unlogged: u64,
+}
+
+impl Retries {
+    fn failed(&mut self, error: &SchemaError) {
+        if self.logged.is_some_and(|at| at.elapsed() < WARN_EVERY) {
+            self.unlogged += 1;
+            return;
+        }
+        tracing::warn!(
+            %error,
+            earlier = self.unlogged,
+            "an alternate-key follower step failed; the same step runs again"
+        );
+        (self.logged, self.unlogged) = (Some(Instant::now()), 0);
     }
 }
 

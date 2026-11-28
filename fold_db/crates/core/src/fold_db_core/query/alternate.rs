@@ -71,6 +71,7 @@ impl QueryExecutor {
                 entries: checked.entries,
                 has_more: checked.has_more,
                 comparison: checked.comparison,
+                resume: checked.resume,
             })
         })
         .await
@@ -90,6 +91,7 @@ impl QueryExecutor {
                 entries: checked.entries,
                 has_more: checked.has_more,
                 comparison: checked.comparison,
+                resume: checked.resume,
             })
         })
         .await
@@ -141,11 +143,13 @@ impl QueryExecutor {
         entries.truncate(limit);
         let records = self.primary_records(query, &entries).await?;
         check_entries(&entries, &records, &name)?;
+        let resume = entries.last().cloned();
         Ok(CheckedEntries {
             entries,
             records,
             has_more,
             comparison,
+            resume,
         })
     }
 
@@ -216,6 +220,7 @@ pub(super) struct CheckedEntries {
     pub(super) records: HashMap<KeyValue, Arc<StoredRecord>>,
     pub(super) has_more: bool,
     pub(super) comparison: String,
+    pub(super) resume: Option<AlternateEntry>,
 }
 
 /// An alternate entry is a link; the primary record is the truth.

@@ -197,7 +197,9 @@ GET /v1/x/alternate-keys?schema=notes/Note&database=work
 - The hash is a `literal` or a `field`. The range is a list of parts joined by
   `#`. A part is a `field`, a `field` with `"order": "newest_first"`, or
   `"primary_range": true` (the record's own primary range, for a schema with a
-  `hash_range` key). A key with no range parts has no range.
+  `hash_range` key). A key with no range parts has no range. A range part
+  whose text contains `#` has no text, so the joined parts of two records
+  never collide and a prefix never matches inside a part.
 - The text of a field is a nonempty string as written, a number in its JSON
   form, or `true` or `false`. Null, an empty string, an array, an object, and
   text with a NUL have no text.
@@ -217,12 +219,14 @@ GET /v1/x/alternate-keys?schema=notes/Note&database=work
   `alternate key catching up`. A read through a key that is still building is
   refused with `alternate key building`. Each entry is checked against its
   record: the key value is computed again, and an entry that no longer matches
-  is left out.
+  is left out. A page whose examined entries were all left out comes back
+  empty with `has_more` and a cursor past them; read on with that cursor.
 - A key name that the schema also declares is read from this declaration.
   Writes still keep the schema's own entries for that name, through
   `alternates` in each write.
-- On the app socket the call takes the grant `declare_schema` takes: the
-  `databases` extension. The schema name must be exact.
+- On the app socket the call takes the `databases` extension. `PUT` also takes
+  the app's write grant for the schema, and `GET` its read grant, as `/v1/read`
+  does. The schema name must be exact. The owner socket is not limited.
 - `database` selects an owned database. A received database is `not_found`
   with the message `a received database is not served by /v1/x/alternate-keys`.
 

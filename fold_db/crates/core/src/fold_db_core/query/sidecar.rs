@@ -8,7 +8,7 @@
 use super::alternate::{parse_alternate_cursor, CheckedEntries};
 use super::QueryExecutor;
 use crate::alternate_keys::{self, AlternateEntry};
-use crate::fold_db_core::alt_keys::{rows, CATCHING_UP};
+use crate::fold_db_core::alt_keys::{rows, PAGE_FILTERED};
 use crate::schema::types::{KeyValue, Query, QueryCursor, Schema, SchemaError};
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::record_value::StoredRecord;
@@ -38,6 +38,8 @@ struct Matched {
     exhausted: bool,
     /// The first row after the last one examined.
     next: Vec<u8>,
+    /// The last entry examined, kept or left out.
+    last: Option<AlternateEntry>,
 }
 
 impl QueryExecutor {
@@ -81,9 +83,19 @@ impl QueryExecutor {
             .matching_entries(&target, &query, start, limit.saturating_add(1))
             .await?;
         let has_more = found.entries.len() > limit || !found.exhausted;
+        // A full page continues after its last entry. A short page continues
+        // after the last entry examined, so a page of entries that no longer
+        // match is empty and still moves the cursor.
+        let resume = if found.entries.len() > limit {
+            limit
+                .checked_sub(1)
+                .map_or_else(|| after.clone(), |i| found.entries.get(i).cloned())
+        } else {
+            found.last.take()
+        };
         found.entries.truncate(limit);
-        if has_more && found.entries.is_empty() {
-            return Err(SchemaError::Blocked(CATCHING_UP.into()));
+        if has_more && resume.is_none() {
+            return Err(SchemaError::Blocked(PAGE_FILTERED.into()));
         }
         let kept: HashSet<&KeyValue> = found.entries.iter().map(|e| &e.primary).collect();
         found.records.retain(|key, _| kept.contains(key));
@@ -92,6 +104,7 @@ impl QueryExecutor {
             records: found.records,
             has_more,
             comparison,
+            resume,
         })
     }
 
@@ -154,6 +167,7 @@ impl QueryExecutor {
                 .await?;
             out.exhausted = found.len() < ask;
             if let Some(last) = found.last() {
+                out.last = Some(last.clone());
                 start = rows::ak_key(target.schema, target.name, &last.matched, &last.primary)
                     .into_bytes();
                 start.push(0);

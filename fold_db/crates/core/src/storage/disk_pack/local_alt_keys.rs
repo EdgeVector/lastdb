@@ -13,6 +13,7 @@ use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome};
 use laststore::space::SpacePolicy;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 const COLLECTION: &str = "alt_keys";
@@ -24,6 +25,11 @@ const GET_BATCH: usize = 8192;
 /// One open sidecar home. One follower task writes it; reads hold one root.
 pub(crate) struct SidecarHome {
     home: RunHome,
+    /// Set when a read or a commit of this home failed, or a row did not
+    /// decode. The follower then builds every key again.
+    damaged: AtomicBool,
+    /// The store's space policy, `LASTDB_DISK_CAP_BYTES` included.
+    space: SpacePolicy,
 }
 
 impl SidecarHome {
@@ -49,7 +55,7 @@ impl SidecarHome {
         let root = local.join(ALT_KEYS_DIR);
         let key = run_node::alt_keys_key(node_key);
         match open_or_create(&root, &key) {
-            Ok(home) => Ok(Self { home }),
+            Ok(home) => Ok(Self::new(home, runtime)),
             Err(error @ laststore::Error::HomeBusy(_)) => Err(map(error)),
             Err(error) => {
                 tracing::warn!(%error, path = %root.display(),
@@ -60,10 +66,35 @@ impl SidecarHome {
                     }
                 }
                 open_or_create(&root, &key)
-                    .map(|home| Self { home })
+                    .map(|home| Self::new(home, runtime))
                     .map_err(map)
             }
         }
+    }
+
+    fn new(home: RunHome, runtime: &PackRuntime) -> Self {
+        Self {
+            home,
+            damaged: AtomicBool::new(false),
+            space: runtime.space_policy.clone(),
+        }
+    }
+
+    /// Record that this home or one of its rows is damaged.
+    pub(crate) fn mark_damaged(&self) {
+        self.damaged.store(true, Ordering::Release);
+    }
+
+    /// True once after a read, a commit, or a row of this home failed.
+    pub(crate) fn take_damaged(&self) -> bool {
+        self.damaged.swap(false, Ordering::AcqRel)
+    }
+
+    fn track<T>(&self, result: StorageResult<T>) -> StorageResult<T> {
+        if result.is_err() {
+            self.mark_damaged();
+        }
+        result
     }
 
     /// The values at `keys`, in order.
@@ -75,7 +106,7 @@ impl SidecarHome {
             return Ok(Vec::new());
         }
         let me = Arc::clone(self);
-        run_blocking(move || {
+        let read = run_blocking(move || {
             let mut out = Vec::with_capacity(keys.len());
             let root = me.home.current_root();
             for chunk in keys.chunks(GET_BATCH) {
@@ -90,7 +121,8 @@ impl SidecarHome {
             }
             Ok(out)
         })
-        .await
+        .await;
+        self.track(read)
     }
 
     /// Up to `limit` rows with `start <= key < end`, in key order.
@@ -104,14 +136,15 @@ impl SidecarHome {
             return Ok(Vec::new());
         }
         let me = Arc::clone(self);
-        run_blocking(move || {
+        let read = run_blocking(move || {
             let mut read = me.home.read_root(&me.home.current_root(), budget());
             let mut rows = read
                 .administrative_range(COLLECTION, &start, &end)
                 .map_err(map)?;
             Ok(rows.next_page(limit).map_err(map)?.records)
         })
-        .await
+        .await;
+        self.track(read)
     }
 
     /// Write every put (`Some`) and delete (`None`) in one commit, then do a
@@ -124,21 +157,33 @@ impl SidecarHome {
             return Ok(());
         }
         let me = Arc::clone(self);
-        run_blocking(move || {
+        let written = run_blocking(move || {
             let ops = ops
                 .into_iter()
                 .map(|(key, body)| HomeMutation::new(COLLECTION, key, body))
                 .collect();
             me.home.commit(ops).map_err(map)?;
-            let policy = SpacePolicy::default();
+            Ok(me)
+        })
+        .await;
+        let me = self.track(written)?;
+        // A merge step that fails, for example on the space policy, leaves the
+        // commit in place; a later commit tries again.
+        let merged = run_blocking(move || {
             for _ in 0..MERGE_STEPS {
-                if !me.home.needs_merge() || !me.home.merge_step_with_space(&policy).map_err(map)? {
+                if !me.home.needs_merge()
+                    || !me.home.merge_step_with_space(&me.space).map_err(map)?
+                {
                     break;
                 }
             }
             Ok(())
         })
-        .await
+        .await;
+        if let Err(error) = merged {
+            tracing::warn!(%error, "an alternate-key sidecar merge step failed");
+        }
+        Ok(())
     }
 
     /// Seal the logged commits into a run at a clean stop.
