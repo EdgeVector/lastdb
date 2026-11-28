@@ -24,6 +24,40 @@ set of database writes, and permissions decide two things:
 Org is a share with more members and a preset of roles. It needs no code path of its own. What it
 does need beyond a share is in section 6.
 
+### Database configurations
+
+[The JSON examples](database-configurations.json) show the cloud-backed single-node,
+single-user multi-device, and shared or organization cases. The outer names label
+the examples. Each database uses the same [configuration schema](database-configurations.schema.json). The relay connection
+belongs to the node. A local-only home uses the same personal configuration without
+connecting to a relay. A single device may also use ExeMem for backup. Restoring
+another device from the same recovery phrase adds a device stream under the same
+publisher key and keeps the database configuration identical.
+
+`database` selects the database on the node. Its signed birth identifies the
+publisher, whose devices can read and write directly. `grants` maps other node
+public keys to their roles. An empty map gives access only to the publisher.
+A public distribution can grant `any` the `read` role. An explicit `revoked`
+member entry takes precedence over that public grant. `leaseLengthMs` is the
+publisher's lease duration for members with `write`. A null duration means there
+are no new leases. The one-hour duration and public keys in the team example are
+illustrative.
+
+These are declarative examples for the unified design. The current node takes
+individual `grant`, `revoke` and `lease_length` actions on `/v1/x/databases`.
+The publisher signs grant changes and issues the leases. The examples describe
+the resulting membership and the publisher's lease setting. They do not replace
+the signed grants or turn an omitted key into a signed revoke.
+
+`serveLogs` is the common target rule at ExeMem. It resolves the publisher first,
+then a caller with an effective read grant, then every other caller. This rule
+applies to listing and reading a log, following a cursor, and fetching its
+snapshots, segments or blobs. A submitter can deposit a proposal without acquiring
+read access to the pending log. The two logs share a database ID and have
+independent positions. A snapshot for readers contains published data and public
+verification state. Pending entries and their private files stay on the
+publisher's side.
+
 ## 2. Trust
 
 | Party | Trusted with | Not trusted with |
@@ -52,8 +86,9 @@ These are the personal database's mechanisms as built. Every database would use 
    entry that counts with the stamps the store keeps for each part of a record (fields, file,
    inline file), and writes the head row in the same transaction.
 4. **Moderate.** On the owner's devices, a received proposal is opened with the owner key and
-   decided. An accepted proposal is written through step 1 as a direct entry that cites it. A
-   declined one gets a `heads` entry that cites it, also through step 1.
+   decided. An acceptance publishes a self-contained signed change through step 1. The
+   publisher settles the private pending entry after the published change is durable.
+   A refusal changes no published record.
 5. **Snapshot and reclaim.** Each database freezes a snapshot of its store, names it in a signed
    entry, and asks the relay to drop what the snapshot covers.
 
@@ -104,14 +139,17 @@ Members do not all write directly. Moderation is a role, not a second path:
 | `submit` | Proposals | Only the owner's accepting entry |
 | `write` | Direct entries under a live lease, proposals otherwise | Its direct entries under the lease, and the owner's accepting entries |
 
-Every reader receives every stream, because the owner's decision on a proposal cites the
-proposal, and a node holds an entry until it has every entry it cites. A proposal is sealed to
-the owner, so other members learn only that it exists, when, and its size.
+ExeMem serves active readers the published log. This includes authorized direct member
+writes and publisher-signed accepted proposals. Only publisher devices can read or
+settle the pending log. A receiving device consumes the streams ExeMem serves it and
+verifies the database identity, signer, hash chain, grants and leases as applicable.
 
-Hiding a proposal stream from other members entirely was tried in #1955 and dropped (Tom,
-2026-11-28): members then stall on the owner's decision. It would need nodes to accept an owner
-entry that cites a proposal they cannot hold, on the owner's signature alone. That is a change to
-`AcceptEntry`, and is not planned.
+The current node waits for every hash cited in `seen_heads`. Before ExeMem enables the
+filter, a published decision must replay from published dependencies alone. A reference
+to a private proposal can identify it to the publisher without becoming a dependency
+for a reader. A writer that can both propose and write directly must use independent
+private and published positions so a hidden entry cannot leave a gap in the published
+chain. The same rules apply during fresh restore and after cleanup.
 
 ### Who checks a member's direct write
 
