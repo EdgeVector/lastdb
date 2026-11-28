@@ -14,7 +14,6 @@ use crate::host::owned::{self, Kind};
 use crate::host::Host;
 use crate::personal_seal::Sealer;
 use crate::registered_share;
-use crate::shared_seal;
 
 /// The sealer for `database_id` on this node, served from the per-home cache
 /// after first derivation, or an error when the read key is unavailable locally.
@@ -32,7 +31,9 @@ pub(super) fn sealer_with_seed(
     database_id: &str,
 ) -> Result<Sealer, String> {
     let key = read_key(home, node_seed, database_id)?;
-    shared_seal::for_key(database_id, key)
+    let database =
+        mutation_log::DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex32")?;
+    Ok(Sealer::for_read_key(database, key))
 }
 
 fn read_key(

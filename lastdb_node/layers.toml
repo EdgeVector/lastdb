@@ -22,7 +22,6 @@ modules = [
   "personal_seal",
   "prepare_stop",
   "profile",
-  "shared_seal",
 ]
 
 [[layer]]

@@ -14,8 +14,7 @@
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Mutation;
 use mutation_log::{
-    author_schema, stream_id_of, AcceptOutcome, AuthorCtx, DatabaseId, SchemaBody, SignedEntry,
-    VerifiedHistory,
+    stream_id_of, AcceptOutcome, AuthorCtx, DatabaseId, SignedEntry, VerifiedHistory,
 };
 use std::path::Path;
 
@@ -29,7 +28,6 @@ use super::shared_key;
 use super::wake;
 use crate::host::Host;
 use crate::personal_seal::Sealer;
-use crate::shared_seal;
 
 /// One FoldDB mutation to carry as a signed direct `data` entry.
 pub struct OwnedMutation {
@@ -178,7 +176,7 @@ fn ensure_schema(
         }
     }
     let definition =
-        serde_json::to_vec(&schema).map_err(|_| "cannot encode schema definition".to_owned())?;
+        serde_json::to_value(&schema).map_err(|_| "cannot encode schema definition".to_owned())?;
     let mut author = author_ctx(history, ctx, fold_db::clock::unix_millis());
     if let Some((hash, lamport)) = history.birth_entry() {
         author.cite(hash, lamport);
@@ -186,18 +184,20 @@ fn ensure_schema(
     if let Some((hash, lamport)) = history.schema_entry(name) {
         author.cite(hash, lamport);
     }
-    let body = shared_seal::seal_schema(
+    let plain = fold_db::storage::disk_backup::accepted::schema_plain(
+        &uuid::Uuid::new_v4().to_string(),
+        name,
+        &definition,
+    )
+    .map_err(|error| error.to_string())?;
+    let entry = crate::database_author::sign_direct(
+        &author,
+        ctx.identity,
         &ctx.sealer,
-        author.node_key,
-        author.device_id,
-        author.next_writer_seq(),
-        &SchemaBody {
-            namespace: name.to_owned(),
-            definition,
-        },
+        &plain,
+        None,
+        None,
     )?;
-    let entry =
-        author_schema(&author, &ctx.identity.signing_key, body).map_err(|e| e.to_string())?;
     stage(history, batch, entry)
 }
 
