@@ -9,6 +9,8 @@ use mutation_log::{
 
 pub(crate) use mutation_log::VerifiedBirth as Birth;
 
+use crate::store::now_ms;
+
 struct DbGrants {
     birth: Birth,
     grants: BTreeMap<(DeviceId, u64), (RecordPosition, GrantBody)>,
@@ -26,14 +28,18 @@ impl GrantIndex {
         self.dbs.get(db).map(|d| d.birth)
     }
 
-    /// Current non-revoked member role for `key`.
+    /// Current non-revoked member role for `key`, by this relay's clock: `None` once the
+    /// grant's `until_ms` has passed.
     pub(crate) fn role_of(&self, db: &DatabaseId, key: &NodeKey) -> Option<Role> {
-        self.dbs.get(db)?.state.role_of(key)
+        self.dbs.get(db)?.state.role_at(key, now_ms())
     }
 
-    /// A member's explicit grant takes precedence over the public read grant.
+    /// A member's explicit grant takes precedence over the public read grant. A grant whose
+    /// `until_ms` has passed by this relay's clock gives no read.
     pub(crate) fn may_read(&self, db: &DatabaseId, key: &NodeKey) -> bool {
-        self.dbs.get(db).is_some_and(|db| db.state.may_read(key))
+        self.dbs
+            .get(db)
+            .is_some_and(|db| db.state.may_read_at(key, now_ms()))
     }
 
     /// Record a verified birth. The first verified birth for a database wins.

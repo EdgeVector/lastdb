@@ -15,7 +15,8 @@
 //!   `payload`(u32+bytes) · `flags` u8 (bit0=file, bit1=incorporated_from,
 //!   bit2=grant_at) · optionals in that bit order
 //! - **grant:** grantee tag (0=any / 1+node_key32) · `role` u8 ·
-//!   cutoffs (`u16` count + `device_id`(32)·`writer_seq`(u64)·`entry_hash`(32)×)
+//!   cutoffs (`u16` count + `device_id`(32)·`writer_seq`(u64)·`entry_hash`(32)×) ·
+//!   when `until_ms` is present, `1` u8 · `until_ms` u64. A grant without it keeps its original bytes.
 //! - **schema:** `namespace`(u16+utf8) · `definition`(u32+bytes, UTF-8 JSON)
 //! - **blob_delete:** `sha256`(32)
 //! - **heads:** tips (`u16` + `device_id`(32)·`writer_seq`(u64)·`entry_hash`(32)×)
@@ -166,7 +167,12 @@ fn encode_grant(buf: &mut Vec<u8>, body: &GrantBody) -> Result<(), EncodeError> 
         buf.extend_from_slice(key.as_bytes());
     }
     buf.push(body.role.wire_byte());
-    encode_cutoffs(buf, &body.cutoffs)
+    encode_cutoffs(buf, &body.cutoffs)?;
+    if let Some(until_ms) = body.until_ms {
+        buf.push(1);
+        put_u64(buf, until_ms);
+    }
+    Ok(())
 }
 
 fn encode_cutoffs(buf: &mut Vec<u8>, cutoffs: &[RevocationCutoff]) -> Result<(), EncodeError> {

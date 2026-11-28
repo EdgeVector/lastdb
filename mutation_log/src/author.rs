@@ -228,6 +228,18 @@ pub fn grant_raise(grantee: Grantee, role: Role) -> GrantBody {
         grantee,
         role,
         cutoffs: Vec::new(),
+        until_ms: None,
+    }
+}
+
+/// Convenience: a grant that ends at `until_ms` (exclusive), with no cutoffs.
+#[must_use]
+pub fn grant_until(grantee: Grantee, role: Role, until_ms: u64) -> GrantBody {
+    GrantBody {
+        grantee,
+        role,
+        cutoffs: Vec::new(),
+        until_ms: Some(until_ms),
     }
 }
 
@@ -242,6 +254,7 @@ pub fn grant_reduce(
         grantee,
         role,
         cutoffs,
+        until_ms: None,
     }
 }
 

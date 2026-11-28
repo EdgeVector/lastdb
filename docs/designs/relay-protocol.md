@@ -38,6 +38,14 @@ is **derived** from publisher-signed birth/grant entries it has verified
 for gating — never a side channel. People carries signed heads for
 comparison only.
 
+**A grant can carry an end.** A grant entry may hold `until_ms`, the time
+(milliseconds since the epoch, exclusive) when it ends. The relay stops
+serving the grantee at that time by its own clock: no read, no member
+entry, no blob upload. A grant without `until_ms` never ends and keeps its
+original signed bytes. A revoke never carries `until_ms`. The design that
+retires revoke and reduce is `design-lastdb-cloud-definitive` (grants only
+add; no early end).
+
 **The relay makes no snapshot.** It holds entries and blobs, and never a
 record. A snapshot is the publisher's: the native files of its
 store as blobs, named by a publisher-signed `snapshot` entry (see "The

@@ -14,6 +14,18 @@ pub struct GrantState {
     members: BTreeMap<NodeKey, Role>,
     /// Public-read (`any`) role; only `Read` is valid when present.
     any: Option<Role>,
+    /// End (`until_ms`, exclusive) of each member's current grant. Absent: it never ends.
+    ends: BTreeMap<NodeKey, u64>,
+    /// End of the public-read grant. Absent: it never ends.
+    any_end: Option<u64>,
+}
+
+/// Whether a grant with this end is in force at `at_ms`.
+fn in_force(end: Option<u64>, at_ms: u64) -> bool {
+    match end {
+        None => true,
+        Some(end) => at_ms < end,
+    }
 }
 
 impl GrantState {
@@ -47,6 +59,38 @@ impl GrantState {
         self.reader_role(node_key).is_some()
     }
 
+    /// End (`until_ms`) of `node_key`'s current grant. `None`: no end, or no grant.
+    #[must_use]
+    pub fn grant_end(&self, node_key: &NodeKey) -> Option<u64> {
+        self.ends.get(node_key).copied()
+    }
+
+    /// [`Self::role_of`] at `at_ms`: `None` once the member's grant has ended.
+    #[must_use]
+    pub fn role_at(&self, node_key: &NodeKey, at_ms: u64) -> Option<Role> {
+        self.role_of(node_key)
+            .filter(|_| in_force(self.grant_end(node_key), at_ms))
+    }
+
+    /// [`Self::reader_role`] at `at_ms`. An ended member grant falls back to public read;
+    /// an explicit revoke still overrides it.
+    #[must_use]
+    pub fn reader_role_at(&self, node_key: &NodeKey, at_ms: u64) -> Option<Role> {
+        let named = match self.members.get(node_key).copied() {
+            Some(Role::Revoked) => Some(Role::Revoked),
+            Some(role) if in_force(self.grant_end(node_key), at_ms) => Some(role),
+            _ => None,
+        };
+        let public = self.any == Some(Role::Read) && in_force(self.any_end, at_ms);
+        Role::reader_role(named, public)
+    }
+
+    /// Whether a non-publisher can read the database at `at_ms`.
+    #[must_use]
+    pub fn may_read_at(&self, node_key: &NodeKey, at_ms: u64) -> bool {
+        self.reader_role_at(node_key, at_ms).is_some()
+    }
+
     /// Members and their folded roles, ascending by node key.
     /// Includes `Role::Revoked` so owners can see who was removed; auth still
     /// uses [`Self::role_of`], which treats revoked as no grant.
@@ -65,8 +109,14 @@ impl GrantState {
         let _ = position; // ordering is the caller's responsibility
         match body.grantee {
             Grantee::Any => match body.role {
-                Role::Read => self.any = Some(Role::Read),
-                Role::Revoked => self.any = None,
+                Role::Read => {
+                    self.any = Some(Role::Read);
+                    self.any_end = body.until_ms;
+                }
+                Role::Revoked => {
+                    self.any = None;
+                    self.any_end = None;
+                }
                 Role::Submit | Role::Write => {}
             },
             Grantee::Member(key) => {
@@ -75,6 +125,15 @@ impl GrantState {
                 // Keep revoked rows so the owner grants view can list them.
                 // role_of filters Revoked.
                 self.members.insert(key, next);
+                // The grant applied last is the member's current grant, and its end with it.
+                match body.until_ms {
+                    Some(end) if next != Role::Revoked => {
+                        self.ends.insert(key, end);
+                    }
+                    _ => {
+                        self.ends.remove(&key);
+                    }
+                }
             }
         }
     }
