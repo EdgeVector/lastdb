@@ -12,10 +12,10 @@ use crate::storage::format::metadata::{
     initial_local_author, validate_local_author, LOCAL_AUTHOR_KEY,
 };
 use crate::storage::format::{
-    CAS_KEY_LABEL, CREATION_INTENT, CURRENT_KEY_FORMAT_KEY, CURRENT_KEY_FORMAT_VALUE,
-    HOME_KEY_LABEL, MAIN_NAMESPACE, METADATA_NAMESPACE, NODE_MARKER, RECORDS_COLLECTION,
-    RECORD_NODE_BYTES, RECORD_PROFILE, RETIRED_SHARED_DIR, RETIRED_SHARED_NODE_BYTES,
-    STAGED_NODE_MARKER,
+    ALT_KEYS_KEY_LABEL, CAS_KEY_LABEL, CREATION_INTENT, CURRENT_KEY_FORMAT_KEY,
+    CURRENT_KEY_FORMAT_VALUE, HOME_KEY_LABEL, LOCAL_DIR, MAIN_NAMESPACE, METADATA_NAMESPACE,
+    NODE_MARKER, RECORDS_COLLECTION, RECORD_NODE_BYTES, RECORD_PROFILE, RETIRED_SHARED_DIR,
+    RETIRED_SHARED_NODE_BYTES, STAGED_NODE_MARKER,
 };
 use lastdb_model::field_key_codec::current_key_format;
 use lastdb_model::kind_partition::exact_prefix_bounds;
@@ -157,6 +157,10 @@ pub(in crate::storage) fn cas_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8
     derive_key(node_key, CAS_KEY_LABEL)
 }
 
+pub(in crate::storage) fn alt_keys_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8; 32]> {
+    derive_key(node_key, ALT_KEYS_KEY_LABEL)
+}
+
 fn derive_key(node_key: &[u8; 32], label: &[u8]) -> zeroize::Zeroizing<[u8; 32]> {
     let mut key = zeroize::Zeroizing::new([0u8; 32]);
     hkdf::Hkdf::<sha2::Sha256>::new(None, node_key)
@@ -211,7 +215,8 @@ fn clean_stopped_creation(path: &Path) -> StorageResult<()> {
         };
         let run_home = [RUN_DIR, CAS_DIR]
             .into_iter()
-            .any(|h| name == h || is_tmp(h));
+            .any(|h| name == h || is_tmp(h))
+            || name == LOCAL_DIR;
         if (kind.is_dir() && run_home) || (kind.is_file() && name == STAGED_NODE_MARKER) {
             partial.push((entry.path(), kind.is_dir()));
         } else {
@@ -331,6 +336,7 @@ impl PackNamespacedStore {
             accepted,
             capture_author: std::sync::OnceLock::new(),
             local_file_refs_lock: Mutex::default(),
+            alt_keys_wake: Arc::default(),
             view: Arc::new(RwLock::new(view)),
             prepare_gate: Arc::default(),
             write_gate: Arc::default(),

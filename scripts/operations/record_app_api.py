@@ -20,12 +20,13 @@ from record_runs import (  # noqa: E402
 import app_api_schema  # noqa: E402
 import benchmarks.node as _bench_node  # noqa: E402
 import record_app_api_all  # noqa: E402
+import record_app_api_alt_keys  # noqa: E402
 import record_app_api_calls  # noqa: E402
 import record_app_api_owner_file  # noqa: E402
 import record_app_api_queue  # noqa: E402
 import record_ops  # noqa: E402
 
-app_api_schema.install(sys.modules[__name__], _bench_node, record_app_api_calls)
+app_api_schema.install(sys.modules[__name__], _bench_node, record_app_api_calls, record_app_api_alt_keys)
 
 from record_app_api_calls import (  # noqa: E402
     BY_BUCKET, BY_ID, by_id, conflict, create, delete, error_body, read, replace, stored, value_of, write,
@@ -223,9 +224,9 @@ def changes(node, database=None):
 def extension_names(node):
     """GET /api/version lists the app API extensions this node serves."""
     extensions = node.call("/api/version")[0]["extensions"]
-    require(extensions == ["changes", "databases"],
-            "GET /api/version did not report extensions [changes, databases]: " + repr(extensions))
-    print("App API extensions: GET /api/version reports [changes, databases]", flush=True)
+    require(extensions == ["alternate-keys", "changes", "databases"],
+            "GET /api/version did not report extensions [alternate-keys, changes, databases]: " + repr(extensions))
+    print("App API extensions: GET /api/version reports [alternate-keys, changes, databases]", flush=True)
 
 
 def app_socket(node):
@@ -381,6 +382,7 @@ def exercise(node):
     refusals(node)
     files(node)
     changes(node)
+    record_app_api_alt_keys.exercise(node)
     app_socket(node)
     record_app_api_queue.parallel_reads(node)
     record_app_api_owner_file.exercise(node)

@@ -33,6 +33,11 @@ pub(in crate::storage) const CREATION_INTENT: &str = "laststore-run-initializing
 pub(in crate::storage) const STAGED_NODE_MARKER: &str = ".laststore-pack-node-v1.tmp";
 pub(in crate::storage) const HOME_KEY_LABEL: &[u8] = b"lastdb/run-home/v2";
 pub(in crate::storage) const CAS_KEY_LABEL: &[u8] = b"lastdb/run-home/v2/cas";
+pub(in crate::storage) const ALT_KEYS_KEY_LABEL: &[u8] = b"lastdb:alt-keys:v1";
+/// Device-only derived data in a store's `data/`: never uploaded, never restored, safe to delete.
+pub const LOCAL_DIR: &str = "local";
+/// The alternate-key sidecar home inside [`LOCAL_DIR`].
+pub const ALT_KEYS_DIR: &str = "alt-keys";
 
 pub(crate) const MAIN_NAMESPACE: &str = "main";
 pub(crate) const METADATA_NAMESPACE: &str = "metadata";

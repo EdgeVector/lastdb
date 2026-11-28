@@ -3,12 +3,14 @@
 mod alternate;
 mod point;
 mod range;
+mod sidecar;
 
 pub use point::PointRecord;
 
 use crate::alternate_keys::AlternateEntry;
 use crate::db_operations::record_store::KeyedRecord;
 use crate::db_operations::DbOperations;
+use crate::fold_db_core::alt_keys::AltKeys;
 use crate::schema::types::field::{HashRangeFilter, KeyWindow};
 use crate::schema::types::key_comparison::KeyComparisonContext;
 use crate::schema::types::{KeyValue, Query, Schema, SchemaError};
@@ -24,11 +26,15 @@ pub struct AlternatePage {
     pub entries: Vec<AlternateEntry>,
     pub has_more: bool,
     pub comparison: String,
+    /// The entry the next page starts after. It can be an entry that this
+    /// page left out because it no longer matches its record.
+    pub resume: Option<AlternateEntry>,
 }
 
 pub struct QueryExecutor {
     pub(super) db_ops: Arc<DbOperations>,
     pub(super) schema_manager: Arc<SchemaCore>,
+    pub(super) alt_keys: Arc<AltKeys>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -60,6 +66,8 @@ pub struct AlternateKeyPage {
     pub entries: Vec<AlternateEntry>,
     pub has_more: bool,
     pub comparison: String,
+    /// The entry the next page starts after, as in [`AlternatePage`].
+    pub resume: Option<AlternateEntry>,
 }
 
 fn exposed_metadata(meta: &StoredMeta) -> Option<HashMap<String, String>> {
@@ -100,10 +108,15 @@ impl Record {
 }
 
 impl QueryExecutor {
-    pub(crate) fn new(db_ops: &Arc<DbOperations>, schema_manager: Arc<SchemaCore>) -> Self {
+    pub(crate) fn new(
+        db_ops: &Arc<DbOperations>,
+        schema_manager: Arc<SchemaCore>,
+        alt_keys: &Arc<AltKeys>,
+    ) -> Self {
         Self {
             db_ops: Arc::clone(db_ops),
             schema_manager,
+            alt_keys: Arc::clone(alt_keys),
         }
     }
 

@@ -7,8 +7,10 @@ use tracing::info;
 
 use crate::db_operations::{DbOperations, SchemaRecordKey, SchemaRecordKeysReport};
 use crate::error::FoldDbError;
-use crate::schema::{types::KeyValue, types::SchemaError, SchemaCore};
+use crate::schema::{types::KeyValue, types::Schema, types::SchemaError, SchemaCore};
 use crate::storage::StorageError;
+use alt_keys::AlternateKeyStatus;
+use schema_types::alternate_key_recipe::AlternateKeySet;
 
 pub mod factory {
     //! Native local FoldDB construction and at-rest encryption binding.
@@ -110,6 +112,7 @@ pub mod factory {
     }
 }
 
+pub mod alt_keys;
 pub mod file_paths;
 pub mod mutation_manager;
 pub mod query;
@@ -122,6 +125,7 @@ pub struct FoldDB {
     pub(crate) db_ops: Arc<DbOperations>,
     pub(crate) query_executor: QueryExecutor,
     pub(crate) mutation_manager: Arc<MutationManager>,
+    pub(crate) alt_keys: Arc<alt_keys::AltKeys>,
 }
 
 impl FoldDB {
@@ -135,7 +139,9 @@ impl FoldDB {
                 .map_err(|e| StorageError::IoError(std::io::Error::other(e.to_string())))?,
         );
         db_ops.native_runtime().begin_serving();
-        let query_executor = QueryExecutor::new(&db_ops, Arc::clone(&schema_manager));
+        let alt_keys = alt_keys::AltKeys::open(&db_ops).await;
+        alt_keys::spawn(&alt_keys, &db_ops, &schema_manager);
+        let query_executor = QueryExecutor::new(&db_ops, Arc::clone(&schema_manager), &alt_keys);
         info!("Created QueryExecutor for query operations");
         db_ops
             .metadata()
@@ -158,6 +164,7 @@ impl FoldDB {
             db_ops,
             query_executor,
             mutation_manager,
+            alt_keys,
         })
     }
 
@@ -196,8 +203,35 @@ impl FoldDB {
             .collect())
     }
 
+    /// Replace the alternate keys this device declares for one schema. See
+    /// [`alt_keys`].
+    pub async fn declare_alternate_keys(
+        &self,
+        set: &AlternateKeySet,
+    ) -> Result<Vec<AlternateKeyStatus>, SchemaError> {
+        let schema = self.sidecar_schema(&set.schema).await?;
+        self.alt_keys.declare(&schema, set).await
+    }
+
+    /// The alternate keys this device declares for one schema, with their state.
+    pub async fn alternate_key_status(
+        &self,
+        schema: &str,
+    ) -> Result<Vec<AlternateKeyStatus>, SchemaError> {
+        let schema = self.sidecar_schema(schema).await?;
+        Ok(self.alt_keys.status(&schema.name))
+    }
+
+    async fn sidecar_schema(&self, name: &str) -> Result<Schema, SchemaError> {
+        self.schema_manager
+            .resolve_schema(name)
+            .await?
+            .ok_or_else(|| SchemaError::NotFound(format!("schema not found: {name}")))
+    }
+
     pub async fn shutdown(&self) -> Result<(), StorageError> {
         info!(target: "fold_node::database", "Shutting down FoldDB: flushing storage");
+        self.alt_keys.stop().await;
         self.flush().await?;
         // A stopped home holds no commit log: its logged commits are sealed into a run.
         self.db_ops.native_runtime().close_commit_log().await

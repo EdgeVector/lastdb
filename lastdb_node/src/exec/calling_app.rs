@@ -183,7 +183,8 @@ pub(in crate::exec) fn serve(
         route @ (DataRoute::V1Read
         | DataRoute::V1Write
         | DataRoute::V1Changes
-        | DataRoute::V1Databases),
+        | DataRoute::V1Databases
+        | DataRoute::V1AlternateKeys),
     ) = uds_router::route(req)
     else {
         return app_api::refuse(404, "the app socket serves only the app API");

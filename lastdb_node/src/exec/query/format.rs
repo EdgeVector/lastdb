@@ -101,7 +101,7 @@ pub(super) fn format_alternate_page(
             .map_err(|_| HostError::internal("invalid matched alternate key"))?;
         results.push(row);
     }
-    let next = alternate_cursor(&page.entries, page.has_more, page.comparison);
+    let next = alternate_cursor(page.resume, page.has_more, page.comparison);
     Ok(page_payload(results, limit, page.has_more, next))
 }
 
@@ -116,18 +116,19 @@ pub(super) fn format_alternate_keys(
             .map_err(|_| HostError::internal("invalid matched alternate key"))?;
         results.push(json!({ "key": entry.primary, "matched_key": matched }));
     }
-    let next = alternate_cursor(&page.entries, page.has_more, page.comparison);
+    let next = alternate_cursor(page.resume, page.has_more, page.comparison);
     Ok(page_payload(results, limit, page.has_more, next))
 }
 
+/// The cursor after `resume`, the entry the next page starts after.
 fn alternate_cursor(
-    entries: &[AlternateEntry],
+    resume: Option<AlternateEntry>,
     has_more: bool,
     comparison: String,
 ) -> Option<QueryCursor> {
-    has_more.then(|| entries.last()).flatten().map(|e| {
-        let mut c = QueryCursor::new(e.matched.clone(), Some(comparison));
-        c.alternate_primary = Some(e.primary.clone());
+    resume.filter(|_| has_more).map(|e| {
+        let mut c = QueryCursor::new(e.matched, Some(comparison));
+        c.alternate_primary = Some(e.primary);
         c
     })
 }

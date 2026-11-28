@@ -1,7 +1,7 @@
 //! Position-bound AES-256-GCM sealing and opening for signed-history payloads.
 //!
 //! Both the personal database (`Sealer::for_node_seed`) and shared databases
-//! (`Sealer::for_read_key`, wrapped by [`crate::shared_seal`]) use [`Sealer`] so
+//! (`Sealer::for_read_key`) use [`Sealer`] so
 //! the relay learns nothing about record contents or schema definitions. Every
 //! payload is sealed with the database read key before the entry is signed —
 //! the accepted body of a personal `data` entry, the namespace-packed body of a
