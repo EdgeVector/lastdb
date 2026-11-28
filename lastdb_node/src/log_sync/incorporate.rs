@@ -59,7 +59,7 @@ pub(super) async fn resolve_owned(
                 // The store already holds the validated write from decide. An
                 // entry that cannot be signed leaves no record behind.
                 let key = (ready.namespace.clone(), ready.key.clone());
-                if let Err(error) = publish(host, histories, database_id, &identity, &entry, ready)
+                if let Err(error) = publish(host, histories, database_id, &identity, &entry, &ready)
                 {
                     let _ = materialize::revert_unsigned(host, database_id, store, &[key]).await;
                     return Err(error);

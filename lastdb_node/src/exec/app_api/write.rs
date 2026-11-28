@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use super::refusal::{conflict_error, name_conflict, WrittenKey, ABSENT};
 use super::{bad, fail, ok, require_exact_name, require_write};
-use crate::exec::mutation::commit_mutations;
+use crate::exec::mutation::{commit_mutations, prepare_mutations};
 use crate::exec::reply::HostError;
 use crate::exec::schema_routes::resolve_schema_name;
 use crate::host::ops::WriteTimes;
@@ -154,6 +154,7 @@ async fn run_timed(
         let store = host.records();
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
+        prepare_mutations(host, &mut mutations).await?;
         let mut signed = if shared {
             super::write_signed::plan(&store, &mutations)?
         } else {

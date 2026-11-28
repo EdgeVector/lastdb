@@ -23,7 +23,7 @@ pub(super) fn publish(
     database_id: &str,
     identity: &AuthorIdentity,
     proposal: &SignedEntry,
-    ready: Ready,
+    ready: &Ready,
 ) -> Result<(), String> {
     let from = citation(proposal)?;
     let target = Target {
