@@ -13,7 +13,7 @@ use crate::host::Host;
 
 use super::history_store::HistoryMap;
 use super::relay::RelayClient;
-use super::upload::{shareable_uploads_pending, upload_log, upload_received_logs};
+use super::upload::{shareable_uploads_pending, upload_received_logs};
 use super::wake;
 use pull_turns::{load_received_histories, pull_owned_shareables, pull_received_shares};
 
@@ -114,15 +114,13 @@ async fn one_turn(host: &Arc<Host>, histories: &HistoryMap, base: &str) -> TurnR
     // Upload failures on owned shareables fail the turn (ACTIVE backoff). Soft
     // personal and received shares keep shareable grant tips on the clean wake
     // path (#1844, #1846) without letting failed queues spin without sleep.
-    let mut turn_error = publish_declared_schemas(host, &owned);
     let _ = upload_owned_logs(host, &client, &owned).await;
-    turn_error = pull_owned_shareables(host, histories, &client, &owned)
-        .await
-        .or(turn_error);
-    turn_error = publish_declared_schemas(host, &owned).or(turn_error);
+    let mut turn_error = pull_owned_shareables(host, histories, &client, &owned).await;
     // Write leases come after the pull, so a closing records what the member
     // streams hold now. A database with no lease length has none.
-    turn_error = super::lease_publish::renew_owned(host, histories, &owned).or(turn_error);
+    turn_error = super::lease_publish::renew_owned(host, histories, &owned)
+        .await
+        .or(turn_error);
     let personal_ok = if let Some(err) = super::personal::turn(host, &client).await {
         tracing::warn!(
             target: "lastdbd::log_sync",
@@ -154,37 +152,26 @@ async fn one_turn(host: &Arc<Host>, histories: &HistoryMap, base: &str) -> TurnR
     }
 }
 
-/// Phase a: sign every schema an owned shareable database declares. It runs
-/// first so a receiver can read a schema that has no record yet.
-fn publish_declared_schemas(host: &Host, owned: &[RegisteredDatabase]) -> Option<String> {
-    let mut turn_error = None;
-    for database in owned.iter().filter(|database| database.kind == "shareable") {
-        if let Err(err) = super::mirror::publish_declared_schemas(host, &database.id) {
-            tracing::warn!(
-                target: "lastdbd::log_sync",
-                id = %database.id,
-                %err,
-                "declared schemas could not be published"
-            );
-            turn_error = Some(err);
-        }
-    }
-    turn_error
-}
-
-/// Phases b and d: upload every owned shareable log. This runs before any pull
-/// because a shareable whose birth is not on the relay yet gets log/read 403
-/// field=grant; that must not keep the birth and grant entries from uploading.
-/// The personal database has no log file: `personal` sends its spool. Each database drains every pending batch, so a
-/// long run of mirrored data cannot leave grants behind it.
+/// Phases b and d: send the spool of every owned shareable database. This runs
+/// before any pull because a shareable whose birth is not on the relay yet gets
+/// log/read 403 field=grant; that must not keep the birth and grant entries from
+/// uploading. Its store signed each write, schema, grant and decision in the
+/// commit, in one stream, so a long run of data cannot leave grants behind it.
+/// The personal database sends its spool in `personal::turn`.
 async fn upload_owned_logs(
     host: &Host,
     client: &RelayClient,
     owned: &[RegisteredDatabase],
 ) -> Option<String> {
     let mut turn_error = None;
-    for database in owned.iter().filter(|database| database.kind != "personal") {
-        if let Some(err) = upload_log(client, host, &database.id, false).await {
+    for database in owned.iter().filter(|database| database.kind == "shareable") {
+        if let Err(err) = super::personal::send_owned(host, client, &database.id).await {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                id = %database.id,
+                %err,
+                "owned database send failed"
+            );
             turn_error = Some(err);
         }
     }

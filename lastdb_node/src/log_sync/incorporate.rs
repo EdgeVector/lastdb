@@ -53,19 +53,29 @@ pub(super) async fn resolve_owned(
         return Ok(());
     }
     let opener = OwnerOpener::new(&identity.signing_key, database_id)?;
+    // The store captures its own writes. A decision is signed on its own (the
+    // entry cites the proposal), so the store change of an accepted proposal is
+    // applied as a replay, which the store does not capture again.
+    let runtime = store.db_ops().native_runtime();
     for entry in pending {
-        match decide(store, histories, database_id, &opener, &entry).await? {
+        let decided = runtime
+            .replay_accepted(decide(store, histories, database_id, &opener, &entry))
+            .await?;
+        match decided {
             Decision::Accept(ready) => {
                 // The store already holds the validated write from decide. An
                 // entry that cannot be signed leaves no record behind.
                 let key = (ready.namespace.clone(), ready.key.clone());
-                if let Err(error) = publish(host, histories, database_id, &identity, &entry, &ready)
+                if let Err(error) =
+                    publish(host, histories, database_id, &identity, &entry, &ready).await
                 {
                     let _ = materialize::revert_unsigned(host, database_id, store, &[key]).await;
                     return Err(error);
                 }
             }
-            Decision::Decline => decline(host, histories, database_id, &identity, &entry)?,
+            Decision::Decline => {
+                decline(host, histories, database_id, &identity, &entry).await?;
+            }
         }
     }
     materialize::rematerialize(histories, database_id, store, &host.home, None, None).await

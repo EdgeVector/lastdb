@@ -16,8 +16,9 @@ pub(super) struct Ready {
     pub(super) plain: Vec<u8>,
 }
 
-/// Sign the accepting direct entry that cites `proposal`.
-pub(super) fn publish(
+/// Sign the accepting direct entry that cites `proposal`. The caller holds the
+/// database's write lock.
+pub(super) async fn publish(
     host: &Host,
     histories: &HistoryMap,
     database_id: &str,
@@ -32,7 +33,7 @@ pub(super) fn publish(
         identity,
     };
     let sealer = shared_key::sealer(host, database_id)?;
-    chain_author::author_publisher(histories, &target, |mut ctx, history| {
+    chain_author::author_publisher_locked(host, histories, &target, |mut ctx, history| {
         if let Some((hash, lamport)) = history.birth_entry() {
             ctx.cite(hash, lamport);
         }
@@ -47,12 +48,14 @@ pub(super) fn publish(
         crate::database_author::sign_direct(&ctx, identity, &sealer, &ready.plain, None, Some(from))
             .map_err(|_| ChainError::Unconfirmed)
     })
+    .await
     .map(|_| ())
     .map_err(|e| e.reply().message.to_owned())
 }
 
-/// Sign that a proposal is not accepted: a `heads` entry that cites it.
-pub(super) fn decline(
+/// Sign that a proposal is not accepted: a `heads` entry that cites it. The
+/// caller holds the database's write lock.
+pub(super) async fn decline(
     host: &Host,
     histories: &HistoryMap,
     database_id: &str,
@@ -64,7 +67,7 @@ pub(super) fn decline(
         database_id,
         identity,
     };
-    chain_author::author_publisher(histories, &target, |mut ctx, history| {
+    chain_author::author_publisher_locked(host, histories, &target, |mut ctx, history| {
         if let Some((hash, lamport)) = history.birth_entry() {
             ctx.cite(hash, lamport);
         }
@@ -73,6 +76,7 @@ pub(super) fn decline(
         author_heads(&ctx, &identity.signing_key, history.publisher_stream_tips())
             .map_err(|_| ChainError::Unconfirmed)
     })
+    .await
     .map(|_| ())
     .map_err(|e| e.reply().message.to_owned())
 }

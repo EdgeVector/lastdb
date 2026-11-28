@@ -31,15 +31,15 @@ pub(super) fn handles(action: &str) -> bool {
     ACTIONS.contains(&action)
 }
 
-pub(super) fn run(
+pub(super) async fn run(
     action: &str,
     body: &Map<String, Value>,
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<UdsResponse, HostError> {
     let reply = match action {
-        "grant" => grant(body, host),
-        "revoke" => revoke(body, host),
+        "grant" => grant(body, host).await,
+        "revoke" => revoke(body, host).await,
         "grants" => read(body, host, chain_read::grants),
         "heads" => read(body, host, chain_read::heads),
         "relays" => read(body, host, chain_read::relays),
@@ -50,7 +50,7 @@ pub(super) fn run(
     Ok(ok(&envelope(&reply, &ctx.user_id)))
 }
 
-fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
+async fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
     allow(body, &["database", "grantee", "role"])?;
     let selector = database_id(body, host)?;
     let grantee = grantee(body)?;
@@ -60,13 +60,17 @@ fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
         "write" => Role::Write,
         _ => return Err(bad("role must be read, submit, or write")),
     };
-    chain_grant::grant(host, &selector, grantee, role).map_err(|error| refuse(&error))
+    chain_grant::grant(host, &selector, grantee, role)
+        .await
+        .map_err(|error| refuse(&error))
 }
 
-fn revoke(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
+async fn revoke(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
     allow(body, &["database", "grantee"])?;
     let selector = database_id(body, host)?;
-    chain_grant::revoke(host, &selector, grantee(body)?).map_err(|error| refuse(&error))
+    chain_grant::revoke(host, &selector, grantee(body)?)
+        .await
+        .map_err(|error| refuse(&error))
 }
 
 /// Set the lease length of an owned database (`length_ms` a number), or clear it

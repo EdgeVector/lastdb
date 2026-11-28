@@ -21,7 +21,7 @@ use crate::host::Host;
 const CUTOFFS_MAX: usize = 256;
 
 /// Append a publisher-signed grant for `grantee` at `role`.
-pub(crate) fn grant(
+pub(crate) async fn grant(
     host: &Host,
     selector: &str,
     grantee: Grantee,
@@ -30,18 +30,27 @@ pub(crate) fn grant(
     if role == Role::Revoked {
         return Err(ChainError::Invalid("role must be read, submit, or write"));
     }
-    publish(host, selector, grantee, role)
+    publish(host, selector, grantee, role).await
 }
 
 /// Append a publisher-signed revoke for a member key.
-pub(crate) fn revoke(host: &Host, selector: &str, grantee: Grantee) -> Result<Value, ChainError> {
+pub(crate) async fn revoke(
+    host: &Host,
+    selector: &str,
+    grantee: Grantee,
+) -> Result<Value, ChainError> {
     if grantee == Grantee::Any {
         return Err(ChainError::Invalid("public read cannot be revoked"));
     }
-    publish(host, selector, grantee, Role::Revoked)
+    publish(host, selector, grantee, Role::Revoked).await
 }
 
-fn publish(host: &Host, selector: &str, grantee: Grantee, role: Role) -> Result<Value, ChainError> {
+async fn publish(
+    host: &Host,
+    selector: &str,
+    grantee: Grantee,
+    role: Role,
+) -> Result<Value, ChainError> {
     let entry = chain_read::owned_database(host, selector)?;
     require_enrolled(host, &entry.id)?;
     let identity = chain_author::identity_of(host)?;
@@ -55,24 +64,21 @@ fn publish(host: &Host, selector: &str, grantee: Grantee, role: Role) -> Result<
         database_id: &entry.id,
         identity: &identity,
     };
-    let authored = chain_author::author_publisher(
-        &super::histories_for(host),
-        &target,
-        |mut ctx, history| {
-            if let Some((hash, lamport)) = history.birth_entry() {
-                ctx.cite(hash, lamport);
-            }
-            if let Some(tip) = history.latest_grant() {
-                ctx.cite(tip.entry_hash, tip.lamport);
-            }
-            if let Some((hash, lamport)) = history.latest_grant_for(grantee) {
-                ctx.cite(hash, lamport);
-            }
-            history.cite_publisher_streams(&mut ctx);
-            let body = grant_body(history, grantee, role)?;
-            author_grant(&ctx, &identity.signing_key, body).map_err(|_| ChainError::Unconfirmed)
-        },
-    )?;
+    let authored = chain_author::author_publisher(host, &target, |mut ctx, history| {
+        if let Some((hash, lamport)) = history.birth_entry() {
+            ctx.cite(hash, lamport);
+        }
+        if let Some(tip) = history.latest_grant() {
+            ctx.cite(tip.entry_hash, tip.lamport);
+        }
+        if let Some((hash, lamport)) = history.latest_grant_for(grantee) {
+            ctx.cite(hash, lamport);
+        }
+        history.cite_publisher_streams(&mut ctx);
+        let body = grant_body(history, grantee, role)?;
+        author_grant(&ctx, &identity.signing_key, body).map_err(|_| ChainError::Unconfirmed)
+    })
+    .await?;
     Ok(ack(&entry.id, role, &authored))
 }
 

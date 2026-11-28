@@ -1,20 +1,22 @@
 //! Author one signed entry on this node's device stream.
 //!
-//! The entry (together with `birth` when the publisher signs its first entry)
-//! is accepted on a copy of the history, appended to the authored log in one
-//! atomic batch, and the sync loop is woken. All of it happens under the
-//! history lock, so two callers cannot take the same `writer_seq`.
+//! A publisher entry of a shared database this node owns (a grant, a lease, a
+//! decision on a proposal) goes through the database's store, which puts it in
+//! its spool as the next entry of this device's stream, as it does a captured
+//! write. A member entry on a received database is accepted on a copy of the
+//! history and appended to the authored log, which the member's upload sends.
 
 use std::cell::Cell;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use app_identity_crypto::SigningKey;
+use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
 use mutation_log::{
     entry_hash, stream_id_of, AcceptOutcome, AuthorCtx, DatabaseId, EntryHash, NodeKey,
-    RejectReason, SignedEntry, VerifiedHistory,
+    RejectReason, SignedEntry, StreamHead, VerifiedHistory,
 };
 
-use super::birth;
 use super::chain_error::ChainError;
 use super::history_store::{self, HistoryMap};
 use crate::host::Host;
@@ -43,29 +45,167 @@ pub(crate) fn identity_of(host: &Host) -> Result<AuthorIdentity, ChainError> {
     })
 }
 
-/// Author a publisher entry. The first one also authors the signed birth in the
-/// same atomic batch.
-pub(super) fn author_publisher(
-    histories: &HistoryMap,
+/// Author a publisher entry on a shared database this node owns: the store puts
+/// it in its spool as the next entry of this device's stream, in one commit, and
+/// the entry is then taken into the history. Holds the database's write lock.
+pub(super) async fn author_publisher(
+    host: &Host,
     target: &Target<'_>,
-    build: impl FnOnce(AuthorCtx, &VerifiedHistory) -> Result<SignedEntry, ChainError>,
+    build: impl FnOnce(AuthorCtx, &VerifiedHistory) -> Result<SignedEntry, ChainError> + Send,
 ) -> Result<Authored, ChainError> {
-    author_with(histories, target, true, build)
+    let histories = super::histories_for(host);
+    let lock = histories.write_lock(target.database_id);
+    let _guard = lock.lock().await;
+    author_publisher_locked(host, &histories, target, build).await
 }
 
-/// Author a member entry on a history this node already holds.
+/// [`author_publisher`] for a caller that already holds the database's write lock.
+pub(super) async fn author_publisher_locked(
+    host: &Host,
+    histories: &HistoryMap,
+    target: &Target<'_>,
+    build: impl FnOnce(AuthorCtx, &VerifiedHistory) -> Result<SignedEntry, ChainError> + Send,
+) -> Result<Authored, ChainError> {
+    let database = DatabaseId::from_hex(target.database_id)
+        .map_err(|_| ChainError::Invalid("database id is not a 64-hex id"))?;
+    let store = super::materialize::store_for(host, target.database_id).ok_or(
+        ChainError::NotFound("this database is not open on this node"),
+    )?;
+    let runtime = store.db_ops().native_runtime();
+    if !runtime.captures_accepted() {
+        return Err(ChainError::Conflict(
+            "this database does not sign its writes on this node",
+        ));
+    }
+    // Every entry the store committed is in the history before the next one is built.
+    super::owned_capture::fold_committed(histories, target.home, target.database_id, &runtime)
+        .map_err(|error| unconfirmed(&error))?;
+    let history = histories
+        .snapshot(target.database_id)
+        .map_err(|error| unconfirmed(&error))?;
+    match history.owner() {
+        None => {
+            return Err(ChainError::Conflict(
+                "this database has no signed birth on this node",
+            ))
+        }
+        Some(owner) if owner != target.identity.node_key => {
+            return Err(ChainError::Forbidden(
+                "this node is not the publisher of this database",
+            ))
+        }
+        Some(_) => {}
+    }
+    let own = VerifiedHistory::stream(target.identity.node_key, target.identity.device_id);
+    if history.pending_on(&own) {
+        tracing::warn!(
+            target: "lastdbd::log_sync",
+            "authored stream has entries waiting for a dependency"
+        );
+        return Err(ChainError::Unconfirmed);
+    }
+    // The order value of the entry is above every entry it can cite, so it is the
+    // entry's lamport as the author helpers compute it.
+    let at_least = history.max_lamport().saturating_add(1);
+    let cause: Mutex<Option<ChainError>> = Mutex::new(None);
+    let built: Mutex<Option<SignedEntry>> = Mutex::new(None);
+    let fail = |error: ChainError, detail: &str| {
+        *cause.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+        detail.to_owned()
+    };
+    let sign = |previous: Option<&LocalEntry>, order: u64| -> Result<SignedLocal, String> {
+        let stream_head = match previous {
+            Some(held) => Some(StreamHead {
+                entry_hash: EntryHash::from_hex(&held.hash)
+                    .map_err(|_| fail(ChainError::Unconfirmed, "a stream head has a bad hash"))?,
+                writer_seq: held.seq,
+                lamport: held.order,
+            }),
+            None => None,
+        };
+        // The history must end where the store's stream ends; otherwise a write
+        // committed after the fold above and this entry would not follow it.
+        if history.stream_head(&own) != stream_head {
+            return Err(fail(
+                ChainError::Unconfirmed,
+                "the history is behind this device's stream",
+            ));
+        }
+        let ctx = AuthorCtx {
+            database_id: database,
+            node_key: target.identity.node_key,
+            device_id: target.identity.device_id,
+            stream_head,
+            seen_heads: Vec::new(),
+            seen_lamports: Vec::new(),
+            authored_at_ms: order,
+        };
+        let entry = build(ctx, &history).map_err(|error| fail(error, "entry build failed"))?;
+        if entry.header().lamport != order {
+            return Err(fail(
+                ChainError::Unconfirmed,
+                "the entry's order value is not the one the store gave",
+            ));
+        }
+        let hash = entry_hash(&entry).map_err(|_| fail(ChainError::Unconfirmed, "no hash"))?;
+        let bytes = serde_json::to_vec(&entry)
+            .map_err(|_| fail(ChainError::Unconfirmed, "cannot encode a signed entry"))?;
+        *built.lock().unwrap_or_else(PoisonError::into_inner) = Some(entry);
+        Ok(SignedLocal {
+            entry: bytes,
+            hash: hash.to_hex(),
+        })
+    };
+    let appended = store
+        .mutation_manager()
+        .append_log_entry("publisher", at_least, sign, &[])
+        .await;
+    if let Err(error) = appended {
+        if let Some(cause) = cause.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            return Err(cause);
+        }
+        return Err(unconfirmed(&error.to_string()));
+    }
+    let entry = built
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .ok_or(ChainError::Unconfirmed)?;
+    let authored = Authored {
+        entry_hash: entry_hash(&entry).map_err(|_| ChainError::Unconfirmed)?,
+        writer_seq: entry.header().writer_seq,
+    };
+    // The entry is committed and in the spool. When the history cannot take it
+    // now, the sender takes it from the spool before it goes up.
+    if let Err(error) =
+        super::owned_capture::fold_authored(histories, target.home, target.database_id, &entry)
+    {
+        tracing::warn!(
+            target: "lastdbd::log_sync",
+            %error,
+            "an authored entry is in the spool but not yet in the history"
+        );
+    }
+    super::wake::wake_loop();
+    Ok(authored)
+}
+
+fn unconfirmed(error: &str) -> ChainError {
+    tracing::warn!(
+        target: "lastdbd::log_sync",
+        %error,
+        "authored entry was not committed"
+    );
+    ChainError::Unconfirmed
+}
+
+/// Author a member entry on a history this node already holds. The entry is
+/// accepted on a copy of the history, appended to the authored log in one atomic
+/// batch, and the sync loop is woken, all under the history lock, so two callers
+/// cannot take the same `writer_seq`.
 pub(super) fn author_member(
     histories: &HistoryMap,
     target: &Target<'_>,
-    build: impl FnOnce(AuthorCtx, &VerifiedHistory) -> Result<SignedEntry, ChainError>,
-) -> Result<Authored, ChainError> {
-    author_with(histories, target, false, build)
-}
-
-fn author_with(
-    histories: &HistoryMap,
-    target: &Target<'_>,
-    publisher: bool,
     build: impl FnOnce(AuthorCtx, &VerifiedHistory) -> Result<SignedEntry, ChainError>,
 ) -> Result<Authored, ChainError> {
     let database = DatabaseId::from_hex(target.database_id)
@@ -75,13 +215,7 @@ fn author_with(
             let cause: Cell<Option<ChainError>> = Cell::new(None);
             let out: Cell<Option<Authored>> = Cell::new(None);
             history_store::commit_authored_batch(target.home, history, |next| {
-                let mut batch = Vec::with_capacity(2);
-                if publisher {
-                    if let Err(err) = ensure_publisher(next, target, database, &mut batch) {
-                        cause.set(Some(err));
-                        return Err("publisher check failed".into());
-                    }
-                }
+                let mut batch = Vec::with_capacity(1);
                 let entry = match build(base_ctx(next, database, target.identity), next) {
                     Ok(entry) => entry,
                     Err(err) => {
@@ -134,32 +268,6 @@ fn base_ctx(
         seen_heads: Vec::new(),
         seen_lamports: Vec::new(),
         authored_at_ms: fold_db::clock::unix_millis(),
-    }
-}
-
-fn ensure_publisher(
-    history: &mut VerifiedHistory,
-    target: &Target<'_>,
-    database: DatabaseId,
-    batch: &mut Vec<SignedEntry>,
-) -> Result<(), ChainError> {
-    if history.owner().is_none() {
-        let material = birth::load(target.home, target.database_id)
-            .map_err(|_| ChainError::Unconfirmed)?
-            .ok_or(ChainError::Conflict(
-                "this database has no signed birth on this node",
-            ))?;
-        let ctx = base_ctx(history, database, target.identity);
-        let entry =
-            birth::entry(&material, &ctx, target.identity).map_err(|_| ChainError::Unconfirmed)?;
-        stage_local(history, entry, batch)?;
-    }
-    if history.owner() == Some(target.identity.node_key) {
-        Ok(())
-    } else {
-        Err(ChainError::Forbidden(
-            "this node is not the publisher of this database",
-        ))
     }
 }
 

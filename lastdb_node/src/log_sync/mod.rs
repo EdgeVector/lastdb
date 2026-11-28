@@ -1,8 +1,11 @@
 //! Signed-history sync between this node and the relay.
 //!
-//! Every shared database has one durable log of the entries this node signed
-//! and an upload cursor. The sync loop uploads the entries past the cursor and
-//! pulls what other nodes signed into a received log. Only the publisher's
+//! A shared database this node owns signs each write in the commit that stores
+//! it and sends its spool, as the personal database does (`owned_capture`,
+//! `personal::send_owned`). A received database keeps one durable log of the
+//! entries this node signed and an upload cursor, and the sync loop uploads the
+//! entries past the cursor. Every database pulls what other nodes signed into a
+//! received log. Only the publisher's
 //! signature changes records; members propose, and the publisher accepts a
 //! proposal or signs that it is not accepted. Grants exist only as signed
 //! entries, and the relay is a mailbox that checks them but never decides.
@@ -16,7 +19,7 @@
 //! reading it is how another device catches up.
 
 pub(crate) mod birth {
-    pub(crate) use crate::database_birth::{entry, load, mint, BirthMaterial};
+    pub(crate) use crate::database_birth::{load, mint};
 }
 mod blob_transfer;
 mod chain_author;
@@ -37,6 +40,7 @@ mod materialize;
 mod materialize_files;
 mod mirror;
 pub(crate) mod owned_attachment;
+mod owned_capture;
 mod personal;
 mod proposal;
 mod publish_state;
@@ -60,8 +64,10 @@ use fold_db::schema::types::Schema;
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
 pub(crate) use history_store::histories_for;
 pub(crate) use lease_member::{may_write_direct, mirror_received as mirror_received_write};
-pub(crate) use materialize::{mark_dirty_keys, revert_unsigned, store_for as owned_store};
-pub(crate) use mirror::{mirror_owned_write, OwnedMutation};
+pub(crate) use mirror::OwnedMutation;
+pub(crate) use owned_capture::{
+    can_sign as owned_can_sign, fold_committed_for as fold_owned_committed,
+};
 pub use personal::{
     install_newest_snapshot, restore_personal_database, RestoreReport, SnapshotBase,
 };

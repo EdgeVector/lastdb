@@ -178,10 +178,13 @@ class Node(Member):
         return head is not None and head >= signed and head == upload.get("spool_confirmed_through")
 
     def signed_count(self):
+        """Entries this node signed that its spool sends. The publisher's birth is
+        in `authored.json` but on a stream of its own, outside the spool head."""
         try:
-            return len(json.loads((self.node.home / "log-sync" / str(self.db) / "authored.json").read_text()))
+            log = json.loads((self.node.home / "log-sync" / str(self.db) / "authored.json").read_text())
         except (OSError, ValueError):
             return 0
+        return sum(1 for entry in log if entry.get("kind") != "birth")
 
     def log_count(self, text):
         try:

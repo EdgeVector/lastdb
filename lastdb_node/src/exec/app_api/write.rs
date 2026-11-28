@@ -171,6 +171,13 @@ async fn run_timed(
                 .ok_or_else(|| HostError::internal("shared write is missing its database id"))?;
             super::write_signed::attach_files(host, &database_id, &store, &mut signed, &mutations)
                 .await?;
+            super::write_signed::prepare_owned(
+                host,
+                database.as_deref(),
+                &store,
+                &signed,
+                &mut mutations,
+            )?;
         }
         let (receipt, phases) = measure_write_phases(commit_mutations(host, mutations)).await;
         core = phases;
@@ -184,8 +191,8 @@ async fn run_timed(
     })
     .await?;
     let committed = Instant::now();
-    // Owned databases, leased received databases, and the personal database:
-    // mirror onto the signed log while holding `_shared_lock`.
+    // The personal database and owned shared databases signed the write in its
+    // commit; a leased received database signs it now, while `_shared_lock` holds.
     super::write_signed::mirror_committed(host, database.as_deref(), &signed, &mut revisions)
         .await?;
     let core_total = core.lock_wait + core.read_and_stage + core.commit;

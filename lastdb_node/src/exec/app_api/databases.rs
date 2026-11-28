@@ -77,7 +77,7 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
     let body = object(&req.body)?;
     let action = required_string(&body, "action")?;
     if super::databases_chain::handles(action) {
-        return super::databases_chain::run(action, &body, ctx, host);
+        return super::databases_chain::run(action, &body, ctx, host).await;
     }
     let call = build(action, &body, req, host)?;
     // declare_schema uses the admin budget the owner route uses. The route
