@@ -1,26 +1,39 @@
 {
-  "resources": {
-    "b733f3be7785c1417a70fd7c58f81cf9edb127837c217d8f8507d051b048a4f0": {
-      "fetch": {
-        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true,
-        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a": true,
-        "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c": true,
-        "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025": true
-      },
-      "push": {
-        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true,
-        "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025": true
-      }
+  "database_id": "a7550082ebdac47434c45e3e682aef79a2548d6b1fc6eb4552f320ceafadd4a4",
+  "expected_revision": "0",
+  "users": {
+    "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": {
+      "fetch": [
+        "b733f3be7785c1417a70fd7c58f81cf9edb127837c217d8f8507d051b048a4f0",
+        "3a2cc6ce67e5e062184c46cc88c3246da30d4204ca3deaec95ba3fe22c464d3c"
+      ],
+      "push": [
+        "b733f3be7785c1417a70fd7c58f81cf9edb127837c217d8f8507d051b048a4f0",
+        "3a2cc6ce67e5e062184c46cc88c3246da30d4204ca3deaec95ba3fe22c464d3c"
+      ]
     },
-    "3a2cc6ce67e5e062184c46cc88c3246da30d4204ca3deaec95ba3fe22c464d3c": {
-      "fetch": {
-        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true
-      },
-      "push": {
-        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true,
-        "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c": true,
-        "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025": true
-      }
+    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a": {
+      "fetch": [
+        "b733f3be7785c1417a70fd7c58f81cf9edb127837c217d8f8507d051b048a4f0"
+      ],
+      "push": []
+    },
+    "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c": {
+      "fetch": [
+        "b733f3be7785c1417a70fd7c58f81cf9edb127837c217d8f8507d051b048a4f0"
+      ],
+      "push": [
+        "3a2cc6ce67e5e062184c46cc88c3246da30d4204ca3deaec95ba3fe22c464d3c"
+      ]
+    },
+    "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025": {
+      "fetch": [
+        "b733f3be7785c1417a70fd7c58f81cf9edb127837c217d8f8507d051b048a4f0"
+      ],
+      "push": [
+        "b733f3be7785c1417a70fd7c58f81cf9edb127837c217d8f8507d051b048a4f0",
+        "3a2cc6ce67e5e062184c46cc88c3246da30d4204ca3deaec95ba3fe22c464d3c"
+      ]
     }
   }
 }

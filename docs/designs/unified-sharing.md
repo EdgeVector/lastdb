@@ -27,62 +27,20 @@ does need beyond a share is in section 6.
 
 ### ExeMem resource permissions
 
-ExeMem receives a map of opaque resource IDs. Each resource has two maps keyed by
-authenticated public key:
+The [unified cloud relay design](unified-cloud-relay.md) defines the target contract,
+storage layout, operations and cutover. LastDB sends a signed update for one database.
+Every named user gets two complete lists of opaque resource IDs, `fetch` and `push`.
+ExeMem stores one item per user and database in DynamoDB. User keys omitted from an
+update keep their existing permissions. An explicit empty row denies both operations
+and overrides the optional public-fetch default. Only the database authority can
+change these rows. LastDB keeps database roles, leases, moderation and encryption keys.
 
-- `fetch` permits the caller to discover and download the resource's stored data.
-- `push` permits the caller to append entries or upload data to that resource.
-
-The two permissions are independent. For each operation an exact key wins, including
-an explicit `false`. A fetch with no exact match can use the optional `*` default.
-All other missing permissions deny access. Every caller, including the database
-owner's devices, needs the applicable permission.
-
-The [Cloud API v3 design](cloud-api.md#shape) used these verbs for log and file
-transfers. Today the relay exposes [log and blob routes](relay-protocol.md).
-The permission names describe what those routes do. LastDB retains `read` and
-`write` for local database access.
-
-| LastDB use case | Permissions sent to ExeMem |
-|---|---|
-| Single-node with cloud backup | One resource. The owner's public key has both `fetch` and `push`. |
-| Single-user multi-device | The same resource and permissions. Each device has its own device ID and authenticates under the same public key. |
-| Shared or organization | The published and pending resources have different fetch and push maps under the same database ID. |
-
-The [personal example](database-configurations-personal.json) applies to the first
-two rows. In the [shared example](database-configurations.json), LastDB uses the
-resource beginning with `b733f3be` for published history and `3a2cc6ce` for pending
-submissions. The sample IDs and public keys are illustrative. Both documents use
-the same [JSON Schema](database-configurations.schema.json). The resource meanings,
-device IDs, and use-case labels stay in LastDB. A local-only node has no relay connection.
-
-The owner's key can fetch from and push to both resources. A contributor can fetch
-published changes and push to the pending resource. Only the owner's key can fetch
-pending submissions. A direct writer can also push to the published resource.
-LastDB checks signatures, grants and leases before applying entries. Only the publisher
-can sign an accepted proposal or settle it. A push acknowledgement confirms storage.
-
-LastDB sends a complete owner-authorized permission replacement bound to the database
-identity and revision. ExeMem applies it atomically. Equal retries are idempotent and
-older or conflicting revisions are refused. An omitted resource denies all access.
-Only the signer established for the database may replace its permissions or authorize
-destructive cleanup. Push permission allows appending new data. Appending cannot
-overwrite existing history, grant permissions, or erase data. LastDB retains the
-encryption keys on revocation.
-
-ExeMem checks fetch permission for discovery, listing, pagination, snapshots, segments
-and blobs, binding every cursor and object to its original resource. Files in the
-pending resource stay private, even if a different resource holds identical content.
-Each log has an independent position. A published snapshot can restore a reader from
-published dependencies alone. New relay requests use current permissions. Existing
-object-store URLs can live for 15 minutes. Revoking a new transfer made with such a
-URL requires checking permission at the transfer boundary.
-
-This is the target relay contract. Today the node takes `grant`, `revoke` and
-`lease_length` actions and the relay still interprets LastDB roles. Cutover requires
-LastDB to emit signed permission replacements and ExeMem to check them on every data
-path, including requests that previously used database-wide grants. A member must
-be able to restore from published data while pending data stays private.
+The [personal example](database-configurations-personal.json) serves one or several
+devices of the same identity. The [shared example](database-configurations.json)
+serves both sharing and organizations. Published data uses the resource beginning
+with `b733f3be`; pending submissions use `3a2cc6ce`. Both examples validate against
+the [permission schema](database-configurations.schema.json). Only LastDB assigns
+these meanings to the resources.
 
 ## 2. Trust
 
@@ -203,8 +161,8 @@ trust gets `submit`.
    counting a decision signed by a current moderator. That changes the entry format and `AcceptEntry`, so it would be a stage of
    its own.
 3. **Removing a member.** LastDB sends revised fetch and push permissions for every affected resource.
-   ExeMem enforces those permissions for subsequent requests by that identity. When public
-   fetching is enabled, an explicit fetch denial overrides the default. LastDB retains the read key. A former member keeps the data it already downloaded (Tom, 2026-11-28).
+   ExeMem enforces those permissions for subsequent requests by that identity. An explicit empty user row
+   overrides public fetch defaults. LastDB retains the read key. A former member keeps the data it already downloaded (Tom, 2026-11-28).
 4. **Groups.** Not needed. People's preset sets a role on each member's grant in LastDB.
    ExeMem receives the resulting fetch and push permissions.
 

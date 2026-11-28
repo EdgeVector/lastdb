@@ -1,20 +1,56 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "ExeMem resource permissions",
-  "description": "A complete permission map within one authenticated database scope.",
+  "title": "ExeMem permission update",
+  "description": "The authority signs this body. Each named user receives complete replacement fetch and push lists for one database. Unnamed users retain their permissions.",
   "type": "object",
-  "required": [
-    "resources"
-  ],
   "additionalProperties": false,
+  "required": [
+    "database_id",
+    "expected_revision",
+    "users"
+  ],
   "properties": {
-    "resources": {
+    "database_id": {
+      "$ref": "#/definitions/id"
+    },
+    "expected_revision": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$",
+      "description": "Unsigned decimal revision. The service also checks the u64 bound and successor."
+    },
+    "users": {
       "type": "object",
+      "minProperties": 1,
       "propertyNames": {
-        "$ref": "#/definitions/id"
+        "anyOf": [
+          {
+            "$ref": "#/definitions/id"
+          },
+          {
+            "const": "*"
+          }
+        ]
+      },
+      "properties": {
+        "*": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/permissions"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "push": {
+                  "type": "array",
+                  "maxItems": 0
+                }
+              }
+            }
+          ]
+        }
       },
       "additionalProperties": {
-        "$ref": "#/definitions/resource"
+        "$ref": "#/definitions/permissions"
       }
     }
   },
@@ -25,7 +61,14 @@
       "minLength": 64,
       "maxLength": 64
     },
-    "resource": {
+    "resources": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/definitions/id"
+      }
+    },
+    "permissions": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -34,29 +77,10 @@
       ],
       "properties": {
         "fetch": {
-          "type": "object",
-          "propertyNames": {
-            "anyOf": [
-              {
-                "$ref": "#/definitions/id"
-              },
-              {
-                "const": "*"
-              }
-            ]
-          },
-          "additionalProperties": {
-            "type": "boolean"
-          }
+          "$ref": "#/definitions/resources"
         },
         "push": {
-          "type": "object",
-          "propertyNames": {
-            "$ref": "#/definitions/id"
-          },
-          "additionalProperties": {
-            "type": "boolean"
-          }
+          "$ref": "#/definitions/resources"
         }
       }
     }

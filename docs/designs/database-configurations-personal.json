@@ -1,12 +1,14 @@
 {
-  "resources": {
-    "224ce8a752b3446aeaf01b3658f93bdfefdc2d93142828207e1a5ec6aedb5fb6": {
-      "fetch": {
-        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true
-      },
-      "push": {
-        "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": true
-      }
+  "database_id": "bb6a09be3010b0cc152b815b03e0d4a85d473355ef6f3add6f9c1f60720598a2",
+  "expected_revision": "0",
+  "users": {
+    "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf": {
+      "fetch": [
+        "224ce8a752b3446aeaf01b3658f93bdfefdc2d93142828207e1a5ec6aedb5fb6"
+      ],
+      "push": [
+        "224ce8a752b3446aeaf01b3658f93bdfefdc2d93142828207e1a5ec6aedb5fb6"
+      ]
     }
   }
 }
