@@ -221,6 +221,12 @@ impl RecordFormat {
             self.runtime.stage_record_file_deletes(&deletes)?;
         }
         self.runtime.stage_written_records(written);
+        // The alternate-key follower reads the change list itself; the hook only wakes it.
+        let wake = Arc::clone(&self.runtime.alt_keys_wake);
+        transaction::after_commit(&self.runtime, async move {
+            wake.notify_one();
+            Ok::<_, StorageError>(())
+        })?;
         after_commit_sidecar(&self.runtime, refs)
     }
 

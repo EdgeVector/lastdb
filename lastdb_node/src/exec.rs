@@ -86,7 +86,11 @@ async fn with_data_route_timeout_budget<F: Future<Output = UdsResponse>>(
     let budget = data_route_budget(route);
     let is_v1 = matches!(
         route,
-        DataRoute::V1Read | DataRoute::V1Write | DataRoute::V1Changes | DataRoute::V1Databases
+        DataRoute::V1Read
+            | DataRoute::V1Write
+            | DataRoute::V1Changes
+            | DataRoute::V1Databases
+            | DataRoute::V1AlternateKeys
     );
     if !is_v1 {
         return with_handler_timeout_budget(ctx, budget, fut).await;
@@ -212,6 +216,9 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
             DataRoute::V1Write => heap_route!(app_api::write_route, req, ctx, host),
             DataRoute::V1Changes => heap_route!(app_api::changes_route, req, ctx, host),
             DataRoute::V1Databases => heap_route!(app_api::databases_route, req, ctx, host),
+            DataRoute::V1AlternateKeys => {
+                heap_route!(app_api::alternate_keys_route, req, ctx, host)
+            }
             DataRoute::AppRegister => return calling_app::register_route(req, ctx, host),
             DataRoute::AppUnregister => return calling_app::unregister_route(req, ctx, host),
         };

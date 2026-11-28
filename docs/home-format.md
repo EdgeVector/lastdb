@@ -60,6 +60,8 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
       accepted-files/            sealed files of spool entries not yet sent, one `<seq>.bin` each. Not in a snapshot.
     disk-cas/                [S] the file blob store, opened unlogged (runs + CURRENT only)
     local-file-refs.json         files that records hold by path
+    local/                       device-only data derived from the store. Not in a snapshot.
+      alt-keys/                  the alternate-key sidecar, one laststore run home (opened logged)
     app-grants.json              local app grants
     folddb.sock, apps.sock       the daemon's sockets
   log-sync/
@@ -91,6 +93,40 @@ files of both run homes. It names nothing else.
 Every key comes from the node seed in `identity.key`, which is also what the
 recovery phrase encodes: the node key, the personal database id, the read key
 of each database, and the keys that seal the run files.
+
+## Device-only derived data (`data/local/`)
+
+`data/local/` holds data that LastDB derives from the store on this device.
+Each store has its own: the personal store in `data/local/`, an owned
+database in `databases/<id>/data/local/`. The rule for everything under it:
+
+- It is never uploaded. A snapshot names a fixed list of files (the marker
+  and the files of `disk-run` and `disk-cas`), so nothing here is in one.
+- It is never restored. A restore starts without it.
+- It is safe to delete while the daemon is stopped. LastDB builds it again
+  from the store.
+- LastDB builds it and keeps it current. Nothing else writes it.
+
+`data/local/alt-keys/` is the sidecar of the alternate keys an app declares on
+this device with `PUT /v1/x/alternate-keys` (see
+[the app API](app-api.md#alternate-keys)). It is one run home, sealed with its
+own key: the store key derived with the label `lastdb:alt-keys:v1`. Its rows,
+all in the collection `alt_keys`:
+
+| Row key | Value |
+|---|---|
+| `def:{schema}\0{key}` | the key's definition, its state (`building`, `ready`, or `removing`), and its counts |
+| `ak:{schema}\0{key}\0{hash}\0{range}\0{primary hash}\0{primary range}` | one entry: the primary key and the matched key |
+| `pk:{schema}\0{key}\0{primary hash}\0{primary range}` | that record's current value under the key, so the next write deletes its old entry |
+| `hw` | the change list `id` and the last number the sidecar holds |
+
+`\0` is the NUL byte. An absent range is empty text. A key value or a primary
+key with a NUL gets no entry. One follower task per store reads the store's
+change list after `hw`, reads the changed records by key, and writes one
+sidecar commit that deletes the old entries, writes the new ones, and moves
+`hw`. A record commit only wakes it. When the change list has a gap or a new
+`id` (a restore), or after a follower error, every key builds again. A sidecar
+that does not open is deleted and built again.
 
 ## The rows
 

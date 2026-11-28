@@ -42,13 +42,17 @@ def spec():
 
 def check_exchange(document, method, path, body, status, raw):
     """Raise when a /v1 reply does not match, or a successful request does not."""
-    operation = (document.get("paths") or {}).get(path, {}).get(str(method).lower())
+    route = path.split("?", 1)[0]
+    operation = (document.get("paths") or {}).get(route, {}).get(str(method).lower())
     if not isinstance(operation, dict):
         _fail(path, status, f"no {method} operation in app-api.json")
-    decoded, request_error = _decode_request(body)
     request = _request_schema(operation)
-    if request_error is None:
-        request_error = "no request schema" if request is None else mismatch(document, request, decoded, "$")
+    # An operation without a request body (a GET) is checked by its reply only.
+    request_error = None
+    if body is not None or request is not None:
+        decoded, request_error = _decode_request(body)
+        if request_error is None:
+            request_error = "no request schema" if request is None else mismatch(document, request, decoded, "$")
     reply, reply_error = _decode_reply(raw)
     if reply_error:
         _fail(path, status, reply_error)
@@ -122,15 +126,19 @@ def _schema_nodes(document):
         if schema is not None:
             yield f"#/components/responses/{name}", schema
     for path, item in (document.get("paths") or {}).items():
-        operation = item.get("post") or {}
-        request = _request_schema(operation)
-        if request is not None:
-            yield f"{path} request", request
-        for code, response in (operation.get("responses") or {}).items():
-            if "$ref" not in response:
-                schema = _media_schema(response)
-                if schema is not None:
-                    yield f"{path} {code}", schema
+        for operation in (item.get(method) or {} for method in ("get", "put", "post")):
+            yield from _operation_nodes(path, operation)
+
+
+def _operation_nodes(path, operation):
+    request = _request_schema(operation)
+    if request is not None:
+        yield f"{path} request", request
+    for code, response in (operation.get("responses") or {}).items():
+        if "$ref" not in response:
+            schema = _media_schema(response)
+            if schema is not None:
+                yield f"{path} {code}", schema
 
 
 def _walk(document, schema, path, problems, done):
