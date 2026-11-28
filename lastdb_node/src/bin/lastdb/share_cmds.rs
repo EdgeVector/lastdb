@@ -3,6 +3,9 @@
 //! Sealed invitations and ExeMem share/members are deleted. Access is the
 //! signed grant chain; People wraps the open link in a hand-off consent code.
 
+#[path = "share_cmds/permissions.rs"]
+mod permissions;
+
 use super::{
     build_post_request, parse_json_response, post_json_with_timeout, request_with_timeout,
     require_reachable, write_new_private_file, DatabaseTarget, ShareCommand,
@@ -20,6 +23,11 @@ pub(super) fn run(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(),
             post_accept(data_dir, &json!({ "link": link, "name": name }))
         }
         ShareCommand::Link { database } => mint_link(data_dir, &database),
+        ShareCommand::VerifyPermissions {
+            signed,
+            database_id,
+            owner_key,
+        } => permissions::verify(&signed, database_id, &owner_key),
         ShareCommand::Lease {
             database,
             length,
@@ -97,6 +105,9 @@ fn run_offline(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(), St
         _ => return Err("share requires an explicit absolute --data-dir identity home".into()),
     };
     match action {
+        ShareCommand::SignPermissions { config, out } => {
+            permissions::sign(&identity_home, &config, &out)
+        }
         ShareCommand::Contact { out } => contact(&identity_home, &out),
         ShareCommand::VerifyContact {
             contact,

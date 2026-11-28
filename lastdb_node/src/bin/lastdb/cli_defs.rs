@@ -312,6 +312,23 @@ pub(crate) enum BackupCommand {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum ShareCommand {
+    /// Sign a relay permission update using this home's node identity.
+    SignPermissions {
+        /// JSON permission update with the database ID and expected policy revision.
+        config: PathBuf,
+        /// New path for the forwardable signed update.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Verify a signed relay permission update against a known database and authority.
+    VerifyPermissions {
+        /// Owner-signed permission update.
+        signed: PathBuf,
+        #[arg(long)]
+        database_id: String,
+        #[arg(long)]
+        owner_key: String,
+    },
     /// Export this LastDB identity's public contact code.
     Contact {
         /// New path for the public contact file.

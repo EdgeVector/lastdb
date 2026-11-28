@@ -26,6 +26,7 @@ mod error;
 mod log;
 #[cfg(feature = "schema")]
 pub mod openapi;
+pub mod permissions;
 
 pub use blob::*;
 pub use error::*;

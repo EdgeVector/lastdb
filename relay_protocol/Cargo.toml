@@ -7,6 +7,11 @@ autotests = false
 description = "The LastDB relay protocol: the one definition of every relay route, header, request, answer and error. No I/O."
 
 [dependencies]
+app_identity_crypto = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+cloud_backup_protocol = { path = "../cloud_backup_protocol" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { version = "1.0", optional = true }

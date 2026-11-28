@@ -45,6 +45,17 @@ A conditional update matches the current row's owner policy revision, mandate an
 
 **The existing write lease stays in LastDB.** The owner already publishes one database-wide lease covering eligible writers. A node evaluates its signed membership, lease expiry and eventual signed closing positions. ExeMem may transport those encrypted entries, including a renewal issued by an owner device. It cannot issue an offline direct-write lease. A valid relay grant alone lets a member deposit a proposal when authorized. A still-valid local lease alone cannot upload after a cloud revoke. An owner-signed change published before revocation retains its normal history semantics. [Existing lease design](write-leases.md)
 
+### Prepare an owner-signed permission update
+
+The first implementation provides two offline CLI operations. Set the database and user keys and expected revision in a copy of the permission configuration. Sign it using the existing node identity and verify it against a database ID and owner key obtained independently.
+
+```sh
+lastdb --data-dir /path/to/owner-home share sign-permissions permissions.json --out signed-permissions.json
+lastdb share verify-permissions signed-permissions.json --database-id "$DATABASE_ID" --owner-key "$OWNER_PUBLIC_KEY"
+```
+
+The signature covers a dedicated relay-v2 operation domain and the deterministic JSON encoding of the validated database, revision and complete replacement rows. The verifier returns the digest used for an idempotent receipt. A verified file can be forwarded without exposing the owner's private key. Signing and verification perform no cloud operation. Enforcement belongs to the relay that installs the update.
+
 ## Access without individual grants
 
 Create a database closed. Personal recovery needs only a standing grant for the owner's node. A second device with the same key uses that row and starts its own stream. For a share or organization, use one published resource and one pending resource under the same database ID. An active receiver can fetch published data and may push encrypted proposals even when their local schema write grant is empty. Within a share, only the publisher can fetch pending data. A deliberately fetch-only audience gets no push scope. A local schema grant and a relay push permission answer different questions.
