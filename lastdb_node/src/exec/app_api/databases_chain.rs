@@ -38,8 +38,8 @@ pub(super) async fn run(
     host: &Host,
 ) -> Result<UdsResponse, HostError> {
     let reply = match action {
-        "grant" => grant(body, host).await,
-        "revoke" => revoke(body, host).await,
+        "grant" => Box::pin(grant(body, host)).await,
+        "revoke" => Box::pin(revoke(body, host)).await,
         "grants" => read(body, host, chain_read::grants),
         "heads" => read(body, host, chain_read::heads),
         "relays" => read(body, host, chain_read::relays),
@@ -60,7 +60,7 @@ async fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostErro
         "write" => Role::Write,
         _ => return Err(bad("role must be read, submit, or write")),
     };
-    chain_grant::grant(host, &selector, grantee, role)
+    Box::pin(chain_grant::grant(host, &selector, grantee, role))
         .await
         .map_err(|error| refuse(&error))
 }
@@ -68,7 +68,7 @@ async fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostErro
 async fn revoke(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
     allow(body, &["database", "grantee"])?;
     let selector = database_id(body, host)?;
-    chain_grant::revoke(host, &selector, grantee(body)?)
+    Box::pin(chain_grant::revoke(host, &selector, grantee(body)?))
         .await
         .map_err(|error| refuse(&error))
 }

@@ -193,8 +193,13 @@ async fn run_timed(
     let committed = Instant::now();
     // The personal database and owned shared databases signed the write in its
     // commit; a leased received database signs it now, while `_shared_lock` holds.
-    super::write_signed::mirror_committed(host, database.as_deref(), &signed, &mut revisions)
-        .await?;
+    Box::pin(super::write_signed::mirror_committed(
+        host,
+        database.as_deref(),
+        &signed,
+        &mut revisions,
+    ))
+    .await?;
     let core_total = core.lock_wait + core.read_and_stage + core.commit;
     *times = WriteTimes {
         prepare: committed.duration_since(begun).saturating_sub(core_total),

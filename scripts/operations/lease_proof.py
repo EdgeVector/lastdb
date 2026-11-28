@@ -155,8 +155,7 @@ class Node(Member):
             log = json.loads((self.node.home / "log-sync" / str(self.db) / "authored.json").read_text())
         except (OSError, ValueError):
             return counts
-        for entry in log:
-            # The entry is flat: header and body fields sit side by side.
+        for entry in log:  # The entry is flat: header and body fields sit side by side.
             if entry.get("incorporated_from"):
                 counts["incorporations"] += 1
             elif entry.get("kind") == "data" and entry.get("stream") in counts:
@@ -177,14 +176,12 @@ class Node(Member):
         head = upload.get("spool_head")
         return head is not None and head >= signed and head == upload.get("spool_confirmed_through")
 
-    def signed_count(self):
-        """Entries this node signed that its spool sends. The publisher's birth is
-        in `authored.json` but on a stream of its own, outside the spool head."""
+    def signed_count(self):  # The birth is in authored.json but outside the spool head.
         try:
             log = json.loads((self.node.home / "log-sync" / str(self.db) / "authored.json").read_text())
         except (OSError, ValueError):
             return 0
-        return sum(1 for entry in log if entry.get("kind") != "birth")
+        return sum(entry.get("kind") != "birth" for entry in log)
 
     def log_count(self, text):
         try:

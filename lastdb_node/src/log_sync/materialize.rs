@@ -51,17 +51,19 @@ pub(super) async fn rematerialize(
     sealer: Option<&Sealer>,
 ) -> Result<(), String> {
     let runtime = store.db_ops().native_runtime();
+    let now = Box::pin(rematerialize_now(
+        histories,
+        database_id,
+        store,
+        home,
+        client,
+        sealer,
+    ));
+    if !runtime.captures_accepted() {
+        return now.await;
+    }
     super::owned_capture::fold_committed(histories, home, database_id, &runtime)?;
-    runtime
-        .replay_accepted(rematerialize_now(
-            histories,
-            database_id,
-            store,
-            home,
-            client,
-            sealer,
-        ))
-        .await
+    runtime.replay_accepted(now).await
 }
 
 async fn rematerialize_now(
@@ -238,13 +240,15 @@ pub(super) async fn revert_unsigned(
     let reverted = match histories.snapshot(database_id) {
         // The history already holds what the store goes back to: a replay.
         Ok(history) => {
-            store
-                .db_ops()
-                .native_runtime()
-                .replay_accepted(signed_history_materialize::reconcile_keys(
-                    store, &history, keys,
-                ))
-                .await
+            let runtime = store.db_ops().native_runtime();
+            let reconcile = Box::pin(signed_history_materialize::reconcile_keys(
+                store, &history, keys,
+            ));
+            if runtime.captures_accepted() {
+                runtime.replay_accepted(reconcile).await
+            } else {
+                reconcile.await
+            }
         }
         Err(error) => Err(error),
     };

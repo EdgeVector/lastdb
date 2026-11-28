@@ -57,7 +57,7 @@ pub(super) async fn renew_owned(
         let Some(length) = database.lease_length_ms else {
             continue;
         };
-        if let Err(error) = renew(host, histories, &database.id, length).await {
+        if let Err(error) = Box::pin(renew(host, histories, &database.id, length)).await {
             tracing::warn!(
                 target: "lastdbd::log_sync",
                 id = %database.id,

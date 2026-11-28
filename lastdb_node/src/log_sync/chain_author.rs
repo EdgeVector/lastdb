@@ -56,7 +56,7 @@ pub(super) async fn author_publisher(
     let histories = super::histories_for(host);
     let lock = histories.write_lock(target.database_id);
     let _guard = lock.lock().await;
-    author_publisher_locked(host, &histories, target, build).await
+    Box::pin(author_publisher_locked(host, &histories, target, build)).await
 }
 
 /// [`author_publisher`] for a caller that already holds the database's write lock.
@@ -129,10 +129,14 @@ pub(super) async fn author_publisher_locked(
             hash: hash.to_hex(),
         })
     };
-    let appended = store
-        .mutation_manager()
-        .append_log_entry("publisher", at_least, sign, &[])
-        .await;
+    // The engine's commit future is large; keep it off the caller's stack.
+    let appended = Box::pin(store.mutation_manager().append_log_entry(
+        "publisher",
+        at_least,
+        sign,
+        &[],
+    ))
+    .await;
     if let Err(error) = appended {
         if let Some(cause) = cause.lock().unwrap_or_else(PoisonError::into_inner).take() {
             return Err(cause);

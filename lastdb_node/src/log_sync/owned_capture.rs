@@ -104,6 +104,24 @@ pub(crate) fn can_sign(host: &Host, database_id: &str) -> bool {
     database_author::owned(&host.home, database_id).is_some_and(|author| author.birth().is_some())
 }
 
+/// True when `store` is a shared database this node owns whose author cannot
+/// sign yet: it was registered by id and the birth has not reached it. Such a
+/// database stays local, as before capture: a schema declaration is stored
+/// without an entry (see `schema_declare`), and a record write is refused.
+pub(crate) fn unborn_store(
+    host: &Host,
+    store: &std::sync::Arc<fold_db::fold_db_core::FoldDB>,
+) -> bool {
+    crate::host::owned::registered_databases(&host.home)
+        .iter()
+        .filter(|database| database.kind == "shareable")
+        .any(|database| {
+            super::materialize::store_for(host, &database.id)
+                .is_some_and(|held| std::sync::Arc::ptr_eq(&held, store))
+                && !can_sign(host, &database.id)
+        })
+}
+
 /// Accept the birth (when this device minted the database and the history has
 /// none), then each entry past the stream's head, on a copy of the history.
 /// The new entries go into `authored.json` and the copy replaces the history;

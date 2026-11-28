@@ -165,7 +165,7 @@ async fn upload_owned_logs(
 ) -> Option<String> {
     let mut turn_error = None;
     for database in owned.iter().filter(|database| database.kind == "shareable") {
-        if let Err(err) = super::personal::send_owned(host, client, &database.id).await {
+        if let Err(err) = Box::pin(super::personal::send_owned(host, client, &database.id)).await {
             tracing::warn!(
                 target: "lastdbd::log_sync",
                 id = %database.id,

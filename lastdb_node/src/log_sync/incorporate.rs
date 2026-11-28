@@ -58,27 +58,51 @@ pub(super) async fn resolve_owned(
     // applied as a replay, which the store does not capture again.
     let runtime = store.db_ops().native_runtime();
     for entry in pending {
-        let decided = runtime
-            .replay_accepted(decide(store, histories, database_id, &opener, &entry))
-            .await?;
+        let deciding = Box::pin(decide(store, histories, database_id, &opener, &entry));
+        let decided = if runtime.captures_accepted() {
+            runtime.replay_accepted(deciding).await?
+        } else {
+            deciding.await?
+        };
         match decided {
             Decision::Accept(ready) => {
                 // The store already holds the validated write from decide. An
                 // entry that cannot be signed leaves no record behind.
                 let key = (ready.namespace.clone(), ready.key.clone());
-                if let Err(error) =
-                    publish(host, histories, database_id, &identity, &entry, &ready).await
+                if let Err(error) = Box::pin(publish(
+                    host,
+                    histories,
+                    database_id,
+                    &identity,
+                    &entry,
+                    &ready,
+                ))
+                .await
                 {
-                    let _ = materialize::revert_unsigned(host, database_id, store, &[key]).await;
+                    let _ = Box::pin(materialize::revert_unsigned(
+                        host,
+                        database_id,
+                        store,
+                        &[key],
+                    ))
+                    .await;
                     return Err(error);
                 }
             }
             Decision::Decline => {
-                decline(host, histories, database_id, &identity, &entry).await?;
+                Box::pin(decline(host, histories, database_id, &identity, &entry)).await?;
             }
         }
     }
-    materialize::rematerialize(histories, database_id, store, &host.home, None, None).await
+    Box::pin(materialize::rematerialize(
+        histories,
+        database_id,
+        store,
+        &host.home,
+        None,
+        None,
+    ))
+    .await
 }
 
 enum Decision {

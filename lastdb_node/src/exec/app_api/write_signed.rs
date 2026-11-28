@@ -319,7 +319,7 @@ pub(super) async fn mirror_committed(
     revisions: &mut [Value],
 ) -> Result<(), HostError> {
     let Some(target) = write_target(host, selector) else {
-        return mirror_received(host, selector, signed, revisions).await;
+        return Box::pin(mirror_received(host, selector, signed, revisions)).await;
     };
     if !target.personal {
         // The write is committed and signed. When the history cannot take it
