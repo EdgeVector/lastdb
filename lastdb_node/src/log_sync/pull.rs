@@ -87,8 +87,15 @@ async fn pull_publisher(
         }
     }
     let mut accepted = 0u64;
+    // A revoked member may still read the publisher stream that carries its
+    // revoke, and no other. A refusal of one stream does not stop the others.
+    let mut refused = None;
     for device in &devices {
-        accepted += pull_stream(client, histories, db, publisher_hex, device).await?;
+        match pull_stream(client, histories, db, publisher_hex, device).await {
+            Ok(count) => accepted += count,
+            Err(err) if relay_forbidden(&err) => refused = Some(err),
+            Err(err) => return Err(err),
+        }
     }
     match client.streams(db.database_id, publisher_hex).await {
         Ok(heads) => accepted += pull_listed(client, histories, db, heads).await?,
@@ -102,7 +109,10 @@ async fn pull_publisher(
         }
         Err(err) => return Err(err),
     }
-    Ok(accepted)
+    match refused {
+        Some(err) if !caller_revoked(histories, db.database_id, caller) => Err(err),
+        _ => Ok(accepted),
+    }
 }
 
 async fn pull_member_writer(
@@ -171,13 +181,19 @@ fn writer_keys(histories: &HistoryMap, database_id: &str) -> Vec<String> {
 fn publisher_devices(histories: &HistoryMap, database_id: &str, publisher: NodeKey) -> Vec<String> {
     histories
         .peek_with(database_id, |history| {
+            // The stream that holds only the birth never grows: the birth is
+            // signed on a device of its own. It is not read again.
+            let birth = history.birth_entry().map(|(hash, _)| hash);
             let mut out: Vec<String> = history
                 .stream_heads_of(publisher)
                 .into_iter()
+                .filter(|(_, head)| Some(head.entry_hash) != birth)
                 .map(|(device, _)| device.to_hex())
                 .collect();
             for tip in history.publisher_heads() {
-                out.push(tip.device_id.to_hex());
+                if Some(tip.entry_hash) != birth {
+                    out.push(tip.device_id.to_hex());
+                }
             }
             out
         })

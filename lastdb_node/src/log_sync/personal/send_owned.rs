@@ -84,5 +84,10 @@ pub(in crate::log_sync) async fn send_owned(
             return Err(error);
         }
     };
-    outgoing::run(&ctx, client, &streams).await
+    let sent = outgoing::run(&ctx, client, &streams).await;
+    let acked = ctx.runtime.accepted_status().acked;
+    if let Err(error) = crate::log_sync::owned_capture::note_uploaded(host, database_id, acked) {
+        tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "the upload count of a shared database was not kept");
+    }
+    sent
 }

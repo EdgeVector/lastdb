@@ -99,6 +99,24 @@ pub(super) fn fold_authored(
     )
 }
 
+/// Keep `uploaded.json` beside the `authored.json` cache: how many of its
+/// entries the relay acknowledged. The relay acknowledged the spool through
+/// `acked`; the birth of a database this device minted went up with the first
+/// batch. The sender does not read the count; status tools and proofs do.
+pub(super) fn note_uploaded(host: &Host, database_id: &str, acked: u64) -> Result<(), String> {
+    let Some(author) = database_author::owned(&host.home, database_id) else {
+        return Ok(());
+    };
+    let birth = usize::from(acked > 0 && author.birth_entry().is_some());
+    let acked = usize::try_from(acked).map_err(|_| "the spool position is too large")?;
+    let held = history_store::pending(&host.home, database_id, 0)?.log_len;
+    let through = acked.saturating_add(birth).min(held);
+    if history_store::load_uploaded(&host.home, database_id)? == through {
+        return Ok(());
+    }
+    history_store::store_uploaded(&host.home, database_id, through)
+}
+
 /// True when the author of the database can sign: it knows the birth.
 pub(crate) fn can_sign(host: &Host, database_id: &str) -> bool {
     database_author::owned(&host.home, database_id).is_some_and(|author| author.birth().is_some())
