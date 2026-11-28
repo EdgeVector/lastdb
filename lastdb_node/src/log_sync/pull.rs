@@ -181,19 +181,13 @@ fn writer_keys(histories: &HistoryMap, database_id: &str) -> Vec<String> {
 fn publisher_devices(histories: &HistoryMap, database_id: &str, publisher: NodeKey) -> Vec<String> {
     histories
         .peek_with(database_id, |history| {
-            // The stream that holds only the birth never grows: the birth is
-            // signed on a device of its own. It is not read again.
-            let birth = history.birth_entry().map(|(hash, _)| hash);
             let mut out: Vec<String> = history
                 .stream_heads_of(publisher)
                 .into_iter()
-                .filter(|(_, head)| Some(head.entry_hash) != birth)
                 .map(|(device, _)| device.to_hex())
                 .collect();
             for tip in history.publisher_heads() {
-                if Some(tip.entry_hash) != birth {
-                    out.push(tip.device_id.to_hex());
-                }
+                out.push(tip.device_id.to_hex());
             }
             out
         })
