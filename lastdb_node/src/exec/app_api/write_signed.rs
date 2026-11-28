@@ -216,16 +216,17 @@ fn owned_shareable_id(host: &Host, selector: Option<&str>) -> Option<String> {
 /// signs each mutation as it commits it, so each mutation carries what its entry
 /// says. That is the canonical key and alternates of the plan, and an attachment
 /// the write keeps, carried again so a late joiner materializes the same record.
-/// A database whose birth this node does not know yet cannot sign.
+/// A database whose birth this node does not know yet cannot sign; such a write
+/// is stored without an entry, as before capture, and this returns `true`.
 pub(super) fn prepare_owned(
     host: &Host,
     selector: Option<&str>,
     store: &FoldDB,
     signed: &[OwnedMutation],
     mutations: &mut [Mutation],
-) -> Result<(), HostError> {
+) -> Result<bool, HostError> {
     let Some(id) = owned_shareable_id(host, selector) else {
-        return Ok(());
+        return Ok(false);
     };
     if signed.len() != mutations.len() {
         return Err(HostError::internal(
@@ -240,11 +241,7 @@ pub(super) fn prepare_owned(
         );
     }
     if !crate::log_sync::owned_can_sign(host, &id) {
-        return Err(HostError::new(
-            503,
-            "this database has no signed birth on this node; sync first",
-        )
-        .with_retry_after(crate::exec::database_share::RETRY_AFTER_SECS));
+        return Ok(true);
     }
     for (index, (item, mutation)) in signed.iter().zip(mutations.iter_mut()).enumerate() {
         mutation.key_value = item.mutation.key_value.clone();
@@ -267,7 +264,7 @@ pub(super) fn prepare_owned(
             mutation.inline_write = item.mutation.inline_write.clone();
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 /// A write to a received database reaches here only while a write lease covers
