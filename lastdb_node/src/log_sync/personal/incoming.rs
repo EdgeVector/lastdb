@@ -30,7 +30,7 @@ use mutation_log::{DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind};
 use super::body::{self, Change, RecordFile};
 use super::database::Role;
 use super::verify::{self, Verdict};
-use super::{apply, cited, files, incoming_kinds, Ctx};
+use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
 
@@ -104,13 +104,10 @@ pub(super) async fn run(
         }
         let held = head.as_ref().map_or(0, |held| held.seq);
         if stream.head_seq > held {
+            // A stream the relay did not list is read to its end.
+            let through = (stream.head_seq != member_streams::UNLISTED).then_some(stream.head_seq);
             cursors.push(Cursor {
-                reader: StreamReader::new(
-                    &stream.writer,
-                    &stream.device_id,
-                    held + 1,
-                    Some(stream.head_seq),
-                ),
+                reader: StreamReader::new(&stream.writer, &stream.device_id, held + 1, through),
                 name,
                 head,
             });
@@ -125,24 +122,25 @@ pub(super) async fn run(
 pub(super) async fn run_member(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Applied, String> {
     let mut total = Applied::default();
     let mut writers = None;
+    let mut refused = None;
     for _ in 0..PASSES {
-        let proposers = cited::proposers(&ctx.store).await?;
-        let mut streams = client.streams(&ctx.database_id, &ctx.publisher_hex).await?;
-        for writer in proposers.iter().filter(|key| **key != ctx.publisher_hex) {
-            streams.extend(client.streams(&ctx.database_id, writer).await?);
-        }
-        let pass = Box::pin(run(ctx, client, &streams)).await?;
+        let listed = member_streams::list(ctx, client).await?;
+        refused = listed.refused;
+        let pass = Box::pin(run(ctx, client, &listed.streams)).await?;
         total.entries += pass.entries;
         total.through = total.through.max(pass.through);
         total.tip = total.tip.max(pass.tip);
         total.streams = pass.streams;
-        let unchanged = writers.replace(proposers.len()) == Some(proposers.len());
+        let unchanged = writers.replace(listed.writers) == Some(listed.writers);
         // Another pass helps only when an entry waited, or a grant named a new member.
         if !pass.waited && (unchanged || pass.entries == 0) {
             break;
         }
     }
-    Ok(total)
+    match refused {
+        Some(err) if !member_streams::revoked(ctx).await? => Err(err),
+        _ => Ok(total),
+    }
 }
 
 /// Apply the entries of the cursors in merge order.

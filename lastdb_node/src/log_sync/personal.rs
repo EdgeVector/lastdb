@@ -42,6 +42,7 @@ use database::SyncDatabase;
 mod incoming;
 mod incoming_kinds;
 mod member_birth;
+mod member_streams;
 mod outgoing;
 mod reclaim;
 mod reclaim_count;

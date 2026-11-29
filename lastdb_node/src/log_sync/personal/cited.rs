@@ -210,3 +210,16 @@ pub(super) async fn proposers(store: &FoldDB) -> Result<BTreeSet<String>, String
         })
         .collect())
 }
+
+/// The device id (hex) of every device of `owner` that signed a grant.
+pub(super) async fn grant_devices(
+    store: &FoldDB,
+    owner: NodeKey,
+) -> Result<BTreeSet<String>, String> {
+    let stubs = grant_stubs(store).await?;
+    Ok(stubs
+        .iter()
+        .filter(|stub| stub.node_key == owner)
+        .map(|stub| stub.device_id.to_hex())
+        .collect())
+}
