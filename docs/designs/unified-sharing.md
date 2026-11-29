@@ -1,6 +1,6 @@
 # Design: one sharing path for personal, share and org (draft)
 
-Date: 2026-11-28. Author: Claude, for Tom. Status: draft. Stage 1 is in #1955.
+Date: 2026-11-28, updated 2026-11-29. Author: Claude, for Tom. Status: accepted direction; stages in progress (section 7).
 Related: `signed-history-sharing.md` (shared databases as built), `signed-log-on-local-machinery.md`
 and `personal-database-signed-log.md` (the personal database as built), `relay-protocol.md`
 (the relay). Write leases and member direct writes are retired (design
@@ -42,7 +42,11 @@ Two keys seal content:
 
 ## 3. One path for every database
 
-These are the personal database's mechanisms as built. Every database would use them.
+**Rule (Tom, 2026-11-29): every database runs the personal database's code.** A shared or org
+database has no sync, storage, snapshot or cleanup path of its own. Where the personal code assumes
+a single writer key, that check is widened in place; it is never copied into a second path.
+
+These are the personal database's mechanisms as built. Every database uses them.
 
 1. **Write.** The store validates the write and, in the same transaction, makes it the next entry
    of this device's stream, sealed and signed, in the spool. Nothing commits without its entry.
@@ -55,14 +59,36 @@ These are the personal database's mechanisms as built. Every database would use 
 4. **Moderate.** On the owner's devices, a received proposal is opened with the owner key and
    decided. An accepted proposal is written through step 1 as a direct entry that cites it. A
    declined one gets a `heads` entry that cites it, also through step 1.
-5. **Snapshot and reclaim.** Each database freezes a snapshot of its store, names it in a signed
-   entry, and asks the relay to drop what the snapshot covers.
+5. **Snapshot and cleanup.** The owner's node freezes a snapshot of its store, uploads it, and
+   names it in a signed entry. The snapshot covers every stream it names. In a shared database
+   that is every stream: the owner's devices and every member's.
+
+**Cleanup is only a new snapshot (Tom, 2026-11-29; decisions C1 and C2 of 2026-11-02).** When the
+relay accepts a new snapshot, it deletes:
+
+- the previous snapshot;
+- every entry the new snapshot covers, on every stream it names, whoever signed it;
+- the files those entries own, unless the new snapshot names them.
+
+The birth entry is never deleted. There is no other cloud deletion logic. The relay never asks
+whether a reader still needs an entry or a file. Devices never delete cloud objects. A file goes
+with the snapshot or log entry that owns it.
+
+A reader that is behind the oldest kept entry restores from the latest snapshot, then reads on from
+the snapshot's positions. This is the same for a new owner device and a new member.
+
+There is one snapshot per database, from the owner, for owner devices and members alike
+(`decision-2026-11-29-unified-sharing-stage-3-4-choices`). Proposals in it stay sealed to the
+owner's node key, so members cannot open them.
+
+Grant, `heads` and `relays` entries are covered and deleted like any other entry: the snapshot holds
+them as signed-log rows. The relay keeps who may deposit and who may read apart from the entries,
+so deleting a covered grant entry does not change admission.
 
 Each signed snapshot identifies covered streams by writer key and device ID. Its publisher's key
 is the default. Two different writers can use the same device ID and retain independent sequence
 numbers, hashes and replay positions. An owner-only snapshot keeps its original signing bytes.
-Restore binds each stored head to its signed writer, device, sequence, hash and order. A cleanup
-request must account for all writers' streams before the relay can release any files.
+Restore binds each stored head to its signed writer, device, sequence, hash and order.
 
 A personal database is this path with no grants: `AcceptEntry` counts only the owner's key.
 
@@ -75,8 +101,18 @@ A personal database is this path with no grants: `AcceptEntry` counts only the o
 | The store commits, then the node signs. A crash in between leaves a record with no entry | Signed in the commit. No window |
 | The whole record is the latest entry's | The latest stamp wins for each part of a record, the same rule as personal |
 | Creator worked out from the history | `created_by` kept in the store beside the record, set by the first accepted write |
-| No snapshot, and the relay keeps every entry | Snapshot and reclaim, so the relay holds about what the store holds |
+| No snapshot, and the relay keeps every entry | The owner's snapshot, and the personal cleanup on accept, so the relay holds about what the store holds |
+| The relay trims only streams signed by the publisher's key | A snapshot covers every stream it names, whoever signed it |
 | Files refused | Files, through the spool as in personal |
+
+The personal code changes in only these places, each a widened check, not a new path:
+
+- **Snapshot coverage:** the relay accepts snapshot positions on any stream the snapshot names, not
+  only the publisher's, and deletes the covered shared entry kinds (grant, `heads`, `relays`,
+  member proposals).
+- **Admission:** it survives the deletion of covered grant entries.
+- **Restore:** a member can restore from the owner's snapshot.
+- **Senders:** a member's spool holds only proposals.
 
 What stays the same: the wire format of an entry, `AcceptEntry`, grants, proposals and
 their statuses, the relay API, and the app API. What an entry holds changes: a shared write
@@ -144,14 +180,19 @@ changes the home copies records into a fresh home and updates `../home-format.md
       write, and a read of a record's winning stamp. No change in behaviour. Done: it landed
       in #1967 (the work of #1958), and #1978 removed the lease rows and lease text.
    2. `mutation_log`: the grant counting rules as functions the node and the history
-      both call.
-   3. The personal sync engine over any store. No change in behaviour.
-   4. The switch: shared stores capture into their own spool and sync through that engine; the
-      old shared path is deleted. The shared store uses the personal code, its spool limit
-      included.
-3. `created_by` the same on every node. The per-part apply rule comes with 2.4. Done in #1989:
-   the first write since the last delete, kept in a `signed-replay-created` row (see `home-format.md`).
-4. Snapshot and reclaim for shared databases.
+      both call. Done in #1964.
+   3. The personal sync engine over any store. No change in behaviour. Done in #1988.
+   4. The switch. Done in #1990 (the owner's store keeps its signed-log rows) and #1994 (owner
+      devices and members run that engine; the old shared path is deleted). No shared database
+      was in use, so the old and new paths never ran side by side. The shared store uses the
+      personal code, its spool limit included.
+3. `created_by` the same on every node. Done in #1989: the first write since the last delete,
+   kept in a `signed-replay-created` row (see `home-format.md`).
+4. Snapshot and cleanup for shared databases, as in section 3, step 5:
+   - the reference relay (#1991) and ExeMem (exemem-infra #1035, #1036) accept a snapshot that
+     covers every named stream. Done;
+   - the owner publishes the one snapshot, from its own snapshot device;
+   - owner devices and members restore from it.
 5. Files in shared databases. Done in #1956.
 
 Moderators other than the owner are not a stage now (6.2).
