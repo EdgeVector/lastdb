@@ -337,17 +337,22 @@ pub fn tamper_signature(entry: &mut SignedEntry) {
 
 /// Remove `key` from `value` wherever it is; whether it was there.
 fn remove_key(value: &mut Value, key: &str) -> bool {
+    let mut found = false;
     match value {
         Value::Object(map) => {
-            let here = map.remove(key).is_some();
-            map.values_mut()
-                .fold(here, |found, inner| remove_key(inner, key) || found)
+            found = map.remove(key).is_some();
+            for inner in map.values_mut() {
+                found |= remove_key(inner, key);
+            }
         }
-        Value::Array(items) => items
-            .iter_mut()
-            .fold(false, |found, inner| remove_key(inner, key) || found),
-        _ => false,
+        Value::Array(items) => {
+            for inner in items {
+                found |= remove_key(inner, key);
+            }
+        }
+        _ => {}
     }
+    found
 }
 
 fn refused(who: &str, call: &str, status: u16, outcome: Result<(), String>) -> Result<(), String> {
