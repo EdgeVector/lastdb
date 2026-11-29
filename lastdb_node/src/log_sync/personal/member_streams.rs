@@ -60,9 +60,10 @@ pub(super) async fn list(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Listed, 
 pub(super) async fn revoked(ctx: &Ctx<'_>) -> Result<bool, String> {
     let grants = cited::grant_state(&ctx.store).await?;
     let node = ctx.identity.node_key;
-    Ok(grants
+    let revoked = grants
         .members()
-        .any(|(key, role)| key == node && role == Role::Revoked))
+        .any(|(key, role)| key == node && role == Role::Revoked);
+    Ok(revoked)
 }
 
 /// The owner devices that signed a grant this node holds, as unlisted streams.
