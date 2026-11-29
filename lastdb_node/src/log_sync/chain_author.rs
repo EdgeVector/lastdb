@@ -3,7 +3,8 @@
 //! A publisher entry of a shared database this node owns (a grant, or a
 //! decision on a proposal) goes through the database's store, which puts it in
 //! its spool as the next entry of this device's stream, as it does a captured
-//! write. A member entry on a received database is accepted on a copy of the
+//! write, with the signed-log rows that describe it (`personal::cited`) in the
+//! same commit. A member entry on a received database is accepted on a copy of the
 //! history and appended to the authored log, which the member's upload sends.
 
 use std::cell::Cell;
@@ -11,6 +12,7 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use app_identity_crypto::SigningKey;
+use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
 use mutation_log::{
     entry_hash, stream_id_of, AcceptOutcome, AuthorCtx, DatabaseId, EntryHash, NodeKey,
@@ -22,6 +24,9 @@ use super::history_store::{self, HistoryMap};
 use crate::host::Host;
 
 pub(crate) use crate::author_identity::AuthorIdentity;
+
+/// A signed entry and the signed-log rows that commit with it.
+type Signed = (SignedLocal, Vec<LogRow>);
 
 /// Where an entry is authored.
 pub(super) struct Target<'a> {
@@ -46,17 +51,23 @@ pub(crate) fn identity_of(host: &Host) -> Result<AuthorIdentity, ChainError> {
 }
 
 /// Author a publisher entry on a shared database this node owns: the store puts
-/// it in its spool as the next entry of this device's stream, in one commit, and
-/// the entry is then taken into the history. Holds the database's write lock.
+/// it in its spool as the next entry of this device's stream, in one commit with
+/// its signed-log rows, and the entry is then taken into the history. `declined`
+/// holds the member proposals a `heads` entry declines. Holds the database's
+/// write lock.
 pub(super) async fn author_publisher(
     host: &Host,
     target: &Target<'_>,
+    declined: &[SignedEntry],
     build: impl FnOnce(AuthorCtx, &VerifiedHistory) -> Result<SignedEntry, ChainError> + Send,
 ) -> Result<Authored, ChainError> {
     let histories = super::histories_for(host);
     let lock = histories.write_lock(target.database_id);
     let _guard = lock.lock().await;
-    Box::pin(author_publisher_locked(host, &histories, target, build)).await
+    Box::pin(author_publisher_locked(
+        host, &histories, target, declined, build,
+    ))
+    .await
 }
 
 /// [`author_publisher`] for a caller that already holds the database's write lock.
@@ -64,6 +75,7 @@ pub(super) async fn author_publisher_locked(
     host: &Host,
     histories: &HistoryMap,
     target: &Target<'_>,
+    declined: &[SignedEntry],
     build: impl FnOnce(AuthorCtx, &VerifiedHistory) -> Result<SignedEntry, ChainError> + Send,
 ) -> Result<Authored, ChainError> {
     let database = DatabaseId::from_hex(target.database_id)
@@ -93,7 +105,7 @@ pub(super) async fn author_publisher_locked(
         *cause.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
         detail.to_owned()
     };
-    let sign = |previous: Option<&LocalEntry>, order: u64| -> Result<SignedLocal, String> {
+    let sign = |previous: Option<&LocalEntry>, order: u64| -> Result<Signed, String> {
         let stream_head = head_of(previous)
             .map_err(|()| fail(ChainError::Unconfirmed, "a stream head has a bad hash"))?;
         // The history must end where the store's stream ends; otherwise a write
@@ -123,19 +135,24 @@ pub(super) async fn author_publisher_locked(
         let hash = entry_hash(&entry).map_err(|_| fail(ChainError::Unconfirmed, "no hash"))?;
         let bytes = serde_json::to_vec(&entry)
             .map_err(|_| fail(ChainError::Unconfirmed, "cannot encode a signed entry"))?;
+        // The rows a member replica keeps for this entry commit with it.
+        let rows = super::personal::cited::authored_rows(&entry, &hash, declined)
+            .map_err(|detail| fail(ChainError::Unconfirmed, &detail))?;
         *built.lock().unwrap_or_else(PoisonError::into_inner) = Some(entry);
-        Ok(SignedLocal {
-            entry: bytes,
-            hash: hash.to_hex(),
-        })
+        Ok((
+            SignedLocal {
+                entry: bytes,
+                hash: hash.to_hex(),
+            },
+            rows,
+        ))
     };
     // The engine's commit future is large; keep it off the caller's stack.
-    let appended = Box::pin(store.mutation_manager().append_log_entry(
-        "publisher",
-        at_least,
-        sign,
-        &[],
-    ))
+    let appended = Box::pin(
+        store
+            .mutation_manager()
+            .append_log_entry("publisher", at_least, sign),
+    )
     .await;
     if let Err(error) = appended {
         if let Some(cause) = cause.lock().unwrap_or_else(PoisonError::into_inner).take() {

@@ -1,9 +1,15 @@
-//! The rows a member replica keeps about the entries that later entries cite.
+//! The rows a shared database's store keeps about the entries that later entries cite.
 //!
 //! A member does not keep the owner's entries. It keeps, as signed-log rows under
 //! `share/`, only what verifying the entries after them needs. Each row commits in
 //! the transaction that writes the head row of the entry it describes, so after a
 //! restart the rows and the head rows agree.
+//!
+//! The owner's store keeps the same rows. A grant or a decision an owner device
+//! signs stages its rows in the commit that puts the entry in the spool
+//! ([`authored_rows`], [`accepted_rows`]), and the birth row commits with the head
+//! row of the birth stream ([`keep_owned_birth`]). The owner's history still
+//! answers every read; the rows are written beside it.
 //!
 //! - `share/cited/birth`: the signed birth, which names the owner.
 //! - `share/cited/<hash>`: the header stub of an owner grant or of a member
@@ -16,12 +22,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use fold_db::fold_db_core::mutation_manager::LogRow;
+use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::SchemaError;
 use mutation_log::{
-    AcceptedMeta, BookGrant, DeviceId, EntryHash, GrantBody, GrantBook, Grantee, IncorporatedFrom,
-    NodeKey, RecordPosition, SignedEntry,
+    entry_hash, AcceptedMeta, BookGrant, DeviceId, EntryHash, GrantBody, GrantBook, Grantee,
+    IncorporatedFrom, NodeKey, RecordPosition, RelayUrl, SignedEntry,
 };
 use serde::{Deserialize, Serialize};
 
@@ -147,6 +153,91 @@ pub(super) fn decided_row(proposal: &EntryHash, outcome: &str) -> LogRow {
         key: format!("{DECIDED}{}", proposal.to_hex()),
         value: Some(outcome.as_bytes().to_vec()),
     }
+}
+
+/// The row of the signed birth.
+pub(super) fn birth_row(birth: &SignedEntry) -> Result<LogRow, String> {
+    Ok(LogRow {
+        key: BIRTH.to_owned(),
+        value: Some(serde_json::to_vec(birth).map_err(|_| "cannot encode a birth")?),
+    })
+}
+
+/// The row of the owner's relay list.
+pub(super) fn relays_row(relays: &[RelayUrl]) -> Result<LogRow, String> {
+    Ok(LogRow {
+        key: RELAYS.to_owned(),
+        value: Some(serde_json::to_vec(relays).map_err(|_| "cannot encode a relay list")?),
+    })
+}
+
+/// The rows an entry that an owner device signs (hash `hash`) leaves in the
+/// owner's store: the rows a member replica keeps for the same entry. A grant
+/// leaves its cited row and its grant row; a `heads` entry marks each proposal in
+/// `declined` `not_accepted` and keeps its cited row; a relay list leaves the
+/// relay row.
+pub(in crate::log_sync) fn authored_rows(
+    entry: &SignedEntry,
+    hash: &EntryHash,
+    declined: &[SignedEntry],
+) -> Result<Vec<LogRow>, String> {
+    match entry {
+        SignedEntry::Grant { .. } => {
+            let meta = AcceptedMeta::of(entry.clone(), true);
+            Ok(vec![cited_row(hash, &meta)?, grant_row(hash, &meta)?])
+        }
+        SignedEntry::Heads { .. } => {
+            let mut rows = Vec::with_capacity(declined.len().saturating_mul(2));
+            for proposal in declined {
+                rows.extend(decision_rows(proposal, "not_accepted")?);
+            }
+            Ok(rows)
+        }
+        SignedEntry::Relays { body, .. } => Ok(vec![relays_row(&body.relays)?]),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// The rows the owner write that accepts `proposal` stages with it: the
+/// proposal's cited row, and its decided row `published`.
+pub(in crate::log_sync) fn accepted_rows(proposal: &SignedEntry) -> Result<Vec<LogRow>, String> {
+    decision_rows(proposal, "published")
+}
+
+fn decision_rows(proposal: &SignedEntry, outcome: &str) -> Result<Vec<LogRow>, String> {
+    let hash = entry_hash(proposal).map_err(|error| error.to_string())?;
+    let meta = AcceptedMeta::of(proposal.clone(), false);
+    Ok(vec![cited_row(&hash, &meta)?, decided_row(&hash, outcome)])
+}
+
+/// Keep the birth of a shared database this node owns in its store, as a member
+/// replica keeps it: the birth row and the head row of the birth stream commit in
+/// one transaction. Writing it again changes nothing.
+pub(crate) async fn keep_owned_birth(store: &FoldDB, birth: &SignedEntry) -> Result<(), String> {
+    let manager = store.mutation_manager();
+    if manager
+        .signed_log_row(BIRTH)
+        .await
+        .map_err(|error| failed(&error))?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let header = birth.header();
+    let stream = format!("{}:{}", header.node_key.to_hex(), header.device_id.to_hex());
+    let hash = entry_hash(birth).map_err(|error| error.to_string())?;
+    let next = ReplayStreamHead {
+        seq: header.writer_seq,
+        hash: hash.to_hex(),
+        order: header.lamport,
+        frozen: false,
+    };
+    let rows = [birth_row(birth)?];
+    manager
+        .write_replay_at_head(&stream, &next, manager.stage_signed_log_rows(&rows))
+        .await
+        .map_err(|error| format!("the birth of a shared database could not be kept: {error}"))?;
+    Ok(())
 }
 
 /// The cited entries among `hashes` that this node holds, by hash. The birth
