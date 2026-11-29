@@ -54,7 +54,7 @@ export const APP_API_ERROR_REASONS = [
 /** One value of `APP_API_ERROR_REASONS`. */
 export type ErrorReason = (typeof APP_API_ERROR_REASONS)[number];
 
-/** 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is "database is not registered on this node". A received database can be read. /v1/write writes to one when this node's role is write and its newest held write lease covers it; otherwise /v1/write is permission_denied ("a received database is read only") and writes use /v1/x/databases (change or submit). /v1/x/changes does not serve a received database. */
+/** 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is "database is not registered on this node". A received database can be read. /v1/write to one is always permission_denied ("a received database is read only") and writes use /v1/x/databases (change or submit). /v1/x/changes does not serve a received database. */
 export type DatabaseName = string;
 
 /** Schema name. On the app socket the name must be exact. On the owner socket a loose form can resolve. An empty name is refused on changes. */
@@ -451,7 +451,6 @@ export interface DatabasesListRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -476,7 +475,6 @@ export interface DatabasesCreateRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -500,7 +498,6 @@ export interface DatabasesAcceptLinkRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -522,7 +519,6 @@ export interface DatabasesSchemasRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -546,7 +542,6 @@ export interface DatabasesDeclareRequest {
   include_definition_ids?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -570,7 +565,6 @@ export interface DatabasesGrantRequest {
   intent?: never;
   retention?: never;
   app_id?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -594,7 +588,6 @@ export interface DatabasesRevokeRequest {
   retention?: never;
   app_id?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -617,7 +610,6 @@ export interface DatabasesGrantsRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -640,7 +632,6 @@ export interface DatabasesHeadsRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -663,7 +654,6 @@ export interface DatabasesRelaysRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -673,54 +663,6 @@ export interface DatabasesRelaysRequest {
 export interface DatabasesBootstrapRelayRequest {
   action: 'bootstrap_relay';
   database?: DatabaseSelector;
-  name?: never;
-  kind?: never;
-  sharingMode?: never;
-  databaseId?: never;
-  link?: never;
-  include_full?: never;
-  include_definition_ids?: never;
-  schema?: never;
-  intent?: never;
-  retention?: never;
-  app_id?: never;
-  grantee?: never;
-  role?: never;
-  length_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
-}
-
-/** Read the newest write lease this node holds for the database, its folded role, and for an owned database any configured leaseLengthMs. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but unconfirmed is 503 busy. */
-export interface DatabasesLeaseRequest {
-  action: 'lease';
-  database?: DatabaseSelector;
-  name?: never;
-  kind?: never;
-  sharingMode?: never;
-  databaseId?: never;
-  link?: never;
-  include_full?: never;
-  include_definition_ids?: never;
-  schema?: never;
-  intent?: never;
-  retention?: never;
-  app_id?: never;
-  grantee?: never;
-  role?: never;
-  length_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
-}
-
-/** Set (whole-number milliseconds between 10000 and 7776000000) or clear (null) the write-lease length of an owned shareable database, and wake sync. */
-export interface DatabasesLeaseLengthRequest {
-  action: 'lease_length';
-  database?: DatabaseSelector;
-  /** Minimum 10000. Maximum 7776000000. */
-  length_ms: number | null;
   name?: never;
   kind?: never;
   sharingMode?: never;
@@ -756,7 +698,6 @@ export interface DatabasesShareLinkRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -782,11 +723,10 @@ export interface DatabasesSubmitRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutationId?: never;
 }
 
-/** POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. The node decides. When this node may sign a direct entry now (an owned or personal database, or a received database whose role is write and whose newest lease covers it), the change is applied at once and the reply is 200 with status applied. Otherwise the node queues a proposal and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition. */
+/** POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. An owned or personal database applies the change at once and the reply is 200 with status applied. A received database queues a proposal for the owner's node and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition. */
 export interface DatabasesChangeRequest {
   action: 'change';
   database?: DatabaseSelector;
@@ -806,7 +746,6 @@ export interface DatabasesChangeRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutationId?: never;
 }
 
@@ -827,34 +766,16 @@ export interface DatabasesStatusRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
-  length_ms?: never;
   mutation?: never;
   idempotency_key?: never;
 }
 
 /** One action. A field from another action is invalid_request. */
-export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRevokeRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesLeaseRequest | DatabasesLeaseLengthRequest | DatabasesShareLinkRequest | DatabasesSubmitRequest | DatabasesChangeRequest | DatabasesStatusRequest;
-
-/** The newest write lease held in this database's signed history. covers says whether the lease names this node. directWrites says whether this node signs direct entries now (role is write and now is before directWritesUntilMs). */
-export interface DatabasesLease {
-  /** 64 lowercase hex characters. */
-  entryHash: string;
-  /** Integer. Minimum 0. */
-  authoredAtMs: number;
-  /** Integer. Minimum 0. */
-  expiresAtMs: number;
-  /** Integer. Minimum 0. */
-  closesAtMs: number;
-  covers: boolean;
-  directWrites: boolean;
-  /** Minimum 0. */
-  directWritesUntilMs: number | null;
-}
+export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRevokeRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesSubmitRequest | DatabasesChangeRequest | DatabasesStatusRequest;
 
 /** Folded access of this node on a received signed-log database. Omitted when no history is held or the key has no active grant. */
 export interface DatabasesSelfAccess {
   role: 'read' | 'submit' | 'write';
-  lease?: DatabasesLease;
 }
 
 /** The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at is RFC 3339 UTC with second precision. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status. */
@@ -872,10 +793,8 @@ export interface DatabasesPublish {
   lastAttempt: null | DatabasesPublishAttempt;
 }
 
-/** One database from list, create, or accept. A received database includes publish, and includes selfAccess when this node holds its signed history and has an active role. An owned shareable database includes leaseLengthMs when a lease length is set. */
+/** One database from list, create, or accept. A received database includes publish, and includes selfAccess when this node holds its signed history and has an active role. */
 export interface DatabasesListItem {
-  /** Integer. Minimum 10000. */
-  leaseLengthMs?: number;
   selfAccess?: DatabasesSelfAccess;
   publish?: DatabasesPublish;
   [key: string]: unknown;
@@ -978,28 +897,6 @@ export interface DatabasesBootstrapRelayReply {
   [key: string]: unknown;
 }
 
-/** The lease view of an owned or received database. leaseLengthMs is present on an owned database that configured one. */
-export interface DatabasesLeaseReply {
-  ok: boolean;
-  user_hash: string;
-  databaseId: string;
-  role: null | 'read' | 'submit' | 'write';
-  /** Integer. Minimum 10000. */
-  leaseLengthMs?: number;
-  lease: null | DatabasesLease;
-  [key: string]: unknown;
-}
-
-/** The updated lease length of an owned shareable database, or null when cleared. */
-export interface DatabasesLeaseLengthReply {
-  ok: boolean;
-  user_hash: string;
-  databaseId: string;
-  /** Minimum 10000. */
-  leaseLengthMs: number | null;
-  [key: string]: unknown;
-}
-
 /** The owner open-material envelope. link is one opaque token People can wrap as a consent code, not a URL. */
 export interface DatabasesShareLinkReply {
   ok: boolean;
@@ -1036,7 +933,7 @@ export interface DatabasesStatusReply {
 }
 
 /** Success JSON for an action other than submit. submit answers 202. change answers 200 applied or 202 pending. */
-export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | DatabasesSchemasReply | DatabasesDeclareReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesLeaseReply | DatabasesLeaseLengthReply | DatabasesShareLinkReply | DatabasesChangeReply | DatabasesStatusReply;
+export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | DatabasesSchemasReply | DatabasesDeclareReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesShareLinkReply | DatabasesChangeReply | DatabasesStatusReply;
 
 /** Maximum items 256. */
 export type ManifestNameList = string[];

@@ -19,7 +19,8 @@
 //! under `/relay/v2/`.
 //!
 //! Signed log entries are not defined here: an entry is the JSON of `mutation_log::SignedEntry`,
-//! carried as a JSON value, and `mutation_log` is its one definition.
+//! carried as a JSON value, and `mutation_log` is its one definition. There is no `lease` kind:
+//! `mutation_log` does not decode one, so a relay that decodes entries refuses it.
 
 mod blob;
 mod error;

@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use mutation_log::{SignedEntry, StreamKind};
+use mutation_log::SignedEntry;
 
 use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::host::Host;
@@ -29,7 +29,7 @@ const BATCH: usize = 32;
 /// [`publish_state::uploads_held`]) and the turn does not fail, so the other
 /// databases keep their pace.
 async fn upload_log(client: &RelayClient, host: &Host, database_id: &str) -> Option<String> {
-    let tip = grant_and_lease_tip(host, database_id);
+    let tip = grant_tip(host, database_id);
     if publish_state::uploads_held(database_id, Some(tip.as_str())) {
         if let Ok(found) = history_store::pending(&host.home, database_id, 0) {
             let (head, confirmed) = (found.log_len as u64, found.uploaded as u64);
@@ -181,7 +181,7 @@ pub(super) fn shareable_uploads_pending(host: &Host, include_received: bool) -> 
                     && cannot_deposit(host, share.id.as_str()).is_none()
                     && !publish_state::uploads_held(
                         share.id.as_str(),
-                        Some(grant_and_lease_tip(host, share.id.as_str()).as_str()),
+                        Some(grant_tip(host, share.id.as_str()).as_str()),
                     )
                 {
                     return true;
@@ -192,17 +192,14 @@ pub(super) fn shareable_uploads_pending(host: &Host, include_received: bool) -> 
     false
 }
 
-/// The newest grant and lease the history holds, as one text. A change in
-/// either lets a refused member try its uploads again at once.
-fn grant_and_lease_tip(host: &Host, database_id: &str) -> String {
+/// The newest grant the history holds, as text. A change lets a refused
+/// member try its uploads again at once.
+fn grant_tip(host: &Host, database_id: &str) -> String {
     super::histories_for(host)
         .peek_with(database_id, |history| {
             format!(
-                "{:?}/{:?}",
-                history.latest_grant().map(|tip| tip.entry_hash.to_hex()),
-                history
-                    .latest_lease()
-                    .map(|lease| lease.entry_hash.to_hex())
+                "{:?}",
+                history.latest_grant().map(|tip| tip.entry_hash.to_hex())
             )
         })
         .unwrap_or_default()
@@ -262,23 +259,10 @@ fn refusal_message(host: &Host, database_id: &str, err: &str) -> String {
         return format!("the relay refused this database's entries; uploads wait ({err})");
     };
     let seq = first.header().writer_seq;
-    let direct =
-        matches!(&first, SignedEntry::Data { body, .. } if body.stream == StreamKind::Direct);
-    if direct {
-        format!(
-            "the relay refused entry {seq} of this device stream, a direct write signed under \
-             a write lease: it takes entries only from a member whose role is write or \
-             submit now, and this node's role is read or removed. Entries after it wait \
-             behind it. Pulling and other databases are not affected. Uploads are tried again when the grants or leases \
-             change, and every 30 seconds. ({err})"
-        )
-    } else {
-        format!(
-            "the relay refused entry {seq} of this device stream; entries after it wait behind \
-             it. Uploads are tried again when the grants or leases change, and every 30 \
-             seconds. ({err})"
-        )
-    }
+    format!(
+        "the relay refused entry {seq} of this device stream; entries after it wait behind \
+         it. Uploads are tried again when the grants change, and every 30 seconds. ({err})"
+    )
 }
 
 fn database_pending(home: &Path, database_id: &str) -> bool {

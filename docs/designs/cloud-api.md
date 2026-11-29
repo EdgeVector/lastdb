@@ -77,12 +77,10 @@ verified history for `E.database_id`:
    empty). `E.lamport` is a millisecond order value: require
    `E.lamport >= 1 + max(L_prev, L_seen)` and `E.lamport < LAMPORT_LIMIT`
    (`4_102_444_800_000`, `2100-01-01T00:00:00Z`). Else **reject**.
-6. **Publisher and lease authorization.** Only the owner (from birth) signs
+6. **Publisher authorization.** Only the owner (from birth) signs
    the publisher kinds (`birth`, `grant`, `schema`, `blob_delete`, `heads`,
-   `relays`, `snapshot`, `lease`). Direct `data` (`stream=direct`) and
-   `bundle` entries are signed by the owner, or by a member holding `write`
-   covered by an active publisher `lease` cited in `E.seen_heads`. Otherwise a
-   non-publisher writer signs a proposal (`stream=proposal`); among
+   `relays`, `snapshot`). Direct `data` (`stream=direct`) and `bundle` entries
+   are signed by the owner only. A non-publisher writer signs a proposal (`stream=proposal`); among
    `E.seen_heads`, the **publisher** entries fold the grant window, requiring
    `submit` or `write` there and in the current grant state.
 7. **Bundle body (only if `kind=bundle`).** After steps 1–6 pass, fetch the
@@ -177,8 +175,8 @@ silently disagree once heads and dependencies meet.
    database publishes native-file `snapshot` entries and trims covered log
    entries (`log.trim`) and unreferenced blobs (`blob.drop`). No `resolve`.
 7. Proposals are **`data` entries with `stream = proposal`**; they count
-   as content only after publisher **incorporation**; `write` members covered
-   by an active publisher `lease` may sign direct `data` entries.
+   as content only after publisher **incorporation**. A member never signs a
+   direct `data` entry or a bundle.
 8. Append-only logs in normal operation (with personal snapshot `log.trim`).
 9. Signed `bundle` entries for large batches / bootstrap / restore pushes
    (ordinary writes stay single `data` entries).
@@ -206,9 +204,8 @@ Wire `signature`: base64url, 64 bytes.
 | `birth` | `lastdb-birth-v1` | First publisher-device entry (`writer_seq=1`) |
 | `data` | `lastdb-mutation-v1` | `stream` direct\|proposal; wire `namespace="sealed"`, sealed payload; optional file / incorporation |
 | `schema` | `lastdb-schema-v1` | publisher; wire `namespace="sealed"`, sealed schema definition |
-| `bundle` | `lastdb-bundle-v1` | `{blob_sha256, blob_size, change_count}`; publisher or leased `write` member |
+| `bundle` | `lastdb-bundle-v1` | `{blob_sha256, blob_size, change_count}`; publisher only |
 | `grant` | `lastdb-grant-v1` | grantee, role; `cutoffs` carried for the wire format, never read |
-| `lease` | `lastdb-lease-v1` | publisher; write lease window and closed stream positions |
 | `snapshot` | `lastdb-snapshot-v1` | personal database; manifest digest of native store files and covered stream positions |
 | `blob_delete` | `lastdb-blob-delete-v1` | publisher; names blob `sha256` |
 | `heads` | `lastdb-heads-v1` | publisher tip vector for hidden-entry detection (and declined proposals) |
@@ -216,8 +213,7 @@ Wire `signature`: base64url, 64 bytes.
 
 **Data / schema / bundle:** `data` and `schema` payloads are sealed under the
 database read key at write time (`namespace = "sealed"` on the wire). Direct
-`data` and bundles are signed by the publisher, or by a `write` member covered
-by an active publisher `lease` cited in `seen_heads`. Otherwise a member signs
+`data` and bundles are signed by the publisher only. A member signs
 a proposal (`stream=proposal`), citing the publisher grants it holds in
 `seen_heads`; a proposal changes nothing until the publisher signs a direct
 entry citing it in `incorporated_from`, or a `heads` entry declining it.
@@ -486,8 +482,8 @@ Publisher pays. Lapsed: reads work; push/grant/create →
     blob_delete; per-db keyed blobs with per-blob nonce (no digest
     dedupe/refcount). Bootstrap = birth + current-state bundles + grants.
 48. Relay spam/cost gate from publisher-signed birth/grant entries: every
-    request signed; append is the publisher's, or `data` (`proposal` or
-    `direct` under a publisher `lease`) from a `submit` or `write` member; put
+    request signed; append is the publisher's, or a `proposal` `data` entry
+    from a `submit` or `write` member; put
     needs `write`; read/streams/get need `read` or `grant#any`; revoke cuts off
     new appends (403); already-stored entries stay. Quota billed to the
     publisher’s ExeMem account; grantees need no account. Rejected: shared db
@@ -543,7 +539,7 @@ until `seen_heads` deps arrive — local only.
    `device_id`.
 5. Multi-device offline same seq: **not** equivocation.
 6. Forged grant: cannot authorize.
-7. Unleased member direct entry or bundle: reject. Proposal after revoke: reject.
+7. Member direct entry or bundle: reject. Proposal after revoke: reject.
 8. Side-channel grant/revoke ignored.
 9. **Unknown `seen_heads` hash:** entry stays **pending**; never applied if
    the hash never arrives.

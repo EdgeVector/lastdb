@@ -1,8 +1,7 @@
 //! Versioned whole-database spec binding and selector label validation.
 //!
 //! The crate reads no clock and opens no file. Whole-database shares publish
-//! every schema, and member write behaviour comes from the signed grant and
-//! lease chain.
+//! every schema, and member write behaviour comes from the signed grants.
 
 const WHOLE_DATABASE: &str = "whole-database";
 

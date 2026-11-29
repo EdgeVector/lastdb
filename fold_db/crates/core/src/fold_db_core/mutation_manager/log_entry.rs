@@ -1,7 +1,7 @@
 //! Entries of this device's stream that are not record or schema writes, and the
 //! signed-log rows the node keeps beside them.
 //!
-//! The node signs these entries itself (a grant, a lease, a heads entry, a proposal). The
+//! The node signs these entries itself (a grant, a heads entry, a proposal). The
 //! store gives each one its place in the stream and its order value, puts it in the spool,
 //! and moves the chain row, all in one commit with the rows the caller stages.
 

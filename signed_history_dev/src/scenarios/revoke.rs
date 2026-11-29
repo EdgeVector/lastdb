@@ -12,7 +12,7 @@ use super::fixture::{Fixture, KEY, NAMESPACE};
 use crate::device::{must_accept, random_device_id, stream_head_of, Device};
 use crate::relay::{RelayClient, RelayHandle};
 
-const DIRECT: &str = "must cite exactly one lease";
+const DIRECT: &str = "only the publisher signs direct entries";
 
 pub async fn run(relay: &RelayHandle) -> Result<String, String> {
     let mut fx = Fixture::new()?;
@@ -53,12 +53,12 @@ pub async fn run(relay: &RelayHandle) -> Result<String, String> {
     Ok("proposal joins the chain and changes no record; member direct entry rejected; record changes only by publisher incorporation; not accepted proposal leaves it unchanged; after revoke proposals are rejected and relay 403s the append".into())
 }
 
-/// A member direct entry that names no lease is rejected by AcceptEntry. The
-/// relay would store it from a `write` member: it does not read leases.
+/// A member direct entry is rejected by AcceptEntry: only the publisher signs
+/// direct entries. The reference relay refuses it too.
 fn reject_direct(fx: &mut Fixture) -> Result<(), String> {
     for cite_grant in [true, false] {
         let direct = fx.author(StreamKind::Direct, cite_grant, KEY, b"sneak")?;
-        fx.expect_malformed(direct, DIRECT)?;
+        fx.expect_unauthorized(direct, DIRECT)?;
     }
     fx.expect_record(None)
 }

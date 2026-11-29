@@ -3,6 +3,8 @@
 use std::sync::Arc;
 
 use crate::entry::{DataBody, EntryHeader, SchemaBody, SignedEntry};
+use crate::ids::NodeKey;
+use crate::kinds::StreamKind;
 use crate::payload::{decode_record_payload, RecordPayload};
 use crate::sealed::{open_data_body, open_schema_body, SealOpener};
 
@@ -12,7 +14,7 @@ impl VerifiedHistory {
     /// Install the opener that unlocks sealed data and schema payloads.
     ///
     /// Accepted entries stay sealed on disk and in [`AcceptedMeta`]; this opener
-    /// is used only when applying effects, recomputing, or reading content.
+    /// is used only when applying effects or reading content.
     pub fn set_opener(&mut self, opener: Arc<dyn SealOpener>) {
         self.opener = Some(opener);
     }
@@ -41,5 +43,26 @@ impl VerifiedHistory {
         let (namespace, payload) = self.open_data(header, body)?;
         let decoded = decode_record_payload(&payload).ok()?;
         Some((namespace, decoded))
+    }
+
+    /// Decode a publisher data entry that changes a record (a direct entry, or
+    /// one that incorporates a proposal), returning `(author, namespace, payload)`.
+    /// The author of an incorporated proposal is its proposer.
+    pub(super) fn decoded_direct(
+        &self,
+        header: &EntryHeader,
+        body: &DataBody,
+        is_publisher: bool,
+    ) -> Option<(NodeKey, String, RecordPayload)> {
+        if !is_publisher || body.stream != StreamKind::Direct {
+            return None;
+        }
+        let author = body
+            .incorporated_from
+            .as_ref()
+            .map_or(header.node_key, |from| from.node_key);
+        let (namespace, payload) = self.open_data(header, body)?;
+        let decoded = decode_record_payload(&payload).ok()?;
+        Some((author, namespace, decoded))
     }
 }

@@ -4,8 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use crate::accept::{
-    evaluate_with_leases, position_of, stream_id_of, AcceptContext, AcceptOutcome, RejectReason,
-    StreamHead,
+    evaluate, position_of, stream_id_of, AcceptContext, AcceptOutcome, RejectReason, StreamHead,
 };
 use crate::entry::SignedEntry;
 use crate::grants::{AcceptedMeta, GrantState};
@@ -16,16 +15,13 @@ use crate::sealed::SealOpener;
 use crate::wire::entry_hash;
 
 mod effects;
-mod lease;
 mod open;
-mod recompute;
 mod view;
+mod write_meta;
 
 pub use view::GrantTip;
 
-use crate::lease_book::{LeaseBook, PosKey};
-use lease::Under;
-use recompute::WriteMeta;
+use write_meta::{PosKey, WriteMeta};
 
 /// Rejected entry retained as evidence.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,19 +78,11 @@ pub struct VerifiedHistory {
     pending: VecDeque<SignedEntry>,
     /// Reject evidence.
     rejects: Vec<RejectEvidence>,
-    lease_book: LeaseBook,
-    /// Accepted direct entries of members, by the lease they name.
-    under_lease: BTreeMap<EntryHash, Vec<Under>>,
-    /// Entries that name a lease and do not count.
-    excluded: BTreeSet<EntryHash>,
-    /// Per record key, the best bundle write that a non-bundle write shadowed
-    /// or displaced. A recompute after a lease closing needs it.
-    bundle_floor: BTreeMap<(String, String), MaterializedRecord>,
     /// Ordered metadata of every direct and bundle write per record key.
     write_meta: BTreeMap<(String, String), BTreeMap<PosKey, WriteMeta>>,
     /// Opens sealed data and schema payloads. Absent until the node installs the
     /// shared or personal database read key. Accepted entries stay sealed; this
-    /// opener is only used when applying, recomputing, or reading content.
+    /// opener is only used when applying or reading content.
     opener: Option<Arc<dyn SealOpener>>,
 }
 
@@ -121,10 +109,6 @@ impl VerifiedHistory {
             publisher_heads_position: None,
             pending: VecDeque::new(),
             rejects: Vec::new(),
-            lease_book: LeaseBook::default(),
-            under_lease: BTreeMap::new(),
-            excluded: BTreeSet::new(),
-            bundle_floor: BTreeMap::new(),
             write_meta: BTreeMap::new(),
             opener: None,
         }
@@ -225,7 +209,7 @@ impl VerifiedHistory {
             lookup: &|h| self.accepted.get(h),
             grants: &self.grants,
         };
-        evaluate_with_leases(entry, &ctx, true)
+        evaluate(entry, &ctx)
     }
 
     fn note_reject(&mut self, reason: RejectReason, entry: SignedEntry) {
@@ -250,7 +234,6 @@ impl VerifiedHistory {
         }
         self.apply_effects(&entry, hash, position, is_publisher);
         let rebuild = is_publisher && grant_body.is_some();
-        let grant_ref = rebuild.then(|| entry.clone());
         let meta = AcceptedMeta {
             position,
             is_publisher,
@@ -267,8 +250,7 @@ impl VerifiedHistory {
             },
         );
         self.accepted.insert(hash, meta);
-        if let Some(grant_entry) = grant_ref {
-            self.note_member_role(&grant_entry);
+        if rebuild {
             self.rebuild_grants();
         }
     }

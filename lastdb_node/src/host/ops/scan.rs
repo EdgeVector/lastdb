@@ -123,7 +123,6 @@ fn placeholder(path: &str) -> Option<&'static str> {
     }
     Some(match suffix {
         "change" => "/api/databases/{database}/change",
-        "lease" => "/api/databases/{database}/lease",
         "share/link" => "/api/databases/{database}/share/link",
         "submissions" => "/api/databases/{database}/submissions",
         "submissions/status" => "/api/databases/{database}/submissions/status",

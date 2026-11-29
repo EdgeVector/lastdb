@@ -267,7 +267,7 @@
     "schemas": {
       "DatabaseName": {
         "type": "string",
-        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is \"database is not registered on this node\". A received database can be read. /v1/write writes to one when this node's role is write and its newest held write lease covers it; otherwise /v1/write is permission_denied (\"a received database is read only\") and writes use /v1/x/databases (change or submit). /v1/x/changes does not serve a received database."
+        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is \"database is not registered on this node\". A received database can be read. /v1/write to one is always permission_denied (\"a received database is read only\") and writes use /v1/x/databases (change or submit). /v1/x/changes does not serve a received database."
       },
       "SchemaName": {
         "type": "string",
@@ -1073,27 +1073,6 @@
           "database": {"$ref": "#/components/schemas/DatabaseSelector"}
         }
       },
-      "DatabasesLeaseRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["action"],
-        "description": "Read the newest write lease this node holds for the database, its folded role, and for an owned database any configured leaseLengthMs. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but unconfirmed is 503 busy.",
-        "properties": {
-          "action": {"const": "lease"},
-          "database": {"$ref": "#/components/schemas/DatabaseSelector"}
-        }
-      },
-      "DatabasesLeaseLengthRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["action", "length_ms"],
-        "description": "Set (whole-number milliseconds between 10000 and 7776000000) or clear (null) the write-lease length of an owned shareable database, and wake sync.",
-        "properties": {
-          "action": {"const": "lease_length"},
-          "database": {"$ref": "#/components/schemas/DatabaseSelector"},
-          "length_ms": {"type": ["integer", "null"], "minimum": 10000, "maximum": 7776000000}
-        }
-      },
       "DatabasesShareLinkRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -1120,7 +1099,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action", "mutation", "idempotency_key"],
-        "description": "POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. The node decides. When this node may sign a direct entry now (an owned or personal database, or a received database whose role is write and whose newest lease covers it), the change is applied at once and the reply is 200 with status applied. Otherwise the node queues a proposal and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition.",
+        "description": "POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. An owned or personal database applies the change at once and the reply is 200 with status applied. A received database queues a proposal for the owner's node and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition.",
         "properties": {
           "action": {"const": "change"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"},
@@ -1152,36 +1131,11 @@
           {"$ref": "#/components/schemas/DatabasesHeadsRequest"},
           {"$ref": "#/components/schemas/DatabasesRelaysRequest"},
           {"$ref": "#/components/schemas/DatabasesBootstrapRelayRequest"},
-          {"$ref": "#/components/schemas/DatabasesLeaseRequest"},
-          {"$ref": "#/components/schemas/DatabasesLeaseLengthRequest"},
           {"$ref": "#/components/schemas/DatabasesShareLinkRequest"},
           {"$ref": "#/components/schemas/DatabasesSubmitRequest"},
           {"$ref": "#/components/schemas/DatabasesChangeRequest"},
           {"$ref": "#/components/schemas/DatabasesStatusRequest"}
         ]
-      },
-      "DatabasesLease": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "entryHash",
-          "authoredAtMs",
-          "expiresAtMs",
-          "closesAtMs",
-          "covers",
-          "directWrites",
-          "directWritesUntilMs"
-        ],
-        "description": "The newest write lease held in this database's signed history. covers says whether the lease names this node. directWrites says whether this node signs direct entries now (role is write and now is before directWritesUntilMs).",
-        "properties": {
-          "entryHash": {"type": "string", "description": "64 lowercase hex characters."},
-          "authoredAtMs": {"type": "integer", "minimum": 0},
-          "expiresAtMs": {"type": "integer", "minimum": 0},
-          "closesAtMs": {"type": "integer", "minimum": 0},
-          "covers": {"type": "boolean"},
-          "directWrites": {"type": "boolean"},
-          "directWritesUntilMs": {"type": ["integer", "null"], "minimum": 0}
-        }
       },
       "DatabasesSelfAccess": {
         "type": "object",
@@ -1189,8 +1143,7 @@
         "required": ["role"],
         "description": "Folded access of this node on a received signed-log database. Omitted when no history is held or the key has no active grant.",
         "properties": {
-          "role": {"type": "string", "enum": ["read", "submit", "write"]},
-          "lease": {"$ref": "#/components/schemas/DatabasesLease"}
+          "role": {"type": "string", "enum": ["read", "submit", "write"]}
         }
       },
       "DatabasesPublishAttempt": {
@@ -1229,9 +1182,8 @@
       "DatabasesListItem": {
         "type": "object",
         "additionalProperties": true,
-        "description": "One database from list, create, or accept. A received database includes publish, and includes selfAccess when this node holds its signed history and has an active role. An owned shareable database includes leaseLengthMs when a lease length is set.",
+        "description": "One database from list, create, or accept. A received database includes publish, and includes selfAccess when this node holds its signed history and has an active role.",
         "properties": {
-          "leaseLengthMs": {"type": "integer", "minimum": 10000},
           "selfAccess": {"$ref": "#/components/schemas/DatabasesSelfAccess"},
           "publish": {"$ref": "#/components/schemas/DatabasesPublish"}
         }
@@ -1362,42 +1314,6 @@
           "url": {"type": "string"}
         }
       },
-      "DatabasesLeaseReply": {
-        "type": "object",
-        "additionalProperties": true,
-        "required": ["ok", "user_hash", "databaseId", "role", "lease"],
-        "description": "The lease view of an owned or received database. leaseLengthMs is present on an owned database that configured one.",
-        "properties": {
-          "ok": {"type": "boolean"},
-          "user_hash": {"type": "string"},
-          "databaseId": {"type": "string"},
-          "role": {
-            "oneOf": [
-              {"type": "null"},
-              {"type": "string", "enum": ["read", "submit", "write"]}
-            ]
-          },
-          "leaseLengthMs": {"type": "integer", "minimum": 10000},
-          "lease": {
-            "oneOf": [
-              {"type": "null"},
-              {"$ref": "#/components/schemas/DatabasesLease"}
-            ]
-          }
-        }
-      },
-      "DatabasesLeaseLengthReply": {
-        "type": "object",
-        "additionalProperties": true,
-        "required": ["ok", "user_hash", "databaseId", "leaseLengthMs"],
-        "description": "The updated lease length of an owned shareable database, or null when cleared.",
-        "properties": {
-          "ok": {"type": "boolean"},
-          "user_hash": {"type": "string"},
-          "databaseId": {"type": "string"},
-          "leaseLengthMs": {"type": ["integer", "null"], "minimum": 10000}
-        }
-      },
       "DatabasesShareLinkReply": {
         "type": "object",
         "additionalProperties": true,
@@ -1455,8 +1371,6 @@
           {"$ref": "#/components/schemas/DatabasesHeadsReply"},
           {"$ref": "#/components/schemas/DatabasesRelaysReply"},
           {"$ref": "#/components/schemas/DatabasesBootstrapRelayReply"},
-          {"$ref": "#/components/schemas/DatabasesLeaseReply"},
-          {"$ref": "#/components/schemas/DatabasesLeaseLengthReply"},
           {"$ref": "#/components/schemas/DatabasesShareLinkReply"},
           {"$ref": "#/components/schemas/DatabasesChangeReply"},
           {"$ref": "#/components/schemas/DatabasesStatusReply"}

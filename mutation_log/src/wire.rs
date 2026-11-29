@@ -42,11 +42,6 @@ pub enum EncodeError {
     /// Invalid count, stream order, or redundant publisher qualifier.
     #[error("snapshot through requires at most 1024 distinct streams ordered by signer and device, with the publisher implicit")]
     BadSnapshotThrough,
-    /// Lease closed streams: more than 65535, or not strictly ascending by node key and device id.
-    #[error(
-        "lease closed must be at most 65535 streams, strictly ascending by node key and device id"
-    )]
-    BadLeaseClosed,
 }
 
 /// Decode a wire signature (base64url, no pad, 86 chars → 64 bytes).

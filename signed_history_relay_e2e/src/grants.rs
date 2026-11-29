@@ -1,21 +1,16 @@
-//! Grant and revoke against the relay: a `write` member signs a direct entry
-//! under the publisher's lease and proposes, the publisher incorporates the
-//! proposal, then revokes the member, and the relay refuses the member's next
-//! `log.append` and `blob.put` with HTTP 403. The relay stores the publisher's
-//! `lease` entry and reads it back. It refuses a `lease` entry from a member, a
-//! direct entry from a `read` member, and a bundle entry and a `blob.put` from a
-//! `submit` member. It stores a direct entry from a `submit` member (the relay is a
-//! mailbox; no lease covers that entry, so the nodes ignore it) and the publisher
-//! reads it back. The member's proposal stays stored and the
-//! publisher's incorporation is what puts its record in the history. A
-//! never-granted node key gets 403 on signed `log.append` and on `log.read` of a
-//! non-public database.
+//! Grant and revoke against the relay: a `write` member proposes, the
+//! publisher incorporates the proposal, then revokes the member, and the relay
+//! refuses the member's next `log.append` and `blob.put` with HTTP 403. It
+//! refuses a data entry from a `read` member, and a bundle entry and a
+//! `blob.put` from a `submit` member. Only the publisher signs entries that
+//! count: the member's proposal stays stored and the publisher's incorporation
+//! is what puts its record in the history. A never-granted node key gets 403 on
+//! signed `log.append` and on `log.read` of a non-public database.
 
 use bytes::Bytes;
 use mutation_log::{
-    author_bundle, author_data, author_lease, data_record, entry_hash, AcceptOutcome, AuthorCtx,
-    BundleBody, DatabaseId, DeviceId, Grantee, Hex32, LeaseBody, NodeKey, Role, SignedEntry,
-    StreamKind, VerifiedHistory,
+    author_bundle, author_data, data_record, entry_hash, AcceptOutcome, AuthorCtx, BundleBody,
+    DatabaseId, DeviceId, Grantee, Hex32, NodeKey, Role, SignedEntry, StreamKind, VerifiedHistory,
 };
 use sha2::{Digest, Sha256};
 use signed_history_materialize::encode_string_field;
@@ -94,11 +89,9 @@ impl Member {
 }
 
 /// The member reads the publisher's root stream, verifies it with AcceptEntry,
-/// finds its own `write` grant and the publisher's lease (the relay read the
-/// lease entry back), signs one direct entry under the lease and appends it,
-/// and appends one proposal. The relay refuses a `lease` entry from the member,
-/// a direct entry from a `read` member, and a bundle entry and a blob from a
-/// `submit` member. It stores a direct entry from the `submit` member.
+/// finds its own `write` grant, and appends one proposal. The relay refuses a
+/// data entry from a `read` member, and a bundle entry and a blob from a
+/// `submit` member.
 pub async fn propose_as_member(
     scene: &Scene<'_>,
     actor: Actor,
@@ -119,16 +112,6 @@ pub async fn propose_as_member(
     if view.grants().role_of(&actor.node_key) != Some(Role::Write) {
         return Err("member holds no write grant in the publisher history".into());
     }
-    let lease = page
-        .entries
-        .iter()
-        .find(|entry| matches!(entry, SignedEntry::Lease { .. }))
-        .cloned()
-        .ok_or("the relay did not read back the publisher's lease entry")?;
-    let lease_hash = entry_hash(&lease).map_err(|e| e.to_string())?;
-    if !view.lease_covers(&lease_hash, &actor.node_key) {
-        return Err("the publisher's lease does not cover the write member".into());
-    }
     let grant = page
         .entries
         .into_iter()
@@ -141,30 +124,16 @@ pub async fn propose_as_member(
         proposal: None,
     };
     let reader_device = new_device_id();
-    let by_reader = direct_under(
-        reader,
-        &Chain::new(reader_device),
-        scene.database_id,
-        &lease,
-    )?;
+    let by_reader = member_data(reader, &Chain::new(reader_device), scene.database_id)?;
     refused(
         "read member",
-        "log.append of a direct entry",
+        "log.append of a proposal",
         scene
             .client(reader, reader_device)
             .append(std::slice::from_ref(&by_reader))
             .await,
     )?;
-    submit_deposits(scene, submit, &lease).await?;
-    let forged = lease_by(&member.actor, &member.chain, scene.database_id)?;
-    refused(
-        "write member",
-        "log.append of a lease entry",
-        client.append(std::slice::from_ref(&forged)).await,
-    )?;
-    let direct = direct_under(&member.actor, &member.chain, scene.database_id, &lease)?;
-    client.append(std::slice::from_ref(&direct)).await?;
-    member.chain.advance(&direct)?;
+    submit_refusals(scene, submit).await?;
     let first = member.author(
         scene.database_id,
         StreamKind::Proposal,
@@ -177,31 +146,11 @@ pub async fn propose_as_member(
     Ok(member)
 }
 
-/// A `submit` member deposits a direct entry (stored, though no lease covers it,
-/// and the publisher reads it back) and is refused a bundle entry and a blob.
-async fn submit_deposits(
-    scene: &Scene<'_>,
-    submit: &Actor,
-    lease: &SignedEntry,
-) -> Result<(), String> {
+/// A `submit` member is refused a bundle entry and a blob.
+async fn submit_refusals(scene: &Scene<'_>, submit: &Actor) -> Result<(), String> {
     let device = new_device_id();
     let client = scene.client(submit, device);
-    let mut chain = Chain::new(device);
-    let direct = direct_under(submit, &chain, scene.database_id, lease)?;
-    client.append(std::slice::from_ref(&direct)).await?;
-    chain.advance(&direct)?;
-    let stored = scene
-        .client(scene.publisher, scene.root_device)
-        .read_writer(&submit.node_key.to_hex())
-        .await?;
-    let direct_hash = entry_hash(&direct).map_err(|e| e.to_string())?;
-    let found = stored
-        .entries
-        .iter()
-        .any(|entry| entry_hash(entry).is_ok_and(|hash| hash == direct_hash));
-    if !found {
-        return Err("the publisher did not read back the submit member's direct entry".into());
-    }
+    let chain = Chain::new(device);
     let ctx = AuthorCtx {
         database_id: scene.database_id,
         node_key: submit.node_key,
@@ -236,30 +185,12 @@ async fn submit_deposits(
     )
 }
 
-/// A direct entry that writes the member's record and cites `lease`.
-fn direct_under(
+/// A proposal that writes the member's record, from a member that may not propose.
+fn member_data(
     actor: &Actor,
     chain: &Chain,
     database_id: DatabaseId,
-    lease: &SignedEntry,
 ) -> Result<SignedEntry, String> {
-    let ctx = AuthorCtx {
-        database_id,
-        node_key: actor.node_key,
-        device_id: chain.device_id,
-        stream_head: chain.head(),
-        seen_heads: vec![entry_hash(lease).map_err(|e| e.to_string())?],
-        seen_lamports: vec![lease.header().lamport],
-        authored_at_ms: now_ms(),
-    };
-    let value = encode_string_field(MEMBER_TEXT);
-    let body = data_record(StreamKind::Direct, MEMBER_NAMESPACE, MEMBER_KEY, &value);
-    author_data(&ctx, &actor.signing_key, body).map_err(|e| e.to_string())
-}
-
-/// A lease entry signed by a member, which the relay must refuse.
-fn lease_by(actor: &Actor, chain: &Chain, database_id: DatabaseId) -> Result<SignedEntry, String> {
-    let now = now_ms();
     let ctx = AuthorCtx {
         database_id,
         node_key: actor.node_key,
@@ -267,14 +198,11 @@ fn lease_by(actor: &Actor, chain: &Chain, database_id: DatabaseId) -> Result<Sig
         stream_head: chain.head(),
         seen_heads: Vec::new(),
         seen_lamports: Vec::new(),
-        authored_at_ms: now,
+        authored_at_ms: now_ms(),
     };
-    let body = LeaseBody {
-        expires_at_ms: now + 1_000,
-        closes_at_ms: now + 2_000,
-        closed: Vec::new(),
-    };
-    author_lease(&ctx, &actor.signing_key, body).map_err(|e| e.to_string())
+    let value = encode_string_field(MEMBER_TEXT);
+    let body = data_record(StreamKind::Proposal, MEMBER_NAMESPACE, MEMBER_KEY, &value);
+    author_data(&ctx, &actor.signing_key, body).map_err(|e| e.to_string())
 }
 
 fn names_member(entry: &SignedEntry, member: NodeKey) -> bool {

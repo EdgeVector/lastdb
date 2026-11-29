@@ -20,7 +20,7 @@ pub(super) async fn submit_signed(
     if !share.whole_database() {
         return error_response(403, "this share is read-only", ctx);
     }
-    match crate::log_sync::submit_share_write(host, share, &id, &req.body, None).await {
+    match crate::log_sync::submit_share_write(host, share, &id, &req.body).await {
         Ok(sequence) => accepted("submitted", &id, sequence),
         Err(error) => contribution_failure(&error, ctx),
     }
@@ -57,11 +57,10 @@ fn contribution_failure(
 }
 
 /// `POST /api/databases/{id}/change`: one change to one record, from the
-/// proposal document. The node decides. When it may sign a direct entry now
-/// (the same question `/v1/write` asks), the change is applied and the answer
-/// is `applied`. Otherwise it is queued as a proposal and the answer is
-/// `pending`. `share` is the received database, or `None` for an owned or the
-/// personal database, which always apply.
+/// proposal document. An owned or the personal database (`share` is `None`)
+/// applies it and answers `applied`. A received database is changed only by a
+/// proposal: the change is queued and the answer is `pending`. Only the
+/// publisher signs changes that count.
 pub(super) async fn change_record(
     req: &UdsRequest,
     ctx: &AccessContext,
@@ -75,56 +74,21 @@ pub(super) async fn change_record(
     if let Err(error) = super::app_api::require_change_grant(&req.body) {
         return render(Err(error), ctx);
     }
-    let (propose, held_lock) = match share {
-        None => (false, None),
+    match share {
         Some(share) if !share.whole_database() => {
-            return error_response(403, "this share is read-only", ctx);
+            error_response(403, "this share is read-only", ctx)
         }
-        // A change this node already queued stays a proposal, whatever the lease
-        // says now. Holding `submit_lock` closes the race across lease arrival.
-        Some(share) => match crate::log_sync::share_write_submitted(host, share, &id).await {
-            Ok((queued, guard)) => (
-                queued || !super::app_api::direct_write_allowed(host, share),
-                Some(guard),
-            ),
-            Err(error) => return contribution_failure(&error, ctx),
-        },
-    };
-    if let (true, Some(share)) = (propose, share) {
-        return queue(host, share, &id, &req.body, held_lock, ctx).await;
-    }
-    match apply(host, selector, &req.body).await {
-        Ok(()) => json_ok(&json!({
-            "ok": true, "status": "applied", "mutation_id": id.to_string(),
-        })),
-        // The lease margin can pass between the decision and the write. The
-        // call answers applied or pending, so the node queues the change once.
-        Err(error)
-            if error.status == 403
-                && share
-                    .is_some_and(|share| !super::app_api::direct_write_allowed(host, share)) =>
+        Some(share) => match crate::log_sync::submit_share_write(host, share, &id, &req.body).await
         {
-            if let Some(share) = share {
-                queue(host, share, &id, &req.body, held_lock, ctx).await
-            } else {
-                render(Err(error), ctx)
-            }
-        }
-        Err(error) => render(Err(error), ctx),
-    }
-}
-
-async fn queue(
-    host: &Host,
-    share: &RegisteredShare,
-    id: &uuid::Uuid,
-    body: &[u8],
-    held_lock: Option<tokio::sync::OwnedMutexGuard<()>>,
-    ctx: &AccessContext,
-) -> UdsResponse {
-    match crate::log_sync::submit_share_write(host, share, id, body, held_lock).await {
-        Ok(sequence) => accepted("pending", id, sequence),
-        Err(error) => contribution_failure(&error, ctx),
+            Ok(sequence) => accepted("pending", &id, sequence),
+            Err(error) => contribution_failure(&error, ctx),
+        },
+        None => match apply(host, selector, &req.body).await {
+            Ok(()) => json_ok(&json!({
+                "ok": true, "status": "applied", "mutation_id": id.to_string(),
+            })),
+            Err(error) => render(Err(error), ctx),
+        },
     }
 }
 

@@ -3,13 +3,10 @@
 //! The personal database and each shared database this node owns sign a write
 //! in the commit that stores it (`crate::database_author`); after the commit
 //! the entries of a shared database are taken into its history and sync wakes.
-//! A write to a received database under a write lease is signed after its
-//! commit (`mirror_received`).
 
 use fold_db::fold_db_core::FoldDB;
 use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{KeyValue, Mutation, MutationType};
-use serde_json::Value;
 
 use crate::exec::reply::HostError;
 use crate::host::Host;
@@ -267,56 +264,12 @@ pub(super) fn prepare_owned(
     Ok(())
 }
 
-/// A write to a received database reaches here only while a write lease covers
-/// this node (see `app_api::database`). Its entries are signed as direct
-/// entries that name the lease. A selector that names no received database
-/// signs nothing.
-async fn mirror_received(
-    host: &Host,
-    selector: Option<&str>,
-    signed: &[OwnedMutation],
-    revisions: &mut [Value],
-) -> Result<(), HostError> {
-    let Some(selector) = selector else {
-        return Ok(());
-    };
-    match crate::log_sync::mirror_received_write(host, selector, signed).await {
-        Ok(Some(live)) => {
-            for (slot, found) in revisions.iter_mut().zip(live) {
-                if let Some(rev) = found {
-                    *slot = Value::String(rev);
-                }
-            }
-            Ok(())
-        }
-        Ok(None) => Ok(()),
-        Err(error) => {
-            let reply = error.reply();
-            let mut refusal = HostError::new(reply.status, reply.message);
-            if let Some(code) = reply.code {
-                refusal = refusal.with_code(code);
-            }
-            Err(if reply.retry {
-                refusal.with_retry_after(crate::exec::database_share::RETRY_AFTER_SECS)
-            } else {
-                refusal
-            })
-        }
-    }
-}
-
 /// After the commit. A write to the personal database or to a shared database
 /// this node owns is in the store's spool already, signed: the entries of a
-/// shared database go into its history, and sync wakes. A write to a received
-/// database is signed by `mirror_received`.
-pub(super) async fn mirror_committed(
-    host: &Host,
-    selector: Option<&str>,
-    signed: &[OwnedMutation],
-    revisions: &mut [Value],
-) -> Result<(), HostError> {
+/// shared database go into its history, and sync wakes.
+pub(super) fn mirror_committed(host: &Host, selector: Option<&str>) {
     let Some(target) = write_target(host, selector) else {
-        return Box::pin(mirror_received(host, selector, signed, revisions)).await;
+        return;
     };
     if !target.personal {
         // The write is committed and signed. When the history cannot take it
@@ -330,5 +283,4 @@ pub(super) async fn mirror_committed(
         }
     }
     wake_loop();
-    Ok(())
 }

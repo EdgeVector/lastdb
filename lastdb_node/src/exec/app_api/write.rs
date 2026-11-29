@@ -138,7 +138,7 @@ async fn run_timed(
     }
     let database = items.first().and_then(|item| item.database.clone());
     let _shared_lock = super::write_signed::lock_shared_write(host, database.as_deref()).await;
-    let (mut revisions, signed) = super::database::write_in(database.as_deref(), host, async {
+    let revisions = super::database::write_in(database.as_deref(), host, async {
         let shared = super::write_signed::is_shared_target(host, database.as_deref());
         for (index, item) in items.iter_mut().enumerate() {
             require_exact_name(host, &item.schema).map_err(|error| error.at(index))?;
@@ -187,19 +187,13 @@ async fn run_timed(
             .iter()
             .map(|id| json!(receipt.record_revisions.get(id)))
             .collect();
-        Ok((revisions, signed))
+        Ok(revisions)
     })
     .await?;
     let committed = Instant::now();
     // The personal database and owned shared databases signed the write in its
-    // commit; a leased received database signs it now, while `_shared_lock` holds.
-    Box::pin(super::write_signed::mirror_committed(
-        host,
-        database.as_deref(),
-        &signed,
-        &mut revisions,
-    ))
-    .await?;
+    // commit. A received database refuses `/v1/write`.
+    super::write_signed::mirror_committed(host, database.as_deref());
     let core_total = core.lock_wait + core.read_and_stage + core.commit;
     *times = WriteTimes {
         prepare: committed.duration_since(begun).saturating_sub(core_total),

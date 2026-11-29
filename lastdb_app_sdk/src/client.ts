@@ -140,9 +140,8 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
   }
 
   /**
-   * `POST /api/databases/{id}/change` — change one record. The node applies it when it may
-   * sign the change now (an owned database, or a received one under a write lease), and
-   * otherwise queues a proposal. The body is the proposal document, not a `/v1/write` item.
+   * `POST /api/databases/{id}/change` — change one record. The node applies it at once for an
+   * owned or personal database, and queues a proposal for the owner's node for a received one. The body is the proposal document, not a `/v1/write` item.
    */
   changeRecord(
     schemaName: string,

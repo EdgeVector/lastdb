@@ -57,7 +57,7 @@ pub(super) async fn send_batch(
     put_files(client, database_id, files).await
 }
 
-/// Grants, leases, proposals and decisions with their own entry kind need per-entry admission.
+/// Grants, proposals and decisions with their own entry kind need per-entry admission.
 fn segment_entry(entry: &SignedEntry) -> bool {
     matches!(entry, SignedEntry::Data { body, .. } if body.stream == StreamKind::Direct && body.namespace == SEALED_NAMESPACE)
 }

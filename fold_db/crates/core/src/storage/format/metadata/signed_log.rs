@@ -1,4 +1,4 @@
-//! Opaque rows that the node keeps for its signed logs, such as grants, leases and
+//! Opaque rows that the node keeps for its signed logs, such as grants and
 //! proposal states.
 //!
 //! Each row is `signed-log:<key>` in the metadata namespace, beside the `signed-replay-*`

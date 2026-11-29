@@ -20,7 +20,6 @@ pub fn named_blobs(entry: &SignedEntry) -> Vec<Hex32> {
         | SignedEntry::Schema { .. }
         | SignedEntry::BlobDelete { .. }
         | SignedEntry::Heads { .. }
-        | SignedEntry::Relays { .. }
-        | SignedEntry::Lease { .. } => Vec::new(),
+        | SignedEntry::Relays { .. } => Vec::new(),
     }
 }

@@ -3,7 +3,7 @@
 //! The store of a shared database captures every write: the commit seals it and
 //! signs it as the next entry of this device's stream (`crate::database_author`),
 //! and the sender sends the spool (`personal::send_owned`). The history in memory
-//! (`history_store`) still has to hold those entries, because grants, leases,
+//! (`history_store`) still has to hold those entries, because grants,
 //! proposals and the materialization of other streams read it. This module takes
 //! the entries into it:
 //!
