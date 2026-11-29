@@ -1,28 +1,10 @@
 //! Send the spool of a shared database this node owns, with the personal sender.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 
-use super::{is_unborn_403, outgoing, Ctx, SyncDatabase};
+use super::{engine, is_unborn_403, outgoing, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
-
-type SendLocks = Mutex<HashMap<(PathBuf, String), Arc<tokio::sync::Mutex<()>>>>;
-
-/// One send of the spool of a shared database runs at a time, by home and
-/// database id. It does not wait for the personal database's turn.
-fn owned_send_lock(home: &Path, database_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: LazyLock<SendLocks> = LazyLock::new(|| Mutex::new(HashMap::new()));
-    let mut locks = LOCKS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    Arc::clone(
-        locks
-            .entry((home.to_path_buf(), database_id.to_owned()))
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
-    )
-}
 
 /// Send the spool of a shared database this node owns. The entries go into the
 /// database's history first, then to the relay with the birth when the relay
@@ -33,7 +15,9 @@ pub(in crate::log_sync) async fn send_owned(
     client: &RelayClient,
     database_id: &str,
 ) -> Result<(), String> {
-    let lock = owned_send_lock(&host.home, database_id);
+    // One send of the spool of a shared database runs at a time, under the engine's turn lock
+    // of the database. It does not wait for the personal database's turn.
+    let lock = engine::turn_lock(&host.home, database_id);
     let _send = lock.lock().await;
     if let Err(error) = crate::log_sync::owned_capture::fold_committed_for(host, database_id) {
         // The batch is taken from the spool below, and the send stops there when
