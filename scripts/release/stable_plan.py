@@ -302,8 +302,7 @@ def prove_compatibility(plan_path, bundles, output):
 
 
 def verify_signature(directory, signing):
-    """The unpacked pair carries the signature its manifest names. A developer-id pair must also
-    pass Gatekeeper as notarized; an ad-hoc pair exists only in a pull request build."""
+    """The pair carries its manifest's signature; developer-id must also pass Gatekeeper as notarized."""
     notarized = False
     for name in ("lastdb", "lastdbd"):
         path = str(directory / name)
@@ -330,11 +329,7 @@ def verify_signature(directory, signing):
 
 
 def smoke_release(plan_path, bundles, output):
-    """The release smoke test: run the shipped Mac bundle once, as fast as it goes, and fail fast.
-
-    It replaces the timed one-hour quiet window (Tom, 2026-11-29). Nothing here waits for time to
-    pass: verify the bundle, start the daemon to a healthy socket, write and read records, stop
-    cleanly and by crash, prove the frozen apps, stop and clean up."""
+    """Run the shipped Mac bundle once and fail fast. It replaces the one-hour window (Tom, 2026-11-29)."""
     from harness import HOME_FORMAT
     from nightly_package import digest, document, validate_bundle
     from nightly_probe import OwnedNode, operations, unpack
@@ -369,12 +364,11 @@ def smoke_release(plan_path, bundles, output):
         "duration_seconds": round(duration, 1), "apps": apps,
         "checks": {name: True for name in checks}, "passed": True,
         "daemon_stopped": True, "home_removed": True, "run_url": plan["run_url"]})
-    print(f"Stable smoke test passed in {duration:.1f}s", flush=True)
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a") as stream:
-            stream.write(f"Stable smoke test passed in {duration:.1f} seconds on {TARGET} "
-                         f"({signature['signing']}, notarized: {signature['notarized']}).\n")
+    line = (f"Stable smoke test passed in {duration:.1f} seconds on {TARGET} "
+            f"({signature['signing']}, notarized: {signature['notarized']}).")
+    print(line, flush=True)
+    with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a") as stream:
+        stream.write(line + "\n")
 
 
 def main():
