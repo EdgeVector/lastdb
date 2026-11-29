@@ -17,7 +17,7 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
 |---|---|---|
 | `node-release` KMS key and signing-only release role | `EdgeVector/lastdb-app-registry` (`scripts/bootstrap_node_release.py`) | M1, built |
 | Pinned public keys | `lastdb_node/environments.json` | M1, built |
-| Developer ID signing, notarization, Linux archives | `scripts/release/nightly_package.py`, `scripts/release/macos_sign.py`, release workflows | M2, built |
+| Developer ID signing and notarization of the Apple silicon archive | `scripts/release/nightly_package.py`, `scripts/release/macos_sign.py`, release workflows | M2, built |
 | `lastdbd --accepted-home-format`, `POST /api/system/prepare-stop` | `lastdb_node` daemon | M3, built |
 | List writer, rollout and withdraw workflows | `scripts/release/node_list.py`, `.github/workflows/node-*.yml` | M4, built |
 | `lastdb upgrade`, `lastdb service` | `lastdb_node/src/bin/lastdb/upgrade/` | M5, built |
@@ -34,7 +34,9 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
   - prod: the app registry bucket's base URL for prod + `/v1/node` (the host of `registry_index` in `lastdb_node/environments.json`)
   - dev: the app registry bucket's base URL for dev + `/v1/node` (the host of `registry_index` in `lastdb_node/environments.json`)
 - `channel`: `stable` or `nightly`.
-- `target`: `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`.
+- `target`: `aarch64-apple-darwin`, the one release target (Tom, 2026-11-29). Each list covers one
+  target and validates on its own. Releases before 2026-11-29 also carried Linux archives; no
+  Linux list is written any more.
 - Objects are public-read, `Content-Type: application/json`, `Cache-Control: max-age=60`.
 - A reader uses HTTPS only, follows no redirect, and reads at most 256 KiB per object.
 
@@ -83,8 +85,7 @@ Rules. A reader refuses the whole list if any rule fails.
   the hash is the check.
 - `binaries` names exactly `lastdb` and `lastdbd`. The archive holds exactly these two
   regular files at its top level (the layout `nightly_package.py` writes today).
-- `signing`: `developer-id` on `*-apple-darwin` (Developer ID signed and notarized);
-  `none` on Linux.
+- `signing`: `developer-id` (Developer ID signed and notarized).
 - `rollout.percent` is an integer from 0 to 100.
 - `status` is `active` or `withdrawn`. A `withdrawn` entry also carries
   `withdrawn_reason` (one line, at most 200 characters) and `withdrawn_at`.
@@ -258,8 +259,9 @@ before the drain, and nothing in a download runs before its hashes and signature
   `[<home>/current/lastdbd]`, `EnvironmentVariables.LASTDB_HOME` = the home,
   `KeepAlive` true, `RunAtLoad` true, logs in `<home>/logs/`. Default label
   `com.edgevector.lastdbd`.
-- **Linux:** `~/.config/systemd/user/lastdbd.service`, `ExecStart=<home>/current/lastdbd`,
-  `Environment=LASTDB_HOME=<home>`, `Restart=always`.
+- **Linux:** the CLI still writes `~/.config/systemd/user/lastdbd.service`
+  (`ExecStart=<home>/current/lastdbd`, `Environment=LASTDB_HOME=<home>`, `Restart=always`),
+  but no Linux release is built or listed since 2026-11-29, so nothing updates it.
 - **Update checks:** the existing app-registry job (`com.edgevector.lastdb-app-registry`)
   also runs `lastdb upgrade --auto` every hour. `--auto` only fetches and records outside
   the window, except for a withdrawn running build (section 7).
@@ -277,6 +279,8 @@ before the drain, and nothing in a download runs before its hashes and signature
 - macOS binaries: `codesign --force --options runtime --timestamp --sign "Developer ID
   Application: ..."`, then `xcrun notarytool submit --wait` on a zip of the pair. Both
   channels.
-- Linux: `x86_64-unknown-linux-gnu` (built today) and `aarch64-unknown-linux-gnu` (new),
-  published on both channels.
+- Apple silicon only (Tom, 2026-11-29): both channels build, smoke test and publish only
+  `aarch64-apple-darwin`. The stable smoke test (`scripts/release/stable_plan.py smoke`)
+  runs that signed, notarized bundle on a macOS arm64 runner. Linux archives are no longer
+  built.
 - Windows is out of scope.

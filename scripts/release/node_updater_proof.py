@@ -35,9 +35,8 @@ from node_list_read import node_index, pinned_keys, read_verified  # noqa: E402
 from node_updater_host import (Fail, Host, broken_pair, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 
+# Apple silicon only (Tom, 2026-11-29): the one listed target and its hosted runner.
 TARGETS = {
-    "x86_64-unknown-linux-gnu": "ubuntu-24.04",
-    "aarch64-unknown-linux-gnu": "ubuntu-24.04-arm",
     "aarch64-apple-darwin": "macos-15",
 }
 

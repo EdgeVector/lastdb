@@ -7,7 +7,6 @@ import argparse
 import base64
 from datetime import datetime, timezone
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -22,7 +21,9 @@ from stable_place import place_manifest_schemas
 
 TAP = "EdgeVector/homebrew-lastdb"
 APPS = ("brain", "lastsecrets")
-HOUR = 3600
+# The one shipped target (the Homebrew formula and the primary). Compatibility and the
+# smoke test run this bundle, so the tested bytes are the bytes Homebrew installs.
+TARGET = "aarch64-apple-darwin"
 
 
 def surface():
@@ -226,16 +227,16 @@ def prove_apps(node, plan, output, declare=True):
             [str(executable), *args], environment, source, output, app + "-" + name, body, retain_output=retain_output)
         if app == "brain":
             run(["init"], "init")
-            value = "CI stable qualification record"
-            run(["put", "ci-release-qualification", "--type", "concept"], "put", value)
-            if value not in run(["get", "ci-release-qualification", "--type", "concept"], "get"):
+            value = "CI stable smoke record"
+            run(["put", "ci-release-smoke", "--type", "concept"], "put", value)
+            if value not in run(["get", "ci-release-smoke", "--type", "concept"], "get"):
                 raise RuntimeError("Brain did not return the acknowledged record")
         else:
             run(["init"], "init")
             value = "generated-nonsecret-ci-value"
-            run(["put", "ci-release-qualification", "--label", "CI qualification", "--provider", "ci",
+            run(["put", "ci-release-smoke", "--label", "CI smoke test", "--provider", "ci",
                  "--purpose", "release", "--env", "dev", "--value-stdin"], "put", value)
-            if run(["get", "ci-release-qualification"], "get", retain_output=False).strip() != value:
+            if run(["get", "ci-release-smoke"], "get", retain_output=False).strip() != value:
                 raise RuntimeError("LastSecrets did not return the acknowledged value")
         if not declare:
             results[app] = {"sha": plan["apps"][app], "installed_from_registry": installed, "complete": True}
@@ -259,7 +260,7 @@ def prove_compatibility(plan_path, bundles, output):
     from nightly_probe import OwnedNode, operations, unpack
     plan = load(plan_path)
     output.mkdir(parents=True)
-    target = "x86_64-unknown-linux-gnu"
+    target = TARGET
     validate_bundle(bundles, target, plan)
     bundle = bundles / f"lastdb-{target}.tar.gz"
     manifest = document(bundles / f"lastdb-{target}.manifest.json")
@@ -300,62 +301,80 @@ def prove_compatibility(plan_path, bundles, output):
         "daemon_stopped": True, "home_removed": True})
 
 
-def qualify_release(plan_path, bundles, output):
+def verify_signature(directory, signing):
+    """The unpacked pair carries the signature its manifest names. A developer-id pair must also
+    pass Gatekeeper as notarized; an ad-hoc pair exists only in a pull request build."""
+    notarized = False
+    for name in ("lastdb", "lastdbd"):
+        path = str(directory / name)
+        subprocess.run(["codesign", "--verify", "--strict", "--verbose=2", path],
+                       check=True, capture_output=True, text=True, timeout=60)
+        if signing != "developer-id":
+            continue
+        details = subprocess.run(["codesign", "--display", "--verbose=4", path],
+                                 capture_output=True, text=True, timeout=60).stderr
+        if "Authority=Developer ID Application" not in details or "runtime" not in details:
+            raise RuntimeError(f"{name} lacks the Developer ID signature or the hardened runtime")
+        # Gatekeeper reads the ticket of a bare executable online; retry a transient lookup briefly.
+        for attempt in range(3):
+            check = subprocess.run(["spctl", "--assess", "--type", "open", "--context",
+                                    "context:primary-signature", "-vv", path],
+                                   capture_output=True, text=True, timeout=120)
+            if check.returncode == 0 and "Notarized Developer ID" in check.stdout + check.stderr:
+                break
+            time.sleep(5)
+        else:
+            raise RuntimeError(f"Gatekeeper does not accept {name} as a notarized Developer ID program")
+        notarized = True
+    return {"signing": signing, "codesign_verified": True, "notarized": notarized}
+
+
+def smoke_release(plan_path, bundles, output):
+    """The release smoke test: run the shipped Mac bundle once, as fast as it goes, and fail fast.
+
+    It replaces the timed one-hour quiet window (Tom, 2026-11-29). Nothing here waits for time to
+    pass: verify the bundle, start the daemon to a healthy socket, write and read records, stop
+    cleanly and by crash, prove the frozen apps, stop and clean up."""
     from harness import HOME_FORMAT
-    from nightly_package import digest, document
-    from nightly_probe import OwnedNode, operations, read, unpack, write
+    from nightly_package import digest, document, validate_bundle
+    from nightly_probe import OwnedNode, operations, unpack
     plan = load(plan_path)
     output.mkdir(parents=True)
-    target = "x86_64-unknown-linux-gnu"
-    bundle = bundles / f"lastdb-{target}.tar.gz"
-    manifest = document(bundles / f"lastdb-{target}.manifest.json")
+    started, beginning = datetime.now(timezone.utc), time.monotonic()
+    validate_bundle(bundles, TARGET, plan)
+    bundle = bundles / f"lastdb-{TARGET}.tar.gz"
+    manifest = document(bundles / f"lastdb-{TARGET}.manifest.json")
+    if plan["publish"] and manifest.get("signing") != "developer-id":
+        raise ValueError("A published release requires the Developer ID signed and notarized bundle")
     node = OwnedNode(Path(tempfile.mkdtemp(prefix="ldb-rel-", dir="/tmp")), output, plan["version"])
     try:
         unpack(bundle, manifest, node.binaries, plan["version"], plan["source"])
+        signature = verify_signature(node.binaries, manifest["signing"])
+        # Start to one ok health check, 8 records written and read by key and by range, an
+        # update, a clean stop and start, a crash stop and start, and reads after each.
         version = operations(node)
         apps = prove_apps(node, plan, output)
-        started = datetime.now(timezone.utc)
-        beginning = time.monotonic()
-        latencies = []
-        duration = HOUR if plan["publish"] else 30
-        required_samples = duration // 30 + 1
-        while True:
-            if node.process.poll() is not None:
-                raise RuntimeError("The daemon exited during the quiet window")
-            tick = time.monotonic()
-            if node.call("/health").get("status") != "ok":
-                raise RuntimeError("The daemon was unhealthy during qualification")
-            latencies.append(time.monotonic() - tick)
-            write(node, range(8))
-            read(node, set(range(8)), ranged=True)
-            elapsed = time.monotonic() - beginning
-            print(f"Stable qualification: {elapsed:.0f}/{duration}s; {len(latencies)} healthy samples", flush=True)
-            if elapsed >= duration and len(latencies) >= required_samples:
-                break
-            next_sample = beginning + len(latencies) * 30
-            time.sleep(max(0, min(30, next_sample - time.monotonic())))
-        elapsed = time.monotonic() - beginning
-        p95 = sorted(latencies)[math.ceil(len(latencies) * .95) - 1]
-        if p95 > 2:
-            raise RuntimeError("Qualification health P95 exceeded the existing two-second gate")
         node.stop()
-        node.start()
-        read(node, set(range(8)))
-        node.stop(crash=True)
-        node.start()
-        read(node, set(range(8)), ranged=True)
     finally:
         node.close()
-    write_json(output / "qualification.json", {
-        "schema": "lastdb.stable.qualification.v1", "source": plan["source"],
-        "version": plan["version"], "bundle_sha256": digest(bundle), "api_version": version["api_version"],
-        "home_format": HOME_FORMAT,
+    duration = time.monotonic() - beginning
+    checks = ("bundle", "signature", "health", "keyed_read", "range_read", "update",
+              "clean_restart", "crash_recovery", "apps", "clean_stop")
+    write_json(output / "smoke.json", {
+        "schema": "lastdb.stable.smoke.v1", "source": plan["source"], "version": plan["version"],
+        "target": TARGET, "bundle_sha256": digest(bundle), **signature,
+        "api_version": version["api_version"], "home_format": HOME_FORMAT,
         "outbox_format_version": version["current_outbox_format_version"],
         "started_at": started.isoformat(), "ended_at": datetime.now(timezone.utc).isoformat(),
-        "elapsed_seconds": elapsed, "health_p95_seconds": p95, "healthy_samples": len(latencies),
-        "qualified": plan["publish"] and elapsed >= HOUR, "apps": apps,
-        "durable_operations": True, "recovery": True, "daemon_stopped": True, "home_removed": True,
-        "run_url": plan["run_url"]})
+        "duration_seconds": round(duration, 1), "apps": apps,
+        "checks": {name: True for name in checks}, "passed": True,
+        "daemon_stopped": True, "home_removed": True, "run_url": plan["run_url"]})
+    print(f"Stable smoke test passed in {duration:.1f}s", flush=True)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as stream:
+            stream.write(f"Stable smoke test passed in {duration:.1f} seconds on {TARGET} "
+                         f"({signature['signing']}, notarized: {signature['notarized']}).\n")
 
 
 def main():
@@ -365,7 +384,7 @@ def main():
     gates_cmd = sub.add_parser("gates")
     gates_cmd.add_argument("--plan", type=Path, required=True)
     gates_cmd.add_argument("--wait-seconds", type=int, default=RELEASE_GATE_WAIT_SECONDS)
-    for name in ("compatibility", "qualify"):
+    for name in ("compatibility", "smoke"):
         bundle_cmd = sub.add_parser(name)
         bundle_cmd.add_argument("--plan", type=Path, required=True)
         bundle_cmd.add_argument("--bundles", type=Path, required=True)
@@ -378,7 +397,7 @@ def main():
     elif args.command == "compatibility":
         prove_compatibility(args.plan, args.bundles, args.output)
     else:
-        qualify_release(args.plan, args.bundles, args.output)
+        smoke_release(args.plan, args.bundles, args.output)
 
 
 if __name__ == "__main__":

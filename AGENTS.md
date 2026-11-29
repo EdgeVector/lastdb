@@ -121,7 +121,14 @@ Tom explicitly requested: "Move the release flow into CI, fix the missing app
 compatibility proofs, keep the one-hour qualification gate, and leave my
 primary unchanged."
 
-This authorizes the release qualification and app compatibility operations in
+Tom replaced the one-hour gate on 2026-11-29: "Make the gate based on a smoke
+test. Should be less than 10 minutes. But don't make a wait for 10 min to pass
+kind of thing, just run it and make sure it works." The same day he limited
+releases to Apple silicon: the stable and nightly workflows build, smoke test
+and publish only `aarch64-apple-darwin`, and the smoke test runs that signed,
+notarized bundle on a macOS arm64 runner.
+
+This authorizes the release smoke test and app compatibility operations in
 `.github/workflows/stable-release.yml`, `.github/workflows/app-install-smoke.yml`,
 `scripts/release/stable_plan.py`, `scripts/release/stable_publish.py`,
 `scripts/release/nightly_package.py`, and its packaged-program helper
@@ -141,8 +148,9 @@ restricted. The stable release does not call `POST /v1/ci/apps` or
 
 The compatibility proof stays. Job `app-compatibility` in
 `.github/workflows/stable-release.yml` runs
-`scripts/release/stable_plan.py compatibility`, and the one-hour qualification
-still has to pass before a Homebrew promotion. The release reads signed lists
+`scripts/release/stable_plan.py compatibility`, and the smoke test (job `smoke`,
+`scripts/release/stable_plan.py smoke`) still has to pass before a Homebrew
+promotion. The release reads signed lists
 to choose which app commits to prove. It does not write listings.
 
 Listings already signed by the former CI publisher key stay valid. An owner

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Promote qualified bytes through the Homebrew repository's ordinary PR gates."""
+"""Promote smoke-tested bytes through the Homebrew repository's ordinary PR gates."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import time
 
 from nightly_package import TARGETS, digest, document, validate_bundle
 from nightly_plan import _capture, wait_gates
-from stable_plan import APPS, TAP, api, load
+from stable_plan import APPS, TAP, TARGET, api, load
 
 # The formulas are written whole from these templates, so the tap never keeps a
 # service block, a service wrapper or an OpenSSL dependency (design
@@ -99,27 +99,31 @@ def formula_text(name, version, url, sha):
     return head + "class " + klass + " < Formula\n" + body
 
 
-def qualification(folder, plan):
-    result = document(folder / "qualification.json")
-    elapsed = (datetime.fromisoformat(result["ended_at"]) - datetime.fromisoformat(result["started_at"])).total_seconds()
-    if (not plan["publish"] or result.get("schema") != "lastdb.stable.qualification.v1"
+def smoke(folder, plan):
+    """The smoke test of the shipped bundle passed for this exact plan (Tom, 2026-11-29: a smoke
+    test, not a timed window, gates the release)."""
+    result = document(folder / "smoke.json")
+    checks = ("bundle", "signature", "health", "keyed_read", "range_read", "update",
+              "clean_restart", "crash_recovery", "apps", "clean_stop")
+    if (not plan["publish"] or result.get("schema") != "lastdb.stable.smoke.v1"
             or result.get("source") != plan["source"] or result.get("version") != plan["version"]
-            or result.get("run_url") != plan["run_url"] or result.get("qualified") is not True
-            or result.get("elapsed_seconds", 0) < 3600 or elapsed < 3600
-            or result.get("healthy_samples", 0) < 121 or result.get("health_p95_seconds", 3) > 2
-            or any(result.get(key) is not True for key in ("durable_operations", "recovery", "daemon_stopped", "home_removed"))
+            or result.get("run_url") != plan["run_url"] or result.get("target") != TARGET
+            or result.get("passed") is not True
+            or result.get("signing") != "developer-id" or result.get("notarized") is not True
+            or any(result.get("checks", {}).get(key) is not True for key in checks)
+            or any(result.get(key) is not True for key in ("daemon_stopped", "home_removed"))
             or set(result.get("apps", {})) != set(APPS)):
-        raise ValueError("The full one-hour qualification is incomplete")
+        raise ValueError("The release smoke test is incomplete")
     for app in APPS:
         if (result["apps"][app].get("complete") is not True
                 or result["apps"][app]["sha"] != plan["apps"][app]):
-            raise ValueError("App qualification differs from the frozen source")
+            raise ValueError("The app proof differs from the frozen source")
     return result
 
 
 def provenance(folder, proof, plan):
     expected = {f'stable-plan-{os.environ["GITHUB_RUN_ID"]}',
-                f'stable-qualification-{os.environ["GITHUB_RUN_ID"]}',
+                f'stable-smoke-{os.environ["GITHUB_RUN_ID"]}',
                 *(f'stable-bundles-{os.environ["GITHUB_RUN_ID"]}-{target}' for target in TARGETS)}
     rows = api(f'repos/EdgeVector/lastdb/actions/runs/{os.environ["GITHUB_RUN_ID"]}/artifacts?per_page=100')
     retained = [row for row in rows["artifacts"] if row["name"] in expected]
@@ -130,7 +134,7 @@ def provenance(folder, proof, plan):
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", row.get("digest", ""))
                 or datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00")) <= datetime.now().astimezone()):
             raise ValueError("Release artifact retention or digest is invalid")
-    for path in [*sorted(folder.iterdir()), proof / "qualification.json"]:
+    for path in [*sorted(folder.iterdir()), proof / "smoke.json"]:
         _capture(["gh", "attestation", "verify", str(path), "--repo", "EdgeVector/lastdb",
                   "--signer-workflow", "EdgeVector/lastdb/.github/workflows/stable-release.yml",
                   "--signer-digest", plan["source"], "--source-digest", plan["source"],
@@ -151,12 +155,12 @@ def formula_tree(plan, mac_hash):
         previous = re.search(r'^\s*version "(\d+\.\d+\.\d+)"', old, re.M)
         if previous is None or tuple(map(int, previous[1].split("."))) >= tuple(map(int, plan["version"].split("."))):
             raise ValueError("Stable publication would not advance the formula")
-        url = f'https://github.com/{TAP}/releases/download/{plan["tag"]}/lastdb-aarch64-apple-darwin.tar.gz'
+        url = f'https://github.com/{TAP}/releases/download/{plan["tag"]}/lastdb-{TARGET}.tar.gz'
         content = formula_text(name, plan["version"], url, mac_hash)
         entries.append({"path": path, "mode": "100644", "type": "blob", "content": content})
     tree = api(f"repos/{TAP}/git/trees", "POST", {"base_tree": commit["tree"]["sha"], "tree": entries})
     return api(f"repos/{TAP}/git/commits", "POST", {
-        "message": f'Promote qualified LastDB {plan["version"]}', "tree": tree["sha"], "parents": [parent]})["sha"]
+        "message": f'Promote smoke-tested LastDB {plan["version"]}', "tree": tree["sha"], "parents": [parent]})["sha"]
 
 
 def merged_promotion(plan, mac_hash):
@@ -168,14 +172,14 @@ def merged_promotion(plan, mac_hash):
         return None
     if len(matches) != 1:
         raise ValueError("The stable promotion has ambiguous merged PRs")
-    url = f'https://github.com/{TAP}/releases/download/{plan["tag"]}/lastdb-aarch64-apple-darwin.tar.gz'
+    url = f'https://github.com/{TAP}/releases/download/{plan["tag"]}/lastdb-{TARGET}.tar.gz'
     for name in ("lastdb", "folddb"):
         row = api(f"repos/{TAP}/contents/Formula/{name}.rb?ref=main")
         text = base64.b64decode(row["content"]).decode()
         for field, expected in (("version", plan["version"]), ("url", url), ("sha256", mac_hash)):
             values = re.findall(rf'^\s*{field} "([^"]+)"', text, re.M)
             if values != [expected]:
-                raise ValueError("The merged formula differs from the qualified release")
+                raise ValueError("The merged formula differs from the smoke-tested release")
         if "service do" in text or "openssl@3" in text or "lastdbd-service" in text:
             raise ValueError("The merged formula still carries the old service or OpenSSL parts")
     return matches[0]
@@ -192,7 +196,7 @@ def release(plan, folder, hashes, proof):
     else:
         result = api(f"repos/{TAP}/releases", "POST", {
             "tag_name": plan["tag"], "name": "LastDB " + plan["version"], "draft": True,
-            "prerelease": True, "body": marker + "\n\nQualified for one uninterrupted hour in CI.\n\n"
+            "prerelease": True, "body": marker + "\n\nThe shipped Apple silicon bundle passed the release smoke test in CI.\n\n"
             + f'Home format {proof["home_format"]}, API {proof["api_version"]}. Older homes require an explicit conversion; this release does not convert or upgrade a primary.\n\n'
             + plan["run_url"]})
     # Existing assets are immutable, including on retry. Never --clobber.
@@ -203,7 +207,7 @@ def release(plan, folder, hashes, proof):
         row = existing.get(name)
         if row:
             if row.get("digest") != "sha256:" + checksum or row.get("size") != (folder / name).stat().st_size:
-                raise ValueError("An existing release asset differs from the qualified bytes")
+                raise ValueError("An existing release asset differs from the smoke-tested bytes")
         else:
             _capture(["gh", "release", "upload", plan["tag"], str(folder / name), "--repo", TAP], timeout=300)
     # A prerelease exposes the exact assets for Homebrew's normal PR checks.
@@ -234,8 +238,8 @@ def tap_pr(plan, commit):
             if previous["tree"]["sha"] != proposed["tree"]["sha"]:
                 raise ValueError("The existing stable branch differs; refuse to overwrite it")
         pr = api(f"repos/{TAP}/pulls", "POST", {"head": branch, "base": "main",
-                 "title": "LastDB " + plan["version"] + " — qualified stable release",
-                 "body": "Promote the matched CLI and daemon after the full one-hour CI qualification and the app compatibility proof.\n\n"
+                 "title": "LastDB " + plan["version"] + " — smoke-tested stable release",
+                 "body": "Promote the matched CLI and daemon after the CI smoke test of the signed, notarized Apple silicon bundle and the app compatibility proof.\n\n"
                          + "Source: " + plan["source"] + "\n\nValidation: " + plan["run_url"]
                          + "\n\nRewrite each formula from the release template: new version, URL, and checksum; no service block, service wrapper or OpenSSL dependency; the caveat points to `lastdb service install` and `lastdb upgrade`. The primary is unchanged."})
     if pr.get("merged_at"):
@@ -245,7 +249,7 @@ def tap_pr(plan, commit):
     if (actual["tree"]["sha"] != proposed["tree"]["sha"]
             or "Source: " + plan["source"] not in pr.get("body", "")
             or "Validation: " + plan["run_url"] not in pr.get("body", "")):
-        raise ValueError("The pending Homebrew PR differs from this qualified promotion")
+        raise ValueError("The pending Homebrew PR differs from this smoke-tested promotion")
     _capture(["gh", "pr", "merge", str(pr["number"]), "--repo", TAP, "--auto", "--squash",
               "--match-head-commit", pr["head"]["sha"]], timeout=60)
     deadline = time.monotonic() + 1800
@@ -269,13 +273,13 @@ def main():
     plan = load(args.plan)
     if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         raise ValueError("Untrusted release invocation")
-    proof = qualification(args.proof, plan)
+    proof = smoke(args.proof, plan)
     expected = {f"lastdb-{target}{suffix}" for target in TARGETS
                 for suffix in (".tar.gz", ".manifest.json", ".proof.json")}
     if {path.name for path in args.bundles.iterdir()} != expected:
         raise ValueError("The downloaded bundle set differs from the fixed native asset set")
-    if proof["bundle_sha256"] != digest(args.bundles / "lastdb-x86_64-unknown-linux-gnu.tar.gz"):
-        raise ValueError("Qualification belongs to different executable bytes")
+    if proof["bundle_sha256"] != digest(args.bundles / f"lastdb-{TARGET}.tar.gz"):
+        raise ValueError("The smoke test belongs to different executable bytes")
     for target in TARGETS:
         native = validate_bundle(args.bundles, target, plan)
         if (native["proof"]["api_version"] != proof["api_version"]
@@ -283,12 +287,12 @@ def main():
             raise ValueError("The native packages report different interfaces")
     provenance(args.bundles, args.proof, plan)
     wait_gates(plan, wait_seconds=0)
-    metadata = {"schema": "lastdb.stable.release.v1", "plan": plan, "qualification": proof}
+    metadata = {"schema": "lastdb.stable.release.v1", "plan": plan, "smoke": proof}
     (args.bundles / "stable.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
     hashes = {path.name: digest(path) for path in args.bundles.iterdir()}
     (args.bundles / "SHA256SUMS.txt").write_text("".join(f"{value}  {name}\n" for name, value in sorted(hashes.items())))
     hashes["SHA256SUMS.txt"] = digest(args.bundles / "SHA256SUMS.txt")
-    mac_hash = hashes["lastdb-aarch64-apple-darwin.tar.gz"]
+    mac_hash = hashes[f"lastdb-{TARGET}.tar.gz"]
     pr = merged_promotion(plan, mac_hash)
     commit = None if pr else formula_tree(plan, mac_hash)
     result = release(plan, args.bundles, hashes, proof)
@@ -298,7 +302,7 @@ def main():
         raise ValueError("The merged Homebrew promotion could not be verified")
     api(f'repos/{TAP}/releases/{result["id"]}', "PATCH", {"prerelease": False, "make_latest": "true"})
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
-        stream.write(f'Published stable {plan["tag"]} after 3600 seconds of qualification.\n\n{pr["html_url"]}\n\n{plan["run_url"]}\n')
+        stream.write(f'Published stable {plan["tag"]} after a {proof["duration_seconds"]} s smoke test.\n\n{pr["html_url"]}\n\n{plan["run_url"]}\n')
 
 
 if __name__ == "__main__":

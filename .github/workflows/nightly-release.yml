@@ -121,12 +121,7 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             architecture: arm64
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            architecture: x86_64
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            architecture: aarch64
+    # Apple silicon only (Tom, 2026-11-29): the primary and the Homebrew formula use only this target.
     # Only fixed standard hosted labels; never larger or self-hosted runners.
     runs-on: ${{ matrix.os }}
     # The macOS cell signs and notarizes with the Apple credentials of this environment, which
@@ -260,7 +255,7 @@ jobs:
           run-id: ${{ github.run_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/nightly-release
-      - name: Validate both native bundles and their operational records
+      - name: Validate the native bundle and its operational record
         run: python3 scripts/release/nightly_publish.py prepare --plan "$RUNNER_TEMP/nightly-plan.json" --assets "$RUNNER_TEMP/nightly-release"
       - uses: actions/upload-artifact@v7
         id: upload

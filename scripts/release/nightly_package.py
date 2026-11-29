@@ -23,14 +23,14 @@ if _SCRIPTS not in sys.path:
 from harness import file_sha256  # noqa: E402
 from macos_sign import apple_credentials, developer_id_sign  # noqa: E402
 
+# Apple silicon only (Tom, 2026-11-29): the Homebrew formula and the primary use only this
+# target, so the release builds, qualifies, and publishes nothing else.
 TARGETS = {
     "aarch64-apple-darwin": ("darwin", "arm64"),
-    "x86_64-unknown-linux-gnu": ("linux", "x86_64"),
-    "aarch64-unknown-linux-gnu": ("linux", "aarch64"),
 }
 # The manifest `signing` values of docs/designs/node-self-update.md section 3. `ad-hoc` exists
 # only for pull request builds, which cannot reach the Apple credentials of the `node-release`
-# environment; every other run requires `developer-id` on macOS and `none` on Linux.
+# environment; every other run requires `developer-id`.
 SIGNING = ("developer-id", "ad-hoc")
 
 INDEX = "nightly.json"
@@ -91,11 +91,10 @@ def validate_architecture(directory, target):
     for name in ("lastdb", "lastdbd"):
         with (directory / name).open("rb") as stream:
             header = stream.read(20)
-        if target == "aarch64-apple-darwin":
-            valid = header[:4] == b"\xcf\xfa\xed\xfe" and int.from_bytes(header[4:8], "little") == 0x100000c
-        else:
-            machine = 62 if target.startswith("x86_64-") else 183
-            valid = header[:6] == b"\x7fELF\x02\x01" and int.from_bytes(header[18:20], "little") == machine
+        if target != "aarch64-apple-darwin":
+            raise ValueError(f"{target} is not a release target")
+        # A 64-bit Mach-O for arm64 (CPU_TYPE_ARM64).
+        valid = header[:4] == b"\xcf\xfa\xed\xfe" and int.from_bytes(header[4:8], "little") == 0x100000c
         if not valid:
             raise ValueError(f"The executable {name} does not match {target}")
 
@@ -116,8 +115,8 @@ def archive_pair(path, directory, binaries, epoch):
 
 def manifest_signing(target, signing):
     """The only manifest `signing` values a bundle of this target may carry."""
-    if TARGETS[target][0] != "darwin":
-        return "none"
+    if target not in TARGETS:
+        raise ValueError(f"{target} is not a release target")
     if signing not in SIGNING:
         raise ValueError(f"The macOS signing mode {signing!r} is not one of {SIGNING}")
     if signing == "ad-hoc" and os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
@@ -221,26 +220,19 @@ def build_target(args):
     for name in ("lastdb", "lastdbd"):
         path = bin_dir / name
         subprocess.run(["strip", str(path)], check=True, timeout=60)
-        if args.target == "aarch64-apple-darwin":
-            otool = subprocess.check_output(["otool", "-L", str(path)], text=True, timeout=30)
-            bad = [ln.strip() for ln in otool.splitlines()
-                   if re.search(r"lib(ssl|crypto)\.", ln) and "/opt/homebrew/opt/openssl@3/lib/" not in ln]
-            if bad:
-                raise RuntimeError(f"{path} links an OpenSSL other than openssl@3: {bad}")
-        else:
-            ldd = subprocess.check_output(["ldd", "-r", str(path)], stderr=subprocess.STDOUT, text=True, timeout=30)
-            if "not found" in ldd or "undefined symbol" in ldd:
-                raise RuntimeError(f"{path} failed shared-library verification:\n{ldd}")
-    signing = "none"
-    if TARGETS[args.target][0] == "darwin":
-        signing = manifest_signing(args.target, args.macos_signing)
-        paths = [bin_dir / name for name in ("lastdb", "lastdbd")]
-        if signing == "developer-id":
-            developer_id_sign(paths, apple_credentials())
-        else:
-            for path in paths:
-                subprocess.run(["codesign", "--force", "--sign", "-", str(path)], check=True, timeout=60)
-                subprocess.run(["codesign", "--verify", "--strict", str(path)], check=True, timeout=60)
+        otool = subprocess.check_output(["otool", "-L", str(path)], text=True, timeout=30)
+        bad = [ln.strip() for ln in otool.splitlines()
+               if re.search(r"lib(ssl|crypto)\.", ln) and "/opt/homebrew/opt/openssl@3/lib/" not in ln]
+        if bad:
+            raise RuntimeError(f"{path} links an OpenSSL other than openssl@3: {bad}")
+    signing = manifest_signing(args.target, args.macos_signing)
+    paths = [bin_dir / name for name in ("lastdb", "lastdbd")]
+    if signing == "developer-id":
+        developer_id_sign(paths, apple_credentials())
+    else:
+        for path in paths:
+            subprocess.run(["codesign", "--force", "--sign", "-", str(path)], check=True, timeout=60)
+            subprocess.run(["codesign", "--verify", "--strict", str(path)], check=True, timeout=60)
     package_bundle(args.target, bin_dir, args.out_dir, git_oid, version, epoch, nightly_only=nightly_only,
                    signing=signing)
 
