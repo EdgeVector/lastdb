@@ -21,7 +21,7 @@ const DIRECT: &str = "only the publisher signs direct entries";
 const GRANT_MS: u64 = 5_000;
 
 pub async fn run(relay: &RelayHandle) -> Result<String, String> {
-    let mut fx = Fixture::with_grant_end(Some(GRANT_MS))?;
+    let mut fx = Fixture::with_grant_end(GRANT_MS)?;
     let until = grant_end(&fx)?;
     let db = fx.birth.database_id.to_hex();
     let owner_client = RelayClient::new(&relay.base_url, &fx.owner);
@@ -59,7 +59,7 @@ pub async fn run(relay: &RelayHandle) -> Result<String, String> {
 
 fn grant_end(fx: &Fixture) -> Result<u64, String> {
     match &fx.grant {
-        SignedEntry::Grant { body, .. } => body.until_ms.ok_or_else(|| "grant has no end".into()),
+        SignedEntry::Grant { body, .. } => Ok(body.until_ms),
         _ => Err("fixture grant is not a grant entry".into()),
     }
 }

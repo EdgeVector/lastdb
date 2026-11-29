@@ -552,15 +552,15 @@ export interface DatabasesDeclareRequest {
   mutationId?: never;
 }
 
-/** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Grants only add: the grantee holds the strongest role among its grants in force, and a grant ends only when its until_ms passes. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
+/** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms). Grants only add: the grantee holds the strongest role among its grants in force, and a grant ends only when its until_ms passes. Renewal is a later grant with a later end; removing a member is not renewing. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
 export interface DatabasesGrantRequest {
   action: 'grant';
   database?: DatabaseSelector;
   /** 64 lowercase hex characters (a node key), or any. */
   grantee: string;
   role: 'read' | 'submit' | 'write';
-  /** When the grant ends, in milliseconds since the epoch (exclusive). It must be in the future. Absent: the grant never ends. Integer. Minimum 1. */
-  until_ms?: number;
+  /** When the grant ends, in milliseconds since the epoch (exclusive). Required, and it must be in the future. Integer. Minimum 1. */
+  until_ms: number;
   name?: never;
   kind?: never;
   sharingMode?: never;
@@ -826,7 +826,7 @@ export interface DatabasesDeclareReply {
   [key: string]: unknown;
 }
 
-/** grant. entryHash and writerSeq name the signed entry on this node's publisher stream. untilMs echoes until_ms when the grant has an end. */
+/** grant. entryHash and writerSeq name the signed entry on this node's publisher stream. untilMs echoes until_ms. */
 export interface DatabasesGrantReply {
   ok: boolean;
   user_hash: string;
@@ -837,7 +837,7 @@ export interface DatabasesGrantReply {
   writerSeq: number;
   role: 'read' | 'submit' | 'write';
   /** Integer. Minimum 1. */
-  untilMs?: number;
+  untilMs: number;
   [key: string]: unknown;
 }
 
@@ -845,8 +845,8 @@ export interface DatabasesGrantMember {
   /** 64 lowercase hex characters. */
   nodeKey: string;
   role: 'read' | 'submit' | 'write';
-  /** When every grant of this role or stronger ends. Absent: one of them never ends. Integer. Minimum 1. */
-  untilMs?: number;
+  /** The latest end among this member's grants of this role or stronger. Integer. Minimum 1. */
+  untilMs: number;
 }
 
 /** The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entryHash and writerSeq name the latest signed grant. */
@@ -856,6 +856,8 @@ export interface DatabasesGrantsReply {
   databaseId: string;
   members: DatabasesGrantMember[];
   any?: 'read';
+  /** The latest end of the public read grants; present with any. Integer. Minimum 1. */
+  anyUntilMs?: number;
   entryHash?: string;
   /** Integer. Minimum 1. */
   writerSeq?: number;

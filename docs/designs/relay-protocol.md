@@ -38,10 +38,12 @@ is **derived** from publisher-signed birth/grant entries it has verified
 for gating — never a side channel. People carries signed heads for
 comparison only.
 
-**Grants only add; there is no revoke.** A grant entry may hold `until_ms`,
-the time (milliseconds since the epoch, exclusive) when it ends. The relay
+**Grants only add; there is no revoke.** Every grant entry holds a grant end,
+`until_ms`: the time (milliseconds since the epoch, exclusive) when it ends.
+A grant without one does not decode, and a relay refuses it. The relay
 stops serving the grantee at that time by its own clock: no read, no member
-entry, no blob upload. A grant without `until_ms` never ends. At any moment a
+entry, no blob upload. Renewal is a later grant with a later end, and
+removing a member is not renewing. At any moment a
 grantee holds the strongest role among its grants still in force: the grant
 index is the union of the grant entries, and their order does not matter. No
 entry ends, shortens or narrows a grant, and the owner cannot end one early

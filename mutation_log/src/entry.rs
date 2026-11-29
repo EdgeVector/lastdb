@@ -163,10 +163,10 @@ pub struct GrantBody {
     pub grantee: Grantee,
     /// Role granted. Grants only add: the grantee holds the strongest role in force.
     pub role: Role,
-    /// When the grant ends, in milliseconds since the epoch (exclusive). Absent: it never ends.
-    /// A relay stops serving the grantee at this time by its own clock.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub until_ms: Option<u64>,
+    /// The grant end: milliseconds since the epoch (exclusive). Every grant has
+    /// one; a grant without it does not decode. A relay stops serving the
+    /// grantee at this time by its own clock. Renewal is a later grant.
+    pub until_ms: u64,
 }
 
 /// Schema declaration body fields.

@@ -48,15 +48,13 @@ async fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostErro
         "write" => Role::Write,
         _ => return Err(bad("role must be read, submit, or write")),
     };
-    let until_ms = match body.get("until_ms") {
-        None | Some(Value::Null) => None,
-        Some(value) => Some(
-            value
-                .as_u64()
-                .ok_or_else(|| bad("until_ms must be milliseconds since the epoch"))?,
-        ),
-    };
-    if until_ms.is_some_and(|end| end <= chain_grant::now_ms()) {
+    // Every grant has a grant end. Renewal is a later grant with a later end.
+    let until_ms = body
+        .get("until_ms")
+        .ok_or_else(|| bad("until_ms is required: every grant has a grant end"))?
+        .as_u64()
+        .ok_or_else(|| bad("until_ms must be milliseconds since the epoch"))?;
+    if until_ms <= chain_grant::now_ms() {
         return Err(bad("until_ms must be in the future"));
     }
     Box::pin(chain_grant::grant(host, &selector, grantee, role, until_ms))

@@ -189,14 +189,14 @@ pub fn owner_write(
     Ok(entry)
 }
 
-/// Publisher `write` grant for `member`, ending at `until_ms` (exclusive) when given.
+/// Publisher `write` grant for `member`, ending at `until_ms` (exclusive).
 pub fn owner_grant_write(
     history: &mut VerifiedHistory,
     owner: &Device,
     database_id: DatabaseId,
     member: NodeKey,
     authored_at_ms: u64,
-    until_ms: Option<u64>,
+    until_ms: u64,
 ) -> Result<SignedEntry, String> {
     let head = stream_head_of(history, owner);
     let ctx = owner.author_ctx(database_id, head, Vec::new(), Vec::new(), authored_at_ms);

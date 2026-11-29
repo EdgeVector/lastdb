@@ -7,7 +7,7 @@ use app_identity_crypto::SigningKey;
 
 use crate::accept::AcceptOutcome;
 use crate::author::{
-    author_birth, author_data, author_grant, author_schema, data_record, grant_raise, AuthorCtx,
+    author_birth, author_data, author_grant, author_schema, data_record, grant_until, AuthorCtx,
 };
 use crate::entry::{SchemaBody, SignedEntry};
 use crate::history::VerifiedHistory;
@@ -40,8 +40,10 @@ pub struct BootstrapRecord {
 pub struct BootstrapGrant {
     /// Grantee.
     pub grantee: Grantee,
-    /// Role (`read` / `submit` / `write`; not a reduction).
+    /// Role (`read` / `submit` / `write`).
     pub role: Role,
+    /// The grant end, exclusive.
+    pub until_ms: u64,
 }
 
 /// Inputs for [`bootstrap_from_records`].
@@ -136,7 +138,7 @@ pub fn bootstrap_from_records(
     let grant_base = data_base.saturating_add(params.records.len() as u64);
     for (i, g) in params.grants.iter().enumerate() {
         ctx.authored_at_ms = grant_base.saturating_add(i as u64);
-        let body = grant_raise(g.grantee, g.role);
+        let body = grant_until(g.grantee, g.role, g.until_ms);
         let entry = author_grant(&ctx, params.signing_key, body)?;
         accept_and_track(&mut history, &mut entries, &mut ctx, entry)?;
     }

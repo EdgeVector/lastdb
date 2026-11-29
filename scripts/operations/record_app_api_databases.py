@@ -30,6 +30,7 @@ on this fresh home have no cloud account and answer 409 no_cloud_account at once
 share_config and set_share_config are retired: they are unknown actions.
 """
 import json
+import time
 from pathlib import Path
 
 import record_app_api_calls
@@ -199,6 +200,8 @@ def prove_chain(sock, database):
             400, "invalid_request", "role must be read, submit, or write")
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "revoked"},
             400, "invalid_request", "role must be read, submit, or write")
+    refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read"},
+            400, "invalid_request", "until_ms is required: every grant has a grant end")
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
                    "until_ms": "soon"},
             400, "invalid_request", "until_ms must be milliseconds since the epoch")
@@ -210,7 +213,7 @@ def prove_chain(sock, database):
     refused(sock, {"action": "grants", "database": database, "role": "read"},
             400, "invalid_request", "unknown field role")
     bodies = {
-        "grant": {"grantee": GRANTEE, "role": "read"},
+        "grant": {"grantee": GRANTEE, "role": "read", "until_ms": int(time.time() * 1000) + 3_600_000},
         "grants": {}, "heads": {}, "relays": {}, "bootstrap_relay": {},
     }
     for action in CHAIN_ACTIONS:

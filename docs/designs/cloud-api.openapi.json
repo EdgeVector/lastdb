@@ -3209,7 +3209,8 @@
               "signature",
               "namespace",
               "grantee",
-              "role"
+              "role",
+              "until_ms"
             ],
             "additionalProperties": false,
             "description": "Public-read grant; any + read only",
@@ -3276,6 +3277,11 @@
               "role": {
                 "type": "string",
                 "const": "read"
+              },
+              "until_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The grant end, exclusive, in milliseconds since the epoch. Every grant has one."
               }
             }
           },
@@ -3294,7 +3300,8 @@
               "signature",
               "namespace",
               "grantee",
-              "role"
+              "role",
+              "until_ms"
             ],
             "additionalProperties": false,
             "description": "Member grant. Grants fold as a union; until_ms is the exclusive end.",
@@ -3371,7 +3378,7 @@
               "until_ms": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Exclusive end in milliseconds since the epoch"
+                "description": "The grant end, exclusive, in milliseconds since the epoch. Every grant has one."
               }
             }
           }
