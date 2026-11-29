@@ -1878,6 +1878,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
 
 [[package]]
+name = "relay_probe"
+version = "0.1.0"
+dependencies = [
+ "app_identity_crypto",
+ "base64",
+ "bytes",
+ "clap",
+ "futures",
+ "mutation_log",
+ "rand 0.8.8",
+ "relay_protocol",
+ "relay_transfer",
+ "reqwest 0.12.28",
+ "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
 name = "relay_protocol"
 version = "0.1.0"
 dependencies = [

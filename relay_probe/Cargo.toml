@@ -1,0 +1,31 @@
+[package]
+autotests = false
+name = "relay_probe"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Relay probe: raw signed entries and blobs against a live relay, for the checks real nodes cannot make."
+
+[lints]
+workspace = true
+
+[[bin]]
+bench = false
+test = false
+name = "relay_probe"
+path = "src/main.rs"
+
+[dependencies]
+app_identity_crypto = { workspace = true }
+base64 = { workspace = true }
+bytes = "1"
+clap = { workspace = true, features = ["env"] }
+futures = { workspace = true }
+mutation_log = { path = "../mutation_log" }
+relay_protocol = { path = "../relay_protocol" }
+relay_transfer = { path = "../relay_transfer" }
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "json", "stream"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "time"] }
