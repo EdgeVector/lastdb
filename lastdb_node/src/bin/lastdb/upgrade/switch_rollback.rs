@@ -67,10 +67,7 @@ impl Switch<'_> {
             return fail(format!("Rollback could not start the old build: {e}"));
         }
         // The new build may have taken writes, so the sample key must read, not match.
-        let old = poll(Duration::from_secs(180), Duration::from_secs(2), || {
-            self.verify_once(progress, &self.from, false, SampleCheck::Readable)
-        });
-        if let Err(e) = old {
+        if let Err(e) = self.verify_old(progress) {
             return fail(format!("The old build did not verify after rollback: {e}"));
         }
         let message = if rejected {
@@ -131,10 +128,7 @@ impl Switch<'_> {
                 )),
             );
         }
-        let old = poll(Duration::from_secs(180), Duration::from_secs(2), || {
-            self.verify_once(progress, from, false, SampleCheck::Readable)
-        });
-        match old {
+        match self.verify_old(progress) {
             Ok(_) => (
                 "stop",
                 Outcome::rolled_back(format!(
@@ -177,6 +171,28 @@ impl Switch<'_> {
                 limit.as_secs()
             )
         })
+    }
+
+    /// Verify the old build after its start. When it does not verify, ask the service
+    /// manager once more to run the job and verify again, so a rollback does not leave the
+    /// service down while a start can still bring it up. Nothing is killed.
+    fn verify_old(&self, progress: &Progress) -> Result<u32, String> {
+        let verify = || {
+            poll(Duration::from_secs(180), Duration::from_secs(2), || {
+                self.verify_once(progress, &self.from, false, SampleCheck::Readable)
+            })
+        };
+        let first = match verify() {
+            Ok(pid) => return Ok(pid),
+            Err(e) => e,
+        };
+        note(&format!(
+            "the old build did not verify: {first}; starting the job again"
+        ));
+        if let Err(e) = service::kickstart(self.label) {
+            return Err(format!("{first}; the second start failed: {e}"));
+        }
+        verify().map_err(|e| format!("{e}, also after a second start"))
     }
 
     /// Start the job. A start that fails while the job already runs a live process counts
