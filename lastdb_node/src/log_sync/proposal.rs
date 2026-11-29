@@ -21,14 +21,15 @@ use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
 use mutation_log::{
-    author_data, data_record, entry_hash, AuthorCtx, DatabaseId, Grantee, SignedEntry, StreamKind,
+    author_data, data_record, entry_hash, AuthorCtx, DatabaseId, EntryHash, Grantee, NodeKey,
+    SignedEntry, StreamKind,
 };
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use parse::{canonicalize_proposed, envelope, parse, Proposed};
 
-use super::chain_author::{self, head_of};
+use super::chain_author::{self, head_of, AuthorIdentity};
 use super::personal::cited::{self, Mine};
 use crate::host::Host;
 use crate::owner_seal::{seal_proposal, ProposalSlot};
@@ -160,67 +161,22 @@ pub(crate) async fn submit(
     canonicalize_proposed(&store, &mut proposed)?;
     let expected = expected_stamp(&store, &proposed).await?;
     let value = envelope(&proposed, expected)?;
-    let database = DatabaseId::from_hex(database_id).map_err(|_| ContributionError::Unavailable)?;
-    let owner = birth.header().node_key;
-    let birth_cite = (
-        entry_hash(&birth).map_err(|_| ContributionError::Unavailable)?,
-        birth.header().lamport,
-    );
-    let at_least = birth_cite.1.max(grant.1).saturating_add(1);
-    let sign =
-        |previous: Option<&LocalEntry>, order: u64| -> Result<(SignedLocal, Vec<LogRow>), String> {
-            let stream_head = head_of(previous).map_err(|()| "a stream head has a bad hash")?;
-            let mut ctx = AuthorCtx {
-                database_id: database,
-                node_key: identity.node_key,
-                device_id: identity.device_id,
-                stream_head,
-                seen_heads: Vec::new(),
-                seen_lamports: Vec::new(),
-                authored_at_ms: order,
-            };
-            ctx.cite(birth_cite.0, birth_cite.1);
-            ctx.cite(grant.0, grant.1);
-            // Sealed to the owner, not with the shared read key: no other member may
-            // read a proposal before the owner decides it.
-            let slot = ProposalSlot {
-                database,
-                owner,
-                node_key: ctx.node_key,
-                device_id: ctx.device_id,
-                writer_seq: ctx.next_writer_seq(),
-            };
-            let body = seal_proposal(
-                &slot,
-                data_record(
-                    StreamKind::Proposal,
-                    proposed.namespace.clone(),
-                    &proposed.record_key,
-                    &value,
-                ),
-            )
-            .map_err(|_| "the proposal could not be sealed")?;
-            let entry = author_data(&ctx, &identity.signing_key, body)
-                .map_err(|_| "the proposal could not be signed")?;
-            if entry.header().lamport != order {
-                return Err("the proposal's order value is not the one the store gave".to_owned());
-            }
-            let hash = entry_hash(&entry).map_err(|_| "the proposal has no hash")?;
-            let mine = Mine {
-                writer_seq: entry.header().writer_seq,
-                entry_hash: hash,
-                body_sha256: digest.clone(),
-            };
-            let rows = cited::own_proposal_rows(&entry, &hash, &key, &mine)?;
-            let bytes = encode(&entry)?;
-            Ok((
-                SignedLocal {
-                    entry: bytes,
-                    hash: hash.to_hex(),
-                },
-                rows,
-            ))
-        };
+    let draft = Draft {
+        database: DatabaseId::from_hex(database_id).map_err(|_| ContributionError::Unavailable)?,
+        owner: birth.header().node_key,
+        birth: (
+            entry_hash(&birth).map_err(|_| ContributionError::Unavailable)?,
+            birth.header().lamport,
+        ),
+        grant,
+        namespace: &proposed.namespace,
+        record_key: &proposed.record_key,
+        value: &value,
+        mutation_id: &key,
+        digest: &digest,
+    };
+    let at_least = draft.birth.1.max(grant.1).saturating_add(1);
+    let sign = |previous: Option<&LocalEntry>, order: u64| draft.sign(&identity, previous, order);
     // The engine's commit future is large; keep it off the caller's stack.
     let appended = Box::pin(
         store
@@ -236,6 +192,77 @@ pub(crate) async fn submit(
     super::publish_state::note_pending(database_id, status.head.saturating_sub(status.acked));
     super::wake::wake_loop();
     Ok(appended.seq)
+}
+
+/// What a proposal says, before the store gives it its place in this device's stream.
+struct Draft<'a> {
+    database: DatabaseId,
+    owner: NodeKey,
+    /// Hash and order value of the birth, and of the newest grant to this member.
+    birth: (EntryHash, u64),
+    grant: (EntryHash, u64),
+    namespace: &'a str,
+    record_key: &'a str,
+    value: &'a [u8],
+    mutation_id: &'a str,
+    digest: &'a str,
+}
+
+impl Draft<'_> {
+    /// Seal and sign the proposal as the entry after `previous`, at order value
+    /// `order`, with the rows that commit with it.
+    fn sign(
+        &self,
+        identity: &AuthorIdentity,
+        previous: Option<&LocalEntry>,
+        order: u64,
+    ) -> Result<(SignedLocal, Vec<LogRow>), String> {
+        let stream_head = head_of(previous).map_err(|()| "a stream head has a bad hash")?;
+        let mut ctx = AuthorCtx {
+            database_id: self.database,
+            node_key: identity.node_key,
+            device_id: identity.device_id,
+            stream_head,
+            seen_heads: Vec::new(),
+            seen_lamports: Vec::new(),
+            authored_at_ms: order,
+        };
+        ctx.cite(self.birth.0, self.birth.1);
+        ctx.cite(self.grant.0, self.grant.1);
+        // Sealed to the owner, not with the shared read key: no other member may
+        // read a proposal before the owner decides it.
+        let slot = ProposalSlot {
+            database: self.database,
+            owner: self.owner,
+            node_key: ctx.node_key,
+            device_id: ctx.device_id,
+            writer_seq: ctx.next_writer_seq(),
+        };
+        let record = data_record(
+            StreamKind::Proposal,
+            self.namespace,
+            self.record_key,
+            self.value,
+        );
+        let body = seal_proposal(&slot, record).map_err(|_| "the proposal could not be sealed")?;
+        let entry = author_data(&ctx, &identity.signing_key, body)
+            .map_err(|_| "the proposal could not be signed")?;
+        if entry.header().lamport != order {
+            return Err("the proposal's order value is not the one the store gave".to_owned());
+        }
+        let hash = entry_hash(&entry).map_err(|_| "the proposal has no hash")?;
+        let mine = Mine {
+            writer_seq: entry.header().writer_seq,
+            entry_hash: hash,
+            body_sha256: self.digest.to_owned(),
+        };
+        let rows = cited::own_proposal_rows(&entry, &hash, self.mutation_id, &mine)?;
+        let signed = SignedLocal {
+            entry: encode(&entry)?,
+            hash: hash.to_hex(),
+        };
+        Ok((signed, rows))
+    }
 }
 
 fn encode(entry: &SignedEntry) -> Result<Vec<u8>, String> {
