@@ -1164,10 +1164,10 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["pending", "lastAttempt"],
-        "description": "How many signed log entries of this member are past the upload cursor, and the last relay append attempt. pending is null until a path in this process reads the log. Owned databases omit this object.",
+        "description": "How many proposals of this member the relay has not acknowledged, and the last relay append attempt. pending is null until a path in this process reads the replica. Owned databases omit this object.",
         "properties": {
           "pending": {
-            "description": "Signed log entries past uploaded.json. Null until this process has read the log, including after a restart. Zero when the registration is not a signed log.",
+            "description": "Proposals in the replica's spool past the relay's acknowledgement. Null until this process has read the replica, including after a restart. Zero when the registration is not a signed log.",
             "oneOf": [
               {"type": "null"},
               {"type": "integer", "minimum": 0}

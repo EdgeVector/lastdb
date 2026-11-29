@@ -31,8 +31,8 @@ withhold, which is the same as data loss, already handled by failover
 through the publisher-signed `relays` entry.
 
 **Logs are append-only and never trimmed**, except product erase and the one trim
-below: the owner of a personal database asks the relay to drop the entries that a
-snapshot covers (`log.trim`).
+below: the owner of a database, personal or shared, asks the relay to drop the entries
+that a snapshot covers (`log.trim`).
 Grants exist only as signed chain entries. The relay’s grant index
 is **derived** from publisher-signed birth/grant entries it has verified
 for gating — never a side channel. People carries signed heads for
@@ -185,7 +185,8 @@ members whose grants ended would keep it.
 
 **Bootstrap / failover.** A new or empty relay builds the grant index by
 reading the database’s logs from the `birth` entry onward and verifying
-publisher-signed birth/grant entries in order. A failover relay rebuilds
+publisher-signed birth/grant entries in order. A relay that trimmed grant entries
+(see `log.trim`) keeps its admission state apart from the log and rebuilds from both. A failover relay rebuilds
 the same way from the logs it is given (or fetches from another relay);
 until birth+grants are verified, it refuses non-publisher writes and
 non-`grant#any` reads.
@@ -235,9 +236,13 @@ heads as defined here, and answering must not require reading every entry.
 
 ### `log.trim`
 
-The owner of a **personal database** (every data and schema entry carries the
-namespace `sealed`, one owner, no grants) asks the relay to drop what a snapshot
-covers, so the relay does not keep a history that a snapshot already holds.
+The owner of a database, **personal or shared** (every data and schema entry
+carries the namespace `sealed`), asks the relay to drop what a snapshot covers, so
+the relay does not keep a history that a snapshot already holds. A shared database
+has one snapshot, the owner's, and its `through` names every writer's streams: the
+owner's devices and each member's proposal stream (`writer_key` set). The snapshot
+carries the birth, the grants, the undecided proposals, the decisions and the latest
+`relays` and `heads` as signed-log rows, so the log entries it covers may go.
 
 Request `{ "database_id", "device_id", "writer_seq" }`: the snapshot stream and the
 sequence number of one `snapshot` entry on it. Response
@@ -264,10 +269,26 @@ so far, never an error that loses them. The caller adds the counts of every 200 
   entry in order still advances the head; the relay keeps the last dropped
   sequence number and its hash as a floor), the `birth` entry, the named snapshot and the newer ones with their
   files, and every entry after a position.
-- **Only a personal database.** An entry that would go and is not a sealed `data` or
-  `schema` entry (or, on the snapshot stream, a `snapshot` entry) stops the call
-  with 403 `forbidden`, field `namespace`. A shared database, whose members read
-  the publisher's streams from the start, is never trimmed.
+- **What may go.** On a device stream of any writer: sealed `data` and `schema`
+  entries (a member's proposal is sealed `data`), log segments, and the owner's
+  `grant`, `heads`, `relays` and `blob_delete` entries. On the snapshot stream: older
+  `snapshot` entries. Any other entry that would go (a `bundle`) stops the call with
+  403 `forbidden`, field `namespace`. A personal database holds none of the owner's
+  extra kinds, so for it the rule is the one it always was.
+- **The birth never goes.** A position at the birth on a stream that holds only the
+  birth leaves that stream as it is: no floor, and a read from 1 still returns the
+  birth. A position that would drop the birth together with later entries on its
+  stream is refused with 403 `forbidden`, field `namespace`; the owner keeps the birth
+  on a stream of its own.
+- **Admission does not depend on the log.** A relay that drops a `grant` entry keeps
+  the grant in its admission state first (the reference relay keeps the signed entry
+  under `grants/<database>/`, and folds those and the grants still in the log when it
+  opens; Exemem keeps the grant index in rows). A member whose grant entry went is
+  admitted exactly as before, after a restart too. Grants only add, so the state is
+  the union and the order does not matter.
+- **Who reads behind it.** A member or owner device whose position is below a floor
+  restores from the owner's snapshot (410 below), as a device of a personal database
+  does.
 - **A reader behind the trim.** A `log.read` of one device stream that starts at or
   below the floor answers 410 `trimmed` (field
   `from_seq`). The node does not read around it: it reports that it is behind the
@@ -497,7 +518,7 @@ which file and how large it is. The node does this for snapshot files (see
 
 ### `blob.list` / `blob.drop`
 
-After a snapshot is named and trimmed, the relay of a personal database holds the
+After a snapshot is named and trimmed, the relay of a database holds the
 files and the manifest of the newest snapshot, the entries after its positions, and
 the sealed files those entries name. Every other stored file is dropped and its bytes
 are released. The relay owns what is stored and what is charged. The publisher's
@@ -523,8 +544,8 @@ length, and asks again after it appended the `snapshot` entry.
 }
 ```
 
-- **Who.** Only the publisher of a personal database, like `log.trim` (403
-  `forbidden`).
+- **Who.** Only the publisher of the database, personal or shared, like `log.trim`
+  (403 `forbidden`).
 - **`snapshot`** names the head of the publisher's snapshot stream. The relay reads
   that stored entry, checks its signature and kind, and refuses the call when a listed
   digest is the manifest that entry names (400 `invalid_request`, field `sha256`).
@@ -533,7 +554,11 @@ length, and asks again after it appended the `snapshot` entry.
   them. At most 32, each stream once, each at an entry (400 field `heads` otherwise).
   The list is empty only when the publisher has no other stream. A stream of the
   publisher that the call names neither as the snapshot stream nor in `heads` is
-  refused like a head that moved (409 `heads`, field `heads`).
+  refused like a head that moved (409 `heads`, field `heads`). The same in a shared
+  database: members' streams are not part of the fence, and the relay asks no writer
+  whether it still needs a file. A file goes with the snapshot or log entry that owns
+  it; when a newer snapshot is accepted the covered entries go, and so do their files
+  unless the snapshot names them.
 - **`sha256`**: 1 to 25 digests, each once (400 field `sha256` otherwise).
 - **One step.** The relay reads the head of the snapshot stream and of each listed
   stream once. No head, another head than named, or an entry stored above the head
@@ -606,7 +631,8 @@ append and read across several relays; compare publisher-signed `heads`
 entry cited by `seen_heads` or `heads` is detected when the dependency
 never arrives. The `snapshot` entry plays no part in that. Equivocation freezes that stream;
 recovery is a new `device_id`, not a relay feature. Failover relays rebuild
-the grant index from verified publisher birth/grant entries in the logs.
+the grant index from verified publisher birth/grant entries in the logs (and, on a
+relay that trimmed them, from the grants it kept apart).
 
 ## Sizes
 
@@ -635,8 +661,8 @@ platform set that number. Once brain text moved into ~44 KB entries, every full
 | Reference relay | In `lastdb` for CI; writes one stderr line per request (route, status, entries returned by `log/read`) |
 | Public `grant#any` reads | Any **signed** caller may read when `grant#any`/`read` is active |
 | Relay list | Publisher-signed `relays` + People |
-| Log GC | Never, except product erase via delete/deactivate and `log.trim` of a personal database |
-| Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` of a personal database (the files the newest snapshot and the entries after it do not name) |
+| Log GC | Never, except product erase via delete/deactivate and `log.trim` (personal or shared; never the birth) |
+| Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` (personal or shared; the files the newest snapshot and the entries after it do not name) |
 | Bundle blob max | 64 MiB / 10_000 changes (node-enforced) |
 | Download | Presigned URL only |
 | Fork recovery | New `device_id` (frozen stream; no resolve) |

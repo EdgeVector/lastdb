@@ -174,23 +174,25 @@ changes the home copies records into a fresh home and updates `../home-format.md
 
 1. Proposals sealed to the owner. In #1955.
 2. Shared writes through the spool and head rows. Removes `authored.json`, `uploaded.json`,
-   `received.json` and the in-memory history. Four PRs:
+   `received.json` and the in-memory history. Done: the switch (2.4) moved owner devices and
+   members onto the engine and deleted the old shared path. Four PRs:
    1. Store support: signed-log rows, entries that are not record writes, a note on a signed
       write, and a read of a record's winning stamp. No change in behaviour. Done: it landed
       in #1967 (the work of #1958), and #1978 removed the lease rows and lease text.
    2. `mutation_log`: the grant counting rules as functions the node and the history
       both call. Done in #1964.
    3. The personal sync engine over any store. No change in behaviour. Done in #1988.
-   4. The switch: the owner's store keeps its signed-log rows, then one PR moves owner devices
-      and members onto that engine and deletes the old shared path. No shared database is in
-      use, so the old and new paths do not run side by side. The shared store uses the personal
-      code, its spool limit included.
-3. `created_by` the same on every node. The creator is the first accepted write since the
-   record's last delete. The per-part apply rule comes with 2.4.
+   4. The switch. Done in #1990 (the owner's store keeps its signed-log rows) and #1994 (owner
+      devices and members run that engine; the old shared path is deleted). No shared database
+      was in use, so the old and new paths never ran side by side. The shared store uses the
+      personal code, its spool limit included.
+3. `created_by` the same on every node. Done in #1989: the first write since the last delete,
+   kept in a `signed-replay-created` row (see `home-format.md`).
 4. Snapshot and cleanup for shared databases, as in section 3, step 5:
-   - the owner publishes the one snapshot;
-   - owner devices and members restore from it;
-   - the reference relay and ExeMem accept coverage of every named stream.
+   - the reference relay (#1991) and ExeMem (exemem-infra #1035, #1036) accept a snapshot that
+     covers every named stream. Done;
+   - the owner publishes the one snapshot, from its own snapshot device;
+   - owner devices and members restore from it.
 5. Files in shared databases. Done in #1956.
 
 Moderators other than the owner are not a stage now (6.2).

@@ -1,5 +1,5 @@
-//! Send the entries of the spool to the relay: the personal database's, and
-//! those of each shared database this node owns.
+//! Send the entries of the spool to the relay: the personal database's, those
+//! of each shared database this node owns, and the proposals of each replica.
 //!
 //! Every commit lands in the spool before the caller is told, and it lands
 //! there finished: the store made the write the next entry of this device's
@@ -55,6 +55,11 @@ pub(super) struct Batch {
     pub(super) files: Vec<EntryFile>,
 }
 
+/// True for a database this node owns: the personal database and each shared one it owns.
+pub(super) fn owned(ctx: &Ctx<'_>) -> bool {
+    ctx.role != super::database::Role::Member
+}
+
 /// Record a personal upload error before [`run`] starts (such as capture disabled or a blocked
 /// first snapshot).
 pub(super) fn record_pre_send_error(ctx: &Ctx<'_>, error: &str) {
@@ -67,7 +72,7 @@ pub(super) fn record_pre_send_error(ctx: &Ctx<'_>, error: &str) {
         status.acked,
         Some(message),
         oldest,
-        true,
+        owned(ctx),
     );
 }
 
@@ -77,7 +82,7 @@ pub(super) fn record_streams_error(ctx: &Ctx<'_>, error: &str) {
     let message = normalize_error(error);
     ctx.host
         .cloud_sync
-        .record_download(&ctx.database_id, None, Some(message.clone()), true);
+        .record_download(&ctx.database_id, None, Some(message.clone()), owned(ctx));
     let status = ctx.runtime.accepted_status();
     if status.head > status.acked {
         ctx.host.cloud_sync.record_upload_if_unreported(
@@ -90,7 +95,7 @@ pub(super) fn record_streams_error(ctx: &Ctx<'_>, error: &str) {
                 authored_at_ms: None,
                 reason: message,
             },
-            true,
+            owned(ctx),
         );
     }
 }
@@ -112,7 +117,7 @@ pub(super) async fn run(
                 status.acked,
                 None,
                 None,
-                true,
+                owned(ctx),
             );
             Ok(())
         }
@@ -125,7 +130,7 @@ pub(super) async fn run(
                 status.acked,
                 Some(message),
                 oldest,
-                true,
+                owned(ctx),
             );
             Err(error)
         }
@@ -177,12 +182,6 @@ async fn drain(
                 Some(entry.header().authored_at_ms),
             )
         });
-        // A shared database's history takes its entries before the relay does,
-        // from the read of this batch: the node reads its spool only to send it.
-        if ctx.role == super::database::Role::Owner {
-            crate::log_sync::owned_capture::fold_sent(ctx.host, &ctx.database_id, &batch.entries)
-                .map_err(|err| (err, first))?;
-        }
         finish(ctx, client, &batch, &mut birth_known, &mut relay_head)
             .await
             .map_err(|err| (err, first))?;

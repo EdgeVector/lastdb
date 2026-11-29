@@ -14,8 +14,12 @@ proof follows the People "direct" recipe:
 5. Grants only add: the publisher grants A and B `submit`, and their short `write`
    grants end. B's replace of A's record ends `not_accepted`; A's own, `published`.
 6. A second publisher device joins by `databaseId`. A keyed create is born and retries to one id.
+   Both publisher devices then create one key at the same time, before either sees the
+   other's write. Every node ends with one record and the same creator, whatever the order
+   in which the two entries reached it. The two devices share the publisher key, so the
+   step proves agreement on one creator, not a choice between two different writers.
 
-A failure prints every proposal status and each node's entries for the database.
+A failure prints every proposal status and the entries the relay holds for the database.
 """
 import argparse
 import json
@@ -33,6 +37,7 @@ from benchmarks.node import Node  # noqa: E402
 from harness import send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
+from shared_proof_steps import iter_entries, prove_concurrent_create, prove_sealed  # noqa: E402
 
 APP = "relayproof"
 SCHEMA = "relayproof/Note"
@@ -116,33 +121,32 @@ class Member:
             "action": "submission_status", "database": self.db, "mutationId": mid})
         return reply.get("status") if status == 200 else f"HTTP {status}"
 
-    def entries(self):
-        """The kind and sequence of every entry this node holds for the database."""
-        lines = []
-        base = self.node.home / "log-sync" / str(self.db)
-        for name in ("authored.json", "received.json"):
-            try:
-                data = json.loads((base / name).read_text())
-            except (OSError, ValueError) as error:
-                lines.append(f"  {name}: {error}")
-                continue
-            for entry in data if isinstance(data, list) else data.get("entries", []):
-                head = entry.get("header", entry)
-                body = entry.get("body") or {}
-                lines.append("  {} {} seq={} node={} device={} {}".format(
-                    name, entry.get("kind"), head.get("writer_seq"),
-                    str(head.get("node_key"))[:8], str(head.get("device_id"))[:8],
-                    body.get("stream") or ("incorporates" if body.get("incorporated_from") else "")))
-        return lines
+    def spool_files_dir(self):
+        """The spool's sealed files in this node's store of the database (owner store or replica)."""
+        owned = self.node.home / "databases" / str(self.db) / "data"
+        data = owned if owned.is_dir() else self.node.home / "received-shares-v1" / str(self.db) / "replica"
+        return data / "disk-run" / "accepted-files"
 
 
-def dump(members, proposals):
+def relay_entries(relay_data, database_id):
+    """The kind and position of every entry the relay holds for the database, by writer."""
+    paths = sorted(Path(relay_data).rglob("*")) if relay_data and database_id else []
+    entries = [entry for path in paths if path.is_file() and database_id in str(path)
+               for entry in iter_entries(path.read_bytes())]
+    return ["  {} seq={} node={:.8} device={:.8} lamport={}".format(
+        entry.get("kind"), head.get("writer_seq"), str(head.get("node_key")), str(head.get("device_id")),
+        head.get("lamport")) for entry in entries for head in [entry.get("header", entry)]] or ["  (none)"]
+
+
+def dump(members, proposals, relay_data=None):
     print("proposal statuses:", file=sys.stderr)
     for label, (member, mid) in proposals.items():
         print(f"  {label}: {member.name} {mid} {member.status(mid)}", file=sys.stderr)
+    database_id = next((member.db for member in members if member.db), None)
+    print("relay entries:", file=sys.stderr)
+    print("\n".join(relay_entries(relay_data, database_id)), file=sys.stderr)
     for member in members:
-        print(f"{member.name} key={str(member.key)[:8]} entries:", file=sys.stderr)
-        print("\n".join(member.entries()), file=sys.stderr)
+        print(f"{member.name} key={str(member.key)[:8]}", file=sys.stderr)
         path = member.out / "node.log"
         log = path.read_text().splitlines() if path.is_file() else []
         print(f"{member.name} log (last 25 warnings):", file=sys.stderr)
@@ -178,53 +182,6 @@ def converge(members, key, note, creator, updater):
             ok = row and held(row["record"]).get("note") == note
             return row if ok and (row.get("created_by"), row.get("updated_by")) == (creator, updater) else None
         wait(f"{member.name} to hold {key}={note} by {creator[:8]}/{updater[:8]}", probe)
-
-
-def log_entry_files(member):
-    """authored.json and received.json for this member's shared database."""
-    base = member.node.home / "log-sync" / str(member.db)
-    for name in ("authored.json", "received.json"):
-        path = base / name
-        if path.is_file():
-            yield path
-
-
-def iter_entries(data):
-    """Yield signed-entry objects from a log file or a single relay entry file."""
-    try:
-        loaded = json.loads(data)
-    except ValueError:
-        return
-    if isinstance(loaded, dict):
-        loaded = [loaded] if "kind" in loaded else loaded.get("entries", [])
-    if isinstance(loaded, list):
-        yield from (entry for entry in loaded if isinstance(entry, dict))
-
-
-def prove_sealed(members, relay_data):
-    """Data and schema entries on disk and on the relay carry no plain content."""
-    # Distinctive cleartext that must never appear once payloads are sealed.
-    secrets = [SCHEMA, '"note":"from-a"', '"note":"from-b"', '"note":"seed"',
-               '"note":"from-pub1"', '"note":"from-pub2"', '"note":"from-pub2-replace"']
-    paths = [path for member in members for path in log_entry_files(member)]
-    if relay_data is not None:
-        paths += [path for path in Path(relay_data).rglob("*") if path.is_file()]
-    require(paths, "no log or relay files to check for sealed content")
-    sealed = 0
-    for path in paths:
-        data = path.read_bytes()
-        for secret in secrets:
-            require(secret.encode() not in data,
-                    f"{path} holds plaintext {secret!r}")
-        for entry in iter_entries(data):
-            if entry.get("kind") not in ("data", "schema"):
-                continue
-            # SignedEntry flattens the body, so namespace sits on the entry.
-            require(entry.get("namespace") == "sealed",
-                    f"{path} holds a {entry.get('kind')} entry that is not sealed")
-            sealed += 1
-    require(sealed > 0, "no sealed data or schema entry was found")
-    return {"files": len(paths), "sealed_entries": sealed}
 
 
 def copy_identity_key(source, target):
@@ -355,7 +312,8 @@ def prove(pub, pub2, a, b, c, proposals, relay_data=None):
     settle({"a-create-k3": proposals["a-create-k3"]}, {"a-create-k3": "published"})
     converge(all_nodes, "k3", "a3", a.key, a.key)
     print("6. second publisher device synced, wrote, replaced, and converged across all nodes", flush=True)
-    sealed = prove_sealed(all_nodes, relay_data)
+    OUTCOMES["concurrent-create-c1"] = prove_concurrent_create(pub, pub2, all_nodes, wait, SCHEMA)
+    sealed = prove_sealed(all_nodes, relay_data, SCHEMA)
     print(f"7. sealed on disk and relay: {sealed}", flush=True)
     OUTCOMES["sealed"] = sealed
 
@@ -383,7 +341,7 @@ def main():
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)
-        dump(members, proposals)
+        dump(members, proposals, args.relay_data)
     finally:
         for member in members:
             try:

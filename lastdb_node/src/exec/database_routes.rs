@@ -41,7 +41,7 @@ pub(in crate::exec) async fn execute_database_request(
         _ => {}
     }
     if let Some(selector) = submission_status_selector(req) {
-        return run_submission_status(selector, req, ctx, host);
+        return run_submission_status(selector, req, ctx, host).await;
     }
     if let Some(selector) = submission_selector(req) {
         return run_submission(selector, req, ctx, host).await;
@@ -145,7 +145,7 @@ pub(in crate::exec) async fn execute_deferred_database_request(
     }
     if let Some(selector) = submission_status_selector(req) {
         return with_handler_timeout_budget(ctx, handler_timeout(), async {
-            run_submission_status(selector, req, ctx, host)
+            run_submission_status(selector, req, ctx, host).await
         })
         .await;
     }
@@ -187,7 +187,7 @@ fn change_selector(req: &UdsRequest) -> Option<&str> {
     (req.method == "POST" && path == "change").then_some(selector)
 }
 
-fn run_submission_status(
+async fn run_submission_status(
     selector: &str,
     req: &UdsRequest,
     ctx: &AccessContext,
@@ -195,7 +195,7 @@ fn run_submission_status(
 ) -> UdsResponse {
     match resolve_database(selector, ctx, host) {
         Ok(Selection::Signed(share)) => {
-            super::database_received::submission_status(req, ctx, host, &share)
+            super::database_received::submission_status(req, ctx, host, &share).await
         }
         Ok(_) => error_response(404, "this database has no received submissions", ctx),
         Err(response) => response,

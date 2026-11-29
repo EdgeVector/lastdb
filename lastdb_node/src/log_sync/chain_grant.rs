@@ -11,10 +11,10 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use mutation_log::{author_grant, GrantBody, Grantee, Role, VerifiedHistory};
+use mutation_log::{author_grant, GrantBody, GrantBook, Grantee, Role};
 use serde_json::{json, Value};
 
-use super::chain_author::{self, Target};
+use super::chain_author;
 use super::chain_error::{require_enrolled, ChainError};
 use super::chain_read;
 use crate::host::Host;
@@ -73,9 +73,9 @@ pub(crate) async fn remove_member(
         host,
         selector,
         grantee,
-        move |authored_at_ms, history| {
-            let newest = history
-                .newest_grants()
+        move |authored_at_ms, book| {
+            let newest = book
+                .newest()
                 .into_iter()
                 .find(|newest| newest.body.grantee == grantee)
                 .ok_or(ChainError::NotFound("this grantee holds no grant"))?;
@@ -86,41 +86,38 @@ pub(crate) async fn remove_member(
 }
 
 /// Author one grant entry whose body `make` builds from the time it is signed and
-/// the history, and answer with its acknowledgement.
+/// the grant book the store's rows hold, and answer with its acknowledgement.
 pub(super) async fn author(
     host: &Host,
     selector: &str,
     grantee: Grantee,
-    make: impl FnOnce(u64, &VerifiedHistory) -> Result<GrantBody, ChainError> + Send,
+    make: impl FnOnce(u64, &GrantBook) -> Result<GrantBody, ChainError> + Send,
 ) -> Result<Value, ChainError> {
     let entry = chain_read::owned_database(host, selector)?;
     require_enrolled(host, &entry.id)?;
-    let identity = chain_author::identity_of(host)?;
-    if grantee == Grantee::Member(identity.node_key) {
+    let target = chain_author::owned_target(host, &entry.id)?;
+    if grantee == Grantee::Member(target.identity.node_key) {
         return Err(ChainError::Invalid(
             "the publisher already holds every role",
         ));
     }
-    let target = Target {
-        home: &host.home,
-        database_id: &entry.id,
-        identity: &identity,
-    };
+    let book = super::personal::cited::grant_book(&target.store)
+        .await
+        .map_err(|_| ChainError::Unconfirmed)?;
+    // A grant cites the latest grant, and the latest grant to the same grantee.
+    let cites: Vec<_> = book
+        .latest()
+        .map(|tip| (tip.entry_hash, tip.lamport))
+        .into_iter()
+        .chain(book.latest_for(grantee))
+        .collect();
+    let signing_key = &target.identity.signing_key;
     let signed: Mutex<Option<(GrantBody, u64)>> = Mutex::new(None);
-    let authored = chain_author::author_publisher(host, &target, |mut ctx, history| {
-        if let Some((hash, lamport)) = history.birth_entry() {
-            ctx.cite(hash, lamport);
-        }
-        if let Some(tip) = history.latest_grant() {
-            ctx.cite(tip.entry_hash, tip.lamport);
-        }
-        if let Some((hash, lamport)) = history.latest_grant_for(grantee) {
-            ctx.cite(hash, lamport);
-        }
-        let body = make(ctx.authored_at_ms, history)?;
+    let authored = chain_author::author_publisher(&target, &cites, &[], |ctx| {
+        let body = make(ctx.authored_at_ms, &book)?;
         *signed.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((body.clone(), ctx.authored_at_ms));
-        author_grant(&ctx, &identity.signing_key, body).map_err(|_| ChainError::Unconfirmed)
+        author_grant(&ctx, signing_key, body).map_err(|_| ChainError::Unconfirmed)
     })
     .await?;
     let (body, authored_at_ms) = signed

@@ -13,12 +13,13 @@
 //! is replayed: the head rows say where each stream stands. A file that a record
 //! names is fetched and checked before the record commits.
 //!
-//! A shared database this node received runs the same reader over the owner's
-//! streams and the streams of every member a grant let propose ([`run_member`]).
-//! Each entry is checked by kind (`verify::check_member`) and applied by kind
-//! (`incoming_kinds`). An entry that cites one this node does not hold yet stops
-//! its stream for the pass, and the streams are listed again, a bounded number of
-//! times, so a grant read in one pass names the member streams of the next.
+//! A shared database, on an owner device and on a member's replica, runs the
+//! same reader over the owner's streams and the streams of every member a grant
+//! let propose ([`run_shared`]). Each entry is checked by kind
+//! (`verify::check_shared`) and leaves its rows by kind (`incoming_kinds`). An
+//! entry that cites one this node does not hold yet stops its stream for the
+//! pass, and the streams are listed again, a bounded number of times, so a grant
+//! read in one pass names the member streams of the next.
 
 use std::collections::HashMap;
 
@@ -28,7 +29,7 @@ use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use mutation_log::{DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind};
 
 use super::body::{self, Change, RecordFile};
-use super::database::{GrantSource, Role};
+use super::database::GrantSource;
 use super::verify::{self, Verdict};
 use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -66,12 +67,12 @@ pub(super) async fn run(
     streams: &[RelayStream],
 ) -> Result<Applied, String> {
     clear_orphaned_incoming(ctx);
-    // A member reads its own stream too: the owner's decisions cite its proposals.
-    let skip_own = ctx.role != Role::Member;
+    // This device's own entries are in its store already, with their rows: a
+    // member's proposal leaves its cited stub in the commit that signs it.
     let others: Vec<&RelayStream> = streams
         .iter()
         .filter(|stream| {
-            let skipped = (skip_own && stream.is(&ctx.node_hex, &ctx.device_hex))
+            let skipped = stream.is(&ctx.node_hex, &ctx.device_hex)
                 || stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
                 || stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex);
             !skipped
@@ -120,14 +121,19 @@ pub(super) async fn run(
     Ok(applied)
 }
 
-/// Apply what the relay holds of a shared database this node received: the
-/// owner's streams, then the streams of every member a grant let propose.
-pub(super) async fn run_member(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Applied, String> {
+/// Apply what the relay holds of a shared database: the owner's streams, then the
+/// streams of every member a grant let propose. Also returns the last listing.
+pub(super) async fn run_shared(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+) -> Result<(Applied, Vec<RelayStream>), String> {
     let mut total = Applied::default();
     let mut writers = None;
+    let mut streams = Vec::new();
     for _ in 0..PASSES {
         let listed = member_streams::list(ctx, client).await?;
         let pass = Box::pin(run(ctx, client, &listed.streams)).await?;
+        streams = listed.streams;
         total.entries += pass.entries;
         total.through = total.through.max(pass.through);
         total.tip = total.tip.max(pass.tip);
@@ -138,7 +144,7 @@ pub(super) async fn run_member(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Ap
             break;
         }
     }
-    Ok(total)
+    Ok((total, streams))
 }
 
 /// Apply the entries of the cursors in merge order.
@@ -173,9 +179,9 @@ async fn apply_entry(
     let head = cursor.head.as_ref().map(super::chain_head).transpose()?;
     let (writer, device) = (&cursor.reader.writer, &cursor.reader.device);
     let (verdict, cites) = match ctx.grants {
-        GrantSource::ReplicaRows => {
+        GrantSource::StoreRows => {
             let cites = cited::load(ctx, &entry.header().seen_heads).await?;
-            let verdict = verify::check_member(ctx, writer, device, head, entry, &cites)?;
+            let verdict = verify::check_shared(ctx, writer, device, head, entry, &cites)?;
             (verdict, cites)
         }
         GrantSource::OwnerOnly => {
@@ -191,7 +197,7 @@ async fn apply_entry(
     let header = entry.header();
     let next = apply::head_of(header, &hash);
     let rows = match ctx.grants {
-        GrantSource::ReplicaRows => incoming_kinds::rows(ctx, entry, &hash, &cites)?,
+        GrantSource::StoreRows => incoming_kinds::rows(ctx, entry, &hash, &cites)?,
         GrantSource::OwnerOnly => Vec::new(),
     };
     match entry {
@@ -237,7 +243,7 @@ async fn apply_data(
         return freeze(ctx, cursor, reason).await.map(|()| false);
     }
     // An owner write that accepts a proposal names the proposer as the writer of
-    // the record, as it does in the owner's store.
+    // the record, as it does in the store of the owner device that signed it.
     if let (Some(from), Change::Record(record)) = (&data.incorporated_from, &mut change) {
         record.mutation.writer = Some(from.node_key.to_hex());
     }

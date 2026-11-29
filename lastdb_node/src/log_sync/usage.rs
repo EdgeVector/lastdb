@@ -90,27 +90,16 @@ fn path(home: &Path, database_id: &str) -> PathBuf {
 
 fn had_prior_uploads(home: &Path, database_id: &str, spool_acked: u64) -> bool {
     let registered = crate::host::owned::registered_databases(home);
-    // Every database this node owns sends from its spool; a received share
-    // still uploads by the `uploaded.json` cursor.
-    let sends_spool = if registered.is_empty() {
-        !home
-            .join("log-sync")
-            .join(database_id)
-            .join("authored.json")
-            .is_file()
-    } else {
-        registered.iter().any(|db| db.id == database_id)
-    };
-    if sends_spool {
-        spool_acked > 0
+    // Every database this node owns sends from its spool. A received share
+    // uploads only its proposals, which this ledger does not count.
+    let owned = registered.is_empty() || registered.iter().any(|db| db.id == database_id);
+    owned
+        && (spool_acked > 0
             || home
                 .join("log-sync")
                 .join(database_id)
                 .join("snapshot-last.json")
-                .is_file()
-    } else {
-        super::history_store::load_uploaded(home, database_id).unwrap_or(0) > 0
-    }
+                .is_file())
 }
 
 fn normalize(home: &Path, database_id: &str, spool_acked: u64, saved: &mut Saved) {

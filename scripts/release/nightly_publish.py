@@ -221,12 +221,21 @@ def preflight(plan):
 
 
 def ensure_tag(plan):
+    if not os.environ.get("GH_TOKEN"):
+        raise ValueError("The nightly tag creation requires the authorized release token")
     try:
         source = tag_source(plan["tag"])
     except MetadataError as error:
         if error.http_status != 404:
             raise
-        gh_json(f"repos/{REPOSITORY}/git/refs", "POST", {"ref": "refs/tags/" + plan["tag"], "sha": plan["source"]})
+        try:
+            gh_json(f"repos/{REPOSITORY}/git/refs", "POST",
+                    {"ref": "refs/tags/" + plan["tag"], "sha": plan["source"]})
+        except MetadataError as create_error:
+            # A simultaneous retry may have created the immutable tag. Re-read
+            # it below, but keep every other GitHub response as the failure.
+            if create_error.http_status != 422:
+                raise
         source = tag_source(plan["tag"])
     if source != plan["source"]:
         raise ValueError("The immutable nightly tag already names another source")

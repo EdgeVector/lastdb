@@ -137,9 +137,7 @@ async fn run_timed(
         require_write(&item.schema).map_err(|error| error.at(index))?;
     }
     let database = items.first().and_then(|item| item.database.clone());
-    let _shared_lock = super::write_signed::lock_shared_write(host, database.as_deref()).await;
     let revisions = super::database::write_in(database.as_deref(), host, async {
-        let shared = super::write_signed::is_shared_target(host, database.as_deref());
         for (index, item) in items.iter_mut().enumerate() {
             require_exact_name(host, &item.schema).map_err(|error| error.at(index))?;
             if let Some(canonical) =
@@ -147,38 +145,11 @@ async fn run_timed(
             {
                 item.schema = canonical;
             }
-            if shared {
-                super::write_signed::check_shared_item(index, &item.key)?;
-            }
         }
-        let store = host.records();
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
         prepare_mutations(host, &mut mutations).await?;
-        let mut signed = if shared {
-            super::write_signed::plan(&store, &mutations)?
-        } else {
-            Vec::new()
-        };
-        if shared {
-            let writer =
-                mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex();
-            for (index, mutation) in mutations.iter_mut().enumerate() {
-                super::write_signed::check_shared_mutation(&store, index, mutation)?;
-                mutation.writer = Some(writer.clone());
-            }
-            let database_id = super::write_signed::shared_database_id(host, database.as_deref())
-                .ok_or_else(|| HostError::internal("shared write is missing its database id"))?;
-            super::write_signed::attach_files(host, &database_id, &store, &mut signed, &mutations)
-                .await?;
-            super::write_signed::prepare_owned(
-                host,
-                database.as_deref(),
-                &store,
-                &signed,
-                &mut mutations,
-            )?;
-        }
+        super::write_signed::prepare_owned(host, database.as_deref(), &mut mutations)?;
         let (receipt, phases) = measure_write_phases(commit_mutations(host, mutations)).await;
         core = phases;
         let receipt = receipt.map_err(|error| name_conflict(error, &located))?;

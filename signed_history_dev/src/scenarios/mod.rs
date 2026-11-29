@@ -7,6 +7,7 @@ mod forge;
 mod grant_end;
 mod nongrantee;
 mod restore;
+mod shared_trim;
 
 use std::path::Path;
 
@@ -15,7 +16,7 @@ use crate::report::{ScenarioResult, ScenarioRun};
 
 /// Run every scenario against the grant-gating reference relay.
 pub async fn run_all(relay: &RelayHandle, blob_bytes: u64, work: &Path) -> Vec<ScenarioResult> {
-    let mut out = Vec::with_capacity(6);
+    let mut out = Vec::with_capacity(7);
     out.push(run_named("forge_reject", forge::run(relay)).await);
     out.push(run_named("grant_end", grant_end::run(relay)).await);
     out.push(
@@ -34,6 +35,13 @@ pub async fn run_all(relay: &RelayHandle, blob_bytes: u64, work: &Path) -> Vec<S
     );
     out.push(run_named("nongrantee_reject", nongrantee::run(relay)).await);
     out.push(run_named("blob_perf", blob::run(relay, blob_bytes)).await);
+    out.push(
+        run_named(
+            "shared_trim",
+            shared_trim::run(relay, &work.join("shared-trim-relay")),
+        )
+        .await,
+    );
     out
 }
 

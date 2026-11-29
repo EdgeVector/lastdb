@@ -1,32 +1,32 @@
-//! Learn the birth of a shared database this node received, once.
+//! Learn the birth of a shared database, once: on a member's replica, and on an
+//! owner device that joined the database by id.
 //!
 //! The birth names the owner, and every entry that counts is the owner's. The
-//! replica asks the relay for the owner's streams and reads the first entry of
+//! store asks the relay for the owner's streams and reads the first entry of
 //! each stream it has no head row for. The first that is a valid birth of this
-//! database, by the owner the invitation named, is kept: its row and the head
-//! row of its stream commit in one transaction. From then on the row answers.
+//! database, by the owner the invitation (or this node's key) names, is kept:
+//! its row and the head row of its stream commit in one transaction. From then
+//! on the row answers.
 
-use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
+use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use fold_db::fold_db_core::FoldDB;
 use mutation_log::{entry_hash, verify_birth, DatabaseId, SignedEntry};
 
 use super::cited;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
-use crate::registered_share::RegisteredShare;
 
-/// The signed birth of `share`: from its row, or from the relay the first time.
-/// `None` while the relay holds no birth this node may read.
+/// The signed birth of `database_id` by `publisher` (hex): from its row, or from the
+/// relay the first time. `None` while the relay holds no birth this node may read.
 pub(super) async fn learn(
     store: &FoldDB,
     client: &RelayClient,
-    share: &RegisteredShare,
+    database_id: &str,
+    publisher: &str,
 ) -> Result<Option<SignedEntry>, String> {
     if let Some(birth) = cited::birth(store).await? {
         return Ok(Some(birth));
     }
-    let database_id = share.id.as_str();
     let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
-    let publisher = share.publisher.as_str();
     let streams = client.streams(database_id, publisher).await?;
     let names: Vec<String> = streams.iter().map(RelayStream::row).collect();
     let manager = store.mutation_manager();
@@ -58,10 +58,7 @@ pub(super) async fn learn(
             order: entry.header().lamport,
             frozen: false,
         };
-        let rows = [LogRow {
-            key: cited::BIRTH.to_owned(),
-            value: Some(serde_json::to_vec(&entry).map_err(|_| "cannot encode a birth")?),
-        }];
+        let rows = [cited::birth_row(&entry)?];
         manager
             .write_replay_at_head(name, &next, manager.stage_signed_log_rows(&rows))
             .await

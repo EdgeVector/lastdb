@@ -1,5 +1,6 @@
 //! Signed-log replay clock, the stamps of local writes, and schema-level replay coordination.
 
+mod creator;
 mod records;
 mod saved_fields;
 mod stream;
@@ -15,12 +16,44 @@ use crate::schema::types::{KeyValue, Mutation, MutationType, Schema};
 use crate::schema::SchemaError;
 use crate::storage::disk_backup::accepted::LocalEntry;
 use crate::storage::disk_pack::transaction;
-use crate::storage::format::metadata::{ReplayStamp, ReplayTarget, FILE_SLOT, INLINE_SLOT};
+use crate::storage::format::metadata::{
+    ReplayCreation, ReplayStamp, ReplayTarget, DELETE_SLOT, FILE_SLOT, INLINE_SLOT,
+};
 use crate::storage::format::records::RecordAddress;
 use lastdb_model::record_value::StoredRecord;
 use std::sync::Arc;
 
 const NANOS_PER_MILLI: u64 = 1_000_000;
+
+/// What a captured write does to the creator of its record.
+#[derive(Clone, Debug)]
+pub(in crate::fold_db_core::mutation_manager) enum LocalCreation {
+    /// A write to a live record. The creator stays.
+    Keeps,
+    /// A write where no live record was. It is the first write of a new live epoch.
+    Starts(Option<String>),
+    /// A delete. It ends the live epoch.
+    Ends,
+}
+
+impl LocalCreation {
+    pub(in crate::fold_db_core::mutation_manager) fn of(
+        mutation: &Mutation,
+        before: Option<&StoredRecord>,
+        after: &StoredRecord,
+    ) -> Self {
+        if matches!(
+            mutation.mutation_type,
+            MutationType::Delete | MutationType::Purge
+        ) {
+            Self::Ends
+        } else if before.is_some_and(StoredRecord::is_live) {
+            Self::Keeps
+        } else {
+            Self::Starts(after.created_by.clone())
+        }
+    }
+}
 
 impl MutationManager {
     /// Raise the durable author clock past a verified cloud ordering time.
@@ -124,16 +157,34 @@ impl MutationManager {
         &self,
         schema: &Schema,
         addresses: &[RecordAddress],
-        local_replays: &[(Option<ReplayStamp>, ReplayAttachmentSlots)],
+        local_replays: &[(Option<ReplayStamp>, ReplayAttachmentSlots, LocalCreation)],
     ) -> Result<(), SchemaError> {
         let metadata = self.db_ops.metadata();
         let mut rows = Vec::new();
-        for (address, (replay, slots)) in addresses.iter().zip(local_replays) {
+        for (address, (replay, slots, creation)) in addresses.iter().zip(local_replays) {
             let Some(stamp) = replay else {
                 continue;
             };
             let target = ReplayTarget::Record(address.as_str());
             rows.push((target, None, stamp));
+            match creation {
+                LocalCreation::Keeps => {}
+                LocalCreation::Starts(created_by) => {
+                    let row = ReplayCreation {
+                        stamp: stamp.clone(),
+                        created_by: created_by.clone(),
+                    };
+                    metadata
+                        .stage_replay_creation(address.as_str(), Some(&row))
+                        .await?;
+                }
+                LocalCreation::Ends => {
+                    rows.push((target, Some(DELETE_SLOT), stamp));
+                    metadata
+                        .stage_replay_creation(address.as_str(), None)
+                        .await?;
+                }
+            }
             if slots.file {
                 rows.push((target, Some(FILE_SLOT), stamp));
             }

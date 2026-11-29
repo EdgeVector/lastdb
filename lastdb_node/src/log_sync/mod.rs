@@ -1,27 +1,28 @@
-//! Signed-history sync between this node and the relay.
+//! Signed-log sync between this node and the relay.
 //!
-//! A shared database this node owns signs each write in the commit that stores
-//! it and sends its spool, as the personal database does (`owned_capture`,
-//! `personal::send_owned`). A shared database this node received is a replica
-//! that the personal receiver fills from the owner's streams
-//! (`personal::member_turn`). A received database keeps one durable log of the
-//! entries this node signed and an upload cursor, and the sync loop uploads the
-//! entries past the cursor. Every database pulls what other nodes signed into a
-//! received log. Only the publisher's
-//! signature changes records; members propose, and the publisher accepts a
-//! proposal or signs that it is not accepted. Grants exist only as signed
-//! entries, and the relay is a mailbox that checks them but never decides.
+//! Every database runs the same engine (`personal`): its store signs each write
+//! in the commit that stores it and keeps it in the spool, the sender sends the
+//! spool, and the receiver reads every other stream it may read from the head
+//! row of that stream and applies each entry with the stamps the store keeps for
+//! each part of a record. Personal, owned shared and received shared databases
+//! differ only in their grants:
 //!
-//! The personal database is the same log with no grants. Its owner is the only
-//! publisher, every device of the owner signs its own stream with the one node
-//! key, and every payload is sealed before it is signed, so the relay cannot
-//! read it. Its entries come from the spool of accepted writes and are applied
-//! through the store with the last-writer stamp, with no history in memory and
-//! no log files: see `personal`. The copy on the relay is the backup, and
-//! reading it is how another device catches up.
+//! - The personal database has none. Every device of the owner signs its own
+//!   stream with the one node key, and only that key counts.
+//! - A shared database this node owns (`personal::owned_turn`) counts the
+//!   grants and decisions its owner devices signed, which its store keeps as
+//!   signed-log rows. An owner device also reads the proposal streams of the
+//!   members a grant let propose, keeps each undecided proposal as an inbox row,
+//!   and decides it (`incorporate`).
+//! - A shared database this node received is a replica (`personal::member_turn`)
+//!   of the owner's streams. A member signs only proposals, sealed to the owner,
+//!   which go up from the replica's spool.
+//!
+//! Every payload is sealed before it is signed, so the relay cannot read it. The
+//! relay is a mailbox that checks grants but never decides what counts.
 
 pub(crate) mod birth {
-    pub(crate) use crate::database_birth::{load, mint};
+    pub(crate) use crate::database_birth::mint;
 }
 mod blob_transfer;
 mod chain_author;
@@ -32,40 +33,28 @@ mod chain_renewal;
 mod device {
     pub(super) use crate::device_identity::device_id;
 }
-mod history_store;
 mod incorporate;
 mod incorporate_publish;
-mod materialize;
-mod materialize_files;
-mod mirror;
-pub(crate) mod owned_attachment;
-mod owned_capture;
 mod personal;
 mod proposal;
 mod publish_state;
-mod pull;
-pub(crate) mod received;
 mod record_files;
 mod relay;
 mod send;
-mod shared_key;
 mod spawn;
 mod stream_reader;
-mod upload;
 pub(crate) mod usage;
 mod wake;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use cloud_backup_protocol::Digest;
+use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
-pub(crate) use history_store::histories_for;
-pub(crate) use mirror::OwnedMutation;
-pub(crate) use owned_capture::{
-    can_sign as owned_can_sign, fold_committed_for as fold_owned_committed,
-};
+use crate::host::owned::ResolvedStore;
 pub use personal::{
     install_newest_snapshot, restore_personal_database, RestoreReport, SnapshotBase,
 };
@@ -154,16 +143,29 @@ pub(crate) fn wait_for_enrollment(host: &crate::host::Host, database_id: &str) -
     database_cloud_state(&host.home, database_id)
 }
 
-/// Record the pending count for a received database the caller already opened.
-pub(crate) fn note_receiver(home: &Path, database_id: &str) {
-    let pending = pending_uploads(home, database_id);
-    publish_state::note_pending(database_id, pending);
+/// Record the pending count for a received database whose replica the caller opened: the
+/// proposals in its spool that the relay has not acknowledged.
+pub(crate) fn note_receiver(database_id: &str, replica: &FoldDB) {
+    let status = replica.db_ops().native_runtime().accepted_status();
+    publish_state::note_pending(database_id, status.head.saturating_sub(status.acked));
 }
 
 pub(crate) fn publish_row(database_id: &str, signed_log: bool) -> serde_json::Value {
     publish_state::row(database_id, signed_log)
 }
 
-fn pending_uploads(home: &Path, database_id: &str) -> u64 {
-    history_store::pending_count(home, database_id).unwrap_or(0)
+/// The store of `database_id`: the personal store or a database this node owns.
+pub(crate) fn store_for(host: &crate::host::Host, database_id: &str) -> Option<Arc<FoldDB>> {
+    match host.owned.resolve(database_id) {
+        Ok(ResolvedStore::Owner) => Some(Arc::clone(&host.db)),
+        Ok(ResolvedStore::Owned(store)) => Some(store),
+        Ok(ResolvedStore::Absent) | Err(_) => None,
+    }
+}
+
+/// True when the author of a shared database this node owns can sign: it knows
+/// the birth. A device that joined the database by id learns it from the relay.
+pub(crate) fn owned_can_sign(host: &crate::host::Host, database_id: &str) -> bool {
+    crate::database_author::owned(&host.home, database_id)
+        .is_some_and(|author| author.birth().is_some())
 }

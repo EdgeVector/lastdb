@@ -1,48 +1,48 @@
-//! Sign that the publisher does not accept a proposal, and name a proposal in
-//! the `incorporated_from` of the owner write that accepts it.
+//! Sign that the owner does not accept a proposal, and name a proposal in the
+//! `incorporated_from` of the owner write that accepts it.
 
-use mutation_log::{author_heads, decode_signature_b64url, Hex32, IncorporatedFrom, SignedEntry};
+use mutation_log::{
+    author_heads, decode_signature_b64url, entry_hash, DeviceHead, Hex32, IncorporatedFrom,
+    SignedEntry,
+};
 use sha2::{Digest as _, Sha256};
 
-use super::chain_author::AuthorIdentity;
-use super::chain_author::{self, Target};
+use super::chain_author::{author_publisher, OwnedTarget};
 use super::chain_error::ChainError;
-use super::history_store::HistoryMap;
-use crate::host::Host;
 
-/// Sign that a proposal is not accepted: a `heads` entry that cites it. The
-/// caller holds the database's write lock.
+/// The most device heads one `heads` entry names.
+const HEADS_MAX: usize = 256;
+
+/// Sign that a proposal is not accepted: a `heads` entry that cites it and names
+/// the heads of the owner's device streams, `others` and this device's own. The
+/// decided row `not_accepted` commits with the entry, and the inbox row goes.
 pub(super) async fn decline(
-    host: &Host,
-    histories: &HistoryMap,
-    database_id: &str,
-    identity: &AuthorIdentity,
+    target: &OwnedTarget,
     proposal: &SignedEntry,
+    mut others: Vec<DeviceHead>,
 ) -> Result<(), String> {
-    let target = Target {
-        home: &host.home,
-        database_id,
-        identity,
-    };
-    chain_author::author_publisher_locked(host, histories, &target, |mut ctx, history| {
-        if let Some((hash, lamport)) = history.birth_entry() {
-            ctx.cite(hash, lamport);
+    let hash = entry_hash(proposal).map_err(|error| error.to_string())?;
+    let cites = [(hash, proposal.header().lamport)];
+    let signing_key = &target.identity.signing_key;
+    author_publisher(target, &cites, std::slice::from_ref(proposal), move |ctx| {
+        if let Some(own) = ctx.stream_head {
+            others.retain(|tip| tip.device_id != ctx.device_id);
+            others.push(DeviceHead {
+                device_id: ctx.device_id,
+                writer_seq: own.writer_seq,
+                entry_hash: own.entry_hash,
+            });
         }
-        cite_proposal(&mut ctx, proposal).map_err(|_| ChainError::Unconfirmed)?;
-        author_heads(&ctx, &identity.signing_key, history.publisher_stream_tips())
-            .map_err(|_| ChainError::Unconfirmed)
+        others.sort_by_key(|tip| tip.device_id);
+        others.truncate(HEADS_MAX);
+        if others.is_empty() {
+            return Err(ChainError::Unconfirmed);
+        }
+        author_heads(&ctx, signing_key, others).map_err(|_| ChainError::Unconfirmed)
     })
     .await
     .map(|_| ())
-    .map_err(|e| e.reply().message.to_owned())
-}
-
-fn cite_proposal(ctx: &mut mutation_log::AuthorCtx, proposal: &SignedEntry) -> Result<(), String> {
-    ctx.cite(
-        mutation_log::entry_hash(proposal).map_err(|e| e.to_string())?,
-        proposal.header().lamport,
-    );
-    Ok(())
+    .map_err(|error| error.reply().message.to_owned())
 }
 
 pub(super) fn citation(proposal: &SignedEntry) -> Result<IncorporatedFrom, String> {

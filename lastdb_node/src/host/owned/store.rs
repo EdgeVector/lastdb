@@ -155,43 +155,10 @@ pub(super) async fn open_all(
 ) -> Result<HashMap<String, Arc<FoldDB>>, String> {
     let mut stores = HashMap::new();
     for entry in owned {
-        // A shared database of the older layout stays closed. The rest of the
-        // node starts, and the database answers as unavailable.
-        if old_layout(home, entry)? {
-            tracing::error!(
-                target: "lastdbd::owned",
-                id = %entry.id,
-                "{}",
-                OLD_LAYOUT
-            );
-            continue;
-        }
         let store = open(home, entry, signer, false).await?;
         stores.insert(entry.id.clone(), store);
     }
     Ok(stores)
-}
-
-/// Why a shared database of the older layout does not open.
-const OLD_LAYOUT: &str = "this shared database was written by an older build, which signed each \
-     write after its commit; this build signs it in the commit and cannot continue that log. \
-     Copy its records to a new database";
-
-/// A shared database whose entries an older build signed after the commit: it
-/// has an authored log and its store has no spool. There is no migration.
-fn old_layout(home: &Path, entry: &Entry) -> Result<bool, String> {
-    if entry.kind != Kind::Shareable {
-        return Ok(false);
-    }
-    let data = home.join("databases").join(&entry.id).join("data");
-    let authored = home
-        .join("log-sync")
-        .join(&entry.id)
-        .join("authored.json")
-        .is_file();
-    let spool = fold_db::storage::disk_backup::accepted::has_spool(&data)
-        .map_err(|error| format!("read owned database {}: {error}", entry.id))?;
-    Ok(authored && !spool)
 }
 
 pub(super) async fn open(
@@ -205,9 +172,6 @@ pub(super) async fn open(
     let data = root.join("data");
     if !create && !data.join(NODE_MARKER).is_file() {
         return Err(format!("owned database {id} store is missing"));
-    }
-    if !create && old_layout(home, entry)? {
-        return Err(format!("owned database {id}: {OLD_LAYOUT}"));
     }
     let node_seed = Zeroizing::new(signer.secret_key_bytes());
     let keys = content_keys(&node_seed, id)?;

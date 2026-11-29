@@ -1,4 +1,5 @@
-//! Per-stream verification, planning, and deletion helpers for `log/trim`.
+//! Per-stream verification, planning, and deletion helpers for `log/trim`, for a personal and a
+//! shared database alike.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,11 @@ pub(crate) struct Plan {
     covered: Vec<u64>,
 }
 
+/// May a trim drop this stored item? On a device stream: a sealed `data` or `schema` entry (a
+/// member's proposal is sealed `data`), a segment, and the owner's `grant`, `heads`, `relays` and
+/// `blob_delete` entries, which the snapshot carries as signed-log rows. The relay admits those
+/// kinds only from the publisher, so a member stream holds proposals alone. On the snapshot
+/// stream: only older `snapshot` entries. Never a `birth` or a `bundle`.
 pub(crate) fn permits_entry(is_snapshot: bool, entry: &Value) -> bool {
     // A segment holds sealed entries of a device stream (only the publisher appends one).
     if entry.get("segment").is_some() {
@@ -46,11 +52,21 @@ pub(crate) fn permits_entry(is_snapshot: bool, entry: &Value) -> bool {
     }
     let kind = entry.get("kind").and_then(Value::as_str);
     if is_snapshot {
-        kind == Some("snapshot")
-    } else {
-        matches!(kind, Some("data" | "schema"))
-            && entry.get("namespace").and_then(Value::as_str) == Some("sealed")
+        return kind == Some("snapshot");
     }
+    match kind {
+        Some("data" | "schema") => entry.get("namespace").and_then(Value::as_str) == Some("sealed"),
+        Some("grant" | "heads" | "relays" | "blob_delete") => true,
+        _ => false,
+    }
+}
+
+fn is_birth(entry: &Value) -> bool {
+    entry.get("kind").and_then(Value::as_str) == Some("birth")
+}
+
+fn is_grant(entry: &Value) -> bool {
+    entry.get("kind").and_then(Value::as_str) == Some("grant")
 }
 
 pub(crate) async fn plan(
@@ -112,6 +128,21 @@ pub(crate) async fn plan(
     };
     let dropped_through = floor.as_ref().map_or(current_floor, |(seq, _)| *seq);
     let covered = stored_seqs(&dir, 1, dropped_through).await?;
+    // The birth stays. A stream that holds only the birth is left as it is (no floor, so a
+    // read from 1 still finds it); a stream where the birth would go with later entries is
+    // refused, because the floor would hide it.
+    if covered.first() == Some(&1) && is_birth(&read_json(&dir.join("1.json")).await?) {
+        if dropped_through > 1 {
+            return Err(ApiError::forbidden("namespace"));
+        }
+        return Ok(Plan {
+            writer: scope.writer.to_owned(),
+            device: device.to_owned(),
+            dir,
+            floor: None,
+            covered: Vec::new(),
+        });
+    }
     for seq in &covered {
         if !permits_entry(
             is_snapshot,
@@ -186,13 +217,17 @@ pub(crate) async fn apply(
     for seq in &covered {
         let file = plan.dir.join(format!("{seq}.json"));
         let (entries, length) = match fs::read(&file).await {
-            Ok(bytes) => match serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .and_then(|item| segment::span(&item).ok().flatten())
-            {
-                Some(span) => (span.last_seq - span.first_seq + 1, 0),
-                None => (1, bytes.len() as u64),
-            },
+            Ok(bytes) => {
+                let item = serde_json::from_slice::<Value>(&bytes).ok();
+                // A grant goes from the log, not from admission: keep it before the delete.
+                if let Some(grant) = item.as_ref().filter(|item| is_grant(item)) {
+                    keep_grant(scope, grant).await?;
+                }
+                match item.and_then(|item| segment::span(&item).ok().flatten()) {
+                    Some(span) => (span.last_seq - span.first_seq + 1, 0),
+                    None => (1, bytes.len() as u64),
+                }
+            }
             Err(_) => (1, 0),
         };
         match fs::remove_file(&file).await {
@@ -205,6 +240,23 @@ pub(crate) async fn apply(
         }
     }
     Ok(())
+}
+
+/// Where the relay keeps the grant entries of a database that a trim dropped from its log:
+/// `<data-dir>/grants/<database>/<entry hash>.json`. The grant index is rebuilt from these and
+/// from the grants still in the log (`grant_load.rs`), so admission does not depend on the log.
+pub(crate) fn kept_grants_dir(root: &Path, database_id: &str) -> PathBuf {
+    root.join("grants").join(database_id)
+}
+
+async fn keep_grant(scope: &TrimScope<'_>, grant: &Value) -> ApiResult<()> {
+    let dir = kept_grants_dir(&scope.store.root, scope.database_id);
+    fs::create_dir_all(&dir)
+        .await
+        .map_err(|_| ApiError::invalid("data_dir"))?;
+    let hash = crate::heads::hash_of(grant)?;
+    let bytes = serde_json::to_vec(grant).map_err(|_| ApiError::invalid("entries"))?;
+    atomic_write(&dir.join(format!("{hash}.json")), &bytes).await
 }
 
 async fn stored_seqs(dir: &Path, min: u64, max: u64) -> ApiResult<Vec<u64>> {

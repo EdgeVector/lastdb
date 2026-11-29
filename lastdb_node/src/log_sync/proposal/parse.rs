@@ -2,15 +2,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cloud_backup_protocol::Id;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::KeyValue;
 use serde_json::Value;
 
 use super::ContributionError;
-use crate::host::Host;
-use crate::registered_share::{self, RegisteredShare};
 
 const BODY_MAX: usize = 64 * 1024;
 const NAMESPACE_MAX: usize = 128;
@@ -26,7 +23,7 @@ pub(super) struct Proposed {
     pub(super) alternates: signed_history_materialize::Alternates,
 }
 
-/// Map the owner submission document onto the history record convention.
+/// Map the owner submission document onto the proposal record convention.
 pub(super) fn parse(body: &[u8]) -> Result<Proposed, ContributionError> {
     let Ok(Value::Object(doc)) = serde_json::from_slice::<Value>(body) else {
         return Err(ContributionError::Invalid);
@@ -106,45 +103,31 @@ fn validate_expected(mutation_type: &str, expected: &Value) -> Result<(), Contri
     }
 }
 
-pub(super) async fn canonicalize_proposed(
-    host: &Host,
-    share: &RegisteredShare,
+/// Name the record by the replica's schema: its canonical key and alternates.
+/// A replica that holds no schema yet takes the proposal as written; the owner
+/// checks it against its own schemas.
+pub(super) fn canonicalize_proposed(
+    store: &FoldDB,
     proposed: &mut Proposed,
 ) -> Result<(), ContributionError> {
-    let id =
-        Id::try_from(share.id.as_str().to_owned()).map_err(|_| ContributionError::Unavailable)?;
-    let store = registered_share::receiver_store(host, &id)
-        .await
-        .map_err(|_| ContributionError::Unavailable)?;
     let declared = store
         .schema_manager()
         .get_schema_metadata(&proposed.namespace)
         .map_err(|_| ContributionError::Unavailable)?
         .is_some();
     if !declared {
-        let (has_history_schemas, in_history) = super::super::histories_for(host)
-            .peek_with(share.id.as_str(), |history| {
-                (
-                    !history.schemas().is_empty(),
-                    history.schemas().contains_key(&proposed.namespace),
-                )
-            })
-            .unwrap_or((false, false));
-        if in_history {
-            return check_proposed_size(None, proposed);
-        }
         let has_store_schemas = !store
             .schema_manager()
             .get_schemas()
             .map_err(|_| ContributionError::Unavailable)?
             .is_empty();
-        if has_history_schemas || has_store_schemas {
+        if has_store_schemas {
             return Err(ContributionError::Invalid);
         }
         return check_proposed_size(None, proposed);
     }
     proposed.record_key = signed_history_materialize::canonical_record_key(
-        &store,
+        store,
         &proposed.namespace,
         &proposed.hash,
         proposed.range.as_deref(),
@@ -152,13 +135,13 @@ pub(super) async fn canonicalize_proposed(
     .map_err(|_| ContributionError::Invalid)?;
     if proposed.mutation_type != "delete" {
         proposed.alternates = signed_history_materialize::resolve_alternates(
-            &store,
+            store,
             &proposed.namespace,
             std::mem::take(&mut proposed.alternates),
         )
         .map_err(|_| ContributionError::Invalid)?;
     }
-    check_proposed_size(Some(&store), proposed)
+    check_proposed_size(Some(store), proposed)
 }
 
 fn check_proposed_size(

@@ -833,9 +833,9 @@ export interface DatabasesPublishAttempt {
   status: number | string | null;
 }
 
-/** How many signed log entries of this member are past the upload cursor, and the last relay append attempt. pending is null until a path in this process reads the log. Owned databases omit this object. */
+/** How many proposals of this member the relay has not acknowledged, and the last relay append attempt. pending is null until a path in this process reads the replica. Owned databases omit this object. */
 export interface DatabasesPublish {
-  /** Signed log entries past uploaded.json. Null until this process has read the log, including after a restart. Zero when the registration is not a signed log. */
+  /** Proposals in the replica's spool past the relay's acknowledgement. Null until this process has read the replica, including after a restart. Zero when the registration is not a signed log. */
   pending: null | number;
   /** Null until a publish attempt, and null again after a restart. */
   lastAttempt: null | DatabasesPublishAttempt;
