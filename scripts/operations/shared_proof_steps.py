@@ -26,8 +26,13 @@ def iter_entries(data):
         yield from (entry for entry in loaded if isinstance(entry, dict))
 
 
-def prove_sealed(members, relay_data, schema):
-    """Data and schema entries on disk and on the relay carry no plain content."""
+def prove_sealed(members, relay_data, schema, relay_held=()):
+    """Data and schema entries on disk and on the relay carry no plain content.
+
+    `relay_data` is the reference relay's data dir, read from disk. `relay_held` is `(label, bytes)` of every
+    entry and stored file, read through the relay's routes (`shared_proof_relay.relay_bytes`); a deployed
+    relay, whose disk cannot be read, is checked through those alone.
+    """
     # Distinctive cleartext that must never appear once payloads are sealed.
     secrets = [schema, '"note":"from-a"', '"note":"from-b"', '"note":"seed"',
                '"note":"from-pub1"', '"note":"from-pub2"', '"note":"from-pub2-replace"',
@@ -35,10 +40,11 @@ def prove_sealed(members, relay_data, schema):
     paths = [path for member in members for path in log_entry_files(member)]
     if relay_data is not None:
         paths += [path for path in Path(relay_data).rglob("*") if path.is_file()]
-    require(paths, "no log or relay files to check for sealed content")
+    require(relay_data is not None or relay_held, "nothing the relay holds was checked for sealed content")
+    held = [(str(path), path.read_bytes()) for path in paths] + list(relay_held)
+    require(held, "no log or relay files to check for sealed content")
     sealed = 0
-    for path in paths:
-        data = path.read_bytes()
+    for path, data in held:
         for secret in secrets:
             require(secret.encode() not in data,
                     f"{path} holds plaintext {secret!r}")
@@ -50,7 +56,7 @@ def prove_sealed(members, relay_data, schema):
                     f"{path} holds a {entry.get('kind')} entry that is not sealed")
             sealed += 1
     require(sealed > 0, "no sealed data or schema entry was found")
-    return {"files": len(paths), "sealed_entries": sealed}
+    return {"files": len(paths), "relay_items": len(relay_held), "sealed_entries": sealed}
 
 
 def prove_concurrent_create(pub, pub2, nodes, wait, schema):

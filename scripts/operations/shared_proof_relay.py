@@ -1,0 +1,91 @@
+"""What the relay holds of a shared database, asked through its routes, for shared_database_proof.py.
+
+The same questions run against the reference relay and a deployed relay (the Exemem DEV relay), whose
+disk cannot be read. Each writer reads its own streams signed as itself (`log/streams`, `log/read`); the
+publisher lists and downloads the stored files (`blob/list`, `blob/get`).
+
+- `relay_bytes`: every entry each writer holds on the relay and every stored file, as bytes, so step 7 can
+  check them for plain content the way it checks the reference relay's disk.
+- `prove_cleaned`: step 9. The publisher snapshots each database it made and sweeps, the way the personal
+  proof cleans up the DEV relay. The relay then holds exactly one snapshot, the entries after its positions
+  and the files they name (`check_exact` of the personal proof), and nothing else of the run.
+"""
+import json
+import types
+
+from personal_proof_blobs import list_blobs
+from personal_proof_deployed_trim import node_hex
+from personal_proof_reclaim import check_exact
+from personal_proof_reconcile import get_blob, read_stream
+from personal_proof_trim import relay_post
+from record_runs import require
+
+
+def signer(member, database):
+    """The member as `relay_post` signs: its node key, its device id and the database the request names."""
+    return types.SimpleNamespace(
+        name=member.name, node=member.node, database=database,
+        device_id=lambda: (member.node.home / "log-sync" / "device-id").read_text().strip())
+
+
+def held_entries(relay, member, database):
+    """Every entry the relay still holds of the streams `member` writes, and the segment blobs that hold them."""
+    device, node = signer(member, database), node_hex(member)
+    status, answer = relay_post(relay, device, database, node, "/relay/v1/log/streams",
+                                {"database_id": database, "writer_key": node})
+    require(status == 200, f"{member.name}: log/streams of {database[:12]}: {status} {answer!r}")
+    entries, segments = [], set()
+    for item in answer["streams"]:
+        _floor, held, _inline, named = read_stream(relay, device, database, node, item["device_id"], item["head_seq"])
+        entries += held
+        segments |= named
+    return entries, segments
+
+
+def relay_bytes(relay, pub, writers, database):
+    """(label, bytes) of every entry the writers hold on the relay and of every file it stores for the database."""
+    found = []
+    for member in writers:
+        entries, _ = held_entries(relay, member, database)
+        found += [(f"relay entry {member.name} seq {entry.get('writer_seq')}",
+                   json.dumps(entry, separators=(",", ":")).encode()) for entry in entries]
+    owner = signer(pub, database)
+    for digest, length in sorted(list_blobs(relay, owner, node_hex(pub)).items()):
+        found.append((f"relay file {digest[:12]}", get_blob(relay, owner, database, node_hex(pub), digest, length,
+                                                           "a stored file")))
+    require(found, f"the relay holds nothing of {database[:12]}")
+    return found
+
+
+def view_of(relay, pub, writers, database):
+    """What the relay holds of the database, for `check_exact`: the one snapshot, its files, what entries name."""
+    entries, segments = [], set()
+    for member in writers:
+        held, named = held_entries(relay, member, database)
+        entries += held
+        segments |= named
+    snapshots = [entry for entry in entries if entry.get("kind") == "snapshot"]
+    require(len(snapshots) == 1, f"{database[:12]}: the relay holds {len(snapshots)} snapshot entries, expected one")
+    snapshot, owner, node = snapshots[0], signer(pub, database), node_hex(pub)
+    manifest = json.loads(get_blob(relay, owner, database, node, snapshot["manifest_sha256"],
+                                   snapshot["manifest_bytes"], "the manifest"))["files"]
+    return {"snapshot": snapshot, "manifest": manifest, "files": {file["sha256"]: file["bytes"] for file in manifest},
+            "named": {entry["file"]["sha256"] for entry in entries if entry.get("file")} | segments,
+            "entries": len(entries), "segments": segments, "blobs": list_blobs(relay, owner, node)}
+
+
+def prove_cleaned(relay, pub, writers, databases, cli):
+    """9. The publisher snapshots and sweeps every database of the run; the relay keeps exactly the newest snapshot."""
+    cleaned = {}
+    for name, database in databases.items():
+        snapshot = cli(pub, "backup", "snapshot", "--database", database, "--wait")
+        reclaim = cli(pub, "backup", "reclaim", "--database", database, "--wait")
+        view = view_of(relay, pub, writers if database == pub.db else (pub,), database)
+        stored, sealed, _ = check_exact(f"{name} after the last sweep", view)
+        cleaned[name] = {"snapshot_seq": view["snapshot"]["writer_seq"], "relay_files": len(view["blobs"]),
+                         "relay_file_bytes": stored, "relay_entries": view["entries"], "files_named_by_entries": len(sealed),
+                         "snapshot": snapshot, "reclaim": reclaim}
+        print(f"9. {name}: the last snapshot and sweep left the relay with snapshot {cleaned[name]['snapshot_seq']}, "
+              f"{len(view['blobs'])} files ({stored} bytes) and {view['entries']} entries after it, nothing else",
+              flush=True)
+    return cleaned
