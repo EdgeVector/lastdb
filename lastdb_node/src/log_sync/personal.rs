@@ -340,8 +340,9 @@ pub(crate) async fn member_state(host: &Host, share: &RegisteredShare) -> Member
     let node = mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes());
     MemberState {
         ready: matches!(cited::birth(&store).await, Ok(Some(_))),
-        role: cited::grant_state(&store).await.ok().and_then(|grants| {
-            grants.reader_role_at(&node, crate::log_sync::chain_grant::now_ms())
+        role: cited::grant_book(&store).await.ok().and_then(|book| {
+            book.state()
+                .reader_role_at(&node, crate::log_sync::chain_grant::now_ms())
         }),
     }
 }

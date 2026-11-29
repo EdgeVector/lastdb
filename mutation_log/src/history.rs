@@ -7,6 +7,7 @@ use crate::accept::{
     evaluate, position_of, stream_id_of, AcceptContext, AcceptOutcome, RejectReason, StreamHead,
 };
 use crate::entry::SignedEntry;
+use crate::grant_book::{BookGrant, GrantBook};
 use crate::grants::{AcceptedMeta, GrantState};
 use crate::ids::{DatabaseId, DeviceId, EntryHash, NodeKey, StreamId};
 use crate::kinds::EntryKind;
@@ -18,8 +19,6 @@ mod effects;
 mod open;
 mod view;
 mod write_meta;
-
-pub use view::{GrantTip, NewestGrant};
 
 use write_meta::{PosKey, WriteMeta};
 
@@ -56,8 +55,8 @@ pub struct VerifiedHistory {
     by_seq: BTreeMap<(StreamId, u64), EntryHash>,
     /// Frozen streams (equivocation).
     frozen: BTreeSet<StreamId>,
-    /// Folded grant state.
-    grants: GrantState,
+    /// The owner's grants in owner order, and their fold.
+    book: GrantBook,
     /// Whole-record LWW state: `(namespace, record_key)`.
     records: BTreeMap<(String, String), MaterializedRecord>,
     /// Declared schema definitions by namespace (highest position wins).
@@ -98,7 +97,7 @@ impl VerifiedHistory {
             heads: BTreeMap::new(),
             by_seq: BTreeMap::new(),
             frozen: BTreeSet::new(),
-            grants: GrantState::empty(),
+            book: GrantBook::new(),
             records: BTreeMap::new(),
             schemas: BTreeMap::new(),
             schema_positions: BTreeMap::new(),
@@ -135,7 +134,13 @@ impl VerifiedHistory {
     /// Borrow folded grants.
     #[must_use]
     pub fn grants(&self) -> &GrantState {
-        &self.grants
+        self.book.state()
+    }
+
+    /// Borrow the grant book: the owner's grants in owner order.
+    #[must_use]
+    pub fn grant_book(&self) -> &GrantBook {
+        &self.book
     }
 
     /// Borrow materialized records.
@@ -207,7 +212,7 @@ impl VerifiedHistory {
             stream_frozen: self.frozen.contains(&stream),
             hash_at_seq: self.by_seq.get(&(stream, seq)).copied(),
             lookup: &|h| self.accepted.get(h),
-            grants: &self.grants,
+            grants: self.book.state(),
         };
         evaluate(entry, &ctx)
     }
@@ -229,8 +234,11 @@ impl VerifiedHistory {
             self.birth = Some((hash, h.lamport));
         }
         self.apply_effects(&entry, hash, position, is_publisher);
+        if let (true, SignedEntry::Grant { body, .. }) = (is_publisher, &entry) {
+            self.book
+                .note(BookGrant::of(hash, position, &h, body.clone()));
+        }
         let meta = AcceptedMeta::of(entry, is_publisher);
-        let rebuild = is_publisher && meta.grant_body.is_some();
         self.by_seq.insert((stream, h.writer_seq), hash);
         self.heads.insert(
             stream,
@@ -241,18 +249,6 @@ impl VerifiedHistory {
             },
         );
         self.accepted.insert(hash, meta);
-        if rebuild {
-            self.rebuild_grants();
-        }
-    }
-
-    fn rebuild_grants(&mut self) {
-        self.grants = GrantState::rebuild_from(
-            self.accepted
-                .values()
-                .filter(|m| m.is_publisher)
-                .filter_map(|m| m.grant_body.as_ref()),
-        );
     }
 
     pub(crate) fn drop_pending_hash(&mut self, hash: &EntryHash) {

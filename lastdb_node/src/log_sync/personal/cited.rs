@@ -9,7 +9,8 @@
 //! - `share/cited/<hash>`: the header stub of an owner grant or of a member
 //!   proposal: its position, the grant body, the proposal identity. Owner entries
 //!   cite the birth, grants and proposals, and no other entry.
-//! - `share/grant/<grantee>/<hash>`: each owner grant, folded for the roles.
+//! - `share/grant/<grantee>/<hash>`: each owner grant, with its `writer_seq` and
+//!   `authored_at_ms`. The rows rebuild the [`GrantBook`] the owner's history holds.
 //! - `share/decided/<hash>`: `published` or `not_accepted`, for a proposal of this node.
 //! - `share/relays`: the owner's relay list.
 
@@ -19,8 +20,8 @@ use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::SchemaError;
 use mutation_log::{
-    AcceptedMeta, DeviceId, EntryHash, GrantBody, GrantState, Grantee, IncorporatedFrom, NodeKey,
-    RecordPosition, Role, SignedEntry,
+    AcceptedMeta, BookGrant, DeviceId, EntryHash, GrantBody, GrantBook, Grantee, IncorporatedFrom,
+    NodeKey, RecordPosition, SignedEntry,
 };
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +47,12 @@ struct Stub {
     grant: Option<GrantBody>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     proposal: Option<IncorporatedFrom>,
+    /// `writer_seq` of a grant entry, for the grant book.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    writer_seq: Option<u64>,
+    /// `authored_at_ms` of a grant entry, for the grant book.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    authored_at_ms: Option<u64>,
 }
 
 impl Stub {
@@ -57,7 +64,31 @@ impl Stub {
             publisher: meta.is_publisher,
             grant: meta.grant_body.clone(),
             proposal: meta.proposal.clone(),
+            writer_seq: None,
+            authored_at_ms: None,
         }
+    }
+
+    /// The stub of an owner grant, with what the grant book needs of its header.
+    fn of_grant(meta: &AcceptedMeta) -> Self {
+        let header = meta.entry.as_ref().map(SignedEntry::header);
+        Self {
+            writer_seq: header.map(|header| header.writer_seq),
+            authored_at_ms: header.map(|header| header.authored_at_ms),
+            ..Self::of(meta)
+        }
+    }
+
+    /// The book grant of a grant row whose key names `hash`.
+    fn book_grant(self, hash: EntryHash) -> Option<BookGrant> {
+        let position = self.position();
+        Some(BookGrant {
+            entry_hash: hash,
+            position,
+            writer_seq: self.writer_seq,
+            authored_at_ms: self.authored_at_ms,
+            body: self.grant?,
+        })
     }
 
     fn position(&self) -> RecordPosition {
@@ -107,7 +138,7 @@ pub(super) fn grant_row(hash: &EntryHash, meta: &AcceptedMeta) -> Result<LogRow,
         Some(Grantee::Member(key)) => key.to_hex(),
         None => return Err("a grant row needs a grant entry".into()),
     };
-    Stub::of(meta).row(format!("{GRANTS}{grantee}/{}", hash.to_hex()))
+    Stub::of_grant(meta).row(format!("{GRANTS}{grantee}/{}", hash.to_hex()))
 }
 
 /// The row that names the owner's decision on a proposal of this node.
@@ -166,7 +197,7 @@ pub(super) async fn birth(store: &FoldDB) -> Result<Option<SignedEntry>, String>
         .map_err(|_| "the birth row of this database is not valid".into())
 }
 
-async fn grant_stubs(store: &FoldDB) -> Result<Vec<Stub>, String> {
+async fn grant_stubs(store: &FoldDB) -> Result<Vec<(EntryHash, Stub)>, String> {
     let manager = store.mutation_manager();
     let mut stubs = Vec::new();
     let mut after: Option<String> = None;
@@ -177,7 +208,7 @@ async fn grant_stubs(store: &FoldDB) -> Result<Vec<Stub>, String> {
             .map_err(|error| failed(&error))?;
         let full = page.len() == PAGE;
         for (key, value) in page {
-            stubs.push(decode(&value)?);
+            stubs.push((grant_hash(&key)?, decode(&value)?));
             after = Some(key);
         }
         if !full {
@@ -186,27 +217,28 @@ async fn grant_stubs(store: &FoldDB) -> Result<Vec<Stub>, String> {
     }
 }
 
-/// The grants of the database, folded as the owner's history folds them.
-pub(super) async fn grant_state(store: &FoldDB) -> Result<GrantState, String> {
+/// The entry hash a grant row key `share/grant/<grantee>/<hash>` names.
+fn grant_hash(key: &str) -> Result<EntryHash, String> {
+    key.rsplit('/')
+        .next()
+        .and_then(|hex| EntryHash::from_hex(hex).ok())
+        .ok_or_else(|| "a grant row key of this database is not valid".to_owned())
+}
+
+/// The grant book of the database, rebuilt from its grant rows: the same book
+/// the owner's history holds.
+pub(super) async fn grant_book(store: &FoldDB) -> Result<GrantBook, String> {
     let stubs = grant_stubs(store).await?;
-    Ok(GrantState::rebuild_from(
-        stubs.iter().filter_map(|stub| stub.grant.as_ref()),
+    Ok(GrantBook::from_grants(
+        stubs
+            .into_iter()
+            .filter_map(|(hash, stub)| stub.book_grant(hash)),
     ))
 }
 
 /// The key (hex) of every member that any grant let propose. Their streams hold
 /// the proposals that the owner's decisions cite.
 pub(super) async fn proposers(store: &FoldDB) -> Result<BTreeSet<String>, String> {
-    let stubs = grant_stubs(store).await?;
-    Ok(stubs
-        .iter()
-        .filter_map(|stub| match stub.grant.as_ref() {
-            Some(GrantBody {
-                grantee: Grantee::Member(key),
-                role: Role::Submit | Role::Write,
-                ..
-            }) => Some(key.to_hex()),
-            _ => None,
-        })
-        .collect())
+    let book = grant_book(store).await?;
+    Ok(book.proposers().iter().map(NodeKey::to_hex).collect())
 }

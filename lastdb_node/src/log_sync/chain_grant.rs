@@ -79,10 +79,7 @@ pub(crate) async fn remove_member(
                 .into_iter()
                 .find(|newest| newest.body.grantee == grantee)
                 .ok_or(ChainError::NotFound("this grantee holds no grant"))?;
-            Ok(GrantBody {
-                renew_until_ms: Some(authored_at_ms),
-                ..newest.body
-            })
+            Ok(newest.removal(authored_at_ms))
         },
     ))
     .await
