@@ -20,12 +20,14 @@ A failure prints each node's entries and log warnings.
 """
 import argparse
 import json
+import os
+import subprocess
 import sys
 import time
 import uuid
 from pathlib import Path
 
-from shared_database_proof import SCHEMA, Member, converge, dump, settle, wait, write_credentials
+from shared_database_proof import SCHEMA, Member, converge, dump, settle, wait
 from record_runs import definition, require
 import v1_records as v1
 
@@ -35,6 +37,31 @@ MARGIN_S = 15
 
 def now_ms():
     return int(time.time() * 1000)
+
+
+def connect_dev(pub):
+    """Enroll the publisher's fresh identity with the DEV cloud (`backup connect --dev`), as People does.
+
+    The node key signs a zero-PII registration and the home saves a per-device key. No shared
+    account, API key or phrase is involved. The grant and link routes need saved credentials.
+    """
+    pub.node.stop()
+    result = subprocess.run(
+        [str(pub.cli), "--data-dir", str(pub.node.home), "backup", "connect", "--dev", "--json"],
+        capture_output=True, text=True, timeout=90, check=False,
+        env={**os.environ, **pub.node.daemon_env()})
+    require(result.returncode == 0, f"backup connect --dev exited {result.returncode}: {result.stderr[-400:]}")
+    pub.node.start()
+
+
+def sync_status(nodes):
+    """Each node's cloud sync status, for a failure."""
+    for node in nodes:
+        try:
+            status = node.node.call("/api/status")[0].get("status", {})
+            print(f"{node.name} cloud_sync: {json.dumps(status.get('cloud_sync'))[:3000]}", file=sys.stderr)
+        except Exception as error:  # noqa: BLE001 diagnostics only
+            print(f"{node.name} status unavailable: {error}", file=sys.stderr)
 
 
 def member_grant(pub, key):
@@ -81,7 +108,7 @@ def prove(pub, member, proposals, period_ms):
     schema.pop("source", None)
     pub.act(action="declare_schema", database=pub.db, schema=schema)
     write(pub, "seed", "seed")
-    write_credentials(pub)
+    connect_dev(pub)
     link = pub.act(action="share_link", database=pub.db)["link"]
     member.db = pub.db
     member.act(action="accept", link=link)
@@ -152,6 +179,7 @@ def main():
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)
         dump(nodes, proposals)
+        sync_status(nodes)
     finally:
         for node in nodes:
             try:
