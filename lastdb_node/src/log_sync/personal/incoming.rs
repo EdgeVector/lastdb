@@ -67,13 +67,14 @@ pub(super) async fn run(
 ) -> Result<Applied, String> {
     clear_orphaned_incoming(ctx);
     // A member reads its own stream too: the owner's decisions cite its proposals.
-    let own = ctx.role != Role::Member;
+    let skip_own = ctx.role != Role::Member;
     let others: Vec<&RelayStream> = streams
         .iter()
         .filter(|stream| {
-            !(own && stream.is(&ctx.node_hex, &ctx.device_hex))
-                && !stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
-                && !stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex)
+            let skipped = (skip_own && stream.is(&ctx.node_hex, &ctx.device_hex))
+                || stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
+                || stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex);
+            !skipped
         })
         .collect();
     let names: Vec<String> = others.iter().map(|stream| stream.row()).collect();

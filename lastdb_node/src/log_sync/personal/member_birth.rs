@@ -11,7 +11,7 @@ use fold_db::fold_db_core::FoldDB;
 use mutation_log::{entry_hash, verify_birth, DatabaseId, SignedEntry};
 
 use super::cited;
-use crate::log_sync::relay::RelayClient;
+use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::registered_share::RegisteredShare;
 
 /// The signed birth of `share`: from its row, or from the relay the first time.
@@ -28,7 +28,7 @@ pub(super) async fn learn(
     let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
     let publisher = share.publisher.as_str();
     let streams = client.streams(database_id, publisher).await?;
-    let names: Vec<String> = streams.iter().map(|stream| stream.row()).collect();
+    let names: Vec<String> = streams.iter().map(RelayStream::row).collect();
     let manager = store.mutation_manager();
     let heads = manager
         .replay_stream_heads(&names)
