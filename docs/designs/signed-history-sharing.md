@@ -19,7 +19,7 @@ Related: `signed-history-single-log.md` (the log and cursor), `relay-protocol.md
 | Order and continuity | The device stream | Consecutive `writer_seq`, each naming the previous hash. |
 | A record's value, author and revision | History | The winner by Lamport position. The revision is the winning entry's hash. |
 | Who created a record | History | The writer of the earliest write by position. |
-| What is pending upload | The log and its cursor | The entries in `authored.json` past the count in `uploaded.json`. |
+| What is pending upload | The spool, or the log and its cursor | For a database this node owns, the spool entries past the relay's acknowledgement. For a received database, the entries in `authored.json` past the count in `uploaded.json`. |
 | What a database shows | Materializer | The fold of the accepted entries. |
 | What happened to a proposal | The publisher | A direct entry that cites it, or a `heads` entry that cites it. |
 
@@ -35,11 +35,17 @@ A member never signs a direct entry. A `write` grant does not let a member write
 
 ## Publisher write path
 
-1. The store validates the write and commits it.
-2. The node signs the `data` entries (and the `schema` entry first, when the schema is new or changed) and appends them to the log through `history_store::commit_authored`. The commit accepts the entry on a copy of the history, appends it to `authored.json`, swaps the copy in, and wakes sync. A second publisher device under the same node key registers the shareable database with its 64-hex `Idempotency-Key`, pulls the birth and existing streams from the relay without local `birth.json`, and then signs on its own device stream.
-3. An entry that cannot be signed leaves a record with no entry. `reconcile_keys` puts each key back to its history winner, or to no record, and the caller gets the error.
+The owner's store captures its writes, as the personal database does.
 
-One window remains: a crash between step 1 and step 2 leaves a record with no entry until a later write touches that key.
+1. The store validates the write and, inside the same commit, seals it with the database's read key and signs it as the next entry of this device's stream (`database_author`, `DatabaseAuthor::of_owned`). The entry goes into the spool with the record; a write that cannot be signed is not committed. Schema declarations are signed the same way. The birth of a database this device minted is signed on a device derived from the node key and the database id, outside the spool.
+2. After the commit, the node takes the new entries into the history in memory and into `authored.json` (`owned_capture`), from the bytes the author kept when it signed them. The node does not read its own spool for this.
+3. The sender sends the spool through the personal sender (`personal::send_owned`). Before a batch goes out, its entries are taken into the history too, which covers a commit the node did not see end, such as one before a restart.
+
+A grant, a lease, a proposal decision and a `heads` entry are signed through the store as well, as an entry with no records (`append_log_entry`), so they share the one stream and its order.
+
+A second publisher device under the same node key registers the shareable database with its 64-hex `Idempotency-Key` and no `birth.json`. Its store opens with capture, but it refuses writes ("sync first") until the birth pulled from the relay is in the history; then it signs on its own device stream.
+
+A store of a shared database written by an older build (an `authored.json` and no spool) does not open; copy its records to a new database.
 
 ## Proposal path
 
@@ -62,7 +68,7 @@ A proposal never changes the member's own copy. The record changes on the member
 
 ## Schemas
 
-Each sync turn, before any upload, the publisher signs a `schema` entry for every schema its store declares that the history lacks or holds with an older definition. A write still signs its own schema first. A receiver's store holds only the schemas the history declares, so a schema with no record yet still reaches it.
+The publisher's store signs a `schema` entry in the commit that declares or changes a schema, so a schema with no record yet still reaches a receiver. A receiver's store holds only the schemas the history declares.
 
 ## Local files
 
@@ -70,8 +76,8 @@ All under `<home>/log-sync/<database id>/`.
 
 | File | Holds |
 |---|---|
-| `authored.json` | Every entry this node signed, in author order. |
-| `uploaded.json` | One number: how many log entries the relay has acknowledged. |
+| `authored.json` | Every entry this node signed, in author order. For a database this node owns it is a cache of the birth and the spool entries, from which a restart rebuilds the history; the spool is what the relay receives. |
+| `uploaded.json` | A received database only: how many log entries the relay has acknowledged. |
 | `received.json` | The accepted entries of every other stream, in Lamport order, so a restart rebuilds the history without the relay. |
 | `proposals.json` | A member's ledger of its proposals, by idempotency key. |
 

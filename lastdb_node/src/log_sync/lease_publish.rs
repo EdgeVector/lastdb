@@ -47,7 +47,7 @@ fn grant_tip(history: &VerifiedHistory) -> Option<EntryHash> {
 
 /// Sign the leases that are due on the owned shareable databases that have a
 /// lease length. Returns the last error, if any.
-pub(super) fn renew_owned(
+pub(super) async fn renew_owned(
     host: &Host,
     histories: &HistoryMap,
     owned: &[RegisteredDatabase],
@@ -57,7 +57,7 @@ pub(super) fn renew_owned(
         let Some(length) = database.lease_length_ms else {
             continue;
         };
-        if let Err(error) = renew(host, histories, &database.id, length) {
+        if let Err(error) = Box::pin(renew(host, histories, &database.id, length)).await {
             tracing::warn!(
                 target: "lastdbd::log_sync",
                 id = %database.id,
@@ -70,7 +70,7 @@ pub(super) fn renew_owned(
     turn_error
 }
 
-fn renew(
+async fn renew(
     host: &Host,
     histories: &HistoryMap,
     database_id: &str,
@@ -95,14 +95,15 @@ fn renew(
         database_id,
         identity: &identity,
     };
-    let tip = std::cell::Cell::new(None);
-    let signed = chain_author::author_publisher(histories, &target, |mut ctx, history| {
+    let tip = Mutex::new(None);
+    let signed = chain_author::author_publisher(host, &target, |mut ctx, history| {
         // Decided again under the history lock, on the time the entry carries.
         let seen = noted().get(&key).copied();
         if !is_due(history, ctx.authored_at_ms, length_ms, seen) {
             return Err(ChainError::Conflict(NOT_DUE));
         }
-        tip.set(grant_tip(history));
+        *tip.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = grant_tip(history);
         if let Some((hash, lamport)) = history.birth_entry() {
             ctx.cite(hash, lamport);
         }
@@ -115,10 +116,14 @@ fn renew(
         history.cite_publisher_streams(&mut ctx);
         let body = lease_body(history, ctx.authored_at_ms, length_ms);
         author_lease(&ctx, &identity.signing_key, body).map_err(|_| ChainError::Unconfirmed)
-    });
+    })
+    .await;
     match signed {
         Ok(_) => {
-            if let Some(tip) = tip.get() {
+            let tip = *tip
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(tip) = tip {
                 noted().insert(key, tip);
             }
             Ok(())

@@ -37,7 +37,36 @@ pub(crate) fn store_for(host: &Host, database_id: &str) -> Option<Arc<FoldDB>> {
 
 /// Materialize `database_id`'s history winners and heal any `dirty_keys` left
 /// behind by a previously failed unsigned-write rollback.
+///
+/// A shared database this node owns captures its own writes. Its history first
+/// takes every entry the store committed, so no winner is older than the store,
+/// and the winners are written as a replay, which the store does not capture:
+/// they are signed already.
 pub(super) async fn rematerialize(
+    histories: &HistoryMap,
+    database_id: &str,
+    store: &FoldDB,
+    home: &Path,
+    client: Option<&RelayClient>,
+    sealer: Option<&Sealer>,
+) -> Result<(), String> {
+    let runtime = store.db_ops().native_runtime();
+    let now = Box::pin(rematerialize_now(
+        histories,
+        database_id,
+        store,
+        home,
+        client,
+        sealer,
+    ));
+    if !runtime.captures_accepted() {
+        return now.await;
+    }
+    super::owned_capture::fold_committed(histories, home, database_id, &runtime)?;
+    runtime.replay_accepted(now).await
+}
+
+async fn rematerialize_now(
     histories: &HistoryMap,
     database_id: &str,
     store: &FoldDB,
@@ -197,17 +226,11 @@ fn excluded_keys(history: &VerifiedHistory) -> std::collections::BTreeSet<(Strin
         .collect()
 }
 
-/// Record keys whose unsigned store write could not be reverted immediately,
-/// scheduling reconciliation on the next materialization turn.
-pub(crate) fn mark_dirty_keys(host: &Host, database_id: &str, keys: &[(String, String)]) {
-    super::histories_for(host).mark_dirty_keys(database_id, keys);
-}
-
 /// Bring `store` back to the history at the keys of a write whose signed
 /// entries were not all confirmed. Returns `true` when every key was reconciled
 /// immediately; on failure, records `keys` in `dirty_keys` and schedules a
 /// materialization retry so the next sync turn heals them.
-pub(crate) async fn revert_unsigned(
+pub(super) async fn revert_unsigned(
     host: &Host,
     database_id: &str,
     store: &FoldDB,
@@ -215,7 +238,18 @@ pub(crate) async fn revert_unsigned(
 ) -> bool {
     let histories = super::histories_for(host);
     let reverted = match histories.snapshot(database_id) {
-        Ok(history) => signed_history_materialize::reconcile_keys(store, &history, keys).await,
+        // The history already holds what the store goes back to: a replay.
+        Ok(history) => {
+            let runtime = store.db_ops().native_runtime();
+            let reconcile = Box::pin(signed_history_materialize::reconcile_keys(
+                store, &history, keys,
+            ));
+            if runtime.captures_accepted() {
+                runtime.replay_accepted(reconcile).await
+            } else {
+                reconcile.await
+            }
+        }
         Err(error) => Err(error),
     };
     if let Err(error) = reverted {

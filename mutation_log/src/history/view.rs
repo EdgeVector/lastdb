@@ -88,6 +88,17 @@ impl VerifiedHistory {
             .collect()
     }
 
+    /// The highest order value (`lamport`) of any accepted entry, or zero when
+    /// none is accepted. An entry signed above it is above every entry it can cite.
+    #[must_use]
+    pub fn max_lamport(&self) -> u64 {
+        self.heads
+            .values()
+            .map(|head| head.lamport)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Accepted entries that are not on `stream`, in ascending Lamport order.
     ///
     /// An entry's Lamport is above that of its predecessor and of every entry it

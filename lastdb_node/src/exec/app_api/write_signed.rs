@@ -1,5 +1,10 @@
-//! After FoldDB commits an `/v1/write` to an owned database or to the personal
-//! database, mirror it onto the signed log.
+//! The signed-log side of an `/v1/write` to a shared database.
+//!
+//! The personal database and each shared database this node owns sign a write
+//! in the commit that stores it (`crate::database_author`); after the commit
+//! the entries of a shared database are taken into its history and sync wakes.
+//! A write to a received database under a write lease is signed after its
+//! commit (`mirror_received`).
 
 use fold_db::fold_db_core::FoldDB;
 use fold_db::record_replacement::RecordTarget;
@@ -9,7 +14,7 @@ use serde_json::Value;
 use crate::exec::reply::HostError;
 use crate::host::Host;
 use crate::log_sync::owned_attachment::{OwnedFile, OwnedInline};
-use crate::log_sync::{mirror_owned_write, wake_loop, write_target, OwnedMutation};
+use crate::log_sync::{wake_loop, write_target, OwnedMutation};
 
 /// The 64-hex database id when `selector` names an owned shareable database or
 /// a received signed-log share.
@@ -196,12 +201,70 @@ pub(super) async fn attach_files(
     Ok(())
 }
 
-/// The `(schema, record key)` of each mutation, as the history names records.
-fn keys_of(signed: &[OwnedMutation]) -> Vec<(String, String)> {
-    signed
-        .iter()
-        .map(|item| (item.mutation.schema_name.clone(), item.record_key.clone()))
-        .collect()
+/// The 64-hex id of the shared database this node owns that `selector` names.
+fn owned_shareable_id(host: &Host, selector: Option<&str>) -> Option<String> {
+    let target = write_target(host, selector)?;
+    if target.personal {
+        return None;
+    }
+    crate::host::owned::find_shareable_database(&host.home, &target.id)
+        .ok()
+        .map(|entry| entry.id)
+}
+
+/// Before the commit of a write to a shared database this node owns: the store
+/// signs each mutation as it commits it, so each mutation carries what its entry
+/// says. That is the canonical key and alternates of the plan, and an attachment
+/// the write keeps, carried again so a late joiner materializes the same record.
+/// A database whose birth this node does not know yet cannot sign; such a write
+/// is stored without an entry, as before capture, and this returns `true`.
+pub(super) fn prepare_owned(
+    host: &Host,
+    selector: Option<&str>,
+    store: &FoldDB,
+    signed: &[OwnedMutation],
+    mutations: &mut [Mutation],
+) -> Result<bool, HostError> {
+    let Some(id) = owned_shareable_id(host, selector) else {
+        return Ok(false);
+    };
+    if signed.len() != mutations.len() {
+        return Err(HostError::internal(
+            "signed history plan length differs from the write list",
+        ));
+    }
+    if let Err(error) = crate::log_sync::fold_owned_committed(host, &id) {
+        tracing::warn!(
+            target: "lastdbd::log_sync",
+            %error,
+            "the history of a shared database is behind its store"
+        );
+    }
+    if !crate::log_sync::owned_can_sign(host, &id) {
+        return Ok(true);
+    }
+    for (index, (item, mutation)) in signed.iter().zip(mutations.iter_mut()).enumerate() {
+        mutation.key_value = item.mutation.key_value.clone();
+        if mutation.mutation_type == MutationType::Delete {
+            continue;
+        }
+        mutation.alternates = item.mutation.alternates.clone();
+        if mutation.file_write.is_none() {
+            if let OwnedFile::Put { marker, plain } = &item.file {
+                let write = store
+                    .db_ops()
+                    .records()
+                    .seal_record_file(plain, marker.name.clone(), marker.media_type.clone())
+                    .map_err(|error| HostError::from(error).at(index))?;
+                mutation.file = Some(marker.clone());
+                mutation.file_write = Some(write);
+            }
+        }
+        if mutation.inline_write.is_none() {
+            mutation.inline_write = item.mutation.inline_write.clone();
+        }
+    }
+    Ok(false)
 }
 
 /// A write to a received database reaches here only while a write lease covers
@@ -242,13 +305,10 @@ async fn mirror_received(
     }
 }
 
-/// Author the signed entries of an owned shareable write; a received database
-/// is signed by `mirror_received`. The personal database is not signed
-/// here: its write is already in the spool, and this wakes the sync loop.
-///
-/// The store validated and committed the write first. When its entries cannot
-/// all be signed, the unsigned records are reverted to the history, so the
-/// store never holds a record the history does not.
+/// After the commit. A write to the personal database or to a shared database
+/// this node owns is in the store's spool already, signed: the entries of a
+/// shared database go into its history, and sync wakes. A write to a received
+/// database is signed by `mirror_received`.
 pub(super) async fn mirror_committed(
     host: &Host,
     selector: Option<&str>,
@@ -256,30 +316,19 @@ pub(super) async fn mirror_committed(
     revisions: &mut [Value],
 ) -> Result<(), HostError> {
     let Some(target) = write_target(host, selector) else {
-        return mirror_received(host, selector, signed, revisions).await;
+        return Box::pin(mirror_received(host, selector, signed, revisions)).await;
     };
-    if target.personal {
-        // The commit already put the write in the spool of accepted writes, which
-        // is the upload queue of the personal database. Nothing is signed here.
-        wake_loop();
-        return Ok(());
+    if !target.personal {
+        // The write is committed and signed. When the history cannot take it
+        // now, the sender takes it from the spool before it goes up.
+        if let Err(error) = crate::log_sync::fold_owned_committed(host, &target.id) {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                %error,
+                "a committed write is in the spool but not yet in the history"
+            );
+        }
     }
-    let Err(error) = mirror_owned_write(host, &target.id, signed) else {
-        return Ok(());
-    };
-    tracing::warn!(
-        target: "lastdbd::log_sync",
-        %error,
-        "owned write was not mirrored to the signed log"
-    );
-    let keys = keys_of(signed);
-    if let Some(store) = crate::log_sync::owned_store(host, &target.id) {
-        let _ = crate::log_sync::revert_unsigned(host, &target.id, &store, &keys).await;
-    } else {
-        crate::log_sync::mark_dirty_keys(host, &target.id, &keys);
-    }
-    Err(HostError::new(
-        503,
-        "signed history mirror was not confirmed",
-    ))
+    wake_loop();
+    Ok(())
 }

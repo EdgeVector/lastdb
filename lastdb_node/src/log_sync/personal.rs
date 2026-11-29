@@ -16,6 +16,11 @@
 //!   record. The head rows live in the store, so a snapshot carries them, and a
 //!   restart replays nothing.
 //!
+//! A shared database this node owns sends its spool the same way
+//! (`send_owned`): its store signs each write in the commit, and [`outgoing`]
+//! sends the entries. It takes no snapshot and no sweep, and the entries of the
+//! other streams come in through its signed history (`pull`).
+//!
 //! A new device and a restore are the same operation as an ordinary turn: the
 //! recovery phrase gives the node key, the personal database id and the read
 //! key, and the first turn reads every stream from its first entry. The relay
@@ -34,6 +39,7 @@ mod reclaim;
 mod reclaim_count;
 mod reclaim_state;
 mod reclaim_view;
+mod send_owned;
 mod snapshot;
 mod snapshot_entry;
 mod snapshot_known;
@@ -45,6 +51,7 @@ mod snapshot_upload;
 mod verify;
 
 pub(crate) use reclaim_state::last as last_reclaim;
+pub(super) use send_owned::send_owned;
 pub(crate) use snapshot_known::known as known_snapshot;
 pub(super) use snapshot_lane::stop as stop_snapshot_lane;
 pub use snapshot_restore::{install_newest_snapshot, SnapshotBase};

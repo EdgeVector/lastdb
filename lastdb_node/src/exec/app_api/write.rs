@@ -155,6 +155,7 @@ async fn run_timed(
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
         prepare_mutations(host, &mut mutations).await?;
+        let mut unsigned = false;
         let mut signed = if shared {
             super::write_signed::plan(&store, &mutations)?
         } else {
@@ -171,8 +172,26 @@ async fn run_timed(
                 .ok_or_else(|| HostError::internal("shared write is missing its database id"))?;
             super::write_signed::attach_files(host, &database_id, &store, &mut signed, &mutations)
                 .await?;
+            unsigned = super::write_signed::prepare_owned(
+                host,
+                database.as_deref(),
+                &store,
+                &signed,
+                &mut mutations,
+            )?;
         }
-        let (receipt, phases) = measure_write_phases(commit_mutations(host, mutations)).await;
+        // A shared database whose birth this node does not have stores the write
+        // without a signed entry, as before capture.
+        let (receipt, phases) = if unsigned {
+            let runtime = store.db_ops().native_runtime();
+            runtime
+                .replay_accepted(Box::pin(measure_write_phases(commit_mutations(
+                    host, mutations,
+                ))))
+                .await
+        } else {
+            measure_write_phases(commit_mutations(host, mutations)).await
+        };
         core = phases;
         let receipt = receipt.map_err(|error| name_conflict(error, &located))?;
         let revisions: Vec<Value> = receipt
@@ -184,10 +203,15 @@ async fn run_timed(
     })
     .await?;
     let committed = Instant::now();
-    // Owned databases, leased received databases, and the personal database:
-    // mirror onto the signed log while holding `_shared_lock`.
-    super::write_signed::mirror_committed(host, database.as_deref(), &signed, &mut revisions)
-        .await?;
+    // The personal database and owned shared databases signed the write in its
+    // commit; a leased received database signs it now, while `_shared_lock` holds.
+    Box::pin(super::write_signed::mirror_committed(
+        host,
+        database.as_deref(),
+        &signed,
+        &mut revisions,
+    ))
+    .await?;
     let core_total = core.lock_wait + core.read_and_stage + core.commit;
     *times = WriteTimes {
         prepare: committed.duration_since(begun).saturating_sub(core_total),

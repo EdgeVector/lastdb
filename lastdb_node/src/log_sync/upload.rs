@@ -1,5 +1,6 @@
-//! Upload the authored log to the relay by cursor, with publish-state notes
-//! for received databases.
+//! Upload a received database's authored log to the relay by cursor, with
+//! publish-state notes. A database this node owns sends its spool instead
+//! (`personal::send_owned`).
 //!
 //! Pending entries are the log entries past `uploaded.json`. The cursor moves
 //! only after the relay acknowledges a batch. A crash between the
@@ -21,21 +22,15 @@ use super::relay::RelayClient;
 
 const BATCH: usize = 32;
 
-/// Upload one database's pending entries and record its upload position.
+/// Upload one received database's pending entries and record its upload position.
 ///
-/// `member` is true for a received database. When the relay refuses a
-/// member's entries (HTTP 403), the refusal is final for now: the database's
-/// sync status names it, the uploads wait (see [`publish_state::uploads_held`])
-/// and the turn does not fail, so the other databases keep their pace.
-pub(super) async fn upload_log(
-    client: &RelayClient,
-    host: &Host,
-    database_id: &str,
-    member: bool,
-) -> Option<String> {
-    let owned = !member;
-    let tip = member.then(|| grant_and_lease_tip(host, database_id));
-    if member && publish_state::uploads_held(database_id, tip.as_deref()) {
+/// When the relay refuses a member's entries (HTTP 403), the refusal is final
+/// for now: the database's sync status names it, the uploads wait (see
+/// [`publish_state::uploads_held`]) and the turn does not fail, so the other
+/// databases keep their pace.
+async fn upload_log(client: &RelayClient, host: &Host, database_id: &str) -> Option<String> {
+    let tip = grant_and_lease_tip(host, database_id);
+    if publish_state::uploads_held(database_id, Some(tip.as_str())) {
         if let Ok(found) = history_store::pending(&host.home, database_id, 0) {
             let (head, confirmed) = (found.log_len as u64, found.uploaded as u64);
             publish_state::note_pending(database_id, head.saturating_sub(confirmed));
@@ -44,38 +39,30 @@ pub(super) async fn upload_log(
         }
         return None;
     }
-    if member {
-        if let Some(message) = cannot_deposit(host, database_id) {
-            // The fact is enough: unsent entries and a role the relay takes
-            // nothing from. No request is made, so there is nothing to retry.
-            let (head, confirmed, oldest) =
-                pending_upload_state(&host.home, database_id, Some(&message));
-            publish_state::note_pending(database_id, head.saturating_sub(confirmed));
-            host.cloud_sync.record_upload(
-                database_id,
-                head,
-                confirmed,
-                Some(message),
-                oldest,
-                false,
-            );
-            return None;
-        }
+    if let Some(message) = cannot_deposit(host, database_id) {
+        // The fact is enough: unsent entries and a role the relay takes
+        // nothing from. No request is made, so there is nothing to retry.
+        let (head, confirmed, oldest) =
+            pending_upload_state(&host.home, database_id, Some(&message));
+        publish_state::note_pending(database_id, head.saturating_sub(confirmed));
+        host.cloud_sync
+            .record_upload(database_id, head, confirmed, Some(message), oldest, false);
+        return None;
     }
-    let result = drain_log(client, &host.home, database_id, owned).await;
+    let result = drain_log(client, &host.home, database_id).await;
     match result {
         Ok(uploaded) => {
             let (head, confirmed, _) = pending_upload_state(&host.home, database_id, None);
             let pending = head.saturating_sub(confirmed);
             publish_state::note_pending(database_id, pending);
             host.cloud_sync
-                .record_upload(database_id, head, confirmed, None, None, owned);
+                .record_upload(database_id, head, confirmed, None, None, false);
             if uploaded {
                 publish_state::note_confirmed(database_id, pending);
             }
             None
         }
-        Err(err) if member && err.contains("HTTP 403") => {
+        Err(err) if err.contains("HTTP 403") => {
             let message = refusal_message(host, database_id, &err);
             tracing::warn!(
                 target: "lastdbd::log_sync",
@@ -95,7 +82,7 @@ pub(super) async fn upload_log(
                 false,
             );
             publish_state::note_failure(database_id, &err);
-            publish_state::hold_uploads(database_id, tip);
+            publish_state::hold_uploads(database_id, Some(tip));
             None
         }
         Err(err) => {
@@ -114,7 +101,7 @@ pub(super) async fn upload_log(
                 confirmed,
                 Some(err.clone()),
                 oldest,
-                owned,
+                false,
             );
             publish_state::note_failure(database_id, &err);
             Some(err)
@@ -163,24 +150,26 @@ pub(super) async fn upload_received_logs(host: &Host, client: &RelayClient) -> b
         if mutation_log::DatabaseId::from_hex(share.id.as_str()).is_err() {
             continue;
         }
-        if upload_log(client, host, share.id.as_str(), true)
-            .await
-            .is_some()
-        {
+        if upload_log(client, host, share.id.as_str()).await.is_some() {
             all_ok = false;
         }
     }
     all_ok
 }
 
-/// True when any owned shareable database (or received share when
-/// `include_received` is true) still has unheld log entries past `uploaded.json`.
+/// True when any owned shareable database still has entries in its spool past
+/// the relay's acknowledgement, or (when `include_received` is true) a received
+/// share still has unheld log entries past `uploaded.json`.
 pub(super) fn shareable_uploads_pending(host: &Host, include_received: bool) -> bool {
     for database in crate::host::owned::registered_databases(&host.home) {
         if database.kind != "shareable" {
             continue;
         }
-        if database_pending(&host.home, &database.id) {
+        let Some(store) = super::materialize::store_for(host, &database.id) else {
+            continue;
+        };
+        let status = store.db_ops().native_runtime().accepted_status();
+        if status.head > status.acked && !status.gap && !status.snapshot_required {
             return true;
         }
     }
@@ -301,12 +290,7 @@ fn database_pending(home: &Path, database_id: &str) -> bool {
 
 /// Upload until the cursor reaches the log head. Returns whether any batch
 /// was sent to the relay.
-async fn drain_log(
-    client: &RelayClient,
-    home: &Path,
-    database_id: &str,
-    publisher: bool,
-) -> Result<bool, String> {
+async fn drain_log(client: &RelayClient, home: &Path, database_id: &str) -> Result<bool, String> {
     let mut uploaded = false;
     loop {
         let found = history_store::pending(home, database_id, BATCH)?;
@@ -325,12 +309,14 @@ async fn drain_log(
             .zip(&paths)
             .map(|(sha, path)| (sha.as_str(), path.as_path()))
             .collect();
-        let transport = if publisher {
-            super::send::publisher_transport(client, database_id, chunk).await?
-        } else {
-            super::send::Transport::Inline
-        };
-        super::send::send_batch(client, database_id, chunk, &uploads, transport).await?;
+        super::send::send_batch(
+            client,
+            database_id,
+            chunk,
+            &uploads,
+            super::send::Transport::Inline,
+        )
+        .await?;
         history_store::store_uploaded(home, database_id, found.uploaded + chunk.len())?;
         record_files::gc_staged(home, database_id, &files);
         uploaded = true;

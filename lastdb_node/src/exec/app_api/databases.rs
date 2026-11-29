@@ -77,7 +77,9 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
     let body = object(&req.body)?;
     let action = required_string(&body, "action")?;
     if super::databases_chain::handles(action) {
-        return super::databases_chain::run(action, &body, ctx, host);
+        // The chain actions sign through the store; their futures are large, so
+        // they live on the heap rather than in this route's state.
+        return Box::pin(super::databases_chain::run(action, &body, ctx, host)).await;
     }
     let call = build(action, &body, req, host)?;
     // declare_schema uses the admin budget the owner route uses. The route

@@ -1,4 +1,5 @@
-//! Send the entries of the spool to the relay.
+//! Send the entries of the spool to the relay: the personal database's, and
+//! those of each shared database this node owns.
 //!
 //! Every commit lands in the spool before the caller is told, and it lands
 //! there finished: the store made the write the next entry of this device's
@@ -176,6 +177,12 @@ async fn drain(
                 Some(entry.header().authored_at_ms),
             )
         });
+        // A shared database's history takes its entries before the relay does,
+        // from the read of this batch: the node reads its spool only to send it.
+        if ctx.owned {
+            crate::log_sync::owned_capture::fold_sent(ctx.host, &ctx.database_id, &batch.entries)
+                .map_err(|err| (err, first))?;
+        }
         finish(ctx, client, &batch, &mut birth_known, &mut relay_head)
             .await
             .map_err(|err| (err, first))?;

@@ -7,16 +7,21 @@
 //! the same bytes and never equivocates against a copy already on a relay.
 
 use app_identity_crypto::SigningKey;
+use hkdf::Hkdf;
 use mutation_log::{
     author_birth, birth_proof_bytes, encode_signature_b64url, position_of, AcceptedMeta, AuthorCtx,
     DatabaseId, DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
 };
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 
 use crate::author_identity::AuthorIdentity;
 use crate::profile::private_fs as disk;
 
 const LIMIT: usize = 4096;
+/// The `info` of the birth device of a shared database is this prefix and the
+/// 64 hex characters of the database id.
+const OWNED_BIRTH_DEVICE_PREFIX: &[u8] = b"lastdb:owned-database:v1:birth-device:";
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct BirthMaterial {
@@ -129,4 +134,42 @@ pub(crate) fn personal(
         entry: entry.clone(),
     };
     Ok((entry, meta, hash))
+}
+
+/// The device id of the stream that holds only the birth of a shared database
+/// this node owns. The data stream of each device starts at its own first entry,
+/// so the birth needs a stream of its own. It comes from the node seed and the
+/// database id, so every device of the owner names the same stream.
+pub(crate) fn owned_birth_device(node_seed: &[u8; 32], database_id: &str) -> DeviceId {
+    let mut out = [0u8; 32];
+    Hkdf::<Sha256>::new(None, node_seed)
+        .expand(
+            &[OWNED_BIRTH_DEVICE_PREFIX, database_id.as_bytes()].concat(),
+            &mut out,
+        )
+        .expect("32 bytes is a valid HKDF-SHA256 output length");
+    DeviceId::from_bytes(out)
+}
+
+/// The signed birth of a shared database this node minted, on its birth device,
+/// and its hash. The entry is a pure function of the birth material and the
+/// seed, so it is the same each time.
+pub(crate) fn owned(
+    material: &BirthMaterial,
+    node_seed: &[u8; 32],
+    database_id: &str,
+    identity: &AuthorIdentity,
+) -> Result<(SignedEntry, EntryHash), String> {
+    let ctx = AuthorCtx {
+        database_id: DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?,
+        node_key: identity.node_key,
+        device_id: owned_birth_device(node_seed, database_id),
+        stream_head: None,
+        seen_heads: Vec::new(),
+        seen_lamports: Vec::new(),
+        authored_at_ms: material.authored_at_ms,
+    };
+    let entry = entry(material, &ctx, identity)?;
+    let hash = mutation_log::entry_hash(&entry).map_err(|e| e.to_string())?;
+    Ok((entry, hash))
 }
