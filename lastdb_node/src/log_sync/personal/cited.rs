@@ -189,9 +189,9 @@ async fn grant_stubs(store: &FoldDB) -> Result<Vec<Stub>, String> {
 /// The grants of the database, folded as the owner's history folds them.
 pub(super) async fn grant_state(store: &FoldDB) -> Result<GrantState, String> {
     let stubs = grant_stubs(store).await?;
-    Ok(GrantState::rebuild_from(stubs.iter().filter_map(|stub| {
-        stub.grant.as_ref().map(|body| (stub.position(), body))
-    })))
+    Ok(GrantState::rebuild_from(
+        stubs.iter().filter_map(|stub| stub.grant.as_ref()),
+    ))
 }
 
 /// The key (hex) of every member that any grant let propose. Their streams hold
@@ -208,18 +208,5 @@ pub(super) async fn proposers(store: &FoldDB) -> Result<BTreeSet<String>, String
             }) => Some(key.to_hex()),
             _ => None,
         })
-        .collect())
-}
-
-/// The device id (hex) of every device of `owner` that signed a grant.
-pub(super) async fn grant_devices(
-    store: &FoldDB,
-    owner: NodeKey,
-) -> Result<BTreeSet<String>, String> {
-    let stubs = grant_stubs(store).await?;
-    Ok(stubs
-        .iter()
-        .filter(|stub| stub.node_key == owner)
-        .map(|stub| stub.device_id.to_hex())
         .collect())
 }

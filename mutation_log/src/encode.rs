@@ -15,7 +15,7 @@
 //!   `payload`(u32+bytes) · `flags` u8 (bit0=file, bit1=incorporated_from,
 //!   bit2=grant_at) · optionals in that bit order
 //! - **grant:** grantee tag (0=any / 1+node_key32) · `role` u8 ·
-//!   cutoffs (`u16` count + `device_id`(32)·`writer_seq`(u64)·`entry_hash`(32)×) ·
+//!   `u16` zero (a retired list; always empty) ·
 //!   when `until_ms` is present, `1` u8 · `until_ms` u64. A grant without it keeps its original bytes.
 //! - **schema:** `namespace`(u16+utf8) · `definition`(u32+bytes, UTF-8 JSON)
 //! - **blob_delete:** `sha256`(32)
@@ -30,7 +30,7 @@
 
 use crate::entry::{
     BundleBody, DataBody, DeviceHead, GrantBody, HeadsBody, IncorporatedFrom, MutationFileRef,
-    RelaysBody, RevocationCutoff, SchemaBody, SignedEntry, SnapshotBody,
+    RelaysBody, SchemaBody, SignedEntry, SnapshotBody,
 };
 use crate::ids::Hex32;
 use crate::kinds::Grantee;
@@ -163,23 +163,12 @@ fn encode_grant(buf: &mut Vec<u8>, body: &GrantBody) -> Result<(), EncodeError> 
         buf.extend_from_slice(key.as_bytes());
     }
     buf.push(body.role.wire_byte());
-    encode_cutoffs(buf, &body.cutoffs)?;
+    // The grant layout keeps a retired list's count, always zero, so a grant's
+    // signed bytes do not change.
+    put_u16(buf, 0);
     if let Some(until_ms) = body.until_ms {
         buf.push(1);
         put_u64(buf, until_ms);
-    }
-    Ok(())
-}
-
-fn encode_cutoffs(buf: &mut Vec<u8>, cutoffs: &[RevocationCutoff]) -> Result<(), EncodeError> {
-    if cutoffs.len() > 256 {
-        return Err(EncodeError::TooManyCutoffs);
-    }
-    put_u16(buf, cutoffs.len() as u16);
-    for c in cutoffs {
-        buf.extend_from_slice(&c.device_id.to_bytes());
-        put_u64(buf, c.writer_seq);
-        buf.extend_from_slice(c.entry_hash.as_bytes());
     }
     Ok(())
 }

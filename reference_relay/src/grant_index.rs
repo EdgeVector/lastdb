@@ -1,11 +1,9 @@
 //! Per-database publisher and folded grant state, derived from signed birth/grant entries.
+//! Grants only add: the fold is a union, and a grant ends only when its `until_ms` passes.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
-use mutation_log::{
-    position_of, DatabaseId, DeviceId, GrantBody, GrantState, NodeKey, RecordPosition, Role,
-    SignedEntry,
-};
+use mutation_log::{DatabaseId, GrantState, NodeKey, Role, SignedEntry};
 
 pub(crate) use mutation_log::VerifiedBirth as Birth;
 
@@ -13,7 +11,6 @@ use crate::store::now_ms;
 
 struct DbGrants {
     birth: Birth,
-    grants: BTreeMap<(DeviceId, u64), (RecordPosition, GrantBody)>,
     state: GrantState,
 }
 
@@ -28,14 +25,14 @@ impl GrantIndex {
         self.dbs.get(db).map(|d| d.birth)
     }
 
-    /// Current non-revoked member role for `key`, by this relay's clock: `None` once the
+    /// Strongest member role of `key` in force by this relay's clock: `None` once every
     /// grant's `until_ms` has passed.
     pub(crate) fn role_of(&self, db: &DatabaseId, key: &NodeKey) -> Option<Role> {
         self.dbs.get(db)?.state.role_at(key, now_ms())
     }
 
-    /// A member's explicit grant takes precedence over the public read grant. A grant whose
-    /// `until_ms` has passed by this relay's clock gives no read.
+    /// A member grant or the public read grant in force by this relay's clock. A grant whose
+    /// `until_ms` has passed gives no read.
     pub(crate) fn may_read(&self, db: &DatabaseId, key: &NodeKey) -> bool {
         self.dbs
             .get(db)
@@ -46,21 +43,15 @@ impl GrantIndex {
     pub(crate) fn install_birth(&mut self, db: DatabaseId, birth: Birth) {
         self.dbs.entry(db).or_insert_with(|| DbGrants {
             birth,
-            grants: BTreeMap::new(),
             state: GrantState::empty(),
         });
     }
 
-    /// Fold one verified publisher grant entry. Replays of the same entry are idempotent.
+    /// Fold one verified publisher grant entry. The union makes a replay idempotent.
     pub(crate) fn apply_grant(&mut self, db: &DatabaseId, entry: &SignedEntry) {
-        let (Some(dbg), SignedEntry::Grant { header, body, .. }) = (self.dbs.get_mut(db), entry)
-        else {
+        let (Some(dbg), SignedEntry::Grant { body, .. }) = (self.dbs.get_mut(db), entry) else {
             return;
         };
-        dbg.grants.insert(
-            (header.device_id, header.writer_seq),
-            (position_of(entry), body.clone()),
-        );
-        dbg.state = GrantState::rebuild_from(dbg.grants.values().map(|(p, b)| (*p, b)));
+        dbg.state.apply_grant(body);
     }
 }

@@ -247,13 +247,12 @@ impl VerifiedHistory {
     }
 
     fn rebuild_grants(&mut self) {
-        self.grants = GrantState::rebuild_from(self.accepted.values().filter_map(|m| {
-            if m.is_publisher {
-                m.grant_body.as_ref().map(|b| (m.position, b))
-            } else {
-                None
-            }
-        }));
+        self.grants = GrantState::rebuild_from(
+            self.accepted
+                .values()
+                .filter(|m| m.is_publisher)
+                .filter_map(|m| m.grant_body.as_ref()),
+        );
     }
 
     pub(crate) fn drop_pending_hash(&mut self, hash: &EntryHash) {

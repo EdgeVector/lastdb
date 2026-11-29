@@ -156,7 +156,8 @@ async fn plan(
     let key = (namespace.clone(), canon_key);
     signed_history_materialize::reconcile_keys(store, &history, std::slice::from_ref(&key)).await?;
     let standing = Standing {
-        role: history.grants().role_of(&proposer),
+        // The role in force when the member signed the proposal.
+        role: history.grants().role_at(&proposer, entry.header().lamport),
         winner: history
             .records()
             .get(&key)

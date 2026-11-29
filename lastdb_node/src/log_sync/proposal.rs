@@ -200,7 +200,10 @@ fn require_submitter(history: &VerifiedHistory, node_key: &NodeKey) -> Result<()
     if history.owner().is_none() || history.pending_len() > 0 {
         return Err(ChainError::Unconfirmed);
     }
-    match history.grants().role_of(node_key) {
+    match history
+        .grants()
+        .role_at(node_key, super::chain_grant::now_ms())
+    {
         Some(Role::Submit | Role::Write) => Ok(()),
         _ => Err(ChainError::Forbidden(
             "this member cannot submit this shared mutation",

@@ -1,21 +1,28 @@
-//! B. Write grant → proposal → incorporation / not accepted → on-chain revoke.
+//! B. Write grant with an end → proposal → incorporation / not accepted → the end passes.
 //!
 //! A member with a write grant signs proposals. A proposal joins the member's
 //! chain and changes no record. A member-signed direct entry is rejected with
 //! or without a grant. Only the publisher's incorporation entry changes the
-//! record. After the revoke, the member's next proposal is rejected, on the
-//! same device and on a new one, and the relay returns 403 for its append.
+//! record. Grants only add and there is no revoke: access ends only when the
+//! grant's `until_ms` passes. After it passes, the member's next proposal is
+//! rejected, on the same device and on a new one, and the relay returns 403
+//! for its append.
+
+use std::time::Duration;
 
 use mutation_log::{SignedEntry, StreamKind};
 
 use super::fixture::{Fixture, KEY, NAMESPACE};
-use crate::device::{must_accept, random_device_id, stream_head_of, Device};
+use crate::device::{now_ms, random_device_id, stream_head_of, Device};
 use crate::relay::{RelayClient, RelayHandle};
 
 const DIRECT: &str = "only the publisher signs direct entries";
+/// How long the member's grant lasts. The steps before the end take far less.
+const GRANT_MS: u64 = 5_000;
 
 pub async fn run(relay: &RelayHandle) -> Result<String, String> {
-    let mut fx = Fixture::new()?;
+    let mut fx = Fixture::with_grant_end(Some(GRANT_MS))?;
+    let until = grant_end(&fx)?;
     let db = fx.birth.database_id.to_hex();
     let owner_client = RelayClient::new(&relay.base_url, &fx.owner);
     let member_client = RelayClient::new(&relay.base_url, &fx.member);
@@ -43,14 +50,18 @@ pub async fn run(relay: &RelayHandle) -> Result<String, String> {
     member_client
         .append(&db, std::slice::from_ref(&refused))
         .await?;
+    owner_client.append(&db, &[incorporation, decline]).await?;
 
-    let revoke = fx.revoke()?;
-    owner_client
-        .append(&db, &[incorporation, decline, revoke])
-        .await?;
-    reject_after_revoke(&mut fx, &db, relay).await?;
+    reject_after_end(&mut fx, &db, relay, until).await?;
     fx.expect_record(Some(b"ok"))?;
-    Ok("proposal joins the chain and changes no record; member direct entry rejected; record changes only by publisher incorporation; not accepted proposal leaves it unchanged; after revoke proposals are rejected and relay 403s the append".into())
+    Ok("proposal joins the chain and changes no record; member direct entry rejected; record changes only by publisher incorporation; not accepted proposal leaves it unchanged; after the grant's end proposals are rejected and relay 403s the append".into())
+}
+
+fn grant_end(fx: &Fixture) -> Result<u64, String> {
+    match &fx.grant {
+        SignedEntry::Grant { body, .. } => body.until_ms.ok_or_else(|| "grant has no end".into()),
+        _ => Err("fixture grant is not a grant entry".into()),
+    }
 }
 
 /// A member direct entry is rejected by AcceptEntry: only the publisher signs
@@ -63,38 +74,30 @@ fn reject_direct(fx: &mut Fixture) -> Result<(), String> {
     fx.expect_record(None)
 }
 
-async fn reject_after_revoke(
+async fn reject_after_end(
     fx: &mut Fixture,
     db: &str,
     relay: &RelayHandle,
+    until: u64,
 ) -> Result<(), String> {
-    fx.clock += 1;
-    let citing_all = author_citing_window(
-        &fx.member_hist,
-        &fx.member,
-        fx.birth.database_id,
-        fx.clock,
-        KEY,
-        b"honest-late",
-    )?;
-    fx.expect_unauthorized(citing_all, "proposal requires")?;
-
+    // A proposal signed at or after the end is not authorized by the grant it cites.
+    fx.clock = fx.clock.max(until);
     let late = fx.author(StreamKind::Proposal, true, KEY, b"late")?;
+    fx.expect_unauthorized(late.clone(), "proposal requires")?;
+
+    // The relay ends the member's access by its own clock.
+    let wait = until.saturating_sub(now_ms()) + 250;
+    tokio::time::sleep(Duration::from_millis(wait)).await;
     let client = RelayClient::new(&relay.base_url, &fx.member);
     expect_forbidden(&client, db, &late).await?;
-    must_accept(&mut fx.member_hist, late.clone())?;
-    must_accept(&mut fx.owner_hist, late.clone())?;
-    fx.expect_record(Some(b"ok"))?;
     if fx
         .owner_hist
         .grants()
-        .role_of(&fx.member.node_key)
+        .role_at(&fx.member.node_key, now_ms())
         .is_some()
     {
-        return Err("revoked member still holds a current role".into());
+        return Err("the member still holds a role after its grant ended".into());
     }
-    fx.decline(&late)?;
-    fx.expect_decision(&late, false, true)?;
 
     let new_device = Device {
         signing_key: fx.member.signing_key.clone(),

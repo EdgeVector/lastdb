@@ -42,7 +42,7 @@ the limit. Failures print `{"ok": false, "error": "..."}` and exit 1.
 ```json
 {"ok": true, "error": null, "upload_seconds": 0.0, "restore_seconds": 0.0, "limit_seconds": 60.0,
  "bytes_uploaded": 0, "record_text_bytes": 0, "records": 6400, "member_records": 1, "bundles": 7,
- "roles": ["read", "write", "revoked"], "grant_revoke_ok": true, "revoked_http_status": 403,
+ "roles": ["read", "write", "submit"], "grant_end_ok": true, "ended_http_status": 403,
  "streams_discovered": 3, "history_seconds": 0.0, "materialize_seconds": 0.0,
  "generate_encrypt_cpu_seconds": 0.0, "database_id": "<64 hex>",
  "cleanup": {"ok": true, "error": null, "blobs_dropped": 7, "released_bytes": 0, "databases": [
@@ -93,7 +93,7 @@ carries `streams_steps` (the step names that passed, or `null`) and `blob_file_s
 - `LASTDB_RELAY_E2E_STREAMS=true` runs its own publisher, reader, member and stranger on its own database and proves
   `log.streams`: `streams_empty_writer`, `streams_two_devices`, `streams_granted_callers_list`,
   `streams_head_advances`, `streams_contiguous_head` (a gap keeps the head back; filling it moves it),
-  `streams_nongrantee_refused` and `streams_revoked_refused` (each refused with the same 403 code and field as an
+  `streams_nongrantee_refused` and `streams_ended_refused` (after the member's read grant ends; each refused with the same 403 code and field as an
   all-devices `log.read`). `streams_contiguous_head` appends seq 1 and 3 before seq 2, which a relay that enforces
   gapless appends refuses; such a relay must skip that step.
 - `LASTDB_RELAY_E2E_BLOB_FILE_BYTES=<n>` generates an `n`-byte file in the work dir, puts it with `blob.put`
@@ -106,13 +106,14 @@ carries `streams_steps` (the step names that passed, or `null`) and `blob_file_s
   `POST\n<path>\n1\n<node_key>\n<database_id>\n<body_sha256>\n<issued_at>\n<nonce>` with headers
   `X-LastDB-Relay-Protocol`, `-Node-Key`, `-Database-Id`, `-Device-Id`, `-Issued-At` (unix seconds), `-Nonce`,
   `-Signature`. The device id is a Hex32 (64 hex) in headers, JSON, and signed bytes; it is not signed in the request.
-- Roles used: `read` (the restoring node), `write` (a member), `revoked` (that member after the revoke). The
-  publisher writes directly.
-- Grant and revoke: the publisher grants `write` to a member, the member reads the publisher stream, checks it with
+- Roles used: `read` (the restoring node), `write` (a member, with a grant that ends), `submit`. The
+  publisher writes directly. Grants only add and there is no revoke: access ends only when a grant's `until_ms`
+  passes.
+- Grant end: the publisher grants `write` to a member until 45 s after the start, the member reads the publisher stream, checks it with
   AcceptEntry, and appends one proposal. A proposal from a `read` member, and a bundle entry and a `blob.put` from
   a `submit` member, must get HTTP 403. Only the publisher signs entries that count. The publisher then appends an incorporation (a direct entry that cites the proposal)
-  and a `revoke` grant. Once the revoke is stored, the member's next proposal `log.append` and `blob.put` must both
-  get HTTP 403 (`grant_revoke_ok`). The member's proposal stays stored, and its record survives the restore because
+  and the bundles. Once the grant's end has passed (plus 5 s for the clock difference with the relay), the member's
+  next proposal `log.append` and `blob.put` must both get HTTP 403 (`grant_end_ok`). The member's proposal stays stored, and its record survives the restore because
   the publisher incorporated it.
 - Blobs follow `blob.put` begin, presigned PUT, commit, then the `bundle` entry is appended; readers use
   `blob.get` and a presigned GET.

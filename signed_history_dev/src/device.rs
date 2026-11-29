@@ -3,9 +3,9 @@
 use app_identity_crypto::{hex_lower, sign, SigningKey};
 use mutation_log::{
     author_birth, author_data, author_grant, birth_proof_bytes, data_record,
-    encode_signature_b64url, entry_hash, grant_raise, grant_reduce, AcceptOutcome, AuthorCtx,
-    DatabaseId, DeviceId, EntryHash, Grantee, Hex32, NodeKey, RejectReason, Role, SignedEntry,
-    StreamHead, StreamKind, VerifiedHistory,
+    encode_signature_b64url, entry_hash, AcceptOutcome, AuthorCtx, DatabaseId, DeviceId, EntryHash,
+    GrantBody, Grantee, Hex32, NodeKey, RejectReason, Role, SignedEntry, StreamHead, StreamKind,
+    VerifiedHistory,
 };
 use rand::RngCore;
 
@@ -189,33 +189,22 @@ pub fn owner_write(
     Ok(entry)
 }
 
-/// Publisher grant raise (first grant, no cutoffs).
+/// Publisher `write` grant for `member`, ending at `until_ms` (exclusive) when given.
 pub fn owner_grant_write(
     history: &mut VerifiedHistory,
     owner: &Device,
     database_id: DatabaseId,
     member: NodeKey,
     authored_at_ms: u64,
+    until_ms: Option<u64>,
 ) -> Result<SignedEntry, String> {
     let head = stream_head_of(history, owner);
     let ctx = owner.author_ctx(database_id, head, Vec::new(), Vec::new(), authored_at_ms);
-    let body = grant_raise(Grantee::Member(member), Role::Write);
-    let entry = author_grant(&ctx, &owner.signing_key, body).map_err(|e| e.to_string())?;
-    must_accept(history, entry.clone())?;
-    Ok(entry)
-}
-
-/// Publisher revoke. The entry format still carries cutoffs; nothing reads them.
-pub fn owner_revoke(
-    history: &mut VerifiedHistory,
-    owner: &Device,
-    database_id: DatabaseId,
-    member: NodeKey,
-    authored_at_ms: u64,
-) -> Result<SignedEntry, String> {
-    let head = stream_head_of(history, owner);
-    let ctx = owner.author_ctx(database_id, head, Vec::new(), Vec::new(), authored_at_ms);
-    let body = grant_reduce(Grantee::Member(member), Role::Revoked, Vec::new());
+    let body = GrantBody {
+        grantee: Grantee::Member(member),
+        role: Role::Write,
+        until_ms,
+    };
     let entry = author_grant(&ctx, &owner.signing_key, body).map_err(|e| e.to_string())?;
     must_accept(history, entry.clone())?;
     Ok(entry)

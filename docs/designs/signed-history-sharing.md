@@ -90,7 +90,7 @@ These files belong to shared databases. The personal database uses none of them:
 
 ## What is not built
 
-- Member direct writes. They are retired (design `design-lastdb-cloud-definitive`, decision D9): a member changes records only through proposals, and there is no `lease` entry kind. A grant entry still carries a `cutoffs` field because the signed bytes include it; nothing reads it.
+- Member direct writes. They are retired (design `design-lastdb-cloud-definitive`, decision D9): a member changes records only through proposals, and there is no `lease` entry kind. There is no revoke either: grants only add, and a grant ends only when its `until_ms` passes (Tom, 2026-11-28).
 
 ## Files (built)
 

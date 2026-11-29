@@ -451,6 +451,7 @@ export interface DatabasesListRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -475,6 +476,7 @@ export interface DatabasesCreateRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -498,6 +500,7 @@ export interface DatabasesAcceptLinkRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -519,6 +522,7 @@ export interface DatabasesSchemasRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -542,18 +546,21 @@ export interface DatabasesDeclareRequest {
   include_definition_ids?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
 }
 
-/** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
+/** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Grants only add: the grantee holds the strongest role among its grants in force, and a grant ends only when its until_ms passes. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
 export interface DatabasesGrantRequest {
   action: 'grant';
   database?: DatabaseSelector;
   /** 64 lowercase hex characters (a node key), or any. */
   grantee: string;
   role: 'read' | 'submit' | 'write';
+  /** When the grant ends, in milliseconds since the epoch (exclusive). It must be in the future. Absent: the grant never ends. Integer. Minimum 1. */
+  until_ms?: number;
   name?: never;
   kind?: never;
   sharingMode?: never;
@@ -565,29 +572,6 @@ export interface DatabasesGrantRequest {
   intent?: never;
   retention?: never;
   app_id?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
-}
-
-/** Append a publisher-signed revoke for a member key. Its cutoffs name the grantee device streams this node holds. Devices not named fold to cutoff 0. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
-export interface DatabasesRevokeRequest {
-  action: 'revoke';
-  database?: DatabaseSelector;
-  /** 64 lowercase hex characters. */
-  grantee: string;
-  name?: never;
-  kind?: never;
-  sharingMode?: never;
-  databaseId?: never;
-  link?: never;
-  include_full?: never;
-  include_definition_ids?: never;
-  schema?: never;
-  intent?: never;
-  retention?: never;
-  app_id?: never;
-  role?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -610,6 +594,7 @@ export interface DatabasesGrantsRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -632,6 +617,7 @@ export interface DatabasesHeadsRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -654,6 +640,7 @@ export interface DatabasesRelaysRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -676,6 +663,7 @@ export interface DatabasesBootstrapRelayRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -698,6 +686,7 @@ export interface DatabasesShareLinkRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -723,6 +712,7 @@ export interface DatabasesSubmitRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutationId?: never;
 }
 
@@ -746,6 +736,7 @@ export interface DatabasesChangeRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutationId?: never;
 }
 
@@ -766,12 +757,13 @@ export interface DatabasesStatusRequest {
   app_id?: never;
   grantee?: never;
   role?: never;
+  until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
 }
 
 /** One action. A field from another action is invalid_request. */
-export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRevokeRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesSubmitRequest | DatabasesChangeRequest | DatabasesStatusRequest;
+export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesSubmitRequest | DatabasesChangeRequest | DatabasesStatusRequest;
 
 /** Folded access of this node on a received signed-log database. Omitted when no history is held or the key has no active grant. */
 export interface DatabasesSelfAccess {
@@ -834,7 +826,7 @@ export interface DatabasesDeclareReply {
   [key: string]: unknown;
 }
 
-/** grant and revoke. role is revoked after a revoke. entryHash and writerSeq name the signed entry on this node's publisher stream. */
+/** grant. entryHash and writerSeq name the signed entry on this node's publisher stream. untilMs echoes until_ms when the grant has an end. */
 export interface DatabasesGrantReply {
   ok: boolean;
   user_hash: string;
@@ -843,17 +835,21 @@ export interface DatabasesGrantReply {
   entryHash: string;
   /** Integer. Minimum 1. */
   writerSeq: number;
-  role: 'read' | 'submit' | 'write' | 'revoked';
+  role: 'read' | 'submit' | 'write';
+  /** Integer. Minimum 1. */
+  untilMs?: number;
   [key: string]: unknown;
 }
 
 export interface DatabasesGrantMember {
   /** 64 lowercase hex characters. */
   nodeKey: string;
-  role: 'read' | 'submit' | 'write' | 'revoked';
+  role: 'read' | 'submit' | 'write';
+  /** When every grant of this role or stronger ends. Absent: one of them never ends. Integer. Minimum 1. */
+  untilMs?: number;
 }
 
-/** The folded grants. Explicitly revoked members appear with role revoked; never-granted keys are absent. any is present only for public read. entryHash and writerSeq name the latest signed grant. */
+/** The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entryHash and writerSeq name the latest signed grant. */
 export interface DatabasesGrantsReply {
   ok: boolean;
   user_hash: string;

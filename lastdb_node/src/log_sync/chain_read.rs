@@ -63,15 +63,24 @@ fn received_id(host: &Host, selector: &str) -> Result<String, ChainError> {
 }
 
 /// `{databaseId, members, any?, entryHash?, writerSeq?}` from the folded grants.
+/// Each member has its strongest role in force now, and `untilMs` when every
+/// grant of that role or stronger ends.
 pub(crate) fn grants(host: &Host, selector: &str) -> Result<Value, ChainError> {
+    let now = crate::log_sync::chain_grant::now_ms();
     with_history(host, selector, |id, history| {
-        let members: Vec<Value> = history
-            .grants()
-            .members()
-            .map(|(key, role)| json!({ "nodeKey": key.to_hex(), "role": role }))
+        let folded = history.grants();
+        let members: Vec<Value> = folded
+            .members_at(now)
+            .map(|(key, role)| {
+                let mut member = json!({ "nodeKey": key.to_hex(), "role": role });
+                if let Some(Some(end)) = folded.end_of(&key, role) {
+                    member["untilMs"] = json!(end);
+                }
+                member
+            })
             .collect();
         let mut out = json!({ "databaseId": id, "members": members });
-        if let Some(role) = history.grants().any_role() {
+        if let Some(role) = folded.any_role_at(now) {
             out["any"] = json!(role);
         }
         if let Some(tip) = history.latest_grant() {

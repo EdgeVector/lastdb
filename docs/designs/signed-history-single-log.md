@@ -115,9 +115,9 @@ A FoldDB record revision is a hash of the node's local write stamp, so two nodes
 
 Each history record also keeps its creator: the writer of the earliest accepted write to the key by position, whoever wins now. A member may replace or delete only a record it created, so the publisher applies a replace or delete proposal only when the proposer is the creator. Ownership does not change when another writer, such as the publisher moderating a comment, becomes the winner. FoldDB `created_by` and `updated_by` still carry the winner, which is what the direct-write convergence check needs.
 
-## Role reductions
+## Grants only add
 
-A publisher role reduction or revoke carries a `cutoffs` field for each device stream of the grantee, because the signed bytes include it. Nothing reads it: a member's entries are proposals, and a proposal is checked against the member's current role (`submit` or `write`), so a revoked member cannot propose even when its `seen_heads` cite an older grant. See `signed-history-sharing.md`.
+There is no revoke and no role reduction (Tom, 2026-11-28). A grantee holds the strongest role among its grants in force, and a grant ends only when its `until_ms` passes. A member's entries are proposals, checked against the member's role at the proposal's time. See `signed-history-sharing.md`.
 
 ## Decisions
 

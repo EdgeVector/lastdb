@@ -85,8 +85,8 @@ it relies on, the proposal it decides), and a proposal names the stamp of the re
 not an entry hash. No shared database is in use, so there is no migration (Tom, 2026-11-28).
 
 The full history goes away. The node keeps, as signed-log rows in the store: the birth, every
-grant, each undecided proposal, each decision, and the latest `relays` and `heads`. A revoke still works, because a revoked
-member's later entries do not count.
+grant, each undecided proposal, each decision, and the latest `relays` and `heads`. Grants only add:
+a member's access ends only when its grant's `until_ms` passes.
 
 ## 5. Moderation
 
@@ -107,8 +107,8 @@ Hiding a proposal stream from other members entirely was tried in #1955 and drop
 entry that cites a proposal they cannot hold, on the owner's signature alone. That is a change to
 `AcceptEntry`, and is not planned.
 
-A member's change counts only once the owner's node accepts its proposal, so a revoke or a
-role change takes effect at the owner's next decision.
+A member's change counts only once the owner's node accepts its proposal, so a grant that ends
+takes effect at the owner's next decision.
 
 ## 6. What org needs beyond share
 
@@ -121,9 +121,10 @@ role change takes effect at the owner's next decision.
    the owner and to each moderator (one content key, wrapped for each), and `AcceptEntry`
    counting a decision signed by a current moderator. That changes the entry format and `AcceptEntry`, so it would be a stage of
    its own.
-3. **Removing a member.** ExeMem applies the publisher-signed revoke to every new read and write by
-   that identity, including publisher-stream reads and blob requests. LastDB retains the database
-   read key. A former member keeps the data it already downloaded (Tom, 2026-11-28).
+3. **Removing a member.** There is no revoke (Tom, 2026-11-28). Access ends only when a grant's
+   `until_ms` passes; a later grant can only add. ExeMem refuses every new read and write by that
+   identity after the end, including publisher-stream reads and blob requests. A former member
+   keeps the data it already downloaded.
 4. **Groups.** Not needed. People's preset sets a role on each member's grant, and the node and
    relay see only the grants.
 

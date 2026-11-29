@@ -1,16 +1,12 @@
-//! Publisher grant and revoke: signed `grant` entries on the owner's stream.
+//! Publisher grants: signed `grant` entries on the owner's stream.
 //!
 //! The signed chain is the only authority. A grant decides whether a member
 //! may propose and what the publisher accepts from it; it never lets a member
-//! write. A reduction or revoke still carries a cutoff for every device stream
-//! of the grantee this node holds, because the entry format requires the field.
-//! Nothing reads it: no member entry changes a record, so there is nothing to
-//! cut off. The field goes with the next change of the entry format.
+//! write. Grants only add: the grantee holds the strongest role among its
+//! grants still in force, and a grant ends only when its `until_ms` passes.
+//! There is no revoke and no early end.
 
-use mutation_log::{
-    author_grant, grant_raise, grant_reduce, GrantBody, Grantee, RevocationCutoff, Role,
-    VerifiedHistory,
-};
+use mutation_log::{author_grant, GrantBody, Grantee, Role};
 use serde_json::{json, Value};
 
 use super::chain_author::{self, Authored, Target};
@@ -18,39 +14,18 @@ use super::chain_error::{require_enrolled, ChainError};
 use super::chain_read;
 use crate::host::Host;
 
-const CUTOFFS_MAX: usize = 256;
-
-/// Append a publisher-signed grant for `grantee` at `role`.
+/// Append a publisher-signed grant for `grantee` at `role`, ending at `until_ms`
+/// (exclusive) when given.
 pub(crate) async fn grant(
     host: &Host,
     selector: &str,
     grantee: Grantee,
     role: Role,
+    until_ms: Option<u64>,
 ) -> Result<Value, ChainError> {
-    if role == Role::Revoked {
-        return Err(ChainError::Invalid("role must be read, submit, or write"));
+    if grantee == Grantee::Any && role != Role::Read {
+        return Err(ChainError::Invalid("public access can only be read"));
     }
-    publish(host, selector, grantee, role).await
-}
-
-/// Append a publisher-signed revoke for a member key.
-pub(crate) async fn revoke(
-    host: &Host,
-    selector: &str,
-    grantee: Grantee,
-) -> Result<Value, ChainError> {
-    if grantee == Grantee::Any {
-        return Err(ChainError::Invalid("public read cannot be revoked"));
-    }
-    publish(host, selector, grantee, Role::Revoked).await
-}
-
-async fn publish(
-    host: &Host,
-    selector: &str,
-    grantee: Grantee,
-    role: Role,
-) -> Result<Value, ChainError> {
     let entry = chain_read::owned_database(host, selector)?;
     require_enrolled(host, &entry.id)?;
     let identity = chain_author::identity_of(host)?;
@@ -64,6 +39,11 @@ async fn publish(
         database_id: &entry.id,
         identity: &identity,
     };
+    let body = GrantBody {
+        grantee,
+        role,
+        until_ms,
+    };
     let authored = chain_author::author_publisher(host, &target, |mut ctx, history| {
         if let Some((hash, lamport)) = history.birth_entry() {
             ctx.cite(hash, lamport);
@@ -74,58 +54,30 @@ async fn publish(
         if let Some((hash, lamport)) = history.latest_grant_for(grantee) {
             ctx.cite(hash, lamport);
         }
-        let body = grant_body(history, grantee, role)?;
         author_grant(&ctx, &identity.signing_key, body).map_err(|_| ChainError::Unconfirmed)
     })
     .await?;
-    Ok(ack(&entry.id, role, &authored))
+    Ok(ack(&entry.id, role, until_ms, &authored))
 }
 
-fn ack(database_id: &str, role: Role, authored: &Authored) -> Value {
-    json!({
+fn ack(database_id: &str, role: Role, until_ms: Option<u64>, authored: &Authored) -> Value {
+    let mut reply = json!({
         "databaseId": database_id,
         "entryHash": authored.entry_hash.to_hex(),
         "writerSeq": authored.writer_seq,
         "role": role,
-    })
+    });
+    if let Some(end) = until_ms {
+        reply["untilMs"] = json!(end);
+    }
+    reply
 }
 
-fn grant_body(
-    history: &VerifiedHistory,
-    grantee: Grantee,
-    role: Role,
-) -> Result<GrantBody, ChainError> {
-    let Grantee::Member(key) = grantee else {
-        return match role {
-            Role::Read => Ok(grant_raise(grantee, role)),
-            _ => Err(ChainError::Invalid("public access can only be read")),
-        };
-    };
-    match history.grants().role_of(&key) {
-        None if role == Role::Revoked => Err(ChainError::NotFound("the grantee has no grant")),
-        Some(previous) if role == Role::Revoked || role.is_lower_than(previous) => {
-            Ok(grant_reduce(grantee, role, cutoffs(history, key)?))
-        }
-        _ => Ok(grant_raise(grantee, role)),
-    }
-}
-
-fn cutoffs(
-    history: &VerifiedHistory,
-    grantee: mutation_log::NodeKey,
-) -> Result<Vec<RevocationCutoff>, ChainError> {
-    let tips = history.stream_heads_of(grantee);
-    if tips.len() > CUTOFFS_MAX {
-        return Err(ChainError::Conflict(
-            "the grantee has too many device streams to cut off",
-        ));
-    }
-    Ok(tips
-        .into_iter()
-        .map(|(device_id, head)| RevocationCutoff {
-            device_id,
-            writer_seq: head.writer_seq,
-            entry_hash: head.entry_hash,
+/// Milliseconds since the epoch by this node's clock.
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
         })
-        .collect())
 }

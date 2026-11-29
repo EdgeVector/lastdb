@@ -16,14 +16,7 @@ use crate::lastdb_uds::uds_http::UdsResponse;
 use crate::log_sync::chain_error::ChainError;
 use crate::log_sync::{chain_grant, chain_read};
 
-const ACTIONS: [&str; 6] = [
-    "grant",
-    "revoke",
-    "grants",
-    "heads",
-    "relays",
-    "bootstrap_relay",
-];
+const ACTIONS: [&str; 5] = ["grant", "grants", "heads", "relays", "bootstrap_relay"];
 
 pub(super) fn handles(action: &str) -> bool {
     ACTIONS.contains(&action)
@@ -37,7 +30,6 @@ pub(super) async fn run(
 ) -> Result<UdsResponse, HostError> {
     let reply = match action {
         "grant" => Box::pin(grant(body, host)).await,
-        "revoke" => Box::pin(revoke(body, host)).await,
         "grants" => read(body, host, chain_read::grants),
         "heads" => read(body, host, chain_read::heads),
         "relays" => read(body, host, chain_read::relays),
@@ -47,7 +39,7 @@ pub(super) async fn run(
 }
 
 async fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
-    allow(body, &["database", "grantee", "role"])?;
+    allow(body, &["database", "grantee", "role", "until_ms"])?;
     let selector = database_id(body, host)?;
     let grantee = grantee(body)?;
     let role = match required_string(body, "role")? {
@@ -56,15 +48,18 @@ async fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostErro
         "write" => Role::Write,
         _ => return Err(bad("role must be read, submit, or write")),
     };
-    Box::pin(chain_grant::grant(host, &selector, grantee, role))
-        .await
-        .map_err(|error| refuse(&error))
-}
-
-async fn revoke(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
-    allow(body, &["database", "grantee"])?;
-    let selector = database_id(body, host)?;
-    Box::pin(chain_grant::revoke(host, &selector, grantee(body)?))
+    let until_ms = match body.get("until_ms") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .ok_or_else(|| bad("until_ms must be milliseconds since the epoch"))?,
+        ),
+    };
+    if until_ms.is_some_and(|end| end <= chain_grant::now_ms()) {
+        return Err(bad("until_ms must be in the future"));
+    }
+    Box::pin(chain_grant::grant(host, &selector, grantee, role, until_ms))
         .await
         .map_err(|error| refuse(&error))
 }

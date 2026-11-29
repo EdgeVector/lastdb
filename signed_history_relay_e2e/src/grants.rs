@@ -1,6 +1,7 @@
-//! Grant and revoke against the relay: a `write` member proposes, the
-//! publisher incorporates the proposal, then revokes the member, and the relay
-//! refuses the member's next `log.append` and `blob.put` with HTTP 403. It
+//! Grants against the relay: a `write` member whose grant has an end proposes,
+//! the publisher incorporates the proposal, the grant's end passes, and the relay
+//! refuses the member's next `log.append` and `blob.put` with HTTP 403. Grants
+//! only add and there is no revoke; access ends only when `until_ms` passes. It
 //! refuses a data entry from a `read` member, and a bundle entry and a
 //! `blob.put` from a `submit` member. Only the publisher signs entries that
 //! count: the member's proposal stays stored and the publisher's incorporation
@@ -23,6 +24,9 @@ use crate::relay::RelayClient;
 pub const MEMBER_NAMESPACE: &str = "relay_e2e_member";
 /// Record key of the member's one incorporated proposal.
 pub const MEMBER_KEY: &str = "from-member";
+/// How long past a grant's end the proof waits before it expects a refusal, for
+/// the difference between this runner's clock and the relay's.
+pub const CLOCK_MARGIN_MS: u64 = 5_000;
 /// Text of the member's incorporated proposal.
 pub const MEMBER_TEXT: &str = "proposed by a write member and incorporated by the publisher";
 
@@ -212,24 +216,28 @@ fn names_member(entry: &SignedEntry, member: NodeKey) -> bool {
     )
 }
 
-/// After the revoke is stored, a new proposal `log.append` and `blob.put` by the member must get 403.
-pub async fn expect_revoked(scene: &Scene<'_>, member: &Member) -> Result<(), String> {
+/// Once the member's grant has ended by the relay's clock, a new proposal
+/// `log.append` and `blob.put` by the member must get 403. `until_ms` is the
+/// grant's end; the wait adds a margin for the clock difference with the relay.
+pub async fn expect_ended(scene: &Scene<'_>, member: &Member, until_ms: u64) -> Result<(), String> {
+    let wait = until_ms.saturating_sub(now_ms()) + CLOCK_MARGIN_MS;
+    tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
     let client = scene.client(&member.actor, member.chain.device_id);
     let late = member.author(
         scene.database_id,
         StreamKind::Proposal,
         "late",
-        "proposed after the revoke",
+        "proposed after the grant ended",
     )?;
     refused(
-        "revoked member",
+        "member whose grant ended",
         "log.append",
         client.append(std::slice::from_ref(&late)).await,
     )?;
-    let probe = Bytes::from_static(b"blob from a revoked member");
+    let probe = Bytes::from_static(b"blob from a member whose grant ended");
     let digest: [u8; 32] = Sha256::digest(&probe).into();
     refused(
-        "revoked member",
+        "member whose grant ended",
         "blob.put",
         client
             .blob_put(&Hex32::from_bytes(digest).to_hex(), probe)

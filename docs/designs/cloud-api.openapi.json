@@ -496,7 +496,7 @@
           "manage"
         ],
         "summary": "Manage",
-        "description": "create (db_salt+birth_signature) | grant | revoke | delete. Public read via grantee any / role read. Access is derived locally from the chain (no manage/access). delete erases that database's relay logs and blobs; database_id stays tombstoned.",
+        "description": "create (db_salt+birth_signature) | grant | delete. Public read via grantee any / role read. Access is derived locally from the chain (no manage/access). delete erases that database's relay logs and blobs; database_id stays tombstoned.",
         "operationId": "cloudManage",
         "security": [
           {
@@ -605,39 +605,6 @@
                           "namespace": "grant",
                           "grantee": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
                           "role": "write",
-                          "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                          "seen_heads": []
-                        }
-                      ]
-                    }
-                  }
-                },
-                "revoke_cutoff": {
-                  "summary": "Revocation with per-device cutoff",
-                  "value": {
-                    "database_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                    "intent": "revoke",
-                    "args": {
-                      "entries": [
-                        {
-                          "kind": "grant",
-                          "database_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                          "node_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                          "device_id": "1111111111111111111111111111111111111111111111111111111111111111",
-                          "writer_seq": 3,
-                          "prev_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-                          "authored_at_ms": 1730000002000,
-                          "lamport": 3,
-                          "namespace": "grant",
-                          "grantee": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-                          "role": "revoked",
-                          "cutoffs": [
-                            {
-                              "device_id": "2222222222222222222222222222222222222222222222222222222222222222",
-                              "writer_seq": 5,
-                              "entry_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-                            }
-                          ],
                           "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
                           "seen_heads": []
                         }
@@ -1537,31 +1504,6 @@
         "properties": {},
         "description": "Empty object"
       },
-      "ManageRevokeArgs": {
-        "type": "object",
-        "required": [
-          "entries"
-        ],
-        "additionalProperties": false,
-        "description": "Append signed grant entries with role reductions/revokes (chain only)",
-        "properties": {
-          "entries": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 90,
-            "items": {
-              "$ref": "#/components/schemas/GrantEntry"
-            }
-          }
-        }
-      },
-      "ManageRevokeResult": {
-        "type": "object",
-        "required": [],
-        "additionalProperties": false,
-        "properties": {},
-        "description": "Empty object"
-      },
       "ManageDeleteArgs": {
         "type": "object",
         "required": [],
@@ -2423,91 +2365,6 @@
           }
         ]
       },
-      "Manage_revoke_Ok": {
-        "type": "object",
-        "required": [
-          "database_id",
-          "intent",
-          "result"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "database_id": {
-            "type": "string",
-            "description": "Database Ed25519 public key",
-            "pattern": "^[0-9a-f]{64}$",
-            "minLength": 64,
-            "maxLength": 64
-          },
-          "intent": {
-            "type": "string",
-            "const": "revoke"
-          },
-          "result": {
-            "$ref": "#/components/schemas/ManageRevokeResult"
-          }
-        }
-      },
-      "Manage_revoke_Req": {
-        "type": "object",
-        "required": [
-          "database_id",
-          "intent",
-          "args"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "database_id": {
-            "type": "string",
-            "description": "Database Ed25519 public key",
-            "pattern": "^[0-9a-f]{64}$",
-            "minLength": 64,
-            "maxLength": 64
-          },
-          "intent": {
-            "type": "string",
-            "const": "revoke"
-          },
-          "args": {
-            "$ref": "#/components/schemas/ManageRevokeArgs"
-          }
-        }
-      },
-      "Manage_revoke_Err": {
-        "type": "object",
-        "required": [
-          "intent",
-          "error"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "database_id": {
-            "type": "string",
-            "description": "Database id when known",
-            "pattern": "^[0-9a-f]{64}$",
-            "minLength": 64,
-            "maxLength": 64
-          },
-          "intent": {
-            "type": "string",
-            "const": "revoke"
-          },
-          "error": {
-            "$ref": "#/components/schemas/Error"
-          }
-        },
-        "description": "Per-item batch error"
-      },
-      "Manage_revoke_Item": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/Manage_revoke_Ok"
-          },
-          {
-            "$ref": "#/components/schemas/Manage_revoke_Err"
-          }
-        ]
-      },
       "Manage_delete_Ok": {
         "type": "object",
         "required": [
@@ -2604,9 +2461,6 @@
             "$ref": "#/components/schemas/Manage_grant_Req"
           },
           {
-            "$ref": "#/components/schemas/Manage_revoke_Req"
-          },
-          {
             "$ref": "#/components/schemas/Manage_delete_Req"
           }
         ],
@@ -2615,7 +2469,6 @@
           "mapping": {
             "create": "#/components/schemas/Manage_create_Req",
             "grant": "#/components/schemas/Manage_grant_Req",
-            "revoke": "#/components/schemas/Manage_revoke_Req",
             "delete": "#/components/schemas/Manage_delete_Req"
           }
         }
@@ -2627,9 +2480,6 @@
           },
           {
             "$ref": "#/components/schemas/Manage_grant_Item"
-          },
-          {
-            "$ref": "#/components/schemas/Manage_revoke_Item"
           },
           {
             "$ref": "#/components/schemas/Manage_delete_Item"
@@ -3219,10 +3069,9 @@
         "enum": [
           "read",
           "submit",
-          "write",
-          "revoked"
+          "write"
         ],
-        "description": "Signed grant role; revoked = revoke entry"
+        "description": "Signed grant role. Grants only add; there is no revoke."
       },
       "GrantGranteeWire": {
         "oneOf": [
@@ -3448,7 +3297,7 @@
               "role"
             ],
             "additionalProperties": false,
-            "description": "Member grant that does not lower an existing role (first grant or raise). Cutoffs are not required.",
+            "description": "Member grant. Grants fold as a union; until_ms is the exclusive end.",
             "properties": {
               "kind": {
                 "type": "string",
@@ -3518,105 +3367,11 @@
                   "submit",
                   "write"
                 ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "kind",
-              "database_id",
-              "node_key",
-              "device_id",
-              "writer_seq",
-              "prev_hash",
-              "authored_at_ms",
-              "lamport",
-              "seen_heads",
-              "signature",
-              "namespace",
-              "grantee",
-              "role",
-              "cutoffs"
-            ],
-            "additionalProperties": false,
-            "description": "Role reduction or revoke; cutoffs required. Cutoffs are not used on a first grant.",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "grant"
               },
-              "database_id": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$",
-                "minLength": 64,
-                "maxLength": 64
-              },
-              "node_key": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$",
-                "minLength": 64,
-                "maxLength": 64
-              },
-              "device_id": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$",
-                "minLength": 64,
-                "maxLength": 64
-              },
-              "writer_seq": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "prev_hash": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$",
-                "minLength": 64,
-                "maxLength": 64
-              },
-              "authored_at_ms": {
+              "until_ms": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Display-only wall clock"
-              },
-              "lamport": {
-                "type": "integer",
-                "minimum": 1,
-                "description": "1 + max(prev lamport, lamports of seen_heads entries)"
-              },
-              "seen_heads": {
-                "$ref": "#/components/schemas/SeenHeads"
-              },
-              "signature": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_-]{86}$",
-                "minLength": 86,
-                "maxLength": 86
-              },
-              "namespace": {
-                "type": "string",
-                "const": "grant"
-              },
-              "grantee": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$",
-                "minLength": 64,
-                "maxLength": 64
-              },
-              "role": {
-                "type": "string",
-                "enum": [
-                  "read",
-                  "submit",
-                  "revoked"
-                ]
-              },
-              "cutoffs": {
-                "type": "array",
-                "maxItems": 256,
-                "items": {
-                  "$ref": "#/components/schemas/RevocationCutoff"
-                }
+                "description": "Exclusive end in milliseconds since the epoch"
               }
             }
           }
@@ -3669,33 +3424,6 @@
           "writer_seq": {
             "type": "integer",
             "minimum": 1
-          },
-          "entry_hash": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$",
-            "minLength": 64,
-            "maxLength": 64
-          }
-        }
-      },
-      "RevocationCutoff": {
-        "type": "object",
-        "required": [
-          "device_id",
-          "writer_seq",
-          "entry_hash"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "device_id": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$",
-            "minLength": 64,
-            "maxLength": 64
-          },
-          "writer_seq": {
-            "type": "integer",
-            "minimum": 0
           },
           "entry_hash": {
             "type": "string",

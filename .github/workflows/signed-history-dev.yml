@@ -4,7 +4,7 @@ name: Signed history DEV proofs
 # No AWS/IAM/secrets. CI may cargo build; agents must not build on Tom's machine.
 #
 # Job `relay_e2e` builds `signed_history_relay_e2e` (release) and runs it against
-# a spawned reference_relay: signed append/read, grant + revoke (403), never-granted
+# a spawned reference_relay: signed append/read, a grant that ends (403 after), never-granted
 # append/read (403), ~300 MiB of
 # signed bundles, and a discovering restore into FoldDB. Both phases must finish
 # under 60 s. The presigned uploads go through `relay_transfer`, the node's own uploader, and the
@@ -176,7 +176,7 @@ jobs:
             echo "## Signed history DEV proofs"
             echo "Source: $GITHUB_SHA"
             echo "Grant-gating reference_relay only. No AWS/IAM/secrets."
-            echo "Scenarios: forge_reject, revoke_cutoff, converge, restore_replay, nongrantee_reject, blob_perf."
+            echo "Scenarios: forge_reject, grant_end, converge, restore_replay, nongrantee_reject, blob_perf."
             echo "converge and restore_replay also check real FoldDB records after replay."
             if [[ -f "${RUNNER_TEMP}/signed-history-dev/summary.json" ]]; then
               echo
@@ -272,7 +272,7 @@ jobs:
           {
             echo "## Signed history relay e2e"
             echo "Source: $GITHUB_SHA"
-            echo "Binary: signed_history_relay_e2e (LASTDB_RELAY_E2E_BIN). Scenarios: signed append/read, grant + revoke (403), never-granted append/read (403), ~300 MiB signed bundles, discovering restore into FoldDB, and log/streams (steps streams_*). No credentials."
+            echo "Binary: signed_history_relay_e2e (LASTDB_RELAY_E2E_BIN). Scenarios: signed append/read, a grant that ends (403 after), never-granted append/read (403), ~300 MiB signed bundles, discovering restore into FoldDB, and log/streams (steps streams_*). No credentials."
             if [[ "${DEPLOYED}" != true ]]; then
               echo "Exemem relay: not run (this pull request changes no file of the personal sync or the relays; job scope, output deployed)."
             else

@@ -143,7 +143,7 @@ pub fn author_data(
     Ok(entry)
 }
 
-/// Author a grant / revoke entry.
+/// Author a grant entry.
 pub fn author_grant(
     ctx: &AuthorCtx,
     signing_key: &SigningKey,
@@ -204,40 +204,23 @@ pub fn author_snapshot(
     Ok(entry)
 }
 
-/// Convenience: build a grant body with no cutoffs.
+/// Convenience: a grant that never ends.
 #[must_use]
 pub fn grant_raise(grantee: Grantee, role: Role) -> GrantBody {
     GrantBody {
         grantee,
         role,
-        cutoffs: Vec::new(),
         until_ms: None,
     }
 }
 
-/// Convenience: a grant that ends at `until_ms` (exclusive), with no cutoffs.
+/// Convenience: a grant that ends at `until_ms` (exclusive).
 #[must_use]
 pub fn grant_until(grantee: Grantee, role: Role, until_ms: u64) -> GrantBody {
     GrantBody {
         grantee,
         role,
-        cutoffs: Vec::new(),
         until_ms: Some(until_ms),
-    }
-}
-
-/// Convenience: build a reduction/revoke body with the cutoffs the wire format carries.
-#[must_use]
-pub fn grant_reduce(
-    grantee: Grantee,
-    role: Role,
-    cutoffs: Vec<crate::entry::RevocationCutoff>,
-) -> GrantBody {
-    GrantBody {
-        grantee,
-        role,
-        cutoffs,
-        until_ms: None,
     }
 }
 

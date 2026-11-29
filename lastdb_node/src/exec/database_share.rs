@@ -1,6 +1,6 @@
 //! Local open-link mint for People consent-code hand-off.
 //!
-//! Membership is the signed grant chain (`grant` / `revoke` / `grants`). There
+//! Membership is the signed grant chain (`grant` / `grants`). There
 //! is no ExeMem share/members or sealed-invitation route.
 use super::*;
 use crate::host::owned;

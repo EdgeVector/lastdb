@@ -1,5 +1,5 @@
-//! Bootstrap: birth, read, write and submit grants, a member proposal, ~300 MiB of encrypted
-//! bundles, the member's revoke, then `heads`.
+//! Bootstrap: birth, read, write and submit grants (the write grant ends soon), a member
+//! proposal, ~300 MiB of encrypted bundles, then `heads`; then the write grant's end passes.
 //!
 //! The publisher writes through two device streams of one node key. Blobs are
 //! generated, encrypted and uploaded in parallel (`blob.put` before `log.append`),
@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use futures::stream::{self, StreamExt, TryStreamExt};
 use mutation_log::{
-    BundleBody, DatabaseId, DeviceHead, DeviceId, Hex32, NodeKey, BUNDLE_BLOB_SIZE_MAX,
+    BundleBody, DatabaseId, DeviceHead, DeviceId, Hex32, NodeKey, Role, BUNDLE_BLOB_SIZE_MAX,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -18,10 +18,14 @@ use sha2::{Digest, Sha256};
 use crate::blob::{bundle_changes, encode_changes, BundleCipher, BUNDLE_RECORDS, VALUE_TEXT_BYTES};
 use crate::chain::{Chain, Publisher};
 use crate::grants::{self, Scene};
-use crate::identity::{new_device_id, Actor};
+use crate::identity::{new_device_id, now_ms, Actor};
 use crate::ledger::Ledger;
 
 use crate::relay::{BlobPutTiming, RelayClient};
+
+/// How long the `write` member's grant lasts. Its proposal is signed and stored
+/// right after the grants, well within it.
+const MEMBER_GRANT_MS: u64 = 45_000;
 
 /// What a restoring node learns out of band (an invite): the database, the
 /// publisher node and its first device stream, and the key that opens bundle blobs.
@@ -49,7 +53,7 @@ pub struct UploadReport {
     pub bundles: usize,
     pub blob_bytes: u64,
     pub cpu_seconds: f64,
-    /// The revoked `write` member whose one record is still in the history.
+    /// The `write` member, its grant ended, whose one record is still in the history.
     pub member: NodeKey,
     /// HTTP status from a never-granted node's append and read (must be 403).
     pub nongrantee_http_status: u16,
@@ -109,10 +113,16 @@ pub async fn bootstrap(http: &reqwest::Client, plan: &UploadPlan) -> Result<Uplo
     };
     let (client_a, client_b) = (client(&chain_a), client(&chain_b));
 
+    let member_until = now_ms() + MEMBER_GRANT_MS;
     let opening = [
         publisher.birth(&mut chain_a, &birth)?,
         publisher.grant_read(&mut chain_a, plan.reader)?,
-        publisher.grant_write(&mut chain_a, member_actor.node_key)?,
+        publisher.grant_until(
+            &mut chain_a,
+            member_actor.node_key,
+            Role::Write,
+            member_until,
+        )?,
         publisher.grant_submit(&mut chain_a, submit_actor.node_key)?,
         publisher.grant_read(&mut chain_a, read_actor.node_key)?,
     ];
@@ -131,10 +141,7 @@ pub async fn bootstrap(http: &reqwest::Client, plan: &UploadPlan) -> Result<Uplo
     let bundles = records.div_ceil(BUNDLE_RECORDS);
     let (puts, blobs_seconds) = put_bundles(&client_a, &cipher, plan, bundles, records).await?;
 
-    let mut entries_a = vec![
-        publisher.incorporate(&mut chain_a, member.proposal()?)?,
-        publisher.revoke(&mut chain_a, member.node_key())?,
-    ];
+    let mut entries_a = vec![publisher.incorporate(&mut chain_a, member.proposal()?)?];
     let mut entries_b = Vec::new();
     for put in &puts {
         let body = BundleBody {
@@ -160,7 +167,7 @@ pub async fn bootstrap(http: &reqwest::Client, plan: &UploadPlan) -> Result<Uplo
     }
     client_a.append(&entries_a).await?;
     let seconds = started.elapsed().as_secs_f64();
-    grants::expect_revoked(&scene, &member).await?;
+    grants::expect_ended(&scene, &member, member_until).await?;
     let nongrantee_http_status = grants::expect_nongrantee(&scene).await?;
 
     Ok(UploadReport {

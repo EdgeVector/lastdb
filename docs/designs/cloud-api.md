@@ -45,14 +45,14 @@ make honest nodes disagree; wrong refuse/withhold is data loss, handled by
 errors still include `payment_required`, quota/rate limits, `not_found`,
 and bad request. There is no `manage`/`access` UX that invents grants.
 
-**Role changes live only in the chain.** Every grant and every role
-reduction (including revoke) is a signed `grant`-kind entry on a publisher
-device chain. A grant that lowers a role or revokes still carries a
-`cutoffs` field for the wire format; nothing reads it. **No side channel** — not
+**Grants live only in the chain, and they only add.** Every grant is a
+signed `grant`-kind entry on a publisher device chain. There is no revoke
+and no role reduction: a grantee holds the strongest role among its grants
+in force, and a grant ends only when its `until_ms` passes. **No side channel** — not
 in ExeMem rows, not in People. People may carry **signed heads for
 comparison only**. The relay’s grant index (and any ExeMem cache) is
 **derived from verified publisher birth/grant entries**, never
-authoritative for AcceptEntry. A grant/revoke seen only off-chain **must
+authoritative for AcceptEntry. A grant seen only off-chain **must
 be ignored** by nodes. Grantee node key and role are **signed
 plaintext metadata** so the relay can gate without decrypting payloads.
 Access for merge remains local (no `manage`/`access`).
@@ -131,7 +131,7 @@ Canonical record state is **whole-record last-writer-wins** by position
 `(lamport, node_key, device_id)`. No field merging. A delete is a
 **tombstone** that carries a position. Convergence holds for any arrival
 order with **no rewind**: once a position wins, an earlier position never
-replaces it. For grant entries at equal Lamport, **`revoked` wins**.
+replaces it. Grants fold as a union, so their order does not matter.
 Wall-clock timestamps (`authored_at_ms`) are **display-only**.
 
 **Tradeoff:** concurrent edits to different fields of the same record still
@@ -155,7 +155,7 @@ kind. The device continues under a **new `device_id`** (new stream from
 seq 1). Keep both signed entries as evidence (`history.equivocation`).
 
 **Guarantee:** a member's entries change no record until the publisher
-signs them in. After a reader has a publisher revoke **in the chain**, the
+signs them in. After the member's grants have ended (`until_ms` passed), the
 member's proposals are not accepted. Delayed delivery is liveness; signed
 `heads` / tip compare detects it.
 
@@ -166,10 +166,9 @@ silently disagree once heads and dependencies meet.
 
 1. Writer signature on every change.
 2. One hash chain per stream `(node_key, device_id)`, gapless.
-3. Grants / role reductions / revokes on publisher device chains.
+3. Grants on publisher device chains, folded as a union with `until_ms`.
 4. Local `AcceptEntry` (seen heads by hash from any stream; millisecond order
-   `lamport < LAMPORT_LIMIT`) + whole-record LWW merge; grant ties → revoke
-   wins.
+   `lamport < LAMPORT_LIMIT`) + whole-record LWW merge.
 5. Publisher-signed `heads` for hidden-entry detection (devices + People).
 6. Shared databases have no snapshots and never trim logs. The personal
    database publishes native-file `snapshot` entries and trims covered log
@@ -205,7 +204,7 @@ Wire `signature`: base64url, 64 bytes.
 | `data` | `lastdb-mutation-v1` | `stream` direct\|proposal; wire `namespace="sealed"`, sealed payload; optional file / incorporation |
 | `schema` | `lastdb-schema-v1` | publisher; wire `namespace="sealed"`, sealed schema definition |
 | `bundle` | `lastdb-bundle-v1` | `{blob_sha256, blob_size, change_count}`; publisher only |
-| `grant` | `lastdb-grant-v1` | grantee, role; `cutoffs` carried for the wire format, never read |
+| `grant` | `lastdb-grant-v1` | grantee, role, optional `until_ms` (exclusive end) |
 | `snapshot` | `lastdb-snapshot-v1` | personal database; manifest digest of native store files and covered stream positions |
 | `blob_delete` | `lastdb-blob-delete-v1` | publisher; names blob `sha256` |
 | `heads` | `lastdb-heads-v1` | publisher tip vector for hidden-entry detection (and declined proposals) |
@@ -241,14 +240,9 @@ accepts it.
 A proposal `P` with `seen_heads = H`:
 
 1. From the **publisher** entries among the accepted set named by `H`,
-   fold grants in merge order. The proposer's effective role must be
-   `submit` or `write`.
-2. The proposer's role in the full verified `S` must also be `submit` or
-   `write`, so a revoked member cannot propose by citing an older grant.
-
-A role reduction or revoke carries a `cutoffs` field because the signed
-bytes include it. Nothing reads it: no member entry changes a record, so
-there is nothing to cut off.
+   fold grants as a union. The proposer's role at the proposal's time
+   must be `submit` or `write`; a grant whose `until_ms` has passed does
+   not count.
 
 ### Blob delete
 
@@ -277,8 +271,7 @@ the blob with `blob.put` (presigned; parallel or multipart allowed)
 **before** appending the `bundle` entry. Readers fetch with `blob.get`.
 No new relay endpoints.
 
-**Inner contents:** only record data changes (puts/tombstones). Grants,
-revokes, role reductions, `heads`, `relays`, and `blob_delete` **must not**
+**Inner contents:** only record data changes (puts/tombstones). Grants, `heads`, `relays`, and `blob_delete` **must not**
 appear inside a bundle.
 
 **AcceptEntry (bundle):** run the common checks first (signature, db bind,
@@ -365,10 +358,10 @@ Batch 1–90; req ≤256 KiB; resp ≤8 MiB.
 |---|---|
 | `fetch` | `mutations_since`, `file` |
 | `push` | `mutations`, `file` |
-| `manage` | `create`, `grant`, `revoke`, `delete` |
+| `manage` | `create`, `grant`, `delete` |
 | `account` | `register`, `payment`, `deactivate`, `add_device`, `remove_device`, `databases`, `status` |
 
-`manage`/`grant` and `revoke` append signed `grant` entries (transport
+`manage`/`grant` appends signed `grant` entries (transport
 sugar). `manage`/`create` = full signed `BirthEntry`. There is **no**
 `manage`/`access` — access is derived locally from the chain.
 `manage`/`delete` erases that database’s relay logs and blobs; the
@@ -450,7 +443,7 @@ Publisher pays. Lapsed: reads work; push/grant/create →
 32. Device rule + `read.public` rate limit; publisher pays.
 33. File upload begin/commit; downloads = presigned GET only.
 34. Create = full signed `BirthEntry`.
-35. Levels: `read` | `submit` | `write` (+ reductions / `revoked`).
+35. Levels: `read` | `submit` | `write`. Grants only add; no revoke (2026-11-28).
 36. Self-certifying `database_id`; tombstones; no db-key rotation.
 37. **Superseded by 45.** No shared snapshots; no `cursor_expired`.
 38. Publisher pays; lapsed rules as above.
@@ -462,8 +455,7 @@ Publisher pays. Lapsed: reads work; push/grant/create →
     the db read key; local write model (sign, apply, log + cursor);
     `AcceptEntry` with any-stream `seen_heads` by hash; millisecond order
     `lamport < LAMPORT_LIMIT`; whole-record LWW; no `landed`; no `resolve`.
-43. Signed grants; the `cutoffs` field is carried but never read;
-    revoke-wins ties; publisher `heads` for hidden-entry
+43. Signed grants folded as a union, ending at `until_ms`; publisher `heads` for hidden-entry
     detection; no side channel.
 44. Append-only logs in normal operation (with personal snapshot `log.trim`);
     proposals not GC-deleted; blob delete via chain; product erase via `delete`
@@ -484,8 +476,8 @@ Publisher pays. Lapsed: reads work; push/grant/create →
 48. Relay spam/cost gate from publisher-signed birth/grant entries: every
     request signed; append is the publisher's, or a `proposal` `data` entry
     from a `submit` or `write` member; put
-    needs `write`; read/streams/get need `read` or `grant#any`; revoke cuts off
-    new appends (403); already-stored entries stay. Quota billed to the
+    needs `write`; read/streams/get need `read` or `grant#any`; an ended grant
+    cuts off new appends (403); already-stored entries stay. Quota billed to the
     publisher’s ExeMem account; grantees need no account. Rejected: shared db
     secret for append auth.
 
@@ -539,8 +531,8 @@ until `seen_heads` deps arrive — local only.
    `device_id`.
 5. Multi-device offline same seq: **not** equivocation.
 6. Forged grant: cannot authorize.
-7. Member direct entry or bundle: reject. Proposal after revoke: reject.
-8. Side-channel grant/revoke ignored.
+7. Member direct entry or bundle: reject. Proposal after the grant ends: reject.
+8. Side-channel grant ignored.
 9. **Unknown `seen_heads` hash:** entry stays **pending**; never applied if
    the hash never arrives.
 10. **Invalid `lamport`** (not above prev and cited entries, or `>= LAMPORT_LIMIT`): **reject**.
@@ -554,7 +546,7 @@ until `seen_heads` deps arrive — local only.
     each finish in **under one minute**. Docs-only here; implement in CI
     later — not a unit test.
 16. **Relay grant gate (DEV):** a non-grantee’s `log.append` / `blob.put`
-    is refused (**403**); a revoked member’s new append is refused
+    is refused (**403**); a member's new append after its grant's `until_ms` is refused
     (**403**); previously accepted entries remain stored.
 
 ## Build work

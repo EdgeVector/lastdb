@@ -1,4 +1,9 @@
 //! Folded grant state.
+//!
+//! Grants only add. A grantee holds, at any moment, the strongest role among its
+//! grants still in force. No entry ends, shortens or narrows a grant; a grant
+//! ends only when its `until_ms` passes. The fold is a union, so the order in
+//! which grants arrive does not matter.
 
 use std::collections::BTreeMap;
 
@@ -8,24 +13,29 @@ use crate::ids::{EntryHash, NodeKey};
 use crate::kinds::{Grantee, Role};
 use crate::payload::RecordPosition;
 
-/// Effective role for one grantee after folding publisher grant entries.
+/// Latest end (`until_ms`, exclusive) of one grantee's grants of each role.
+/// `None` for a role: its latest grant never ends.
+type Ends = BTreeMap<Role, Option<u64>>;
+
+/// Union of the publisher's grant entries.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GrantState {
-    /// Per-member role (absent = no grant).
-    members: BTreeMap<NodeKey, Role>,
-    /// Public-read (`any`) role; only `Read` is valid when present.
-    any: Option<Role>,
-    /// End (`until_ms`, exclusive) of each member's current grant. Absent: it never ends.
-    ends: BTreeMap<NodeKey, u64>,
-    /// End of the public-read grant. Absent: it never ends.
-    any_end: Option<u64>,
+    /// Per-member grants, by role.
+    members: BTreeMap<NodeKey, Ends>,
+    /// Public read: `Some(end)` once `any` was granted read; `Some(None)` never ends.
+    any: Option<Option<u64>>,
 }
 
 /// Whether a grant with this end is in force at `at_ms`.
 fn in_force(end: Option<u64>, at_ms: u64) -> bool {
-    match end {
-        None => true,
-        Some(end) => at_ms < end,
+    end.is_none_or(|end| at_ms < end)
+}
+
+/// The later of two ends. `None` (never ends) is the latest.
+fn later(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        _ => None,
     }
 }
 
@@ -36,54 +46,53 @@ impl GrantState {
         Self::default()
     }
 
-    /// Effective role for `node_key` (None if never granted / revoked).
+    /// Strongest role ever granted to `node_key`, whether or not it has ended.
+    /// Use [`Self::role_at`] for access.
     #[must_use]
     pub fn role_of(&self, node_key: &NodeKey) -> Option<Role> {
-        self.members
-            .get(node_key)
-            .copied()
-            .filter(|r| *r != Role::Revoked)
+        self.members.get(node_key)?.keys().next_back().copied()
     }
 
-    /// Named member role or public read, accounting for explicit removal.
+    /// Strongest role of `node_key` in force at `at_ms`.
+    #[must_use]
+    pub fn role_at(&self, node_key: &NodeKey, at_ms: u64) -> Option<Role> {
+        self.members
+            .get(node_key)?
+            .iter()
+            .rev()
+            .find(|(_, end)| in_force(**end, at_ms))
+            .map(|(role, _)| *role)
+    }
+
+    /// Latest end among `node_key`'s grants of `role` or stronger.
+    /// `None`: no such grant. `Some(None)`: one of them never ends.
+    #[must_use]
+    pub fn end_of(&self, node_key: &NodeKey, role: Role) -> Option<Option<u64>> {
+        self.members
+            .get(node_key)?
+            .range(role..)
+            .map(|(_, end)| *end)
+            .reduce(later)
+    }
+
+    /// Named member role, or public read, ignoring ends.
     #[must_use]
     pub fn reader_role(&self, node_key: &NodeKey) -> Option<Role> {
-        Role::reader_role(
-            self.members.get(node_key).copied(),
-            self.any == Some(Role::Read),
-        )
+        self.role_of(node_key).or(self.any.map(|_| Role::Read))
     }
 
-    /// Whether a non-publisher can read the database.
+    /// Named member role or public read in force at `at_ms`.
+    #[must_use]
+    pub fn reader_role_at(&self, node_key: &NodeKey, at_ms: u64) -> Option<Role> {
+        let public = self.any.is_some_and(|end| in_force(end, at_ms));
+        self.role_at(node_key, at_ms)
+            .or(public.then_some(Role::Read))
+    }
+
+    /// Whether a non-publisher was ever granted read, ignoring ends.
     #[must_use]
     pub fn may_read(&self, node_key: &NodeKey) -> bool {
         self.reader_role(node_key).is_some()
-    }
-
-    /// End (`until_ms`) of `node_key`'s current grant. `None`: no end, or no grant.
-    #[must_use]
-    pub fn grant_end(&self, node_key: &NodeKey) -> Option<u64> {
-        self.ends.get(node_key).copied()
-    }
-
-    /// [`Self::role_of`] at `at_ms`: `None` once the member's grant has ended.
-    #[must_use]
-    pub fn role_at(&self, node_key: &NodeKey, at_ms: u64) -> Option<Role> {
-        self.role_of(node_key)
-            .filter(|_| in_force(self.grant_end(node_key), at_ms))
-    }
-
-    /// [`Self::reader_role`] at `at_ms`. An ended member grant falls back to public read;
-    /// an explicit revoke still overrides it.
-    #[must_use]
-    pub fn reader_role_at(&self, node_key: &NodeKey, at_ms: u64) -> Option<Role> {
-        let named = match self.members.get(node_key).copied() {
-            Some(Role::Revoked) => Some(Role::Revoked),
-            Some(role) if in_force(self.grant_end(node_key), at_ms) => Some(role),
-            _ => None,
-        };
-        let public = self.any == Some(Role::Read) && in_force(self.any_end, at_ms);
-        Role::reader_role(named, public)
     }
 
     /// Whether a non-publisher can read the database at `at_ms`.
@@ -92,66 +101,62 @@ impl GrantState {
         self.reader_role_at(node_key, at_ms).is_some()
     }
 
-    /// Members and their folded roles, ascending by node key.
-    /// Includes `Role::Revoked` so owners can see who was removed; auth still
-    /// uses [`Self::role_of`], which treats revoked as no grant.
+    /// Members and their strongest role ever granted, ascending by node key.
     pub fn members(&self) -> impl Iterator<Item = (NodeKey, Role)> + '_ {
-        self.members.iter().map(|(key, role)| (*key, *role))
+        self.members
+            .keys()
+            .filter_map(|key| Some((*key, self.role_of(key)?)))
     }
 
-    /// Public-read role when `any` is granted.
+    /// Members and their strongest role in force at `at_ms`, ascending by node key.
+    pub fn members_at(&self, at_ms: u64) -> impl Iterator<Item = (NodeKey, Role)> + '_ {
+        self.members
+            .keys()
+            .filter_map(move |key| Some((*key, self.role_at(key, at_ms)?)))
+    }
+
+    /// Public-read role when `any` was granted, ignoring its end.
     #[must_use]
     pub fn any_role(&self) -> Option<Role> {
-        self.any
+        self.any.map(|_| Role::Read)
     }
 
-    /// Apply one grant entry in merge order. Equal lamport: revoked wins.
-    pub fn apply_grant(&mut self, position: RecordPosition, body: &GrantBody) {
-        let _ = position; // ordering is the caller's responsibility
+    /// Public-read role in force at `at_ms`.
+    #[must_use]
+    pub fn any_role_at(&self, at_ms: u64) -> Option<Role> {
+        self.any
+            .filter(|end| in_force(*end, at_ms))
+            .map(|_| Role::Read)
+    }
+
+    /// Add one grant entry. Grants only add, so order does not matter.
+    pub fn apply_grant(&mut self, body: &GrantBody) {
         match body.grantee {
-            Grantee::Any => match body.role {
-                Role::Read => {
-                    self.any = Some(Role::Read);
-                    self.any_end = body.until_ms;
+            Grantee::Any => {
+                // Public grants are read only; `check_grant` refuses any other role.
+                if body.role == Role::Read {
+                    self.any = Some(
+                        self.any
+                            .map_or(body.until_ms, |end| later(end, body.until_ms)),
+                    );
                 }
-                Role::Revoked => {
-                    self.any = None;
-                    self.any_end = None;
-                }
-                Role::Submit | Role::Write => {}
-            },
+            }
             Grantee::Member(key) => {
-                let prev = self.members.get(&key).copied();
-                let next = pick_role(prev, body.role);
-                // Keep revoked rows so the owner grants view can list them.
-                // role_of filters Revoked.
-                self.members.insert(key, next);
-                // The grant applied last is the member's current grant, and its end with it.
-                match body.until_ms {
-                    Some(end) if next != Role::Revoked => {
-                        self.ends.insert(key, end);
-                    }
-                    _ => {
-                        self.ends.remove(&key);
-                    }
-                }
+                let ends = self.members.entry(key).or_default();
+                let end = ends
+                    .get(&body.role)
+                    .map_or(body.until_ms, |end| later(*end, body.until_ms));
+                ends.insert(body.role, end);
             }
         }
     }
 
-    /// Rebuild grant state from every accepted publisher grant body.
-    ///
-    /// Sorts by `lamport`, revoke-wins tie rank, then `(node_key, device_id)`,
-    /// and applies in that order. Call after each accepted publisher grant.
+    /// Union of every accepted publisher grant body.
     #[must_use]
-    pub fn rebuild_from<'a>(
-        grants: impl IntoIterator<Item = (RecordPosition, &'a GrantBody)>,
-    ) -> Self {
-        let mut list: Vec<(RecordPosition, &GrantBody)> = grants.into_iter().collect();
-        sort_grants(&mut list);
+    pub fn rebuild_from<'a>(grants: impl IntoIterator<Item = &'a GrantBody>) -> Self {
         let mut folded = Self::empty();
-        for (pos, body) in list {
-            folded.apply_grant(pos, body);
+        for body in grants {
+            folded.apply_grant(body);
         }
         folded
     }
@@ -168,36 +173,9 @@ impl GrantState {
             if !meta.is_publisher {
                 return None;
             }
-            meta.grant_body.as_ref().map(|body| (meta.position, body))
+            meta.grant_body.as_ref()
         });
         Self::rebuild_from(grants)
-    }
-}
-
-fn sort_grants(grants: &mut [(RecordPosition, &GrantBody)]) {
-    grants.sort_by(|a, b| {
-        a.0.lamport
-            .cmp(&b.0.lamport)
-            .then_with(|| grant_tie_rank(a.1.role).cmp(&grant_tie_rank(b.1.role)))
-            .then_with(|| (a.0.node_key, a.0.device_id).cmp(&(b.0.node_key, b.0.device_id)))
-    });
-}
-
-pub(crate) fn grant_tie_rank(role: Role) -> u8 {
-    // Lower sorts first; apply revoked last so it wins.
-    match role {
-        Role::Write => 0,
-        Role::Submit => 1,
-        Role::Read => 2,
-        Role::Revoked => 3,
-    }
-}
-
-fn pick_role(prev: Option<Role>, next: Role) -> Role {
-    match (prev, next) {
-        (_, Role::Revoked) => Role::Revoked,
-        (Some(Role::Revoked), r) => r,
-        (_, n) => n,
     }
 }
 

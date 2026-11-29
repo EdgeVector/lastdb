@@ -33,18 +33,21 @@ through the publisher-signed `relays` entry.
 **Logs are append-only and never trimmed**, except product erase and the one trim
 below: the owner of a personal database asks the relay to drop the entries that a
 snapshot covers (`log.trim`).
-Grants/revokes exist only as signed chain entries. The relay’s grant index
+Grants exist only as signed chain entries. The relay’s grant index
 is **derived** from publisher-signed birth/grant entries it has verified
 for gating — never a side channel. People carries signed heads for
 comparison only.
 
-**A grant can carry an end.** A grant entry may hold `until_ms`, the time
-(milliseconds since the epoch, exclusive) when it ends. The relay stops
-serving the grantee at that time by its own clock: no read, no member
-entry, no blob upload. A grant without `until_ms` never ends and keeps its
-original signed bytes. A revoke never carries `until_ms`. The design that
-retires revoke and reduce is `design-lastdb-cloud-definitive` (grants only
-add; no early end).
+**Grants only add; there is no revoke.** A grant entry may hold `until_ms`,
+the time (milliseconds since the epoch, exclusive) when it ends. The relay
+stops serving the grantee at that time by its own clock: no read, no member
+entry, no blob upload. A grant without `until_ms` never ends. At any moment a
+grantee holds the strongest role among its grants still in force: the grant
+index is the union of the grant entries, and their order does not matter. No
+entry ends, shortens or narrows a grant, and the owner cannot end one early
+(`design-lastdb-cloud-definitive`, decision D10). A grant entry keeps a
+retired list's `u16` count in its signed bytes, always zero, and an entry with
+the role `revoked` does not decode: a relay refuses it.
 
 **The relay makes no snapshot.** It holds entries and blobs, and never a
 record. A snapshot is the publisher's: the native files of its
@@ -124,8 +127,8 @@ part of the grant gate (grants are by `node_key`).
 ### Relay-side access gating (from grant entries)
 
 The relay keeps a **per-`database_id` grant index**, updated as it accepts
-publisher-signed `birth` / `grant` entries (including role reductions and
-revokes) in **chain order**.
+publisher-signed `birth` / `grant` entries. The index is the union of the
+grants, so it does not depend on their order.
 
 **Publisher.** Always allowed. The relay learns the publisher node key from
 the `birth` entry, verified against `database_id` (the db public key) and
@@ -133,21 +136,21 @@ the birth signature.
 
 **`log.append`.** Accepted only when the signing `node_key` is the
 publisher, **or** a publisher-signed grant in that database’s chain
-currently gives that key **`submit`** or **`write`**, and no later revoke /
-role reduction has removed that authority. A member holding `submit` or
+gives that key **`submit`** or **`write`** and is in force (its `until_ms`,
+if any, has not passed by the relay's clock). A member holding `submit` or
 `write` may append only `data` entries with `stream = proposal` to its own
 stream. Everything else, member direct entries, member bundles and the publisher
 kinds, is the publisher’s alone (403 `forbidden`). Only the owner's key signs
 entries that count; a member changes records through proposals that the owner's
-node accepts (see "No `lease` kind"). A **revoke cuts off appends immediately** (new requests →
-**403** `forbidden`). Entries the relay already stored before the revoke
+node accepts (see "No `lease` kind"). When the last such grant ends, new appends
+get **403** `forbidden`. Entries the relay already stored before the end
 **stay**; the relay does **not** retroactively delete them.
 
-**`blob.put`.** Accepted for the publisher, or for a key whose current
-grant is **`write`**.
+**`blob.put`.** Accepted for the publisher, or for a key with a **`write`**
+grant in force.
 
-**`log.read` / `log.streams` / `blob.get`.** Require a current **read** grant
-for the signing `node_key`, or an active **`grant#any` / `read`**. Meaning of
+**`log.read` / `log.streams` / `blob.get`.** Require a grant in force for the
+signing `node_key`, or a **`grant#any` / `read`** in force. Meaning of
 `grant#any`: **any caller with a valid request signature** may read — not
 unsigned/anonymous access. There is no unsigned public path.
 
@@ -160,8 +163,8 @@ members see only that it exists, when, and its size (`cloud-api.md`,
 
 **What the relay verifies.** Two things, and no more:
 
-- For gating: the publisher signatures on `birth` and `grant` (including
-  revoke / role-reduction), enough to update the grant index.
+- For gating: the publisher signatures on `birth` and `grant`, enough to
+  update the grant index.
 - For a `log.trim`: the publisher signature on the one `snapshot` entry the
   request names, and that the entry it stores at each position of that
   snapshot has the hash the snapshot names (see `log.trim`).
@@ -169,13 +172,12 @@ members see only that it exists, when, and its size (`cloud-api.md`,
 It does **not** decrypt record payloads or run full `AcceptEntry`. Both checks
 decide what the relay stores or drops. Neither decides what counts.
 
-**Readable grant metadata.** Because the relay must gate on them, grant /
-revoke / role-reduction entries expose **grantee node key and role**
-(and the `cutoffs` field, which nothing reads) as signed plaintext metadata the relay can see (not encrypted
-inside the payload).
+**Readable grant metadata.** Because the relay must gate on them, grant
+entries expose **grantee node key, role and `until_ms`** as signed plaintext
+metadata the relay can see (not encrypted inside the payload).
 
 **Rejected alternative:** a shared database secret for append auth —
-revoked members would keep it.
+members whose grants ended would keep it.
 
 **Bootstrap / failover.** A new or empty relay builds the grant index by
 reading the database’s logs from the `birth` entry onward and verifying
@@ -216,15 +218,14 @@ listed. A writer with no stream gets `{ "streams": [] }`, not an error.
 
 **Access is exactly the access of an all-devices `log.read` of the same
 `writer_key`**, decided by the same check: the publisher, a current grant, or an
-active `grant#any`/`read` may list; a caller with no grant gets 403
-`forbidden`; a revoked member gets 403 `forbidden` (a revoked member may still
-read the publisher's single device stream, but never lists). The relay is still
+`grant#any`/`read` in force may list; a caller with no grant, or whose grants
+have all ended, gets 403 `forbidden`. The relay is still
 a mailbox: the listing is derived from what it stores and says nothing about
 whether the entries are valid.
 
 Contract for another relay (ExeMem): same route, same signed request, same
 body and response; errors as in the table below (401 bad signature, 403 no
-current read grant or revoked, 400 `invalid_request` for a malformed
+grant in force, 400 `invalid_request` for a malformed
 `database_id` or `writer_key`, 426 protocol); the heads must be contiguous
 heads as defined here, and answering must not require reading every entry.
 
@@ -585,7 +586,7 @@ an accepted `bundle` (or other entry) is invalid; nodes ignore it.
 |---|---|
 | `push`/`mutations`, `fetch`/`mutations_since` | `log.*` |
 | `push`/`file`, `fetch`/`file` | `blob.*` |
-| `manage`/`grant`, `revoke` | out — `log.append` of signed grants |
+| `manage`/`grant` | out — `log.append` of signed grants (there is no revoke) |
 | `manage`/`create` | `log.append` of signed `BirthEntry` |
 | `manage`/`delete` | Erase that DB’s relay logs + blobs; id tombstoned |
 | `account`/`deactivate` | Erase all publisher relay data (ExeMem-driven) |
@@ -716,5 +717,5 @@ made required, a changed type or a removed route is a breaking change and needs 
 Same scenarios as `cloud-api.md` against ExeMem and the in-repo reference
 relay, including failover, fork/withhold, bootstrap via bundles, restore-
 from-start, the bundle few-hundred-MB under-a-minute upload/restore check,
-**non-grantee append refused (403)**, and **revoked member append refused
-(403)**. Account paths ExeMem-only.
+**non-grantee append refused (403)**, and **append refused (403) once a
+member's grant has ended**. Account paths ExeMem-only.

@@ -108,17 +108,10 @@ fn authorize_proposal<'s>(
     }
 }
 
-/// Public (`any`) grants may carry `read` or `revoked` only.
+/// Public (`any`) grants may carry `read` only.
 pub fn check_grant(body: &crate::entry::GrantBody) -> Option<RejectReason> {
-    if body.grantee == crate::kinds::Grantee::Any
-        && !matches!(body.role, Role::Read | Role::Revoked)
-    {
-        return Some(RejectReason::Malformed(
-            "any grant role must be read or revoked",
-        ));
-    }
-    if body.role == Role::Revoked && body.until_ms.is_some() {
-        return Some(RejectReason::Malformed("a revoke carries no until_ms"));
+    if body.grantee == crate::kinds::Grantee::Any && body.role != Role::Read {
+        return Some(RejectReason::Malformed("any grant role must be read"));
     }
     None
 }
