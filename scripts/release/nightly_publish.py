@@ -220,17 +220,36 @@ def preflight(plan):
     return previous(plan) or {"skip": False, "reason": "A new accepted source needs a nightly"}
 
 
+def create_tag(plan):
+    """Create the tag ref with NIGHTLY_TAG_TOKEN. Only this one call uses it.
+
+    The workflow token is refused (HTTP 403) when the tagged commit changes a
+    workflow file. Every other call keeps the workflow token, so the release is
+    authored by github-actions[bot], which `owned` requires.
+    """
+    tag_token = os.environ.get("NIGHTLY_TAG_TOKEN")
+    if not tag_token:
+        raise ValueError("The nightly tag creation requires NIGHTLY_TAG_TOKEN")
+    workflow_token = os.environ.get("GH_TOKEN")
+    os.environ["GH_TOKEN"] = tag_token
+    try:
+        gh_json(f"repos/{REPOSITORY}/git/refs", "POST",
+                {"ref": "refs/tags/" + plan["tag"], "sha": plan["source"]})
+    finally:
+        if workflow_token is None:
+            del os.environ["GH_TOKEN"]
+        else:
+            os.environ["GH_TOKEN"] = workflow_token
+
+
 def ensure_tag(plan):
-    if not os.environ.get("GH_TOKEN"):
-        raise ValueError("The nightly tag creation requires the authorized release token")
     try:
         source = tag_source(plan["tag"])
     except MetadataError as error:
         if error.http_status != 404:
             raise
         try:
-            gh_json(f"repos/{REPOSITORY}/git/refs", "POST",
-                    {"ref": "refs/tags/" + plan["tag"], "sha": plan["source"]})
+            create_tag(plan)
         except MetadataError as create_error:
             # A simultaneous retry may have created the immutable tag. Re-read
             # it below, but keep every other GitHub response as the failure.
