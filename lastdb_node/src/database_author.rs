@@ -184,9 +184,15 @@ impl CaptureAuthor for DatabaseAuthor {
         file_sha256: Option<&str>,
         note: Option<&[u8]>,
     ) -> Result<SignedLocal, String> {
-        if note.is_some() {
-            return Err("a captured write of this database takes no note".into());
-        }
+        // Only the inbox of a shared database passes a note: the proposal an
+        // owner write accepts.
+        let acceptance = match note {
+            None => None,
+            Some(_) if self.signed.is_none() => {
+                return Err("a captured write of this database takes no note".into());
+            }
+            Some(bytes) => Some(Acceptance::decode(bytes)?),
+        };
         let (birth_hash, birth_order) = self.birth.get().copied().ok_or(NO_BIRTH)?;
         if order >= LAMPORT_LIMIT {
             return Err("the order value of a write is at or past the lamport limit".into());
@@ -208,7 +214,7 @@ impl CaptureAuthor for DatabaseAuthor {
             }),
             None => None,
         };
-        let author = AuthorCtx {
+        let mut author = AuthorCtx {
             database_id: self.database,
             node_key: self.identity.node_key,
             device_id: self.identity.device_id,
@@ -217,7 +223,11 @@ impl CaptureAuthor for DatabaseAuthor {
             seen_lamports: vec![birth_order],
             authored_at_ms: order,
         };
-        let entry = sign_direct(&author, &self.identity, &self.sealer, body, file, None)?;
+        let from = acceptance.map(|accepted| {
+            author.cite(accepted.proposal, accepted.lamport);
+            accepted.from
+        });
+        let entry = sign_direct(&author, &self.identity, &self.sealer, body, file, from)?;
         // The store stamped the write with this order value. An entry that could
         // only be signed under a higher one would disagree with its own record.
         if entry.header().lamport != order {
@@ -235,6 +245,26 @@ impl CaptureAuthor for DatabaseAuthor {
             entry: bytes,
             hash: hash.to_hex(),
         })
+    }
+}
+
+/// The `log_note` of an owner write that accepts a member proposal. The entry
+/// cites the proposal and names it in `incorporated_from`, so the acceptance is
+/// signed in the commit that writes the change.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Acceptance {
+    pub(crate) proposal: EntryHash,
+    pub(crate) lamport: u64,
+    pub(crate) from: mutation_log::IncorporatedFrom,
+}
+
+impl Acceptance {
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
+        serde_json::to_vec(self).map_err(|_| "cannot encode an acceptance".to_owned())
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, String> {
+        serde_json::from_slice(bytes).map_err(|_| "the note of a write is not an acceptance".into())
     }
 }
 
