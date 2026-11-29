@@ -27,16 +27,34 @@ MAX_CHECK_PAGES, CHECKS_PER_PAGE = 10, 100
 
 
 class MetadataError(RuntimeError):
-    """A failed metadata command with numeric status and no stderr content."""
+    """A failed metadata command with numeric status and GitHub's own error message, if any.
 
-    def __init__(self, exit_code, http_status=None):
+    The message is the `message` field of the API's JSON error body (for example "Resource not
+    accessible by integration"), bounded and limited to printable text. Child stderr is never shown.
+    """
+
+    def __init__(self, exit_code, http_status=None, message=None):
         if type(exit_code) is not int:
             raise ValueError("The metadata exit code is invalid")
         if http_status is not None and (type(http_status) is not int or not 100 <= http_status <= 599):
             raise ValueError("The metadata HTTP status is invalid")
         self.http_status = http_status
+        self.message = message
         suffix = f" (HTTP {http_status})" if http_status is not None else ""
-        super().__init__(f"A nightly metadata command failed with exit code {exit_code}{suffix}")
+        detail = f": {message}" if message else ""
+        super().__init__(f"A nightly metadata command failed with exit code {exit_code}{suffix}{detail}")
+
+
+def _api_message(raw):
+    """GitHub's error `message` from a JSON error body, or None. `gh api` prints that body on stdout."""
+    try:
+        value = json.loads(bytes(raw[:MAX_ERROR_BYTES]).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    message = value.get("message") if isinstance(value, dict) else None
+    if not isinstance(message, str):
+        return None
+    return "".join(char for char in message if char.isprintable())[:300] or None
 
 
 def _capture(command, body=b"", timeout=45):
@@ -69,7 +87,7 @@ def _capture(command, body=b"", timeout=45):
             code = process.wait(timeout=max(.1, deadline - time.monotonic()))
             if code:
                 statuses = re.findall(rb"\bHTTP ([1-5][0-9]{2})\b", buffers["err"])
-                raise MetadataError(code, int(statuses[-1]) if statuses else None)
+                raise MetadataError(code, int(statuses[-1]) if statuses else None, _api_message(buffers["out"]))
             return bytes(buffers["out"]).decode("utf-8")
     finally:
         streams.close()
