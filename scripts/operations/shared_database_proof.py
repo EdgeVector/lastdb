@@ -8,17 +8,14 @@ proof follows the People "direct" recipe:
 1. The publisher creates a whole-database share, declares a schema, writes a
    seed record, and grants A write, B write, and C read. B signs nothing yet.
 2. A /v1/write to the received database is refused with 403.
-3. A proposes a create. It ends `published`, and the record is on every node
-   with A as created_by and updated_by.
-4. A and B both propose a create of one new key. One ends `published` and the
-   other `not_accepted`. This is the publisher's decline path.
-   C restarts and still holds what it held.
-5. The publisher lowers A and B to `submit`. B proposes a replace of A's record
-   and ends `not_accepted`. A replaces her own record and ends `published`.
+3. A proposes a create: `published`, on every node, created and updated by A.
+4. A and B both create one new key: one `published`, the other `not_accepted`
+   (the publisher's decline path). C restarts and still holds what it held.
+5. Grants only add: the publisher grants A and B `submit`, and their short `write`
+   grants end. B's replace of A's record ends `not_accepted`; A's own, `published`.
 6. A second publisher device joins by `databaseId`. A keyed create is born and retries to one id.
 
-A failure prints every proposal status and, for each node, the kind and
-sequence number of every entry it holds for the database.
+A failure prints every proposal status and each node's entries for the database.
 """
 import argparse
 import json
@@ -41,6 +38,7 @@ APP = "relayproof"
 SCHEMA = "relayproof/Note"
 WAIT_SECONDS = 150
 FINAL = ("published", "not_accepted")
+WRITE_GRANT_MS, LONG_GRANT_MS = 60_000, 3_600_000  # A's and B's write grants outlast steps 1-4.
 OUTCOMES = {}
 
 
@@ -132,8 +130,8 @@ class Member:
                 head = entry.get("header", entry)
                 body = entry.get("body") or {}
                 lines.append("  {} {} seq={} node={} device={} {}".format(
-                    name, entry.get("kind"), head.get("writer_seq"), str(head.get("node_key"))[:8],
-                    str(head.get("device_id"))[:8],
+                    name, entry.get("kind"), head.get("writer_seq"),
+                    str(head.get("node_key"))[:8], str(head.get("device_id"))[:8],
                     body.get("stream") or ("incorporates" if body.get("incorporated_from") else "")))
         return lines
 
@@ -145,10 +143,8 @@ def dump(members, proposals):
     for member in members:
         print(f"{member.name} key={str(member.key)[:8]} entries:", file=sys.stderr)
         print("\n".join(member.entries()), file=sys.stderr)
-        try:
-            log = (member.out / "node.log").read_text().splitlines()
-        except OSError:
-            log = []
+        path = member.out / "node.log"
+        log = path.read_text().splitlines() if path.is_file() else []
         print(f"{member.name} log (last 25 warnings):", file=sys.stderr)
         print("\n".join([line for line in log if "WARN" in line or "ERROR" in line][-25:]), file=sys.stderr)
 
@@ -269,8 +265,10 @@ def prove(pub, pub2, a, b, c, proposals, relay_data=None):
     for member in (a, b, c):
         member.db = pub.db
         member.act(action="accept", link=link)
-    for member, role in ((a, "write"), (b, "write"), (c, "read")):
-        pub.act(action="grant", database=pub.db, grantee=member.key, role=role)
+    write_end_ms = int(time.time() * 1000) + WRITE_GRANT_MS
+    for member, role, until_ms in ((a, "write", write_end_ms), (b, "write", write_end_ms),
+                                   (c, "read", write_end_ms + LONG_GRANT_MS)):
+        pub.act(action="grant", database=pub.db, grantee=member.key, role=role, until_ms=until_ms)
     for member in (a, b, c):
         wait(f"{member.name} to hold the seed record", lambda m=member: m.row("seed"))
     print("1. publisher database shared with A (write), B (write), C (read)", flush=True)
@@ -311,9 +309,11 @@ def prove(pub, pub2, a, b, c, proposals, relay_data=None):
     converge((c,), "k2", note, winner.key, winner.key)
     print("4b. member C restarted and still holds the seed and k2", flush=True)
 
-    # 5. At `submit`, a member may change only a record it created.
+    # 5. At `submit`, a member may change only a record it created, once `write` has ended.
     for member in (a, b):
-        pub.act(action="grant", database=pub.db, grantee=member.key, role="submit")
+        pub.act(action="grant", database=pub.db, grantee=member.key, role="submit",
+                until_ms=write_end_ms + LONG_GRANT_MS)
+    time.sleep(max(0.0, write_end_ms / 1000 + 2 - time.time()))
     row = b.row("k1")
     proposals["b-replace-k1"] = (b, b.propose(
         "replace", "k1", {"id": "k1", "note": "from-b"}, {"type": "revision", "revision": row["revision"]}))
@@ -323,7 +323,7 @@ def prove(pub, pub2, a, b, c, proposals, relay_data=None):
         "replace", "k1", {"id": "k1", "note": "a2"}, {"type": "revision", "revision": row["revision"]}))
     settle({"a-replace-k1": proposals["a-replace-k1"]}, {"a-replace-k1": "published"})
     converge(members, "k1", "a2", a.key, a.key)
-    print("5. at submit: B's replace of A's record not accepted; A's own replace published", flush=True)
+    print("5. write ended, at submit: B's replace of A's record not accepted; A's own published", flush=True)
 
     # 6. A second publisher device (same publisher key, distinct device stream, no local birth.json)
     #    pulls the first device's chain, writes and replaces records, and neither publisher stalls.
