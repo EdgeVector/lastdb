@@ -31,6 +31,10 @@ pub(super) async fn member(
     let book = cited::grant_book(&ctx.store).await?;
     let tip = format!("{:?}", book.latest().map(|tip| tip.entry_hash.to_hex()));
     if publish_state::uploads_held(id, Some(tip.as_str())) {
+        // The refusal stays this database's status; only the queue positions move.
+        ctx.host
+            .cloud_sync
+            .refresh_upload_queue(id, status.head, status.acked);
         return Ok(());
     }
     let node = NodeKey::from_bytes(ctx.host.keypair.public_key_bytes());

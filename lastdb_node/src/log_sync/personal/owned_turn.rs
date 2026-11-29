@@ -24,21 +24,18 @@ pub(in crate::log_sync) async fn owned_turn(
         .ok_or("this shared database is not open on this node")?;
     let author = crate::database_author::owned(&host.home, database_id)
         .ok_or("this shared database does not sign its writes on this node")?;
-    let birth = match author.birth_entry() {
-        // The store keeps the birth this device minted as a replica keeps it: its
-        // row and the head row of the birth stream.
-        Some(minted) => {
-            cited::keep_owned_birth(&store, minted).await?;
-            minted.clone()
-        }
-        None => {
-            let node = NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex();
-            match member_birth::learn(&store, client, database_id, &node).await {
-                Ok(Some(learned)) => learned,
-                Ok(None) => return Ok(()),
-                Err(error) if is_unborn_403(&error) => return Ok(()),
-                Err(error) => return Err(error),
-            }
+    // The store keeps the birth this device minted as a replica keeps it: its row
+    // and the head row of the birth stream. A device that joined learns it.
+    let birth = if let Some(minted) = author.birth_entry() {
+        cited::keep_owned_birth(&store, minted).await?;
+        minted.clone()
+    } else {
+        let node = NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex();
+        match member_birth::learn(&store, client, database_id, &node).await {
+            Ok(Some(learned)) => learned,
+            Ok(None) => return Ok(()),
+            Err(error) if is_unborn_403(&error) => return Ok(()),
+            Err(error) => return Err(error),
         }
     };
     // A device that joined the database signs once it holds the birth.

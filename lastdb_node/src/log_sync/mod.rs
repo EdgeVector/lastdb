@@ -22,7 +22,7 @@
 //! relay is a mailbox that checks grants but never decides what counts.
 
 pub(crate) mod birth {
-    pub(crate) use crate::database_birth::{load, mint};
+    pub(crate) use crate::database_birth::mint;
 }
 mod blob_transfer;
 mod chain_author;
