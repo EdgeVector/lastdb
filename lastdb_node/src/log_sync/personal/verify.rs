@@ -5,11 +5,11 @@
 //!
 //! - A personal entry cites only the birth, and every personal entry is a
 //!   direct data entry of the owner.
-//! - A shared database this node received counts the owner's entries: data,
-//!   grants, decisions (`heads`), snapshots, relay lists and blob deletes. A
-//!   member's entry is a proposal, which counts for nothing; the replica keeps
-//!   only its stub. The cited entries come from the replica's rows (`cited`).
-//!   An entry that cites one this node does not hold yet waits.
+//! - A shared database, on an owner device and on a member's replica, counts the
+//!   owner's entries: data, grants, decisions (`heads`), snapshots, relay lists
+//!   and blob deletes. A member's entry is a proposal, which counts for nothing
+//!   until an owner device accepts it. The cited entries come from the store's
+//!   rows (`cited`). An entry that cites one this node does not hold yet waits.
 
 use std::collections::HashMap;
 
@@ -76,9 +76,9 @@ pub(super) fn check(
     }
 }
 
-/// Check an entry of a shared database this node received, against the entries
-/// it cites (`cited`, by hash, the birth among them).
-pub(super) fn check_member(
+/// Check an entry of a shared database against the entries it cites (`cited`, by
+/// hash, the birth among them).
+pub(super) fn check_shared(
     ctx: &Ctx<'_>,
     writer: &str,
     device: &str,

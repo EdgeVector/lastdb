@@ -16,7 +16,7 @@ relay at --relay-url (CI: the Exemem DEV relay). The grant period is short
    member leaves the grants within one period, and a record written after its
    grant end does not reach it.
 
-A failure prints each node's entries and log warnings.
+A failure prints the proposal statuses and each node's log warnings.
 """
 import argparse
 import json

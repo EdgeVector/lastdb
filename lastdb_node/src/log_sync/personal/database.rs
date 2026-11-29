@@ -1,6 +1,6 @@
 //! The store and identities selected for a sync turn and its background work.
 use super::birth_of;
-use crate::host::owned::{self, ResolvedStore};
+use crate::host::owned;
 use crate::host::Host;
 use crate::log_sync::chain_author::{self, AuthorIdentity};
 use crate::personal_identity;
@@ -16,52 +16,49 @@ use zeroize::Zeroizing;
 
 /// A database's store, signed stream identities, sealing key and upload position.
 pub(in crate::log_sync) struct SyncDatabase {
-    pub(super) store: Arc<FoldDB>,
-    pub(super) database_id: String,
-    pub(super) database: DatabaseId,
-    pub(super) identity: AuthorIdentity,
-    pub(super) node_hex: String,
-    pub(super) publisher_hex: String,
-    pub(super) device_hex: String,
-    pub(super) birth_device_hex: String,
+    pub(in crate::log_sync) store: Arc<FoldDB>,
+    pub(in crate::log_sync) database_id: String,
+    pub(in crate::log_sync) database: DatabaseId,
+    pub(in crate::log_sync) identity: AuthorIdentity,
+    pub(in crate::log_sync) node_hex: String,
+    pub(in crate::log_sync) publisher_hex: String,
+    pub(in crate::log_sync) device_hex: String,
+    pub(in crate::log_sync) birth_device_hex: String,
     /// The device id of the stream that holds the `snapshot` entries, and its hex.
-    pub(super) snapshot_device: DeviceId,
-    pub(super) snapshot_device_hex: String,
+    pub(in crate::log_sync) snapshot_device: DeviceId,
+    pub(in crate::log_sync) snapshot_device_hex: String,
     /// The name of this device's stream in the head rows.
-    pub(super) own_stream: String,
-    pub(super) sealer: Sealer,
+    pub(in crate::log_sync) own_stream: String,
+    pub(in crate::log_sync) sealer: Sealer,
     /// The birth entry. It is the same on every device. A device uploads it
     /// when the relay lacks it, and every personal entry cites it.
-    pub(super) birth_entry: SignedEntry,
-    pub(super) birth: AcceptedMeta,
-    pub(super) birth_hash: EntryHash,
-    pub(super) runtime: Arc<PackRuntime>,
-    pub(super) upload: Arc<UploadIdentity>,
+    pub(in crate::log_sync) birth_entry: SignedEntry,
+    pub(in crate::log_sync) birth: AcceptedMeta,
+    pub(in crate::log_sync) birth_hash: EntryHash,
+    pub(in crate::log_sync) runtime: Arc<PackRuntime>,
+    pub(in crate::log_sync) upload: Arc<UploadIdentity>,
     /// Whose database this is to this node.
-    pub(super) role: Role,
+    pub(in crate::log_sync) role: Role,
     /// Where the receiver finds the entries an incoming entry cites and the grants that count.
-    pub(super) grants: GrantSource,
+    pub(in crate::log_sync) grants: GrantSource,
     /// True when the engine freezes snapshots of this database and sweeps the relay for it.
-    pub(super) snapshots: bool,
+    pub(in crate::log_sync) snapshots: bool,
 }
 
 /// Where the receiver finds what `AcceptEntry` needs beyond the stream head: the entries
 /// an incoming entry cites and the grants in force. It is what makes the engine's check
 /// the check of one database.
-///
-/// Stage 2.4 of `docs/designs/unified-sharing.md` adds the source of a shared database on
-/// the personal machinery: the signed-log rows of its own store (birth, grants, undecided
-/// proposals, decisions) counted by the grant rules of `mutation_log`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::log_sync) enum GrantSource {
     /// No grants: only the owner's key counts and an entry cites only the birth, which the
-    /// database names itself. The personal database, and an owned shared database, whose
-    /// engine only sends today.
+    /// database names itself. The personal database.
     OwnerOnly,
-    /// The rows a received replica keeps beside its head rows (`cited`): the entries that
-    /// later entries cite, the grants among them. Each applied entry writes its rows in the
-    /// transaction of its head row (`incoming_kinds`).
-    ReplicaRows,
+    /// The signed-log rows the store keeps beside its head rows (`cited`): the entries that
+    /// later entries cite, the grants among them, counted by the grant rules of
+    /// `mutation_log`. Each applied entry writes its rows in the transaction of its head row
+    /// (`incoming_kinds`), and each entry this device signs writes them in its commit. A
+    /// shared database, on an owner device and on a member's replica.
+    StoreRows,
 }
 
 /// What a database is to this node.
@@ -69,10 +66,11 @@ pub(in crate::log_sync) enum GrantSource {
 pub(in crate::log_sync) enum Role {
     /// Its personal database.
     Personal,
-    /// A shared database it owns. Its entries are taken into its history before
-    /// they go up (see `owned_capture`).
+    /// A shared database it owns. It reads the other owner devices and the members'
+    /// proposals, and decides each proposal.
     Owner,
-    /// A shared database it received: a read-only replica of the owner's streams.
+    /// A shared database it received: a replica of the owner's streams. It signs only
+    /// proposals.
     Member,
 }
 
@@ -99,7 +97,7 @@ fn upload_identity(
 }
 
 impl SyncDatabase {
-    pub(super) fn personal(host: &Host) -> Result<Self, String> {
+    pub(in crate::log_sync) fn personal(host: &Host) -> Result<Self, String> {
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         let database_id = personal_identity::database_id(&seed);
         let registered = host
@@ -143,26 +141,15 @@ impl SyncDatabase {
         })
     }
 
-    /// A shared database this node owns. Its store signs every write, grant and
-    /// decision on this device's stream, and its birth is on a stream of its own:
-    /// the one this device minted, or the one a second device of the owner pulled.
-    pub(super) fn owned(host: &Host, database_id: &str) -> Result<Self, String> {
-        let Ok(ResolvedStore::Owned(store)) = host.owned.resolve(database_id) else {
-            return Err("this shared database is not open on this node".into());
-        };
-        let author = crate::database_author::owned(&host.home, database_id)
-            .ok_or("this shared database does not sign its writes on this node")?;
-        let birth_entry = match author.birth_entry() {
-            Some(entry) => entry.clone(),
-            None => crate::log_sync::histories_for(host)
-                .with_mut(database_id, |history| {
-                    let (hash, _) = history.birth_entry()?;
-                    history
-                        .get_accepted(&hash)
-                        .and_then(|meta| meta.entry.clone())
-                })?
-                .ok_or("this database has no signed birth on this node; sync first")?,
-        };
+    /// A shared database this node owns, in `store`. Its store signs every write, grant
+    /// and decision on this device's stream, and `birth_entry` is on a stream of its own:
+    /// the one this device minted, or the one a device that joined it learned.
+    pub(in crate::log_sync) fn owned(
+        host: &Host,
+        database_id: &str,
+        store: Arc<FoldDB>,
+        birth_entry: SignedEntry,
+    ) -> Result<Self, String> {
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
         let identity =
@@ -173,7 +160,7 @@ impl SyncDatabase {
         let birth_hash = entry_hash(&birth_entry).map_err(|error| error.to_string())?;
         let birth = AcceptedMeta::of(birth_entry.clone(), true);
         // The birth device names the stream that holds only the birth. A shared
-        // database has no snapshot stream; the field names the birth stream too.
+        // database has no snapshot stream yet; the field names the birth stream too.
         let birth_device = birth_entry.header().device_id;
         let node_hex = identity.node_key.to_hex();
         let device_hex = identity.device_id.to_hex();
@@ -200,7 +187,7 @@ impl SyncDatabase {
             birth_hash,
             upload,
             role: Role::Owner,
-            grants: GrantSource::OwnerOnly,
+            grants: GrantSource::StoreRows,
             snapshots: false,
         })
     }
@@ -208,7 +195,7 @@ impl SyncDatabase {
     /// A shared database this node received, in its replica store. The birth is
     /// the one the replica learned (`member_birth`); it must name the owner the
     /// invitation named. Entries open with the read key of the invitation.
-    pub(super) fn member(
+    pub(in crate::log_sync) fn member(
         host: &Host,
         share: &RegisteredShare,
         store: Arc<FoldDB>,
@@ -249,7 +236,7 @@ impl SyncDatabase {
             birth_hash,
             upload,
             role: Role::Member,
-            grants: GrantSource::ReplicaRows,
+            grants: GrantSource::StoreRows,
             snapshots: false,
         })
     }

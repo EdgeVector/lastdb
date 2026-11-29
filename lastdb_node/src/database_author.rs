@@ -12,12 +12,10 @@
 //! database) the birth material, so the host can make the author before it
 //! opens the store.
 //!
-//! A shared database keeps an in-memory history of its signed entries beside
-//! the store (`log_sync`). The author of a shared database keeps the bytes of
-//! each entry it signs until the sync code takes them into that history after
-//! the commit, so the node never reads its own log back to learn what it wrote.
+//! A shared database keeps no history beside the store: the store holds its
+//! records, their stamps, its head rows and its signed-log rows (`log_sync`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -44,10 +42,9 @@ pub(crate) struct DatabaseAuthor {
     birth: OnceLock<(EntryHash, u64)>,
     /// The signed birth of a shared database this node minted.
     birth_entry: Option<SignedEntry>,
-    /// A shared database only: the bytes of each entry signed and not yet taken,
-    /// by sequence number. A commit that failed leaves its entry here until the
-    /// next entry at that sequence replaces it.
-    signed: Option<Mutex<BTreeMap<u64, Vec<u8>>>>,
+    /// True for a shared database: its inbox passes a note on the write that
+    /// accepts a proposal.
+    shared: bool,
 }
 
 type Authors = Mutex<HashMap<(PathBuf, String), Arc<DatabaseAuthor>>>;
@@ -82,7 +79,7 @@ impl DatabaseAuthor {
             sealer: Sealer::for_node_seed(node_seed)?,
             birth: known,
             birth_entry: None,
-            signed: None,
+            shared: false,
             identity,
         })
     }
@@ -117,7 +114,7 @@ impl DatabaseAuthor {
             sealer: Sealer::for_read_key(database, read_key),
             birth: known,
             birth_entry,
-            signed: Some(Mutex::new(BTreeMap::new())),
+            shared: true,
             identity,
         });
         authors()
@@ -135,11 +132,6 @@ impl DatabaseAuthor {
         self.birth_entry.as_ref()
     }
 
-    /// The key that signs every entry.
-    pub(crate) fn node_key(&self) -> mutation_log::NodeKey {
-        self.identity.node_key
-    }
-
     /// The birth that every entry cites, once it is known.
     pub(crate) fn birth(&self) -> Option<(EntryHash, u64)> {
         self.birth.get().copied()
@@ -148,21 +140,6 @@ impl DatabaseAuthor {
     /// Set the birth a second device of the owner pulled. A birth already set stays.
     pub(crate) fn bind_birth(&self, hash: EntryHash, order: u64) {
         let _ = self.birth.set((hash, order));
-    }
-
-    /// Take the entries signed at sequence `through` or below, in sequence order.
-    /// The caller passes the last sequence the store committed, so every entry it
-    /// takes is the one in the spool at that sequence.
-    pub(crate) fn take_signed(&self, through: u64) -> Vec<(u64, Vec<u8>)> {
-        let Some(signed) = &self.signed else {
-            return Vec::new();
-        };
-        let mut held = signed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let later = held.split_off(&through.saturating_add(1));
-        let taken = std::mem::replace(&mut *held, later);
-        taken.into_iter().collect()
     }
 }
 
@@ -188,7 +165,7 @@ impl CaptureAuthor for DatabaseAuthor {
         // owner write accepts.
         let acceptance = match note {
             None => None,
-            Some(_) if self.signed.is_none() => {
+            Some(_) if !self.shared => {
                 return Err("a captured write of this database takes no note".into());
             }
             Some(bytes) => Some(Acceptance::decode(bytes)?),
@@ -235,12 +212,6 @@ impl CaptureAuthor for DatabaseAuthor {
         }
         let hash = entry_hash(&entry).map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec(&entry).map_err(|_| "cannot encode a signed entry")?;
-        if let Some(signed) = &self.signed {
-            signed
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(entry.header().writer_seq, bytes.clone());
-        }
         Ok(SignedLocal {
             entry: bytes,
             hash: hash.to_hex(),

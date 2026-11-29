@@ -1,0 +1,141 @@
+//! Reads of a shared database's signed-log rows: the birth, the grant book, the
+//! inbox, decisions, a member's own proposals, relays and device heads.
+
+use std::collections::BTreeSet;
+
+use fold_db::fold_db_core::FoldDB;
+use mutation_log::{DeviceHead, EntryHash, GrantBook, NodeKey, RelayUrl, SignedEntry};
+
+use super::{decode, failed, Mine, Stub, BIRTH, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE, RELAYS};
+
+/// The signed birth this store holds, once it learned it.
+pub(in crate::log_sync) async fn birth(store: &FoldDB) -> Result<Option<SignedEntry>, String> {
+    let Some(bytes) = store
+        .mutation_manager()
+        .signed_log_row(BIRTH)
+        .await
+        .map_err(|error| failed(&error))?
+    else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| "the birth row of this database is not valid".into())
+}
+
+async fn grant_stubs(store: &FoldDB) -> Result<Vec<(EntryHash, Stub)>, String> {
+    let manager = store.mutation_manager();
+    let mut stubs = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let page = manager
+            .signed_log_rows(GRANTS, after.as_deref(), PAGE)
+            .await
+            .map_err(|error| failed(&error))?;
+        let full = page.len() == PAGE;
+        for (key, value) in page {
+            stubs.push((grant_hash(&key)?, decode(&value)?));
+            after = Some(key);
+        }
+        if !full {
+            return Ok(stubs);
+        }
+    }
+}
+
+/// The entry hash a grant row key `share/grant/<grantee>/<hash>` names.
+fn grant_hash(key: &str) -> Result<EntryHash, String> {
+    key.rsplit('/')
+        .next()
+        .and_then(|hex| EntryHash::from_hex(hex).ok())
+        .ok_or_else(|| "a grant row key of this database is not valid".to_owned())
+}
+
+/// The grant book of the database, rebuilt from its grant rows.
+pub(in crate::log_sync) async fn grant_book(store: &FoldDB) -> Result<GrantBook, String> {
+    let stubs = grant_stubs(store).await?;
+    Ok(GrantBook::from_grants(
+        stubs
+            .into_iter()
+            .filter_map(|(hash, stub)| stub.book_grant(hash)),
+    ))
+}
+
+/// The key (hex) of every member that any grant let propose. Their streams hold
+/// the proposals that the owner's decisions cite.
+pub(in crate::log_sync::personal) async fn proposers(
+    store: &FoldDB,
+) -> Result<BTreeSet<String>, String> {
+    let book = grant_book(store).await?;
+    Ok(book.proposers().iter().map(NodeKey::to_hex).collect())
+}
+
+async fn row(store: &FoldDB, key: &str) -> Result<Option<Vec<u8>>, String> {
+    store
+        .mutation_manager()
+        .signed_log_row(key)
+        .await
+        .map_err(|error| failed(&error))
+}
+
+/// The undecided member proposals of an owner device's inbox, by order value.
+pub(in crate::log_sync) async fn inbox(store: &FoldDB) -> Result<Vec<SignedEntry>, String> {
+    let manager = store.mutation_manager();
+    let mut found = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let page = manager
+            .signed_log_rows(INBOX, after.as_deref(), PAGE)
+            .await
+            .map_err(|error| failed(&error))?;
+        let full = page.len() == PAGE;
+        for (key, value) in page {
+            found.push(
+                serde_json::from_slice(&value)
+                    .map_err(|_| "an inbox row of this database is not valid".to_owned())?,
+            );
+            after = Some(key);
+        }
+        if !full {
+            return Ok(found);
+        }
+    }
+}
+
+/// `published` or `not_accepted` for a decided proposal, `None` while it waits.
+pub(in crate::log_sync) async fn decided(
+    store: &FoldDB,
+    proposal: &EntryHash,
+) -> Result<Option<String>, String> {
+    let value = row(store, &format!("{DECIDED}{}", proposal.to_hex())).await?;
+    value
+        .map(|bytes| String::from_utf8(bytes).map_err(|_| "a decided row is not valid".to_owned()))
+        .transpose()
+}
+
+/// A proposal this member signed under the idempotency key `mutation_id`.
+pub(in crate::log_sync) async fn mine(
+    store: &FoldDB,
+    mutation_id: &str,
+) -> Result<Option<Mine>, String> {
+    row(store, &format!("{MINE}{mutation_id}"))
+        .await?
+        .map(|bytes| {
+            serde_json::from_slice(&bytes).map_err(|_| "a proposal row is not valid".to_owned())
+        })
+        .transpose()
+}
+
+/// The owner's latest relay list.
+pub(in crate::log_sync) async fn relays(store: &FoldDB) -> Result<Vec<RelayUrl>, String> {
+    row(store, RELAYS).await?.map_or(Ok(Vec::new()), |bytes| {
+        serde_json::from_slice(&bytes).map_err(|_| "the relay row is not valid".to_owned())
+    })
+}
+
+/// The owner's latest device heads.
+pub(in crate::log_sync) async fn heads(store: &FoldDB) -> Result<Vec<DeviceHead>, String> {
+    row(store, HEADS).await?.map_or(Ok(Vec::new()), |bytes| {
+        serde_json::from_slice(&bytes).map_err(|_| "the heads row is not valid".to_owned())
+    })
+}

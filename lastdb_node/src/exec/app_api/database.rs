@@ -122,6 +122,6 @@ async fn read_received<T>(
     let store = registered_share::receiver_store(host, &share.id)
         .await
         .map_err(|_| HostError::new(503, STORE_UNAVAILABLE))?;
-    crate::log_sync::note_receiver(&host.home, share.id.as_str());
+    crate::log_sync::note_receiver(share.id.as_str(), &store);
     host.with_records(store, future).await
 }

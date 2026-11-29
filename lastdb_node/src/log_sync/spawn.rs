@@ -1,6 +1,5 @@
-//! Daemon sync loop: idle without relay URL; otherwise upload the log and pull.
+//! Daemon sync loop: idle without relay URL; otherwise one engine turn for each database.
 
-mod pull_turns;
 mod shared_turns;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,14 +8,10 @@ use std::time::Duration;
 
 use tracing::Instrument;
 
-use crate::host::owned::RegisteredDatabase;
 use crate::host::Host;
 
-use super::history_store::HistoryMap;
 use super::relay::RelayClient;
-use super::upload::{shareable_uploads_pending, upload_received_logs};
 use super::wake;
-use pull_turns::{load_received_histories, pull_owned_shareables, pull_received_shares};
 
 const IDLE: Duration = Duration::from_secs(5);
 const ACTIVE: Duration = Duration::from_secs(2);
@@ -24,7 +19,6 @@ const ACTIVE: Duration = Duration::from_secs(2);
 struct TurnReport {
     turn_error: Option<String>,
     personal_ok: bool,
-    received_upload_ok: bool,
 }
 
 pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
@@ -37,8 +31,6 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
     }
     tokio::spawn(
         async move {
-            let histories = super::histories_for(&host);
-            load_received_histories(&host, &histories);
             while !shutdown.load(Ordering::Acquire) {
                 match crate::cloud::relay_base_url(&host.home) {
                     None => {
@@ -49,7 +41,7 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
                         );
                         tokio::time::sleep(IDLE).await;
                     }
-                    Some(base) => run_turn_and_pause(&host, &histories, &base).await,
+                    Some(base) => run_turn_and_pause(&host, &base).await,
                 }
             }
             // A snapshot that is still uploading stops here, and the next start takes it again.
@@ -59,11 +51,11 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
     )
 }
 
-async fn run_turn_and_pause(host: &Arc<Host>, histories: &HistoryMap, base: &str) {
+async fn run_turn_and_pause(host: &Arc<Host>, base: &str) {
     let personal_was_pending = super::personal::pending(host);
     let pre_acked = host.db.db_ops().native_runtime().accepted_status().acked;
     let _ = wake::consume_wake(&host.home);
-    let report = one_turn(host, histories, base).await;
+    let report = one_turn(host, base).await;
     if let Some(err) = report.turn_error {
         tracing::warn!(
             target: "lastdbd::log_sync",
@@ -79,7 +71,7 @@ async fn run_turn_and_pause(host: &Arc<Host>, histories: &HistoryMap, base: &str
     // Clear only the turn-wide error slot; per-database upload and download
     // errors remain active until their own upload or pull succeeds.
     host.cloud_sync.clear_turn_error();
-    let shareable_ready = shareable_uploads_pending(host, report.received_upload_ok);
+    let shareable_ready = shareable_uploads_pending(host);
     let post_accepted = host.db.db_ops().native_runtime().accepted_status();
     let personal_ready = report.personal_ok
         && super::personal::pending(host)
@@ -90,58 +82,52 @@ async fn run_turn_and_pause(host: &Arc<Host>, histories: &HistoryMap, base: &str
             || post_accepted.head > post_accepted.acked);
     if shareable_ready || personal_ready {
         wake::wake_loop();
-    } else if !report.personal_ok || !report.received_upload_ok {
+    } else if !report.personal_ok {
         let _ = wake::consume_wake(&host.home);
     }
     wake::pause_unless_wake(&host.home, ACTIVE).await;
 }
 
-async fn one_turn(host: &Arc<Host>, histories: &HistoryMap, base: &str) -> TurnReport {
+async fn one_turn(host: &Arc<Host>, base: &str) -> TurnReport {
     let client = match RelayClient::for_host(host, base) {
         Ok(client) => client,
         Err(err) => {
             return TurnReport {
                 turn_error: Some(err),
                 personal_ok: false,
-                received_upload_ok: false,
             };
         }
     };
-
     let owned: Vec<_> = crate::host::owned::registered_databases(&host.home)
         .into_iter()
-        .filter(|database| syncable_owned(database.kind, &database.id))
+        .filter(|database| database.kind == "shareable" && syncable_owned(&database.id))
         .collect();
-    // Upload failures on owned shareables fail the turn (ACTIVE backoff). Soft
-    // personal and received shares keep shareable grant tips on the clean wake
-    // path (#1844, #1846) without letting failed queues spin without sleep.
-    // Phase a: owner devices renew grants due within half a period, so the
-    // renewals go up with this turn's upload.
-    let _ = Box::pin(super::chain_renewal::renew_owned(host, histories, &owned)).await;
-    let _ = upload_owned_logs(host, &client, &owned).await;
-    let mut turn_error = pull_owned_shareables(host, histories, &client, &owned).await;
+    // Each shared database this node owns runs the engine's turn: read the other owner
+    // devices and the members' proposals, decide, renew, send. A failure fails the turn
+    // (ACTIVE backoff); the personal database and received shares keep their own status.
+    let mut turn_error = None;
+    for database in &owned {
+        if let Err(err) = Box::pin(super::personal::owned_turn(host, &client, &database.id)).await {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                id = %database.id,
+                %err,
+                "owned shared database turn failed"
+            );
+            turn_error = Some(err);
+        }
+    }
     let personal_ok = if let Some(err) = super::personal::turn(host, &client).await {
         tracing::warn!(
             target: "lastdbd::log_sync",
             %err,
-            "personal database turn failed; shareable uploads keep the clean path"
+            "personal database turn failed; shared databases keep the clean path"
         );
         false
     } else {
         true
     };
-    // Phase d: decisions the publisher signed during the pull go up
-    // this turn, so members settle without waiting another loop. Any owned log
-    // upload still failing in Phase b fails here too and triggers ACTIVE backoff.
-    turn_error = upload_owned_logs(host, &client, &owned)
-        .await
-        .or(turn_error);
-    // Phase e: proposals on received databases go up before their pull, so
-    // publish.lastAttempt reflects a real attempt.
-    let received_upload_ok = upload_received_logs(host, &client).await;
-    // Phase f: per-share errors stay soft (see pull_received_shares).
-    pull_received_shares(host, histories, &client).await;
-    // Phase g: the replica of each received database takes the owner's entries.
+    // Each received database's replica takes the owner's entries and sends its proposals.
     shared_turns::receive_shares(host, &client).await;
     if let Some(revision) = client.announced_revision() {
         host.cloud_sync.record_relay_revision(revision);
@@ -149,40 +135,23 @@ async fn one_turn(host: &Arc<Host>, histories: &HistoryMap, base: &str) -> TurnR
     TurnReport {
         turn_error,
         personal_ok,
-        received_upload_ok,
     }
 }
 
-/// Phases b and d: send the spool of every owned shareable database. This runs
-/// before any pull because a shareable whose birth is not on the relay yet gets
-/// log/read 403 field=grant; that must not keep the birth and grant entries from
-/// uploading. Its store signed each write, schema, grant and decision in the
-/// commit, in one stream, so a long run of data cannot leave grants behind it.
-/// The personal database sends its spool in `personal::turn`.
-async fn upload_owned_logs(
-    host: &Host,
-    client: &RelayClient,
-    owned: &[RegisteredDatabase],
-) -> Option<String> {
-    let mut turn_error = None;
-    for database in owned.iter().filter(|database| database.kind == "shareable") {
-        if let Err(err) = Box::pin(super::personal::send_owned(host, client, &database.id)).await {
-            tracing::warn!(
-                target: "lastdbd::log_sync",
-                id = %database.id,
-                %err,
-                "owned database send failed"
-            );
-            turn_error = Some(err);
-        }
-    }
-    turn_error
+/// True when any shared database this node owns still has entries in its spool past the
+/// relay's acknowledgement. A member's proposal wakes the loop when it is signed.
+fn shareable_uploads_pending(host: &Host) -> bool {
+    crate::host::owned::registered_databases(&host.home)
+        .iter()
+        .filter(|database| database.kind == "shareable")
+        .filter_map(|database| super::store_for(host, &database.id))
+        .any(|store| {
+            let status = store.db_ops().native_runtime().accepted_status();
+            status.head > status.acked && !status.gap && !status.snapshot_required
+        })
 }
 
-fn syncable_owned(kind: &str, id: &str) -> bool {
-    if kind != "personal" && kind != "shareable" {
-        return false;
-    }
+fn syncable_owned(id: &str) -> bool {
     if mutation_log::DatabaseId::from_hex(id).is_err() {
         tracing::warn!(
             target: "lastdbd::log_sync",

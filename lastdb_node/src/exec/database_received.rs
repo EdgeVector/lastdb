@@ -113,7 +113,7 @@ pub(super) async fn read_signed(
     let Ok(store) = registered_share::receiver_store(host, &share.id).await else {
         return error_response(503, "database store is unavailable", ctx);
     };
-    crate::log_sync::note_receiver(&host.home, share.id.as_str());
+    crate::log_sync::note_receiver(share.id.as_str(), &store);
     host.with_records(
         store,
         super::execute_data_route_with_timeout(route, req, ctx, host),
@@ -121,7 +121,7 @@ pub(super) async fn read_signed(
     .await
 }
 
-pub(super) fn submission_status(
+pub(super) async fn submission_status(
     req: &UdsRequest,
     ctx: &AccessContext,
     host: &Host,
@@ -141,7 +141,7 @@ pub(super) fn submission_status(
     let Some(id) = mutation_id(&body.mutation_id) else {
         return error_response(400, "invalid submission status request", ctx);
     };
-    match crate::log_sync::share_write_status(host, share, &id) {
+    match crate::log_sync::share_write_status(host, share, &id).await {
         Ok(status) => {
             json_ok(&json!({"ok": true, "mutation_id": body.mutation_id, "status": status}))
         }

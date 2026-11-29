@@ -48,7 +48,7 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
     registry.json            the owned databases on this node: id, name, kind, spec
     <id>/data/               each owned sibling database's store (same run/cas layout, no sockets)
   received-shares-v1/
-    <id>/                    a received database registration, snapshot-absent, and log/ store
+    <id>/                    a received database registration, snapshot-absent, and replica/ store
   data/
     laststore-pack-node-v1   [S] 37 bytes: format=15, home=disk-run, cas=disk-cas
     disk-run/                    the record store, one laststore run home (opened logged)
@@ -79,8 +79,6 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
       reclaim-last.json        what the relay held after the last sweep
       reclaim-named.json       `named` digest-to-length map plus multi-turn sweep `files` and `bytes` totals (legacy bare digest maps still accepted); retained while a multi-turn sweep continues and deleted when the sweep completes or stops with no unsettled digest
       reclaim-request, -result, -error
-      authored.json, uploaded.json, received.json, proposals.json
-                               shared databases only
 ```
 
 `commit-log/` and `accepted-files/` sit inside `disk-run/` beside `runs/` and
@@ -174,7 +172,7 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 | `signed-replay-chain:<device id>` | `seq`, `hash`, `order` | The newest entry of this device's stream, written by the commit that signed it. The next commit signs the entry after it. It can be ahead of this device's `signed-replay-head` row by the entries the relay has not acknowledged. |
 | `signed-replay-head:<node key>:<device id>` | `seq`, `hash`, `order`, `frozen` | The last entry of one device stream that this node applied, and for its own stream the last entry the relay acknowledged. |
 | `signed-replay-receipt:<receipt id>` | The digest of a completed schema drop. | Makes the store's paged schema removal idempotent once finished. |
-| `signed-log:<key>` | Opaque bytes, at most 64 KiB. | Rows the node keeps for a signed log, such as grants and proposal states. The node owns the key and the value; the store does not read them. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. |
+| `signed-log:<key>` | Opaque bytes, at most 64 KiB. | Rows the node keeps for a signed log. A shared database keeps its birth, grants, proposal inbox, decisions, relays and device heads here, under `share/` (`designs/signed-history-sharing.md`, "Signed-log rows"). The node owns the key and the value; the store does not read them. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. |
 | `mutation_author_clock:<writer id>` | Physical nanosecond floor and logical counter. | Stamps local writes and rises past every remote entry applied here. |
 | `changes:<stream>:<seq>` | One changed key. The newest 250,000. | The local changes list for apps. It is not the cloud log. |
 | `portable-local-author` | The local author stream. | Numbers local writes. The changes list reuses its numbers. |
@@ -331,9 +329,7 @@ The schema definitions the database uses, and their retention (TTL) state.
   `wake` is an empty marker with no flush that only the `lastdb` command
   creates. `ops-history/` appends once a minute without a drive flush.
   `cloud-usage.json` is an ordered write and a rename, so a power cut can lose
-  its newest count but never tear it. A shared database's upload cursor
-  (`uploaded.json`) is an ordered write too: a cursor set back only sends
-  entries again, and the relay answers `duplicate`.
+  its newest count but never tear it.
 
 ## What a snapshot is
 

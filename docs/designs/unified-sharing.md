@@ -138,7 +138,8 @@ changes the home copies records into a fresh home and updates `../home-format.md
 
 1. Proposals sealed to the owner. In #1955.
 2. Shared writes through the spool and head rows. Removes `authored.json`, `uploaded.json`,
-   `received.json` and the in-memory history. Four PRs:
+   `received.json` and the in-memory history. Done: the switch (2.4) moved owner devices and
+   members onto the engine and deleted the old shared path. Four PRs:
    1. Store support: signed-log rows, entries that are not record writes, a note on a signed
       write, and a read of a record's winning stamp. No change in behaviour. Done: it landed
       in #1967 (the work of #1958), and #1978 removed the lease rows and lease text.

@@ -1,76 +1,75 @@
-//! Publisher auto-incorporation of member proposal entries: the inbox.
+//! The owner's inbox: deciding member proposals on an owner device.
 //!
-//! Only the publisher's signature changes a database. After the publisher
-//! pulls member streams, it decides each undecided proposal once, in the order
-//! the members signed them:
+//! Only the owner's signature changes a shared database. The receiver of an owner
+//! device keeps each member proposal it reads as an inbox row (`personal::cited`).
+//! After the read of a turn, the device decides each inbox row once, by order
+//! value:
 //!
 //! - accepted: the change is an ordinary owner write. The store signs it in the
 //!   commit (capture), and the entry cites the proposal in `incorporated_from`,
 //!   so an acceptance is never committed without its entry or signed without
 //!   its change;
-//! - not accepted: the publisher signs a `heads` entry that cites the proposal.
+//! - not accepted: the owner signs a `heads` entry that cites the proposal.
+//!
+//! Both commit the decided row and delete the inbox row in the same transaction,
+//! so a proposal is decided once, also across a restart. Another owner device that
+//! decided first leaves the decided row through its entry, which takes the
+//! proposal out of this device's inbox as well.
 //!
 //! A `write` grant lets a member change any record. A `submit` grant lets it
-//! create records and change the ones it created. A proposal whose expected
-//! record state no longer holds is not accepted. A failure that is not about
-//! the proposal (storage, signing) decides nothing, and the next turn retries.
+//! create records and change the ones it created (`created_by`). A proposal names
+//! the record state it expects by the stamp of the write that won the record,
+//! which is the same on the member's replica and on every owner device; a
+//! proposal whose expected state no longer holds is not accepted. A failure that
+//! is not about the proposal (storage, signing) decides nothing, and the next
+//! turn retries.
 //!
 //! A proposal is sealed to the owner's node key (`crate::owner_seal`), so only
 //! the owner's devices can open it.
 
 use std::collections::{HashMap, HashSet};
 
+use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType};
 use fold_db::schema::SchemaError;
 use mutation_log::{
-    entry_hash, proposal_may_write, stream_id_of, EntryHash, NodeKey, ProposalBase, Role,
-    SignedEntry,
+    entry_hash, proposal_may_write, stream_id_of, DeviceHead, DeviceId, EntryHash, GrantBook,
+    NodeKey, ProposalBase, SignedEntry,
 };
 use serde_json::Value;
 
 use super::chain_author;
-use super::history_store::HistoryMap;
 use super::incorporate_publish::{citation, decline};
-use super::materialize;
+use super::personal::{cited, Ctx};
+use super::relay::StreamHead as RelayStream;
 use crate::database_author::Acceptance;
-use crate::host::Host;
 use crate::owner_seal::OwnerOpener;
 
-/// Resolve every unresolved proposal on an owned shareable database.
-pub(super) async fn resolve_owned(
-    host: &Host,
-    histories: &HistoryMap,
-    store: &FoldDB,
-    database_id: &str,
-) -> Result<(), String> {
-    // A device that joined the database by id signs nothing before the birth
-    // reaches it; another device of the owner decides meanwhile.
-    if !super::owned_capture::can_sign(host, database_id) {
-        return Ok(());
-    }
-    let runtime = store.db_ops().native_runtime();
-    if !runtime.captures_accepted() {
-        return Err("a shared database this node owns does not capture its writes".into());
-    }
-    let identity = chain_author::identity_of(host).map_err(|e| e.reply().message.to_owned())?;
-    let lock = histories.write_lock(database_id);
-    let _guard = lock.lock().await;
-    // Decisions committed before this turn are in the history first, so none
-    // is made twice.
-    super::owned_capture::fold_committed(histories, &host.home, database_id, &runtime)?;
-    let pending = histories.with_mut(database_id, |history| {
-        history
-            .unresolved_proposals()
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>()
-    })?;
+/// Renew the grants that are due, then decide every proposal in the inbox of the
+/// shared database `ctx` names. The caller holds the turn lock of the database.
+pub(super) async fn moderate(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<(), String> {
+    let renewed = Box::pin(super::chain_renewal::renew_owned(
+        ctx.host,
+        &ctx.store,
+        &ctx.database_id,
+    ))
+    .await;
+    let decided = Box::pin(decide_inbox(ctx, streams)).await;
+    decided.and(renewed)
+}
+
+async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<(), String> {
+    let pending = cited::inbox(&ctx.store).await?;
     if pending.is_empty() {
         return Ok(());
     }
-    let opener = OwnerOpener::new(&identity.signing_key, database_id)?;
+    let target = chain_author::owned_target(ctx.host, &ctx.database_id)
+        .map_err(|error| error.reply().message.to_owned())?;
+    let opener = OwnerOpener::new(&ctx.identity.signing_key, &ctx.database_id)?;
+    let owner = ctx.birth_entry.header().node_key;
+    let book = cited::grant_book(&ctx.store).await?;
     let now_ms = fold_db::clock::unix_millis();
     let mut waiting = HashSet::new();
     for entry in pending {
@@ -83,44 +82,64 @@ pub(super) async fn resolve_owned(
             waiting.insert(stream);
             continue;
         }
-        // Reading the history into the store is a replay, which the store
-        // does not capture; only the accepting write is signed.
-        let planned = runtime
-            .replay_accepted(Box::pin(plan(
-                store,
-                histories,
-                database_id,
-                &opener,
-                &entry,
-            )))
-            .await?;
+        let planned = plan(&ctx.store, &book, &owner, &opener, &entry).await?;
         let accepted = match planned {
-            Some(mutation) => Box::pin(accept(store, mutation)).await?,
+            Some(mutation) => Box::pin(accept(&ctx.store, mutation)).await?,
             None => false,
         };
-        if accepted {
-            super::owned_capture::fold_committed(histories, &host.home, database_id, &runtime)?;
-        } else {
-            Box::pin(decline(host, histories, database_id, &identity, &entry)).await?;
+        if !accepted {
+            let others = owner_tips(ctx, streams).await?;
+            Box::pin(decline(&target, &entry, others)).await?;
         }
     }
-    Box::pin(materialize::rematerialize(
-        histories,
-        database_id,
-        store,
-        &host.home,
-        None,
-        None,
-    ))
-    .await
+    Ok(())
 }
 
-/// The record state a proposal expects, in history terms.
+/// The heads of the owner's device streams that this store holds, other than this
+/// device's own stream, whose head the entry itself knows.
+async fn owner_tips(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Vec<DeviceHead>, String> {
+    let mut devices: Vec<String> = streams
+        .iter()
+        .filter(|stream| {
+            stream.writer == ctx.publisher_hex
+                && stream.device_id != ctx.device_hex
+                && stream.device_id != ctx.snapshot_device_hex
+        })
+        .map(|stream| stream.device_id.clone())
+        .collect();
+    if !devices.contains(&ctx.birth_device_hex) {
+        devices.push(ctx.birth_device_hex.clone());
+    }
+    let names: Vec<String> = devices
+        .iter()
+        .map(|device| format!("{}:{device}", ctx.publisher_hex))
+        .collect();
+    let heads = ctx
+        .store
+        .mutation_manager()
+        .replay_stream_heads(&names)
+        .await
+        .map_err(|error| format!("the stream heads could not be read: {error}"))?;
+    let mut tips = Vec::with_capacity(devices.len());
+    for (device, head) in devices.iter().zip(heads) {
+        let Some(head) = head else { continue };
+        tips.push(DeviceHead {
+            device_id: DeviceId::from_hex(device)
+                .map_err(|_| "a stream of this database names a bad device id".to_owned())?,
+            writer_seq: head.seq,
+            entry_hash: EntryHash::from_hex(&head.hash)
+                .map_err(|_| "a stream head row holds a bad hash".to_owned())?,
+        });
+    }
+    Ok(tips)
+}
+
+/// The record state a proposal expects.
 enum Expect {
     Absent,
-    /// The history entry that wrote the record. `None` names no entry, so it
-    /// never matches.
-    Entry(Option<EntryHash>),
+    /// The stamp of the write that won the live record. `None` names no write,
+    /// so it never matches.
+    Stamp(Option<ReplayStamp>),
 }
 
 struct Intent {
@@ -134,12 +153,11 @@ struct Intent {
 /// `Err` means nothing was decided.
 async fn plan(
     store: &FoldDB,
-    histories: &HistoryMap,
-    database_id: &str,
+    book: &GrantBook,
+    owner: &NodeKey,
     opener: &OwnerOpener,
     entry: &SignedEntry,
 ) -> Result<Option<Mutation>, String> {
-    let history = histories.snapshot(database_id)?;
     // A proposal opens only with the owner key. One sealed with the shared read
     // key, which every member could read, is declined.
     let Some((namespace, payload)) = opener.decode(entry) else {
@@ -149,46 +167,56 @@ async fn plan(
         return Ok(None);
     };
     let proposer = entry.header().node_key;
-    let Ok(canon_key) = signed_history_materialize::canonical_record_key_from_joined(
+    let Ok(record_key) = signed_history_materialize::canonical_record_key_from_joined(
         store,
         &namespace,
         &payload.record_key,
     ) else {
         return Ok(None);
     };
-    let key = (namespace.clone(), canon_key);
-    signed_history_materialize::reconcile_keys(store, &history, std::slice::from_ref(&key)).await?;
-    let standing = Standing {
-        // The role in force when the member signed the proposal.
-        role: history.grants().role_at(&proposer, entry.header().lamport),
-        winner: history
-            .records()
-            .get(&key)
-            .filter(|record| !record.value.is_empty())
-            .map(|record| (record.entry, record.creator)),
-    };
-    if !standing.allows(&intent.expected, &proposer) {
-        return Ok(None);
-    }
-    let Ok(at) = signed_history_materialize::key_value(store, &key.0, &key.1) else {
+    let Ok(at) = signed_history_materialize::key_value(store, &namespace, &record_key) else {
         return Ok(None);
     };
-    let expected = match intent.expected {
-        Expect::Absent => CasExpectation::Absent,
-        Expect::Entry(_) => {
-            let revision = signed_history_materialize::read_revision(store, &key.0, &key.1)
-                .await?
-                .ok_or("the store lacks a record its history holds")?;
-            CasExpectation::Revision { revision }
+    let live =
+        signed_history_materialize::read_revision_and_creator(store, &namespace, &record_key)
+            .await?;
+    let winner = match &live {
+        None => None,
+        Some((_, creator)) => {
+            let stamp = store
+                .mutation_manager()
+                .replay_winner_of(&namespace, &at)
+                .await
+                .map_err(|error| error.to_string())?;
+            // A record no proposer created counts as the owner's.
+            let creator = creator
+                .as_deref()
+                .and_then(|hex| NodeKey::from_hex(hex).ok())
+                .unwrap_or(*owner);
+            Some((stamp, creator))
         }
     };
-    let Some(prepared) = prepare_target_payload(store, &key.0, &key.1, &intent).await? else {
+    // The role in force when the member signed the proposal.
+    let role = book.state().role_at(&proposer, entry.header().lamport);
+    let base = match &intent.expected {
+        Expect::Absent => ProposalBase::Absent,
+        Expect::Stamp(stamp) => ProposalBase::Record(stamp.clone().map(Some)),
+    };
+    if !proposal_may_write(role, &proposer, base, winner) {
+        return Ok(None);
+    }
+    let expected = match (&intent.expected, live) {
+        (Expect::Absent, _) => CasExpectation::Absent,
+        (Expect::Stamp(_), Some((revision, _))) => CasExpectation::Revision { revision },
+        (Expect::Stamp(_), None) => return Ok(None),
+    };
+    let Some(alternates) = target_alternates(store, &namespace, &record_key, &intent).await? else {
         return Ok(None);
     };
     let target = RecordTarget {
-        schema: key.0.clone(),
+        schema: namespace,
         key: at,
-        alternates: prepared.alternates,
+        alternates,
     };
     if intent.mutation_type != MutationType::Delete
         && signed_history_materialize::check_shared_record_size(&target, &intent.fields).is_err()
@@ -211,9 +239,9 @@ async fn plan(
         from: citation(entry)?,
     };
     mutation.log_note = Some(acceptance.encode()?);
-    // The decided row `published` and the proposal's cited row commit with the
-    // accepting write, as a member replica keeps them.
-    mutation.log_rows = super::personal::cited::accepted_rows(entry)?;
+    // The proposal's cited row and decided row `published` commit with the
+    // accepting write, and its inbox row goes, as a member replica keeps them.
+    mutation.log_rows = cited::accepted_rows(entry)?;
     Ok(Some(mutation))
 }
 
@@ -232,49 +260,24 @@ async fn accept(store: &FoldDB, mutation: Mutation) -> Result<bool, String> {
     }
 }
 
-struct TargetPayload {
-    alternates: signed_history_materialize::Alternates,
-}
-
-async fn prepare_target_payload(
+/// The alternate keys of the accepting write, or `None` when the proposal's
+/// alternates do not fit the schema.
+async fn target_alternates(
     store: &FoldDB,
     namespace: &str,
     record_key: &str,
     intent: &Intent,
-) -> Result<Option<TargetPayload>, String> {
+) -> Result<Option<signed_history_materialize::Alternates>, String> {
     if intent.mutation_type == MutationType::Delete {
         let alternates = signed_history_materialize::read_alternates(store, namespace, record_key)
             .await?
             .unwrap_or_default();
-        return Ok(Some(TargetPayload { alternates }));
+        return Ok(Some(alternates));
     }
-    let Ok(alternates) =
+    Ok(
         signed_history_materialize::resolve_alternates(store, namespace, intent.alternates.clone())
-    else {
-        return Ok(None);
-    };
-    Ok(Some(TargetPayload { alternates }))
-}
-
-/// What the publisher's history says about a proposer and the record it names.
-struct Standing {
-    role: Option<Role>,
-    /// The live record's winning entry and its creator, when one exists.
-    winner: Option<(EntryHash, NodeKey)>,
-}
-
-impl Standing {
-    /// A `write` grant may change any record. A `submit` grant may create a
-    /// record and change one it created. The expected state must be the one
-    /// the history holds: a record's revision is node local, so a proposal
-    /// names the history entry that wrote the record.
-    fn allows(&self, expected: &Expect, proposer: &NodeKey) -> bool {
-        let base = match expected {
-            Expect::Absent => ProposalBase::Absent,
-            Expect::Entry(entry) => ProposalBase::Entry(*entry),
-        };
-        proposal_may_write(self.role, proposer, base, self.winner)
-    }
+            .ok(),
+    )
 }
 
 /// True when the store refused the write because of what the proposal asks,
@@ -306,12 +309,12 @@ fn parse_intent(value: &[u8]) -> Result<Intent, ()> {
         Some(Value::Object(exp)) if exp.get("type").and_then(Value::as_str) == Some("absent") => {
             Expect::Absent
         }
-        Some(Value::Object(exp)) if exp.get("type").and_then(Value::as_str) == Some("entry") => {
-            match exp.get("entry") {
-                Some(Value::String(hex)) => {
-                    Expect::Entry(Some(EntryHash::from_hex(hex).map_err(|_| ())?))
+        Some(Value::Object(exp)) if exp.get("type").and_then(Value::as_str) == Some("stamp") => {
+            match exp.get("stamp") {
+                Some(Value::Null) => Expect::Stamp(None),
+                Some(stamp @ Value::Object(_)) => {
+                    Expect::Stamp(Some(serde_json::from_value(stamp.clone()).map_err(|_| ())?))
                 }
-                Some(Value::Null) => Expect::Entry(None),
                 _ => return Err(()),
             }
         }

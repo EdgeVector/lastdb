@@ -8,16 +8,14 @@ import v1_records as v1
 
 
 def log_entry_files(member):
-    """authored.json and received.json for this member's shared database."""
-    base = member.node.home / "log-sync" / str(member.db)
-    for name in ("authored.json", "received.json"):
-        path = base / name
-        if path.is_file():
-            yield path
+    """The sealed files this node's spool holds for the shared database."""
+    base = member.spool_files_dir()
+    if base.is_dir():
+        yield from (path for path in base.iterdir() if path.is_file())
 
 
 def iter_entries(data):
-    """Yield signed-entry objects from a log file or a single relay entry file."""
+    """Yield signed-entry objects from a relay entry file. A store file yields none."""
     try:
         loaded = json.loads(data)
     except ValueError:

@@ -20,8 +20,7 @@ mod registry;
 mod store;
 
 pub(crate) use registry::{
-    find_shareable, find_shareable_database, registered_databases, registry_claims,
-    validate_create, RegisteredDatabase,
+    find_shareable, find_shareable_database, registered_databases, registry_claims, validate_create,
 };
 pub(crate) use store::{CreateArgs, Source};
 

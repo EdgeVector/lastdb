@@ -69,7 +69,10 @@ async fn open_receiver(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
     .map_err(|_| ShareCacheError::Unavailable)
 }
 
-/// The author of a replica store: it refuses every write the store would capture.
+/// The author of a replica store: it refuses every record and file write the
+/// store would capture. The member's proposals reach the replica's spool through
+/// `append_log_entry` (`log_sync::proposal`), which signs them itself and does
+/// not ask this author.
 struct MemberAuthor {
     device_hex: String,
 }

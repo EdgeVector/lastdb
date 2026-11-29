@@ -1,5 +1,5 @@
-//! The streams one member turn reads: the owner's, and those of every member a
-//! grant let propose.
+//! The streams one turn of a shared database reads: the owner's, and those of
+//! every member a grant let propose.
 
 use super::{cited, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};

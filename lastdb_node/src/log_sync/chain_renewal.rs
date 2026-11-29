@@ -10,40 +10,35 @@
 //! over from the next period. Removing a member sets renew-until to now, which
 //! stops renewal. The relay checks only the grant end.
 
+use fold_db::fold_db_core::FoldDB;
+
 use super::chain_grant::{self, now_ms};
-use super::history_store::HistoryMap;
-use crate::host::owned::RegisteredDatabase;
 use crate::host::Host;
 
-/// One pass over the grants of every owned shareable database: decide the due
-/// renewals from the history held in memory, then sign each. Returns the last error.
+/// Sign the renewals due now on the shared database `database_id` this node owns,
+/// from the grant book its store's rows hold. Returns the last error.
 pub(super) async fn renew_owned(
     host: &Host,
-    histories: &HistoryMap,
-    owned: &[RegisteredDatabase],
-) -> Option<String> {
-    let mut last_error = None;
-    for database in owned.iter().filter(|database| database.kind == "shareable") {
-        let now = now_ms();
-        let Some(due) = histories.peek_with(&database.id, |history| {
-            history.grant_book().due_renewals(now)
-        }) else {
-            continue;
-        };
-        for newest in due {
-            let grantee = newest.body.grantee;
-            let renewed = Box::pin(chain_grant::author(
-                host,
-                &database.id,
-                grantee,
-                move |authored_at_ms, _| Ok(newest.renewal(authored_at_ms)),
-            ))
-            .await;
-            if let Err(error) = renewed {
-                let error = format!("grant renewal on {}: {error:?}", database.id);
-                tracing::warn!(target: "lastdbd::log_sync", %error, "grant renewal failed");
-                last_error = Some(error);
-            }
+    store: &FoldDB,
+    database_id: &str,
+) -> Result<(), String> {
+    let due = super::personal::cited::grant_book(store)
+        .await?
+        .due_renewals(now_ms());
+    let mut last_error = Ok(());
+    for newest in due {
+        let grantee = newest.body.grantee;
+        let renewed = Box::pin(chain_grant::author(
+            host,
+            database_id,
+            grantee,
+            move |authored_at_ms, _| Ok(newest.renewal(authored_at_ms)),
+        ))
+        .await;
+        if let Err(error) = renewed {
+            let error = format!("grant renewal on {database_id}: {error:?}");
+            tracing::warn!(target: "lastdbd::log_sync", %error, "grant renewal failed");
+            last_error = Err(error);
         }
     }
     last_error

@@ -19,7 +19,7 @@ proof follows the People "direct" recipe:
    in which the two entries reached it. The two devices share the publisher key, so the
    step proves agreement on one creator, not a choice between two different writers.
 
-A failure prints every proposal status and each node's entries for the database.
+A failure prints every proposal status and the entries the relay holds for the database.
 """
 import argparse
 import json
@@ -37,7 +37,7 @@ from benchmarks.node import Node  # noqa: E402
 from harness import send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
-from shared_proof_steps import prove_concurrent_create, prove_sealed  # noqa: E402
+from shared_proof_steps import iter_entries, prove_concurrent_create, prove_sealed  # noqa: E402
 
 APP = "relayproof"
 SCHEMA = "relayproof/Note"
@@ -121,33 +121,32 @@ class Member:
             "action": "submission_status", "database": self.db, "mutationId": mid})
         return reply.get("status") if status == 200 else f"HTTP {status}"
 
-    def entries(self):
-        """The kind and sequence of every entry this node holds for the database."""
-        lines = []
-        base = self.node.home / "log-sync" / str(self.db)
-        for name in ("authored.json", "received.json"):
-            try:
-                data = json.loads((base / name).read_text())
-            except (OSError, ValueError) as error:
-                lines.append(f"  {name}: {error}")
-                continue
-            for entry in data if isinstance(data, list) else data.get("entries", []):
-                head = entry.get("header", entry)
-                body = entry.get("body") or {}
-                lines.append("  {} {} seq={} node={} device={} {}".format(
-                    name, entry.get("kind"), head.get("writer_seq"),
-                    str(head.get("node_key"))[:8], str(head.get("device_id"))[:8],
-                    body.get("stream") or ("incorporates" if body.get("incorporated_from") else "")))
-        return lines
+    def spool_files_dir(self):
+        """The spool's sealed files in this node's store of the database (owner store or replica)."""
+        owned = self.node.home / "databases" / str(self.db) / "data"
+        data = owned if owned.is_dir() else self.node.home / "received-shares-v1" / str(self.db) / "replica"
+        return data / "disk-run" / "accepted-files"
 
 
-def dump(members, proposals):
+def relay_entries(relay_data, database_id):
+    """The kind and position of every entry the relay holds for the database, by writer."""
+    paths = sorted(Path(relay_data).rglob("*")) if relay_data and database_id else []
+    entries = [entry for path in paths if path.is_file() and database_id in str(path)
+               for entry in iter_entries(path.read_bytes())]
+    return ["  {} seq={} node={:.8} device={:.8} lamport={}".format(
+        entry.get("kind"), head.get("writer_seq"), str(head.get("node_key")), str(head.get("device_id")),
+        head.get("lamport")) for entry in entries for head in [entry.get("header", entry)]] or ["  (none)"]
+
+
+def dump(members, proposals, relay_data=None):
     print("proposal statuses:", file=sys.stderr)
     for label, (member, mid) in proposals.items():
         print(f"  {label}: {member.name} {mid} {member.status(mid)}", file=sys.stderr)
+    database_id = next((member.db for member in members if member.db), None)
+    print("relay entries:", file=sys.stderr)
+    print("\n".join(relay_entries(relay_data, database_id)), file=sys.stderr)
     for member in members:
-        print(f"{member.name} key={str(member.key)[:8]} entries:", file=sys.stderr)
-        print("\n".join(member.entries()), file=sys.stderr)
+        print(f"{member.name} key={str(member.key)[:8]}", file=sys.stderr)
         path = member.out / "node.log"
         log = path.read_text().splitlines() if path.is_file() else []
         print(f"{member.name} log (last 25 warnings):", file=sys.stderr)
@@ -342,7 +341,7 @@ def main():
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)
-        dump(members, proposals)
+        dump(members, proposals, args.relay_data)
     finally:
         for member in members:
             try:
