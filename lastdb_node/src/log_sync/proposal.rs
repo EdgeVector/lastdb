@@ -11,7 +11,7 @@ mod parse;
 
 use cloud_backup_protocol::Id;
 use mutation_log::{
-    author_data, data_record, DatabaseId, Grantee, NodeKey, Role, StreamKind, VerifiedHistory,
+    author_data, data_record, DatabaseId, Grantee, NodeKey, StreamKind, VerifiedHistory,
 };
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -121,7 +121,7 @@ pub(crate) async fn submit(
     // The replica's grants decide first, as they decide `selfAccess`; the
     // history, which signs the proposal, checks again.
     let role = Box::pin(super::member_state(host, share)).await.role;
-    if !matches!(role, Some(Role::Submit | Role::Write)) {
+    if !mutation_log::may_propose(role) {
         return Err(ContributionError::Forbidden);
     }
     canonicalize_proposed(host, share, &mut proposed).await?;
@@ -200,14 +200,16 @@ fn require_submitter(history: &VerifiedHistory, node_key: &NodeKey) -> Result<()
     if history.owner().is_none() || history.pending_len() > 0 {
         return Err(ChainError::Unconfirmed);
     }
-    match history
-        .grants()
-        .role_at(node_key, super::chain_grant::now_ms())
-    {
-        Some(Role::Submit | Role::Write) => Ok(()),
-        _ => Err(ChainError::Forbidden(
+    if mutation_log::may_propose(
+        history
+            .grants()
+            .role_at(node_key, super::chain_grant::now_ms()),
+    ) {
+        Ok(())
+    } else {
+        Err(ChainError::Forbidden(
             "this member cannot submit this shared mutation",
-        )),
+        ))
     }
 }
 

@@ -7,6 +7,7 @@
 
 use crate::accept::RejectReason;
 use crate::entry::{BundleBody, DataBody, EntryHeader, SignedEntry};
+use crate::grant_book::may_propose;
 use crate::grants::{AcceptedMeta, GrantState};
 use crate::ids::{EntryHash, NodeKey};
 use crate::kinds::{Role, StreamKind};
@@ -100,11 +101,12 @@ fn authorize_proposal<'s>(
     // folded grants.
     let window = GrantState::fold_window_from_seen(&h.seen_heads, |h| lookup(h));
     // The grant must be in force at the proposal's own signed order value.
-    match window.role_at(&h.node_key, h.lamport) {
-        Some(Role::Submit | Role::Write) => None,
-        _ => Some(RejectReason::Unauthorized(
+    if may_propose(window.role_at(&h.node_key, h.lamport)) {
+        None
+    } else {
+        Some(RejectReason::Unauthorized(
             "proposal requires submit or write grant",
-        )),
+        ))
     }
 }
 

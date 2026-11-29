@@ -1,83 +1,19 @@
 //! Read-only views of [`VerifiedHistory`] for node grant and submission surfaces.
 
-use std::collections::HashMap;
-
 use crate::accept::StreamHead;
-use crate::entry::{DeviceHead, GrantBody, SignedEntry};
+use crate::entry::{DeviceHead, SignedEntry};
+use crate::grant_book::{GrantTip, NewestGrant};
 use crate::ids::{DeviceId, EntryHash, NodeKey, StreamId};
 use crate::kinds::Grantee;
 
 use super::VerifiedHistory;
 
-/// Owner order of an accepted entry.
-type RecordPositionKey = (u64, NodeKey, DeviceId);
-
-/// The latest accepted publisher grant entry (the grant chain tip).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GrantTip {
-    /// Hash of the grant entry.
-    pub entry_hash: EntryHash,
-    /// `writer_seq` of the grant entry on its publisher device stream.
-    pub writer_seq: u64,
-    /// Order value (`lamport`) of the grant entry.
-    pub lamport: u64,
-}
-
-/// The newest accepted publisher grant of one grantee, in owner order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NewestGrant {
-    /// Hash of the grant entry.
-    pub entry_hash: EntryHash,
-    /// Order value (`lamport`) of the grant entry.
-    pub lamport: u64,
-    /// The grant entry's signed `authored_at_ms`.
-    pub authored_at_ms: u64,
-    /// The grant itself.
-    pub body: GrantBody,
-}
-
-impl NewestGrant {
-    /// The grant period: from when the grant was signed to its grant end.
-    #[must_use]
-    pub fn period_ms(&self) -> u64 {
-        self.body.until_ms.saturating_sub(self.authored_at_ms)
-    }
-}
-
 impl VerifiedHistory {
     /// The newest accepted publisher grant of each grantee, in owner order
-    /// (`lamport`, node key, device). One pass over the accepted entries.
+    /// (`lamport`, node key, device).
     #[must_use]
     pub fn newest_grants(&self) -> Vec<NewestGrant> {
-        let mut newest: HashMap<Grantee, (RecordPositionKey, NewestGrant)> = HashMap::new();
-        for (hash, meta) in &self.accepted {
-            let (true, Some(body), Some(entry)) = (
-                meta.is_publisher,
-                meta.grant_body.as_ref(),
-                meta.entry.as_ref(),
-            ) else {
-                continue;
-            };
-            let order = (
-                meta.position.lamport,
-                meta.position.node_key,
-                meta.position.device_id,
-            );
-            if newest
-                .get(&body.grantee)
-                .is_some_and(|(held, _)| *held >= order)
-            {
-                continue;
-            }
-            let grant = NewestGrant {
-                entry_hash: *hash,
-                lamport: meta.position.lamport,
-                authored_at_ms: entry.header().authored_at_ms,
-                body: body.clone(),
-            };
-            newest.insert(body.grantee, (order, grant));
-        }
-        newest.into_values().map(|(_, grant)| grant).collect()
+        self.book.newest()
     }
 
     /// Hash and lamport of the accepted `birth` entry, when present.
@@ -185,57 +121,19 @@ impl VerifiedHistory {
     /// Latest accepted publisher grant in merge order, if any.
     #[must_use]
     pub fn latest_grant(&self) -> Option<GrantTip> {
-        self.accepted
-            .iter()
-            .filter_map(|(hash, meta)| {
-                if !meta.is_publisher {
-                    return None;
-                }
-                meta.grant_body.as_ref()?;
-                let writer_seq = meta.entry.as_ref()?.header().writer_seq;
-                Some((*hash, meta, writer_seq))
-            })
-            .max_by_key(|(_, meta, _)| {
-                (
-                    meta.position.lamport,
-                    meta.position.node_key,
-                    meta.position.device_id,
-                )
-            })
-            .map(|(hash, meta, writer_seq)| GrantTip {
-                entry_hash: hash,
-                writer_seq,
-                lamport: meta.position.lamport,
-            })
+        self.book.latest()
     }
 
     /// Latest accepted publisher grant targeting `grantee` in merge order, if any.
     #[must_use]
     pub fn latest_grant_for(&self, grantee: Grantee) -> Option<(EntryHash, u64)> {
-        self.accepted
-            .iter()
-            .filter_map(|(hash, meta)| {
-                if !meta.is_publisher {
-                    return None;
-                }
-                let body = meta.grant_body.as_ref()?;
-                if body.grantee != grantee {
-                    return None;
-                }
-                Some((*hash, meta.position))
-            })
-            .max_by_key(|(_, pos)| (pos.lamport, pos.node_key, pos.device_id))
-            .map(|(hash, pos)| (hash, pos.lamport))
+        self.book.latest_for(grantee)
     }
 
     /// Hash and lamport of every accepted publisher grant, for a member's `seen_heads`.
     #[must_use]
     pub fn publisher_grants(&self) -> Vec<(EntryHash, u64)> {
-        self.accepted
-            .iter()
-            .filter(|(_, meta)| meta.is_publisher && meta.grant_body.is_some())
-            .map(|(hash, meta)| (*hash, meta.position.lamport))
-            .collect()
+        self.book.hashes()
     }
 
     /// True when an accepted publisher data entry incorporates the named proposal.

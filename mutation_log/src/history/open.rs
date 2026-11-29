@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use crate::entry::{DataBody, EntryHeader, SchemaBody, SignedEntry};
 use crate::ids::NodeKey;
-use crate::kinds::StreamKind;
 use crate::payload::{decode_record_payload, RecordPayload};
 use crate::sealed::{open_data_body, open_schema_body, SealOpener};
 
@@ -54,13 +53,7 @@ impl VerifiedHistory {
         body: &DataBody,
         is_publisher: bool,
     ) -> Option<(NodeKey, String, RecordPayload)> {
-        if !is_publisher || body.stream != StreamKind::Direct {
-            return None;
-        }
-        let author = body
-            .incorporated_from
-            .as_ref()
-            .map_or(header.node_key, |from| from.node_key);
+        let author = crate::grant_book::counting_author(header, body, is_publisher)?;
         let (namespace, payload) = self.open_data(header, body)?;
         let decoded = decode_record_payload(&payload).ok()?;
         Some((author, namespace, decoded))
