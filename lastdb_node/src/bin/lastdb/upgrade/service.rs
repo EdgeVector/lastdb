@@ -188,17 +188,55 @@ pub(super) fn start_command(label: &str) -> String {
     if is_mac() {
         let plist = plist_path(label)
             .map_or_else(|_| format!("<{label}.plist>"), |p| p.display().to_string());
-        format!("launchctl bootstrap {} {plist}", domain())
+        format!(
+            "launchctl bootstrap {d} {plist}; launchctl kickstart {d}/{label}",
+            d = domain()
+        )
     } else {
         format!("systemctl --user start {}", unit_name(label))
     }
 }
 
+/// Load the job and run it now. On macOS `bootstrap` only loads the job: `RunAtLoad` and
+/// `KeepAlive` are not demand, and while launchd holds the GUI domain in on-demand-only
+/// mode (it does so overnight on an idle Mac, inside the upgrade window) it logs
+/// "pending spawn, domain in on-demand-only mode" and never starts the process. The
+/// 2026-11-29 auto upgrade left the primary stopped that way, for the new build and
+/// then for the old one. `kickstart` is demand, so launchd spawns at once. It has no
+/// `-k`: a job that already runs keeps its process, nothing is killed.
 pub(super) fn start(label: &str) -> Result<(), String> {
     let out = if is_mac() {
         let plist = plist_path(label)?;
         let text = plist.to_str().ok_or("plist path is not UTF-8")?;
-        ctl("launchctl", &["bootstrap", &domain(), text])?
+        let boot = ctl("launchctl", &["bootstrap", &domain(), text])?;
+        // A job that is loaded already makes `bootstrap` fail; the kickstart still runs it.
+        if !boot.ok && !is_loaded(label)? {
+            return Err(format!("the service did not load: {}", boot.stderr.trim()));
+        }
+        return kickstart(label);
+    } else {
+        let unit = unit_name(label);
+        ctl("systemctl", &["--user", "start", &unit])?
+    };
+    if out.ok {
+        Ok(())
+    } else {
+        Err(format!("the service did not start: {}", out.stderr.trim()))
+    }
+}
+
+/// Ask the service manager to run the loaded job now, without ending a process that runs.
+/// On macOS this is `launchctl kickstart` with no `-k`, the one start launchd honours in
+/// on-demand-only mode. On Linux it is `systemctl --user start`.
+pub(super) fn kickstart(label: &str) -> Result<(), String> {
+    let out = if is_mac() {
+        let target = format!("{}/{label}", domain());
+        let out = ctl("launchctl", &["kickstart", &target])?;
+        // A job that launchd spawned already counts as started; the verify checks it.
+        if out.ok || service_pid(label)?.is_some_and(procs::alive) {
+            return Ok(());
+        }
+        return Err(format!("the service did not start: {}", out.stderr.trim()));
     } else {
         let unit = unit_name(label);
         ctl("systemctl", &["--user", "start", &unit])?
