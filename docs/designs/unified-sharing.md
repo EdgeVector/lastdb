@@ -121,8 +121,10 @@ takes effect at the owner's next decision.
    the owner and to each moderator (one content key, wrapped for each), and `AcceptEntry`
    counting a decision signed by a current moderator. That changes the entry format and `AcceptEntry`, so it would be a stage of
    its own.
-3. **Removing a member.** There is no revoke (Tom, 2026-11-28). Access ends only when a grant's
-   `until_ms` passes; a later grant can only add. ExeMem refuses every new read and write by that
+3. **Removing a member.** There is no revoke (Tom, 2026-11-28). Every grant has a grant end
+   (`until_ms`) at most one period ahead, and owner devices renew it while its renew-until is
+   ahead. Removing a member sets renew-until to now: renewal stops, and access ends at the
+   current grant end; a later grant can only add. ExeMem refuses every new read and write by that
    identity after the end, including publisher-stream reads and blob requests. A former member
    keeps the data it already downloaded.
 4. **Groups.** Not needed. People's preset sets a role on each member's grant, and the node and

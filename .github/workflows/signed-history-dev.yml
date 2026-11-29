@@ -95,9 +95,9 @@ jobs:
         run: |
           set -euo pipefail
           # The files the proofs depend on. This is the only list.
-          proofs='^(mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|signed_history_dev/|signed_history_client/|signed_history_materialize/|signed_history_relay_e2e/|app_identity_crypto/|cloud_backup_protocol/|database_policy/|vendor/laststore/|scripts/signed_history/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|upgrade_proof|record_runs|record_ops)\.py$|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/registered_share/|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_cache|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|\.github/workflows/signed-history-dev\.yml$)'
+          proofs='^(mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|signed_history_dev/|signed_history_client/|signed_history_materialize/|signed_history_relay_e2e/|app_identity_crypto/|cloud_backup_protocol/|database_policy/|vendor/laststore/|scripts/signed_history/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|upgrade_proof|record_runs|record_ops)\.py$|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/registered_share/|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_cache|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|\.github/workflows/signed-history-dev\.yml$)'
           # The personal sync: its proofs, the log sync, the replay and spool code it imports, both relays.
-          own='^(scripts/operations/personal_[^/]*|scripts/operations/record_(runs|ops)\.py|scripts/(harness|v1_records)\.py|scripts/benchmarks/node\.py|lastdb_node/environments\.json|lastdb_node/src/log_sync/.*|lastdb_node/src/registered_share/.*|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity|offline_home)\.rs|lastdb_node/src/(cloud|host|profile)(\.rs|/.*)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs|/.*)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs|/.*)|lastdb_node/src/exec/admin_routes\.rs|mutation_log/.*|relay_protocol/.*|relay_transfer/.*|reference_relay/.*|signed_history_relay_e2e/.*|app_identity_crypto/.*|cloud_backup_protocol/.*|vendor/laststore/.*|fold_db/crates/model/.*|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/.*|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs|/.*)|fold_db/crates/core/src/crypto\.rs|\.github/workflows/signed-history-dev\.yml)$'
+          own='^(scripts/operations/personal_[^/]*|scripts/operations/(grant_renewal_proof|shared_database_proof)\.py|scripts/operations/record_(runs|ops)\.py|scripts/(harness|v1_records)\.py|scripts/benchmarks/node\.py|lastdb_node/environments\.json|lastdb_node/src/log_sync/.*|lastdb_node/src/registered_share/.*|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity|offline_home)\.rs|lastdb_node/src/(cloud|host|profile)(\.rs|/.*)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs|/.*)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs|/.*)|lastdb_node/src/exec/admin_routes\.rs|mutation_log/.*|relay_protocol/.*|relay_transfer/.*|reference_relay/.*|signed_history_relay_e2e/.*|app_identity_crypto/.*|cloud_backup_protocol/.*|vendor/laststore/.*|fold_db/crates/model/.*|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/.*|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs|/.*)|fold_db/crates/core/src/crypto\.rs|\.github/workflows/signed-history-dev\.yml)$'
           # Dispatch, the daily call and anything else run every proof.
           run=true
           deployed=true
@@ -664,6 +664,66 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  grant_renewal:
+    name: grant renewal on real nodes (Exemem DEV relay)
+    needs: scope
+    if: ${{ needs.scope.outputs.deployed == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
+      EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: signed-history-shared-nodes
+          save-if: false
+      - name: Build lastdbd and lastdb
+        run: |
+          set -euo pipefail
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+      - name: A 60 s grant period renewed twice, a role change from the next period, and removing the member
+        run: |
+          set -euo pipefail
+          url="${EXEMEM_RELAY_INPUT:-}"
+          if [[ -z "$url" ]]; then
+            url="$(jq -er '.environments.dev.exemem_api' lastdb_node/environments.json)"
+          fi
+          OUT="${RUNNER_TEMP}/grant-renewal"
+          mkdir -p "$OUT"
+          python3 scripts/operations/grant_renewal_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --relay-url "${url%/}" --revision "$GITHUB_SHA" --period-ms 60000 \
+            --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: signed-history-grant-renewal-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/grant-renewal/proof.log
+            ${{ runner.temp }}/grant-renewal/nodes/summary.json
+            ${{ runner.temp }}/grant-renewal/nodes/*/node.log
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Publish summary
+        if: always()
+        run: |
+          {
+            echo "## Grant renewal on real nodes (Exemem DEV relay)"
+            echo "Source: $GITHUB_SHA"
+            echo "A 60 s grant period: two automatic renewals, a role change from the next period, and removing the member."
+            if [[ -f "${RUNNER_TEMP}/grant-renewal/nodes/summary.json" ]]; then
+              echo '```json'
+              cat "${RUNNER_TEMP}/grant-renewal/nodes/summary.json"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   log_sync_relay_timeout:
     name: log_sync relay timeout on hung peer
     needs: scope
@@ -705,7 +765,7 @@ jobs:
   complete:
     # The merge gate. Ruleset `signed-history-proofs-required` on main requires a check of this name.
     name: signed-history-proofs-complete
-    needs: [scope, proofs, relay_e2e, blob_stream, shared_nodes, personal_nodes, existing_home, upgrade, deployed_relay, log_sync_relay_timeout]
+    needs: [scope, proofs, relay_e2e, blob_stream, shared_nodes, personal_nodes, existing_home, upgrade, deployed_relay, grant_renewal, log_sync_relay_timeout]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -722,6 +782,6 @@ jobs:
             | (.scope.outputs.deployed == "true") as $deployed
             | .scope.result == "success"
               and (del(.scope) | to_entries | all(
-                .value.result == (if $run and (.key != "deployed_relay" or $deployed) then "success" else "skipped" end)))
+                .value.result == (if $run and ((.key | IN("deployed_relay", "grant_renewal") | not) or $deployed) then "success" else "skipped" end)))
           ' <<< "$NEEDS" > /dev/null || { echo "::error::A proof in scope did not pass, or the scope job failed."; exit 1; }
           echo "Every proof in scope passed." >> "$GITHUB_STEP_SUMMARY"

@@ -3,29 +3,99 @@
 //! The signed chain is the only authority. A grant decides whether a member
 //! may propose and what the publisher accepts from it; it never lets a member
 //! write. Grants only add: the grantee holds the strongest role among its
-//! grants still in force, and a grant ends only when its `until_ms` passes.
-//! There is no revoke and no early end.
+//! grants still in force, and a grant counts until its grant end (`until_ms`).
+//! A grant may carry renew-until (`renew_until_ms`): owner devices renew it one
+//! grant period at a time while renew-until is ahead ([`super::chain_renewal`]).
+//! Removing a member is a grant whose renew-until is now: renewal stops, and
+//! access ends at the current grant end. There is no revoke and no early end.
 
-use mutation_log::{author_grant, grant_until, Grantee, Role};
+use std::sync::{Mutex, PoisonError};
+
+use mutation_log::{author_grant, GrantBody, Grantee, Role, VerifiedHistory};
 use serde_json::{json, Value};
 
-use super::chain_author::{self, Authored, Target};
+use super::chain_author::{self, Target};
 use super::chain_error::{require_enrolled, ChainError};
 use super::chain_read;
 use crate::host::Host;
 
-/// Append a publisher-signed grant for `grantee` at `role`, ending at `until_ms`
-/// (exclusive). Every grant has a grant end; renewal is a later grant.
+/// The grant period when a request names none: 24 hours.
+pub(crate) const DEFAULT_PERIOD_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// What a grant request asks for.
+pub(crate) struct GrantRequest {
+    pub(crate) grantee: Grantee,
+    pub(crate) role: Role,
+    /// The grant end. `None`: one grant period after the entry is signed.
+    pub(crate) until_ms: Option<u64>,
+    /// The grant period. A grant end is at most one period ahead.
+    pub(crate) period_ms: u64,
+    /// Renew-until: owner devices renew the grant while this is ahead.
+    pub(crate) renew_until_ms: Option<u64>,
+}
+
+/// Append a publisher-signed grant. Every grant has a grant end.
 pub(crate) async fn grant(
     host: &Host,
     selector: &str,
-    grantee: Grantee,
-    role: Role,
-    until_ms: u64,
+    request: GrantRequest,
 ) -> Result<Value, ChainError> {
-    if grantee == Grantee::Any && role != Role::Read {
+    if request.grantee == Grantee::Any && request.role != Role::Read {
         return Err(ChainError::Invalid("public access can only be read"));
     }
+    Box::pin(author(
+        host,
+        selector,
+        request.grantee,
+        move |authored_at_ms, _| {
+            Ok(GrantBody {
+                grantee: request.grantee,
+                role: request.role,
+                until_ms: request
+                    .until_ms
+                    .unwrap_or_else(|| authored_at_ms.saturating_add(request.period_ms)),
+                renew_until_ms: request.renew_until_ms,
+            })
+        },
+    ))
+    .await
+}
+
+/// Removing a member: a grant that copies the grantee's newest grant (its role
+/// and grant end) with renew-until now. Renewal stops; the grant counts until
+/// its end, which is at most one period away.
+pub(crate) async fn remove_member(
+    host: &Host,
+    selector: &str,
+    grantee: Grantee,
+) -> Result<Value, ChainError> {
+    Box::pin(author(
+        host,
+        selector,
+        grantee,
+        move |authored_at_ms, history| {
+            let newest = history
+                .newest_grants()
+                .into_iter()
+                .find(|newest| newest.body.grantee == grantee)
+                .ok_or(ChainError::NotFound("this grantee holds no grant"))?;
+            Ok(GrantBody {
+                renew_until_ms: Some(authored_at_ms),
+                ..newest.body
+            })
+        },
+    ))
+    .await
+}
+
+/// Author one grant entry whose body `make` builds from the time it is signed and
+/// the history, and answer with its acknowledgement.
+pub(super) async fn author(
+    host: &Host,
+    selector: &str,
+    grantee: Grantee,
+    make: impl FnOnce(u64, &VerifiedHistory) -> Result<GrantBody, ChainError> + Send,
+) -> Result<Value, ChainError> {
     let entry = chain_read::owned_database(host, selector)?;
     require_enrolled(host, &entry.id)?;
     let identity = chain_author::identity_of(host)?;
@@ -39,7 +109,7 @@ pub(crate) async fn grant(
         database_id: &entry.id,
         identity: &identity,
     };
-    let body = grant_until(grantee, role, until_ms);
+    let signed: Mutex<Option<(GrantBody, u64)>> = Mutex::new(None);
     let authored = chain_author::author_publisher(host, &target, |mut ctx, history| {
         if let Some((hash, lamport)) = history.birth_entry() {
             ctx.cite(hash, lamport);
@@ -50,20 +120,28 @@ pub(crate) async fn grant(
         if let Some((hash, lamport)) = history.latest_grant_for(grantee) {
             ctx.cite(hash, lamport);
         }
+        let body = make(ctx.authored_at_ms, history)?;
+        *signed.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((body.clone(), ctx.authored_at_ms));
         author_grant(&ctx, &identity.signing_key, body).map_err(|_| ChainError::Unconfirmed)
     })
     .await?;
-    Ok(ack(&entry.id, role, until_ms, &authored))
-}
-
-fn ack(database_id: &str, role: Role, until_ms: u64, authored: &Authored) -> Value {
-    json!({
-        "databaseId": database_id,
+    let (body, authored_at_ms) = signed
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .ok_or(ChainError::Unconfirmed)?;
+    let mut reply = json!({
+        "databaseId": entry.id,
         "entryHash": authored.entry_hash.to_hex(),
         "writerSeq": authored.writer_seq,
-        "role": role,
-        "untilMs": until_ms,
-    })
+        "role": body.role,
+        "untilMs": body.until_ms,
+        "periodMs": body.until_ms.saturating_sub(authored_at_ms),
+    });
+    if let Some(renew_until_ms) = body.renew_until_ms {
+        reply["renewUntilMs"] = json!(renew_until_ms);
+    }
+    Ok(reply)
 }
 
 /// Milliseconds since the epoch by this node's clock.

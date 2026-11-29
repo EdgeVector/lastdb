@@ -1,11 +1,16 @@
 //! Read-only views of [`VerifiedHistory`] for node grant and submission surfaces.
 
+use std::collections::HashMap;
+
 use crate::accept::StreamHead;
-use crate::entry::{DeviceHead, SignedEntry};
+use crate::entry::{DeviceHead, GrantBody, SignedEntry};
 use crate::ids::{DeviceId, EntryHash, NodeKey, StreamId};
 use crate::kinds::Grantee;
 
 use super::VerifiedHistory;
+
+/// Owner order of an accepted entry.
+type RecordPositionKey = (u64, NodeKey, DeviceId);
 
 /// The latest accepted publisher grant entry (the grant chain tip).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +23,63 @@ pub struct GrantTip {
     pub lamport: u64,
 }
 
+/// The newest accepted publisher grant of one grantee, in owner order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewestGrant {
+    /// Hash of the grant entry.
+    pub entry_hash: EntryHash,
+    /// Order value (`lamport`) of the grant entry.
+    pub lamport: u64,
+    /// The grant entry's signed `authored_at_ms`.
+    pub authored_at_ms: u64,
+    /// The grant itself.
+    pub body: GrantBody,
+}
+
+impl NewestGrant {
+    /// The grant period: from when the grant was signed to its grant end.
+    #[must_use]
+    pub fn period_ms(&self) -> u64 {
+        self.body.until_ms.saturating_sub(self.authored_at_ms)
+    }
+}
+
 impl VerifiedHistory {
+    /// The newest accepted publisher grant of each grantee, in owner order
+    /// (`lamport`, node key, device). One pass over the accepted entries.
+    #[must_use]
+    pub fn newest_grants(&self) -> Vec<NewestGrant> {
+        let mut newest: HashMap<Grantee, (RecordPositionKey, NewestGrant)> = HashMap::new();
+        for (hash, meta) in &self.accepted {
+            let (true, Some(body), Some(entry)) = (
+                meta.is_publisher,
+                meta.grant_body.as_ref(),
+                meta.entry.as_ref(),
+            ) else {
+                continue;
+            };
+            let order = (
+                meta.position.lamport,
+                meta.position.node_key,
+                meta.position.device_id,
+            );
+            if newest
+                .get(&body.grantee)
+                .is_some_and(|(held, _)| *held >= order)
+            {
+                continue;
+            }
+            let grant = NewestGrant {
+                entry_hash: *hash,
+                lamport: meta.position.lamport,
+                authored_at_ms: entry.header().authored_at_ms,
+                body: body.clone(),
+            };
+            newest.insert(body.grantee, (order, grant));
+        }
+        newest.into_values().map(|(_, grant)| grant).collect()
+    }
+
     /// Hash and lamport of the accepted `birth` entry, when present.
     #[must_use]
     pub fn birth_entry(&self) -> Option<(EntryHash, u64)> {

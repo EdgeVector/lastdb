@@ -115,6 +115,9 @@ async fn one_turn(host: &Arc<Host>, histories: &HistoryMap, base: &str) -> TurnR
     // Upload failures on owned shareables fail the turn (ACTIVE backoff). Soft
     // personal and received shares keep shareable grant tips on the clean wake
     // path (#1844, #1846) without letting failed queues spin without sleep.
+    // Phase a: owner devices renew grants due within half a period, so the
+    // renewals go up with this turn's upload.
+    let _ = Box::pin(super::chain_renewal::renew_owned(host, histories, &owned)).await;
     let _ = upload_owned_logs(host, &client, &owned).await;
     let mut turn_error = pull_owned_shareables(host, histories, &client, &owned).await;
     let personal_ok = if let Some(err) = super::personal::turn(host, &client).await {

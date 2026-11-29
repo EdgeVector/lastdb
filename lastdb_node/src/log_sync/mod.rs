@@ -28,6 +28,7 @@ mod chain_author;
 pub(crate) mod chain_error;
 pub(crate) mod chain_grant;
 pub(crate) mod chain_read;
+mod chain_renewal;
 mod device {
     pub(super) use crate::device_identity::device_id;
 }

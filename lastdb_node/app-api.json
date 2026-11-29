@@ -1013,14 +1013,27 @@
       "DatabasesGrantRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["action", "grantee", "role", "until_ms"],
-        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms). Grants only add: the grantee holds the strongest role among its grants in force, and a grant ends only when its until_ms passes. Renewal is a later grant with a later end; removing a member is not renewing. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "required": ["action", "grantee", "role"],
+        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
         "properties": {
           "action": {"const": "grant"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"},
           "grantee": {"type": "string", "description": "64 lowercase hex characters (a node key), or any."},
           "role": {"type": "string", "enum": ["read", "submit", "write"]},
-          "until_ms": {"type": "integer", "minimum": 1, "description": "When the grant ends, in milliseconds since the epoch (exclusive). Required, and it must be in the future."}
+          "until_ms": {"type": "integer", "minimum": 1, "description": "The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed."},
+          "period_ms": {"type": "integer", "minimum": 1000, "maximum": 31622400000, "description": "The grant period. Default 86400000 (24 hours)."},
+          "renew_until_ms": {"type": "integer", "minimum": 1, "description": "Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts."}
+        }
+      },
+      "DatabasesRemoveMemberRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action", "grantee"],
+        "description": "Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply.",
+        "properties": {
+          "action": {"const": "remove_member"},
+          "database": {"$ref": "#/components/schemas/DatabaseSelector"},
+          "grantee": {"type": "string", "description": "64 lowercase hex characters (a node key), or any."}
         }
       },
       "DatabasesGrantsRequest": {
@@ -1116,6 +1129,7 @@
           {"$ref": "#/components/schemas/DatabasesSchemasRequest"},
           {"$ref": "#/components/schemas/DatabasesDeclareRequest"},
           {"$ref": "#/components/schemas/DatabasesGrantRequest"},
+          {"$ref": "#/components/schemas/DatabasesRemoveMemberRequest"},
           {"$ref": "#/components/schemas/DatabasesGrantsRequest"},
           {"$ref": "#/components/schemas/DatabasesHeadsRequest"},
           {"$ref": "#/components/schemas/DatabasesRelaysRequest"},
@@ -1225,8 +1239,8 @@
       "DatabasesGrantReply": {
         "type": "object",
         "additionalProperties": true,
-        "required": ["ok", "user_hash", "databaseId", "entryHash", "writerSeq", "role", "untilMs"],
-        "description": "grant. entryHash and writerSeq name the signed entry on this node's publisher stream. untilMs echoes until_ms.",
+        "required": ["ok", "user_hash", "databaseId", "entryHash", "writerSeq", "role", "untilMs", "periodMs"],
+        "description": "grant and remove_member. entryHash and writerSeq name the signed entry on this node's publisher stream. untilMs is its grant end, periodMs the time from signing to that end, and renewUntilMs its renew-until when it has one.",
         "properties": {
           "ok": {"type": "boolean"},
           "user_hash": {"type": "string"},
@@ -1234,7 +1248,9 @@
           "entryHash": {"type": "string", "description": "64 lowercase hex characters."},
           "writerSeq": {"type": "integer", "minimum": 1},
           "role": {"type": "string", "enum": ["read", "submit", "write"]},
-          "untilMs": {"type": "integer", "minimum": 1}
+          "untilMs": {"type": "integer", "minimum": 1},
+          "periodMs": {"type": "integer", "minimum": 0},
+          "renewUntilMs": {"type": "integer", "minimum": 1}
         }
       },
       "DatabasesGrantMember": {
@@ -1244,7 +1260,9 @@
         "properties": {
           "nodeKey": {"type": "string", "description": "64 lowercase hex characters."},
           "role": {"type": "string", "enum": ["read", "submit", "write"]},
-          "untilMs": {"type": "integer", "minimum": 1, "description": "The latest end among this member's grants of this role or stronger."}
+          "untilMs": {"type": "integer", "minimum": 1, "description": "The latest end among this member's grants of this role or stronger."},
+          "periodMs": {"type": "integer", "minimum": 0, "description": "The grant period of this member's newest grant."},
+          "renewUntilMs": {"type": "integer", "minimum": 1, "description": "Renew-until of this member's newest grant. At or before now: the member is being removed."}
         }
       },
       "DatabasesGrantsReply": {
@@ -1259,6 +1277,8 @@
           "members": {"type": "array", "items": {"$ref": "#/components/schemas/DatabasesGrantMember"}},
           "any": {"type": "string", "enum": ["read"]},
           "anyUntilMs": {"type": "integer", "minimum": 1, "description": "The latest end of the public read grants; present with any."},
+          "anyPeriodMs": {"type": "integer", "minimum": 0},
+          "anyRenewUntilMs": {"type": "integer", "minimum": 1},
           "entryHash": {"type": "string"},
           "writerSeq": {"type": "integer", "minimum": 1}
         }
