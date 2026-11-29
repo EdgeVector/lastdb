@@ -1,5 +1,6 @@
 //! Signed-log replay clock, the stamps of local writes, and schema-level replay coordination.
 
+mod creator;
 mod records;
 mod saved_fields;
 mod stream;
