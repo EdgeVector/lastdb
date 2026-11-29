@@ -117,8 +117,7 @@ class Member:
         return reply.get("status") if status == 200 else f"HTTP {status}"
 
     def spool_files_dir(self):
-        """The sealed files of the spool of this node's store of the shared database: the
-        owner's store or the member's replica. The spool's entries are records of the store."""
+        """The spool's sealed files in this node's store of the database (owner store or replica)."""
         owned = self.node.home / "databases" / str(self.db) / "data"
         data = owned if owned.is_dir() else self.node.home / "received-shares-v1" / str(self.db) / "replica"
         return data / "disk-run" / "accepted-files"
@@ -126,18 +125,12 @@ class Member:
 
 def relay_entries(relay_data, database_id):
     """The kind and position of every entry the relay holds for the database, by writer."""
-    if relay_data is None or database_id is None:
-        return ["  (no relay data dir)"]
-    lines = []
-    for path in sorted(Path(relay_data).rglob("*")):
-        if not path.is_file() or database_id not in str(path):
-            continue
-        for entry in iter_entries(path.read_bytes()):
-            head = entry.get("header", entry)
-            lines.append("  {} seq={} node={} device={} lamport={}".format(
-                entry.get("kind"), head.get("writer_seq"), str(head.get("node_key"))[:8],
-                str(head.get("device_id"))[:8], head.get("lamport")))
-    return lines or ["  (the relay holds no entry of this database)"]
+    paths = sorted(Path(relay_data).rglob("*")) if relay_data and database_id else []
+    entries = [entry for path in paths if path.is_file() and database_id in str(path)
+               for entry in iter_entries(path.read_bytes())]
+    return ["  {} seq={} node={:.8} device={:.8} lamport={}".format(
+        entry.get("kind"), head.get("writer_seq"), str(head.get("node_key")), str(head.get("device_id")),
+        head.get("lamport")) for entry in entries for head in [entry.get("header", entry)]] or ["  (none)"]
 
 
 def dump(members, proposals, relay_data=None):
