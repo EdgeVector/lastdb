@@ -18,10 +18,18 @@ proof follows the People "direct" recipe:
    other's write. Every node ends with one record and the same creator, whatever the order
    in which the two entries reached it. The two devices share the publisher key, so the
    step proves agreement on one creator, not a choice between two different writers.
-7. Data and schema entries on disk and on the relay are sealed.
+7. Data and schema entries on disk and on the relay are sealed. The relay is read through its
+   routes (every entry the writers hold, every stored file), and with --relay-data also on disk.
 8. The publisher takes the one snapshot of the database and sweeps the relay. Member C, stopped
    before the sweep, a third publisher device and a new member D restore from the snapshot,
    read on, and converge; D then proposes (`shared_proof_restore.py`).
+9. Cleanup, as the personal proof leaves a relay: the publisher snapshots and sweeps both databases
+   of the run, and the relay then holds exactly the newest snapshot of each, the entries after it and
+   the files they name (`shared_proof_relay.py`).
+
+--relay-url may be a deployed relay (CI: the Exemem DEV relay). Every node makes a fresh identity, so a
+run writes to databases of its own. Without --relay-data the relay's disk is not read: step 7 reads the
+relay through its routes alone, and a failure lists no relay entries.
 
 A failure prints every proposal status and the entries the relay holds for the database.
 """
@@ -43,7 +51,8 @@ from harness import send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 from shared_proof_steps import iter_entries, prove_concurrent_create, prove_sealed  # noqa: E402
-from shared_proof_restore import prove_restore  # noqa: E402
+from shared_proof_restore import cli, prove_restore  # noqa: E402
+from shared_proof_relay import prove_cleaned, relay_bytes  # noqa: E402
 
 APP = "relayproof"
 SCHEMA = "relayproof/Note"
@@ -136,6 +145,8 @@ class Member:
 
 def relay_entries(relay_data, database_id):
     """The kind and position of every entry the relay holds for the database, by writer."""
+    if relay_data is None:
+        return ["  (a deployed relay: its disk cannot be read)"]
     paths = sorted(Path(relay_data).rglob("*")) if relay_data and database_id else []
     entries = [entry for path in paths if path.is_file() and database_id in str(path)
                for entry in iter_entries(path.read_bytes())]
@@ -210,16 +221,17 @@ def prove_keyed_create(pub, schema):
     status, reply = pub.post("/v1/write", {"mutations": [item]})
     require(status == 200, f"keyed database write: HTTP {status} {reply!r}")
     print(f"keyed create: retry returned {keyed[:12]}..., born, declared and written", flush=True)
+    return keyed
 
 
-def prove(pub, pub2, a, b, c, pub3, d, proposals, relay_data=None):
+def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     members = (pub, a, b, c)
     all_nodes = (pub, pub2, a, b, c)
     pub.db = pub.act(action="create", name="circles", sharingMode="whole_database")["database"]["id"]
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ")
     schema.pop("source", None)
     pub.act(action="declare_schema", database=pub.db, schema=schema)
-    prove_keyed_create(pub, schema)
+    keyed = prove_keyed_create(pub, schema)
     seed = v1.create_item(SCHEMA, {"hash": "seed"}, {"id": "seed", "note": "seed"}, database=pub.db)
     status, reply = pub.post("/v1/write", {"mutations": [seed]})
     require(status == 200, f"seed write: HTTP {status} {reply!r}")
@@ -319,12 +331,13 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay_data=None):
     converge(all_nodes, "k3", "a3", a.key, a.key)
     print("6. second publisher device synced, wrote, replaced, and converged across all nodes", flush=True)
     OUTCOMES["concurrent-create-c1"] = prove_concurrent_create(pub, pub2, all_nodes, wait, SCHEMA)
-    sealed = prove_sealed(all_nodes, relay_data, SCHEMA)
+    sealed = prove_sealed(all_nodes, relay_data, SCHEMA, relay_bytes(relay, pub, (pub, a, b), pub.db))
     print(f"7. sealed on disk and relay: {sealed}", flush=True)
     OUTCOMES["sealed"] = sealed
     kit = types.SimpleNamespace(wait=wait, converge=converge, settle=settle, write_credentials=write_credentials,
                                 schema=SCHEMA, a_key=a.key, long_grant_ms=LONG_GRANT_MS, proposals=proposals)
     OUTCOMES["restore"] = prove_restore(pub, pub3, c, d, all_nodes, kit)
+    OUTCOMES["cleanup"] = prove_cleaned(relay, pub, (pub, a, b, d), {"circles": pub.db, "keyed": keyed}, cli)
 
 
 def main():
@@ -335,7 +348,8 @@ def main():
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--relay-data", type=Path,
-                        help="reference relay data dir; scanned so plaintext never reaches the relay")
+                        help="reference relay data dir, also scanned so plaintext never reaches the relay; "
+                             "omit for a deployed relay")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     names = ("publisher", "publisher-2", "member-a", "member-b", "member-c", "publisher-3", "member-d")
@@ -347,7 +361,8 @@ def main():
         copy_identity_key(members[0], members[5])
         for member in members[1:]:
             member.start()
-        prove(*members, proposals, relay_data=args.relay_data)
+        relay = types.SimpleNamespace(url=args.relay_url.rstrip("/"), deployed=args.relay_data is None)
+        prove(*members, proposals, relay, relay_data=args.relay_data)
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)
