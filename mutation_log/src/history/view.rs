@@ -209,11 +209,11 @@ impl VerifiedHistory {
             meta.is_publisher
                 && matches!(
                     &meta.entry,
-                    Some(SignedEntry::Data { body, .. } if body.incorporated_from.as_ref().is_some_and(|from| {
+                    Some(SignedEntry::Data { body, .. }) if body.incorporated_from.as_ref().is_some_and(|from| {
                         from.node_key == proposal.node_key
                             && from.device_id == proposal.device_id
                             && from.writer_seq == writer_seq
-                    }))
+                    })
                 )
         })
     }
