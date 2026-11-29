@@ -336,10 +336,10 @@ jobs:
           path: ${{ runner.temp }}/nightly-release
       - name: Verify provenance, recheck source gates, and publish the immutable prerelease
         env:
-          # The default Actions token cannot create the protected nightly tag.
-          # This job alone receives the release token; its Actions permissions
-          # remain limited to the read scopes above plus contents: write.
-          GH_TOKEN: ${{ secrets.GH_PAT }}
+          # The workflow's own token, with this job's contents: write. The publish
+          # script accepts only a release authored by github-actions[bot], so a
+          # personal token here makes every publish fail its ownership check.
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release/nightly_publish.py publish --plan "$RUNNER_TEMP/nightly-plan.json" --assets "$RUNNER_TEMP/nightly-release"
 
   nightly-complete:
