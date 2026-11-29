@@ -12,6 +12,7 @@ proof follows the People "direct" recipe:
    with A as created_by and updated_by.
 4. A and B both propose a create of one new key. One ends `published` and the
    other `not_accepted`. This is the publisher's decline path.
+   C restarts and still holds what it held.
 5. The publisher lowers A and B to `submit`. B proposes a replace of A's record
    and ends `not_accepted`. A replaces her own record and ends `published`.
 6. A second publisher device joins by `databaseId`. A keyed create is born and retries to one id.
@@ -198,18 +199,10 @@ def iter_entries(data):
         loaded = json.loads(data)
     except ValueError:
         return
-    if isinstance(loaded, list):
-        for entry in loaded:
-            if isinstance(entry, dict):
-                yield entry
-        return
-    if isinstance(loaded, dict) and "kind" in loaded:
-        yield loaded
-        return
     if isinstance(loaded, dict):
-        for entry in loaded.get("entries", []):
-            if isinstance(entry, dict):
-                yield entry
+        loaded = [loaded] if "kind" in loaded else loaded.get("entries", [])
+    if isinstance(loaded, list):
+        yield from (entry for entry in loaded if isinstance(entry, dict))
 
 
 def prove_sealed(members, relay_data):
@@ -310,6 +303,13 @@ def prove(pub, pub2, a, b, c, proposals, relay_data=None):
     winner, note = (a, "from-a") if found["a-create-k2"] == "published" else (b, "from-b")
     converge(members, "k2", note, winner.key, winner.key)
     print(f"4. k2: {found}; the record names {winner.name}", flush=True)
+
+    # C restarts mid-run. Its replica resumes from its own rows and keeps what it held.
+    c.node.stop()
+    c.node.start()
+    converge((c,), "seed", "seed", pub.key, pub.key)
+    converge((c,), "k2", note, winner.key, winner.key)
+    print("4b. member C restarted and still holds the seed and k2", flush=True)
 
     # 5. At `submit`, a member may change only a record it created.
     for member in (a, b):

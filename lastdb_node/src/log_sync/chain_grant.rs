@@ -74,7 +74,6 @@ async fn publish(
         if let Some((hash, lamport)) = history.latest_grant_for(grantee) {
             ctx.cite(hash, lamport);
         }
-        history.cite_publisher_streams(&mut ctx);
         let body = grant_body(history, grantee, role)?;
         author_grant(&ctx, &identity.signing_key, body).map_err(|_| ChainError::Unconfirmed)
     })

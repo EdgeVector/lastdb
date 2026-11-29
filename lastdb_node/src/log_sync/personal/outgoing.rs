@@ -179,7 +179,7 @@ async fn drain(
         });
         // A shared database's history takes its entries before the relay does,
         // from the read of this batch: the node reads its spool only to send it.
-        if ctx.owned {
+        if ctx.role == super::database::Role::Owner {
             crate::log_sync::owned_capture::fold_sent(ctx.host, &ctx.database_id, &batch.entries)
                 .map_err(|err| (err, first))?;
         }

@@ -21,6 +21,11 @@
 //! sends the entries. It takes no snapshot and no sweep, and the entries of the
 //! other streams come in through its signed history (`pull`).
 //!
+//! A shared database this node received is a replica ([`member_turn`]): the
+//! same reader applies the owner's entries to the replica store, with the read
+//! key of the invitation. Only the owner's entries count. The replica keeps, as
+//! rows beside the head rows, what verifying later entries needs (`cited`).
+//!
 //! A new device and a restore are the same operation as an ordinary turn: the
 //! recovery phrase gives the node key, the personal database id and the read
 //! key, and the first turn reads every stream from its first entry. The relay
@@ -31,9 +36,12 @@
 mod apply;
 mod apply_schema;
 use crate::accepted_body as body;
+mod cited;
 mod database;
 use database::SyncDatabase;
 mod incoming;
+mod incoming_kinds;
+mod member_birth;
 mod outgoing;
 mod reclaim;
 mod reclaim_count;
@@ -66,6 +74,7 @@ use super::relay::{RelayClient, StreamHead as RelayStream};
 pub(super) use crate::database_birth::personal as birth_of;
 use crate::host::cloud_sync::is_payment_refusal;
 use crate::host::Host;
+use crate::registered_share::RegisteredShare;
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use mutation_log::{EntryHash, StreamHead};
 
@@ -288,6 +297,53 @@ pub(super) fn pending(host: &Host) -> bool {
         || (!snapshot_lane::busy_for(&host.home.join("log-sync").join(&database_id))
             && (snapshot_state::requested(&host.home, &database_id)
                 || reclaim::pending(&host.home, &database_id)))
+}
+
+/// One turn of a shared database this node received: learn its birth once, then
+/// apply what the owner's streams hold that the replica does not. The result is
+/// the highest sequence number applied, or `None` before the birth is on the relay.
+pub(super) async fn member_turn(
+    host: &Host,
+    client: &RelayClient,
+    share: &RegisteredShare,
+) -> Result<Option<u64>, String> {
+    let store = crate::registered_share::receiver_store(host, &share.id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let Some(birth) = member_birth::learn(&store, client, share).await? else {
+        return Ok(None);
+    };
+    let ctx = Ctx {
+        host,
+        target: Arc::new(SyncDatabase::member(host, share, store, birth)?),
+    };
+    let applied = Box::pin(incoming::run_member(&ctx, client)).await?;
+    Ok(Some(applied.tip))
+}
+
+/// What the replica of a received database says: whether it holds the birth, and
+/// the role the grants give this node's key.
+pub(crate) struct MemberState {
+    pub(crate) ready: bool,
+    pub(crate) role: Option<mutation_log::Role>,
+}
+
+/// The state of the replica of `share`, from its rows.
+pub(crate) async fn member_state(host: &Host, share: &RegisteredShare) -> MemberState {
+    let Ok(store) = crate::registered_share::receiver_store(host, &share.id).await else {
+        return MemberState {
+            ready: false,
+            role: None,
+        };
+    };
+    let node = mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes());
+    MemberState {
+        ready: matches!(cited::birth(&store).await, Ok(Some(_))),
+        role: cited::grant_state(&store)
+            .await
+            .ok()
+            .and_then(|grants| grants.reader_role(&node)),
+    }
 }
 
 /// What a restore found.

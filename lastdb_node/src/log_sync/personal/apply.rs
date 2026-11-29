@@ -16,7 +16,7 @@
 use std::path::Path;
 
 use fold_db::fold_db_core::mutation_manager::{
-    ReplayAttachmentSlots, ReplayStamp, ReplayStreamHead,
+    LogRow, ReplayAttachmentSlots, ReplayStamp, ReplayStreamHead,
 };
 use fold_db::schema::types::{FileWrite, Mutation, SchemaError};
 use mutation_log::{EntryHash, EntryHeader, SealOpener};
@@ -64,20 +64,35 @@ pub(super) async fn superseded(
         .map_err(|error| failed("a record of another device could not be checked", &error))
 }
 
-/// Advance a remote stream head and replay clock for an already-superseded entry.
-pub(super) async fn skip_remote(
+/// Advance a stream head and the replay clock for an entry that changes no record: one that is
+/// already superseded, or a shared database entry of another kind. `rows` commit with the head.
+pub(super) async fn at_head(
     ctx: &Ctx<'_>,
     stream: &str,
     next: &ReplayStreamHead,
     header: &EntryHeader,
+    rows: &[LogRow],
 ) -> Result<(), String> {
     let manager = ctx.store.mutation_manager();
-    let stamp = stamp_of(header);
     manager
-        .write_replay_at_head(stream, next, manager.observe_replay_time(stamp.ordering_ms))
+        .write_replay_at_head(stream, next, async {
+            manager.observe_replay_time(header.lamport).await?;
+            stage(ctx, rows).await
+        })
         .await
         .map(|_| ())
-        .map_err(|error| failed("a record of another device could not be applied", &error))
+        .map_err(|error| failed("an entry of another stream could not be applied", &error))
+}
+
+/// Stage signed-log rows in the open replay transaction.
+async fn stage(ctx: &Ctx<'_>, rows: &[LogRow]) -> Result<(), SchemaError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    ctx.store
+        .mutation_manager()
+        .stage_signed_log_rows(rows)
+        .await
 }
 
 /// What [`remote`] found when applying a remote entry.
@@ -86,8 +101,9 @@ pub(super) enum ApplyOutcome {
     InvalidEntry(&'static str),
 }
 
-/// Apply an entry of another device. The record write, its winner row and the
-/// head row of the stream are one transaction, so a restart replays nothing.
+/// Apply an entry of another device. The record write, its winner row, the
+/// signed-log `rows` and the head row of the stream are one transaction, so a
+/// restart replays nothing. Only a record write carries rows.
 pub(super) async fn remote(
     ctx: &Ctx<'_>,
     stream: &str,
@@ -95,6 +111,7 @@ pub(super) async fn remote(
     header: &EntryHeader,
     change: Change,
     blob: Option<&Path>,
+    rows: &[LogRow],
 ) -> Result<ApplyOutcome, String> {
     let manager = ctx.store.mutation_manager();
     let stamp = stamp_of(header);
@@ -115,7 +132,7 @@ pub(super) async fn remote(
                     .write_replay_at_head(
                         stream,
                         next,
-                        apply_record(ctx, &stamp, record.mutation.clone()),
+                        apply_record(ctx, &stamp, record.mutation.clone(), rows),
                     )
                     .await
                 {
@@ -137,6 +154,9 @@ pub(super) async fn remote(
             }
             Err("a record of another device remained blocked by an active schema drop".into())
         }
+        Change::Schema(_) if !rows.is_empty() => Ok(ApplyOutcome::InvalidEntry(
+            "an entry that decides a proposal is not a record write",
+        )),
         Change::Schema(schema) => {
             apply_schema::remote_schema(ctx, stream, next, header, *schema).await
         }
@@ -187,11 +207,13 @@ async fn apply_record(
     ctx: &Ctx<'_>,
     stamp: &ReplayStamp,
     mutation: Mutation,
+    rows: &[LogRow],
 ) -> Result<(), SchemaError> {
     let manager = ctx.store.mutation_manager();
     // Raise the author clock past this entry, so a write made here after it is
     // above it.
     manager.observe_replay_time(stamp.ordering_ms).await?;
+    stage(ctx, rows).await?;
     if !schema_holds(ctx, &mutation).await? {
         return Ok(());
     }

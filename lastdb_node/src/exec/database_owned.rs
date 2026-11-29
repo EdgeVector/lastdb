@@ -130,11 +130,11 @@ pub(super) fn bind(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsRes
     }
 }
 
-pub(super) fn list(ctx: &AccessContext, host: &Host) -> UdsResponse {
-    render(listed(host), ctx)
+pub(super) async fn list(ctx: &AccessContext, host: &Host) -> UdsResponse {
+    render(listed(host).await, ctx)
 }
 
-fn listed(host: &Host) -> Result<Value, HostError> {
+async fn listed(host: &Host) -> Result<Value, HostError> {
     let owner = host.owned.owner()?;
     let owned = host.owned.owned_entries()?;
     let shares = registered_share::list(&host.home)
@@ -142,7 +142,7 @@ fn listed(host: &Host) -> Result<Value, HostError> {
     let mut databases = vec![row(&owner)];
     databases.extend(owned.iter().map(row));
     for share in &shares {
-        databases.push(shared_database(host, share));
+        databases.push(shared_database(host, share).await);
     }
     Ok(json!({ "databases": databases }))
 }
@@ -171,7 +171,7 @@ pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     if registered.is_ok() {
         crate::log_sync::wake_loop();
     }
-    registration_reply(registered, ctx, host)
+    registration_reply(registered, ctx, host).await
 }
 
 fn row(entry: &Entry) -> Value {
@@ -188,21 +188,20 @@ fn row(entry: &Entry) -> Value {
     })
 }
 
-fn shared_database(host: &Host, share: &RegisteredShare) -> Value {
+async fn shared_database(host: &Host, share: &RegisteredShare) -> Value {
     let mut value = json!(share);
-    // Ready once signed history holds birth (materialize runs on pull).
-    let ready = share.signed_log
-        && crate::log_sync::histories_for(host)
-            .peek_with(share.id.as_str(), |history| history.owner().is_some())
-            .unwrap_or(false);
+    // The replica's rows answer: ready once it holds the birth, and the role
+    // the owner's grants give this node.
+    let (ready, role) = if share.signed_log {
+        let state = Box::pin(crate::log_sync::member_state(host, share)).await;
+        (state.ready, state.role)
+    } else {
+        (false, None)
+    };
     value["state"] = json!(if ready { "ready" } else { "restoring" });
     value["access"] = json!("reader");
-    if let Some(access) = share
-        .signed_log
-        .then(|| crate::log_sync::received::view(host, share.id.as_str()))
-        .flatten()
-    {
-        value["selfAccess"] = access;
+    if let Some(role) = role {
+        value["selfAccess"] = json!({ "role": role });
     }
     value["kind"] = json!("received");
     if share.whole_database() {
@@ -212,7 +211,7 @@ fn shared_database(host: &Host, share: &RegisteredShare) -> Value {
     value
 }
 
-fn registration_reply(
+async fn registration_reply(
     result: Result<RegisteredShare, crate::share_cache::ShareCacheError>,
     ctx: &AccessContext,
     host: &Host,
@@ -220,7 +219,7 @@ fn registration_reply(
     use crate::share_cache::ShareCacheError;
     match result {
         Ok(share) => {
-            let database = shared_database(host, &share);
+            let database = shared_database(host, &share).await;
             json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
         }
         Err(ShareCacheError::Invalid("database selector")) => {

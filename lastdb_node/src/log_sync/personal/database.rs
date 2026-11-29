@@ -5,6 +5,7 @@ use crate::host::Host;
 use crate::log_sync::chain_author::{self, AuthorIdentity};
 use crate::personal_identity;
 use crate::personal_seal::Sealer;
+use crate::registered_share::RegisteredShare;
 use cloud_backup_protocol::{AccountId, CloudScope, DecimalU64};
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::UploadIdentity;
@@ -36,9 +37,20 @@ pub(in crate::log_sync) struct SyncDatabase {
     pub(super) birth_hash: EntryHash,
     pub(super) runtime: Arc<PackRuntime>,
     pub(super) upload: Arc<UploadIdentity>,
-    /// A shared database this node owns: its entries are taken into its history
-    /// before they go up (see `owned_capture`).
-    pub(super) owned: bool,
+    /// Whose database this is to this node.
+    pub(super) role: Role,
+}
+
+/// What a database is to this node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::log_sync) enum Role {
+    /// Its personal database.
+    Personal,
+    /// A shared database it owns. Its entries are taken into its history before
+    /// they go up (see `owned_capture`).
+    Owner,
+    /// A shared database it received: a read-only replica of the owner's streams.
+    Member,
 }
 
 /// The upload position of a spool is bound to this identity. The relay is named
@@ -102,7 +114,7 @@ impl SyncDatabase {
             birth,
             birth_hash,
             upload,
-            owned: false,
+            role: Role::Personal,
         })
     }
 
@@ -162,7 +174,54 @@ impl SyncDatabase {
             birth,
             birth_hash,
             upload,
-            owned: true,
+            role: Role::Owner,
+        })
+    }
+
+    /// A shared database this node received, in its replica store. The birth is
+    /// the one the replica learned (`member_birth`); it must name the owner the
+    /// invitation named. Entries open with the read key of the invitation.
+    pub(super) fn member(
+        host: &Host,
+        share: &RegisteredShare,
+        store: Arc<FoldDB>,
+        birth_entry: SignedEntry,
+    ) -> Result<Self, String> {
+        let database_id = share.id.as_str();
+        let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
+        let publisher_hex = share.publisher.as_str().to_owned();
+        if birth_entry.header().node_key.to_hex() != publisher_hex {
+            return Err("the birth of this database does not name its publisher".into());
+        }
+        let identity =
+            chain_author::identity_of(host).map_err(|error| error.reply().message.to_owned())?;
+        let read_key = crate::registered_share::content_material(&host.home, &share.id)
+            .map_err(|_| "the read key of this shared database is not on this node".to_owned())?;
+        let birth_hash = entry_hash(&birth_entry).map_err(|error| error.to_string())?;
+        let birth = AcceptedMeta::of(birth_entry.clone(), true);
+        let birth_device = birth_entry.header().device_id;
+        let node_hex = identity.node_key.to_hex();
+        let device_hex = identity.device_id.to_hex();
+        let upload = upload_identity(database_id, &node_hex, &device_hex)?;
+        Ok(Self {
+            sealer: Sealer::for_read_key(database, read_key),
+            publisher_hex,
+            birth_device_hex: birth_device.to_hex(),
+            snapshot_device: birth_device,
+            snapshot_device_hex: birth_device.to_hex(),
+            own_stream: format!("{node_hex}:{device_hex}"),
+            runtime: store.db_ops().native_runtime(),
+            store,
+            database_id: database_id.to_owned(),
+            database,
+            identity,
+            node_hex,
+            device_hex,
+            birth_entry,
+            birth,
+            birth_hash,
+            upload,
+            role: Role::Member,
         })
     }
 }
