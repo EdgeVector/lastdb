@@ -140,7 +140,8 @@ changes the home copies records into a fresh home and updates `../home-format.md
 2. Shared writes through the spool and head rows. Removes `authored.json`, `uploaded.json`,
    `received.json` and the in-memory history. Four PRs:
    1. Store support: signed-log rows, entries that are not record writes, a note on a signed
-      write, and a read of a record's winning stamp. No change in behaviour.
+      write, and a read of a record's winning stamp. No change in behaviour. Done: it landed
+      in #1967 (the work of #1958), and #1978 removed the lease rows and lease text.
    2. `mutation_log`: the grant counting rules as functions the node and the history
       both call.
    3. The personal sync engine over any store. No change in behaviour.
