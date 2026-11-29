@@ -1,8 +1,10 @@
-//! `log/trim`: drop the entries that a snapshot covers on a personal database.
+//! `log/trim`: drop the entries that a snapshot covers, on a personal or a shared database.
 //!
 //! Serializes trim calls through `AppState::trim_lock`, reads and verifies the named `snapshot`
-//! entry, checks its manifest blob, rejects shared databases or regressed `through` positions,
-//! re-verifies that no grants were added concurrently, and applies the per-stream trim plans.
+//! entry, checks its manifest blob, rejects regressed `through` positions, holds the grant index
+//! so no append lands during the call, and applies the per-stream trim plans. One owner
+//! snapshot covers every writer's streams: its `through` names the members' proposal streams
+//! beside the owner's. The birth stays; a dropped grant is kept apart for the grant index.
 //! The answer always carries what the call dropped: a failure after entries went answers 200
 //! with `done: false` and the counts so far.
 

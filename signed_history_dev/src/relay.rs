@@ -9,9 +9,9 @@ use app_identity_crypto::{hex_lower, sign, SigningKey};
 use base64::Engine as _;
 use mutation_log::SignedEntry;
 use relay_protocol::{
-    headers, BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutAnswer, BlobPutRequest,
-    BlobPutStage, Endpoint, LogAppend, LogAppendAnswer, LogAppendRequest, LogRead, LogReadRequest,
-    ReadItem,
+    headers, BlobDrop, BlobDropAnswer, BlobDropRequest, BlobGet, BlobGetAnswer, BlobGetRequest,
+    BlobPut, BlobPutAnswer, BlobPutRequest, BlobPutStage, Endpoint, LogAppend, LogAppendAnswer,
+    LogAppendRequest, LogRead, LogReadRequest, LogTrim, LogTrimAnswer, LogTrimRequest, ReadItem,
 };
 use sha2::{Digest, Sha256};
 
@@ -22,6 +22,7 @@ pub struct RelayHandle {
     pub base_url: String,
     child: Option<Child>,
     data_dir: Option<PathBuf>,
+    relay_bin: Option<PathBuf>,
 }
 
 impl RelayHandle {
@@ -31,34 +32,63 @@ impl RelayHandle {
             base_url: url.trim_end_matches('/').to_owned(),
             child: None,
             data_dir: None,
+            relay_bin: None,
         }
     }
 
     /// Spawn `reference_relay --listen 127.0.0.1:0 --data-dir DIR`.
     pub fn spawn(relay_bin: &Path, data_dir: PathBuf) -> Result<Self, String> {
         std::fs::create_dir_all(&data_dir).map_err(|e| format!("relay data-dir: {e}"))?;
-        let mut child = Command::new(relay_bin)
-            .arg("--listen")
-            .arg("127.0.0.1:0")
-            .arg("--data-dir")
-            .arg(&data_dir)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("spawn reference_relay: {e}"))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "reference_relay missing stdout".to_owned())?;
-        let addr = read_bound_addr(stdout)?;
-        // Listener is bound before the addr line; brief pause until serve starts.
-        std::thread::sleep(Duration::from_millis(100));
+        let (child, addr) = start(relay_bin, &data_dir)?;
         Ok(Self {
             base_url: format!("http://{addr}"),
             child: Some(child),
             data_dir: Some(data_dir),
+            relay_bin: Some(relay_bin.to_owned()),
         })
     }
+
+    /// A second spawned relay of the same binary on its own `data_dir`; `None` when this handle
+    /// connects to a relay it did not spawn.
+    pub fn spawn_sibling(&self, data_dir: PathBuf) -> Option<Result<Self, String>> {
+        let bin = self.relay_bin.as_deref()?;
+        Some(Self::spawn(bin, data_dir))
+    }
+
+    /// Stop the spawned relay and start it again on the same data directory.
+    pub fn restart(&mut self) -> Result<(), String> {
+        let (Some(bin), Some(dir)) = (self.relay_bin.clone(), self.data_dir.clone()) else {
+            return Err("only a spawned relay can restart".into());
+        };
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let (child, addr) = start(&bin, &dir)?;
+        self.child = Some(child);
+        self.base_url = format!("http://{addr}");
+        Ok(())
+    }
+}
+
+fn start(relay_bin: &Path, data_dir: &Path) -> Result<(Child, String), String> {
+    let mut child = Command::new(relay_bin)
+        .arg("--listen")
+        .arg("127.0.0.1:0")
+        .arg("--data-dir")
+        .arg(data_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("spawn reference_relay: {e}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "reference_relay missing stdout".to_owned())?;
+    let addr = read_bound_addr(stdout)?;
+    // Listener is bound before the addr line; brief pause until serve starts.
+    std::thread::sleep(Duration::from_millis(100));
+    Ok((child, addr))
 }
 
 impl Drop for RelayHandle {
@@ -161,6 +191,24 @@ impl RelayClient {
                 }
             })
             .collect()
+    }
+
+    pub async fn trim(
+        &self,
+        database_id: &str,
+        device_id: &str,
+        writer_seq: u64,
+    ) -> Result<LogTrimAnswer, String> {
+        let request = LogTrimRequest {
+            database_id: database_id.to_owned(),
+            device_id: device_id.to_owned(),
+            writer_seq,
+        };
+        self.call::<LogTrim>(&request).await
+    }
+
+    pub async fn blob_drop(&self, request: &BlobDropRequest) -> Result<BlobDropAnswer, String> {
+        self.call::<BlobDrop>(request).await
     }
 
     pub async fn blob_put_begin(

@@ -80,10 +80,10 @@ random key, so the run acts on nothing it did not write):
    whether the key exists). The control in step 1 shows the URL itself was good.
 
 The report goes under `cleanup`. A failed cleanup sets `ok` to false and exits 1; it fills `error` only when no
-step failed first, so the first failure is never hidden. Log entries stay (a few KB): `log/trim` drops only sealed
-entries of a personal database, and no relay route deletes birth, grant or bundle entries. The `log.streams`
-database holds no blob. The Exemem relay allows `blob/drop` to the publisher of any database; `reference_relay`
-allows it only on a personal database (no grants), so CI's reference_relay runs set `LASTDB_RELAY_E2E_CLEANUP=false`.
+step failed first, so the first failure is never hidden. Log entries stay (a few KB): `log/trim` never drops a birth
+or a bundle entry, and this database holds both. The `log.streams` database holds no blob. CI's reference_relay
+runs set `LASTDB_RELAY_E2E_CLEANUP=false`; `signed_history_dev` scenario `shared_trim` proves the shared trim and
+drop on `reference_relay`.
 
 ## Opt-in steps
 

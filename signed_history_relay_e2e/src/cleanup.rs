@@ -15,9 +15,8 @@
 //!    missing key, or 403 when the signing credential may not list the bucket; the control in
 //!    step 2 shows the URL itself was good, so either answer means the object is gone.
 //!
-//! Log entries stay. `log/trim` drops only sealed `data`/`schema` and `snapshot` entries of a
-//! personal database, and this database holds birth, grant and bundle entries; no relay route
-//! deletes those. The report counts the publisher's entries that stay. The `log.streams`
+//! Log entries stay. `log/trim` never drops a birth or a bundle entry, and this database holds
+//! both, so the run does not trim. The report counts the publisher's entries that stay. The `log.streams`
 //! database (`streams.rs`) holds entries only, no blob, and is not listed here.
 
 use std::collections::BTreeMap;
