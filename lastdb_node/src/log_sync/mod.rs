@@ -70,8 +70,8 @@ pub use personal::{
     install_newest_snapshot, restore_personal_database, RestoreReport, SnapshotBase,
 };
 pub(crate) use personal::{
-    keep_owned_birth, known_snapshot, last_reclaim, member_state, reclaim_status, request_reclaim,
-    request_snapshot, snapshot_status,
+    known_snapshot, last_reclaim, member_state, reclaim_status, request_reclaim, request_snapshot,
+    snapshot_status,
 };
 pub(crate) use proposal::{
     status as share_write_status, submit as submit_share_write, ContributionError,

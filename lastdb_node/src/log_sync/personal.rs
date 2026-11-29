@@ -64,7 +64,6 @@ mod snapshot_state;
 mod snapshot_upload;
 mod verify;
 
-pub(crate) use cited::keep_owned_birth;
 pub(crate) use reclaim_state::last as last_reclaim;
 pub(super) use send_owned::send_owned;
 pub(crate) use snapshot_known::known as known_snapshot;

@@ -8,7 +8,7 @@
 //! The owner's store keeps the same rows. A grant or a decision an owner device
 //! signs stages its rows in the commit that puts the entry in the spool
 //! ([`authored_rows`], [`accepted_rows`]), and the birth row commits with the head
-//! row of the birth stream ([`keep_owned_birth`]). The owner's history still
+//! row of the birth stream in the owner's send turn ([`keep_owned_birth`]). The owner's history still
 //! answers every read; the rows are written beside it.
 //!
 //! - `share/cited/birth`: the signed birth, which names the owner.
@@ -213,7 +213,7 @@ fn decision_rows(proposal: &SignedEntry, outcome: &str) -> Result<Vec<LogRow>, S
 /// Keep the birth of a shared database this node owns in its store, as a member
 /// replica keeps it: the birth row and the head row of the birth stream commit in
 /// one transaction. Writing it again changes nothing.
-pub(crate) async fn keep_owned_birth(store: &FoldDB, birth: &SignedEntry) -> Result<(), String> {
+pub(super) async fn keep_owned_birth(store: &FoldDB, birth: &SignedEntry) -> Result<(), String> {
     let manager = store.mutation_manager();
     if manager
         .signed_log_row(BIRTH)

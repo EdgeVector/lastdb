@@ -41,7 +41,8 @@ pub(in crate::log_sync) async fn send_owned(
         }
     };
     // The store keeps the birth as a member replica does: on the device that
-    // created the database, and on one that joined it once it holds the birth.
+    // created the database at its first turn, and on one that joined it once it
+    // holds the birth.
     if let Err(error) = cited::keep_owned_birth(&target.store, &target.birth_entry).await {
         tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "the birth row of a shared database was not kept");
     }

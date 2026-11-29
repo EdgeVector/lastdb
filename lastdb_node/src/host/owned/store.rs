@@ -215,21 +215,18 @@ pub(super) async fn open(
     // the next entry of this device's stream, as the personal database does, and
     // the sender sends the spool. A personal sibling is not on the signed log and
     // captures nothing.
-    let owned_author = match entry.kind {
+    let capture_author = match entry.kind {
         Kind::Shareable => {
             let read_key = content_encryption_key(&node_seed, id)?;
-            Some(crate::database_author::DatabaseAuthor::of_owned(
-                home, &node_seed, id, read_key,
-            )?)
+            let author =
+                crate::database_author::DatabaseAuthor::of_owned(home, &node_seed, id, read_key)?;
+            Some(author as Arc<dyn fold_db::storage::disk_backup::accepted::CaptureAuthor>)
         }
         Kind::Personal => None,
     };
-    let capture_author = owned_author
-        .clone()
-        .map(|author| author as Arc<dyn fold_db::storage::disk_backup::accepted::CaptureAuthor>);
     std::fs::create_dir_all(&data)
         .map_err(|error| format!("create owned database dir: {error}"))?;
-    let store = fold_db::fold_db_core::factory::create_fold_db_with_options(
+    fold_db::fold_db_core::factory::create_fold_db_with_options(
         &DatabaseConfig::local(data),
         &keys,
         signer,
@@ -239,20 +236,7 @@ pub(super) async fn open(
         },
     )
     .await
-    .map_err(|error| format!("open owned database {id}: {error}"))?;
-    // A new shared database keeps its birth in its store at once, as a member
-    // replica does; a device that joins it keeps it in its first send turn.
-    if let Some(birth) = owned_author
-        .as_ref()
-        .and_then(|author| author.birth_entry())
-    {
-        if create {
-            if let Err(error) = crate::log_sync::keep_owned_birth(&store, birth).await {
-                tracing::warn!(target: "lastdbd::owned", %id, %error, "the birth row of a new shared database was not kept");
-            }
-        }
-    }
-    Ok(store)
+    .map_err(|error| format!("open owned database {id}: {error}"))
 }
 
 fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {

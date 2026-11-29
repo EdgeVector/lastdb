@@ -135,17 +135,11 @@ pub(super) async fn author_publisher_locked(
         let hash = entry_hash(&entry).map_err(|_| fail(ChainError::Unconfirmed, "no hash"))?;
         let bytes = serde_json::to_vec(&entry)
             .map_err(|_| fail(ChainError::Unconfirmed, "cannot encode a signed entry"))?;
-        // The rows a member replica keeps for this entry commit with it.
         let rows = super::personal::cited::authored_rows(&entry, &hash, declined)
             .map_err(|detail| fail(ChainError::Unconfirmed, &detail))?;
         *built.lock().unwrap_or_else(PoisonError::into_inner) = Some(entry);
-        Ok((
-            SignedLocal {
-                entry: bytes,
-                hash: hash.to_hex(),
-            },
-            rows,
-        ))
+        let (entry, hash) = (bytes, hash.to_hex());
+        Ok((SignedLocal { entry, hash }, rows))
     };
     // The engine's commit future is large; keep it off the caller's stack.
     let appended = Box::pin(
