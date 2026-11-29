@@ -1,0 +1,103 @@
+# relay_probe
+
+The checks of a relay that a real node cannot make.
+
+Real `lastdbd` nodes prove the product: `scripts/operations/shared_database_proof.py`,
+`personal_database_proof.py` and `grant_renewal_proof.py`, on the reference relay and on the Exemem DEV
+relay. A node never sends a forged entry, a grant with no end, or a call from a key that holds no grant.
+This binary sends them. It builds raw signed entries with `mutation_log`, the node's own wire and signing
+code, and calls the relay at `RELAY_URL`. It keeps no model of a database and no rule of which entries
+count: the one copy of those rules is the one the node runs.
+
+It is the executable behind `LASTDB_RELAY_PROBE_BIN` in `EdgeVector/exemem-infra`
+(`scripts/deploy/prove_dev_relay.py`) and behind the jobs `relay_probe` and `blob_stream` of
+`.github/workflows/signed-history-dev.yml`. It needs no secrets: every run makes fresh keys and databases.
+
+## Build
+
+```
+cargo build --locked -p relay_probe --bin relay_probe --release
+export RELAY_URL=...   # relay origin, e.g. the DEV relay or a local reference_relay
+target/release/relay_probe
+```
+
+CI builds only (this repo's rule); do not build it on a developer machine.
+
+## Steps
+
+| Step | What the relay or the node's rule must do |
+|---|---|
+| Append and read-back | Birth, grants, a member proposal, direct entries that name files and a `heads` entry go up on two publisher streams. A node with a `read` grant lists the streams, reads each from sequence 1, and checks every signature, each chain (`prev_hash`) and the listed head. |
+| Blobs | About 300 MiB in 7 blobs go up through `relay_transfer` (the node's uploader) and come back with the length and SHA-256 their entries name. Each phase must finish under the limit (60 s). |
+| Member roles | A proposal from a `read` member, and a bundle entry and a `blob.put` from a `submit` member: HTTP 403. |
+| A grant that ends | After the `write` grant's `until_ms` (plus 5 s for the clock difference) the member's `log.append` and `blob.put`: HTTP 403. |
+| Never granted | A proposal, a direct entry and a `log.read` from a key with no grant: HTTP 403. |
+| Publisher grants | A grant with a changed signature: HTTP 400. A grant with no `until_ms`: HTTP 400. A grant with `renew_until_ms`: stored, and its member reads. |
+| Forged entries | A relay stores a data entry without checking its signature, so the probe hands entries to `mutation_log::evaluate`, the function the node calls for every entry it reads. The publisher's entry is accepted; a changed signature, a made-up signature, another key's direct entry and a proposal that cites no grant are refused. |
+| `log.streams` (opt-in) | `streams_empty_writer`, `streams_two_devices`, `streams_granted_callers_list`, `streams_head_advances`, `streams_contiguous_head`, `streams_nongrantee_refused`, `streams_ended_refused`. |
+| Large file (opt-in) | A generated file goes up from disk and comes back to disk through the blob routes; a wrong upload (no checksum header, other bytes, another checksum) is refused. CI reads the relay's peak memory. |
+| Shared trim (opt-in, reference relay) | On a `reference_relay` of the probe's own: one owner snapshot names the owner's and a member's streams, `log/trim` drops the grant, the write, the heads and the proposals and keeps the birth, a read from 1 is 410, the member is admitted after a restart although its grant entry is gone, and `blob/drop` drops a file. |
+
+## Contract
+
+Environment (flags exist for each):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RELAY_URL` | required | Relay origin |
+| `LASTDB_RELAY_PROBE_TOTAL_BYTES` | 300 MiB | Blob bytes to upload |
+| `LASTDB_RELAY_PROBE_CONCURRENCY` | 4 | Blobs in flight, clamped to 1..=8 |
+| `LASTDB_RELAY_PROBE_LIMIT_SECONDS` | 60 | Each phase must finish under this |
+| `LASTDB_RELAY_PROBE_WORK_DIR` | temp dir | Scratch directory; removed on exit |
+| `LASTDB_RELAY_PROBE_STREAMS` | off | `true` also proves `log.streams` |
+| `LASTDB_RELAY_PROBE_BLOB_FILE_BYTES` | 0 (off) | Also puts and gets one generated file of this size, from and to disk |
+| `LASTDB_RELAY_PROBE_RELAY_BIN` | unset | A `reference_relay` binary: also proves the shared trim on a relay of the probe's own |
+| `LASTDB_RELAY_PROBE_CLEANUP` | true | Delete the blobs the run uploaded at the end; `false` keeps them |
+
+stdout ends with exactly one JSON object; progress goes to stderr. Exit 0 only when every step passed and
+both phases are under the limit. A failure prints `{"ok": false, "error": "..."}` and exits 1.
+
+```json
+{"ok": true, "error": null, "upload_seconds": 0.0, "restore_seconds": 0.0, "limit_seconds": 60.0,
+ "bytes_uploaded": 314572800, "blobs": 7, "roles": ["read", "write", "submit"],
+ "grant_end_ok": true, "ended_http_status": 403, "nongrantee_http_status": 403,
+ "tampered_grant_refused": true, "grant_without_end_refused": true, "renew_until_ms_accepted": true,
+ "forged_entry_refused": true, "streams_read": 2, "database_id": "<64 hex>",
+ "streams_steps": null, "blobs_seconds": 0.0, "blob_puts": [], "blob_file_stream": null,
+ "shared_trim": null, "cleanup": {"ok": true, "error": null, "blobs_dropped": 7, "released_bytes": 314572800,
+ "databases": []}}
+```
+
+`upload_seconds` covers the keys, the birth and the grants, the member's proposal, `blob.put` of every blob
+and `log.append` of the entries. `restore_seconds` covers `log.streams`, `log.read`, the signature and chain
+checks, and `blob.get` with the digest check of every blob. `scripts/signed_history/check_relay_probe.py`
+reads the report in CI.
+
+## Cleanup
+
+On by default. After the steps end, also after one failed, the run deletes the blobs it uploaded, as the
+publisher of each database it made (`src/cleanup.rs`): `blob/list`, a control GET of each object, one
+`snapshot` entry for `blob/drop` to name, `blob/drop` with the stream heads as its fence, then a read-back
+(`blob/list` empty, `blob/get` 404, the presigned GET refused). Log entries stay (a few KB). The report goes
+under `cleanup`; a failed cleanup fails the run and never hides the first error.
+
+## Where the retired proofs went
+
+`signed_history_dev` and `signed_history_relay_e2e` kept a second model of a database (`VerifiedHistory`)
+and proved it. The product does not run that model. What each of their steps proved is proven now by real
+nodes, or by this probe where a node cannot make the call.
+
+| Retired step | Proven now by |
+|---|---|
+| `forge_reject`: a tampered or unsigned entry is refused | Probe, forged entries (`evaluate`); probe, a grant with a changed signature (HTTP 400) |
+| `grant_end`: a proposal changes no record until the publisher signs; a member's direct entry is refused; after the end the relay answers 403 | `shared_database_proof.py` steps 2 to 5 (direct write 403, published and not accepted proposals, the write grant ends); `grant_renewal_proof.py`; probe, a grant that ends and forged entries |
+| `converge`: two devices write apart and agree | `personal_database_proof.py` (the later edit wins whichever device syncs first); `shared_database_proof.py` step 6 (two publisher devices create one key) |
+| `restore_replay`, e2e restore into FoldDB with stream discovery | `personal_database_proof.py` (restored homes C and D from the recovery phrase; snapshot restore equals a full replay); `shared_proof_restore.py` (a member, a publisher device and a new member restore and read on) |
+| `nongrantee_reject`, e2e never-granted 403 | Probe, never granted; probe, forged entries |
+| `blob_perf`, e2e ~300 MiB of bundles under 60 s | Probe, blobs; the large file step |
+| `shared_trim` | Probe, shared trim; `shared_database_proof.py` steps 8 and 9 on both relays |
+| e2e member roles (read, submit, write) | Probe, member roles; `shared_database_proof.py` step 2 |
+| e2e `log.streams` steps | Probe, `log.streams` |
+| e2e large file with bounded relay memory | Probe, large file (job `blob_stream`) |
+| e2e cleanup with read-back | Probe, cleanup |
+| Relay contract revision | `personal_proof_revision.py` (real node, both relays) |

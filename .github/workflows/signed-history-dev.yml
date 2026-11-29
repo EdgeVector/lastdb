@@ -1,23 +1,27 @@
 name: Signed history DEV proofs
 
-# Phase 1 AcceptEntry proofs against the in-repo grant-blind reference_relay.
-# No AWS/IAM/secrets. CI may cargo build; agents must not build on Tom's machine.
+# The proofs of the signed log and of the relays. The product is proved by real `lastdbd` nodes (jobs
+# `shared_nodes`, `personal_nodes`, `existing_home`, `upgrade`, `deployed_relay`, `shared_deployed`,
+# `grant_renewal`). No AWS/IAM/secrets. CI may cargo build; agents must not build on Tom's machine.
 #
-# Job `relay_e2e` builds `signed_history_relay_e2e` (release) and runs it against
-# a spawned reference_relay: signed append/read, a grant that ends (403 after), never-granted
-# append/read (403), ~300 MiB of
-# signed bundles, and a discovering restore into FoldDB. Both phases must finish
-# under 60 s. The presigned uploads go through `relay_transfer`, the node's own uploader, and the
-# report lists each bundle's begin, PUT (every try) and commit time (`blob_puts`, in the job summary).
+# Job `relay_probe` builds `relay_probe` (release) and runs it against a spawned reference_relay. The probe
+# makes the checks of a relay that a real node cannot make, because a node never sends such calls: it builds
+# raw signed entries with `mutation_log`, the node's own wire and signing code, and keeps no model of a
+# database. Steps: signed append and a read-back that checks every signature and chain, a grant that ends
+# (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no
+# `until_ms` (400), a grant with `renew_until_ms` (stored), forged entries handed to the node's `evaluate`,
+# ~300 MiB of blobs up and down (each phase under 60 s), `log/streams`, and the shared trim on a relay of the
+# probe's own that it restarts (the birth stays, a member is admitted after its grant entry is gone).
+# The presigned uploads go through `relay_transfer`, the node's own uploader, and the
+# report lists each blob's begin, PUT (every try) and commit time (`blob_puts`, in the job summary).
 # Job `log_sync_relay_timeout` proves the node RelayClient's ~30s
-# request timeout against a hung TCP peer. Job `relay_e2e` then runs the same binary against the Exemem DEV relay,
+# request timeout against a hung TCP peer. Job `relay_probe` then runs the same binary against the Exemem DEV relay,
 # with the same scope and the same relay URL as job `deployed_relay` (below): output `deployed` of job `scope`, and
 # the `exemem_relay_url` input, else the variable EXEMEM_RELAY_URL, else environments.dev.exemem_api. No credentials.
-# Both runs set LASTDB_RELAY_E2E_STREAMS=true (proves log/streams). The Exemem run then deletes the blobs it uploaded
-# (about 315 MB of bundles) with blob/drop, also after a failed step, and reads back that they are gone (blob/list empty,
+# Both runs set LASTDB_RELAY_PROBE_STREAMS=true (proves log/streams). The Exemem run then deletes the blobs it uploaded
+# (300 MiB) with blob/drop, also after a failed step, and reads back that they are gone (blob/list empty,
 # blob/get 404, presigned object GET refused); the job summary prints the result, and a failed cleanup fails the step. Its log entries
-# (a few KB) stay: no relay route deletes birth, grant or bundle entries. The reference_relay runs set
-# LASTDB_RELAY_E2E_CLEANUP=false: that relay refuses blob/drop on a database with grants, and its data dir is temporary.
+# (a few KB) stay. The reference_relay runs set LASTDB_RELAY_PROBE_CLEANUP=false: their data dir is temporary.
 # Job `deployed_relay` runs the personal database proof (`personal_database_proof.py --relay-url`) against the
 # Exemem DEV relay. Each run
 # makes a fresh identity (a new seed, offline), so it writes to a personal database of its own. The relay bills the
@@ -39,13 +43,12 @@ name: Signed history DEV proofs
 # Job `blob_stream` puts and gets a 512 MiB generated file through a reference_relay
 # process, compares digests, and fails if that process's peak memory (VmHWM) is over 128 MiB.
 #
-# exemem-infra deploy.yml (prove_dev_relay.py, LASTDB_RELAY_E2E_BIN): check out
-# EdgeVector/lastdb at the Phase 2 SHA, run
-#   cargo build --locked -p signed_history_relay_e2e --bin signed_history_relay_e2e --release
-# (or download the `signed-history-relay-e2e-bin-<sha>` artifact this job uploads),
-# then export LASTDB_RELAY_E2E_BIN=$PWD/target/release/signed_history_relay_e2e and
+# exemem-infra deploy.yml (prove_dev_relay.py, LASTDB_RELAY_PROBE_BIN): check out
+# EdgeVector/lastdb at the lastdb-build commit, run
+#   cargo build --locked -p relay_probe --bin relay_probe --release
+# then export LASTDB_RELAY_PROBE_BIN=$PWD/target/release/relay_probe and
 # RELAY_URL=<relay origin>. Its last stdout line is JSON with upload_seconds and
-# restore_seconds (see signed_history_relay_e2e/README.md).
+# restore_seconds (see relay_probe/README.md).
 #
 # Job `signed-history-proofs-complete` is the merge gate (ruleset `signed-history-proofs-required` on main). It
 # reports on every pull request: it passes when every proof in scope passed, and when the pull request changes no
@@ -59,14 +62,14 @@ on:
   workflow_dispatch:
     inputs:
       exemem_relay_url:
-        description: "Also run signed_history_relay_e2e against this relay origin (no credentials)"
+        description: "Run the deployed-relay proofs against this relay origin (no credentials)"
         required: false
         type: string
         default: ""
   workflow_call:
     inputs:
       exemem_relay_url:
-        description: "Also run signed_history_relay_e2e against this relay origin (no credentials)"
+        description: "Run the deployed-relay proofs against this relay origin (no credentials)"
         required: false
         type: string
         default: ""
@@ -101,9 +104,9 @@ jobs:
         run: |
           set -euo pipefail
           # The files the proofs depend on. This is the only list.
-          proofs='^(mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|signed_history_dev/|signed_history_client/|signed_history_materialize/|signed_history_relay_e2e/|app_identity_crypto/|cloud_backup_protocol/|database_policy/|vendor/laststore/|scripts/signed_history/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_steps|shared_proof_restore|shared_proof_relay|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|upgrade_proof|record_runs|record_ops)\.py$|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/registered_share/|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_cache|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|\.github/workflows/signed-history-dev\.yml$)'
+          proofs='^(mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|relay_probe/|signed_history_dev/|signed_history_client/|signed_history_materialize/|signed_history_relay_e2e/|app_identity_crypto/|cloud_backup_protocol/|database_policy/|vendor/laststore/|scripts/signed_history/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_steps|shared_proof_restore|shared_proof_relay|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|upgrade_proof|record_runs|record_ops)\.py$|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/registered_share/|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_cache|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|\.github/workflows/signed-history-dev\.yml$)'
           # The personal sync: its proofs, the log sync, the replay and spool code it imports, both relays.
-          own='^(scripts/operations/personal_[^/]*|scripts/operations/(grant_renewal_proof|shared_database_proof|shared_proof_steps|shared_proof_restore|shared_proof_relay)\.py|scripts/operations/record_(runs|ops)\.py|scripts/(harness|v1_records)\.py|scripts/benchmarks/node\.py|lastdb_node/environments\.json|lastdb_node/src/log_sync/.*|lastdb_node/src/registered_share/.*|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity|offline_home)\.rs|lastdb_node/src/(cloud|host|profile)(\.rs|/.*)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs|/.*)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs|/.*)|lastdb_node/src/exec/admin_routes\.rs|mutation_log/.*|relay_protocol/.*|relay_transfer/.*|reference_relay/.*|signed_history_relay_e2e/.*|app_identity_crypto/.*|cloud_backup_protocol/.*|vendor/laststore/.*|fold_db/crates/model/.*|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/.*|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs|/.*)|fold_db/crates/core/src/crypto\.rs|\.github/workflows/signed-history-dev\.yml)$'
+          own='^(scripts/operations/personal_[^/]*|scripts/operations/(grant_renewal_proof|shared_database_proof|shared_proof_steps|shared_proof_restore|shared_proof_relay)\.py|scripts/operations/record_(runs|ops)\.py|scripts/(harness|v1_records)\.py|scripts/benchmarks/node\.py|lastdb_node/environments\.json|lastdb_node/src/log_sync/.*|lastdb_node/src/registered_share/.*|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity|offline_home)\.rs|lastdb_node/src/(cloud|host|profile)(\.rs|/.*)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs|/.*)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs|/.*)|lastdb_node/src/exec/admin_routes\.rs|mutation_log/.*|relay_protocol/.*|relay_transfer/.*|reference_relay/.*|relay_probe/.*|signed_history_relay_e2e/.*|app_identity_crypto/.*|cloud_backup_protocol/.*|vendor/laststore/.*|fold_db/crates/model/.*|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/.*|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs|/.*)|fold_db/crates/core/src/crypto\.rs|\.github/workflows/signed-history-dev\.yml)$'
           # Dispatch, the daily call and anything else run every proof.
           run=true
           deployed=true
@@ -133,71 +136,12 @@ jobs:
           echo "deployed=$deployed" >> "$GITHUB_OUTPUT"
           echo "proofs run: $run; deployed relay proof runs: $deployed (event $EVENT)" >> "$GITHUB_STEP_SUMMARY"
 
-  proofs:
-    name: reference_relay scenarios
+  relay_probe:
+    name: relay probe (reference_relay, Exemem DEV relay)
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: signed-history-dev-folddb
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build reference_relay and signed_history_dev
-        run: |
-          set -euo pipefail
-          cargo build --locked -p reference_relay --bin reference_relay
-          cargo build --locked -p signed_history_dev --bin signed_history_dev
-      - name: Run Phase 1 scenarios
-        run: |
-          set -euo pipefail
-          WORK="${RUNNER_TEMP}/signed-history-dev"
-          mkdir -p "$WORK"
-          ./target/debug/signed_history_dev \
-            --relay-bin "$PWD/target/debug/reference_relay" \
-            --work-dir "$WORK" \
-            --json-out "$WORK/summary.json" \
-            --blob-bytes $((300 * 1024 * 1024)) \
-            | tee "$WORK/stdout.log"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: signed-history-dev-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/signed-history-dev/summary.json
-            ${{ runner.temp }}/signed-history-dev/stdout.log
-          retention-days: 7
-          if-no-files-found: warn
-      - name: Publish summary
-        if: always()
-        run: |
-          {
-            echo "## Signed history DEV proofs"
-            echo "Source: $GITHUB_SHA"
-            echo "Grant-gating reference_relay only. No AWS/IAM/secrets."
-            echo "Scenarios: forge_reject, grant_end, converge, restore_replay, nongrantee_reject, blob_perf."
-            echo "converge and restore_replay also check real FoldDB records after replay."
-            if [[ -f "${RUNNER_TEMP}/signed-history-dev/summary.json" ]]; then
-              echo
-              echo '```json'
-              cat "${RUNNER_TEMP}/signed-history-dev/summary.json"
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  relay_e2e:
-    name: relay e2e (reference_relay, Exemem DEV relay)
-    needs: scope
-    if: ${{ needs.scope.outputs.run == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: "2"
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
@@ -208,17 +152,17 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: signed-history-relay-e2e-release
+          shared-key: relay-probe-release
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build reference_relay and signed_history_relay_e2e (release)
+      - name: Build reference_relay and relay_probe (release)
         run: |
           set -euo pipefail
           cargo build --locked -p reference_relay --bin reference_relay --release
-          cargo build --locked -p signed_history_relay_e2e --bin signed_history_relay_e2e --release
-      - name: Run signed_history_relay_e2e against reference_relay
+          cargo build --locked -p relay_probe --bin relay_probe --release
+      - name: Run relay_probe against reference_relay
         run: |
           set -euo pipefail
-          OUT="${RUNNER_TEMP}/relay-e2e"
+          OUT="${RUNNER_TEMP}/relay-probe"
           mkdir -p "$OUT"
           ./target/release/reference_relay --listen 127.0.0.1:0 --data-dir "$OUT/relay-data" \
             > "$OUT/relay.addr" 2> "$OUT/relay.stderr" &
@@ -230,78 +174,78 @@ jobs:
           done
           ADDR="$(head -n1 "$OUT/relay.addr")"
           [[ -n "$ADDR" ]] || { echo "reference_relay printed no address" >&2; exit 1; }
-          export LASTDB_RELAY_E2E_BIN="$PWD/target/release/signed_history_relay_e2e"
           export RELAY_URL="http://${ADDR}"
-          export LASTDB_RELAY_E2E_STREAMS=true
-          export LASTDB_RELAY_E2E_CLEANUP=false
-          "$LASTDB_RELAY_E2E_BIN" | tee "$OUT/reference.stdout"
-          python3 scripts/signed_history/check_relay_e2e.py "$OUT/reference.stdout" reference_relay --expect-streams
+          export LASTDB_RELAY_PROBE_STREAMS=true
+          export LASTDB_RELAY_PROBE_CLEANUP=false
+          # The shared trim step runs on a reference_relay of the probe's own, which it restarts.
+          export LASTDB_RELAY_PROBE_RELAY_BIN="$PWD/target/release/reference_relay"
+          export LASTDB_RELAY_PROBE_WORK_DIR="$OUT/work"
+          ./target/release/relay_probe | tee "$OUT/reference.stdout"
+          python3 scripts/signed_history/check_relay_probe.py "$OUT/reference.stdout" reference_relay \
+            --expect-streams --expect-trim
           python3 scripts/signed_history/check_relay_process.py --stderr "$OUT/relay.stderr" \
             --expect-line 'route=log/streams status=200$' \
             --expect-line 'route=log/streams status=403$' \
+            --expect-line 'route=log/append status=400$' \
+            --expect-line 'route=log/append status=403$' \
+            --expect-line 'route=blob/put status=403$' \
+            --expect-line 'route=log/read status=403$' \
             --expect-line 'route=log/read status=200 entries=[0-9]+$'
-      - name: Run signed_history_relay_e2e against the Exemem DEV relay
+      - name: Run relay_probe against the Exemem DEV relay
         if: ${{ needs.scope.outputs.deployed == 'true' }}
         run: |
           set -euo pipefail
-          OUT="${RUNNER_TEMP}/relay-e2e"
+          OUT="${RUNNER_TEMP}/relay-probe"
           mkdir -p "$OUT"
           url="${EXEMEM_RELAY_INPUT:-}"
           if [[ -z "$url" ]]; then
             url="$(jq -er '.environments.dev.exemem_api' lastdb_node/environments.json)"
           fi
           echo "EXEMEM_RELAY_URL=${url%/}" >> "$GITHUB_ENV"
-          export LASTDB_RELAY_E2E_BIN="$PWD/target/release/signed_history_relay_e2e"
           export RELAY_URL="${url%/}"
-          export LASTDB_RELAY_E2E_STREAMS=true
-          "$LASTDB_RELAY_E2E_BIN" | tee "$OUT/exemem.stdout"
-          python3 scripts/signed_history/check_relay_e2e.py "$OUT/exemem.stdout" exemem --expect-streams \
+          export LASTDB_RELAY_PROBE_STREAMS=true
+          ./target/release/relay_probe | tee "$OUT/exemem.stdout"
+          python3 scripts/signed_history/check_relay_probe.py "$OUT/exemem.stdout" exemem --expect-streams \
             --expect-cleanup
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: signed-history-relay-e2e-${{ github.sha }}
+          name: relay-probe-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/relay-e2e/*.stdout
-            ${{ runner.temp }}/relay-e2e/relay.stderr
+            ${{ runner.temp }}/relay-probe/*.stdout
+            ${{ runner.temp }}/relay-probe/relay.stderr
           retention-days: 7
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v7
-        with:
-          name: signed-history-relay-e2e-bin-${{ github.sha }}
-          path: target/release/signed_history_relay_e2e
-          retention-days: 7
-          if-no-files-found: error
       - name: Publish summary
         if: always()
         run: |
           {
-            echo "## Signed history relay e2e"
+            echo "## Relay probe"
             echo "Source: $GITHUB_SHA"
-            echo "Binary: signed_history_relay_e2e (LASTDB_RELAY_E2E_BIN). Scenarios: signed append/read, a grant that ends (403 after), never-granted append/read (403), ~300 MiB signed bundles, discovering restore into FoldDB, and log/streams (steps streams_*). No credentials."
+            echo "Binary: relay_probe (LASTDB_RELAY_PROBE_BIN). Raw signed entries built with the node's wire code; no model of a database. Steps: signed append and read-back, a grant that ends (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no until_ms (400), a grant with renew_until_ms (stored), forged entries refused by the node's evaluate, ~300 MiB of blobs up and down, log/streams (steps streams_*), and on the reference relay the shared trim. No credentials."
             if [[ "${DEPLOYED}" != true ]]; then
               echo "Exemem relay: not run (this pull request changes no file of the personal sync or the relays; job scope, output deployed)."
             else
               echo "Exemem relay: ${EXEMEM_RELAY_URL:-not chosen (the step failed before it chose a relay)}"
             fi
-            if [[ -f "${RUNNER_TEMP}/relay-e2e/exemem.stdout" ]]; then
+            if [[ -f "${RUNNER_TEMP}/relay-probe/exemem.stdout" ]]; then
               echo
               echo "### Exemem DEV relay cleanup"
-              python3 scripts/signed_history/check_relay_e2e.py "${RUNNER_TEMP}/relay-e2e/exemem.stdout" exemem \
+              python3 scripts/signed_history/check_relay_probe.py "${RUNNER_TEMP}/relay-probe/exemem.stdout" exemem \
                 --expect-cleanup | sed -n 's/^cleanup: //p; s/^  - /- /p' || true
             fi
             for f in reference exemem; do
-              if [[ -f "${RUNNER_TEMP}/relay-e2e/$f.stdout" ]]; then
+              if [[ -f "${RUNNER_TEMP}/relay-probe/$f.stdout" ]]; then
                 echo
-                echo "### $f upload per bundle"
-                python3 scripts/signed_history/check_relay_e2e.py "${RUNNER_TEMP}/relay-e2e/$f.stdout" "$f" \
+                echo "### $f upload per blob"
+                python3 scripts/signed_history/check_relay_probe.py "${RUNNER_TEMP}/relay-probe/$f.stdout" "$f" \
                   | sed -n 's/^blob: /- /p' || true
               fi
-              if [[ -f "${RUNNER_TEMP}/relay-e2e/$f.stdout" ]]; then
+              if [[ -f "${RUNNER_TEMP}/relay-probe/$f.stdout" ]]; then
                 echo
                 echo "### $f"
                 echo '```json'
-                tail -n1 "${RUNNER_TEMP}/relay-e2e/$f.stdout"
+                tail -n1 "${RUNNER_TEMP}/relay-probe/$f.stdout"
                 echo '```'
               fi
             done
@@ -323,13 +267,13 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: signed-history-relay-e2e-release
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build reference_relay and signed_history_relay_e2e (release)
+          shared-key: relay-probe-release
+          save-if: false
+      - name: Build reference_relay and relay_probe (release)
         run: |
           set -euo pipefail
           cargo build --locked -p reference_relay --bin reference_relay --release
-          cargo build --locked -p signed_history_relay_e2e --bin signed_history_relay_e2e --release
+          cargo build --locked -p relay_probe --bin relay_probe --release
       - name: Put and get a generated file; relay memory stays far below the file size
         run: |
           set -euo pipefail
@@ -346,12 +290,12 @@ jobs:
           ADDR="$(head -n1 "$OUT/relay.addr")"
           [[ -n "$ADDR" ]] || { echo "reference_relay printed no address" >&2; exit 1; }
           export RELAY_URL="http://${ADDR}"
-          export LASTDB_RELAY_E2E_TOTAL_BYTES=1048576
-          export LASTDB_RELAY_E2E_CLEANUP=false
-          export LASTDB_RELAY_E2E_BLOB_FILE_BYTES="$BLOB_FILE_BYTES"
-          export LASTDB_RELAY_E2E_WORK_DIR="$OUT/work"
-          ./target/release/signed_history_relay_e2e | tee "$OUT/blob.stdout"
-          python3 scripts/signed_history/check_relay_e2e.py "$OUT/blob.stdout" blob_stream \
+          export LASTDB_RELAY_PROBE_TOTAL_BYTES=1048576
+          export LASTDB_RELAY_PROBE_CLEANUP=false
+          export LASTDB_RELAY_PROBE_BLOB_FILE_BYTES="$BLOB_FILE_BYTES"
+          export LASTDB_RELAY_PROBE_WORK_DIR="$OUT/work"
+          ./target/release/relay_probe | tee "$OUT/blob.stdout"
+          python3 scripts/signed_history/check_relay_probe.py "$OUT/blob.stdout" blob_stream \
             --expect-blob-file "$BLOB_FILE_BYTES"
           python3 scripts/signed_history/check_relay_process.py --stderr "$OUT/relay.stderr" \
             --pid "$RELAY_PID" --max-peak-bytes "$MAX_RELAY_PEAK_BYTES" \
@@ -845,7 +789,7 @@ jobs:
   complete:
     # The merge gate. Ruleset `signed-history-proofs-required` on main requires a check of this name.
     name: signed-history-proofs-complete
-    needs: [scope, proofs, relay_e2e, blob_stream, shared_nodes, personal_nodes, existing_home, upgrade, deployed_relay, shared_deployed, grant_renewal, log_sync_relay_timeout]
+    needs: [scope, relay_probe, blob_stream, shared_nodes, personal_nodes, existing_home, upgrade, deployed_relay, shared_deployed, grant_renewal, log_sync_relay_timeout]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

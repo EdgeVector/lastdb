@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Check the last stdout line of signed_history_relay_e2e.
+"""Check the last stdout line of relay_probe.
 
-Usage: check_relay_e2e.py STDOUT_FILE [LABEL] [--expect-streams] [--expect-blob-file BYTES]
-                          [--expect-cleanup]
+Usage: check_relay_probe.py STDOUT_FILE [LABEL] [--expect-streams] [--expect-blob-file BYTES]
+                            [--expect-cleanup] [--expect-trim]
 
 --expect-streams also requires every log.streams step to be reported;
 --expect-blob-file BYTES requires the large-file blob step for that size;
---expect-cleanup requires the run to have deleted every bundle blob it uploaded
-(blobs_dropped == bundles, released_bytes == bytes_uploaded) and the read-back to
-show them gone, and prints one `cleanup:` line.
+--expect-cleanup requires the run to have deleted every blob it uploaded
+(blobs_dropped == blobs, released_bytes == bytes_uploaded) and the read-back to
+show them gone, and prints one `cleanup:` line;
+--expect-trim requires the shared trim step (a reference_relay of the probe's own).
 
 Fails unless the bin printed a JSON object as its last line with ok=true,
-grant_end_ok=true, nongrantee_http_status=403, and upload_seconds /
-restore_seconds both under the limit. The limit is the `limit_seconds` the bin reports
-(its LASTDB_RELAY_E2E_LIMIT_SECONDS), else 60. Prints a one-line verdict.
+grant_end_ok=true, ended_http_status=403, nongrantee_http_status=403, the grant checks
+(tampered_grant_refused, grant_without_end_refused, renew_until_ms_accepted),
+forged_entry_refused=true, and upload_seconds / restore_seconds both under the limit.
+The limit is the `limit_seconds` the bin reports (its LASTDB_RELAY_PROBE_LIMIT_SECONDS),
+else 60. Prints a one-line verdict.
 """
 from __future__ import annotations
 
@@ -36,7 +39,7 @@ STREAMS_STEPS = [
 def last_json(path: Path) -> dict:
     lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if not lines:
-        raise SystemExit(f"{path}: no stdout from signed_history_relay_e2e")
+        raise SystemExit(f"{path}: no stdout from relay_probe")
     try:
         report = json.loads(lines[-1])
     except json.JSONDecodeError as err:
@@ -53,9 +56,9 @@ def cleanup_problems(report: dict) -> list[str]:
     if cleanup.get("ok") is not True:
         return [f"cleanup failed: {cleanup.get('error')}"]
     found: list[str] = []
-    if cleanup.get("blobs_dropped") != report.get("bundles"):
+    if cleanup.get("blobs_dropped") != report.get("blobs"):
         found.append(
-            f"cleanup dropped {cleanup.get('blobs_dropped')!r} blobs, the run uploaded {report.get('bundles')!r}"
+            f"cleanup dropped {cleanup.get('blobs_dropped')!r} blobs, the run uploaded {report.get('blobs')!r}"
         )
     if cleanup.get("released_bytes") != report.get("bytes_uploaded"):
         found.append(
@@ -96,25 +99,36 @@ def cleanup_line(report: dict) -> str:
 
 
 def blob_lines(report: dict) -> list[str]:
-    """One `blob:` line per bundle put: begin, the presigned PUT with each try, commit."""
+    """One `blob:` line per blob put: begin, the presigned PUT with each try, commit."""
     lines = []
     if report.get("blobs_seconds") is not None:
-        lines.append(f"blob: all bundles in {report['blobs_seconds']:.3f}s")
+        lines.append(f"blob: all blobs in {report['blobs_seconds']:.3f}s")
     for put in report.get("blob_puts") or []:
         tries = "; ".join(
             f"{a.get('outcome')} after {a.get('seconds', 0):.3f}s with {a.get('sent_bytes')} bytes sent"
             for a in put.get("attempts") or []
         )
         lines.append(
-            f"blob: bundle {put.get('index')}: {put.get('bytes')} bytes, begin {put.get('begin_seconds', 0):.3f}s, "
+            f"blob: blob {put.get('index')}: {put.get('bytes')} bytes, begin {put.get('begin_seconds', 0):.3f}s, "
             f"put {put.get('put_seconds', 0):.3f}s [{tries or 'relay already held it'}], "
             f"commit {put.get('commit_seconds', 0):.3f}s"
         )
     return lines
 
 
-def problems(report: dict, expect_streams: bool, blob_file_bytes: int | None) -> list[str]:
+TRUE_FIELDS = (
+    "grant_end_ok",
+    "tampered_grant_refused",
+    "grant_without_end_refused",
+    "renew_until_ms_accepted",
+    "forged_entry_refused",
+)
+
+
+def problems(report: dict, expect_streams: bool, blob_file_bytes: int | None, expect_trim: bool) -> list[str]:
     found: list[str] = []
+    if expect_trim and report.get("shared_trim") is not True:
+        found.append(f"shared_trim is {report.get('shared_trim')!r}, expected true")
     if expect_streams and report.get("streams_steps") != STREAMS_STEPS:
         found.append(f"streams_steps is {report.get('streams_steps')!r}, expected {STREAMS_STEPS}")
     if blob_file_bytes is not None:
@@ -129,12 +143,12 @@ def problems(report: dict, expect_streams: bool, blob_file_bytes: int | None) ->
             )
     if report.get("ok") is not True:
         found.append(f"ok is {report.get('ok')!r}: {report.get('error')}")
-    if report.get("grant_end_ok") is not True:
-        found.append("grant_end_ok is not true")
-    if report.get("nongrantee_http_status") != 403:
-        found.append(
-            f"nongrantee_http_status is {report.get('nongrantee_http_status')!r}, expected 403"
-        )
+    for key in TRUE_FIELDS:
+        if report.get(key) is not True:
+            found.append(f"{key} is not true")
+    for key in ("ended_http_status", "nongrantee_http_status"):
+        if report.get(key) != 403:
+            found.append(f"{key} is {report.get(key)!r}, expected 403")
     limit = report.get("limit_seconds", DEFAULT_LIMIT_SECONDS)
     if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit <= 0:
         found.append(f"limit_seconds is {limit!r}, expected a positive number")
@@ -152,7 +166,8 @@ def main() -> int:
     argv = sys.argv[1:]
     expect_streams = "--expect-streams" in argv
     expect_cleanup = "--expect-cleanup" in argv
-    argv = [a for a in argv if a not in ("--expect-streams", "--expect-cleanup")]
+    expect_trim = "--expect-trim" in argv
+    argv = [a for a in argv if a not in ("--expect-streams", "--expect-cleanup", "--expect-trim")]
     blob_file_bytes = None
     if "--expect-blob-file" in argv:
         at = argv.index("--expect-blob-file")
@@ -162,15 +177,18 @@ def main() -> int:
         raise SystemExit(__doc__)
     label = argv[1] if len(argv) > 1 else "relay"
     report = last_json(Path(argv[0]))
-    found = problems(report, expect_streams, blob_file_bytes)
+    found = problems(report, expect_streams, blob_file_bytes, expect_trim)
     if expect_cleanup:
         found += cleanup_problems(report)
     verdict = "FAIL" if found else "PASS"
     line = (
         f"{verdict} {label} upload={report.get('upload_seconds')} "
         f"restore={report.get('restore_seconds')} limit={report.get('limit_seconds')} bytes={report.get('bytes_uploaded')} "
-        f"streams={report.get('streams_discovered')} grant_end_ok={report.get('grant_end_ok')} "
+        f"streams={report.get('streams_read')} grant_end_ok={report.get('grant_end_ok')} "
         f"nongrantee_http_status={report.get('nongrantee_http_status')} "
+        f"grant_without_end_refused={report.get('grant_without_end_refused')} "
+        f"renew_until_ms_accepted={report.get('renew_until_ms_accepted')} "
+        f"forged_entry_refused={report.get('forged_entry_refused')} shared_trim={report.get('shared_trim')} "
         f"streams_steps={len(report.get('streams_steps') or [])} "
         f"blob_file_stream={report.get('blob_file_stream')}"
     )
