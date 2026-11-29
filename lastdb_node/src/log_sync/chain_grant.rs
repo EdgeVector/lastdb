@@ -6,7 +6,7 @@
 //! grants still in force, and a grant ends only when its `until_ms` passes.
 //! There is no revoke and no early end.
 
-use mutation_log::{author_grant, GrantBody, Grantee, Role};
+use mutation_log::{author_grant, grant_until, Grantee, Role};
 use serde_json::{json, Value};
 
 use super::chain_author::{self, Authored, Target};
@@ -39,11 +39,7 @@ pub(crate) async fn grant(
         database_id: &entry.id,
         identity: &identity,
     };
-    let body = GrantBody {
-        grantee,
-        role,
-        until_ms,
-    };
+    let body = grant_until(grantee, role, until_ms);
     let authored = chain_author::author_publisher(host, &target, |mut ctx, history| {
         if let Some((hash, lamport)) = history.birth_entry() {
             ctx.cite(hash, lamport);

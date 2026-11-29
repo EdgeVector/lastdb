@@ -40,7 +40,9 @@ comparison only.
 
 **Grants only add; there is no revoke.** Every grant entry holds a grant end,
 `until_ms`: the time (milliseconds since the epoch, exclusive) when it ends.
-A grant without one does not decode, and a relay refuses it. The relay
+A grant without one does not decode, and a relay refuses it.
+A grant may also carry `renew_until_ms` (renew-until), the owner's renewal intent;
+the relay ignores it and checks only `until_ms`. The relay
 stops serving the grantee at that time by its own clock: no read, no member
 entry, no blob upload. Renewal is a later grant with a later end, and
 removing a member is not renewing. At any moment a

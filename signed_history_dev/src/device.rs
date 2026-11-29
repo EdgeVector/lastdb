@@ -3,9 +3,9 @@
 use app_identity_crypto::{hex_lower, sign, SigningKey};
 use mutation_log::{
     author_birth, author_data, author_grant, birth_proof_bytes, data_record,
-    encode_signature_b64url, entry_hash, AcceptOutcome, AuthorCtx, DatabaseId, DeviceId, EntryHash,
-    GrantBody, Grantee, Hex32, NodeKey, RejectReason, Role, SignedEntry, StreamHead, StreamKind,
-    VerifiedHistory,
+    encode_signature_b64url, entry_hash, grant_until, AcceptOutcome, AuthorCtx, DatabaseId,
+    DeviceId, EntryHash, Grantee, Hex32, NodeKey, RejectReason, Role, SignedEntry, StreamHead,
+    StreamKind, VerifiedHistory,
 };
 use rand::RngCore;
 
@@ -200,11 +200,7 @@ pub fn owner_grant_write(
 ) -> Result<SignedEntry, String> {
     let head = stream_head_of(history, owner);
     let ctx = owner.author_ctx(database_id, head, Vec::new(), Vec::new(), authored_at_ms);
-    let body = GrantBody {
-        grantee: Grantee::Member(member),
-        role: Role::Write,
-        until_ms,
-    };
+    let body = grant_until(Grantee::Member(member), Role::Write, until_ms);
     let entry = author_grant(&ctx, &owner.signing_key, body).map_err(|e| e.to_string())?;
     must_accept(history, entry.clone())?;
     Ok(entry)
