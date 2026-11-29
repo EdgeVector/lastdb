@@ -50,7 +50,7 @@ pub(crate) struct RegisteredShare {
     #[serde(skip)]
     pub(crate) signed_log: bool,
     /// Publisher device observed on the open link. Sync pulls that device
-    /// first (single-device) so a revoke on that stream remains reachable.
+    /// first (single-device).
     #[serde(skip)]
     pub(crate) publisher_device_id: Option<String>,
 }

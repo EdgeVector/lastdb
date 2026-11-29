@@ -1,11 +1,12 @@
 //! Shared setup: a publisher, one member with a `write` grant, and the two
 //! histories (the publisher's and the member's) that the scenarios drive.
+//! Grants only add; a grant ends only when its `until_ms` passes.
 
 use mutation_log::{RejectReason, SignedEntry, StreamKind, VerifiedHistory};
 
 use crate::device::{
-    bootstrap_owner, must_accept, must_reject, now_ms, owner_grant_write, owner_revoke, DataWrite,
-    DbBirth, Device,
+    bootstrap_owner, must_accept, must_reject, now_ms, owner_grant_write, DataWrite, DbBirth,
+    Device,
 };
 use crate::proposal::{
     author_member_entry, declined, incorporated, owner_decline, owner_incorporate,
@@ -26,7 +27,13 @@ pub struct Fixture {
 }
 
 impl Fixture {
+    /// A member grant that never ends.
     pub fn new() -> Result<Self, String> {
+        Self::with_grant_end(None)
+    }
+
+    /// A member grant that ends `lasts_ms` after now, when given.
+    pub fn with_grant_end(lasts_ms: Option<u64>) -> Result<Self, String> {
         let owner = Device::generate();
         let member = Device::generate();
         let birth = DbBirth::generate(owner.node_key);
@@ -38,6 +45,7 @@ impl Fixture {
             birth.database_id,
             member.node_key,
             t0 + 1,
+            lasts_ms.map(|lasts| t0 + lasts),
         )?;
         let mut member_hist = VerifiedHistory::new(birth.database_id);
         must_accept(&mut member_hist, birth_entry.clone())?;
@@ -111,20 +119,6 @@ impl Fixture {
     pub fn decline(&mut self, proposal: &SignedEntry) -> Result<SignedEntry, String> {
         self.clock += 1;
         let entry = owner_decline(&mut self.owner_hist, &self.owner, proposal, self.clock)?;
-        must_accept(&mut self.member_hist, entry.clone())?;
-        Ok(entry)
-    }
-
-    /// The publisher revokes the member; the member sees it too.
-    pub fn revoke(&mut self) -> Result<SignedEntry, String> {
-        self.clock += 1;
-        let entry = owner_revoke(
-            &mut self.owner_hist,
-            &self.owner,
-            self.birth.database_id,
-            self.member.node_key,
-            self.clock,
-        )?;
         must_accept(&mut self.member_hist, entry.clone())?;
         Ok(entry)
     }

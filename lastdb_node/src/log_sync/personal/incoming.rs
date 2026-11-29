@@ -104,10 +104,13 @@ pub(super) async fn run(
         }
         let held = head.as_ref().map_or(0, |held| held.seq);
         if stream.head_seq > held {
-            // A stream the relay did not list is read to its end.
-            let through = (stream.head_seq != member_streams::UNLISTED).then_some(stream.head_seq);
             cursors.push(Cursor {
-                reader: StreamReader::new(&stream.writer, &stream.device_id, held + 1, through),
+                reader: StreamReader::new(
+                    &stream.writer,
+                    &stream.device_id,
+                    held + 1,
+                    Some(stream.head_seq),
+                ),
                 name,
                 head,
             });
@@ -122,10 +125,8 @@ pub(super) async fn run(
 pub(super) async fn run_member(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Applied, String> {
     let mut total = Applied::default();
     let mut writers = None;
-    let mut refused = None;
     for _ in 0..PASSES {
         let listed = member_streams::list(ctx, client).await?;
-        refused = listed.refused;
         let pass = Box::pin(run(ctx, client, &listed.streams)).await?;
         total.entries += pass.entries;
         total.through = total.through.max(pass.through);
@@ -137,10 +138,7 @@ pub(super) async fn run_member(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Ap
             break;
         }
     }
-    match refused {
-        Some(err) if !member_streams::revoked(ctx).await? => Err(err),
-        _ => Ok(total),
-    }
+    Ok(total)
 }
 
 /// Apply the entries of the cursors in merge order.

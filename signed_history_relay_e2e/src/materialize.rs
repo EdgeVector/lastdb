@@ -24,7 +24,7 @@ const SPOT_CHECKS: u64 = 128;
 pub struct Expect {
     /// Generated bulk records.
     pub bulk: u64,
-    /// Member that was revoked after one accepted write.
+    /// Member whose grant ended after one accepted write.
     pub member: NodeKey,
     /// Node holding the `read` grant that performed the restore.
     pub reader: NodeKey,
@@ -90,8 +90,8 @@ fn create_mutation(schema: &str, key: &str, value: &[u8]) -> Result<Mutation, St
     ))
 }
 
-/// Every history winner equals the generated record, the revoked member's one
-/// write survived, the folded grants show the revoke, and sampled keyed reads of
+/// Every history winner equals the generated record, the member's one write
+/// survived the end of its grant, the folded grants give it no role now, and sampled keyed reads of
 /// FoldDB (first, last and evenly spaced) hold the generated text.
 pub async fn verify(
     store: &FoldDB,
@@ -147,17 +147,18 @@ async fn verify_member(
     let winner = history
         .records()
         .get(&(MEMBER_NAMESPACE.to_owned(), MEMBER_KEY.to_owned()))
-        .ok_or("history lost the member's write that preceded its revoke")?;
+        .ok_or("history lost the member's write from before its grant ended")?;
     if winner.value != encode_string_field(MEMBER_TEXT) {
         return Err("history holds a different value for the member's write".into());
     }
     if winner.creator != expect.member {
         return Err("the member's record was not created by the member's proposal".into());
     }
-    if history.grants().role_of(&expect.member).is_some() {
-        return Err("the member still holds a role after the revoke".into());
+    let now = crate::identity::now_ms();
+    if history.grants().role_at(&expect.member, now).is_some() {
+        return Err("the member still holds a role after its grant ended".into());
     }
-    if history.grants().role_of(&expect.reader) != Some(Role::Read) {
+    if history.grants().role_at(&expect.reader, now) != Some(Role::Read) {
         return Err("the restoring node does not hold the read role".into());
     }
     let fields = read_field_map(store, MEMBER_NAMESPACE, MEMBER_KEY)

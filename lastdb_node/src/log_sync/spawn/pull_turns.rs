@@ -124,7 +124,6 @@ async fn pull_owned(
         client,
         histories,
         &db,
-        caller,
         &publisher_hex,
         std::iter::empty(),
         true,
@@ -240,13 +239,11 @@ async fn pull_one_received(
         store: &store,
         home: &host.home,
     };
-    let caller = NodeKey::from_bytes(host.keypair.public_key_bytes());
     let known = share.publisher_device_id.iter().cloned();
     let pulled = super::super::pull::pull_share_writers(
         client,
         histories,
         &db,
-        caller,
         share.publisher.as_str(),
         known,
         false,

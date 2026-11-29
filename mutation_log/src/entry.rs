@@ -87,18 +87,6 @@ pub struct DeviceHead {
     pub entry_hash: EntryHash,
 }
 
-/// Per-device-stream position carried in a grant entry. Nothing reads it; it
-/// stays because the signed bytes include it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RevocationCutoff {
-    /// Cutoff device id.
-    pub device_id: DeviceId,
-    /// Last accepted writer_seq (0 = unseen device).
-    pub writer_seq: u64,
-    /// Hash at that seq (zeros when `writer_seq == 0`).
-    pub entry_hash: EntryHash,
-}
-
 /// Birth body fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BirthBody {
@@ -173,13 +161,10 @@ mod payload_b64_serde {
 pub struct GrantBody {
     /// Grantee (`any` or member key).
     pub grantee: Grantee,
-    /// Role assigned (or `revoked`).
+    /// Role granted. Grants only add: the grantee holds the strongest role in force.
     pub role: Role,
-    /// Carried for the wire format only; nothing reads it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cutoffs: Vec<RevocationCutoff>,
     /// When the grant ends, in milliseconds since the epoch (exclusive). Absent: it never ends.
-    /// A relay stops serving the grantee at this time by its own clock. Never set on `revoked`.
+    /// A relay stops serving the grantee at this time by its own clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until_ms: Option<u64>,
 }
@@ -257,7 +242,7 @@ pub enum SignedEntry {
         #[serde(flatten)]
         body: BundleBody,
     },
-    /// Grant / revoke.
+    /// Grant.
     Grant {
         /// Common signed header.
         #[serde(flatten)]

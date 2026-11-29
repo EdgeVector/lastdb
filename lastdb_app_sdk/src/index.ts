@@ -34,7 +34,6 @@ export type {
   DatabasesHeadsRequest,
   DatabasesRelaysReply,
   DatabasesRelaysRequest,
-  DatabasesRevokeRequest,
   DatabasesCreateRequest,
   DatabasesDatabaseReply,
   DatabasesDeclareReply,

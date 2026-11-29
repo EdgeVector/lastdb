@@ -207,7 +207,7 @@ impl RelayClient {
         self.streams_for(database_id, Some(writer_key)).await
     }
 
-    /// A publisher taking a deletion fence must see every writer, including revoked writers.
+    /// A publisher taking a deletion fence must see every writer, including writers whose grants ended.
     pub(super) async fn reclaim_streams(
         &self,
         database_id: &str,

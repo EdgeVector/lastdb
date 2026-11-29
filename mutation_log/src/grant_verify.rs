@@ -55,7 +55,7 @@ pub fn verify_publisher_grant(
     if header.node_key != *publisher {
         return Err("entries.node_key");
     }
-    if body.grantee == Grantee::Any && !matches!(body.role, Role::Read | Role::Revoked) {
+    if body.grantee == Grantee::Any && body.role != Role::Read {
         return Err("grants.any.role");
     }
     verify_entry_signature(entry).map_err(|_| "entries.signature")

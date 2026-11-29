@@ -6,14 +6,20 @@
 //! Steps, in order (their names are reported in the final JSON):
 //! `streams_empty_writer`, `streams_two_devices`, `streams_granted_callers_list`,
 //! `streams_head_advances`, `streams_contiguous_head`,
-//! `streams_nongrantee_refused`, `streams_revoked_refused`.
+//! `streams_nongrantee_refused`, `streams_ended_refused`.
+//!
+//! The member's read grant ends soon after the start. Grants only add and there
+//! is no revoke, so the last step waits for that end.
 
-use mutation_log::{entry_hash, DatabaseId, SignedEntry};
+use mutation_log::{entry_hash, DatabaseId, Role, SignedEntry};
 
 use crate::chain::{Chain, Publisher};
-use crate::grants::http_status;
-use crate::identity::{new_device_id, Actor, DbBirth};
+use crate::grants::{http_status, CLOCK_MARGIN_MS};
+use crate::identity::{new_device_id, now_ms, Actor, DbBirth};
 use crate::relay::{RelayClient, StreamHead};
+
+/// How long the member's read grant lasts. The steps before its end take far less.
+const MEMBER_GRANT_MS: u64 = 30_000;
 
 /// What the relay should list for one stream: device id, head seq, head hash.
 type Expected = (String, u64, String);
@@ -59,10 +65,11 @@ pub async fn prove(http: &reqwest::Client, relay_url: &str) -> Result<Vec<&'stat
         Chain::new(new_device_id()),
     );
 
+    let member_until = now_ms() + MEMBER_GRANT_MS;
     let opening = [
         publisher.birth(&mut a, &birth)?,
         publisher.grant_read(&mut a, reader.node_key)?,
-        publisher.grant_read(&mut a, member.node_key)?,
+        publisher.grant_until(&mut a, member.node_key, Role::Read, member_until)?,
     ];
     as_publisher.append(&opening).await?;
     let empty = as_publisher.streams(&reader.node_key.to_hex()).await?;
@@ -105,10 +112,15 @@ pub async fn prove(http: &reqwest::Client, relay_url: &str) -> Result<Vec<&'stat
     same_refusal("a caller with no grant", &outsider, &owner_hex).await?;
     steps.push("streams_nongrantee_refused");
 
-    let revoke = publisher.revoke(&mut a, member.node_key)?;
-    as_publisher.append(std::slice::from_ref(&revoke)).await?;
-    same_refusal("a revoked member", &world.client(&member), &owner_hex).await?;
-    steps.push("streams_revoked_refused");
+    let wait = member_until.saturating_sub(now_ms()) + CLOCK_MARGIN_MS;
+    tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+    same_refusal(
+        "a member whose grant ended",
+        &world.client(&member),
+        &owner_hex,
+    )
+    .await?;
+    steps.push("streams_ended_refused");
     Ok(steps)
 }
 

@@ -130,19 +130,18 @@ impl VerifiedHistory {
                 if !meta.is_publisher {
                     return None;
                 }
-                let body = meta.grant_body.as_ref()?;
+                meta.grant_body.as_ref()?;
                 let writer_seq = meta.entry.as_ref()?.header().writer_seq;
-                Some((*hash, meta, body.role, writer_seq))
+                Some((*hash, meta, writer_seq))
             })
-            .max_by_key(|(_, meta, role, _)| {
+            .max_by_key(|(_, meta, _)| {
                 (
                     meta.position.lamport,
-                    crate::grants::grant_tie_rank(*role),
                     meta.position.node_key,
                     meta.position.device_id,
                 )
             })
-            .map(|(hash, meta, _, writer_seq)| GrantTip {
+            .map(|(hash, meta, writer_seq)| GrantTip {
                 entry_hash: hash,
                 writer_seq,
                 lamport: meta.position.lamport,
@@ -162,17 +161,10 @@ impl VerifiedHistory {
                 if body.grantee != grantee {
                     return None;
                 }
-                Some((*hash, meta.position, body.role))
+                Some((*hash, meta.position))
             })
-            .max_by_key(|(_, pos, role)| {
-                (
-                    pos.lamport,
-                    crate::grants::grant_tie_rank(*role),
-                    pos.node_key,
-                    pos.device_id,
-                )
-            })
-            .map(|(hash, pos, _)| (hash, pos.lamport))
+            .max_by_key(|(_, pos)| (pos.lamport, pos.node_key, pos.device_id))
+            .map(|(hash, pos)| (hash, pos.lamport))
     }
 
     /// Hash and lamport of every accepted publisher grant, for a member's `seen_heads`.

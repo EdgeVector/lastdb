@@ -2,7 +2,7 @@
 
 An app that did not declare databases is refused. An app that did lists and
 creates a database, places schemas, reads the schema list, and calls the
-signed-history grant actions (grant, revoke, grants, heads, relays,
+signed-history grant actions (grant, grants, heads, relays,
 bootstrap_relay) on a home with no cloud account. A following /v1/write and /v1/read round-trips one record of a schema the
 write list names.
 
@@ -50,7 +50,7 @@ OUTSIDE = "social/Outside"
 NAME = "dbext"
 NOTE = "kept"
 FOREIGN_NOTE = "kept-social"
-CHAIN_ACTIONS = ("grant", "revoke", "grants", "heads", "relays", "bootstrap_relay")
+CHAIN_ACTIONS = ("grant", "grants", "heads", "relays", "bootstrap_relay")
 ACTIONS = (
     "list", "create", "accept", "schemas", "declare_schema", *CHAIN_ACTIONS,
     "invite", "share_link", "submit", "submission_status",
@@ -184,29 +184,33 @@ def prove_chain(sock, database):
     With no cloud account every action that reaches the chain answers 409
     no_cloud_account at once, and this node does not wait. A request the node
     can refuse from its own fields is 400 before that check. share_config and
-    set_share_config are unknown actions.
+    set_share_config are unknown actions, and so is revoke: grants only add.
 
     The signed chain is not proven here. A connected publisher and member are
-    the DEV proof (People): grant read, submit, write, and any; a revoke whose
-    cutoffs name the grantee's device streams; grants showing the folded roles
-    and the grant tip; heads; relays; bootstrap_relay saving the first signed
+    the DEV proof (People): grant read, submit, write, and any; grants showing
+    the folded roles and the grant tip (grants only add; there is no revoke); heads; relays; bootstrap_relay saving the first signed
     relay URL; invite for a key with an active chain role; submit authoring a
     proposal entry; and selfAccess.role from the folded grants.
     """
-    for action in ("share_config", "set_share_config"):
+    for action in ("share_config", "set_share_config", "revoke"):
         refused(sock, {"action": action, "database": database},
                 400, "invalid_request", f"unknown action {action}")
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "propose"},
             400, "invalid_request", "role must be read, submit, or write")
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "revoked"},
             400, "invalid_request", "role must be read, submit, or write")
+    refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
+                   "until_ms": "soon"},
+            400, "invalid_request", "until_ms must be milliseconds since the epoch")
+    refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
+                   "until_ms": 1},
+            400, "invalid_request", "until_ms must be in the future")
     refused(sock, {"action": "grant", "database": database, "grantee": "nobody", "role": "read"},
             400, "invalid_request", "grantee must be 64 lowercase hex characters or any")
     refused(sock, {"action": "grants", "database": database, "role": "read"},
             400, "invalid_request", "unknown field role")
     bodies = {
         "grant": {"grantee": GRANTEE, "role": "read"},
-        "revoke": {"grantee": GRANTEE},
         "grants": {}, "heads": {}, "relays": {}, "bootstrap_relay": {},
     }
     for action in CHAIN_ACTIONS:

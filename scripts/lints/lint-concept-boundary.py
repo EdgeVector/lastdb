@@ -4,8 +4,8 @@
 Named presets (Share, Deliver, Org) and People ideas (circles, albums,
 comments, social/* schemas) belong only in the People app
 (EdgeVector/people). LastDB and ExeMem pass and enforce generic
-configuration: one signed grant per member with role
-read|submit|write|revoked.
+configuration: signed grants per member with role
+read|submit|write, each until an optional end.
 
 This is a source check, not a unit test. Exit 0 on a clean tree, 1
 otherwise. Extend CONCEPTS to ban more app vocabulary later.

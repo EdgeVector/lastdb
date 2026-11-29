@@ -86,7 +86,7 @@ pub(crate) fn authorize_blob_put(
     }
 }
 
-/// Gate every relay read. An explicit member revoke takes priority over public read.
+/// Gate every relay read: the owner, a member grant in force, or public read in force.
 pub(crate) fn authorize_read(
     index: &GrantIndex,
     db: &DatabaseId,

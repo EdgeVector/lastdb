@@ -1014,23 +1014,13 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action", "grantee", "role"],
-        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Grants only add: the grantee holds the strongest role among its grants in force, and a grant ends only when its until_ms passes. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
         "properties": {
           "action": {"const": "grant"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"},
           "grantee": {"type": "string", "description": "64 lowercase hex characters (a node key), or any."},
-          "role": {"type": "string", "enum": ["read", "submit", "write"]}
-        }
-      },
-      "DatabasesRevokeRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["action", "grantee"],
-        "description": "Append a publisher-signed revoke for a member key. Its cutoffs name the grantee device streams this node holds. Devices not named fold to cutoff 0. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
-        "properties": {
-          "action": {"const": "revoke"},
-          "database": {"$ref": "#/components/schemas/DatabaseSelector"},
-          "grantee": {"type": "string", "description": "64 lowercase hex characters."}
+          "role": {"type": "string", "enum": ["read", "submit", "write"]},
+          "until_ms": {"type": "integer", "minimum": 1, "description": "When the grant ends, in milliseconds since the epoch (exclusive). It must be in the future. Absent: the grant never ends."}
         }
       },
       "DatabasesGrantsRequest": {
@@ -1126,7 +1116,6 @@
           {"$ref": "#/components/schemas/DatabasesSchemasRequest"},
           {"$ref": "#/components/schemas/DatabasesDeclareRequest"},
           {"$ref": "#/components/schemas/DatabasesGrantRequest"},
-          {"$ref": "#/components/schemas/DatabasesRevokeRequest"},
           {"$ref": "#/components/schemas/DatabasesGrantsRequest"},
           {"$ref": "#/components/schemas/DatabasesHeadsRequest"},
           {"$ref": "#/components/schemas/DatabasesRelaysRequest"},
@@ -1237,14 +1226,15 @@
         "type": "object",
         "additionalProperties": true,
         "required": ["ok", "user_hash", "databaseId", "entryHash", "writerSeq", "role"],
-        "description": "grant and revoke. role is revoked after a revoke. entryHash and writerSeq name the signed entry on this node's publisher stream.",
+        "description": "grant. entryHash and writerSeq name the signed entry on this node's publisher stream. untilMs echoes until_ms when the grant has an end.",
         "properties": {
           "ok": {"type": "boolean"},
           "user_hash": {"type": "string"},
           "databaseId": {"type": "string"},
           "entryHash": {"type": "string", "description": "64 lowercase hex characters."},
           "writerSeq": {"type": "integer", "minimum": 1},
-          "role": {"type": "string", "enum": ["read", "submit", "write", "revoked"]}
+          "role": {"type": "string", "enum": ["read", "submit", "write"]},
+          "untilMs": {"type": "integer", "minimum": 1}
         }
       },
       "DatabasesGrantMember": {
@@ -1253,14 +1243,15 @@
         "required": ["nodeKey", "role"],
         "properties": {
           "nodeKey": {"type": "string", "description": "64 lowercase hex characters."},
-          "role": {"type": "string", "enum": ["read", "submit", "write", "revoked"]}
+          "role": {"type": "string", "enum": ["read", "submit", "write"]},
+          "untilMs": {"type": "integer", "minimum": 1, "description": "When every grant of this role or stronger ends. Absent: one of them never ends."}
         }
       },
       "DatabasesGrantsReply": {
         "type": "object",
         "additionalProperties": true,
         "required": ["ok", "user_hash", "databaseId", "members"],
-        "description": "The folded grants. Explicitly revoked members appear with role revoked; never-granted keys are absent. any is present only for public read. entryHash and writerSeq name the latest signed grant.",
+        "description": "The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entryHash and writerSeq name the latest signed grant.",
         "properties": {
           "ok": {"type": "boolean"},
           "user_hash": {"type": "string"},

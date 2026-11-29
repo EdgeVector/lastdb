@@ -8,7 +8,7 @@ pub mod domain {
     pub const BIRTH: &str = "lastdb-birth-v1";
     /// Data / mutation domain.
     pub const DATA: &str = "lastdb-mutation-v1";
-    /// Grant / revoke domain.
+    /// Grant domain.
     pub const GRANT: &str = "lastdb-grant-v1";
     /// Schema declaration domain.
     pub const SCHEMA: &str = "lastdb-schema-v1";
@@ -34,7 +34,7 @@ pub enum EntryKind {
     Data,
     /// Encrypted multi-change batch, signed by the publisher.
     Bundle,
-    /// Grant / role change / revoke.
+    /// Grant of a role, optionally until a time. Grants only add.
     Grant,
     /// Schema declaration for a namespace used by later data entries.
     Schema,
@@ -102,7 +102,7 @@ impl StreamKind {
     }
 }
 
-/// Grant role (OpenAPI `GrantRole`).
+/// Grant role (OpenAPI `GrantRole`), weakest first: the derived order is strength.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -113,8 +113,6 @@ pub enum Role {
     Submit,
     /// May submit proposals; the publisher accepts a change to any record.
     Write,
-    /// Revoked (wins equal-lamport grant ties).
-    Revoked,
 }
 
 impl Role {
@@ -125,50 +123,25 @@ impl Role {
             Self::Read => "read",
             Self::Submit => "submit",
             Self::Write => "write",
-            Self::Revoked => "revoked",
         }
     }
 
     /// Parse a role stored in the relay grant index.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
-        [Self::Read, Self::Submit, Self::Write, Self::Revoked]
+        [Self::Read, Self::Submit, Self::Write]
             .into_iter()
             .find(|role| role.wire() == name)
     }
 
-    /// Resolve a non-publisher's read access. A named revoke overrides public read.
-    #[must_use]
-    pub fn reader_role(member: Option<Self>, public_read: bool) -> Option<Self> {
-        member
-            .or(public_read.then_some(Self::Read))
-            .filter(|r| *r != Self::Revoked)
-    }
-
-    /// Wire `u8`: read=0, submit=1, write=2, revoked=3.
+    /// Wire `u8`: read=0, submit=1, write=2.
     #[must_use]
     pub const fn wire_byte(self) -> u8 {
         match self {
             Self::Read => 0,
             Self::Submit => 1,
             Self::Write => 2,
-            Self::Revoked => 3,
         }
-    }
-
-    /// True when `self` is strictly lower privilege than `other`.
-    #[must_use]
-    pub fn is_lower_than(self, other: Self) -> bool {
-        rank(self) < rank(other)
-    }
-}
-
-fn rank(r: Role) -> u8 {
-    match r {
-        Role::Revoked => 0,
-        Role::Read => 1,
-        Role::Submit => 2,
-        Role::Write => 3,
     }
 }
 

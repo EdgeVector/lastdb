@@ -91,7 +91,7 @@ Details the check found:
 - The commit clock is in nanoseconds and the stamp in milliseconds, so two writes can tie. The signer raises a tied value by one millisecond.
 - Schema changes are stamped from a different clock today. They move to the same one.
 - Only entries that count raise a device's high mark. A member's proposal does not, so a member cannot push the publisher's clock forward.
-- The wire field keeps the name `lamport` in this step. Renaming it, removing the unused `cutoffs` field, and citing entries by stream and sequence number are one later format change. That change is not needed for the personal database.
+- The wire field keeps the name `lamport` in this step. Renaming it, removing the reserved zero count where the old `cutoffs` field was, and citing entries by stream and sequence number are one later format change. That change is not needed for the personal database.
 
 ### Citations
 

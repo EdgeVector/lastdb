@@ -4,7 +4,7 @@
 use mutation_log::{AcceptOutcome, RejectReason, SignedEntry, StreamKind, VerifiedHistory};
 
 use super::fixture::{Fixture, KEY, NAMESPACE};
-use super::revoke::expect_forbidden;
+use super::grant_end::expect_forbidden;
 use crate::device::{DataWrite, Device};
 use crate::proposal::author_member_entry;
 use crate::relay::{RelayClient, RelayHandle};

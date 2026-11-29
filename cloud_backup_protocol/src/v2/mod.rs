@@ -13,20 +13,8 @@ pub mod hash {
 
 /// Transport metadata bounds, independent of client disk or object file size.
 pub mod limits {
-    use crate::ProtocolError;
-    use serde::Serialize;
-
     /// Maximum canonical JSON bytes of a V2 control message.
     pub const CONTROL_JSON_MAX_BYTES: u64 = 256 * 1024;
-
-    /// Reject canonical JSON of `value` larger than `maximum`.
-    pub(crate) fn encoded<T: Serialize>(value: &T, maximum: u64) -> Result<(), ProtocolError> {
-        let bytes = crate::canonical_bytes(value)?;
-        if bytes.len() as u64 > maximum {
-            return Err(ProtocolError::limit("v2.encoded_bytes"));
-        }
-        Ok(())
-    }
 }
 
 /// The protocol version. It accepts only the JSON integer 2.

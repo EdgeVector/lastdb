@@ -1,12 +1,12 @@
-//! Authoring of the publisher's device streams (birth, grants, revoke, bundles, heads, and the
+//! Authoring of the publisher's device streams (birth, grants, bundles, heads, and the
 //! cleanup's snapshot).
 
 use app_identity_crypto::SigningKey;
 use mutation_log::{
     author_birth, author_bundle, author_data, author_grant, author_heads, author_snapshot,
-    decode_signature_b64url, entry_hash, grant_raise, grant_reduce, AuthorCtx, BundleBody,
-    DataBody, DatabaseId, DeviceHead, DeviceId, EncodeError, Grantee, Hex32, IncorporatedFrom,
-    NodeKey, Role, SignedEntry, SnapshotBody, StreamHead, StreamKind,
+    decode_signature_b64url, entry_hash, grant_raise, grant_until, AuthorCtx, BundleBody, DataBody,
+    DatabaseId, DeviceHead, DeviceId, EncodeError, Grantee, Hex32, IncorporatedFrom, NodeKey, Role,
+    SignedEntry, SnapshotBody, StreamHead, StreamKind,
 };
 
 use sha2::{Digest, Sha256};
@@ -98,23 +98,27 @@ impl Publisher {
         })
     }
 
-    pub fn grant_write(&self, chain: &mut Chain, member: NodeKey) -> Result<SignedEntry, String> {
+    /// A grant of `role` that ends at `until_ms` (exclusive). Grants only add and
+    /// there is no revoke: this is how the proof ends a member's access.
+    pub fn grant_until(
+        &self,
+        chain: &mut Chain,
+        member: NodeKey,
+        role: Role,
+        until_ms: u64,
+    ) -> Result<SignedEntry, String> {
         self.author(chain, |ctx, key| {
-            author_grant(ctx, key, grant_raise(Grantee::Member(member), Role::Write))
+            author_grant(
+                ctx,
+                key,
+                grant_until(Grantee::Member(member), role, until_ms),
+            )
         })
     }
 
     pub fn grant_submit(&self, chain: &mut Chain, member: NodeKey) -> Result<SignedEntry, String> {
         self.author(chain, |ctx, key| {
             author_grant(ctx, key, grant_raise(Grantee::Member(member), Role::Submit))
-        })
-    }
-
-    /// Revoke `member`. The entry format carries cutoffs; nothing reads them.
-    pub fn revoke(&self, chain: &mut Chain, member: NodeKey) -> Result<SignedEntry, String> {
-        self.author(chain, |ctx, key| {
-            let body = grant_reduce(Grantee::Member(member), Role::Revoked, Vec::new());
-            author_grant(ctx, key, body)
         })
     }
 

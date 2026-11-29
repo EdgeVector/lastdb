@@ -30,9 +30,6 @@ pub enum EncodeError {
     /// grant_at flags set without both device and seq.
     #[error("grant_at requires both device and seq")]
     GrantAtIncomplete,
-    /// Cutoffs exceed 256.
-    #[error("too many cutoffs")]
-    TooManyCutoffs,
     /// Heads tip count out of 1..=256.
     #[error("publisher_heads count must be 1..=256")]
     BadHeadsCount,

@@ -11,7 +11,7 @@ Usage: check_relay_e2e.py STDOUT_FILE [LABEL] [--expect-streams] [--expect-blob-
 show them gone, and prints one `cleanup:` line.
 
 Fails unless the bin printed a JSON object as its last line with ok=true,
-grant_revoke_ok=true, nongrantee_http_status=403, and upload_seconds /
+grant_end_ok=true, nongrantee_http_status=403, and upload_seconds /
 restore_seconds both under the limit. The limit is the `limit_seconds` the bin reports
 (its LASTDB_RELAY_E2E_LIMIT_SECONDS), else 60. Prints a one-line verdict.
 """
@@ -29,7 +29,7 @@ STREAMS_STEPS = [
     "streams_head_advances",
     "streams_contiguous_head",
     "streams_nongrantee_refused",
-    "streams_revoked_refused",
+    "streams_ended_refused",
 ]
 
 
@@ -129,8 +129,8 @@ def problems(report: dict, expect_streams: bool, blob_file_bytes: int | None) ->
             )
     if report.get("ok") is not True:
         found.append(f"ok is {report.get('ok')!r}: {report.get('error')}")
-    if report.get("grant_revoke_ok") is not True:
-        found.append("grant_revoke_ok is not true")
+    if report.get("grant_end_ok") is not True:
+        found.append("grant_end_ok is not true")
     if report.get("nongrantee_http_status") != 403:
         found.append(
             f"nongrantee_http_status is {report.get('nongrantee_http_status')!r}, expected 403"
@@ -169,7 +169,7 @@ def main() -> int:
     line = (
         f"{verdict} {label} upload={report.get('upload_seconds')} "
         f"restore={report.get('restore_seconds')} limit={report.get('limit_seconds')} bytes={report.get('bytes_uploaded')} "
-        f"streams={report.get('streams_discovered')} grant_revoke_ok={report.get('grant_revoke_ok')} "
+        f"streams={report.get('streams_discovered')} grant_end_ok={report.get('grant_end_ok')} "
         f"nongrantee_http_status={report.get('nongrantee_http_status')} "
         f"streams_steps={len(report.get('streams_steps') or [])} "
         f"blob_file_stream={report.get('blob_file_stream')}"

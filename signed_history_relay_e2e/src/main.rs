@@ -2,7 +2,7 @@
 //!
 //! Against the relay at `RELAY_URL` it uploads ~300 MiB of synthetic records as
 //! signed, encrypted bundles, restores them with stream discovery into a fresh
-//! FoldDB, proves grant/revoke and never-granted 403s, and prints one JSON
+//! FoldDB, proves that a grant ends at its until_ms and never-granted 403s, and prints one JSON
 //! object as the last stdout line. Progress goes to stderr. Exit 0 only when
 //! both phases finish inside the time limit and nongrantee calls return 403.
 //!
@@ -231,9 +231,9 @@ async fn prove(
             "records": up.records,
             "member_records": 1,
             "bundles": up.bundles,
-            "roles": ["read", "write", "revoked"],
-            "grant_revoke_ok": true,
-            "revoked_http_status": 403,
+            "roles": ["read", "write", "submit"],
+            "grant_end_ok": true,
+            "ended_http_status": 403,
             "nongrantee_http_status": up.nongrantee_http_status,
             "streams_discovered": restored.streams,
             "history_seconds": history_seconds,

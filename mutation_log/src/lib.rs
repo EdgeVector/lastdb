@@ -31,15 +31,15 @@
 //! (`stream = proposal`), which change nothing until the publisher signs a
 //! direct entry that cites one in `incorporated_from`, or a `heads` entry that
 //! records it as not accepted. A member's direct entry is refused.
-//! A grant entry still carries a `cutoffs` field because the wire format
-//! requires it; nothing reads it.
+//! Grants only add: a grantee holds the strongest role among its grants still
+//! in force, and a grant ends only when its `until_ms` passes. There is no
+//! revoke and no early end.
 //!
 //! # Record LWW payload
 //!
 //! See [`payload`]: `u16 record_key_len` + key + `value_bytes` (empty = tombstone).
 //! Whole-record LWW by `(lamport, node_key, device_id)`. The order value
-//! `lamport` is a time in milliseconds set when the write was made. Equal-lamport grants:
-//! `revoked` wins.
+//! `lamport` is a time in milliseconds set when the write was made.
 
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #![warn(missing_docs)]
@@ -73,8 +73,8 @@ pub use accept::{
 };
 pub use author::{
     author_birth, author_bundle, author_data, author_grant, author_heads, author_schema,
-    author_snapshot, data_record, data_record_with_file, grant_raise, grant_reduce, grant_until,
-    hash_of, sign_entry, AuthorCtx, MAX_AUTHOR_SEEN_HEADS,
+    author_snapshot, data_record, data_record_with_file, grant_raise, grant_until, hash_of,
+    sign_entry, AuthorCtx, MAX_AUTHOR_SEEN_HEADS,
 };
 pub use bootstrap::{
     bootstrap_from_records, BootstrapError, BootstrapGrant, BootstrapParams, BootstrapRecord,
@@ -87,8 +87,8 @@ pub use bundle::{
 pub use encode::signed_bytes;
 pub use entry::{
     BirthBody, BlobDeleteBody, BundleBody, DataBody, DeviceHead, EntryHeader, GrantBody, HeadsBody,
-    IncorporatedFrom, MutationFileRef, RelayUrl, RelaysBody, RevocationCutoff, SchemaBody,
-    SignedEntry, SnapshotBody, SnapshotThrough,
+    IncorporatedFrom, MutationFileRef, RelayUrl, RelaysBody, SchemaBody, SignedEntry, SnapshotBody,
+    SnapshotThrough,
 };
 pub use grant_verify::{verify_birth, verify_publisher_grant, VerifiedBirth};
 pub use grants::{AcceptedMeta, GrantState};
