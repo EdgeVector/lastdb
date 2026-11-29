@@ -100,7 +100,7 @@ fn check_drop_body(req: &BlobDropRequest, publisher: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// `blob/drop`: the publisher of a personal database drops the blobs it names, on the condition
+/// `blob/drop`: the publisher of a database, personal or shared, drops the blobs it names, on the condition
 /// that the head of its snapshot stream and every head it lists are still what it saw.
 ///
 /// The order is the order of the Exemem relay. (1) Read the head of the snapshot stream and of
@@ -143,16 +143,19 @@ pub(crate) async fn blob_drop(
         tokens.push((at, field, token));
     }
     // A stream of the publisher that the caller did not name: an entry on it may name a file of
-    // the list, and no condition would see it.
+    // the list, and no condition would see it. Only the publisher's streams: in a shared
+    // database a member's file goes with the entry that owns it, and the next snapshot cleans
+    // up (decision-2026-11-02-lastdb-cloud-c2-devices-never-delete-cloud-objects).
     let unnamed = state
         .store
         .heads
         .stored_streams(&req.database_id)
         .iter()
         .any(|(key, device)| {
-            tokens
-                .iter()
-                .all(|(at, _, _)| at.writer_or(&writer) != key || at.device_id != *device)
+            *key == writer
+                && tokens
+                    .iter()
+                    .all(|(at, _, _)| at.writer_or(&writer) != key || at.device_id != *device)
         });
     if unnamed {
         return Err(ApiError::heads_moved("heads"));

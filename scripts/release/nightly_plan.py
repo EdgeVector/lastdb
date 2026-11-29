@@ -46,12 +46,15 @@ class MetadataError(RuntimeError):
 
 
 def _api_message(raw):
-    """GitHub's error `message` from a JSON error body, or None. `gh api` prints that body on stdout."""
+    """GitHub's bounded error message from a JSON body or the `gh` diagnostic."""
     try:
         value = json.loads(bytes(raw[:MAX_ERROR_BYTES]).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
-        return None
-    message = value.get("message") if isinstance(value, dict) else None
+        text = bytes(raw[:MAX_ERROR_BYTES]).decode("utf-8", errors="replace")
+        match = re.search(r"(?:^|\n)gh: (.+?)(?: \(HTTP [1-5][0-9]{2}\))?(?:\n|$)", text)
+        message = match.group(1) if match else None
+    else:
+        message = value.get("message") if isinstance(value, dict) else None
     if not isinstance(message, str):
         return None
     return "".join(char for char in message if char.isprintable())[:300] or None
@@ -87,7 +90,8 @@ def _capture(command, body=b"", timeout=45):
             code = process.wait(timeout=max(.1, deadline - time.monotonic()))
             if code:
                 statuses = re.findall(rb"\bHTTP ([1-5][0-9]{2})\b", buffers["err"])
-                raise MetadataError(code, int(statuses[-1]) if statuses else None, _api_message(buffers["out"]))
+                reason = _api_message(buffers["out"]) or _api_message(buffers["err"])
+                raise MetadataError(code, int(statuses[-1]) if statuses else None, reason)
             return bytes(buffers["out"]).decode("utf-8")
     finally:
         streams.close()

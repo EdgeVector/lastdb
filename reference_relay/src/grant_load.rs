@@ -1,4 +1,7 @@
-//! Rebuild the grant index on open from stored birth and publisher grant entries.
+//! Rebuild the grant index on open from stored birth and publisher grant entries, and from the
+//! grant entries a `log/trim` dropped from the log and kept apart (`trim_plan::keep_grant`).
+//! The birth is never trimmed, so it is always in the log. Grants only add, so the index is the
+//! union of both places and the order does not matter.
 
 use std::path::{Path, PathBuf};
 
@@ -6,29 +9,33 @@ use mutation_log::{verify_birth, verify_publisher_grant, DatabaseId, Hex32, Node
 use tokio::fs;
 
 use crate::grant_index::GrantIndex;
+use crate::trim_plan::kept_grants_dir;
 
 /// Scan `<root>/logs` and fold each database's verified birth and publisher grants.
 pub(crate) async fn rebuild(root: &Path) -> GrantIndex {
     let mut index = GrantIndex::default();
     for dir in sorted_dirs(&root.join("logs")).await {
         let Some(db) = dir_id(&dir) else { continue };
-        load_database(&mut index, &db, &dir).await;
+        load_database(&mut index, &db, &dir, root).await;
     }
     index
 }
 
-async fn load_database(index: &mut GrantIndex, db: &DatabaseId, dir: &Path) {
+async fn load_database(index: &mut GrantIndex, db: &DatabaseId, dir: &Path, root: &Path) {
     let Some(publisher) = find_birth(index, db, dir).await else {
         return;
     };
+    let mut files = Vec::new();
     for device_dir in sorted_dirs(&dir.join(publisher.to_hex())).await {
-        for file in sorted_files(&device_dir).await {
-            let Some(entry) = read_entry(&file).await else {
-                continue;
-            };
-            if verify_publisher_grant(db, &publisher, &entry).is_ok() {
-                index.apply_grant(db, &entry);
-            }
+        files.extend(sorted_files(&device_dir).await);
+    }
+    files.extend(sorted_files(&kept_grants_dir(root, &db.to_hex())).await);
+    for file in files {
+        let Some(entry) = read_entry(&file).await else {
+            continue;
+        };
+        if verify_publisher_grant(db, &publisher, &entry).is_ok() {
+            index.apply_grant(db, &entry);
         }
     }
 }

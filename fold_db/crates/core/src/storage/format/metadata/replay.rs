@@ -3,8 +3,11 @@
 //! Each record has up to three stamp rows: `winner` is the stamp of the newest
 //! write of its fields, `file-winner` of the newest write that set or cleared
 //! its file, and `inline-winner` the same for its inline file. A delete is the
-//! newest write of all three. A schema has `winner` for its newest put or drop
-//! and `drop-winner` for its newest drop.
+//! newest write of all three. Two more rows name the record's creator:
+//! `delete-winner` is the stamp of its newest delete, and `created` holds the
+//! lowest stamp of a write above that delete and the writer of that write. A
+//! schema has `winner` for its newest put or drop and `drop-winner` for its
+//! newest drop.
 //!
 //! A local write gets its stamp in the transaction that commits it, so every
 //! row is final from the commit on. An entry of another device is compared
@@ -44,7 +47,12 @@ pub(crate) enum ReplayTarget<'a> {
 pub(crate) const FILE_SLOT: &str = "file-winner";
 pub(crate) const INLINE_SLOT: &str = "inline-winner";
 pub(crate) const DROP_SLOT: &str = "drop-winner";
+pub(crate) const DELETE_SLOT: &str = "delete-winner";
 const SAVED_FIELDS_CTX: &str = "fields";
+const CREATED_CTX: &str = "created";
+
+mod creation;
+pub(crate) use creation::ReplayCreation;
 
 pub(crate) struct SchemaReplayDrop<'a> {
     pub(crate) id: &'a [u8; 32],
@@ -368,10 +376,17 @@ impl Metadata {
         }
         let store = runtime.open_store(super::METADATA_NAMESPACE);
         let meta = Self::new(store, Arc::clone(runtime));
-        let mut staged = Vec::with_capacity(record_keys.len() * 4);
+        let mut staged = Vec::with_capacity(record_keys.len() * 6);
         for addr in record_keys {
             let target = ReplayTarget::Record(addr);
-            for slot in ["winner", FILE_SLOT, INLINE_SLOT, SAVED_FIELDS_CTX] {
+            for slot in [
+                "winner",
+                FILE_SLOT,
+                INLINE_SLOT,
+                SAVED_FIELDS_CTX,
+                DELETE_SLOT,
+                CREATED_CTX,
+            ] {
                 staged.push((target.key(slot), None));
             }
         }
