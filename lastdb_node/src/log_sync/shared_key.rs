@@ -11,17 +11,8 @@ use cloud_backup_protocol::Id;
 use zeroize::Zeroizing;
 
 use crate::host::owned::{self, Kind};
-use crate::host::Host;
 use crate::personal_seal::Sealer;
 use crate::registered_share;
-
-/// The sealer for `database_id` on this node, served from the per-home cache
-/// after first derivation, or an error when the read key is unavailable locally.
-pub(super) fn sealer(host: &Host, database_id: &str) -> Result<Sealer, String> {
-    super::histories_for(host)
-        .sealer(database_id)
-        .map(|cached| (*cached).clone())
-}
 
 /// Derive a sealer from `home` and `node_seed` (used by `HistoryMap` when
 /// populating its per-database sealer cache).

@@ -26,9 +26,8 @@ pub const MEMBER_KEY: &str = "from-member";
 /// Text of the member's incorporated proposal.
 pub const MEMBER_TEXT: &str = "proposed by a write member and incorporated by the publisher";
 
-/// Where the database lives: relay, publisher and the publisher's first device stream.
+/// Where the database lives: relay, owner and the publisher's first device stream.
 pub struct Scene<'a> {
-    pub publisher: &'a Actor,
     pub http: &'a reqwest::Client,
     pub relay_url: &'a str,
     pub database_id: DatabaseId,

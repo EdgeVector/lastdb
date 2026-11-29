@@ -118,7 +118,6 @@ pub async fn bootstrap(http: &reqwest::Client, plan: &UploadPlan) -> Result<Uplo
     ];
     client_a.append(&opening).await?;
     let scene = Scene {
-        publisher: &publisher.actor,
         http,
         relay_url: &plan.relay_url,
         database_id: birth.database_id,
