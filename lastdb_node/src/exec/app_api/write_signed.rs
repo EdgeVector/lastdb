@@ -216,17 +216,17 @@ fn owned_shareable_id(host: &Host, selector: Option<&str>) -> Option<String> {
 /// signs each mutation as it commits it, so each mutation carries what its entry
 /// says. That is the canonical key and alternates of the plan, and an attachment
 /// the write keeps, carried again so a late joiner materializes the same record.
-/// A database whose birth this node does not know yet cannot sign; such a write
-/// is stored without an entry, as before capture, and this returns `true`.
+/// A device that joined the database by id cannot sign before the birth arrives
+/// from the relay; such a write is refused with `birth_pending`.
 pub(super) fn prepare_owned(
     host: &Host,
     selector: Option<&str>,
     store: &FoldDB,
     signed: &[OwnedMutation],
     mutations: &mut [Mutation],
-) -> Result<bool, HostError> {
+) -> Result<(), HostError> {
     let Some(id) = owned_shareable_id(host, selector) else {
-        return Ok(false);
+        return Ok(());
     };
     if signed.len() != mutations.len() {
         return Err(HostError::internal(
@@ -241,7 +241,7 @@ pub(super) fn prepare_owned(
         );
     }
     if !crate::log_sync::owned_can_sign(host, &id) {
-        return Ok(true);
+        return Err(HostError::birth_pending());
     }
     for (index, (item, mutation)) in signed.iter().zip(mutations.iter_mut()).enumerate() {
         mutation.key_value = item.mutation.key_value.clone();
@@ -264,7 +264,7 @@ pub(super) fn prepare_owned(
             mutation.inline_write = item.mutation.inline_write.clone();
         }
     }
-    Ok(false)
+    Ok(())
 }
 
 /// A write to a received database reaches here only while a write lease covers

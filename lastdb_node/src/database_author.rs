@@ -89,8 +89,9 @@ impl DatabaseAuthor {
 
     /// The author of a shared database this node owns, sealing with its read key,
     /// and registered for the sync code. Its birth is the one of `birth.json`
-    /// when this device minted the database; a second device of the owner has
-    /// none until it binds the birth it pulled (see [`Self::bind_birth`]).
+    /// when this device created the database (randomly or from a retry key); a
+    /// device that joined it by id has none until it binds the birth it pulled
+    /// (see [`Self::bind_birth`]).
     pub(crate) fn of_owned(
         home: &Path,
         node_seed: &[u8; 32],

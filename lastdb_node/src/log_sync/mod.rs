@@ -67,7 +67,6 @@ pub(crate) use lease_member::{may_write_direct, mirror_received as mirror_receiv
 pub(crate) use mirror::OwnedMutation;
 pub(crate) use owned_capture::{
     can_sign as owned_can_sign, fold_committed_for as fold_owned_committed,
-    unborn_store as owned_unborn_store,
 };
 pub use personal::{
     install_newest_snapshot, restore_personal_database, RestoreReport, SnapshotBase,

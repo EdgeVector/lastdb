@@ -5,6 +5,13 @@
 //! kept here so the signed birth entry can be authored later. The entry is a
 //! pure function of this file and the device id, so authoring it again yields
 //! the same bytes and never equivocates against a copy already on a relay.
+//!
+//! Every shared database this node creates has a birth. A create without a key
+//! picks a random database key and salt. A create with an `Idempotency-Key`
+//! derives both from the node seed and the key ([`keyed`]) and authors the birth
+//! at a fixed time, so a retry, or another device of the owner with the same key,
+//! makes the same database and the same birth bytes. Only a device that joins a
+//! database by id has no birth material; it takes the birth from the relay.
 
 use app_identity_crypto::SigningKey;
 use hkdf::Hkdf;
@@ -22,6 +29,35 @@ const LIMIT: usize = 4096;
 /// The `info` of the birth device of a shared database is this prefix and the
 /// 64 hex characters of the database id.
 const OWNED_BIRTH_DEVICE_PREFIX: &[u8] = b"lastdb:owned-database:v1:birth-device:";
+/// The `info` of the database key of a keyed create is this prefix and the key.
+const KEYED_SEED_PREFIX: &[u8] = b"lastdb:shared-database:v1:keyed-seed:";
+/// The `info` of the birth salt of a keyed create is this prefix and the key.
+const KEYED_SALT_PREFIX: &[u8] = b"lastdb:shared-database:v1:keyed-salt:";
+/// The longest create key, in bytes.
+pub(crate) const MAX_CREATE_KEY: usize = 128;
+
+/// The database key seed and birth salt of a create with a retry key.
+pub(crate) struct Keyed {
+    pub seed: zeroize::Zeroizing<[u8; 32]>,
+    pub salt: [u8; 32],
+}
+
+fn expand(node_seed: &[u8; 32], prefix: &[u8], key: &[u8], out: &mut [u8; 32]) {
+    Hkdf::<Sha256>::new(None, node_seed)
+        .expand(&[prefix, key].concat(), out)
+        .expect("32 bytes is a valid HKDF-SHA256 output length");
+}
+
+/// The database key seed and birth salt of the shared database that a create
+/// with the retry key `key` makes. Both come from the node seed, so every device
+/// of the owner derives the same database for the same key.
+pub(crate) fn keyed(node_seed: &[u8; 32], key: &str) -> Keyed {
+    let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+    expand(node_seed, KEYED_SEED_PREFIX, key.as_bytes(), &mut seed);
+    let mut salt = [0u8; 32];
+    expand(node_seed, KEYED_SALT_PREFIX, key.as_bytes(), &mut salt);
+    Keyed { seed, salt }
+}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct BirthMaterial {
@@ -34,25 +70,34 @@ fn path(home: &std::path::Path, database_id: &str) -> std::path::PathBuf {
     home.join("log-sync").join(database_id).join("birth.json")
 }
 
-/// Record birth material for a database just minted from `db_seed`.
+/// Record birth material for a database just minted from `db_seed`. A keyed
+/// create passes its derived salt: the birth is then authored at time 0, as the
+/// personal birth is, so every device signs the same bytes. Otherwise the salt
+/// is random and the birth is authored now.
 pub(crate) fn mint(
     home: &std::path::Path,
     database_id: &str,
     owner: [u8; 32],
     db_seed: &[u8; 32],
+    keyed_salt: Option<[u8; 32]>,
 ) -> Result<(), String> {
     let db_key = SigningKey::from_bytes(db_seed);
     if app_identity_crypto::hex_lower(&db_key.verifying_key().to_bytes()) != database_id {
         return Err("birth key does not match the database id".into());
     }
-    let mut salt = [0u8; 32];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut salt);
+    let (salt, authored_at_ms) = if let Some(salt) = keyed_salt {
+        (salt, 0)
+    } else {
+        let mut salt = [0u8; 32];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut salt);
+        (salt, fold_db::clock::unix_millis())
+    };
     let db_salt = Hex32::from_bytes(salt);
     let proof = birth_proof_bytes(NodeKey::from_bytes(owner), db_salt);
     let material = BirthMaterial {
         db_salt,
         birth_signature: encode_signature_b64url(&app_identity_crypto::sign(&db_key, &proof)),
-        authored_at_ms: fold_db::clock::unix_millis(),
+        authored_at_ms,
     };
     let bytes = serde_json::to_vec(&material).map_err(|_| "cannot encode birth material")?;
     disk::write_private(&path(home, database_id), &bytes)

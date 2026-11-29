@@ -14,6 +14,7 @@ proof follows the People "direct" recipe:
    other `not_accepted`. This is the publisher's decline path.
 5. The publisher lowers A and B to `submit`. B proposes a replace of A's record
    and ends `not_accepted`. A replaces her own record and ends `published`.
+6. A second publisher device joins by `databaseId`. A keyed create is born and retries to one id.
 
 A failure prints every proposal status and, for each node, the kind and
 sequence number of every entry it holds for the database.
@@ -245,6 +246,20 @@ def copy_identity_key(source, target):
         handle.write(raw)
 
 
+def prove_keyed_create(pub, schema):
+    """A create with a retry key derives its database and birth; a retry returns the same one."""
+    key = f"proof-retry-{secrets.token_hex(8)}"
+    keyed, again = (pub.act(headers={"Idempotency-Key": key}, action="create", name="keyed",
+                            sharingMode="whole_database")["database"]["id"] for _ in range(2))
+    require(again == keyed, f"a retried keyed create made another database: {keyed} {again}")
+    require((pub.node.home / "log-sync" / keyed / "birth.json").is_file(), "a keyed create must mint a birth")
+    pub.act(action="declare_schema", database=keyed, schema=schema)
+    item = v1.create_item(SCHEMA, {"hash": "keyed"}, {"id": "keyed", "note": "keyed"}, database=keyed)
+    status, reply = pub.post("/v1/write", {"mutations": [item]})
+    require(status == 200, f"keyed database write: HTTP {status} {reply!r}")
+    print(f"keyed create: retry returned {keyed[:12]}..., born, declared and written", flush=True)
+
+
 def prove(pub, pub2, a, b, c, proposals, relay_data=None):
     members = (pub, a, b, c)
     all_nodes = (pub, pub2, a, b, c)
@@ -252,6 +267,7 @@ def prove(pub, pub2, a, b, c, proposals, relay_data=None):
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ")
     schema.pop("source", None)
     pub.act(action="declare_schema", database=pub.db, schema=schema)
+    prove_keyed_create(pub, schema)
     seed = v1.create_item(SCHEMA, {"hash": "seed"}, {"id": "seed", "note": "seed"}, database=pub.db)
     status, reply = pub.post("/v1/write", {"mutations": [seed]})
     require(status == 200, f"seed write: HTTP {status} {reply!r}")
@@ -314,7 +330,7 @@ def prove(pub, pub2, a, b, c, proposals, relay_data=None):
     require(pub2.key == pub.key, "second publisher device must share the publisher node key")
     write_credentials(pub2)
     pub2.db = pub.db
-    pub2.act(headers={"Idempotency-Key": pub.db}, action="create", name="circles", sharingMode="whole_database")
+    pub2.act(action="create", name="circles", sharingMode="whole_database", databaseId=pub.db)
     require(not (pub2.node.home / "log-sync" / pub.db / "birth.json").exists(),
             "second publisher device must not mint a local birth.json")
     converge((pub2,), "seed", "seed", pub.key, pub.key)

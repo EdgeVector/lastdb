@@ -38,6 +38,7 @@ fn owner_code(body: &[u8]) -> Option<&'static str> {
     match text_at(&value, "error")?.as_str() {
         "no_cloud_account" => Some("no_cloud_account"),
         "database_enrolling" => Some("enrolling"),
+        "birth_pending" => Some("birth_pending"),
         _ => None,
     }
 }

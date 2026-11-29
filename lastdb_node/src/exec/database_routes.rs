@@ -12,7 +12,11 @@ use crate::registered_share::{self, RegisteredShare};
 
 enum Selection {
     Owner,
-    Owned { store: Arc<FoldDB>, shareable: bool },
+    /// `shareable` holds the id of a shared database.
+    Owned {
+        store: Arc<FoldDB>,
+        shareable: Option<String>,
+    },
     Signed(Box<RegisteredShare>),
 }
 
@@ -70,21 +74,34 @@ pub(in crate::exec) async fn execute_database_request(
     if matches!(selection, Selection::Signed(_)) && !is_database_operation(route) {
         return content_free(404, "Not Found");
     }
-    if matches!(
-        selection,
-        Selection::Owned {
-            shareable: true,
-            ..
-        }
-    ) && matches!(route, DataRoute::DropSchema)
+    if let Selection::Owned {
+        shareable: Some(id),
+        ..
+    } = &selection
     {
-        return error_response(
-            400,
-            "schemas in a shareable database cannot be dropped; declare a new schema name",
-            ctx,
-        );
+        if let Some(refusal) = shareable_refusal(route, id, host) {
+            return render(Err(refusal), ctx);
+        }
     }
     dispatch(route, req, ctx, host, selection).await
+}
+
+/// A shared database cannot drop a schema. A device that joined it by id cannot
+/// declare or seed a schema before the birth arrives from the relay, since the
+/// store signs the declaration in its commit.
+fn shareable_refusal(route: DataRoute, id: &str, host: &Host) -> Option<HostError> {
+    match route {
+        DataRoute::DropSchema => Some(HostError::new(
+            400,
+            "schemas in a shareable database cannot be dropped; declare a new schema name",
+        )),
+        DataRoute::AppsDeclareSchema | DataRoute::SeedSystemSchema
+            if !crate::log_sync::owned_can_sign(host, id) =>
+        {
+            Some(HostError::birth_pending())
+        }
+        _ => None,
+    }
 }
 
 async fn dispatch(
@@ -231,10 +248,13 @@ fn resolve_database(
                 .owned
                 .owned_entries()
                 .map_err(|error| render(Err(error.into()), ctx))?;
-            let shareable = entries.iter().any(|entry| {
-                entry.kind == crate::host::owned::Kind::Shareable
-                    && (entry.id == selector || entry.name.as_deref() == Some(selector))
-            });
+            let shareable = entries
+                .iter()
+                .find(|entry| {
+                    entry.kind == crate::host::owned::Kind::Shareable
+                        && (entry.id == selector || entry.name.as_deref() == Some(selector))
+                })
+                .map(|entry| entry.id.clone());
             Ok(Selection::Owned { store, shareable })
         }
         Ok(ResolvedStore::Absent) => resolve_share(selector, ctx, host),

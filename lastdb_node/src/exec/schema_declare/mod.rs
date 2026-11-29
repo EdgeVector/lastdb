@@ -112,15 +112,6 @@ async fn dispatch_declare(host: &Host, d: &Proposal) -> Result<Value, HostError>
     let conflict = |e| HostError::new(409, e);
     let layout = validate_manifest_retention(d.retention, &d.catalog_schema).map_err(conflict)?;
     let _guard = DECLARE_LOCK.lock().await;
-    // A shared database whose birth has not reached this node cannot sign, so
-    // its declaration is stored without an entry, as before capture.
-    let store = host.records();
-    if crate::log_sync::owned_unborn_store(host, &store) {
-        let runtime = store.db_ops().native_runtime();
-        return runtime
-            .replay_accepted(Box::pin(declare_locked(host, d, layout)))
-            .await;
-    }
     Box::pin(declare_locked(host, d, layout)).await
 }
 

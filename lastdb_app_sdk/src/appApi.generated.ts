@@ -37,6 +37,7 @@ export const APP_API_ERROR_CODES = [
   'too_large',
   'busy',
   'enrolling',
+  'birth_pending',
   'internal',
 ] as const;
 
@@ -439,6 +440,7 @@ export interface DatabasesListRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   database?: never;
   include_full?: never;
@@ -455,13 +457,15 @@ export interface DatabasesListRequest {
   mutationId?: never;
 }
 
-/** POST /api/databases. Shareable databases use sharingMode whole_database only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. It is a 64-character lowercase hex database id only when sharingMode is whole_database. Any other present key is invalid_request. */
+/** POST /api/databases. Shareable databases use sharingMode whole_database only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. On a whole_database create it is a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. A key on any other create is invalid_request. */
 export interface DatabasesCreateRequest {
   action: 'create';
   name: string;
   /** Omit it for shareable. */
   kind?: 'shareable' | 'personal';
   sharingMode?: 'whole_database';
+  /** A 64-character lowercase hex database id. Join a whole_database database another device of this owner created. Requires sharingMode whole_database and no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After. */
+  databaseId?: string;
   link?: never;
   database?: never;
   include_full?: never;
@@ -486,6 +490,7 @@ export interface DatabasesAcceptLinkRequest {
   name?: string;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   database?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -509,6 +514,7 @@ export interface DatabasesSchemasRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   schema?: never;
   intent?: never;
@@ -534,6 +540,7 @@ export interface DatabasesDeclareRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -555,6 +562,7 @@ export interface DatabasesGrantRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -577,6 +585,7 @@ export interface DatabasesRevokeRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -598,6 +607,7 @@ export interface DatabasesGrantsRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -620,6 +630,7 @@ export interface DatabasesHeadsRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -642,6 +653,7 @@ export interface DatabasesRelaysRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -664,6 +676,7 @@ export interface DatabasesBootstrapRelayRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -686,6 +699,7 @@ export interface DatabasesLeaseRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -710,6 +724,7 @@ export interface DatabasesLeaseLengthRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -731,6 +746,7 @@ export interface DatabasesShareLinkRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -756,6 +772,7 @@ export interface DatabasesSubmitRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -779,6 +796,7 @@ export interface DatabasesChangeRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;
@@ -799,6 +817,7 @@ export interface DatabasesStatusRequest {
   name?: never;
   kind?: never;
   sharingMode?: never;
+  databaseId?: never;
   link?: never;
   include_full?: never;
   include_definition_ids?: never;

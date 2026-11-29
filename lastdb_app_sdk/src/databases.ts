@@ -145,6 +145,8 @@ export interface CreateDatabaseRequest {
   kind?: 'personal' | 'shareable';
   /** Whole-database sharing only. Filtered or app catalog specs are refused. */
   sharingMode?: 'whole_database';
+  /** Join a whole database another device of this owner created (64-hex id). Its birth comes from the relay. */
+  databaseId?: string;
 }
 
 /** `GET /api/databases` on the owner socket. */
@@ -223,6 +225,12 @@ function buildCreateBody(request: CreateDatabaseRequest): CreateDatabaseRequest 
   const body: CreateDatabaseRequest = kind === undefined ? { name } : { name, kind };
   if (sharingMode !== undefined) {
     body.sharingMode = sharingMode;
+  }
+  if (request.databaseId !== undefined) {
+    if (sharingMode !== 'whole_database' || !/^[0-9a-f]{64}$/.test(request.databaseId)) {
+      throw new RequestRejectedError('invalid_request', 'databaseId is a 64-hex whole-database id');
+    }
+    body.databaseId = request.databaseId;
   }
   return body;
 }
