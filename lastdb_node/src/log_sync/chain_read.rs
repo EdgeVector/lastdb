@@ -64,11 +64,13 @@ fn received_id(host: &Host, selector: &str) -> Result<String, ChainError> {
 
 /// `{databaseId, members, any?, anyUntilMs?, entryHash?, writerSeq?}` from the folded
 /// grants. Each member has its strongest role in force now and `untilMs`, the
-/// latest end among its grants of that role or stronger.
+/// latest end among its grants of that role or stronger, plus `periodMs` and
+/// `renewUntilMs` from its newest grant.
 pub(crate) fn grants(host: &Host, selector: &str) -> Result<Value, ChainError> {
     let now = crate::log_sync::chain_grant::now_ms();
     with_history(host, selector, |id, history| {
         let folded = history.grants();
+        let newest = history.newest_grants();
         let members: Vec<Value> = folded
             .members_at(now)
             .map(|(key, role)| {
@@ -76,6 +78,7 @@ pub(crate) fn grants(host: &Host, selector: &str) -> Result<Value, ChainError> {
                 if let Some(end) = folded.end_of(&key, role) {
                     member["untilMs"] = json!(end);
                 }
+                renewal_fields(&mut member, &newest, mutation_log::Grantee::Member(key));
                 member
             })
             .collect();
@@ -83,6 +86,15 @@ pub(crate) fn grants(host: &Host, selector: &str) -> Result<Value, ChainError> {
         if let Some(role) = folded.any_role_at(now) {
             out["any"] = json!(role);
             out["anyUntilMs"] = json!(folded.any_end());
+            if let Some(grant) = newest
+                .iter()
+                .find(|n| n.body.grantee == mutation_log::Grantee::Any)
+            {
+                out["anyPeriodMs"] = json!(grant.period_ms());
+                if let Some(renew) = grant.body.renew_until_ms {
+                    out["anyRenewUntilMs"] = json!(renew);
+                }
+            }
         }
         if let Some(tip) = history.latest_grant() {
             out["entryHash"] = json!(tip.entry_hash.to_hex());
@@ -129,4 +141,18 @@ pub(crate) fn bootstrap_relay(host: &Host, selector: &str) -> Result<Value, Chai
             ))?;
         Ok(json!({ "databaseId": id, "url": url }))
     })
+}
+
+/// `periodMs` and `renewUntilMs` of `grantee`'s newest grant.
+fn renewal_fields(
+    member: &mut Value,
+    newest: &[mutation_log::NewestGrant],
+    grantee: mutation_log::Grantee,
+) {
+    if let Some(grant) = newest.iter().find(|grant| grant.body.grantee == grantee) {
+        member["periodMs"] = json!(grant.period_ms());
+        if let Some(renew) = grant.body.renew_until_ms {
+            member["renewUntilMs"] = json!(renew);
+        }
+    }
 }

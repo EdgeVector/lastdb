@@ -51,7 +51,7 @@ OUTSIDE = "social/Outside"
 NAME = "dbext"
 NOTE = "kept"
 FOREIGN_NOTE = "kept-social"
-CHAIN_ACTIONS = ("grant", "grants", "heads", "relays", "bootstrap_relay")
+CHAIN_ACTIONS = ("grant", "remove_member", "grants", "heads", "relays", "bootstrap_relay")
 ACTIONS = (
     "list", "create", "accept", "schemas", "declare_schema", *CHAIN_ACTIONS,
     "invite", "share_link", "submit", "submission_status",
@@ -200,8 +200,15 @@ def prove_chain(sock, database):
             400, "invalid_request", "role must be read, submit, or write")
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "revoked"},
             400, "invalid_request", "role must be read, submit, or write")
-    refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read"},
-            400, "invalid_request", "until_ms is required: every grant has a grant end")
+    refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
+                   "until_ms": int(time.time() * 1000) + 2 * 86_400_000},
+            400, "invalid_request", "until_ms must be at most one grant period ahead")
+    refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
+                   "period_ms": 10},
+            400, "invalid_request", "period_ms must be from 1 second to 366 days")
+    refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
+                   "renew_until_ms": 1},
+            400, "invalid_request", "renew_until_ms must be in the future; remove_member stops renewal")
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
                    "until_ms": "soon"},
             400, "invalid_request", "until_ms must be milliseconds since the epoch")
@@ -214,6 +221,7 @@ def prove_chain(sock, database):
             400, "invalid_request", "unknown field role")
     bodies = {
         "grant": {"grantee": GRANTEE, "role": "read", "until_ms": int(time.time() * 1000) + 3_600_000},
+        "remove_member": {"grantee": GRANTEE},
         "grants": {}, "heads": {}, "relays": {}, "bootstrap_relay": {},
     }
     for action in CHAIN_ACTIONS:

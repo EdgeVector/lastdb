@@ -92,7 +92,7 @@ pub use entry::{
 };
 pub use grant_verify::{verify_birth, verify_publisher_grant, VerifiedBirth};
 pub use grants::{AcceptedMeta, GrantState};
-pub use history::{GrantTip, RejectEvidence, VerifiedHistory};
+pub use history::{GrantTip, NewestGrant, RejectEvidence, VerifiedHistory};
 pub use history_util::next_lamport;
 pub use ids::{DatabaseId, DeviceId, EntryHash, Hex32, IdError, NodeKey, StreamId};
 pub use kinds::{domain, EntryKind, Grantee, Role, StreamKind};

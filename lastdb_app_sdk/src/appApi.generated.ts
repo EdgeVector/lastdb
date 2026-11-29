@@ -452,6 +452,8 @@ export interface DatabasesListRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -477,6 +479,8 @@ export interface DatabasesCreateRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -501,6 +505,8 @@ export interface DatabasesAcceptLinkRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -523,6 +529,8 @@ export interface DatabasesSchemasRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -547,20 +555,26 @@ export interface DatabasesDeclareRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
 }
 
-/** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms). Grants only add: the grantee holds the strongest role among its grants in force, and a grant ends only when its until_ms passes. Renewal is a later grant with a later end; removing a member is not renewing. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
+/** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
 export interface DatabasesGrantRequest {
   action: 'grant';
   database?: DatabaseSelector;
   /** 64 lowercase hex characters (a node key), or any. */
   grantee: string;
   role: 'read' | 'submit' | 'write';
-  /** When the grant ends, in milliseconds since the epoch (exclusive). Required, and it must be in the future. Integer. Minimum 1. */
-  until_ms: number;
+  /** The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed. Integer. Minimum 1. */
+  until_ms?: number;
+  /** The grant period. Default 86400000 (24 hours). Integer. Minimum 1000. Maximum 31622400000. */
+  period_ms?: number;
+  /** Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts. Integer. Minimum 1. */
+  renew_until_ms?: number;
   name?: never;
   kind?: never;
   sharingMode?: never;
@@ -572,6 +586,32 @@ export interface DatabasesGrantRequest {
   intent?: never;
   retention?: never;
   app_id?: never;
+  mutation?: never;
+  idempotency_key?: never;
+  mutationId?: never;
+}
+
+/** Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply. */
+export interface DatabasesRemoveMemberRequest {
+  action: 'remove_member';
+  database?: DatabaseSelector;
+  /** 64 lowercase hex characters (a node key), or any. */
+  grantee: string;
+  name?: never;
+  kind?: never;
+  sharingMode?: never;
+  databaseId?: never;
+  link?: never;
+  include_full?: never;
+  include_definition_ids?: never;
+  schema?: never;
+  intent?: never;
+  retention?: never;
+  app_id?: never;
+  role?: never;
+  until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -595,6 +635,8 @@ export interface DatabasesGrantsRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -618,6 +660,8 @@ export interface DatabasesHeadsRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -641,6 +685,8 @@ export interface DatabasesRelaysRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -664,6 +710,8 @@ export interface DatabasesBootstrapRelayRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -687,6 +735,8 @@ export interface DatabasesShareLinkRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
@@ -713,6 +763,8 @@ export interface DatabasesSubmitRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutationId?: never;
 }
 
@@ -737,6 +789,8 @@ export interface DatabasesChangeRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutationId?: never;
 }
 
@@ -758,12 +812,14 @@ export interface DatabasesStatusRequest {
   grantee?: never;
   role?: never;
   until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
 }
 
 /** One action. A field from another action is invalid_request. */
-export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesSubmitRequest | DatabasesChangeRequest | DatabasesStatusRequest;
+export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesSubmitRequest | DatabasesChangeRequest | DatabasesStatusRequest;
 
 /** Folded access of this node on a received signed-log database. Omitted when no history is held or the key has no active grant. */
 export interface DatabasesSelfAccess {
@@ -826,7 +882,7 @@ export interface DatabasesDeclareReply {
   [key: string]: unknown;
 }
 
-/** grant. entryHash and writerSeq name the signed entry on this node's publisher stream. untilMs echoes until_ms. */
+/** grant and remove_member. entryHash and writerSeq name the signed entry on this node's publisher stream. untilMs is its grant end, periodMs the time from signing to that end, and renewUntilMs its renew-until when it has one. */
 export interface DatabasesGrantReply {
   ok: boolean;
   user_hash: string;
@@ -838,6 +894,10 @@ export interface DatabasesGrantReply {
   role: 'read' | 'submit' | 'write';
   /** Integer. Minimum 1. */
   untilMs: number;
+  /** Integer. Minimum 0. */
+  periodMs: number;
+  /** Integer. Minimum 1. */
+  renewUntilMs?: number;
   [key: string]: unknown;
 }
 
@@ -847,6 +907,10 @@ export interface DatabasesGrantMember {
   role: 'read' | 'submit' | 'write';
   /** The latest end among this member's grants of this role or stronger. Integer. Minimum 1. */
   untilMs: number;
+  /** The grant period of this member's newest grant. Integer. Minimum 0. */
+  periodMs?: number;
+  /** Renew-until of this member's newest grant. At or before now: the member is being removed. Integer. Minimum 1. */
+  renewUntilMs?: number;
 }
 
 /** The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entryHash and writerSeq name the latest signed grant. */
@@ -858,6 +922,10 @@ export interface DatabasesGrantsReply {
   any?: 'read';
   /** The latest end of the public read grants; present with any. Integer. Minimum 1. */
   anyUntilMs?: number;
+  /** Integer. Minimum 0. */
+  anyPeriodMs?: number;
+  /** Integer. Minimum 1. */
+  anyRenewUntilMs?: number;
   entryHash?: string;
   /** Integer. Minimum 1. */
   writerSeq?: number;

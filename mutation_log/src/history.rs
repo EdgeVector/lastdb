@@ -19,7 +19,7 @@ mod open;
 mod view;
 mod write_meta;
 
-pub use view::GrantTip;
+pub use view::{GrantTip, NewestGrant};
 
 use write_meta::{PosKey, WriteMeta};
 

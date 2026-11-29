@@ -16,7 +16,19 @@ use crate::lastdb_uds::uds_http::UdsResponse;
 use crate::log_sync::chain_error::ChainError;
 use crate::log_sync::{chain_grant, chain_read};
 
-const ACTIONS: [&str; 5] = ["grant", "grants", "heads", "relays", "bootstrap_relay"];
+const ACTIONS: [&str; 6] = [
+    "grant",
+    "remove_member",
+    "grants",
+    "heads",
+    "relays",
+    "bootstrap_relay",
+];
+
+/// The longest grant period: 366 days.
+const MAX_PERIOD_MS: u64 = 366 * 24 * 60 * 60 * 1000;
+/// The shortest grant period: one second.
+const MIN_PERIOD_MS: u64 = 1_000;
 
 pub(super) fn handles(action: &str) -> bool {
     ACTIONS.contains(&action)
@@ -30,6 +42,7 @@ pub(super) async fn run(
 ) -> Result<UdsResponse, HostError> {
     let reply = match action {
         "grant" => Box::pin(grant(body, host)).await,
+        "remove_member" => Box::pin(remove_member(body, host)).await,
         "grants" => read(body, host, chain_read::grants),
         "heads" => read(body, host, chain_read::heads),
         "relays" => read(body, host, chain_read::relays),
@@ -39,7 +52,17 @@ pub(super) async fn run(
 }
 
 async fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
-    allow(body, &["database", "grantee", "role", "until_ms"])?;
+    allow(
+        body,
+        &[
+            "database",
+            "grantee",
+            "role",
+            "until_ms",
+            "period_ms",
+            "renew_until_ms",
+        ],
+    )?;
     let selector = database_id(body, host)?;
     let grantee = grantee(body)?;
     let role = match required_string(body, "role")? {
@@ -48,18 +71,60 @@ async fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostErro
         "write" => Role::Write,
         _ => return Err(bad("role must be read, submit, or write")),
     };
-    // Every grant has a grant end. Renewal is a later grant with a later end.
-    let until_ms = body
-        .get("until_ms")
-        .ok_or_else(|| bad("until_ms is required: every grant has a grant end"))?
-        .as_u64()
-        .ok_or_else(|| bad("until_ms must be milliseconds since the epoch"))?;
-    if until_ms <= chain_grant::now_ms() {
+    let now = chain_grant::now_ms();
+    let period_ms = millis(body, "period_ms")?.unwrap_or(chain_grant::DEFAULT_PERIOD_MS);
+    if !(MIN_PERIOD_MS..=MAX_PERIOD_MS).contains(&period_ms) {
+        return Err(bad("period_ms must be from 1 second to 366 days"));
+    }
+    // Every grant has a grant end, at most one period ahead. Without until_ms it
+    // is one period after the entry is signed.
+    let until_ms = millis(body, "until_ms")?;
+    if until_ms.is_some_and(|end| end <= now) {
         return Err(bad("until_ms must be in the future"));
     }
-    Box::pin(chain_grant::grant(host, &selector, grantee, role, until_ms))
+    if until_ms.is_some_and(|end| end > now.saturating_add(period_ms)) {
+        return Err(bad("until_ms must be at most one grant period ahead"));
+    }
+    let renew_until_ms = millis(body, "renew_until_ms")?;
+    if renew_until_ms.is_some_and(|end| end <= now) {
+        return Err(bad(
+            "renew_until_ms must be in the future; remove_member stops renewal",
+        ));
+    }
+    let request = chain_grant::GrantRequest {
+        grantee,
+        role,
+        until_ms,
+        period_ms,
+        renew_until_ms,
+    };
+    Box::pin(chain_grant::grant(host, &selector, request))
         .await
         .map_err(|error| refuse(&error))
+}
+
+/// Removing a member: renewal stops, and access ends at the current grant end.
+async fn remove_member(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
+    allow(body, &["database", "grantee"])?;
+    let selector = database_id(body, host)?;
+    let grantee = grantee(body)?;
+    Box::pin(chain_grant::remove_member(host, &selector, grantee))
+        .await
+        .map_err(|error| refuse(&error))
+}
+
+/// An optional field in milliseconds since the epoch.
+fn millis(body: &Map<String, Value>, field: &'static str) -> Result<Option<u64>, HostError> {
+    match body.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value.as_u64().map(Some).ok_or_else(|| {
+            bad(match field {
+                "until_ms" => "until_ms must be milliseconds since the epoch",
+                "renew_until_ms" => "renew_until_ms must be milliseconds since the epoch",
+                _ => "period_ms must be a number of milliseconds",
+            })
+        }),
+    }
 }
 
 fn read(

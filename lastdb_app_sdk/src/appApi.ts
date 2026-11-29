@@ -34,7 +34,7 @@ export type DatabasesReplyFor<T extends Api.DatabasesRequest> =
   : T extends { action: 'create' | 'accept' } ? Api.DatabasesDatabaseReply
   : T extends { action: 'schemas' } ? Api.DatabasesSchemasReply
   : T extends { action: 'declare_schema' } ? Api.DatabasesDeclareReply
-  : T extends { action: 'grant' } ? Api.DatabasesGrantReply
+  : T extends { action: 'grant' | 'remove_member' } ? Api.DatabasesGrantReply
   : T extends { action: 'grants' } ? Api.DatabasesGrantsReply
   : T extends { action: 'heads' } ? Api.DatabasesHeadsReply
   : T extends { action: 'relays' } ? Api.DatabasesRelaysReply
