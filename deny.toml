@@ -31,6 +31,12 @@ ignore = [
   # three crates to jiff or time, which is its own change. Remove this line
   # when chrono leaves Cargo.lock.
   "RUSTSEC-2026-0543",
+  # curve25519-dalek 4.1.3 <- ed25519-dalek, x25519-dalek. RUSTSEC-2026-0620
+  # (AVX-512 backend scalar multiplication). On 4.0.0-4.1.3 that backend is
+  # only selected on a nightly compiler; rust-toolchain.toml pins stable
+  # 1.96.1, so the serial/AVX2 backends run and we are not exposed. Remove
+  # this line when curve25519-dalek moves to a fixed release.
+  "RUSTSEC-2026-0620",
 ]
 
 # ---------------------------------------------------------------------------

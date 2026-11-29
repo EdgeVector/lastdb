@@ -550,13 +550,15 @@ length, and asks again after it appended the `snapshot` entry.
   that stored entry, checks its signature and kind, and refuses the call when a listed
   digest is the manifest that entry names (400 `invalid_request`, field `sha256`).
 - **`heads`** are the stream heads the node saw when it computed the list: every
-  stream of every writer in the database that `log.streams` listed, the snapshot
-  stream not among them. A member stream carries `writer_key`; a stream of the
-  publisher leaves it out. At most 32, each stream once, each at an entry (400 field
-  `heads` otherwise). The list is empty only when the database has no other stream.
-  A stream of any writer, the publisher or a member, that the call names neither as
-  the snapshot stream nor in `heads` is refused like a head that moved (409 `heads`,
-  field `heads`): a member's proposal may name a file the owner has not decided.
+  stream of the publisher that `log.streams` listed, the snapshot stream not among
+  them. At most 32, each stream once, each at an entry (400 field `heads` otherwise).
+  The list is empty only when the publisher has no other stream. A stream of the
+  publisher that the call names neither as the snapshot stream nor in `heads` is
+  refused like a head that moved (409 `heads`, field `heads`). The same in a shared
+  database: members' streams are not part of the fence, and the relay asks no writer
+  whether it still needs a file. A file goes with the snapshot or log entry that owns
+  it; when a newer snapshot is accepted the covered entries go, and so do their files
+  unless the snapshot names them.
 - **`sha256`**: 1 to 25 digests, each once (400 field `sha256` otherwise).
 - **One step.** The relay reads the head of the snapshot stream and of each listed
   stream once. No head, another head than named, or an entry stored above the head
@@ -660,7 +662,7 @@ platform set that number. Once brain text moved into ~44 KB entries, every full
 | Public `grant#any` reads | Any **signed** caller may read when `grant#any`/`read` is active |
 | Relay list | Publisher-signed `relays` + People |
 | Log GC | Never, except product erase via delete/deactivate and `log.trim` (personal or shared; never the birth) |
-| Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` (personal or shared; the files the newest snapshot and the entries after it do not name, fenced by every writer's streams) |
+| Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` (personal or shared; the files the newest snapshot and the entries after it do not name) |
 | Bundle blob max | 64 MiB / 10_000 changes (node-enforced) |
 | Download | Presigned URL only |
 | Fork recovery | New `device_id` (frozen stream; no resolve) |
