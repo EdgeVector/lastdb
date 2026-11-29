@@ -1,8 +1,12 @@
-//! Pure signed-history engine for LastDB cloud API v3.
+//! The signed log of LastDB: the entry wire format, signing, and the rules a node applies to an
+//! entry it reads.
 //!
-//! This crate implements local **`AcceptEntry(E, S) → accept | pending | reject`**
-//! over Ed25519-signed device streams. Relays are untrusted transport; acceptance
-//! and authorization are node-side only.
+//! This crate holds the signed entry kinds and their bytes ([`encode`], [`SignedEntry`]), the
+//! author functions that sign them, **`AcceptEntry(E, S) → accept | pending | reject`**
+//! ([`evaluate`]) over Ed25519-signed device streams, and the grant book ([`GrantBook`]). It keeps
+//! no state of a database: the node holds the stream heads, the grants and the records in its own
+//! store (`lastdb_node`, `log_sync`) and calls these functions. Relays are untrusted transport;
+//! acceptance and authorization are node-side only. No clock and no I/O.
 //!
 //! # Signed bytes
 //!
@@ -18,8 +22,8 @@
 //! snapshot=`lastdb-snapshot-v1`. There is no lease kind: an entry of kind
 //! `lease` does not decode and is refused.
 //!
-//! Bundle entries stay **pending** until [`VerifiedHistory::accept_bundle_with_changes`]
-//! (or metadata-only via [`accept_entry`]) after the encrypted blob is verified off-crate.
+//! A `bundle` entry is a wire kind that no node authors. [`evaluate`] answers it as pending on
+//! its blob, and a node refuses it.
 //!
 //! Wire `signature`: base64url, no padding, 86 characters. Hex ids: 64 lowercase.
 //! `device_id`: 64 lowercase hex (32 bytes, same as `node_key`). `entry_hash = SHA-256(signed_bytes ‖ signature_raw_64)`.
@@ -47,23 +51,17 @@
 mod accept;
 mod auth;
 mod author;
-mod bootstrap;
 mod bundle;
 mod encode;
 mod entry;
 mod grant_book;
 mod grant_verify;
 mod grants;
-mod history;
-mod history_bundle;
-mod history_util;
 mod ids;
-mod json_val;
 mod kinds;
 mod named_blobs;
 mod payload;
 mod record_key;
-mod schema_merge;
 mod sealed;
 mod snapshot_body;
 mod wire;
@@ -77,14 +75,7 @@ pub use author::{
     author_snapshot, data_record, data_record_with_file, grant_renewing, grant_until, hash_of,
     sign_entry, AuthorCtx, MAX_AUTHOR_SEEN_HEADS,
 };
-pub use bootstrap::{
-    bootstrap_from_records, BootstrapError, BootstrapGrant, BootstrapParams, BootstrapRecord,
-    BootstrapResult, BootstrapSchema,
-};
-pub use bundle::{
-    validate_bundle_body, validate_bundle_changes, BundleChange, BUNDLE_BLOB_SIZE_MAX,
-    BUNDLE_CHANGE_COUNT_MAX,
-};
+pub use bundle::{validate_bundle_body, BUNDLE_BLOB_SIZE_MAX, BUNDLE_CHANGE_COUNT_MAX};
 pub use encode::signed_bytes;
 pub use entry::{
     BirthBody, BlobDeleteBody, BundleBody, DataBody, DeviceHead, EntryHeader, GrantBody, HeadsBody,
@@ -92,25 +83,19 @@ pub use entry::{
     SnapshotThrough,
 };
 pub use grant_book::{
-    counting_author, may_propose, proposal_may_write, BookGrant, GrantBook, GrantTip, NewestGrant,
-    ProposalBase, MIN_RENEWAL_PERIOD_MS,
+    may_propose, proposal_may_write, BookGrant, GrantBook, GrantTip, NewestGrant, ProposalBase,
+    MIN_RENEWAL_PERIOD_MS,
 };
 pub use grant_verify::{verify_birth, verify_publisher_grant, VerifiedBirth};
 pub use grants::{AcceptedMeta, GrantState};
-pub use history::{RejectEvidence, VerifiedHistory};
-pub use history_util::next_lamport;
 pub use ids::{DatabaseId, DeviceId, EntryHash, Hex32, IdError, NodeKey, StreamId};
 pub use kinds::{domain, EntryKind, Grantee, Role, StreamKind};
 pub use named_blobs::named_blobs;
 pub use payload::{
-    decode_record_payload, encode_record_payload, MaterializedRecord, PayloadError, RecordPayload,
-    RecordPosition,
+    decode_record_payload, encode_record_payload, PayloadError, RecordPayload, RecordPosition,
 };
 pub use record_key::{join_record_key, split_record_key, RANGE_SEPARATOR};
-pub use sealed::{
-    open_data_body, open_schema_body, pack_hiding_namespace, unpack_hiding_namespace, SealOpener,
-    SEALED_NAMESPACE,
-};
+pub use sealed::{pack_hiding_namespace, unpack_hiding_namespace, SealOpener, SEALED_NAMESPACE};
 pub use wire::{
     decode_signature_b64url, encode_signature_b64url, entry_hash, verify_entry_signature,
     EncodeError, VerifyError,

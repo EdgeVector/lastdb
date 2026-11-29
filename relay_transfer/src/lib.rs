@@ -1,5 +1,5 @@
 //! Presigned blob transfers between a client and the relay's object store (Backblaze B2 on
-//! Exemem). The node's log sync and the relay e2e proof both use this one definition, so the
+//! Exemem). The node's log sync and the relay probe both use this one definition, so the
 //! proof measures the uploader that users run.
 //!
 //! A transfer fails when the connection stalls, not when it is slow: an upload when the

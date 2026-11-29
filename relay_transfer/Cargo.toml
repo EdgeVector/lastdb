@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 publish = false
 autotests = false
-description = "Presigned blob uploads to the object store: the one uploader of the node and the relay e2e proof."
+description = "Presigned blob uploads to the object store: the one uploader of the node and the relay probe."
 
 [dependencies]
 futures = { workspace = true }

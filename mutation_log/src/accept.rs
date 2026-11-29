@@ -24,7 +24,7 @@ use crate::wire::{
 /// store's author clock would overflow, which is about the year 2540.
 pub const LAMPORT_LIMIT: u64 = 4_102_444_800_000;
 
-/// Outcome of [`super::history::VerifiedHistory::accept_entry`].
+/// Outcome of [`evaluate`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AcceptOutcome {
     /// Entry applied (or identical duplicate already held).
@@ -106,7 +106,7 @@ pub enum RejectReason {
     Encode(EncodeError),
 }
 
-/// Stream head retained in verified history.
+/// The head of one device stream: its last accepted entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamHead {
     /// Tip entry hash.

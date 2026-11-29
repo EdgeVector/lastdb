@@ -169,7 +169,7 @@ takes effect at the owner's next decision.
 ## 7. Stages
 
 Each stage is one PR, built and proved in CI (`shared_database_proof.py`,
-`personal_database_proof.py` and the signed-history DEV proofs). A stage that
+`personal_database_proof.py` and the other jobs of `signed-history-dev.yml`). A stage that
 changes the home copies records into a fresh home and updates `../home-format.md` in the same PR.
 
 1. Proposals sealed to the owner. In #1955.
@@ -201,5 +201,14 @@ changes the home copies records into a fresh home and updates `../home-format.md
      stream at the position the snapshot's store had read, not at the device's own. It opens
      the database on a new home, as a personal device behind the trim does.
 5. Files in shared databases. Done in #1956.
+6. One copy of the rules. Done: with every database on the engine, the old model of a database
+   in `mutation_log` (`VerifiedHistory`: every entry and every record winner in memory) had no
+   caller in the node. It is deleted, with the three proof crates built on it
+   (`signed_history_dev`, `signed_history_client`, `signed_history_relay_e2e`). What counts is
+   decided in one place: `mutation_log::evaluate` and the grant book, called by the node's
+   engine. The relay checks a real node cannot make (a forged entry, a grant with no end, a
+   call from a key with no grant, the trim across a relay restart) are `relay_probe`: raw signed
+   entries built with the same wire code, and no model. `relay_probe/README.md` lists where
+   each retired proof step is proven now.
 
 Moderators other than the owner are not a stage now (6.2).

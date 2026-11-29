@@ -1,6 +1,6 @@
 # Design: signed-history sync with one durable log (draft)
 
-Date: 2026-11-22. Author: Claude, for Tom. Status: approved by Tom, 2026-11-22. Implemented in #1826; relay and cleanup in the following change. Superseded: unified sharing 2.4 (#1994) replaced the durable log files with the spool and signed-log rows in the store; see [unified-sharing.md](unified-sharing.md).
+Date: 2026-11-22. Author: Claude, for Tom. Status: approved by Tom, 2026-11-22. Implemented in #1826; relay and cleanup in the following change. Superseded: unified sharing 2.4 (#1994) replaced the durable log files with the spool and signed-log rows in the store; see [unified-sharing.md](unified-sharing.md). The in-memory `VerifiedHistory` named below is deleted (unified sharing, stage 6).
 Scope: `lastdb_node/src/log_sync` in EdgeVector/lastdb. Review basis: LastDB `f6433d3` (#1817) and `38c7d705` (#1823), People DEV sharing runs 44869965932 and 44978664853, PRs 1816 to 1824.
 
 ## Current state

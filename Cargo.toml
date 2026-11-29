@@ -19,22 +19,16 @@ members = [
     "cloud_backup_protocol",
     # The relay protocol: the one definition of every relay route, request, answer and error. No I/O.
     "relay_protocol",
-    # Presigned blob uploads and downloads: the one uploader of the node and the relay e2e proof.
+    # Presigned blob uploads and downloads: the one uploader of the node and the relay probe.
     "relay_transfer",
     # Spec catalog and share admission. No I/O.
     "database_policy",
-    # Pure published-log state machine (personal and shareable logs; whole-database shares keep a separate pending inbox). No I/O.
+    # The signed log: entry wire format, signing, AcceptEntry and the grant book. No state, no I/O.
     "mutation_log",
-    # In-repo grant-gating reference relay for CI signed-history scenarios.
+    # In-repo grant-gating reference relay for the CI proofs.
     "reference_relay",
-    # Shared relay client + restore-from-start (seq 1 → AcceptEntry).
-    "signed_history_client",
-    # Apply signed-history LWW winners to FoldDB schemas and records.
+    # Shared record values and keys against the store (proposals and incorporation).
     "signed_history_materialize",
-    # DEV CI proof binary: signed-history scenarios against reference_relay.
-    "signed_history_dev",
-    # Live-relay bundle bootstrap + restore proof (exemem-infra `LASTDB_RELAY_E2E_BIN`).
-    "signed_history_relay_e2e",
     # Relay probe: raw signed entries against a live relay, for the checks real nodes cannot make
     # (CI job `relay_probe`; exemem-infra `LASTDB_RELAY_PROBE_BIN`).
     "relay_probe",
@@ -67,10 +61,7 @@ default-members = [
     "database_policy",
     "mutation_log",
     "reference_relay",
-    "signed_history_client",
     "signed_history_materialize",
-    "signed_history_dev",
-    "signed_history_relay_e2e",
     "relay_probe",
     "lastdb_node",
 ]

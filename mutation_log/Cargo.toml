@@ -3,7 +3,7 @@ name = "mutation_log"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "Pure signed-history AcceptEntry engine for LastDB cloud API v3. No clock, no I/O."
+description = "The signed log of LastDB: entry wire format, signing, AcceptEntry and the grant book. No clock, no I/O."
 
 [lints]
 workspace = true

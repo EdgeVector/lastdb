@@ -4,7 +4,7 @@ name = "signed_history_materialize"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "Applies signed-history LWW winners to FoldDB schemas and records."
+description = "Shared record values and keys against the store: decode, key mapping, keyed reads and the size bound."
 
 [lints]
 workspace = true
@@ -13,8 +13,6 @@ workspace = true
 fold_db = { workspace = true }
 mutation_log = { path = "../mutation_log" }
 serde_json = { workspace = true }
-tracing = { workspace = true }
-uuid = { workspace = true, features = ["v4"] }
 
 [lib]
 test = false

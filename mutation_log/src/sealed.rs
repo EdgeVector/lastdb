@@ -12,7 +12,7 @@
 
 use std::fmt::Debug;
 
-use crate::entry::{DataBody, EntryHeader, SchemaBody};
+use crate::entry::EntryHeader;
 
 /// The namespace every sealed data and schema entry carries on the wire.
 pub const SEALED_NAMESPACE: &str = "sealed";
@@ -25,10 +25,6 @@ pub trait SealOpener: Send + Sync + Debug {
     /// The plaintext of `sealed` for the entry with this header, or `None` when
     /// it does not open.
     fn open(&self, header: &EntryHeader, sealed: &[u8]) -> Option<Vec<u8>>;
-    /// Open a sealed database write as a record for the signed history view.
-    fn open_record(&self, header: &EntryHeader, sealed: &[u8]) -> Option<(String, Vec<u8>)>;
-    /// Open a sealed schema declaration for the signed history view.
-    fn open_schema(&self, header: &EntryHeader, sealed: &[u8]) -> Option<(String, Vec<u8>)>;
 }
 
 /// Pack a namespace and its bytes so both travel inside the sealed payload.
@@ -51,41 +47,4 @@ pub fn unpack_hiding_namespace(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
         return None;
     }
     Some((name, bytes.get(2 + count..)?.to_vec()))
-}
-
-/// Open a data body to `(namespace, payload)`.
-///
-/// A sealed body needs `opener`. A clear body is returned only when no opener
-/// is installed (in-process proof harnesses). A history that holds a database
-/// read key refuses clear data: the product authors only sealed entries.
-pub fn open_data_body(
-    opener: Option<&dyn SealOpener>,
-    header: &EntryHeader,
-    body: &DataBody,
-) -> Option<(String, Vec<u8>)> {
-    if body.namespace == SEALED_NAMESPACE {
-        return opener?.open_record(header, &body.payload);
-    }
-    if opener.is_some() {
-        return None;
-    }
-    Some((body.namespace.clone(), body.payload.clone()))
-}
-
-/// Open a schema body to `(namespace, definition)`.
-///
-/// Same rule as [`open_data_body`]: sealed needs `opener`; clear is only for
-/// harness histories that have no opener.
-pub fn open_schema_body(
-    opener: Option<&dyn SealOpener>,
-    header: &EntryHeader,
-    body: &SchemaBody,
-) -> Option<(String, Vec<u8>)> {
-    if body.namespace == SEALED_NAMESPACE {
-        return opener?.open_schema(header, &body.definition);
-    }
-    if opener.is_some() {
-        return None;
-    }
-    Some((body.namespace.clone(), body.definition.clone()))
 }
