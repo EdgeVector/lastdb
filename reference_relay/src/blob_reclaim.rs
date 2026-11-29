@@ -1,5 +1,6 @@
 //! `blob/list` and `blob/drop`: what the relay holds of a database, and the drop of what the
-//! publisher says nothing names.
+//! publisher says nothing names. The same for a personal and a shared database: the fence is
+//! every stream of every writer, the members' proposal streams included.
 //!
 //! The relay reads no manifest and no file. It lists the committed blobs of a database, and it
 //! drops only the digests the publisher names, and only while the streams the publisher saw are
@@ -100,15 +101,17 @@ fn check_drop_body(req: &BlobDropRequest, publisher: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// `blob/drop`: the publisher of a personal database drops the blobs it names, on the condition
-/// that the head of its snapshot stream and every head it lists are still what it saw.
+/// `blob/drop`: the publisher of a database drops the blobs it names, on the condition that the
+/// head of its snapshot stream and every head it lists are still what it saw. In a shared
+/// database the list holds every member stream too (`writer_key` set), because a member's
+/// proposal may name a file the owner has not decided yet.
 ///
 /// The order is the order of the Exemem relay. (1) Read the head of the snapshot stream and of
 /// each listed stream once: no head, or another head than named, is 409 `heads`. (2) A stream
 /// that holds an entry above its head is 409 `heads` too, because such an entry may name a file
-/// and the reader of the stream cannot see it. So is a stream of the publisher that the call
-/// names neither as the snapshot stream nor in `heads` (field `heads`): a device that appeared
-/// after the caller listed the streams. (3) In one step, every head is still as read
+/// and the reader of the stream cannot see it. So is a stream of any writer, the publisher or a
+/// member, that the call names neither as the snapshot stream nor in `heads` (field `heads`): a
+/// device that appeared after the caller listed the streams. (3) In one step, every head is still as read
 /// (sequence and the count of entries stored beyond a gap), each blob the database holds goes
 /// with its pending record, and a digest it does not hold is counted as absent and its pending
 /// record is left alone. Here the step is one because `log/append` holds the grant index for
@@ -142,7 +145,7 @@ pub(crate) async fn blob_drop(
             .ok_or_else(|| ApiError::heads_moved(field))?;
         tokens.push((at, field, token));
     }
-    // A stream of the publisher that the caller did not name: an entry on it may name a file of
+    // A stream of any writer that the caller did not name: an entry on it may name a file of
     // the list, and no condition would see it.
     let unnamed = state
         .store
