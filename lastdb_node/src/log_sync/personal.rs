@@ -39,7 +39,7 @@
 mod apply;
 mod apply_schema;
 use crate::accepted_body as body;
-mod cited;
+pub(super) mod cited;
 mod database;
 use database::SyncDatabase;
 mod engine;

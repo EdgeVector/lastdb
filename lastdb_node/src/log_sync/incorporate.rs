@@ -211,6 +211,9 @@ async fn plan(
         from: citation(entry)?,
     };
     mutation.log_note = Some(acceptance.encode()?);
+    // The decided row `published` and the proposal's cited row commit with the
+    // accepting write, as a member replica keeps them.
+    mutation.log_rows = super::personal::cited::accepted_rows(entry)?;
     Ok(Some(mutation))
 }
 

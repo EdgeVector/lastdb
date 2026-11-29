@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{engine, is_unborn_403, outgoing, Ctx, SyncDatabase};
+use super::{cited, engine, is_unborn_403, outgoing, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
 
@@ -40,6 +40,12 @@ pub(in crate::log_sync) async fn send_owned(
             return if idle { Ok(()) } else { Err(error) };
         }
     };
+    // The store keeps the birth as a member replica does: on the device that
+    // created the database at its first turn, and on one that joined it once it
+    // holds the birth.
+    if let Err(error) = cited::keep_owned_birth(&target.store, &target.birth_entry).await {
+        tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "the birth row of a shared database was not kept");
+    }
     let ctx = Ctx {
         host,
         target: Arc::new(target),
