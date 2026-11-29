@@ -15,7 +15,7 @@
 mod outbox;
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -64,8 +64,6 @@ pub(crate) struct HistoryMap {
     received: Mutex<HashMap<String, Vec<EntryHash>>>,
     /// Databases whose last materialize failed; zero-accept pulls retry them.
     materialize_retry: Mutex<HashSet<String>>,
-    /// Keys whose unsigned store write failed to roll back; healed on rematerialize.
-    dirty_keys: Mutex<HashMap<String, BTreeSet<(String, String)>>>,
     /// Per-database async lock serializing owner `/v1/write` and proposal incorporation.
     write_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -79,7 +77,6 @@ impl HistoryMap {
             sealers: Mutex::new(HashMap::new()),
             received: Mutex::new(HashMap::new()),
             materialize_retry: Mutex::new(HashSet::new()),
-            dirty_keys: Mutex::new(HashMap::new()),
             write_locks: Mutex::new(HashMap::new()),
         }
     }
@@ -216,42 +213,6 @@ impl HistoryMap {
         self.materialize_retry
             .lock()
             .is_ok_and(|set| set.contains(database_id))
-    }
-
-    pub(super) fn mark_dirty_keys(&self, database_id: &str, keys: &[(String, String)]) {
-        if keys.is_empty() {
-            return;
-        }
-        if let Ok(mut map) = self.dirty_keys.lock() {
-            map.entry(database_id.to_owned())
-                .or_default()
-                .extend(keys.iter().cloned());
-        }
-        self.mark_materialize_retry(database_id);
-    }
-
-    pub(super) fn has_dirty_keys(&self, database_id: &str) -> bool {
-        self.dirty_keys
-            .lock()
-            .is_ok_and(|map| map.get(database_id).is_some_and(|set| !set.is_empty()))
-    }
-
-    pub(super) fn take_dirty_keys(&self, database_id: &str) -> BTreeSet<(String, String)> {
-        self.dirty_keys
-            .lock()
-            .ok()
-            .and_then(|mut map| map.remove(database_id))
-            .unwrap_or_default()
-    }
-
-    pub(super) fn restore_dirty_keys(&self, database_id: &str, keys: BTreeSet<(String, String)>) {
-        if keys.is_empty() {
-            return;
-        }
-        if let Ok(mut map) = self.dirty_keys.lock() {
-            map.entry(database_id.to_owned()).or_default().extend(keys);
-        }
-        self.mark_materialize_retry(database_id);
     }
 
     /// Rebuild a history from the authored log and the received entries.

@@ -1,6 +1,6 @@
 //! Author one signed entry on this node's device stream.
 //!
-//! A publisher entry of a shared database this node owns (a grant, a lease, a
+//! A publisher entry of a shared database this node owns (a grant, or a
 //! decision on a proposal) goes through the database's store, which puts it in
 //! its spool as the next entry of this device's stream, as it does a captured
 //! write. A member entry on a received database is accepted on a copy of the

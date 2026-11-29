@@ -116,11 +116,6 @@ async fn one_turn(host: &Arc<Host>, histories: &HistoryMap, base: &str) -> TurnR
     // path (#1844, #1846) without letting failed queues spin without sleep.
     let _ = upload_owned_logs(host, &client, &owned).await;
     let mut turn_error = pull_owned_shareables(host, histories, &client, &owned).await;
-    // Write leases come after the pull, so a closing records what the member
-    // streams hold now. A database with no lease length has none.
-    turn_error = super::lease_publish::renew_owned(host, histories, &owned)
-        .await
-        .or(turn_error);
     let personal_ok = if let Some(err) = super::personal::turn(host, &client).await {
         tracing::warn!(
             target: "lastdbd::log_sync",
@@ -131,7 +126,7 @@ async fn one_turn(host: &Arc<Host>, histories: &HistoryMap, base: &str) -> TurnR
     } else {
         true
     };
-    // Phase d: decisions and leases the publisher signed during the pull go up
+    // Phase d: decisions the publisher signed during the pull go up
     // this turn, so members settle without waiting another loop. Any owned log
     // upload still failing in Phase b fails here too and triggers ACTIVE backoff.
     turn_error = upload_owned_logs(host, &client, &owned)

@@ -1,8 +1,8 @@
 //! In-memory authored outbox, upload cursor, and received-entry persistence.
 //!
 //! Each database's authored entries and `uploaded.json` cursor are loaded once
-//! from disk and kept in memory so `/v1/write`, proposal submission, lease
-//! re-signing, and upload checks never re-read or re-parse `authored.json`.
+//! from disk and kept in memory so `/v1/write`, proposal submission and upload
+//! checks never re-read or re-parse `authored.json`.
 //! Writes still update `authored.json` and `uploaded.json` atomically on disk;
 //! if `rename` succeeds before directory sync fails, in-memory state still
 //! advances with the renamed file so the node can never sign a duplicate

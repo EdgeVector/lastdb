@@ -15,7 +15,8 @@
 //! bundle=`lastdb-bundle-v1`, grant=`lastdb-grant-v1`,
 //! schema=`lastdb-schema-v1`, blob_delete=`lastdb-blob-delete-v1`,
 //! heads=`lastdb-heads-v1`, relays=`lastdb-relays-v1`,
-//! snapshot=`lastdb-snapshot-v1`, lease=`lastdb-lease-v1`.
+//! snapshot=`lastdb-snapshot-v1`. There is no lease kind: an entry of kind
+//! `lease` does not decode and is refused.
 //!
 //! Bundle entries stay **pending** until [`VerifiedHistory::accept_bundle_with_changes`]
 //! (or metadata-only via [`accept_entry`]) after the encrypted blob is verified off-crate.
@@ -25,13 +26,11 @@
 //!
 //! # Who signs what
 //!
-//! The publisher signs direct data, bundles and `lease` entries. A member with
-//! a `submit` or `write` grant signs proposals (`stream = proposal`), which
-//! change nothing until the publisher signs a direct entry that cites one in
-//! `incorporated_from`, or a `heads` entry that records it as not accepted.
-//! A member that held `write` as of a `lease` entry also signs direct entries
-//! that cite that lease in `seen_heads`; see [`VerifiedHistory::latest_lease`]
-//! and `docs/designs/write-leases.md` for when such an entry counts.
+//! Only the publisher signs entries that count: direct data, bundles and the
+//! publisher kinds. A member with a `submit` or `write` grant signs proposals
+//! (`stream = proposal`), which change nothing until the publisher signs a
+//! direct entry that cites one in `incorporated_from`, or a `heads` entry that
+//! records it as not accepted. A member's direct entry is refused.
 //! A grant entry still carries a `cutoffs` field because the wire format
 //! requires it; nothing reads it.
 //!
@@ -60,8 +59,6 @@ mod history_util;
 mod ids;
 mod json_val;
 mod kinds;
-mod lease_body;
-mod lease_book;
 mod named_blobs;
 mod payload;
 mod record_key;
@@ -75,9 +72,9 @@ pub use accept::{
     AcceptOutcome, PendingReason, RejectReason, StreamHead, LAMPORT_LIMIT,
 };
 pub use author::{
-    author_birth, author_bundle, author_data, author_grant, author_heads, author_lease,
-    author_schema, author_snapshot, data_record, data_record_with_file, grant_raise, grant_reduce,
-    grant_until, hash_of, sign_entry, AuthorCtx, MAX_AUTHOR_SEEN_HEADS,
+    author_birth, author_bundle, author_data, author_grant, author_heads, author_schema,
+    author_snapshot, data_record, data_record_with_file, grant_raise, grant_reduce, grant_until,
+    hash_of, sign_entry, AuthorCtx, MAX_AUTHOR_SEEN_HEADS,
 };
 pub use bootstrap::{
     bootstrap_from_records, BootstrapError, BootstrapGrant, BootstrapParams, BootstrapRecord,
@@ -89,9 +86,9 @@ pub use bundle::{
 };
 pub use encode::signed_bytes;
 pub use entry::{
-    BirthBody, BlobDeleteBody, BundleBody, ClosedStream, DataBody, DeviceHead, EntryHeader,
-    GrantBody, HeadsBody, IncorporatedFrom, LeaseBody, MutationFileRef, RelayUrl, RelaysBody,
-    RevocationCutoff, SchemaBody, SignedEntry, SnapshotBody, SnapshotThrough,
+    BirthBody, BlobDeleteBody, BundleBody, DataBody, DeviceHead, EntryHeader, GrantBody, HeadsBody,
+    IncorporatedFrom, MutationFileRef, RelayUrl, RelaysBody, RevocationCutoff, SchemaBody,
+    SignedEntry, SnapshotBody, SnapshotThrough,
 };
 pub use grant_verify::{verify_birth, verify_publisher_grant, VerifiedBirth};
 pub use grants::{AcceptedMeta, GrantState};
@@ -113,5 +110,3 @@ pub use wire::{
     decode_signature_b64url, encode_signature_b64url, entry_hash, verify_entry_signature,
     EncodeError, VerifyError,
 };
-
-pub use lease_book::{LeaseBook, LeaseView};

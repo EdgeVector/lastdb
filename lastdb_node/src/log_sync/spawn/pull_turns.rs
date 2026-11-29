@@ -208,21 +208,11 @@ pub(super) async fn pull_received_shares(
                     .record_download(share.id.as_str(), None, Some(err), false);
             }
         }
-        // A lease closing may have excluded direct changes of this device.
-        if let Err(err) = super::super::lease_resign::resign_excluded(host, share.id.as_str()).await
-        {
-            tracing::warn!(
-                target: "lastdbd::log_sync",
-                id = %share.id.as_str(),
-                %err,
-                "excluded changes could not be signed again as proposals"
-            );
-        }
     }
 }
 
 /// Load the history of each received signed-log database from the log on disk,
-/// so a held write lease is known after a restart before any pull, and with no
+/// so this node's role is known after a restart before any pull, and with no
 /// relay at all.
 pub(super) fn load_received_histories(host: &Host, histories: &HistoryMap) {
     for share in registered_share::list(&host.home).unwrap_or_default() {

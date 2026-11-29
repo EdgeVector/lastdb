@@ -13,13 +13,7 @@ pub(crate) fn view(host: &Host, database_id: &str) -> Option<Value> {
     histories
         .peek_with(database_id, |history| {
             let role = role_of(history, node)?;
-            let mut view = json!({ "role": role });
-            if let Some(lease) =
-                super::lease_status::held(history, node, fold_db::clock::unix_millis())
-            {
-                view["lease"] = lease;
-            }
-            Some(view)
+            Some(json!({ "role": role }))
         })
         .flatten()
 }

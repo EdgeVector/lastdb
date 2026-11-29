@@ -136,10 +136,9 @@ console.log(`Queued ${proposal.mutationId}`);
 database and lets the node decide how. It takes the same proposal document and
 the same `mutationId` as `submitProposal`, and returns `{ status, mutationId,
 submissionSequence? }`. `applied` means the record is in this node's database
-now: the database is owned or personal, or it is a received database where this
-node holds the `write` role and a write lease that covers it. `pending` means the
-node queued a proposal (`submissionSequence` is set) and the database changes
-only after the publisher accepts it. A member that may neither write nor propose
+now: the database is owned or personal. A received database always answers
+`pending`: the node queued a proposal (`submissionSequence` is set) and the
+database changes only after the publisher accepts it. A member that may neither write nor propose
 gets `PermissionDeniedError`, and a document with a file is refused. Reuse the
 same `mutationId` after an uncertain outcome (`ShareSubmissionUncertainError`).
 A repeat of a pending change answers `pending` with the same sequence. The

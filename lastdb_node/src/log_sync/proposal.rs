@@ -9,9 +9,6 @@
 mod ledger;
 mod parse;
 
-use std::path::Path;
-use std::sync::Arc;
-
 use cloud_backup_protocol::Id;
 use mutation_log::{
     author_data, data_record, DatabaseId, Grantee, NodeKey, Role, StreamKind, VerifiedHistory,
@@ -20,7 +17,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use ledger::{fits_ledger, submit_lock};
-pub(super) use ledger::{load_ledger, store_ledger, Ledger, Submitted};
+use ledger::{load_ledger, store_ledger, Submitted};
 use parse::{canonicalize_proposed, envelope, parse, Proposed};
 
 use super::chain_author::{self, Target};
@@ -107,16 +104,11 @@ pub(crate) async fn submit(
     share: &RegisteredShare,
     mutation_id: &uuid::Uuid,
     body: &[u8],
-    held_lock: Option<tokio::sync::OwnedMutexGuard<()>>,
 ) -> Result<u64, ContributionError> {
     let database_id = share.id.as_str();
     let mut proposed = parse(body)?;
     let digest = hex_digest(body);
-    let _guard = if let Some(guard) = held_lock {
-        guard
-    } else {
-        submit_lock(&host.home, database_id).lock_owned().await
-    };
+    let _guard = submit_lock(&host.home, database_id).lock_owned().await;
     let mut ledger = load_ledger(&host.home, database_id)?;
     let key = mutation_id.to_string();
     if let Some(done) = ledger.get(&key) {
@@ -152,33 +144,6 @@ pub(crate) async fn submit(
     Ok(authored.writer_seq)
 }
 
-/// Check under `submit_lock` whether this node already signed a proposal for
-/// `mutation_id`, returning the guard so the caller's decision cannot race.
-pub(crate) async fn has_submitted(
-    host: &Host,
-    share: &RegisteredShare,
-    mutation_id: &uuid::Uuid,
-) -> Result<(bool, tokio::sync::OwnedMutexGuard<()>), ContributionError> {
-    let guard = submit_lock(&host.home, share.id.as_str())
-        .lock_owned()
-        .await;
-    let ledger = load_ledger(&host.home, share.id.as_str())?;
-    Ok((ledger.contains_key(&mutation_id.to_string()), guard))
-}
-
-pub(super) fn fits_proposal_ledger(
-    ledger: &ledger::Ledger,
-    key: &str,
-    digest: &str,
-) -> Result<(), ContributionError> {
-    fits_ledger(ledger, key, digest)
-}
-
-pub(super) fn proposal_submit_lock(home: &Path, database_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-    submit_lock(home, database_id)
-}
-
-/// Sign `value` as a proposal on this node's member stream.
 pub(super) fn author_proposal(
     host: &Host,
     database_id: &str,

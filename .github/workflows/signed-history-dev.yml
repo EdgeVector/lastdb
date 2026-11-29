@@ -95,7 +95,7 @@ jobs:
         run: |
           set -euo pipefail
           # The files the proofs depend on. This is the only list.
-          proofs='^(mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|signed_history_dev/|signed_history_client/|signed_history_materialize/|signed_history_relay_e2e/|app_identity_crypto/|cloud_backup_protocol/|database_policy/|vendor/laststore/|scripts/signed_history/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|lease_proof|lease_change_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|upgrade_proof|record_runs|record_ops)\.py$|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/registered_share/|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_cache|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|\.github/workflows/signed-history-dev\.yml$)'
+          proofs='^(mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|signed_history_dev/|signed_history_client/|signed_history_materialize/|signed_history_relay_e2e/|app_identity_crypto/|cloud_backup_protocol/|database_policy/|vendor/laststore/|scripts/signed_history/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|upgrade_proof|record_runs|record_ops)\.py$|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/registered_share/|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_cache|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|\.github/workflows/signed-history-dev\.yml$)'
           # The personal sync: its proofs, the log sync, the replay and spool code it imports, both relays.
           own='^(scripts/operations/personal_[^/]*|scripts/operations/record_(runs|ops)\.py|scripts/(harness|v1_records)\.py|scripts/benchmarks/node\.py|lastdb_node/environments\.json|lastdb_node/src/log_sync/.*|lastdb_node/src/registered_share/.*|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity|offline_home)\.rs|lastdb_node/src/(cloud|host|profile)(\.rs|/.*)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs|/.*)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs|/.*)|lastdb_node/src/exec/admin_routes\.rs|mutation_log/.*|relay_protocol/.*|relay_transfer/.*|reference_relay/.*|signed_history_relay_e2e/.*|app_identity_crypto/.*|cloud_backup_protocol/.*|vendor/laststore/.*|fold_db/crates/model/.*|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/.*|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs|/.*)|fold_db/crates/core/src/crypto\.rs|\.github/workflows/signed-history-dev\.yml)$'
           # Dispatch, the daily call and anything else run every proof.
@@ -449,73 +449,6 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  lease_nodes:
-    name: write leases on real nodes (reference_relay)
-    needs: scope
-    if: ${{ needs.scope.outputs.run == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: signed-history-shared-nodes
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build reference_relay, lastdbd and lastdb
-        run: |
-          set -euo pipefail
-          cargo build --locked -p reference_relay --bin reference_relay
-          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: Write leases, publisher, two writers and a reader on real nodes
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/lease-nodes"
-          mkdir -p "$OUT"
-          ./target/debug/reference_relay --listen 127.0.0.1:0 --data-dir "$OUT/relay-data" \
-            > "$OUT/relay.addr" 2> "$OUT/relay.stderr" &
-          RELAY_PID=$!
-          trap 'kill "$RELAY_PID" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 100); do
-            [[ -s "$OUT/relay.addr" ]] && break
-            sleep 0.1
-          done
-          ADDR="$(head -n1 "$OUT/relay.addr")"
-          [[ -n "$ADDR" ]] || { echo "reference_relay printed no address" >&2; exit 1; }
-          python3 scripts/operations/lease_proof.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --relay-url "http://${ADDR}" --revision "$GITHUB_SHA" \
-            --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: signed-history-lease-nodes-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/lease-nodes/proof.log
-            ${{ runner.temp }}/lease-nodes/relay.stderr
-            ${{ runner.temp }}/lease-nodes/nodes/summary.json
-            ${{ runner.temp }}/lease-nodes/nodes/*/node.log
-          retention-days: 7
-          if-no-files-found: warn
-      - name: Publish summary
-        if: always()
-        run: |
-          {
-            echo "## Signed history write leases on real nodes"
-            echo "Source: $GITHUB_SHA"
-            echo "Publisher, A, B, C: real lastdbd nodes on the reference relay. Direct writes under a lease, expiry, renewal, closing, reduced roles."
-            if [[ -f "${RUNNER_TEMP}/lease-nodes/nodes/summary.json" ]]; then
-              echo '```json'
-              cat "${RUNNER_TEMP}/lease-nodes/nodes/summary.json"
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
   personal_nodes:
     name: personal database on real nodes (reference_relay)
     needs: scope
@@ -772,7 +705,7 @@ jobs:
   complete:
     # The merge gate. Ruleset `signed-history-proofs-required` on main requires a check of this name.
     name: signed-history-proofs-complete
-    needs: [scope, proofs, relay_e2e, blob_stream, shared_nodes, lease_nodes, personal_nodes, existing_home, upgrade, deployed_relay, log_sync_relay_timeout]
+    needs: [scope, proofs, relay_e2e, blob_stream, shared_nodes, personal_nodes, existing_home, upgrade, deployed_relay, log_sync_relay_timeout]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

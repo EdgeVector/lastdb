@@ -32,10 +32,6 @@ mod device {
 mod history_store;
 mod incorporate;
 mod incorporate_publish;
-mod lease_member;
-mod lease_publish;
-mod lease_resign;
-pub(crate) mod lease_status;
 mod materialize;
 mod materialize_files;
 mod mirror;
@@ -63,7 +59,6 @@ use fold_db::schema::types::Schema;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
 pub(crate) use history_store::histories_for;
-pub(crate) use lease_member::{may_write_direct, mirror_received as mirror_received_write};
 pub(crate) use mirror::OwnedMutation;
 pub(crate) use owned_capture::{
     can_sign as owned_can_sign, fold_committed_for as fold_owned_committed,
@@ -76,8 +71,7 @@ pub(crate) use personal::{
     snapshot_status,
 };
 pub(crate) use proposal::{
-    has_submitted as share_write_submitted, status as share_write_status,
-    submit as submit_share_write, ContributionError,
+    status as share_write_status, submit as submit_share_write, ContributionError,
 };
 pub use relay::hung_relay_must_timeout;
 

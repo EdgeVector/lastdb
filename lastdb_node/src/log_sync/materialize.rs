@@ -35,8 +35,7 @@ pub(crate) fn store_for(host: &Host, database_id: &str) -> Option<Arc<FoldDB>> {
     }
 }
 
-/// Materialize `database_id`'s history winners and heal any `dirty_keys` left
-/// behind by a previously failed unsigned-write rollback.
+/// Materialize `database_id`'s history winners.
 ///
 /// A shared database this node owns captures its own writes. Its history first
 /// takes every entry the store committed, so no winner is older than the store,
@@ -78,24 +77,6 @@ async fn rematerialize_now(
     if history.owner().is_some() {
         apply_history_records(store, &history, home, database_id, client, sealer).await?;
     }
-    let dirty = histories.take_dirty_keys(database_id);
-    if dirty.is_empty() {
-        return Ok(());
-    }
-    if let Err(error) = reconcile(
-        store,
-        &history,
-        dirty.iter(),
-        home,
-        database_id,
-        client,
-        sealer,
-    )
-    .await
-    {
-        histories.restore_dirty_keys(database_id, dirty);
-        return Err(error);
-    }
     Ok(())
 }
 
@@ -116,65 +97,7 @@ async fn apply_history_records(
             signed_history_materialize::apply_history(store, history).await?;
         }
     }
-    let keys = excluded_keys(history);
-    if keys.is_empty() {
-        return Ok(());
-    }
-    reconcile(
-        store,
-        history,
-        keys.iter(),
-        home,
-        database_id,
-        client,
-        sealer,
-    )
-    .await
-}
-
-async fn reconcile<'a>(
-    store: &FoldDB,
-    history: &VerifiedHistory,
-    keys: impl IntoIterator<Item = &'a (String, String)>,
-    home: &Path,
-    database_id: &str,
-    client: Option<&RelayClient>,
-    sealer: Option<&Sealer>,
-) -> Result<(), String> {
-    match (client, sealer) {
-        (Some(client), Some(sealer)) => {
-            for (namespace, record_key) in keys {
-                if let Some(winner) = history
-                    .records()
-                    .get(&(namespace.clone(), record_key.clone()))
-                {
-                    materialize_files::apply_with_file(
-                        &materialize_files::FileApply {
-                            store,
-                            history,
-                            client,
-                            sealer,
-                            home,
-                            database_id,
-                        },
-                        namespace,
-                        record_key,
-                        winner,
-                    )
-                    .await?;
-                } else {
-                    signed_history_materialize::reconcile_keys(
-                        store,
-                        history,
-                        std::slice::from_ref(&(namespace.clone(), record_key.clone())),
-                    )
-                    .await?;
-                }
-            }
-            Ok(())
-        }
-        _ => signed_history_materialize::reconcile_keys(store, history, keys).await,
-    }
+    Ok(())
 }
 
 async fn apply_with_files(
@@ -211,56 +134,4 @@ async fn apply_with_files(
         materialize_files::apply_with_file(&ctx, namespace, record_key, winner).await?;
     }
     Ok(())
-}
-
-/// The record keys that entries excluded by a lease closing wrote.
-fn excluded_keys(history: &VerifiedHistory) -> std::collections::BTreeSet<(String, String)> {
-    history
-        .excluded_entries()
-        .into_iter()
-        .filter_map(|entry| {
-            history
-                .decode_data_entry(entry)
-                .map(|(namespace, payload)| (namespace, payload.record_key))
-        })
-        .collect()
-}
-
-/// Bring `store` back to the history at the keys of a write whose signed
-/// entries were not all confirmed. Returns `true` when every key was reconciled
-/// immediately; on failure, records `keys` in `dirty_keys` and schedules a
-/// materialization retry so the next sync turn heals them.
-pub(super) async fn revert_unsigned(
-    host: &Host,
-    database_id: &str,
-    store: &FoldDB,
-    keys: &[(String, String)],
-) -> bool {
-    let histories = super::histories_for(host);
-    let reverted = match histories.snapshot(database_id) {
-        // The history already holds what the store goes back to: a replay.
-        Ok(history) => {
-            let runtime = store.db_ops().native_runtime();
-            let reconcile = Box::pin(signed_history_materialize::reconcile_keys(
-                store, &history, keys,
-            ));
-            if runtime.captures_accepted() {
-                runtime.replay_accepted(reconcile).await
-            } else {
-                reconcile.await
-            }
-        }
-        Err(error) => Err(error),
-    };
-    if let Err(error) = reverted {
-        tracing::warn!(
-            target: "lastdbd::log_sync",
-            id = %database_id,
-            %error,
-            "an unsigned write could not be reverted to the history"
-        );
-        histories.mark_dirty_keys(database_id, keys);
-        return false;
-    }
-    true
 }

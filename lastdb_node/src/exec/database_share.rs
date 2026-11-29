@@ -5,9 +5,7 @@
 use super::*;
 use crate::host::owned;
 use crate::lastdb_uds::uds_router::method_not_allowed_response;
-use crate::log_sync::chain_error::ChainError;
 use crate::log_sync::CloudState;
-use serde_json::Value;
 use std::path::Path;
 
 const NO_ACCOUNT: &str = "this node has no cloud account";
@@ -36,14 +34,12 @@ fn cloud_failure(home: &Path, error: &str) -> ConfigError {
 
 pub(super) enum Route {
     Link,
-    Lease,
 }
 
 impl Route {
     pub(super) fn parse(path: &str) -> Option<Self> {
         match path {
             "share/link" => Some(Self::Link),
-            "lease" => Some(Self::Lease),
             _ => None,
         }
     }
@@ -56,9 +52,6 @@ pub(super) fn execute(
     host: &Host,
     selector: &str,
 ) -> UdsResponse {
-    if matches!(route, Route::Lease) {
-        return lease(req, ctx, host, selector);
-    }
     let entry = match owned::find_shareable(&host.home, selector) {
         Ok(entry) => entry,
         Err(message) => {
@@ -73,66 +66,6 @@ pub(super) fn execute(
     match (route, req.method.as_str()) {
         (Route::Link, "POST") => link(req, ctx, host, &entry),
         (Route::Link, _) => method_not_allowed_response("POST"),
-        (Route::Lease, _) => unreachable!("the lease route is answered above"),
-    }
-}
-
-/// `POST /api/databases/{id}/lease`. An empty body or `{}` reads the lease
-/// this node holds (and, for an owned database, the length it chose).
-/// `{"length_ms": N}` sets the lease length of an owned database and
-/// `{"length_ms": null}` clears it.
-fn lease(req: &UdsRequest, ctx: &AccessContext, host: &Host, selector: &str) -> UdsResponse {
-    if req.method != "POST" {
-        return method_not_allowed_response("POST");
-    }
-    let body = if req.body.is_empty() {
-        Some(serde_json::Map::new())
-    } else if req.body.len() > 256 {
-        None
-    } else {
-        match serde_json::from_slice::<Value>(&req.body) {
-            Ok(Value::Object(map)) if map.keys().all(|key| key == "length_ms") => Some(map),
-            _ => None,
-        }
-    };
-    let Some(body) = body else {
-        return error_response(400, "invalid lease request", ctx);
-    };
-    let result = match body.get("length_ms") {
-        None => crate::log_sync::lease_status::status(host, selector),
-        Some(Value::Null) => crate::log_sync::lease_status::set_length(host, selector, None),
-        Some(Value::Number(number)) => match number.as_u64() {
-            Some(length) => crate::log_sync::lease_status::set_length(host, selector, Some(length)),
-            None => return error_response(400, "length_ms must be a whole number", ctx),
-        },
-        Some(_) => return error_response(400, "length_ms must be a whole number or null", ctx),
-    };
-    match result {
-        Ok(value) => render(Ok(value), ctx),
-        Err(error) => render(Err(chain_host_error(&error)), ctx),
-    }
-}
-
-fn chain_host_error(error: &ChainError) -> HostError {
-    let reply = error.reply();
-    let code = reply.code.unwrap_or(match reply.status {
-        400 => "invalid_request",
-        403 => "forbidden",
-        404 => "not_found",
-        409 => "conflict",
-        503 => "unavailable",
-        _ => "internal_error",
-    });
-    let body = json!({
-        "ok": false,
-        "error": code,
-        "message": reply.message,
-    });
-    let built = HostError::structured(reply.status, reply.message, body);
-    if reply.retry {
-        built.with_retry_after(RETRY_AFTER_SECS)
-    } else {
-        built
     }
 }
 

@@ -1,4 +1,4 @@
-//! Stage one entry that is not a record or schema write, such as a grant, a lease or a
+//! Stage one entry that is not a record or schema write, such as a grant or a
 //! heads entry, as the next entry of this device's stream.
 //!
 //! The store does not build these entries. The caller signs the whole entry and the store

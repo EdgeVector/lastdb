@@ -109,8 +109,8 @@ carries `streams_steps` (the step names that passed, or `null`) and `blob_file_s
 - Roles used: `read` (the restoring node), `write` (a member), `revoked` (that member after the revoke). The
   publisher writes directly.
 - Grant and revoke: the publisher grants `write` to a member, the member reads the publisher stream, checks it with
-  AcceptEntry, and appends one proposal. A direct entry from the member must get HTTP 403, because only the
-  publisher signs direct entries. The publisher then appends an incorporation (a direct entry that cites the proposal)
+  AcceptEntry, and appends one proposal. A proposal from a `read` member, and a bundle entry and a `blob.put` from
+  a `submit` member, must get HTTP 403. Only the publisher signs entries that count. The publisher then appends an incorporation (a direct entry that cites the proposal)
   and a `revoke` grant. Once the revoke is stored, the member's next proposal `log.append` and `blob.put` must both
   get HTTP 403 (`grant_revoke_ok`). The member's proposal stays stored, and its record survives the restore because
   the publisher incorporated it.

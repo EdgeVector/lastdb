@@ -219,7 +219,7 @@ async fn run_submission(
 }
 
 /// One change to one record. An owned or personal database applies it; a
-/// received database applies or queues it by the lease (see `database_received`).
+/// received database queues it as a proposal (see `database_received`).
 async fn run_change(
     selector: &str,
     req: &UdsRequest,

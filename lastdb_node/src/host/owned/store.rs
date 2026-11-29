@@ -77,15 +77,12 @@ impl Tables {
             name: Some(args.name.to_owned()),
             kind: args.kind,
             spec: args.spec,
-            lease_length_ms: None,
         };
         if !matches!(args.source, Source::Fresh) {
             let state = self.read()?;
             if let Some(existing) = state.owned.iter().find(|row| row.id == entry.id) {
-                let mut same = entry.clone();
-                same.lease_length_ms = existing.lease_length_ms;
-                return if existing == &same {
-                    Ok(same)
+                return if existing == &entry {
+                    Ok(entry)
                 } else {
                     Err(OwnedError::AlreadyRegistered)
                 };

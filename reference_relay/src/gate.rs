@@ -1,7 +1,7 @@
 //! Relay-side access gating from the grant index (see `docs/designs/relay-protocol.md`).
 
 use mutation_log::{
-    verify_birth, verify_publisher_grant, DatabaseId, Hex32, NodeKey, Role, SignedEntry,
+    verify_birth, verify_publisher_grant, DatabaseId, Hex32, NodeKey, Role, SignedEntry, StreamKind,
 };
 use serde_json::Value;
 
@@ -112,14 +112,13 @@ fn authorize_member_entry(
         return Err(ApiError::forbidden("entries.node_key"));
     }
     let role = index.role_of(db, caller);
-    // The relay is a mailbox. A member holding submit or write may deposit
-    // data on its own stream, proposals and direct entries alike: the nodes
-    // decide what counts, and a direct entry no lease covers is stored and
-    // ignored. Bundles are for a member holding write. Lease entries and the
-    // other kinds are the publisher's alone.
+    // The relay is a mailbox, and only the publisher signs entries that count.
+    // A member holding submit or write deposits proposals on its own stream.
+    // Every other kind, and a member's direct entry, is the publisher's alone.
     let allowed = match entry {
-        SignedEntry::Data { .. } => matches!(role, Some(Role::Write | Role::Submit)),
-        SignedEntry::Bundle { .. } => role == Some(Role::Write),
+        SignedEntry::Data { body, .. } => {
+            body.stream == StreamKind::Proposal && matches!(role, Some(Role::Write | Role::Submit))
+        }
         _ => false,
     };
     if allowed {

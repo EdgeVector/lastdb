@@ -277,8 +277,7 @@ async fn rematerialize(
     }
     let lock = histories.write_lock(db.database_id);
     let _guard = lock.lock().await;
-    let has_work = histories.with_mut(db.database_id, |history| history.owner().is_some())?
-        || histories.has_dirty_keys(db.database_id);
+    let has_work = histories.with_mut(db.database_id, |history| history.owner().is_some())?;
     if !has_work {
         return Ok(());
     }

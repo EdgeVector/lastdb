@@ -15,7 +15,7 @@ Related: `signed-history-single-log.md` (the log and cursor), `relay-protocol.md
 | Fact | Owner | Rule |
 |---|---|---|
 | Does an entry count? | `AcceptEntry` in `mutation_log` | A function of the entry and the publisher's grants. Only the publisher's direct entries, bundles and publisher kinds change records. |
-| May a node deposit an entry? | Relay | The publisher, or a member holding `submit` or `write` that appends `data` (proposals, and direct entries that the nodes count only under a lease) to its own stream. |
+| May a node deposit an entry? | Relay | The publisher, or a member holding `submit` or `write` that appends proposal `data` entries to its own stream. |
 | Order and continuity | The device stream | Consecutive `writer_seq`, each naming the previous hash. |
 | A record's value, author and revision | History | The winner by Lamport position. The revision is the winning entry's hash. |
 | Who created a record | History | The writer of the earliest write by position. |
@@ -41,7 +41,7 @@ The owner's store captures its writes, as the personal database does.
 2. After the commit, the node takes the new entries into the history in memory and into `authored.json` (`owned_capture`), from the bytes the author kept when it signed them. The node does not read its own spool for this.
 3. The sender sends the spool through the personal sender (`personal::send_owned`). Before a batch goes out, its entries are taken into the history too, which covers a commit the node did not see end, such as one before a restart.
 
-A grant, a lease, a proposal decision and a `heads` entry are signed through the store as well, as an entry with no records (`append_log_entry`), so they share the one stream and its order.
+A grant, a proposal decision and a `heads` entry are signed through the store as well, as an entry with no records (`append_log_entry`), so they share the one stream and its order.
 
 Every shared database has a birth. A create without a key picks a random database key and salt and writes `log-sync/<id>/birth.json` (`database_birth::mint`). A create with an `Idempotency-Key` is a retry key: the database key seed is HKDF-SHA256 of the node seed with `info` `lastdb:shared-database:v1:keyed-seed:` and the key, the birth salt uses `...:keyed-salt:` and the key, and the birth is authored at time 0 (`database_birth::keyed`). A retry therefore returns the same database, and every device of the owner that uses the same key signs byte-identical births, so nothing equivocates.
 
@@ -90,7 +90,7 @@ These files belong to shared databases. The personal database uses none of them:
 
 ## What is not built
 
-- Member direct writes and leases in the node (the `lease` entry kind and its counting rule are in `mutation_log`; see `write-leases.md`). A grant entry still carries a `cutoffs` field because the signed bytes include it; nothing reads it.
+- Member direct writes. They are retired (design `design-lastdb-cloud-definitive`, decision D9): a member changes records only through proposals, and there is no `lease` entry kind. A grant entry still carries a `cutoffs` field because the signed bytes include it; nothing reads it.
 
 ## Files (built)
 
@@ -100,7 +100,7 @@ database. The file is sealed by that same database's read key, the same way.
 The only distinction in the log is that an entry shows it was written by a
 different user node and device id (one log per `(node_key, device_id)`).
 
-Direct writes (the publisher's `/v1/write`, and a lease member's direct write)
+The publisher's direct writes (`/v1/write`)
 may attach an external `file` and an `inline_file`. Authoring, sealing, staging,
 relay `blob_put` / `blob_get`, and apply all go through one path:
 `Sealer` + `record_files` + `seal_record_file`. There is no share-specific

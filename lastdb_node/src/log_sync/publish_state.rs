@@ -33,13 +33,13 @@ struct Attempt {
 }
 
 /// How long a member waits after the relay refused its uploads, unless the
-/// grants or leases change first.
+/// grants change first.
 const HOLD_MS: u64 = 30_000;
 
 /// Uploads of one database that the relay refused, and when to try again.
 struct Hold {
     until_ms: u64,
-    /// The grant and lease tips when the relay refused. A change retries at once.
+    /// The grant tip when the relay refused. A change retries at once.
     tip: Option<String>,
 }
 

@@ -4,7 +4,7 @@ use crate::entry::{DataBody, EntryHeader, SignedEntry};
 use crate::ids::EntryHash;
 use crate::payload::{decode_record_payload, MaterializedRecord, RecordPosition};
 
-use super::recompute::WriteMeta;
+use super::write_meta::WriteMeta;
 use super::VerifiedHistory;
 
 impl VerifiedHistory {
@@ -18,9 +18,6 @@ impl VerifiedHistory {
         match entry {
             SignedEntry::Data { header, body } => {
                 self.apply_data_effect(header, body, hash, position, is_publisher);
-            }
-            SignedEntry::Lease { header, body, .. } => {
-                self.note_lease(hash, position, header, body);
             }
             SignedEntry::Schema { header, body } => {
                 let Some((namespace, definition)) = self.open_schema(header, body) else {
@@ -65,7 +62,7 @@ impl VerifiedHistory {
         }
         let decls = self.schema_decls.entry(namespace.clone()).or_default();
         decls.insert(
-            crate::lease_book::pos_key(position),
+            super::write_meta::pos_key(position),
             super::SchemaDecl {
                 pos: position,
                 entry: hash,
@@ -94,10 +91,6 @@ impl VerifiedHistory {
         is_publisher: bool,
     ) {
         // Proposals count as content only after publisher incorporation.
-        // A member's direct entry counts under the lease it names.
-        if body.stream == crate::kinds::StreamKind::Direct && !is_publisher {
-            self.note_member_direct(header, hash);
-        }
         let Some((author, namespace, decoded)) = self.decoded_direct(header, body, is_publisher)
         else {
             if is_publisher
@@ -129,25 +122,21 @@ impl VerifiedHistory {
             WriteMeta {
                 position,
                 author,
-                entry: hash,
                 tombstone: decoded.value.is_empty(),
-                from_bundle: false,
             },
         );
-        if is_publisher || !self.excluded.contains(&hash) {
-            let write = MaterializedRecord {
-                position,
-                author,
-                entry: hash,
-                creator: author,
-                creator_position: position,
-                value: decoded.value,
-            };
-            self.merge_write(key, write, false);
-        }
+        let write = MaterializedRecord {
+            position,
+            author,
+            entry: hash,
+            creator: author,
+            creator_position: position,
+            value: decoded.value,
+        };
+        self.merge_write(key, write);
     }
 
-    /// Merge one whole-record write by payload. `from_bundle` marks a bundle's change.
+    /// Merge one whole-record write by payload.
     pub(crate) fn merge_data(
         &mut self,
         namespace: &str,
@@ -155,7 +144,6 @@ impl VerifiedHistory {
         position: RecordPosition,
         author: crate::ids::NodeKey,
         entry: EntryHash,
-        from_bundle: bool,
     ) {
         let Ok(decoded) = decode_record_payload(payload) else {
             return;
@@ -166,9 +154,7 @@ impl VerifiedHistory {
             WriteMeta {
                 position,
                 author,
-                entry,
                 tombstone: decoded.value.is_empty(),
-                from_bundle,
             },
         );
         let write = MaterializedRecord {
@@ -179,46 +165,12 @@ impl VerifiedHistory {
             creator_position: position,
             value: decoded.value,
         };
-        self.merge_write(key, write, from_bundle);
+        self.merge_write(key, write);
     }
 
-    /// Merge one whole-record write: the higher position wins. When a bundle
-    /// write and a non-bundle write meet and the bundle write loses, it is kept
-    /// aside, because a lease closing can take the other write back.
-    pub(crate) fn merge_write(
-        &mut self,
-        key: (String, String),
-        write: MaterializedRecord,
-        from_bundle: bool,
-    ) {
+    /// Merge one whole-record write: the higher position wins.
+    pub(crate) fn merge_write(&mut self, key: (String, String), write: MaterializedRecord) {
         let position = write.position;
-        let mut aside: Option<MaterializedRecord> = None;
-        if let Some(held) = self.records.get(&key) {
-            let held_bundle = self.is_bundle_write(&key, held.position);
-            if from_bundle != held_bundle {
-                let (bundle_at, other_at) = if from_bundle {
-                    (position, held.position)
-                } else {
-                    (held.position, position)
-                };
-                if !bundle_at.beats(other_at) {
-                    aside = Some(if from_bundle {
-                        write.clone()
-                    } else {
-                        held.clone()
-                    });
-                }
-            }
-        }
-        if let Some(candidate) = aside {
-            let better = self
-                .bundle_floor
-                .get(&key)
-                .is_none_or(|floor| candidate.position.beats(floor.position));
-            if better {
-                self.bundle_floor.insert(key.clone(), candidate);
-            }
-        }
         let (creator, creator_position) = self
             .active_creator(&key)
             .unwrap_or((write.author, position));
