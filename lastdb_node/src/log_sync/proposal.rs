@@ -118,6 +118,12 @@ pub(crate) async fn submit(
             Err(ContributionError::Conflict)
         };
     }
+    // The replica's grants decide first, as they decide `selfAccess`; the
+    // history, which signs the proposal, checks again.
+    let role = Box::pin(super::member_state(host, share)).await.role;
+    if !matches!(role, Some(Role::Submit | Role::Write)) {
+        return Err(ContributionError::Forbidden);
+    }
     canonicalize_proposed(host, share, &mut proposed).await?;
     let expected = history_expected(host, share, &proposed).await?;
     let value = envelope(&proposed, expected)?;
