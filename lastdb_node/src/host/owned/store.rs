@@ -25,9 +25,26 @@ pub(crate) struct CreateArgs<'a> {
     pub name: &'a str,
     pub kind: Kind,
     pub spec: Option<PublicationSpec>,
-    pub requested_id: Option<String>,
+    pub source: Source,
     pub reserved_ids: &'a [String],
 }
+
+/// Where the id of a new database comes from.
+pub(crate) enum Source {
+    /// A random database key: a new id and a random birth.
+    Fresh,
+    /// A retry key: the database key and the birth salt are derived from the
+    /// node seed and the key (`database_birth::keyed`), so a retry returns the
+    /// same database and every device of the owner signs the same birth.
+    Keyed(String),
+    /// A database another device of this owner created: the id only. This node
+    /// holds no birth material; the birth comes from the relay.
+    Join(String),
+}
+
+/// The id of a new database and, when this node makes the birth, its database
+/// key seed and the derived salt of a keyed create.
+type Resolved = (String, Option<(Zeroizing<[u8; 32]>, Option<[u8; 32]>)>);
 
 impl Tables {
     pub(crate) async fn lock_creating(&self) -> tokio::sync::MutexGuard<'_, ()> {
@@ -48,19 +65,13 @@ impl Tables {
         home: &Path,
         signer: Arc<Ed25519KeyPair>,
         args: CreateArgs<'_>,
-        mint_birth: impl FnOnce(&str, &[u8; 32]) -> Result<(), String>,
+        mint_birth: impl FnOnce(&str, &[u8; 32], Option<[u8; 32]>) -> Result<(), String>,
     ) -> Result<Entry, OwnedError> {
         if args.kind == Kind::Personal && args.spec.is_some() {
             return Err(OwnedError::InvalidSpec);
         }
         validate_create(args.name, args.spec.as_ref())?;
-        let (id, birth_seed) = if let Some(ref id) = args.requested_id {
-            mutation_log::DatabaseId::from_hex(id).map_err(|_| OwnedError::InvalidName)?;
-            (id.clone(), None)
-        } else {
-            let (id, seed) = self.allocate(args.name)?;
-            (id, Some(seed))
-        };
+        let (id, birth) = self.resolve_source(&args, &signer)?;
         let entry = Entry {
             id,
             name: Some(args.name.to_owned()),
@@ -68,7 +79,7 @@ impl Tables {
             spec: args.spec,
             lease_length_ms: None,
         };
-        if args.requested_id.is_some() {
+        if !matches!(args.source, Source::Fresh) {
             let state = self.read()?;
             if let Some(existing) = state.owned.iter().find(|row| row.id == entry.id) {
                 let mut same = entry.clone();
@@ -87,10 +98,35 @@ impl Tables {
         if args.reserved_ids.contains(&entry.id) {
             return Err(OwnedError::AlreadyRegistered);
         }
-        if let (Kind::Shareable, Some(seed)) = (entry.kind, &birth_seed) {
-            mint_birth(&entry.id, seed).map_err(|_| OwnedError::Unavailable)?;
+        if let (Kind::Shareable, Some((seed, salt))) = (entry.kind, &birth) {
+            mint_birth(&entry.id, seed, *salt).map_err(|_| OwnedError::Unavailable)?;
         }
         self.create_registered(home, signer, entry).await
+    }
+
+    fn resolve_source(
+        &self,
+        args: &CreateArgs<'_>,
+        signer: &Ed25519KeyPair,
+    ) -> Result<Resolved, OwnedError> {
+        match &args.source {
+            Source::Fresh => {
+                let (id, seed) = self.allocate(args.name)?;
+                Ok((id, Some((seed, None))))
+            }
+            Source::Keyed(key) => {
+                let node_seed = Zeroizing::new(signer.secret_key_bytes());
+                let keyed = crate::database_birth::keyed(&node_seed, key);
+                let db_key = app_identity_crypto::SigningKey::from_bytes(&keyed.seed);
+                let id = app_identity_crypto::hex_lower(&db_key.verifying_key().to_bytes());
+                mutation_log::DatabaseId::from_hex(&id).map_err(|_| OwnedError::Unavailable)?;
+                Ok((id, Some((keyed.seed, Some(keyed.salt)))))
+            }
+            Source::Join(id) => {
+                mutation_log::DatabaseId::from_hex(id).map_err(|_| OwnedError::InvalidName)?;
+                Ok((id.clone(), None))
+            }
+        }
     }
 
     async fn create_registered(

@@ -43,7 +43,9 @@ The owner's store captures its writes, as the personal database does.
 
 A grant, a lease, a proposal decision and a `heads` entry are signed through the store as well, as an entry with no records (`append_log_entry`), so they share the one stream and its order.
 
-A second publisher device under the same node key registers the shareable database with its 64-hex `Idempotency-Key` and no `birth.json`. Its store opens with capture, but it refuses writes ("sync first") until the birth pulled from the relay is in the history; then it signs on its own device stream.
+Every shared database has a birth. A create without a key picks a random database key and salt and writes `log-sync/<id>/birth.json` (`database_birth::mint`). A create with an `Idempotency-Key` is a retry key: the database key seed is HKDF-SHA256 of the node seed with `info` `lastdb:shared-database:v1:keyed-seed:` and the key, the birth salt uses `...:keyed-salt:` and the key, and the birth is authored at time 0 (`database_birth::keyed`). A retry therefore returns the same database, and every device of the owner that uses the same key signs byte-identical births, so nothing equivocates.
+
+A second publisher device under the same node key joins an existing database with `databaseId` on create and has no `birth.json`. Its store opens with capture, but it refuses writes and schema declarations with 503 `birth_pending` and `Retry-After` until the birth pulled from the relay is in the history; then it signs on its own device stream. No other owned shared database is ever without a birth, so no write is stored unsigned. A database made by an older build with an app-chosen id has no birth and is moved by a one-time copy into a new database.
 
 A store of a shared database written by an older build (an `authored.json` and no spool) does not open; copy its records to a new database.
 

@@ -16,9 +16,11 @@
 //! The entries also go into `authored.json`, as a cache from which a restart
 //! rebuilds the history. The spool is the record the relay receives.
 //!
-//! The birth of a database this device minted is signed on a stream of its own
-//! and taken into the history before the first entry. A second device of the
-//! owner pulls the birth from the relay, and its author learns it here.
+//! Every shared database this node creates has a birth: a random one, or one
+//! derived from the create's retry key. It is signed on a stream of its own and
+//! taken into the history before the first entry. A device that joined the
+//! database by id pulls the birth from the relay, and its author learns it here;
+//! until then its writes are refused with `birth_pending`.
 
 use std::path::Path;
 
@@ -120,24 +122,6 @@ pub(super) fn note_uploaded(host: &Host, database_id: &str, acked: u64) -> Resul
 /// True when the author of the database can sign: it knows the birth.
 pub(crate) fn can_sign(host: &Host, database_id: &str) -> bool {
     database_author::owned(&host.home, database_id).is_some_and(|author| author.birth().is_some())
-}
-
-/// True when `store` is a shared database this node owns whose author cannot
-/// sign yet: it was registered by id and the birth has not reached it. Such a
-/// database stays local, as before capture: a schema declaration is stored
-/// without an entry (see `schema_declare`), and a record write is refused.
-pub(crate) fn unborn_store(
-    host: &Host,
-    store: &std::sync::Arc<fold_db::fold_db_core::FoldDB>,
-) -> bool {
-    crate::host::owned::registered_databases(&host.home)
-        .iter()
-        .filter(|database| database.kind == "shareable")
-        .any(|database| {
-            super::materialize::store_for(host, &database.id)
-                .is_some_and(|held| std::sync::Arc::ptr_eq(&held, store))
-                && !can_sign(host, &database.id)
-        })
 }
 
 /// Accept the birth (when this device minted the database and the history has

@@ -12,6 +12,11 @@ use crate::lastdb_uds::uds_http::UdsResponse;
 
 /// The app API code of a write refused by a prepare-stop hold.
 pub(in crate::exec) const UPGRADING_CODE: &str = "upgrading";
+/// The app API code of a write to a joined shared database whose birth has not
+/// arrived from the relay yet.
+pub(in crate::exec) const BIRTH_PENDING_CODE: &str = "birth_pending";
+/// Seconds a caller waits before it retries a `birth_pending` write.
+const BIRTH_PENDING_RETRY_SECS: u64 = 5;
 
 const OWNER_VISIBLE_STATUSES: &[u16] = &[400, 401, 402, 403, 404, 409, 413, 422, 423, 503, 507];
 
@@ -118,6 +123,24 @@ impl HostError {
         )
         .with_code(UPGRADING_CODE)
         .with_retry_after(crate::prepare_stop::RETRY_AFTER_MS.div_ceil(1000))
+    }
+
+    /// The refusal of a write to a shared database this device joined by id
+    /// before its birth arrived from the relay. The sync loop pulls the birth;
+    /// the same write succeeds after it.
+    pub(in crate::exec) fn birth_pending() -> Self {
+        let message = "this database has no signed birth on this node yet; retry after sync";
+        Self::structured(
+            503,
+            message,
+            json!({
+                "error": BIRTH_PENDING_CODE,
+                "message": message,
+                "retry_after_ms": BIRTH_PENDING_RETRY_SECS * 1000,
+            }),
+        )
+        .with_code(BIRTH_PENDING_CODE)
+        .with_retry_after(BIRTH_PENDING_RETRY_SECS)
     }
 
     /// The body that a refusal carries as it is, when it has one.

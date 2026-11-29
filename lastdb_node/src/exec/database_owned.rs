@@ -41,32 +41,19 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     if let Err(error) = owned::validate_create(&body.name, spec.as_ref()) {
         return fail(error, ctx);
     }
-    let requested_id = match req.header("Idempotency-Key") {
-        None => None,
-        Some(key) if body.sharing_mode.as_deref() == Some("whole_database") => {
-            if mutation_log::DatabaseId::from_hex(key).is_ok() {
-                Some(key.to_owned())
-            } else {
-                return error_response(
-                    400,
-                    "whole-database creation uses a 64-hex database id idempotency key",
-                    ctx,
-                );
-            }
-        }
-        Some(_) => {
-            return error_response(
-                400,
-                "whole-database creation uses a 64-hex database id idempotency key",
-                ctx,
-            );
-        }
+    let source = match create_source(req, &body) {
+        Ok(source) => source,
+        Err(message) => return error_response(400, message, ctx),
     };
     let creating = host.owned.lock_creating().await;
     let Ok(_share_registry) = crate::share_link::lock_existing_registry(&host.home) else {
         return error_response(503, "database registry is unavailable", ctx);
     };
-    let reserved_ids = match share_conflict(host, &body.name, requested_id.as_deref(), ctx) {
+    let joined = match &source {
+        owned::Source::Join(id) => Some(id.as_str()),
+        _ => None,
+    };
+    let reserved_ids = match share_conflict(host, &body.name, joined, ctx) {
         Ok(ids) => ids,
         Err(response) => return response,
     };
@@ -80,11 +67,12 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
                 name: &body.name,
                 kind,
                 spec,
-                requested_id,
+                source,
                 reserved_ids: &reserved_ids,
             },
-            |id, seed| {
-                crate::log_sync::birth::mint(&host.home, id, host.keypair.public_key_bytes(), seed)
+            |id, seed, keyed_salt| {
+                let owner = host.keypair.public_key_bytes();
+                crate::log_sync::birth::mint(&host.home, id, owner, seed, keyed_salt)
             },
         )
         .await
@@ -97,6 +85,34 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         }
         Err(error) => fail(error, ctx),
     }
+}
+
+/// Where a create takes its database id from. A whole-database create may name
+/// a retry key in `Idempotency-Key`: the node derives the database and its birth
+/// from it, so a retry returns the same database. It may instead name the
+/// `databaseId` of a database another device of this owner created, to join it;
+/// that device has no birth material and takes the birth from the relay.
+fn create_source(req: &UdsRequest, body: &CreateBody) -> Result<owned::Source, &'static str> {
+    let whole = body.sharing_mode.as_deref() == Some("whole_database");
+    match (req.header("Idempotency-Key"), body.database_id.as_deref()) {
+        (None, None) => Ok(owned::Source::Fresh),
+        (Some(_), Some(_)) => Err("a join by databaseId takes no Idempotency-Key"),
+        (Some(_), None) if !whole => {
+            Err("an Idempotency-Key is allowed on a whole-database create")
+        }
+        (Some(key), None) if valid_create_key(key) => Ok(owned::Source::Keyed(key.to_owned())),
+        (Some(_), None) => Err("the Idempotency-Key of a create is 1 to 128 visible ASCII bytes"),
+        (None, Some(_)) if !whole => Err("databaseId is allowed on a whole-database create"),
+        (None, Some(id)) if mutation_log::DatabaseId::from_hex(id).is_ok() => {
+            Ok(owned::Source::Join(id.to_owned()))
+        }
+        (None, Some(_)) => Err("databaseId is a 64-hex database id"),
+    }
+}
+
+fn valid_create_key(key: &str) -> bool {
+    (1..=crate::database_birth::MAX_CREATE_KEY).contains(&key.len())
+        && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 pub(super) fn bind(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
@@ -278,6 +294,9 @@ struct CreateBody {
     kind: Option<String>,
     #[serde(default, rename = "sharingMode")]
     sharing_mode: Option<String>,
+    /// Join a whole database another device of this owner created.
+    #[serde(default, rename = "databaseId")]
+    database_id: Option<String>,
 }
 
 #[derive(Deserialize)]

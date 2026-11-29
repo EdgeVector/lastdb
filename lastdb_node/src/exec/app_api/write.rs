@@ -155,7 +155,6 @@ async fn run_timed(
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
         prepare_mutations(host, &mut mutations).await?;
-        let mut unsigned = false;
         let mut signed = if shared {
             super::write_signed::plan(&store, &mutations)?
         } else {
@@ -172,7 +171,7 @@ async fn run_timed(
                 .ok_or_else(|| HostError::internal("shared write is missing its database id"))?;
             super::write_signed::attach_files(host, &database_id, &store, &mut signed, &mutations)
                 .await?;
-            unsigned = super::write_signed::prepare_owned(
+            super::write_signed::prepare_owned(
                 host,
                 database.as_deref(),
                 &store,
@@ -180,18 +179,7 @@ async fn run_timed(
                 &mut mutations,
             )?;
         }
-        // A shared database whose birth this node does not have stores the write
-        // without a signed entry, as before capture.
-        let (receipt, phases) = if unsigned {
-            let runtime = store.db_ops().native_runtime();
-            runtime
-                .replay_accepted(Box::pin(measure_write_phases(commit_mutations(
-                    host, mutations,
-                ))))
-                .await
-        } else {
-            measure_write_phases(commit_mutations(host, mutations)).await
-        };
+        let (receipt, phases) = measure_write_phases(commit_mutations(host, mutations)).await;
         core = phases;
         let receipt = receipt.map_err(|error| name_conflict(error, &located))?;
         let revisions: Vec<Value> = receipt

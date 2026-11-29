@@ -586,7 +586,7 @@
           "409": "conflict. A share call with no cloud account is no_cloud_account.",
           "413": "too_large",
           "500": "internal. message is replaced with \"internal error\".",
-          "503": "busy. Status 423 and 429 are returned as 503. A share call on a database that is still enrolling is enrolling.",
+          "503": "busy. Status 423 and 429 are returned as 503. A share call on a database that is still enrolling is enrolling. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After.",
           "507": "internal. The status stays 507 and the storage message is kept."
         },
         "properties": {
@@ -601,6 +601,7 @@
               "too_large",
               "busy",
               "enrolling",
+              "birth_pending",
               "internal"
             ]
           },
@@ -964,12 +965,13 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action", "name"],
-        "description": "POST /api/databases. Shareable databases use sharingMode whole_database only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. It is a 64-character lowercase hex database id only when sharingMode is whole_database. Any other present key is invalid_request.",
+        "description": "POST /api/databases. Shareable databases use sharingMode whole_database only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. On a whole_database create it is a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. A key on any other create is invalid_request.",
         "properties": {
           "action": {"const": "create"},
           "name": {"type": "string"},
           "kind": {"type": "string", "enum": ["shareable", "personal"], "description": "Omit it for shareable."},
-          "sharingMode": {"const": "whole_database"}
+          "sharingMode": {"const": "whole_database"},
+          "databaseId": {"type": "string", "description": "A 64-character lowercase hex database id. Join a whole_database database another device of this owner created. Requires sharingMode whole_database and no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After."}
         }
       },
       "DatabasesAcceptLinkRequest": {

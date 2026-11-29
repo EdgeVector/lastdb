@@ -23,7 +23,7 @@ pub(crate) use registry::{
     find_shareable, find_shareable_database, registered_databases, registry_claims,
     validate_create, RegisteredDatabase,
 };
-pub(crate) use store::CreateArgs;
+pub(crate) use store::{CreateArgs, Source};
 
 /// AES content key for one owned sibling. Callers must not treat this as a
 /// signing seed.
