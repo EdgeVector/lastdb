@@ -1,8 +1,8 @@
 //! Signed-history grant actions of the `databases` extension.
 //!
-//! These answer from the folded signed chain on this node. They do not call
-//! an owner route and they do not reach any member service: grants exist only
-//! as publisher-signed `grant` entries.
+//! These answer from the signed-log rows this node's store keeps for the
+//! database. They do not call an owner route and they do not reach any member
+//! service: grants exist only as publisher-signed `grant` entries.
 
 use fold_db::access::AccessContext;
 use mutation_log::{Grantee, Hex32, Role};
@@ -14,7 +14,8 @@ use crate::exec::reply::{envelope, HostError};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::UdsResponse;
 use crate::log_sync::chain_error::ChainError;
-use crate::log_sync::{chain_grant, chain_read};
+use crate::log_sync::chain_grant;
+use crate::log_sync::chain_read::{self, View};
 
 const ACTIONS: [&str; 6] = [
     "grant",
@@ -43,10 +44,10 @@ pub(super) async fn run(
     let reply = match action {
         "grant" => Box::pin(grant(body, host)).await,
         "remove_member" => Box::pin(remove_member(body, host)).await,
-        "grants" => read(body, host, chain_read::grants),
-        "heads" => read(body, host, chain_read::heads),
-        "relays" => read(body, host, chain_read::relays),
-        _ => read(body, host, chain_read::bootstrap_relay),
+        "grants" => read(body, host, View::Grants).await,
+        "heads" => read(body, host, View::Heads).await,
+        "relays" => read(body, host, View::Relays).await,
+        _ => read(body, host, View::BootstrapRelay).await,
     }?;
     Ok(ok(&envelope(&reply, &ctx.user_id)))
 }
@@ -127,14 +128,12 @@ fn millis(body: &Map<String, Value>, field: &'static str) -> Result<Option<u64>,
     }
 }
 
-fn read(
-    body: &Map<String, Value>,
-    host: &Host,
-    view: fn(&Host, &str) -> Result<Value, ChainError>,
-) -> Result<Value, HostError> {
+async fn read(body: &Map<String, Value>, host: &Host, view: View) -> Result<Value, HostError> {
     allow(body, &["database"])?;
     let selector = database_id(body, host)?;
-    view(host, &selector).map_err(|error| refuse(&error))
+    chain_read::read(host, &selector, view)
+        .await
+        .map_err(|error| refuse(&error))
 }
 
 fn grantee(body: &Map<String, Value>) -> Result<Grantee, HostError> {

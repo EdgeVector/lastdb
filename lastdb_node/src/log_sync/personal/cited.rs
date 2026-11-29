@@ -1,24 +1,30 @@
-//! The rows a shared database's store keeps about the entries that later entries cite.
+//! The rows a shared database's store keeps about its signed entries.
 //!
-//! A member does not keep the owner's entries. It keeps, as signed-log rows under
-//! `share/`, only what verifying the entries after them needs. Each row commits in
-//! the transaction that writes the head row of the entry it describes, so after a
-//! restart the rows and the head rows agree.
+//! No node keeps the entries of a shared database. Its store keeps, as signed-log
+//! rows under `share/`, what verifying later entries, deciding proposals and
+//! answering the grant routes needs. A row about an entry another stream signed
+//! commits in the transaction that writes the head row of that entry
+//! (`incoming_kinds`); a row about an entry this device signs commits with the
+//! entry in the spool ([`authored_rows`], [`accepted_rows`], `proposal`). After a
+//! restart the rows, the head rows and the spool agree, and nothing is replayed.
+//! An owner device and a member's replica keep the same rows, with two
+//! differences: only an owner device keeps the inbox, and a member keeps decided
+//! rows only for its own proposals.
 //!
-//! The owner's store keeps the same rows. A grant or a decision an owner device
-//! signs stages its rows in the commit that puts the entry in the spool
-//! ([`authored_rows`], [`accepted_rows`]), and the birth row commits with the head
-//! row of the birth stream in the owner's send turn ([`keep_owned_birth`]). The owner's history still
-//! answers every read; the rows are written beside it.
-//!
-//! - `share/cited/birth`: the signed birth, which names the owner.
+//! - `share/cited/birth`: the signed birth, which names the owner. It commits with
+//!   the head row of the birth stream ([`keep_owned_birth`], `member_birth`).
 //! - `share/cited/<hash>`: the header stub of an owner grant or of a member
 //!   proposal: its position, the grant body, the proposal identity. Owner entries
 //!   cite the birth, grants and proposals, and no other entry.
 //! - `share/grant/<grantee>/<hash>`: each owner grant, with its `writer_seq` and
-//!   `authored_at_ms`. The rows rebuild the [`GrantBook`] the owner's history holds.
-//! - `share/decided/<hash>`: `published` or `not_accepted`, for a proposal of this node.
-//! - `share/relays`: the owner's relay list.
+//!   `authored_at_ms`. The rows rebuild the [`GrantBook`].
+//! - `share/inbox/<lamport>/<hash>`: an owner device only. A member proposal that
+//!   no owner device decided yet, whole, by order value. The decision deletes it
+//!   in its own commit, so a proposal is decided once.
+//! - `share/decided/<hash>`: `published` or `not_accepted`.
+//! - `share/mine/<mutation id>`: a member's own proposal, by idempotency key.
+//! - `share/relays` and `share/heads`: the owner's latest relay list and device
+//!   heads.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -26,8 +32,8 @@ use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::SchemaError;
 use mutation_log::{
-    entry_hash, AcceptedMeta, BookGrant, DeviceId, EntryHash, GrantBody, GrantBook, Grantee,
-    IncorporatedFrom, NodeKey, RecordPosition, RelayUrl, SignedEntry,
+    entry_hash, AcceptedMeta, BookGrant, DeviceHead, DeviceId, EntryHash, GrantBody, GrantBook,
+    Grantee, IncorporatedFrom, NodeKey, RecordPosition, RelayUrl, SignedEntry,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,10 +43,22 @@ use super::Ctx;
 pub(super) const BIRTH: &str = "share/cited/birth";
 /// The row of the owner's relay list.
 pub(super) const RELAYS: &str = "share/relays";
+/// The row of the owner's latest device heads.
+const HEADS: &str = "share/heads";
 const CITED: &str = "share/cited/";
 const GRANTS: &str = "share/grant/";
 const DECIDED: &str = "share/decided/";
+const INBOX: &str = "share/inbox/";
+const MINE: &str = "share/mine/";
 const PAGE: usize = 1000;
+
+/// A proposal this member signed, by its idempotency key.
+#[derive(Serialize, Deserialize)]
+pub(in crate::log_sync) struct Mine {
+    pub(in crate::log_sync) writer_seq: u64,
+    pub(in crate::log_sync) entry_hash: EntryHash,
+    pub(in crate::log_sync) body_sha256: String,
+}
 
 /// What a later entry needs of an entry it cites.
 #[derive(Serialize, Deserialize)]
@@ -171,11 +189,60 @@ pub(super) fn relays_row(relays: &[RelayUrl]) -> Result<LogRow, String> {
     })
 }
 
+/// The row of the owner's latest device heads.
+pub(super) fn heads_row(heads: &[DeviceHead]) -> Result<LogRow, String> {
+    Ok(LogRow {
+        key: HEADS.to_owned(),
+        value: Some(serde_json::to_vec(heads).map_err(|_| "cannot encode device heads")?),
+    })
+}
+
+fn inbox_key(lamport: u64, hash: &EntryHash) -> String {
+    format!("{INBOX}{lamport:020}/{}", hash.to_hex())
+}
+
+/// The inbox row of a member proposal an owner device read and has not decided.
+pub(super) fn inbox_row(proposal: &SignedEntry, hash: &EntryHash) -> Result<LogRow, String> {
+    Ok(LogRow {
+        key: inbox_key(proposal.header().lamport, hash),
+        value: Some(serde_json::to_vec(proposal).map_err(|_| "cannot encode a proposal")?),
+    })
+}
+
+/// The row that takes a decided proposal out of the inbox.
+pub(super) fn inbox_delete(lamport: u64, hash: &EntryHash) -> LogRow {
+    LogRow {
+        key: inbox_key(lamport, hash),
+        value: None,
+    }
+}
+
+/// The row of a proposal this member signed under the idempotency key `mutation_id`.
+fn mine_row(mutation_id: &str, mine: &Mine) -> Result<LogRow, String> {
+    Ok(LogRow {
+        key: format!("{MINE}{mutation_id}"),
+        value: Some(serde_json::to_vec(mine).map_err(|_| "cannot encode a proposal row")?),
+    })
+}
+
+/// The rows a proposal this member signs (hash `hash`) commits with in the
+/// replica's spool: its cited row, which this member's later reads of its own
+/// stream need, and its row under the idempotency key `mutation_id`.
+pub(in crate::log_sync) fn own_proposal_rows(
+    proposal: &SignedEntry,
+    hash: &EntryHash,
+    mutation_id: &str,
+    mine: &Mine,
+) -> Result<Vec<LogRow>, String> {
+    let meta = AcceptedMeta::of(proposal.clone(), false);
+    Ok(vec![cited_row(hash, &meta)?, mine_row(mutation_id, mine)?])
+}
+
 /// The rows an entry that an owner device signs (hash `hash`) leaves in the
 /// owner's store: the rows a member replica keeps for the same entry. A grant
 /// leaves its cited row and its grant row; a `heads` entry marks each proposal in
-/// `declined` `not_accepted` and keeps its cited row; a relay list leaves the
-/// relay row.
+/// `declined` `not_accepted`, keeps its cited row, takes it out of the inbox and
+/// keeps the device heads; a relay list leaves the relay row.
 pub(in crate::log_sync) fn authored_rows(
     entry: &SignedEntry,
     hash: &EntryHash,
@@ -186,11 +253,12 @@ pub(in crate::log_sync) fn authored_rows(
             let meta = AcceptedMeta::of(entry.clone(), true);
             Ok(vec![cited_row(hash, &meta)?, grant_row(hash, &meta)?])
         }
-        SignedEntry::Heads { .. } => {
-            let mut rows = Vec::with_capacity(declined.len().saturating_mul(2));
+        SignedEntry::Heads { body, .. } => {
+            let mut rows = Vec::with_capacity(declined.len().saturating_mul(3) + 1);
             for proposal in declined {
                 rows.extend(decision_rows(proposal, "not_accepted")?);
             }
+            rows.push(heads_row(&body.publisher_heads)?);
             Ok(rows)
         }
         SignedEntry::Relays { body, .. } => Ok(vec![relays_row(&body.relays)?]),
@@ -199,7 +267,7 @@ pub(in crate::log_sync) fn authored_rows(
 }
 
 /// The rows the owner write that accepts `proposal` stages with it: the
-/// proposal's cited row, and its decided row `published`.
+/// proposal's cited row, its decided row `published`, and its inbox row deleted.
 pub(in crate::log_sync) fn accepted_rows(proposal: &SignedEntry) -> Result<Vec<LogRow>, String> {
     decision_rows(proposal, "published")
 }
@@ -207,13 +275,20 @@ pub(in crate::log_sync) fn accepted_rows(proposal: &SignedEntry) -> Result<Vec<L
 fn decision_rows(proposal: &SignedEntry, outcome: &str) -> Result<Vec<LogRow>, String> {
     let hash = entry_hash(proposal).map_err(|error| error.to_string())?;
     let meta = AcceptedMeta::of(proposal.clone(), false);
-    Ok(vec![cited_row(&hash, &meta)?, decided_row(&hash, outcome)])
+    Ok(vec![
+        cited_row(&hash, &meta)?,
+        decided_row(&hash, outcome),
+        inbox_delete(proposal.header().lamport, &hash),
+    ])
 }
 
 /// Keep the birth of a shared database this node owns in its store, as a member
 /// replica keeps it: the birth row and the head row of the birth stream commit in
 /// one transaction. Writing it again changes nothing.
-pub(super) async fn keep_owned_birth(store: &FoldDB, birth: &SignedEntry) -> Result<(), String> {
+pub(in crate::log_sync) async fn keep_owned_birth(
+    store: &FoldDB,
+    birth: &SignedEntry,
+) -> Result<(), String> {
     let manager = store.mutation_manager();
     if manager
         .signed_log_row(BIRTH)
@@ -273,8 +348,8 @@ pub(super) async fn load(
     Ok(metas)
 }
 
-/// The signed birth this replica holds, once it learned it.
-pub(super) async fn birth(store: &FoldDB) -> Result<Option<SignedEntry>, String> {
+/// The signed birth this store holds, once it learned it.
+pub(in crate::log_sync) async fn birth(store: &FoldDB) -> Result<Option<SignedEntry>, String> {
     let Some(bytes) = store
         .mutation_manager()
         .signed_log_row(BIRTH)
@@ -316,9 +391,8 @@ fn grant_hash(key: &str) -> Result<EntryHash, String> {
         .ok_or_else(|| "a grant row key of this database is not valid".to_owned())
 }
 
-/// The grant book of the database, rebuilt from its grant rows: the same book
-/// the owner's history holds.
-pub(super) async fn grant_book(store: &FoldDB) -> Result<GrantBook, String> {
+/// The grant book of the database, rebuilt from its grant rows.
+pub(in crate::log_sync) async fn grant_book(store: &FoldDB) -> Result<GrantBook, String> {
     let stubs = grant_stubs(store).await?;
     Ok(GrantBook::from_grants(
         stubs
@@ -332,4 +406,74 @@ pub(super) async fn grant_book(store: &FoldDB) -> Result<GrantBook, String> {
 pub(super) async fn proposers(store: &FoldDB) -> Result<BTreeSet<String>, String> {
     let book = grant_book(store).await?;
     Ok(book.proposers().iter().map(NodeKey::to_hex).collect())
+}
+
+async fn row(store: &FoldDB, key: &str) -> Result<Option<Vec<u8>>, String> {
+    store
+        .mutation_manager()
+        .signed_log_row(key)
+        .await
+        .map_err(|error| failed(&error))
+}
+
+/// The undecided member proposals of an owner device's inbox, by order value.
+pub(in crate::log_sync) async fn inbox(store: &FoldDB) -> Result<Vec<SignedEntry>, String> {
+    let manager = store.mutation_manager();
+    let mut found = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let page = manager
+            .signed_log_rows(INBOX, after.as_deref(), PAGE)
+            .await
+            .map_err(|error| failed(&error))?;
+        let full = page.len() == PAGE;
+        for (key, value) in page {
+            found.push(
+                serde_json::from_slice(&value)
+                    .map_err(|_| "an inbox row of this database is not valid".to_owned())?,
+            );
+            after = Some(key);
+        }
+        if !full {
+            return Ok(found);
+        }
+    }
+}
+
+/// `published` or `not_accepted` for a decided proposal, `None` while it waits.
+pub(in crate::log_sync) async fn decided(
+    store: &FoldDB,
+    proposal: &EntryHash,
+) -> Result<Option<String>, String> {
+    let value = row(store, &format!("{DECIDED}{}", proposal.to_hex())).await?;
+    value
+        .map(|bytes| String::from_utf8(bytes).map_err(|_| "a decided row is not valid".to_owned()))
+        .transpose()
+}
+
+/// A proposal this member signed under the idempotency key `mutation_id`.
+pub(in crate::log_sync) async fn mine(
+    store: &FoldDB,
+    mutation_id: &str,
+) -> Result<Option<Mine>, String> {
+    row(store, &format!("{MINE}{mutation_id}"))
+        .await?
+        .map(|bytes| {
+            serde_json::from_slice(&bytes).map_err(|_| "a proposal row is not valid".to_owned())
+        })
+        .transpose()
+}
+
+/// The owner's latest relay list.
+pub(in crate::log_sync) async fn relays(store: &FoldDB) -> Result<Vec<RelayUrl>, String> {
+    row(store, RELAYS).await?.map_or(Ok(Vec::new()), |bytes| {
+        serde_json::from_slice(&bytes).map_err(|_| "the relay row is not valid".to_owned())
+    })
+}
+
+/// The owner's latest device heads.
+pub(in crate::log_sync) async fn heads(store: &FoldDB) -> Result<Vec<DeviceHead>, String> {
+    row(store, HEADS).await?.map_or(Ok(Vec::new()), |bytes| {
+        serde_json::from_slice(&bytes).map_err(|_| "the heads row is not valid".to_owned())
+    })
 }

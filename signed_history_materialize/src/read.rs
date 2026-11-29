@@ -32,6 +32,18 @@ pub async fn read_revision(
         .map(|stored| stored.revision))
 }
 
+/// Live revision and creator (`created_by`, a node key in hex) at `record_key`,
+/// or `None` when absent.
+pub async fn read_revision_and_creator(
+    store: &FoldDB,
+    namespace: &str,
+    record_key: &str,
+) -> Result<Option<(String, Option<String>)>, String> {
+    Ok(read_stored(store, namespace, record_key)
+        .await?
+        .map(|stored| (stored.revision, stored.created_by)))
+}
+
 /// Live alternate keys at `record_key`, or `None` when absent.
 pub async fn read_alternates(
     store: &FoldDB,

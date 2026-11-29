@@ -1,27 +1,35 @@
 //! Member proposals: signed `data` entries with `stream = proposal`.
 //!
 //! A member changes a database it received only by a proposal. A proposal never
-//! writes a record. It names the publisher grants this node holds in
-//! `seen_heads`, so AcceptEntry can fold the grant window and check that this
-//! key may propose. The publisher decides each proposal once: it incorporates
-//! it, or signs that it is not accepted.
+//! writes a record. The replica's store signs it as the next entry of this
+//! device's stream and puts it in the replica's spool, in one commit with its
+//! rows (`personal::cited`): its cited row and its row under the idempotency key.
+//! The member's turn sends it (`personal::shared_send`). It cites the birth and
+//! the newest grant to this member, so AcceptEntry can fold the grant window and
+//! check that this key may propose. The owner decides each proposal once: it
+//! incorporates it, or signs that it is not accepted. The replica keeps the
+//! decision as a decided row when it reads the owner's entry.
 
-mod ledger;
 mod parse;
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+
 use cloud_backup_protocol::Id;
+use fold_db::fold_db_core::mutation_manager::LogRow;
+use fold_db::fold_db_core::FoldDB;
+use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
 use mutation_log::{
-    author_data, data_record, DatabaseId, Grantee, NodeKey, StreamKind, VerifiedHistory,
+    author_data, data_record, entry_hash, AuthorCtx, DatabaseId, Grantee, SignedEntry, StreamKind,
 };
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-use ledger::{fits_ledger, submit_lock};
-use ledger::{load_ledger, store_ledger, Submitted};
 use parse::{canonicalize_proposed, envelope, parse, Proposed};
 
-use super::chain_author::{self, Target};
-use super::chain_error::ChainError;
+use super::chain_author::{self, head_of};
+use super::personal::cited::{self, Mine};
 use crate::host::Host;
 use crate::owner_seal::{seal_proposal, ProposalSlot};
 use crate::registered_share::{self, RegisteredShare};
@@ -50,12 +58,31 @@ impl std::fmt::Display for ContributionError {
     }
 }
 
-/// Name the expected record state in history terms.
-async fn history_expected(
-    host: &Host,
-    share: &RegisteredShare,
-    proposed: &Proposed,
-) -> Result<Value, ContributionError> {
+type SubmitLocks = Mutex<HashMap<(PathBuf, String), Arc<tokio::sync::Mutex<()>>>>;
+
+/// One submission of a database runs at a time, so one idempotency key signs once.
+fn submit_lock(home: &Path, database_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: LazyLock<SubmitLocks> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(
+        locks
+            .entry((home.to_path_buf(), database_id.to_owned()))
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+    )
+}
+
+async fn replica(host: &Host, share: &RegisteredShare) -> Result<Arc<FoldDB>, ContributionError> {
+    let id =
+        Id::try_from(share.id.as_str().to_owned()).map_err(|_| ContributionError::Unavailable)?;
+    registered_share::receiver_store(host, &id)
+        .await
+        .map_err(|_| ContributionError::Unavailable)
+}
+
+/// Name the expected record state by the stamp of the write that won the record
+/// on the replica. The owner's store keeps the same stamp for it. A revision the
+/// replica does not hold names no write, and the owner does not accept it.
+async fn expected_stamp(store: &FoldDB, proposed: &Proposed) -> Result<Value, ContributionError> {
     let kind = proposed.expected.get("type").and_then(Value::as_str);
     if proposed.mutation_type == "create" && kind == Some("absent") {
         return Ok(proposed.expected.clone());
@@ -69,36 +96,27 @@ async fn history_expected(
     ) else {
         return Err(ContributionError::Invalid);
     };
-    let id =
-        Id::try_from(share.id.as_str().to_owned()).map_err(|_| ContributionError::Unavailable)?;
-    let store = registered_share::receiver_store(host, &id)
-        .await
-        .map_err(|_| ContributionError::Unavailable)?;
-    let local = signed_history_materialize::read_revision(
-        &store,
-        &proposed.namespace,
-        &proposed.record_key,
-    )
-    .await
-    .map_err(|_| ContributionError::Unavailable)?;
-    let winner = if local.as_deref() == Some(revision) {
-        let key = (proposed.namespace.clone(), proposed.record_key.clone());
-        super::histories_for(host)
-            .with_mut(share.id.as_str(), |history| {
-                history
-                    .records()
-                    .get(&key)
-                    .map(|record| record.entry.to_hex())
-            })
+    let local =
+        signed_history_materialize::read_revision(store, &proposed.namespace, &proposed.record_key)
+            .await
+            .map_err(|_| ContributionError::Unavailable)?;
+    let stamp = if local.as_deref() == Some(revision) {
+        let key =
+            signed_history_materialize::key_value(store, &proposed.namespace, &proposed.record_key)
+                .map_err(|_| ContributionError::Invalid)?;
+        store
+            .mutation_manager()
+            .replay_winner_of(&proposed.namespace, &key)
+            .await
             .map_err(|_| ContributionError::Unavailable)?
     } else {
         None
     };
-    Ok(serde_json::json!({ "type": "entry", "entry": winner }))
+    Ok(serde_json::json!({ "type": "stamp", "stamp": stamp }))
 }
 
-/// Author the proposal for `mutation_id`, or find the one already authored.
-/// Returns its `writer_seq`, the submission sequence.
+/// Sign the proposal for `mutation_id` into the replica's spool, or find the one
+/// already signed. Returns its `writer_seq`, the submission sequence.
 pub(crate) async fn submit(
     host: &Host,
     share: &RegisteredShare,
@@ -108,152 +126,149 @@ pub(crate) async fn submit(
     let database_id = share.id.as_str();
     let mut proposed = parse(body)?;
     let digest = hex_digest(body);
-    let _guard = submit_lock(&host.home, database_id).lock_owned().await;
-    let mut ledger = load_ledger(&host.home, database_id)?;
+    let lock = submit_lock(&host.home, database_id);
+    let _guard = lock.lock().await;
+    let store = replica(host, share).await?;
     let key = mutation_id.to_string();
-    if let Some(done) = ledger.get(&key) {
+    if let Some(done) = cited::mine(&store, &key)
+        .await
+        .map_err(|_| ContributionError::Unavailable)?
+    {
         return if done.body_sha256 == digest {
             Ok(done.writer_seq)
         } else {
             Err(ContributionError::Conflict)
         };
     }
-    // The replica's grants decide first, as they decide `selfAccess`; the
-    // history, which signs the proposal, checks again.
-    let role = Box::pin(super::member_state(host, share)).await.role;
+    let birth = cited::birth(&store)
+        .await
+        .map_err(|_| ContributionError::Unavailable)?
+        .ok_or(ContributionError::Unavailable)?;
+    let identity = chain_author::identity_of(host).map_err(|_| ContributionError::Unavailable)?;
+    let book = cited::grant_book(&store)
+        .await
+        .map_err(|_| ContributionError::Unavailable)?;
+    let role = book
+        .state()
+        .role_at(&identity.node_key, super::chain_grant::now_ms());
     if !mutation_log::may_propose(role) {
         return Err(ContributionError::Forbidden);
     }
-    canonicalize_proposed(host, share, &mut proposed).await?;
-    let expected = history_expected(host, share, &proposed).await?;
+    let grant = book
+        .latest_for(Grantee::Member(identity.node_key))
+        .ok_or(ContributionError::Forbidden)?;
+    canonicalize_proposed(&store, &mut proposed)?;
+    let expected = expected_stamp(&store, &proposed).await?;
     let value = envelope(&proposed, expected)?;
-    fits_ledger(&ledger, &key, &digest)?;
-    let authored = author_proposal(
-        host,
-        database_id,
-        proposed.namespace,
-        &proposed.record_key,
-        &value,
-    )?;
-    if let Ok(pending) = super::history_store::pending_count(&host.home, database_id) {
-        super::publish_state::note_pending(database_id, pending);
-    }
-    ledger.insert(
-        key,
-        Submitted {
-            writer_seq: authored.writer_seq,
-            entry_hash: authored.entry_hash,
-            body_sha256: digest,
-        },
-    );
-    store_ledger(&host.home, database_id, &ledger)?;
-    Ok(authored.writer_seq)
-}
-
-pub(super) fn author_proposal(
-    host: &Host,
-    database_id: &str,
-    namespace: String,
-    record_key: &str,
-    value: &[u8],
-) -> Result<chain_author::Authored, ContributionError> {
-    let identity = chain_author::identity_of(host).map_err(|_| ContributionError::Unavailable)?;
-    let target = Target {
-        home: &host.home,
-        database_id,
-        identity: &identity,
-    };
     let database = DatabaseId::from_hex(database_id).map_err(|_| ContributionError::Unavailable)?;
-    chain_author::author_member(&super::histories_for(host), &target, |mut ctx, history| {
-        require_submitter(history, &identity.node_key)?;
-        let owner = history.owner().ok_or(ChainError::Unconfirmed)?;
-        if let Some((hash, lamport)) = history.birth_entry() {
-            ctx.cite(hash, lamport);
-        }
-        let (grant_hash, grant_lamport) = history
-            .latest_grant_for(Grantee::Member(identity.node_key))
-            .ok_or(ChainError::Forbidden(
-                "this member cannot submit this shared mutation",
-            ))?;
-        ctx.cite(grant_hash, grant_lamport);
-        // Sealed to the owner, not with the shared read key: no other member may
-        // read a proposal before the owner decides it.
-        let slot = ProposalSlot {
-            database,
-            owner,
-            node_key: ctx.node_key,
-            device_id: ctx.device_id,
-            writer_seq: ctx.next_writer_seq(),
+    let owner = birth.header().node_key;
+    let birth_cite = (
+        entry_hash(&birth).map_err(|_| ContributionError::Unavailable)?,
+        birth.header().lamport,
+    );
+    let at_least = birth_cite.1.max(grant.1).saturating_add(1);
+    let sign =
+        |previous: Option<&LocalEntry>, order: u64| -> Result<(SignedLocal, Vec<LogRow>), String> {
+            let stream_head = head_of(previous).map_err(|()| "a stream head has a bad hash")?;
+            let mut ctx = AuthorCtx {
+                database_id: database,
+                node_key: identity.node_key,
+                device_id: identity.device_id,
+                stream_head,
+                seen_heads: Vec::new(),
+                seen_lamports: Vec::new(),
+                authored_at_ms: order,
+            };
+            ctx.cite(birth_cite.0, birth_cite.1);
+            ctx.cite(grant.0, grant.1);
+            // Sealed to the owner, not with the shared read key: no other member may
+            // read a proposal before the owner decides it.
+            let slot = ProposalSlot {
+                database,
+                owner,
+                node_key: ctx.node_key,
+                device_id: ctx.device_id,
+                writer_seq: ctx.next_writer_seq(),
+            };
+            let body = seal_proposal(
+                &slot,
+                data_record(
+                    StreamKind::Proposal,
+                    proposed.namespace.clone(),
+                    &proposed.record_key,
+                    &value,
+                ),
+            )
+            .map_err(|_| "the proposal could not be sealed")?;
+            let entry = author_data(&ctx, &identity.signing_key, body)
+                .map_err(|_| "the proposal could not be signed")?;
+            if entry.header().lamport != order {
+                return Err("the proposal's order value is not the one the store gave".to_owned());
+            }
+            let hash = entry_hash(&entry).map_err(|_| "the proposal has no hash")?;
+            let mine = Mine {
+                writer_seq: entry.header().writer_seq,
+                entry_hash: hash,
+                body_sha256: digest.clone(),
+            };
+            let rows = cited::own_proposal_rows(&entry, &hash, &key, &mine)?;
+            let bytes = encode(&entry)?;
+            Ok((
+                SignedLocal {
+                    entry: bytes,
+                    hash: hash.to_hex(),
+                },
+                rows,
+            ))
         };
-        let body = seal_proposal(
-            &slot,
-            data_record(StreamKind::Proposal, namespace, record_key, value),
-        )
-        .map_err(|_| ChainError::Unconfirmed)?;
-        author_data(&ctx, &identity.signing_key, body).map_err(|_| ChainError::Unconfirmed)
-    })
-    .map_err(|error| contribution_error(&error))
+    // The engine's commit future is large; keep it off the caller's stack.
+    let appended = Box::pin(
+        store
+            .mutation_manager()
+            .append_log_entry("proposal", at_least, sign),
+    )
+    .await
+    .map_err(|error| {
+        tracing::warn!(target: "lastdbd::log_sync", %error, "a proposal was not committed");
+        ContributionError::Unavailable
+    })?;
+    let status = store.db_ops().native_runtime().accepted_status();
+    super::publish_state::note_pending(database_id, status.head.saturating_sub(status.acked));
+    super::wake::wake_loop();
+    Ok(appended.seq)
 }
 
-fn require_submitter(history: &VerifiedHistory, node_key: &NodeKey) -> Result<(), ChainError> {
-    // Pending entries mean the stream tip is not known yet: signing now could fork it.
-    if history.owner().is_none() || history.pending_len() > 0 {
-        return Err(ChainError::Unconfirmed);
-    }
-    if mutation_log::may_propose(
-        history
-            .grants()
-            .role_at(node_key, super::chain_grant::now_ms()),
-    ) {
-        Ok(())
-    } else {
-        Err(ChainError::Forbidden(
-            "this member cannot submit this shared mutation",
-        ))
-    }
-}
-
-fn contribution_error(error: &ChainError) -> ContributionError {
-    match error {
-        ChainError::Forbidden(_) => ContributionError::Forbidden,
-        _ => ContributionError::Unavailable,
-    }
+fn encode(entry: &SignedEntry) -> Result<Vec<u8>, String> {
+    serde_json::to_vec(entry).map_err(|_| "cannot encode a signed entry".to_owned())
 }
 
 pub(super) fn hex_digest(bytes: &[u8]) -> String {
     app_identity_crypto::hex_lower(&Sha256::digest(bytes))
 }
 
-/// `submitted`, `published`, `not_accepted`, or `unknown`, from local history.
+/// `submitted`, `published`, `not_accepted`, or `unknown`, from the replica's rows.
 ///
-/// `published`: a publisher data entry cites the proposal in
-/// `incorporated_from`. `not_accepted`: a publisher `heads` entry cites it. Both
-/// are final. `submitted`: the publisher has not decided, or its decision has
-/// not been pulled yet.
-pub(crate) fn status(
+/// `published`: an owner data entry cites the proposal in `incorporated_from`.
+/// `not_accepted`: an owner `heads` entry cites it. Both are final. `submitted`:
+/// the owner has not decided, or its decision has not been read yet.
+pub(crate) async fn status(
     host: &Host,
     share: &RegisteredShare,
     mutation_id: &uuid::Uuid,
 ) -> Result<&'static str, ContributionError> {
-    let database_id = share.id.as_str();
-    let ledger = load_ledger(&host.home, database_id)?;
-    let Some(done) = ledger.get(&mutation_id.to_string()) else {
+    let store = replica(host, share).await?;
+    let Some(done) = cited::mine(&store, &mutation_id.to_string())
+        .await
+        .map_err(|_| ContributionError::Unavailable)?
+    else {
         return Ok("unknown");
     };
-    let identity = chain_author::identity_of(host).map_err(|_| ContributionError::Unavailable)?;
-    let stream = VerifiedHistory::stream(identity.node_key, identity.device_id);
-    let histories = super::histories_for(host);
-    histories
-        .with_mut(database_id, |history| {
-            if history.proposal_incorporated(&stream, done.writer_seq) {
-                "published"
-            } else if history.proposal_declined(&done.entry_hash) {
-                "not_accepted"
-            } else if history.entry_hash_at(&stream, done.writer_seq) == Some(done.entry_hash) {
-                "submitted"
-            } else {
-                "unknown"
-            }
-        })
-        .map_err(|_| ContributionError::Unavailable)
+    let decided = cited::decided(&store, &done.entry_hash)
+        .await
+        .map_err(|_| ContributionError::Unavailable)?;
+    Ok(match decided.as_deref() {
+        Some("published") => "published",
+        Some("not_accepted") => "not_accepted",
+        _ => "submitted",
+    })
 }

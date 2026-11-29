@@ -318,34 +318,35 @@ pub fn counting_author(
     )
 }
 
-/// The record state a proposal expects.
+/// The record state a proposal expects. `W` names the write that won the
+/// record: a node names it by the stamp its store keeps for the record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProposalBase {
+pub enum ProposalBase<W> {
     /// The record does not exist.
     Absent,
-    /// The history entry that wrote the record. `None` names no entry, so it
-    /// never matches.
-    Entry(Option<EntryHash>),
+    /// The write that won the live record. `None` names no write, so it never
+    /// matches.
+    Record(Option<W>),
 }
 
 /// Whether the owner incorporates a proposal. `role` is the proposer's role at
-/// the proposal's order value; `winner` is the live record's winning entry and
+/// the proposal's order value; `winner` is the live record's winning write and
 /// its creator. A `write` grant may change any record. A `submit` grant may
 /// create a record and change one it created. The expected state must be the
-/// one the history holds.
+/// one the owner's store holds.
 #[must_use]
-pub fn proposal_may_write(
+pub fn proposal_may_write<W: PartialEq>(
     role: Option<Role>,
     proposer: &NodeKey,
-    expected: ProposalBase,
-    winner: Option<(EntryHash, NodeKey)>,
+    expected: ProposalBase<W>,
+    winner: Option<(W, NodeKey)>,
 ) -> bool {
     let Some(role @ (Role::Write | Role::Submit)) = role else {
         return false;
     };
     match (expected, winner) {
         (ProposalBase::Absent, None) => true,
-        (ProposalBase::Entry(Some(want)), Some((have, creator))) => {
+        (ProposalBase::Record(Some(want)), Some((have, creator))) => {
             want == have && (role == Role::Write || creator == *proposer)
         }
         _ => false,

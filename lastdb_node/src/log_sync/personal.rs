@@ -17,17 +17,18 @@
 //!   restart replays nothing.
 //!
 //! These steps make up the engine ([`engine`]), which runs for the store, database id and
-//! grant source that a `SyncDatabase` names, so one instance can run for each database.
+//! grant source that a `SyncDatabase` names, so one instance runs for each database.
 //!
-//! A shared database this node owns sends its spool the same way
-//! (`send_owned`): its store signs each write in the commit, and [`outgoing`]
-//! sends the entries. It takes no snapshot and no sweep, and the entries of the
-//! other streams come in through its signed history (`pull`).
+//! A shared database this node owns runs the same turn ([`owned_turn`]): its store signs
+//! each write in the commit, the receiver reads the other owner devices and the proposal
+//! streams of the members, and the inbox decides each proposal (`incorporate`). It takes no
+//! snapshot and no sweep yet.
 //!
 //! A shared database this node received is a replica ([`member_turn`]): the
 //! same reader applies the owner's entries to the replica store, with the read
-//! key of the invitation. Only the owner's entries count. The replica keeps, as
-//! rows beside the head rows, what verifying later entries needs (`cited`).
+//! key of the invitation. Only the owner's entries count. The replica's spool
+//! holds the proposals this member signs. Both keep, as rows beside the head rows,
+//! what verifying later entries and deciding proposals needs (`cited`).
 //!
 //! A new device and a restore are the same operation as an ordinary turn: the
 //! recovery phrase gives the node key, the personal database id and the read
@@ -49,11 +50,12 @@ mod incoming_kinds;
 mod member_birth;
 mod member_streams;
 mod outgoing;
+mod owned_turn;
 mod reclaim;
 mod reclaim_count;
 mod reclaim_state;
 mod reclaim_view;
-mod send_owned;
+mod shared_send;
 mod snapshot;
 mod snapshot_entry;
 mod snapshot_known;
@@ -64,8 +66,8 @@ mod snapshot_state;
 mod snapshot_upload;
 mod verify;
 
+pub(super) use owned_turn::owned_turn;
 pub(crate) use reclaim_state::last as last_reclaim;
-pub(super) use send_owned::send_owned;
 pub(crate) use snapshot_known::known as known_snapshot;
 pub(super) use snapshot_lane::stop as stop_snapshot_lane;
 pub use snapshot_restore::{install_newest_snapshot, SnapshotBase};
@@ -86,8 +88,8 @@ use mutation_log::{EntryHash, StreamHead};
 
 /// Node services used for one sync turn, paired with the database selected by its caller.
 pub(super) struct Ctx<'a> {
-    pub(super) host: &'a Host,
-    pub(super) target: Arc<SyncDatabase>,
+    pub(in crate::log_sync) host: &'a Host,
+    pub(in crate::log_sync) target: Arc<SyncDatabase>,
 }
 
 impl std::ops::Deref for Ctx<'_> {
@@ -193,26 +195,27 @@ pub(super) fn pending(host: &Host) -> bool {
     engine::pending_of(&host.home, &runtime, &database_id, true)
 }
 
-/// One turn of a shared database this node received: learn its birth once, then
-/// apply what the owner's streams hold that the replica does not. The result is
-/// the highest sequence number applied, or `None` before the birth is on the relay.
+/// One turn of a shared database this node received: learn its birth once, then run the
+/// engine's turn over the replica: apply what the owner's streams hold that the replica does
+/// not, and send the proposals in its spool. `Ok(false)` before the birth is on the relay.
 pub(super) async fn member_turn(
-    host: &Host,
+    host: &Arc<Host>,
     client: &RelayClient,
     share: &RegisteredShare,
-) -> Result<Option<u64>, String> {
+) -> Result<bool, String> {
+    let lock = engine::turn_lock(&host.home, share.id.as_str());
+    let _turn = lock.lock().await;
     let store = crate::registered_share::receiver_store(host, &share.id)
         .await
         .map_err(|error| error.to_string())?;
-    let Some(birth) = member_birth::learn(&store, client, share).await? else {
-        return Ok(None);
+    let publisher = share.publisher.as_str();
+    let Some(birth) = member_birth::learn(&store, client, share.id.as_str(), publisher).await?
+    else {
+        return Ok(false);
     };
-    let ctx = Ctx {
-        host,
-        target: Arc::new(SyncDatabase::member(host, share, store, birth)?),
-    };
-    let applied = Box::pin(incoming::run_member(&ctx, client)).await?;
-    Ok(Some(applied.tip))
+    let target = Arc::new(SyncDatabase::member(host, share, store, birth)?);
+    Box::pin(engine::turn_of(host, client, target)).await?;
+    Ok(true)
 }
 
 /// What the replica of a received database says: whether it holds the birth, and

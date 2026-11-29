@@ -7,11 +7,11 @@
 //! state of its own beyond one turn lock for each home and database id, so one instance can
 //! run for each database.
 //!
-//! Today the personal database is the only database that runs a whole turn here
-//! (`personal::turn`), and an owned shared database runs only its send step
-//! (`send_owned`) under the same lock. Stage 2.4 of `docs/designs/unified-sharing.md` runs
-//! [`turn_of`] for each shared database, with a [`SyncDatabase`] whose grant source reads
-//! the store's signed-log rows.
+//! Every database runs [`turn_of`]: the personal database (`personal::turn`), each shared
+//! database this node owns (`owned_turn`) and each one it received (`member_turn`). A
+//! shared database reads its grants from the store's signed-log rows. On an owner device the
+//! turn also decides the proposals its inbox holds and renews the grants that are due, after
+//! the read and before the send, so the decisions go up in the same turn.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,10 +19,10 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use fold_db::storage::disk_pack::PackRuntime;
 
-use super::database::Role;
+use super::database::{GrantSource, Role};
 use super::{
-    incoming, is_unborn_403, normalize_error, outgoing, reclaim, snapshot, snapshot_lane,
-    snapshot_state, Ctx, SyncDatabase,
+    incoming, is_unborn_403, normalize_error, outgoing, reclaim, shared_send, snapshot,
+    snapshot_lane, snapshot_state, Ctx, SyncDatabase,
 };
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -57,45 +57,62 @@ pub(super) async fn turn_of(
         outgoing::record_pre_send_error(&ctx, &error);
         return Err(error);
     }
-    let streams = match list_streams(&ctx, client).await {
-        Ok(streams) => streams.unwrap_or_default(),
-        Err(error) => {
-            outgoing::record_streams_error(&ctx, &error);
-            return Err(error);
+    let (streams, read) = match ctx.grants {
+        GrantSource::OwnerOnly => {
+            let streams = match list_streams(&ctx, client).await {
+                Ok(streams) => streams.unwrap_or_default(),
+                Err(error) => {
+                    outgoing::record_streams_error(&ctx, &error);
+                    return Err(error);
+                }
+            };
+            first_snapshot(&ctx, client).await?;
+            let read = incoming::run(&ctx, client, &streams).await;
+            (streams, read)
+        }
+        GrantSource::StoreRows => {
+            first_snapshot(&ctx, client).await?;
+            match shared_read(&ctx, client).await {
+                Ok(read) => read,
+                Err(error) => {
+                    outgoing::record_streams_error(&ctx, &error);
+                    return Err(error);
+                }
+            }
         }
     };
-    // A home that held data before it began to capture its writes names its first snapshot
-    // before anything else goes up: until it does, the spool is not read for upload.
-    if ctx.runtime.accepted_status().snapshot_required {
-        let first = if ctx.snapshots {
-            snapshot::run_first(&ctx, client).await
-        } else {
-            Err(NO_FIRST_SNAPSHOT.to_owned())
-        };
-        if let Err(error) = first {
-            outgoing::record_pre_send_error(&ctx, &error);
-            return Err(error);
-        }
-    }
     // Read the other streams and send this device's spool; neither side's error stops the
     // other, and a clean read never clears a failed or blocked upload.
-    let read = incoming::run(&ctx, client, &streams).await;
     match &read {
         Ok(applied) => {
-            ctx.host
-                .cloud_sync
-                .record_download(&ctx.database_id, Some(applied.tip), None, true);
+            ctx.host.cloud_sync.record_download(
+                &ctx.database_id,
+                Some(applied.tip),
+                None,
+                outgoing::owned(&ctx),
+            );
         }
         Err(err) => {
             ctx.host.cloud_sync.record_download(
                 &ctx.database_id,
                 None,
                 Some(normalize_error(err)),
-                true,
+                outgoing::owned(&ctx),
             );
         }
     }
-    let sent = outgoing::run(&ctx, client, &streams).await;
+    // An owner device decides the proposals it holds and renews the grants that are due, so
+    // the entries go up with this turn's send.
+    let moderated = if ctx.role == Role::Owner && read.is_ok() {
+        crate::log_sync::incorporate::moderate(&ctx, &streams).await
+    } else {
+        Ok(())
+    };
+    let sent = if ctx.role == Role::Member {
+        shared_send::member(&ctx, client, &streams).await
+    } else {
+        outgoing::run(&ctx, client, &streams).await
+    };
     // A sweep that is due or asked for runs after the send step: the relay then drops every
     // stored file that the newest snapshot and the entries after it do not name.
     let swept = if ctx.snapshots && sent.is_ok() {
@@ -111,7 +128,53 @@ pub(super) async fn turn_of(
     } else {
         Ok(())
     };
-    read.map(|_| ()).and(sent).and(swept).and(snapped)
+    read.map(|_| ())
+        .and(moderated)
+        .and(sent)
+        .and(swept)
+        .and(snapped)
+}
+
+/// A home that held data before it began to capture its writes names its first snapshot
+/// before anything else goes up: until it does, the spool is not read for upload.
+async fn first_snapshot(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(), String> {
+    if !ctx.runtime.accepted_status().snapshot_required {
+        return Ok(());
+    }
+    let first = if ctx.snapshots {
+        snapshot::run_first(ctx, client).await
+    } else {
+        Err(NO_FIRST_SNAPSHOT.to_owned())
+    };
+    if let Err(error) = &first {
+        outgoing::record_pre_send_error(ctx, error);
+    }
+    first
+}
+
+/// The read of a shared database: the owner's streams and the members' proposal streams,
+/// and the listing the send step uses. A relay that does not hold the birth yet answers
+/// `HTTP 403` to the owner's first device, whose first send puts the birth up: that is an
+/// empty relay, not an error.
+async fn shared_read(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+) -> Result<(Vec<RelayStream>, Result<incoming::Applied, String>), String> {
+    match incoming::run_shared(ctx, client).await {
+        Ok((applied, streams)) => Ok((streams, Ok(applied))),
+        Err(error) if ctx.role == Role::Owner && is_unborn_403(&error) => {
+            Ok((Vec::new(), Ok(incoming::Applied::default())))
+        }
+        Err(error) => {
+            // The send step still runs on what the relay holds of the owner's streams and
+            // this device's own.
+            let mut streams = client.streams(&ctx.database_id, &ctx.publisher_hex).await?;
+            if ctx.node_hex != ctx.publisher_hex {
+                streams.extend(client.streams(&ctx.database_id, &ctx.node_hex).await?);
+            }
+            Ok((streams, Err(error)))
+        }
+    }
 }
 
 /// Only the send step of a turn of `target`: list the streams and send what the spool holds.
