@@ -115,6 +115,15 @@ pub(super) async fn restore(
     if !same {
         return Err("the snapshot of this shared database holds another birth".into());
     }
+    // Opening the store made a new author for it. A device that joined the database by id has no
+    // birth of its own to give that author, so it signs only once the birth is bound again, as
+    // `owned_turn` binds it; without this its writes wait for the next turn (`birth_pending`).
+    if let Place::Owned = place {
+        let author = crate::database_author::owned(home, &id)
+            .ok_or("the restored store does not sign its writes on this node")?;
+        let hash = entry_hash(&birth).map_err(|error| error.to_string())?;
+        author.bind_birth(hash, birth.header().lamport);
+    }
     let target = match place {
         Place::Owned => SyncDatabase::owned(host, &id, store, birth)?,
         Place::Member(share) => SyncDatabase::member(host, share, store, birth)?,
