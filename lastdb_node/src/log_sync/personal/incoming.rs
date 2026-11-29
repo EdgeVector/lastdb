@@ -28,7 +28,7 @@ use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use mutation_log::{DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind};
 
 use super::body::{self, Change, RecordFile};
-use super::database::Role;
+use super::database::{GrantSource, Role};
 use super::verify::{self, Verdict};
 use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -172,13 +172,16 @@ async fn apply_entry(
 ) -> Result<bool, String> {
     let head = cursor.head.as_ref().map(super::chain_head).transpose()?;
     let (writer, device) = (&cursor.reader.writer, &cursor.reader.device);
-    let (verdict, cites) = if ctx.role == Role::Member {
-        let cites = cited::load(ctx, &entry.header().seen_heads).await?;
-        let verdict = verify::check_member(ctx, writer, device, head, entry, &cites)?;
-        (verdict, cites)
-    } else {
-        let verdict = verify::check(ctx, writer, device, head, entry)?;
-        (verdict, HashMap::new())
+    let (verdict, cites) = match ctx.grants {
+        GrantSource::ReplicaRows => {
+            let cites = cited::load(ctx, &entry.header().seen_heads).await?;
+            let verdict = verify::check_member(ctx, writer, device, head, entry, &cites)?;
+            (verdict, cites)
+        }
+        GrantSource::OwnerOnly => {
+            let verdict = verify::check(ctx, writer, device, head, entry)?;
+            (verdict, HashMap::new())
+        }
     };
     let hash = match verdict {
         Verdict::Next { hash } => hash,
@@ -187,10 +190,9 @@ async fn apply_entry(
     };
     let header = entry.header();
     let next = apply::head_of(header, &hash);
-    let rows = if ctx.role == Role::Member {
-        incoming_kinds::rows(ctx, entry, &hash, &cites)?
-    } else {
-        Vec::new()
+    let rows = match ctx.grants {
+        GrantSource::ReplicaRows => incoming_kinds::rows(ctx, entry, &hash, &cites)?,
+        GrantSource::OwnerOnly => Vec::new(),
     };
     match entry {
         SignedEntry::Data { body: data, .. } if data.stream == StreamKind::Direct => {

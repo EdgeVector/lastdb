@@ -39,6 +39,29 @@ pub(in crate::log_sync) struct SyncDatabase {
     pub(super) upload: Arc<UploadIdentity>,
     /// Whose database this is to this node.
     pub(super) role: Role,
+    /// Where the receiver finds the entries an incoming entry cites and the grants that count.
+    pub(super) grants: GrantSource,
+    /// True when the engine freezes snapshots of this database and sweeps the relay for it.
+    pub(super) snapshots: bool,
+}
+
+/// Where the receiver finds what `AcceptEntry` needs beyond the stream head: the entries
+/// an incoming entry cites and the grants in force. It is what makes the engine's check
+/// the check of one database.
+///
+/// Stage 2.4 of `docs/designs/unified-sharing.md` adds the source of a shared database on
+/// the personal machinery: the signed-log rows of its own store (birth, grants, undecided
+/// proposals, decisions) counted by the grant rules of `mutation_log`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::log_sync) enum GrantSource {
+    /// No grants: only the owner's key counts and an entry cites only the birth, which the
+    /// database names itself. The personal database, and an owned shared database, whose
+    /// engine only sends today.
+    OwnerOnly,
+    /// The rows a received replica keeps beside its head rows (`cited`): the entries that
+    /// later entries cite, the grants among them. Each applied entry writes its rows in the
+    /// transaction of its head row (`incoming_kinds`).
+    ReplicaRows,
 }
 
 /// What a database is to this node.
@@ -115,6 +138,8 @@ impl SyncDatabase {
             birth_hash,
             upload,
             role: Role::Personal,
+            grants: GrantSource::OwnerOnly,
+            snapshots: true,
         })
     }
 
@@ -175,6 +200,8 @@ impl SyncDatabase {
             birth_hash,
             upload,
             role: Role::Owner,
+            grants: GrantSource::OwnerOnly,
+            snapshots: false,
         })
     }
 
@@ -222,6 +249,8 @@ impl SyncDatabase {
             birth_hash,
             upload,
             role: Role::Member,
+            grants: GrantSource::ReplicaRows,
+            snapshots: false,
         })
     }
 }
