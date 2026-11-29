@@ -97,12 +97,17 @@ fn queue(
         println!("{}", kind.queued);
         return Ok(());
     }
-    wait_for(&socket, nonce, kind)
+    let database_id = reply["database_id"].as_str().unwrap_or_default();
+    wait_for(&socket, nonce, database_id, kind)
 }
 
-/// Wait until the daemon answered the request `nonce`, then print its report as JSON.
-fn wait_for(socket: &Path, nonce: &str, kind: &Queued) -> Result<(), String> {
-    let path = format!("/api/backup/snapshot?{}={nonce}", kind.nonce);
+/// Wait until the daemon answered the request `nonce` of the database `database_id`, then print
+/// its report as JSON.
+fn wait_for(socket: &Path, nonce: &str, database_id: &str, kind: &Queued) -> Result<(), String> {
+    let path = format!(
+        "/api/backup/snapshot?{}={nonce}&database={database_id}",
+        kind.nonce
+    );
     let status = format!("{} status", kind.label);
     let deadline = Instant::now() + SNAPSHOT_WAIT;
     loop {

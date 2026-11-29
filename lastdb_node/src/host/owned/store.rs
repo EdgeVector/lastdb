@@ -203,6 +203,25 @@ pub(super) async fn open(
     .map_err(|error| format!("open owned database {id}: {error}"))
 }
 
+/// Move the store files in `data` aside to `old`, then the files staged in `staged` into `data`.
+/// No store may be open on `data`. When the second move fails, the old files go back.
+pub(crate) fn swap_in(data: &Path, old: &Path, staged: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(old) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!(
+                "remove a store left from an earlier restore: {error}"
+            ));
+        }
+        _ => {}
+    }
+    std::fs::rename(data, old).map_err(|error| format!("move the old store aside: {error}"))?;
+    if let Err(error) = std::fs::rename(staged, data) {
+        let _ = std::fs::rename(old, data);
+        return Err(format!("move the restored store in: {error}"));
+    }
+    Ok(())
+}
+
 fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {
     let mut seed = Zeroizing::new([0u8; 32]);
     Hkdf::<Sha256>::new(Some(OWNED_CONTENT_DOMAIN), node_seed)

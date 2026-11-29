@@ -289,19 +289,23 @@ pub(crate) enum AppCommand {
 pub(crate) enum BackupCommand {
     Connect(BackupConnectArgs),
     Restore(BackupRestoreArgs),
-    /// Take a snapshot of the personal database now and name it on the relay.
+    /// Take a snapshot of the personal database, or of a shared database this node owns, now
+    /// and name it on the relay.
     Snapshot {
-        /// `personal` or its database id. Defaults to the personal database.
+        /// `personal` or its database id, or the id of a shared database this node owns.
+        /// Defaults to the personal database.
         #[arg(long)]
         database: Option<String>,
         /// Return after the snapshot entry is on the relay.
         #[arg(long)]
         wait: bool,
     },
-    /// Sweep the relay storage of the personal database now: the relay drops every stored
-    /// file that the newest snapshot and the entries after it do not name.
+    /// Sweep the relay storage of the personal database, or of a shared database this node
+    /// owns, now: the relay drops every entry the newest snapshot covers and every stored file
+    /// that the snapshot and the entries after it do not name.
     Reclaim {
-        /// `personal` or its database id. Defaults to the personal database.
+        /// `personal` or its database id, or the id of a shared database this node owns.
+        /// Defaults to the personal database.
         #[arg(long)]
         database: Option<String>,
         /// Return after the sweep, and print what the relay dropped and what it holds.

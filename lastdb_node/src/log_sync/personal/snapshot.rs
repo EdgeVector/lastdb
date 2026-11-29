@@ -1,4 +1,5 @@
-//! Take a snapshot of the personal database and name it on the relay.
+//! Take a snapshot of the personal database, or of a shared database on an owner device, and
+//! name it on the relay. A shared database has one snapshot, on its own snapshot stream.
 //!
 //! A snapshot is the checkpoint of the signed log. It is the native files of the
 //! store, frozen at one write boundary, and the stream positions that the store
@@ -102,7 +103,7 @@ pub(super) async fn run(
     let request = SNAPSHOT.waiting(home, &ctx.database_id);
     // A snapshot this device named and could not verify is taken again, as a due one is.
     if request.is_none()
-        && (known::waiting(home).is_some()
+        && (known::waiting(home, &ctx.database_id).is_some()
             || !(unverified(home, &ctx.database_id) || auto_due(ctx, client).await?))
     {
         return Ok(());
@@ -113,9 +114,11 @@ pub(super) async fn run(
         Ok(None) => return Ok(()),
         Err(error) => return failed(ctx, request.as_deref(), error),
     };
-    ctx.host
-        .cloud_sync
-        .mark_snapshot(SnapshotState::InProgress, Some("hashing the files".into()));
+    known::mark(
+        ctx,
+        SnapshotState::InProgress,
+        Some("hashing the files".into()),
+    );
     let (host, base) = (Arc::clone(host), client.base.clone());
     let target = Arc::clone(&ctx.target);
     let done_key = lane_key.clone();
@@ -141,7 +144,7 @@ async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<Str
     let client = match RelayClient::for_host(host, &base) {
         Ok(client) => client,
         Err(error) => {
-            host.cloud_sync.mark_snapshot(prior.0, prior.1);
+            known::mark(ctx, prior.0, prior.1);
             if let Some(nonce) = request.as_deref() {
                 SNAPSHOT.fail(&host.home, &ctx.database_id, nonce, &error);
             }
@@ -153,7 +156,7 @@ async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<Str
         Ok((report, fresh)) => {
             tracing::info!(target: "lastdbd::log_sync", seq = report.snapshot_seq, files = report.files, uploaded = report.uploaded_files, "snapshot published");
             if !fresh {
-                host.cloud_sync.mark_snapshot(prior.0, prior.1);
+                known::mark(ctx, prior.0, prior.1);
             }
             if let Some(nonce) = &request {
                 if let Err(error) =
@@ -164,7 +167,7 @@ async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<Str
             }
         }
         Err(error) => {
-            host.cloud_sync.mark_snapshot(prior.0, prior.1);
+            known::mark(ctx, prior.0, prior.1);
             let _ = failed(ctx, request.as_deref(), error.clone());
             if !error.starts_with(TOO_LARGE) {
                 tracing::warn!(target: "lastdbd::log_sync", %error, "snapshot failed");
@@ -199,7 +202,7 @@ fn same_relay(ctx: &Ctx<'_>, client: &RelayClient, last: &Last) -> bool {
     let want = known::origin(&client.base);
     match &last.relay {
         Some(saved) => saved == &want,
-        None => known::known(&ctx.host.home)
+        None => known::known(&ctx.host.home, &ctx.database_id)
             .and_then(|status| status.relay)
             .is_some_and(|saved| saved == want),
     }
@@ -209,14 +212,12 @@ fn same_relay(ctx: &Ctx<'_>, client: &RelayClient, last: &Last) -> bool {
 pub(super) async fn run_first(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(), String> {
     let request = SNAPSHOT.waiting(&ctx.host.home, &ctx.database_id);
     if request.is_none() {
-        if let Some(message) = known::waiting(&ctx.host.home) {
+        if let Some(message) = known::waiting(&ctx.host.home, &ctx.database_id) {
             return Err(message);
         }
     }
     let prior = ctx.host.cloud_sync.snapshot().snapshot;
-    ctx.host
-        .cloud_sync
-        .mark_snapshot(SnapshotState::InProgress, None);
+    known::mark(ctx, SnapshotState::InProgress, None);
     let outcome = run_first_inner(ctx, client).await;
     match outcome {
         Ok(report) => {
@@ -232,9 +233,7 @@ pub(super) async fn run_first(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(),
             if error.starts_with(TOO_LARGE) {
                 known::refused(ctx, &error);
             } else {
-                ctx.host
-                    .cloud_sync
-                    .mark_snapshot(prior.state, prior.message);
+                known::mark(ctx, prior.state, prior.message);
             }
             Err(error)
         }

@@ -22,12 +22,15 @@ struct TurnReport {
 }
 
 pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
-    // The status names the snapshot this node kept, before the first turn runs.
-    if let Some(snapshot) = super::known_snapshot(&host.home) {
-        host.cloud_sync.record_snapshot(snapshot);
-    }
-    if let Some(reclaim) = super::last_reclaim(&host.home) {
-        host.cloud_sync.record_reclaim(reclaim);
+    // The status names the snapshot of the personal database this node kept, before the first
+    // turn runs.
+    if let Ok(owner) = host.owned.owner() {
+        if let Some(snapshot) = super::known_snapshot(&host.home, &owner.id) {
+            host.cloud_sync.record_snapshot(snapshot);
+        }
+        if let Some(reclaim) = super::last_reclaim(&host.home, &owner.id) {
+            host.cloud_sync.record_reclaim(reclaim);
+        }
     }
     tokio::spawn(
         async move {
@@ -139,15 +142,18 @@ async fn one_turn(host: &Arc<Host>, base: &str) -> TurnReport {
 }
 
 /// True when any shared database this node owns still has entries in its spool past the
-/// relay's acknowledgement. A member's proposal wakes the loop when it is signed.
+/// relay's acknowledgement, or a snapshot request or a sweep waits. A member's proposal wakes
+/// the loop when it is signed.
 fn shareable_uploads_pending(host: &Host) -> bool {
     crate::host::owned::registered_databases(&host.home)
         .iter()
         .filter(|database| database.kind == "shareable")
-        .filter_map(|database| super::store_for(host, &database.id))
-        .any(|store| {
-            let status = store.db_ops().native_runtime().accepted_status();
-            status.head > status.acked && !status.gap && !status.snapshot_required
+        .any(|database| {
+            let spool = super::store_for(host, &database.id).is_some_and(|store| {
+                let status = store.db_ops().native_runtime().accepted_status();
+                status.head > status.acked && !status.gap && !status.snapshot_required
+            });
+            spool || super::personal::owned_requests_pending(host, &database.id)
         })
 }
 

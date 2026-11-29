@@ -47,8 +47,11 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
   databases/
     registry.json            the owned databases on this node: id, name, kind, spec
     <id>/data/               each owned sibling database's store (same run/cas layout, no sockets)
+    <id>/data.restore/       a shared database's restore installs the owner's snapshot here, then
+    <id>/data.old/           moves the store aside to data.old/ and the snapshot in; both go after it
   received-shares-v1/
     <id>/                    a received database registration, snapshot-absent, and replica/ store
+                             (replica.restore/ and replica.old/ while a restore runs, as above)
   data/
     laststore-pack-node-v1   [S] 37 bytes: format=15, home=disk-run, cas=disk-cas
     disk-run/                    the record store, one laststore run home (opened logged)
@@ -79,6 +82,7 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
       reclaim-last.json        what the relay held after the last sweep
       reclaim-named.json       `named` digest-to-length map plus multi-turn sweep `files` and `bytes` totals (legacy bare digest maps still accepted); retained while a multi-turn sweep continues and deleted when the sweep completes or stops with no unsettled digest
       reclaim-request, -result, -error
+      restore-pending          a shared database's store is being replaced by the owner's snapshot
 ```
 
 `commit-log/` and `accepted-files/` sit inside `disk-run/` beside `runs/` and
@@ -91,6 +95,15 @@ files of both run homes. It names nothing else.
 Every key comes from the node seed in `identity.key`, which is also what the
 recovery phrase encodes: the node key, the personal database id, the read key
 of each database, and the keys that seal the run files.
+
+A shared database's store seals its run files with the database's read key,
+which every member holds, so the owner's snapshot of it opens as a member's
+replica too. Its `snapshot` entries are on a stream of their own: the device id
+comes from the birth device and the database id, so every owner device and
+every member names the same stream. The files under `log-sync/<database id>/`
+that name a snapshot or a sweep are kept for a shared database on an owner
+device as for the personal database; `lastdb status` names only the personal
+database's.
 
 ## Device-only derived data (`data/local/`)
 

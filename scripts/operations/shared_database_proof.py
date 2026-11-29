@@ -18,6 +18,10 @@ proof follows the People "direct" recipe:
    other's write. Every node ends with one record and the same creator, whatever the order
    in which the two entries reached it. The two devices share the publisher key, so the
    step proves agreement on one creator, not a choice between two different writers.
+7. Data and schema entries on disk and on the relay are sealed.
+8. The publisher takes the one snapshot of the database and sweeps the relay. Member C, stopped
+   before the sweep, a third publisher device and a new member D restore from the snapshot,
+   read on, and converge; D then proposes (`shared_proof_restore.py`).
 
 A failure prints every proposal status and the entries the relay holds for the database.
 """
@@ -29,6 +33,7 @@ import secrets
 import subprocess
 import sys
 import time
+import types
 import uuid
 
 _OPS = Path(__file__).resolve().parent
@@ -38,6 +43,7 @@ from harness import send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 from shared_proof_steps import iter_entries, prove_concurrent_create, prove_sealed  # noqa: E402
+from shared_proof_restore import prove_restore  # noqa: E402
 
 APP = "relayproof"
 SCHEMA = "relayproof/Note"
@@ -206,7 +212,7 @@ def prove_keyed_create(pub, schema):
     print(f"keyed create: retry returned {keyed[:12]}..., born, declared and written", flush=True)
 
 
-def prove(pub, pub2, a, b, c, proposals, relay_data=None):
+def prove(pub, pub2, a, b, c, pub3, d, proposals, relay_data=None):
     members = (pub, a, b, c)
     all_nodes = (pub, pub2, a, b, c)
     pub.db = pub.act(action="create", name="circles", sharingMode="whole_database")["database"]["id"]
@@ -316,6 +322,9 @@ def prove(pub, pub2, a, b, c, proposals, relay_data=None):
     sealed = prove_sealed(all_nodes, relay_data, SCHEMA)
     print(f"7. sealed on disk and relay: {sealed}", flush=True)
     OUTCOMES["sealed"] = sealed
+    kit = types.SimpleNamespace(wait=wait, converge=converge, settle=settle, write_credentials=write_credentials,
+                                schema=SCHEMA, a_key=a.key, long_grant_ms=LONG_GRANT_MS, proposals=proposals)
+    OUTCOMES["restore"] = prove_restore(pub, pub3, c, d, all_nodes, kit)
 
 
 def main():
@@ -329,12 +338,13 @@ def main():
                         help="reference relay data dir; scanned so plaintext never reaches the relay")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    names = ("publisher", "publisher-2", "member-a", "member-b", "member-c")
+    names = ("publisher", "publisher-2", "member-a", "member-b", "member-c", "publisher-3", "member-d")
     members = [Member(name, args, args.output) for name in names]
     proposals, failure = {}, None
     try:
         members[0].start()
         copy_identity_key(members[0], members[1])
+        copy_identity_key(members[0], members[5])
         for member in members[1:]:
             member.start()
         prove(*members, proposals, relay_data=args.relay_data)

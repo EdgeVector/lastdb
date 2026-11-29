@@ -3,7 +3,8 @@
 //! The engine runs the personal database's machinery for the store, database id and grant
 //! source that a [`SyncDatabase`] names: the spool reader and sender (`outgoing`), the
 //! receiver that reads on from each stream's head row and applies with per-part stamps
-//! (`incoming`), and, for a database that takes them, snapshot and reclaim. It holds no
+//! (`incoming`), and, for a database that takes them (the personal database, and a shared
+//! database on an owner device), snapshot and reclaim. It holds no
 //! state of its own beyond one turn lock for each home and database id, so one instance can
 //! run for each database.
 //!
@@ -11,7 +12,8 @@
 //! database this node owns (`owned_turn`) and each one it received (`member_turn`). A
 //! shared database reads its grants from the store's signed-log rows. On an owner device the
 //! turn also decides the proposals its inbox holds and renews the grants that are due, after
-//! the read and before the send, so the decisions go up in the same turn.
+//! the read and before the send, so the decisions go up in the same turn, and then sweeps and
+//! publishes the database's snapshot as the personal database does.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -220,12 +222,15 @@ pub(super) fn pending_of(
     let status = runtime.accepted_status();
     status.head > status.acked
         || status.snapshot_required
-        // A request or sweep that waits behind a running snapshot does not wake the loop: it
-        // would spin until the upload ends. The end of the lane is the next turn.
-        || (snapshots
-            && !snapshot_lane::busy_for(&home.join("log-sync").join(database_id))
-            && (snapshot_state::requested(home, database_id)
-                || reclaim::pending(home, database_id)))
+        || (snapshots && requests_pending(home, database_id))
+}
+
+/// True while a snapshot request or a sweep of the database `database_id` in `home` waits for
+/// the sync loop. A request or sweep that waits behind a running snapshot does not wake the
+/// loop: it would spin until the upload ends. The end of the lane is the next turn.
+pub(super) fn requests_pending(home: &Path, database_id: &str) -> bool {
+    !snapshot_lane::busy_for(&home.join("log-sync").join(database_id))
+        && (snapshot_state::requested(home, database_id) || reclaim::pending(home, database_id))
 }
 
 /// A database that takes no snapshots cannot name a first one for writes made before it

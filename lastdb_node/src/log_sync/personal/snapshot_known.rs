@@ -1,13 +1,14 @@
 //! What this node knows about its newest snapshot, for `lastdb status`.
 //!
 //! `snapshot-known.json` is written beside `snapshot-last.json` when this device publishes a
-//! snapshot, and when a restore installs one. The daemon reads it at boot, so the status names
-//! the snapshot without a call to the relay. It is not part of the store, and it is not a
-//! source of truth: it only tells a person where the newest snapshot is.
+//! snapshot, and when a restore installs one. The daemon reads the personal database's at boot,
+//! so the status names the snapshot without a call to the relay. It is not part of the store,
+//! and it is not a source of truth: it only tells a person where the newest snapshot is. A shared
+//! database keeps its own in its folder; the node's status names only the personal database's.
 //!
-//! A refused snapshot is remembered here too, in memory only: after a relay refuses a file for
-//! its size, no new attempt starts for [`RETRY`] unless a person asks for one, because each
-//! attempt freezes the files and hashes all of them.
+//! A refused snapshot is remembered here too, in memory only, by home and database: after a
+//! relay refuses a file for its size, no new attempt starts for [`RETRY`] unless a person asks
+//! for one, because each attempt freezes the files and hashes all of them.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use mutation_log::{DeviceId, SnapshotThrough};
 
+use super::database::Role;
 use super::snapshot_state::file_of;
 use super::Ctx;
 use crate::host::cloud_sync::{SnapshotState, SnapshotStatus};
@@ -26,7 +28,7 @@ const LIMIT: usize = 64 * 1024;
 /// How long a snapshot that a relay refused for size waits before the next automatic attempt.
 const RETRY: Duration = Duration::from_secs(10 * 60);
 
-type RefusedMap = HashMap<PathBuf, (Instant, String)>;
+type RefusedMap = HashMap<(PathBuf, String), (Instant, String)>;
 
 static REFUSED: LazyLock<Mutex<RefusedMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -71,21 +73,26 @@ pub(super) fn record(ctx: &Ctx<'_>, taken: &Taken<'_>) {
     if let Err(error) = written {
         tracing::warn!(target: "lastdbd::log_sync", %error, "the snapshot record for status could not be saved");
     }
-    clear_refusal(&ctx.host.home);
-    ctx.host.cloud_sync.record_snapshot(status);
+    clear_refusal(&ctx.host.home, &ctx.database_id);
+    if ctx.role == Role::Personal {
+        ctx.host.cloud_sync.record_snapshot(status);
+    }
 }
 
-/// The snapshot recorded in `home`, if any. The personal database is the one database with
-/// such a record, so the folders under `log-sync` are the whole search.
-pub(crate) fn known(home: &Path) -> Option<SnapshotStatus> {
-    let dirs = std::fs::read_dir(home.join("log-sync")).ok()?;
-    dirs.flatten()
-        .filter_map(|dir| {
-            disk::read_limited(&dir.path().join(FILE), LIMIT)
-                .ok()
-                .flatten()
-        })
-        .find_map(|bytes| serde_json::from_slice(&bytes).ok())
+/// Show `state` as the snapshot state in the status of the node. The node's status names the
+/// personal database's snapshot only, so a shared database's snapshot leaves it as it is.
+pub(super) fn mark(ctx: &Ctx<'_>, state: SnapshotState, message: Option<String>) {
+    if ctx.role == Role::Personal {
+        ctx.host.cloud_sync.mark_snapshot(state, message);
+    }
+}
+
+/// The snapshot recorded in `home` for the database `database_id`, if any.
+pub(crate) fn known(home: &Path, database_id: &str) -> Option<SnapshotStatus> {
+    let bytes = disk::read_limited(&file_of(home, database_id, FILE), LIMIT)
+        .ok()
+        .flatten()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// The origin (scheme, host and port) of a relay URL. Another URL form is kept as it is.
@@ -100,22 +107,24 @@ pub(super) fn origin(base: &str) -> String {
 /// attempts for [`RETRY`].
 pub(super) fn refused(ctx: &Ctx<'_>, message: &str) {
     tracing::warn!(target: "lastdbd::log_sync", %message, "snapshot cannot be published");
-    lock().insert(ctx.host.home.clone(), (Instant::now(), message.to_owned()));
-    ctx.host
-        .cloud_sync
-        .mark_snapshot(SnapshotState::Blocked, Some(message.to_owned()));
+    lock().insert(
+        (ctx.host.home.clone(), ctx.database_id.clone()),
+        (Instant::now(), message.to_owned()),
+    );
+    mark(ctx, SnapshotState::Blocked, Some(message.to_owned()));
 }
 
-/// The message of a refusal that is still recent for `home`, so no attempt should start yet.
-pub(super) fn waiting(home: &Path) -> Option<String> {
+/// The message of a refusal of a snapshot of `database_id` that is still recent for `home`, so no
+/// attempt should start yet.
+pub(super) fn waiting(home: &Path, database_id: &str) -> Option<String> {
     lock()
-        .get(home)
+        .get(&(home.to_path_buf(), database_id.to_owned()))
         .filter(|(at, _)| at.elapsed() < RETRY)
         .map(|(_, message)| message.clone())
 }
 
-fn clear_refusal(home: &Path) {
-    lock().remove(home);
+fn clear_refusal(home: &Path, database_id: &str) {
+    lock().remove(&(home.to_path_buf(), database_id.to_owned()));
 }
 
 fn lock() -> std::sync::MutexGuard<'static, RefusedMap> {

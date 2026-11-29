@@ -41,7 +41,9 @@ pub(in crate::log_sync) struct SyncDatabase {
     pub(in crate::log_sync) role: Role,
     /// Where the receiver finds the entries an incoming entry cites and the grants that count.
     pub(in crate::log_sync) grants: GrantSource,
-    /// True when the engine freezes snapshots of this database and sweeps the relay for it.
+    /// True when the engine freezes snapshots of this database and sweeps the relay for it:
+    /// the personal database, and a shared database on an owner device. A member publishes
+    /// no snapshot; it restores from the owner's.
     pub(in crate::log_sync) snapshots: bool,
 }
 
@@ -159,9 +161,11 @@ impl SyncDatabase {
         }
         let birth_hash = entry_hash(&birth_entry).map_err(|error| error.to_string())?;
         let birth = AcceptedMeta::of(birth_entry.clone(), true);
-        // The birth device names the stream that holds only the birth. A shared
-        // database has no snapshot stream yet; the field names the birth stream too.
+        // The birth device names the stream that holds only the birth. The snapshot
+        // stream is another stream of the owner, named from it.
         let birth_device = birth_entry.header().device_id;
+        let snapshot_device =
+            crate::database_birth::shared_snapshot_device(birth_device, database_id);
         let node_hex = identity.node_key.to_hex();
         let device_hex = identity.device_id.to_hex();
         let upload = upload_identity(database_id, &node_hex, &device_hex)?;
@@ -172,8 +176,8 @@ impl SyncDatabase {
             ),
             publisher_hex: node_hex.clone(),
             birth_device_hex: birth_device.to_hex(),
-            snapshot_device: birth_device,
-            snapshot_device_hex: birth_device.to_hex(),
+            snapshot_device,
+            snapshot_device_hex: snapshot_device.to_hex(),
             own_stream: format!("{node_hex}:{device_hex}"),
             runtime: store.db_ops().native_runtime(),
             store,
@@ -188,7 +192,7 @@ impl SyncDatabase {
             upload,
             role: Role::Owner,
             grants: GrantSource::StoreRows,
-            snapshots: false,
+            snapshots: true,
         })
     }
 
@@ -214,6 +218,10 @@ impl SyncDatabase {
         let birth_hash = entry_hash(&birth_entry).map_err(|error| error.to_string())?;
         let birth = AcceptedMeta::of(birth_entry.clone(), true);
         let birth_device = birth_entry.header().device_id;
+        // The member reads the owner's snapshot from this stream when it restores, and
+        // does not read it as an ordinary stream.
+        let snapshot_device =
+            crate::database_birth::shared_snapshot_device(birth_device, database_id);
         let node_hex = identity.node_key.to_hex();
         let device_hex = identity.device_id.to_hex();
         let upload = upload_identity(database_id, &node_hex, &device_hex)?;
@@ -221,8 +229,8 @@ impl SyncDatabase {
             sealer: Sealer::for_read_key(database, read_key),
             publisher_hex,
             birth_device_hex: birth_device.to_hex(),
-            snapshot_device: birth_device,
-            snapshot_device_hex: birth_device.to_hex(),
+            snapshot_device,
+            snapshot_device_hex: snapshot_device.to_hex(),
             own_stream: format!("{node_hex}:{device_hex}"),
             runtime: store.db_ops().native_runtime(),
             store,

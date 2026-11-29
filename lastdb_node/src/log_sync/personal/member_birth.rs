@@ -13,7 +13,7 @@ use fold_db::fold_db_core::FoldDB;
 use mutation_log::{entry_hash, verify_birth, DatabaseId, SignedEntry};
 
 use super::cited;
-use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
+use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
 
 /// The signed birth of `database_id` by `publisher` (hex): from its row, or from the
 /// relay the first time. `None` while the relay holds no birth this node may read.
@@ -38,9 +38,16 @@ pub(super) async fn learn(
         if head.is_some() || stream.writer != publisher {
             continue;
         }
-        let (entries, _) = client
+        let (entries, _) = match client
             .read(database_id, publisher, Some(&stream.device_id), 1, None, 1)
-            .await?;
+            .await
+        {
+            Ok(read) => read,
+            // The relay dropped the first entries of this stream after a snapshot. The birth
+            // stream keeps its birth, so this is not it.
+            Err(error) if error.contains(BEHIND_THE_TRIM) => continue,
+            Err(error) => return Err(error),
+        };
         let Some(entry) = entries.into_iter().next() else {
             continue;
         };

@@ -54,8 +54,8 @@ const REFUSED_TURNS: u32 = 30;
 /// Why the sweep stopped trying, as the status and the answer to a request say it.
 const REFUSED: &str = "the relay refused every drop: a stream of this database kept changing, or it holds an entry above its head. The next snapshot tries again, and so does `lastdb backup reclaim`";
 
-/// Turns in a row that ended with a refused or incomplete pass, for each home.
-static REFUSALS: LazyLock<Mutex<HashMap<PathBuf, u32>>> =
+/// Turns in a row that ended with a refused or incomplete pass, for each home and database.
+static REFUSALS: LazyLock<Mutex<HashMap<(PathBuf, String), u32>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 enum Pass {
@@ -101,7 +101,7 @@ pub(super) async fn run(
     }
     let outcome = sweep(ctx, client, due.as_ref(), request.is_some()).await;
     if !matches!(outcome, Ok(Pass::Refused(_) | Pass::Incomplete { .. })) {
-        refusals().remove(home);
+        refusals().remove(&(home.clone(), database_id.clone()));
     }
     match outcome {
         Ok(Pass::Done(status)) => {
@@ -158,17 +158,17 @@ fn retry_or_stop(
     request: Option<&str>,
     reason: &str,
 ) {
-    let home = &ctx.host.home;
+    let key = (ctx.host.home.clone(), ctx.database_id.clone());
     let turns = {
         let mut refusals = refusals();
-        let turns = refusals.entry(home.clone()).or_insert(0);
+        let turns = refusals.entry(key.clone()).or_insert(0);
         *turns += 1;
         *turns
     };
     if turns < REFUSED_TURNS {
         return;
     }
-    refusals().remove(home);
+    refusals().remove(&key);
     stop(ctx, client, snapshot_seq, request, reason);
 }
 
@@ -187,7 +187,7 @@ fn stop(
     state::hold(ctx, &client.base, snapshot_seq, reason);
 }
 
-fn refusals() -> std::sync::MutexGuard<'static, HashMap<PathBuf, u32>> {
+fn refusals() -> std::sync::MutexGuard<'static, HashMap<(PathBuf, String), u32>> {
     REFUSALS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
