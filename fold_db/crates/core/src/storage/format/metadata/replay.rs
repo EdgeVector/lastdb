@@ -3,8 +3,11 @@
 //! Each record has up to three stamp rows: `winner` is the stamp of the newest
 //! write of its fields, `file-winner` of the newest write that set or cleared
 //! its file, and `inline-winner` the same for its inline file. A delete is the
-//! newest write of all three. A schema has `winner` for its newest put or drop
-//! and `drop-winner` for its newest drop.
+//! newest write of all three. Two more rows name the record's creator:
+//! `delete-winner` is the stamp of its newest delete, and `created` holds the
+//! lowest stamp of a write above that delete and the writer of that write. A
+//! schema has `winner` for its newest put or drop and `drop-winner` for its
+//! newest drop.
 //!
 //! A local write gets its stamp in the transaction that commits it, so every
 //! row is final from the commit on. An entry of another device is compared
@@ -44,7 +47,9 @@ pub(crate) enum ReplayTarget<'a> {
 pub(crate) const FILE_SLOT: &str = "file-winner";
 pub(crate) const INLINE_SLOT: &str = "inline-winner";
 pub(crate) const DROP_SLOT: &str = "drop-winner";
+pub(crate) const DELETE_SLOT: &str = "delete-winner";
 const SAVED_FIELDS_CTX: &str = "fields";
+const CREATED_CTX: &str = "created";
 
 pub(crate) struct SchemaReplayDrop<'a> {
     pub(crate) id: &'a [u8; 32],
@@ -66,6 +71,18 @@ pub(crate) struct SavedReplayFields {
     pub(crate) meta: Option<RecordMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) ordering_ms: Option<u64>,
+}
+
+/// The first write of a record's current live epoch: the lowest stamp of a write
+/// above the record's newest delete, and the writer that the record names as its
+/// creator. Every node that holds the same entries holds the same row, whatever
+/// the order in which they arrived.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReplayCreation {
+    pub(crate) stamp: ReplayStamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) created_by: Option<String>,
 }
 
 impl ReplayTarget<'_> {
@@ -359,6 +376,30 @@ impl Metadata {
         self.stage(vec![(key, value)]).await.map_err(read_err)
     }
 
+    pub(crate) async fn replay_creation(&self, address: &str) -> Res<Option<ReplayCreation>> {
+        self.require_scope().map_err(read_err)?;
+        let key = ReplayTarget::Record(address).key(CREATED_CTX);
+        self.store
+            .get(key.as_bytes())
+            .await
+            .map_err(read_err)?
+            .map(|bytes| serde_json::from_slice(&bytes).map_err(read_err))
+            .transpose()
+    }
+
+    pub(crate) async fn stage_replay_creation(
+        &self,
+        address: &str,
+        creation: Option<&ReplayCreation>,
+    ) -> Res {
+        let key = ReplayTarget::Record(address).key(CREATED_CTX);
+        let value = creation
+            .map(serde_json::to_vec)
+            .transpose()
+            .map_err(read_err)?;
+        self.stage(vec![(key, value)]).await.map_err(read_err)
+    }
+
     pub(in crate::storage::format) async fn clear_released_record_replay(
         runtime: &Arc<PackRuntime>,
         record_keys: &[String],
@@ -368,10 +409,17 @@ impl Metadata {
         }
         let store = runtime.open_store(super::METADATA_NAMESPACE);
         let meta = Self::new(store, Arc::clone(runtime));
-        let mut staged = Vec::with_capacity(record_keys.len() * 4);
+        let mut staged = Vec::with_capacity(record_keys.len() * 6);
         for addr in record_keys {
             let target = ReplayTarget::Record(addr);
-            for slot in ["winner", FILE_SLOT, INLINE_SLOT, SAVED_FIELDS_CTX] {
+            for slot in [
+                "winner",
+                FILE_SLOT,
+                INLINE_SLOT,
+                SAVED_FIELDS_CTX,
+                DELETE_SLOT,
+                CREATED_CTX,
+            ] {
                 staged.push((target.key(slot), None));
             }
         }

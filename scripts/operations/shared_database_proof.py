@@ -14,6 +14,10 @@ proof follows the People "direct" recipe:
 5. Grants only add: the publisher grants A and B `submit`, and their short `write`
    grants end. B's replace of A's record ends `not_accepted`; A's own, `published`.
 6. A second publisher device joins by `databaseId`. A keyed create is born and retries to one id.
+   Both publisher devices then create one key at the same time, before either sees the
+   other's write. Every node ends with one record and the same creator, whatever the order
+   in which the two entries reached it. The two devices share the publisher key, so the
+   step proves agreement on one creator, not a choice between two different writers.
 
 A failure prints every proposal status and each node's entries for the database.
 """
@@ -24,6 +28,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -205,7 +210,8 @@ def prove_sealed(members, relay_data):
     """Data and schema entries on disk and on the relay carry no plain content."""
     # Distinctive cleartext that must never appear once payloads are sealed.
     secrets = [SCHEMA, '"note":"from-a"', '"note":"from-b"', '"note":"seed"',
-               '"note":"from-pub1"', '"note":"from-pub2"', '"note":"from-pub2-replace"']
+               '"note":"from-pub1"', '"note":"from-pub2"', '"note":"from-pub2-replace"',
+               '"note":"c1-pub1"', '"note":"c1-pub2"']
     paths = [path for member in members for path in log_entry_files(member)]
     if relay_data is not None:
         paths += [path for path in Path(relay_data).rglob("*") if path.is_file()]
@@ -225,6 +231,38 @@ def prove_sealed(members, relay_data):
             sealed += 1
     require(sealed > 0, "no sealed data or schema entry was found")
     return {"files": len(paths), "sealed_entries": sealed}
+
+
+def prove_concurrent_create(pub, pub2, nodes):
+    """Both publisher devices create `c1` at once. Every node ends with one c1 and one creator."""
+    replies = {}
+
+    def create(node, label):
+        item = v1.create_item(SCHEMA, {"hash": "c1"}, {"id": "c1", "note": f"c1-{label}"}, database=pub.db)
+        replies[label] = node.post("/v1/write", {"mutations": [item]})
+
+    threads = [threading.Thread(target=create, args=pair) for pair in ((pub, "pub1"), (pub2, "pub2"))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    for label, (status, reply) in replies.items():
+        require(status == 200, f"{label} concurrent create of c1: HTTP {status} {reply!r}")
+
+    def agreed():
+        rows = [node.row("c1") for node in nodes]
+        if not all(rows):
+            return None
+        seen = {(held(row["record"]).get("note"), row.get("created_by"), row.get("updated_by"))
+                for row in rows}
+        return seen if len(seen) == 1 else None
+
+    ((note, creator, updater),) = wait("every node to hold one c1 with one creator", agreed)
+    require(note in ("c1-pub1", "c1-pub2"), f"c1 holds an unexpected note {note!r}")
+    require((creator, updater) == (pub.key, pub.key), f"c1 authors are {(creator, updater)!r}")
+    print(f"6b. both publisher devices created c1 at once; every node holds {note}, "
+          f"created by the publisher key {str(creator)[:8]}", flush=True)
+    OUTCOMES["concurrent-create-c1"] = {"note": note, "created_by": creator}
 
 
 def copy_identity_key(source, target):
@@ -355,6 +393,7 @@ def prove(pub, pub2, a, b, c, proposals, relay_data=None):
     settle({"a-create-k3": proposals["a-create-k3"]}, {"a-create-k3": "published"})
     converge(all_nodes, "k3", "a3", a.key, a.key)
     print("6. second publisher device synced, wrote, replaced, and converged across all nodes", flush=True)
+    prove_concurrent_create(pub, pub2, all_nodes)
     sealed = prove_sealed(all_nodes, relay_data)
     print(f"7. sealed on disk and relay: {sealed}", flush=True)
     OUTCOMES["sealed"] = sealed
