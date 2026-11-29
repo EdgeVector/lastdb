@@ -69,7 +69,7 @@ async fn fetch_and_seal(
         .history
         .get_accepted(&winner.entry)
         .ok_or_else(|| "winning entry is missing from accepted history".to_owned())?;
-    let SignedEntry::Data { header, body } = &meta.entry else {
+    let Some(SignedEntry::Data { header, body }) = &meta.entry else {
         return Err("winning entry is not a data entry".into());
     };
     let file = body

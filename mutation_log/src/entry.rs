@@ -1,6 +1,7 @@
 //! Signed entry shapes matching OpenAPI `SignedEntry` schemas.
 
 use serde::{Deserialize, Serialize};
+use sha2::Digest as _;
 
 use crate::ids::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey};
 use crate::kinds::{EntryKind, Grantee, Role, StreamKind};
@@ -51,6 +52,28 @@ pub struct IncorporatedFrom {
     pub writer_seq: u64,
     /// SHA-256 of the proposal signature raw bytes.
     pub signature_sha256: Hex32,
+}
+
+impl IncorporatedFrom {
+    /// The identity of a data proposal, as an incorporation names it. `None`
+    /// when `entry` is not a data proposal or its signature does not decode.
+    #[must_use]
+    pub fn of_proposal(entry: &SignedEntry) -> Option<Self> {
+        let SignedEntry::Data { header, body } = entry else {
+            return None;
+        };
+        if body.stream != StreamKind::Proposal {
+            return None;
+        }
+        let sig = crate::wire::decode_signature_b64url(&header.signature).ok()?;
+        let digest: [u8; 32] = sha2::Sha256::digest(sig).into();
+        Some(Self {
+            node_key: header.node_key,
+            device_id: header.device_id,
+            writer_seq: header.writer_seq,
+            signature_sha256: Hex32::from_bytes(digest),
+        })
+    }
 }
 
 /// Per-device tip cited in a `heads` entry.

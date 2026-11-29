@@ -108,7 +108,7 @@ impl VerifiedHistory {
         let mut found: Vec<&SignedEntry> = self
             .accepted
             .values()
-            .map(|meta| &meta.entry)
+            .filter_map(|meta| meta.entry.as_ref())
             .filter(|entry| crate::accept::stream_id_of(entry) != *stream)
             .collect();
         found.sort_by_key(|entry| {
@@ -148,9 +148,10 @@ impl VerifiedHistory {
                     return None;
                 }
                 let body = meta.grant_body.as_ref()?;
-                Some((*hash, meta, body.role))
+                let writer_seq = meta.entry.as_ref()?.header().writer_seq;
+                Some((*hash, meta, body.role, writer_seq))
             })
-            .max_by_key(|(_, meta, role)| {
+            .max_by_key(|(_, meta, role, _)| {
                 (
                     meta.position.lamport,
                     crate::grants::grant_tie_rank(*role),
@@ -158,9 +159,9 @@ impl VerifiedHistory {
                     meta.position.device_id,
                 )
             })
-            .map(|(hash, meta, _)| GrantTip {
+            .map(|(hash, meta, _, writer_seq)| GrantTip {
                 entry_hash: hash,
-                writer_seq: meta.entry.header().writer_seq,
+                writer_seq,
                 lamport: meta.position.lamport,
             })
     }
@@ -208,11 +209,11 @@ impl VerifiedHistory {
             meta.is_publisher
                 && matches!(
                     &meta.entry,
-                    SignedEntry::Data { body, .. } if body.incorporated_from.as_ref().is_some_and(|from| {
+                    Some(SignedEntry::Data { body, .. } if body.incorporated_from.as_ref().is_some_and(|from| {
                         from.node_key == proposal.node_key
                             && from.device_id == proposal.device_id
                             && from.writer_seq == writer_seq
-                    })
+                    }))
                 )
         })
     }
@@ -226,8 +227,11 @@ impl VerifiedHistory {
     pub fn proposal_declined(&self, proposal: &EntryHash) -> bool {
         self.accepted.values().any(|meta| {
             meta.is_publisher
-                && matches!(&meta.entry, SignedEntry::Heads { .. })
-                && meta.entry.header().seen_heads.contains(proposal)
+                && matches!(
+                    &meta.entry,
+                    Some(entry @ SignedEntry::Heads { .. })
+                        if entry.header().seen_heads.contains(proposal)
+                )
         })
     }
 
@@ -240,13 +244,14 @@ impl VerifiedHistory {
             .accepted
             .iter()
             .filter_map(|(hash, meta)| {
-                let SignedEntry::Data { body, .. } = &meta.entry else {
+                let entry = meta.entry.as_ref()?;
+                let SignedEntry::Data { body, .. } = entry else {
                     return None;
                 };
                 if body.stream != crate::kinds::StreamKind::Proposal {
                     return None;
                 }
-                let header = meta.entry.header();
+                let header = entry.header();
                 let stream = StreamId {
                     node_key: header.node_key,
                     device_id: header.device_id,
@@ -256,7 +261,7 @@ impl VerifiedHistory {
                 {
                     return None;
                 }
-                Some(&meta.entry)
+                Some(entry)
             })
             .collect();
         found.sort_by_key(|entry| {

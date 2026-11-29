@@ -5,14 +5,11 @@
 //! no effect until the publisher incorporates it, so a member's grant decides
 //! only whether it may propose.
 
-use sha2::{Digest as _, Sha256};
-
 use crate::accept::RejectReason;
-use crate::entry::{BundleBody, DataBody, EntryHeader, IncorporatedFrom, SignedEntry};
+use crate::entry::{BundleBody, DataBody, EntryHeader, SignedEntry};
 use crate::grants::{AcceptedMeta, GrantState};
-use crate::ids::{EntryHash, Hex32, NodeKey};
+use crate::ids::{EntryHash, NodeKey};
 use crate::kinds::{Role, StreamKind};
-use crate::wire::decode_signature_b64url;
 
 /// Authorize a bundle entry: the publisher's alone.
 pub fn authorize_bundle(
@@ -71,9 +68,10 @@ fn authorize_publisher_data<'s>(
     let Some(inc) = &body.incorporated_from else {
         return None;
     };
-    let matched = h.seen_heads.iter().any(|hash| {
-        lookup(hash).is_some_and(|meta| matches_incorporated_proposal(&meta.entry, inc))
-    });
+    let matched = h
+        .seen_heads
+        .iter()
+        .any(|hash| lookup(hash).is_some_and(|meta| meta.proposal.as_ref() == Some(inc)));
     if matched {
         None
     } else {
@@ -81,24 +79,6 @@ fn authorize_publisher_data<'s>(
             "incorporated_from must match a cited proposal",
         ))
     }
-}
-
-fn matches_incorporated_proposal(entry: &SignedEntry, inc: &IncorporatedFrom) -> bool {
-    let SignedEntry::Data { header, body } = entry else {
-        return false;
-    };
-    if body.stream != StreamKind::Proposal
-        || header.node_key != inc.node_key
-        || header.device_id != inc.device_id
-        || header.writer_seq != inc.writer_seq
-    {
-        return false;
-    }
-    let Ok(sig) = decode_signature_b64url(&header.signature) else {
-        return false;
-    };
-    let digest: [u8; 32] = Sha256::digest(sig).into();
-    Hex32::from_bytes(digest) == inc.signature_sha256
 }
 
 fn authorize_proposal<'s>(
