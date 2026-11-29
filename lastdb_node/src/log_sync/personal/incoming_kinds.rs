@@ -71,12 +71,7 @@ pub(super) fn rows(
             })
             .map(|proposal| cited::decided_row(proposal, "not_accepted"))
             .collect()),
-        SignedEntry::Relays { body, .. } => Ok(vec![LogRow {
-            key: cited::RELAYS.to_owned(),
-            value: Some(
-                serde_json::to_vec(&body.relays).map_err(|_| "cannot encode a relay list")?,
-            ),
-        }]),
+        SignedEntry::Relays { body, .. } => Ok(vec![cited::relays_row(&body.relays)?]),
         _ => Ok(Vec::new()),
     }
 }

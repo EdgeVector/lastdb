@@ -79,10 +79,7 @@ pub(crate) async fn remove_member(
                 .into_iter()
                 .find(|newest| newest.body.grantee == grantee)
                 .ok_or(ChainError::NotFound("this grantee holds no grant"))?;
-            Ok(GrantBody {
-                renew_until_ms: Some(authored_at_ms),
-                ..newest.body
-            })
+            Ok(newest.removal(authored_at_ms))
         },
     ))
     .await
@@ -110,7 +107,7 @@ pub(super) async fn author(
         identity: &identity,
     };
     let signed: Mutex<Option<(GrantBody, u64)>> = Mutex::new(None);
-    let authored = chain_author::author_publisher(host, &target, |mut ctx, history| {
+    let authored = chain_author::author_publisher(host, &target, &[], |mut ctx, history| {
         if let Some((hash, lamport)) = history.birth_entry() {
             ctx.cite(hash, lamport);
         }

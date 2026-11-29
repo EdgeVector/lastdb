@@ -24,7 +24,9 @@ pub(super) async fn decline(
         database_id,
         identity,
     };
-    chain_author::author_publisher_locked(host, histories, &target, |mut ctx, history| {
+    // The decided row `not_accepted` and the proposal's cited row commit with the entry.
+    let declined = std::slice::from_ref(proposal);
+    chain_author::author_publisher_locked(host, histories, &target, declined, |mut ctx, history| {
         if let Some((hash, lamport)) = history.birth_entry() {
             ctx.cite(hash, lamport);
         }

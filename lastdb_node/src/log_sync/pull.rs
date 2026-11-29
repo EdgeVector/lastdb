@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use mutation_log::{AcceptOutcome, DeviceId, NodeKey, Role, SignedEntry, VerifiedHistory};
+use mutation_log::{AcceptOutcome, DeviceId, NodeKey, SignedEntry, VerifiedHistory};
 
 use super::history_store::HistoryMap;
 use super::materialize::{self, DatabaseCtx};
@@ -169,24 +169,8 @@ fn writer_keys_of(history: &VerifiedHistory) -> Vec<String> {
     if let Some(owner) = history.owner() {
         keys.insert(owner.to_hex());
     }
-    for (key, role) in history.grants().members() {
-        if matches!(role, Role::Write | Role::Submit) {
-            keys.insert(key.to_hex());
-        }
-    }
-    for (hash, _) in history.publisher_grants() {
-        let Some(meta) = history.get_accepted(&hash) else {
-            continue;
-        };
-        let Some(body) = meta.grant_body.as_ref() else {
-            continue;
-        };
-        if !matches!(body.role, Role::Write | Role::Submit) {
-            continue;
-        }
-        if let mutation_log::Grantee::Member(key) = body.grantee {
-            keys.insert(key.to_hex());
-        }
+    for key in history.grant_book().proposers() {
+        keys.insert(key.to_hex());
     }
     keys.into_iter().collect()
 }

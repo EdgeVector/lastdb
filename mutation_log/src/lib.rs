@@ -51,6 +51,7 @@ mod bootstrap;
 mod bundle;
 mod encode;
 mod entry;
+mod grant_book;
 mod grant_verify;
 mod grants;
 mod history;
@@ -90,9 +91,13 @@ pub use entry::{
     IncorporatedFrom, MutationFileRef, RelayUrl, RelaysBody, SchemaBody, SignedEntry, SnapshotBody,
     SnapshotThrough,
 };
+pub use grant_book::{
+    counting_author, may_propose, proposal_may_write, BookGrant, GrantBook, GrantTip, NewestGrant,
+    ProposalBase, MIN_RENEWAL_PERIOD_MS,
+};
 pub use grant_verify::{verify_birth, verify_publisher_grant, VerifiedBirth};
 pub use grants::{AcceptedMeta, GrantState};
-pub use history::{GrantTip, NewestGrant, RejectEvidence, VerifiedHistory};
+pub use history::{RejectEvidence, VerifiedHistory};
 pub use history_util::next_lamport;
 pub use ids::{DatabaseId, DeviceId, EntryHash, Hex32, IdError, NodeKey, StreamId};
 pub use kinds::{domain, EntryKind, Grantee, Role, StreamKind};

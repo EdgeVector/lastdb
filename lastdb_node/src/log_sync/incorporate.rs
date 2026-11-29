@@ -24,7 +24,10 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType};
 use fold_db::schema::SchemaError;
-use mutation_log::{entry_hash, stream_id_of, EntryHash, NodeKey, Role, SignedEntry};
+use mutation_log::{
+    entry_hash, proposal_may_write, stream_id_of, EntryHash, NodeKey, ProposalBase, Role,
+    SignedEntry,
+};
 use serde_json::Value;
 
 use super::chain_author;
@@ -208,6 +211,9 @@ async fn plan(
         from: citation(entry)?,
     };
     mutation.log_note = Some(acceptance.encode()?);
+    // The decided row `published` and the proposal's cited row commit with the
+    // accepting write, as a member replica keeps them.
+    mutation.log_rows = super::personal::cited::accepted_rows(entry)?;
     Ok(Some(mutation))
 }
 
@@ -263,16 +269,11 @@ impl Standing {
     /// the history holds: a record's revision is node local, so a proposal
     /// names the history entry that wrote the record.
     fn allows(&self, expected: &Expect, proposer: &NodeKey) -> bool {
-        let Some(role @ (Role::Write | Role::Submit)) = self.role else {
-            return false;
+        let base = match expected {
+            Expect::Absent => ProposalBase::Absent,
+            Expect::Entry(entry) => ProposalBase::Entry(*entry),
         };
-        match (expected, self.winner) {
-            (Expect::Absent, None) => true,
-            (Expect::Entry(Some(want)), Some((have, creator))) => {
-                *want == have && (role == Role::Write || creator == *proposer)
-            }
-            _ => false,
-        }
+        proposal_may_write(self.role, proposer, base, self.winner)
     }
 }
 
