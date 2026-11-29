@@ -166,6 +166,8 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 | `signed-replay-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write of a record's fields. An incoming entry replaces the fields only if its stamp is higher. |
 | `signed-replay-fields:record:<hash>` | `fields`, `alternates`, `writer`, `created_by`, `meta`, `ordering_ms` | Winning record payload held while a `file_required` record awaits its file. |
 | `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. |
+| `signed-replay-delete-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest delete of a record. A write at or below it is not part of the record's current life. |
+| `signed-replay-created:record:<hash>` | `stamp` (the four stamp fields), `created_by` | The first write of the record's current life: the lowest stamp of a write above its newest delete, and the writer the record names as `created_by`. |
 | `signed-replay-winner:schema:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest schema put or drop. |
 | `signed-replay-drop-winner:schema:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest schema drop, incompatible replacement, or post-drop recreation, so an entry older than that floor stays superseded. |
 | `signed-replay-drop:schema:<hash>` | `<receipt id>:<digest>` | Marks an in-progress paged schema drop so an interrupted drop resumes under the same receipt and blocks conflicting edits until removal finishes. |
@@ -200,6 +202,20 @@ clearing the saved row) or a newer write or delete supersedes it; a record
 whose file is cleared is removed while its winning fields stay saved for any
 later winning file. Record entries older than `signed-replay-drop-winner:schema:<hash>`
 stay superseded even if a later schema put recreates the schema.
+
+A record's `created_by` is the writer of the first write since its last
+delete, and it is the same on every node. A write that makes a record where
+none was live writes `signed-replay-created:record:<hash>`. An entry of another
+device that arrives later but carries a lower stamp, above the newest delete,
+lowers that row, and the node rewrites the record's `created_by` (its fields,
+files and `updated_by` stay). A newest delete removes the row and moves
+`signed-replay-delete-winner:record:<hash>`. One case can still differ between
+nodes: a delete that arrives after a newer write and falls between the first
+write and the newest write. The store keeps only the newest write, so the node
+then names the newest write's writer as the creator, while a node that applied
+a write between that delete and the newest write first names that write's
+writer. A home made before these rows has no `created` row for its live
+records; such a record keeps the `created_by` it has.
 
 A snapshot is refused while the spool holds an entry the relay did not
 acknowledge.

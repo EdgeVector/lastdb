@@ -148,7 +148,8 @@ changes the home copies records into a fresh home and updates `../home-format.md
    4. The switch: shared stores capture into their own spool and sync through that engine; the
       old shared path is deleted. The shared store uses the personal code, its spool limit
       included.
-3. `created_by` the same on every node. The per-part apply rule comes with 2.4.
+3. `created_by` the same on every node. The per-part apply rule comes with 2.4. Done in #1989:
+   the first write since the last delete, kept in a `signed-replay-created` row (see `home-format.md`).
 4. Snapshot and reclaim for shared databases.
 5. Files in shared databases. Done in #1956.
 

@@ -14,6 +14,10 @@ proof follows the People "direct" recipe:
 5. Grants only add: the publisher grants A and B `submit`, and their short `write`
    grants end. B's replace of A's record ends `not_accepted`; A's own, `published`.
 6. A second publisher device joins by `databaseId`. A keyed create is born and retries to one id.
+   Both publisher devices then create one key at the same time, before either sees the
+   other's write. Every node ends with one record and the same creator, whatever the order
+   in which the two entries reached it. The two devices share the publisher key, so the
+   step proves agreement on one creator, not a choice between two different writers.
 
 A failure prints every proposal status and each node's entries for the database.
 """
@@ -33,6 +37,7 @@ from benchmarks.node import Node  # noqa: E402
 from harness import send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
+from shared_proof_steps import prove_concurrent_create, prove_sealed  # noqa: E402
 
 APP = "relayproof"
 SCHEMA = "relayproof/Note"
@@ -180,53 +185,6 @@ def converge(members, key, note, creator, updater):
         wait(f"{member.name} to hold {key}={note} by {creator[:8]}/{updater[:8]}", probe)
 
 
-def log_entry_files(member):
-    """authored.json and received.json for this member's shared database."""
-    base = member.node.home / "log-sync" / str(member.db)
-    for name in ("authored.json", "received.json"):
-        path = base / name
-        if path.is_file():
-            yield path
-
-
-def iter_entries(data):
-    """Yield signed-entry objects from a log file or a single relay entry file."""
-    try:
-        loaded = json.loads(data)
-    except ValueError:
-        return
-    if isinstance(loaded, dict):
-        loaded = [loaded] if "kind" in loaded else loaded.get("entries", [])
-    if isinstance(loaded, list):
-        yield from (entry for entry in loaded if isinstance(entry, dict))
-
-
-def prove_sealed(members, relay_data):
-    """Data and schema entries on disk and on the relay carry no plain content."""
-    # Distinctive cleartext that must never appear once payloads are sealed.
-    secrets = [SCHEMA, '"note":"from-a"', '"note":"from-b"', '"note":"seed"',
-               '"note":"from-pub1"', '"note":"from-pub2"', '"note":"from-pub2-replace"']
-    paths = [path for member in members for path in log_entry_files(member)]
-    if relay_data is not None:
-        paths += [path for path in Path(relay_data).rglob("*") if path.is_file()]
-    require(paths, "no log or relay files to check for sealed content")
-    sealed = 0
-    for path in paths:
-        data = path.read_bytes()
-        for secret in secrets:
-            require(secret.encode() not in data,
-                    f"{path} holds plaintext {secret!r}")
-        for entry in iter_entries(data):
-            if entry.get("kind") not in ("data", "schema"):
-                continue
-            # SignedEntry flattens the body, so namespace sits on the entry.
-            require(entry.get("namespace") == "sealed",
-                    f"{path} holds a {entry.get('kind')} entry that is not sealed")
-            sealed += 1
-    require(sealed > 0, "no sealed data or schema entry was found")
-    return {"files": len(paths), "sealed_entries": sealed}
-
-
 def copy_identity_key(source, target):
     """Share the publisher node seed with a second publisher device home before boot."""
     raw = (source.node.home / "identity.key").read_bytes()
@@ -355,7 +313,8 @@ def prove(pub, pub2, a, b, c, proposals, relay_data=None):
     settle({"a-create-k3": proposals["a-create-k3"]}, {"a-create-k3": "published"})
     converge(all_nodes, "k3", "a3", a.key, a.key)
     print("6. second publisher device synced, wrote, replaced, and converged across all nodes", flush=True)
-    sealed = prove_sealed(all_nodes, relay_data)
+    OUTCOMES["concurrent-create-c1"] = prove_concurrent_create(pub, pub2, all_nodes, wait, SCHEMA)
+    sealed = prove_sealed(all_nodes, relay_data, SCHEMA)
     print(f"7. sealed on disk and relay: {sealed}", flush=True)
     OUTCOMES["sealed"] = sealed
 

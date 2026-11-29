@@ -217,6 +217,8 @@ impl MutationManager {
             let (mut mutation, stamp, replay) =
                 items[rec.index].take().expect("unique prepared index");
             let after = finish_record(rec.replacement, &mutation, stamp, rec.before.as_deref());
+            let creation =
+                super::replay::LocalCreation::of(&mutation, rec.before.as_deref(), &after);
             let file_write = mutation.file_write.take();
             let inline_write = mutation.inline_write.take();
             // Preserve slot flags before taking file_write/inline_write out of mutation.
@@ -226,7 +228,7 @@ impl MutationManager {
                 inline_write.is_some(),
             );
             addrs.push(rec.address.clone());
-            local_replays.push((replay, slots));
+            local_replays.push((replay, slots, creation));
             keys.push(mutation.key_value.clone());
             changes.push(RecordChange {
                 key: rec.address,

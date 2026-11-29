@@ -5,6 +5,7 @@
 //! write, independent of arrival order, and pre-drop entries at or below a
 //! schema's `drop-winner` are ignored.
 
+use super::creator::MergedEntry;
 use super::saved_fields::{
     apply_attachment_patch, as_mutation, has_file, mutation_from_saved, saved_from_live,
     saved_from_mutation,
@@ -129,6 +130,19 @@ impl MutationManager {
         mutation.imported_written_at = Some(stamp.ordering_ms.saturating_mul(1_000_000));
         let target = ReplayTarget::Record(address);
         let slots = slots_of(&mutation);
+        let deletes = matches!(
+            mutation.mutation_type,
+            MutationType::Delete | MutationType::Purge
+        );
+        let creator = mutation
+            .writer
+            .clone()
+            .unwrap_or_else(|| stamp.writer_key.clone());
+        let was_live = !deletes
+            && self
+                .replay_preimage(address)
+                .await?
+                .is_some_and(|record| record.is_live());
         let newest = metadata
             .replay_winner(target)
             .await?
@@ -158,7 +172,14 @@ impl MutationManager {
                 .accept_replay_slot(target, INLINE_SLOT, stamp)
                 .await?;
         }
-        Ok(())
+        let entry = MergedEntry {
+            stamp,
+            deletes,
+            newest,
+            was_live,
+            creator,
+        };
+        self.track_creator(schema, address, entry).await
     }
 
     async fn beats_slot(
@@ -327,7 +348,7 @@ impl MutationManager {
     }
 
     /// Write one whole-record change in the caller's replay scope.
-    async fn apply_replay_record(
+    pub(super) async fn apply_replay_record(
         &self,
         schema: &Schema,
         mut mutation: Mutation,
