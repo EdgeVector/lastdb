@@ -127,6 +127,7 @@ async fn pull_owned(
         caller,
         &publisher_hex,
         std::iter::empty(),
+        true,
     )
     .await;
     if let Err(err) = &pulled {
@@ -162,7 +163,9 @@ fn keep_received(host: &Host, histories: &HistoryMap, database_id: &str) -> Resu
     stored
 }
 
-/// Pull publisher and write/submit member streams for signed-log received DBs.
+/// Pull publisher and write/submit member streams for signed-log received DBs
+/// into their histories, which feed this node's proposals. The replica is
+/// filled, and the download status kept, by `shared_turns`.
 ///
 /// A grant-403 (or other error) on one received database must not stop the
 /// turn from pulling the others, and must not fail the turn: a failed turn
@@ -191,22 +194,13 @@ pub(super) async fn pull_received_shares(
         if mutation_log::DatabaseId::from_hex(share.id.as_str()).is_err() {
             continue;
         }
-        match pull_one_received(host, histories, client, &share).await {
-            Ok(()) => {
-                let through = remote_applied_through(host, histories, share.id.as_str());
-                host.cloud_sync
-                    .record_download(share.id.as_str(), through, None, false);
-            }
-            Err(err) => {
-                tracing::warn!(
-                    target: "lastdbd::log_sync",
-                    id = %share.id.as_str(),
-                    %err,
-                    "received stream pull failed"
-                );
-                host.cloud_sync
-                    .record_download(share.id.as_str(), None, Some(err), false);
-            }
+        if let Err(err) = pull_one_received(host, histories, client, &share).await {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                id = %share.id.as_str(),
+                %err,
+                "received stream pull failed"
+            );
         }
     }
 }
@@ -255,6 +249,7 @@ async fn pull_one_received(
         caller,
         share.publisher.as_str(),
         known,
+        false,
     )
     .await;
     let _ = keep_received(host, histories, share.id.as_str());

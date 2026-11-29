@@ -1,7 +1,6 @@
 //! Read-only views of [`VerifiedHistory`] for node grant and submission surfaces.
 
 use crate::accept::StreamHead;
-use crate::author::AuthorCtx;
 use crate::entry::{DeviceHead, SignedEntry};
 use crate::ids::{DeviceId, EntryHash, NodeKey, StreamId};
 use crate::kinds::Grantee;
@@ -32,22 +31,6 @@ impl VerifiedHistory {
         self.schema_positions
             .get(namespace)
             .map(|(pos, hash)| (*hash, pos.lamport))
-    }
-
-    /// Cite the accepted `birth` entry and every accepted publisher device stream
-    /// tip (highest lamport first) into `ctx`.
-    pub fn cite_publisher_streams(&self, ctx: &mut AuthorCtx) {
-        if let Some((hash, lamport)) = self.birth {
-            ctx.cite(hash, lamport);
-        }
-        let Some(owner) = self.owner else {
-            return;
-        };
-        let mut heads = self.stream_heads_of(owner);
-        heads.sort_by_key(|(dev, head)| (std::cmp::Reverse(head.lamport), *dev));
-        for (_, head) in heads {
-            ctx.cite(head.entry_hash, head.lamport);
-        }
     }
 
     /// Latest publisher `heads` attestation tips (empty before the first attestation).

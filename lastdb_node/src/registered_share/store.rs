@@ -1,7 +1,10 @@
-//! Open a received database after its snapshot is installed.
+//! Open the replica of a received database.
 //!
-//! Open-link registrations store the content key locally. The store captures
-//! nothing and publishes no snapshot.
+//! Open-link registrations store the content key locally. The replica lives in
+//! `replica/` beside the registration. Its store captures, as the owner's does,
+//! so its head rows and signed-log rows commit the same way, but its author
+//! refuses every record and file capture: a member signs nothing that counts,
+//! and its store changes only by the owner's entries.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -12,6 +15,7 @@ use cloud_backup_protocol::Id;
 use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::config::DatabaseConfig;
+use fold_db::storage::disk_backup::accepted::{CaptureAuthor, LocalEntry, SignedLocal};
 use fold_db::storage::disk_pack::NODE_MARKER;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -21,6 +25,9 @@ use crate::share_cache::{
 };
 
 use super::SNAPSHOT_ABSENT;
+
+/// The directory of the replica store, beside the registration.
+const REPLICA: &str = "replica";
 
 /// Open the signed-log store for `id`. The same handle is reused.
 pub(crate) async fn receiver_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
@@ -44,19 +51,50 @@ pub(crate) async fn receiver_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> 
 async fn open_receiver(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
     let keys = content_keys(&host.home, id)?;
     let data = store_dirs(&host.home, id)?;
+    let device =
+        crate::device_identity::device_id(&host.home).map_err(|_| ShareCacheError::Unavailable)?;
+    let author: Arc<dyn CaptureAuthor> = Arc::new(MemberAuthor {
+        device_hex: device.to_hex(),
+    });
     fold_db::fold_db_core::factory::create_fold_db_with_options(
         &DatabaseConfig::local(data),
         &keys,
         &host.keypair,
         fold_db::fold_db_core::factory::FoldDbOptions {
-            // A member proposes from its history (`log_sync::proposal`), and
-            // nothing sends a spool for a received database, so it captures nothing.
-            capture_accepted: false,
-            capture_author: None,
+            capture_accepted: true,
+            capture_author: Some(author),
         },
     )
     .await
     .map_err(|_| ShareCacheError::Unavailable)
+}
+
+/// The author of a replica store: it refuses every write the store would capture.
+struct MemberAuthor {
+    device_hex: String,
+}
+
+const MEMBER_WRITE: &str = "a received database changes only by the owner's entries";
+
+impl CaptureAuthor for MemberAuthor {
+    fn device(&self) -> &str {
+        &self.device_hex
+    }
+
+    fn seal_file(&self, _seq: u64, _plain: &[u8]) -> std::result::Result<Vec<u8>, String> {
+        Err(MEMBER_WRITE.into())
+    }
+
+    fn sign(
+        &self,
+        _previous: Option<&LocalEntry>,
+        _order: u64,
+        _body: &[u8],
+        _file_sha256: Option<&str>,
+        _note: Option<&[u8]>,
+    ) -> std::result::Result<SignedLocal, String> {
+        Err(MEMBER_WRITE.into())
+    }
 }
 
 /// Content key for a received open-link registration.
@@ -82,7 +120,7 @@ fn store_ready(home: &Path, id: &Id) -> Result<bool> {
         .canonicalize()
         .map_err(|_| ShareCacheError::Unavailable)?;
     let entry = home.join(MANAGED_SHARE_DIRECTORY).join(id.as_str());
-    if regular_file(&entry.join("log").join(NODE_MARKER))? {
+    if regular_file(&entry.join(REPLICA).join(NODE_MARKER))? {
         return Ok(true);
     }
     regular_file(&entry.join(SNAPSHOT_ABSENT))
@@ -105,7 +143,7 @@ fn store_dirs(home: &Path, id: &Id) -> Result<PathBuf> {
         .map_err(|_| ShareCacheError::Unavailable)?;
     let entry = home.join(MANAGED_SHARE_DIRECTORY).join(id.as_str());
     private_directory(&entry, false)?;
-    let data = entry.join("log");
+    let data = entry.join(REPLICA);
     private_directory(&data, true)?;
     Ok(data)
 }

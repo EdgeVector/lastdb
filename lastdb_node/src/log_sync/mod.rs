@@ -2,7 +2,9 @@
 //!
 //! A shared database this node owns signs each write in the commit that stores
 //! it and sends its spool, as the personal database does (`owned_capture`,
-//! `personal::send_owned`). A received database keeps one durable log of the
+//! `personal::send_owned`). A shared database this node received is a replica
+//! that the personal receiver fills from the owner's streams
+//! (`personal::member_turn`). A received database keeps one durable log of the
 //! entries this node signed and an upload cursor, and the sync loop uploads the
 //! entries past the cursor. Every database pulls what other nodes signed into a
 //! received log. Only the publisher's
@@ -67,7 +69,7 @@ pub use personal::{
     install_newest_snapshot, restore_personal_database, RestoreReport, SnapshotBase,
 };
 pub(crate) use personal::{
-    known_snapshot, last_reclaim, reclaim_status, request_reclaim, request_snapshot,
+    known_snapshot, last_reclaim, member_state, reclaim_status, request_reclaim, request_snapshot,
     snapshot_status,
 };
 pub(crate) use proposal::{

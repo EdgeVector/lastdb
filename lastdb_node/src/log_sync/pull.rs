@@ -34,8 +34,10 @@ fn next_seq(histories: &HistoryMap, database_id: &str, writer_key: &str, device_
         .map_or(1, |head| head.writer_seq + 1)
 }
 
-/// Pull publisher streams first, then member streams, and materialize once at
-/// the end so cross-device schema + data entries never deadlock.
+/// Pull publisher streams first, then member streams, and, when `materialize`,
+/// materialize once at the end so cross-device schema + data entries never
+/// deadlock. A member does not materialize: its replica is filled by
+/// `personal::member_turn`, and the history only feeds its proposals.
 pub(super) async fn pull_share_writers(
     client: &RelayClient,
     histories: &HistoryMap,
@@ -43,6 +45,7 @@ pub(super) async fn pull_share_writers(
     caller: NodeKey,
     publisher_hex: &str,
     known_publisher_devices: impl IntoIterator<Item = String>,
+    materialize: bool,
 ) -> Result<(), String> {
     let mut accepted = pull_publisher(
         client,
@@ -68,6 +71,9 @@ pub(super) async fn pull_share_writers(
                 pending.push(writer);
             }
         }
+    }
+    if !materialize {
+        return Ok(());
     }
     rematerialize(client, histories, db, accepted).await
 }

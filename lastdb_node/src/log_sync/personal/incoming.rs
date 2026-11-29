@@ -12,15 +12,25 @@
 //! the head row of the stream in one store transaction. After a restart nothing
 //! is replayed: the head rows say where each stream stands. A file that a record
 //! names is fetched and checked before the record commits.
+//!
+//! A shared database this node received runs the same reader over the owner's
+//! streams and the streams of every member a grant let propose ([`run_member`]).
+//! Each entry is checked by kind (`verify::check_member`) and applied by kind
+//! (`incoming_kinds`). An entry that cites one this node does not hold yet stops
+//! its stream for the pass, and the streams are listed again, a bounded number of
+//! times, so a grant read in one pass names the member streams of the next.
+
+use std::collections::HashMap;
 
 use crate::log_sync::stream_reader::StreamReader;
 
-use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
-use mutation_log::{DataBody, SealOpener, SignedEntry};
+use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
+use mutation_log::{DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind};
 
 use super::body::{self, Change, RecordFile};
+use super::database::Role;
 use super::verify::{self, Verdict};
-use super::{apply, files, Ctx};
+use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
 
@@ -35,7 +45,12 @@ pub(super) struct Applied {
     pub(super) tip: u64,
     /// Device streams of other devices that the relay lists.
     pub(super) streams: usize,
+    /// True when a stream stopped at an entry that cites one not held yet.
+    waited: bool,
 }
+
+/// The most listings of one shared database turn.
+const PASSES: usize = 4;
 
 /// One stream being read.
 struct Cursor {
@@ -51,12 +66,15 @@ pub(super) async fn run(
     streams: &[RelayStream],
 ) -> Result<Applied, String> {
     clear_orphaned_incoming(ctx);
+    // A member reads its own stream too: the owner's decisions cite its proposals.
+    let skip_own = ctx.role != Role::Member;
     let others: Vec<&RelayStream> = streams
         .iter()
         .filter(|stream| {
-            !stream.is(&ctx.node_hex, &ctx.device_hex)
-                && !stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
-                && !stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex)
+            let skipped = (skip_own && stream.is(&ctx.node_hex, &ctx.device_hex))
+                || stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
+                || stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex);
+            !skipped
         })
         .collect();
     let names: Vec<String> = others.iter().map(|stream| stream.row()).collect();
@@ -86,13 +104,10 @@ pub(super) async fn run(
         }
         let held = head.as_ref().map_or(0, |held| held.seq);
         if stream.head_seq > held {
+            // A stream the relay did not list is read to its end.
+            let through = (stream.head_seq != member_streams::UNLISTED).then_some(stream.head_seq);
             cursors.push(Cursor {
-                reader: StreamReader::new(
-                    &stream.writer,
-                    &stream.device_id,
-                    held + 1,
-                    Some(stream.head_seq),
-                ),
+                reader: StreamReader::new(&stream.writer, &stream.device_id, held + 1, through),
                 name,
                 head,
             });
@@ -100,6 +115,32 @@ pub(super) async fn run(
     }
     merge(ctx, client, &mut cursors, &mut applied).await?;
     Ok(applied)
+}
+
+/// Apply what the relay holds of a shared database this node received: the
+/// owner's streams, then the streams of every member a grant let propose.
+pub(super) async fn run_member(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Applied, String> {
+    let mut total = Applied::default();
+    let mut writers = None;
+    let mut refused = None;
+    for _ in 0..PASSES {
+        let listed = member_streams::list(ctx, client).await?;
+        refused = listed.refused;
+        let pass = Box::pin(run(ctx, client, &listed.streams)).await?;
+        total.entries += pass.entries;
+        total.through = total.through.max(pass.through);
+        total.tip = total.tip.max(pass.tip);
+        total.streams = pass.streams;
+        let unchanged = writers.replace(listed.writers) == Some(listed.writers);
+        // Another pass helps only when an entry waited, or a grant named a new member.
+        if !pass.waited && (unchanged || pass.entries == 0) {
+            break;
+        }
+    }
+    match refused {
+        Some(err) if !member_streams::revoked(ctx).await? => Err(err),
+        _ => Ok(total),
+    }
 }
 
 /// Apply the entries of the cursors in merge order.
@@ -115,66 +156,113 @@ async fn merge(
         })
         .await?
     {
-        apply_entry(ctx, client, &mut cursors[index], &entry, applied).await?;
+        if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
+            cursors[index].reader.stop();
+            applied.waited = true;
+        }
     }
     Ok(())
 }
 
+/// Verify and apply one entry. `false` when it waits for an entry it cites.
 async fn apply_entry(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     cursor: &mut Cursor,
     entry: &SignedEntry,
     applied: &mut Applied,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let head = cursor.head.as_ref().map(super::chain_head).transpose()?;
-    let hash = match verify::check(
-        ctx,
-        &cursor.reader.writer,
-        &cursor.reader.device,
-        head,
-        entry,
-    )? {
-        Verdict::Next { hash } => hash,
-        Verdict::Refused(reason) => return freeze(ctx, cursor, &reason).await,
-    };
-    let SignedEntry::Data {
-        header, body: data, ..
-    } = entry
-    else {
-        return freeze(ctx, cursor, "an entry is not a data entry").await;
-    };
-    let Some(plain) = ctx.sealer.open(header, &data.payload) else {
-        return freeze(ctx, cursor, "a payload does not open").await;
-    };
-    let Ok(accepted) = body::parse(&plain) else {
-        return freeze(ctx, cursor, "a payload is not an accepted write").await;
-    };
-    let Ok(change) = body::classify(&accepted) else {
-        return freeze(ctx, cursor, "a payload is not a valid change").await;
-    };
-    if let Some(reason) = invalid_file_reason(data, &change) {
-        return freeze(ctx, cursor, reason).await;
-    }
-    let next = apply::head_of(header, &hash);
-    if apply::superseded(ctx, header, &change).await? {
-        apply::skip_remote(ctx, &cursor.name, &next, header).await?;
+    let (writer, device) = (&cursor.reader.writer, &cursor.reader.device);
+    let (verdict, cites) = if ctx.role == Role::Member {
+        let cites = cited::load(ctx, &entry.header().seen_heads).await?;
+        let verdict = verify::check_member(ctx, writer, device, head, entry, &cites)?;
+        (verdict, cites)
     } else {
-        let blob = fetch_file(ctx, client, data, &change).await?;
-        let outcome =
-            apply::remote(ctx, &cursor.name, &next, header, change, blob.as_deref()).await;
-        if let Some(path) = &blob {
-            let _ = disk::remove_private(path);
+        let verdict = verify::check(ctx, writer, device, head, entry)?;
+        (verdict, HashMap::new())
+    };
+    let hash = match verdict {
+        Verdict::Next { hash } => hash,
+        Verdict::Refused(reason) => return freeze(ctx, cursor, &reason).await.map(|()| true),
+        Verdict::Wait => return Ok(false),
+    };
+    let header = entry.header();
+    let next = apply::head_of(header, &hash);
+    let rows = if ctx.role == Role::Member {
+        incoming_kinds::rows(ctx, entry, &hash, &cites)?
+    } else {
+        Vec::new()
+    };
+    match entry {
+        SignedEntry::Data { body: data, .. } if data.stream == StreamKind::Direct => {
+            if !apply_data(ctx, client, cursor, (header, data), &next, &rows).await? {
+                return Ok(true);
+            }
         }
-        if let apply::ApplyOutcome::InvalidEntry(reason) = outcome? {
-            return freeze(ctx, cursor, reason).await;
-        }
+        _ => apply::at_head(ctx, &cursor.name, &next, header, &rows).await?,
     }
     applied.entries += 1;
     applied.through = applied.through.max(header.writer_seq);
     applied.tip = applied.tip.max(header.writer_seq);
     cursor.head = Some(next);
-    Ok(())
+    Ok(true)
+}
+
+/// Open and apply a direct data entry. `false` when it froze the stream.
+async fn apply_data(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    cursor: &mut Cursor,
+    (header, data): (&EntryHeader, &DataBody),
+    next: &ReplayStreamHead,
+    rows: &[LogRow],
+) -> Result<bool, String> {
+    let Some(plain) = ctx.sealer.open(header, &data.payload) else {
+        return freeze(ctx, cursor, "a payload does not open")
+            .await
+            .map(|()| false);
+    };
+    let Ok(accepted) = body::parse(&plain) else {
+        return freeze(ctx, cursor, "a payload is not an accepted write")
+            .await
+            .map(|()| false);
+    };
+    let Ok(mut change) = body::classify(&accepted) else {
+        return freeze(ctx, cursor, "a payload is not a valid change")
+            .await
+            .map(|()| false);
+    };
+    if let Some(reason) = invalid_file_reason(data, &change) {
+        return freeze(ctx, cursor, reason).await.map(|()| false);
+    }
+    // An owner write that accepts a proposal names the proposer as the writer of
+    // the record, as it does in the owner's store.
+    if let (Some(from), Change::Record(record)) = (&data.incorporated_from, &mut change) {
+        record.mutation.writer = Some(from.node_key.to_hex());
+    }
+    if apply::superseded(ctx, header, &change).await? {
+        apply::at_head(ctx, &cursor.name, next, header, rows).await?;
+        return Ok(true);
+    }
+    let blob = fetch_file(ctx, client, data, &change).await?;
+    let outcome = apply::remote(
+        ctx,
+        &cursor.name,
+        next,
+        header,
+        change,
+        blob.as_deref(),
+        rows,
+    )
+    .await;
+    if let Some(path) = &blob {
+        let _ = disk::remove_private(path);
+    }
+    if let apply::ApplyOutcome::InvalidEntry(reason) = outcome? {
+        return freeze(ctx, cursor, reason).await.map(|()| false);
+    }
+    Ok(true)
 }
 
 /// Remove any temporary or leftover incoming blob files from an interrupted turn.
