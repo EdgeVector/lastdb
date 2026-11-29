@@ -3282,6 +3282,11 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "The grant end, exclusive, in milliseconds since the epoch. Every grant has one."
+              },
+              "renew_until_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Renew-until: owner devices renew the grant while this is ahead. Not enforced; only until_ms counts."
               }
             }
           },
@@ -3379,6 +3384,11 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "The grant end, exclusive, in milliseconds since the epoch. Every grant has one."
+              },
+              "renew_until_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Renew-until: owner devices renew the grant while this is ahead. Not enforced; only until_ms counts."
               }
             }
           }

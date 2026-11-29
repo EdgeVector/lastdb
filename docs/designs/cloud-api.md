@@ -204,7 +204,7 @@ Wire `signature`: base64url, 64 bytes.
 | `data` | `lastdb-mutation-v1` | `stream` direct\|proposal; wire `namespace="sealed"`, sealed payload; optional file / incorporation |
 | `schema` | `lastdb-schema-v1` | publisher; wire `namespace="sealed"`, sealed schema definition |
 | `bundle` | `lastdb-bundle-v1` | `{blob_sha256, blob_size, change_count}`; publisher only |
-| `grant` | `lastdb-grant-v1` | grantee, role, `until_ms` (the grant end, exclusive; required) |
+| `grant` | `lastdb-grant-v1` | grantee, role, `until_ms` (the grant end, exclusive; required), optional `renew_until_ms` (renew-until: the owner's renewal intent; not enforced) |
 | `snapshot` | `lastdb-snapshot-v1` | personal database; manifest digest of native store files and covered stream positions |
 | `blob_delete` | `lastdb-blob-delete-v1` | publisher; names blob `sha256` |
 | `heads` | `lastdb-heads-v1` | publisher tip vector for hidden-entry detection (and declined proposals) |

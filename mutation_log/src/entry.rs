@@ -167,6 +167,12 @@ pub struct GrantBody {
     /// one; a grant without it does not decode. A relay stops serving the
     /// grantee at this time by its own clock. Renewal is a later grant.
     pub until_ms: u64,
+    /// Renew-until: the owner's intent, in milliseconds since the epoch. An owner
+    /// device renews the grant while this is ahead; removing a member sets it to
+    /// now. Nothing enforces it; only `until_ms` counts. Absent: the grant carries
+    /// no renewal intent, and its signed bytes are those of a grant without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renew_until_ms: Option<u64>,
 }
 
 /// Schema declaration body fields.

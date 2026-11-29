@@ -211,6 +211,22 @@ pub fn grant_until(grantee: Grantee, role: Role, until_ms: u64) -> GrantBody {
         grantee,
         role,
         until_ms,
+        renew_until_ms: None,
+    }
+}
+
+/// Convenience: a grant that ends at `until_ms` and that owner devices renew
+/// while `renew_until_ms` is ahead. A relay checks only `until_ms`.
+#[must_use]
+pub fn grant_renewing(
+    grantee: Grantee,
+    role: Role,
+    until_ms: u64,
+    renew_until_ms: u64,
+) -> GrantBody {
+    GrantBody {
+        renew_until_ms: Some(renew_until_ms),
+        ..grant_until(grantee, role, until_ms)
     }
 }
 

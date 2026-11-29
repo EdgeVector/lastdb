@@ -17,7 +17,9 @@
 //! - **grant:** grantee tag (0=any / 1+node_key32) · `role` u8 ·
 //!   `u16` zero (a retired list; always empty) ·
 //!   `1` u8 · `until_ms` u64 (every grant has a grant end; the `1` is the
-//!   former presence flag, kept so the signed bytes do not change).
+//!   former presence flag, kept so the signed bytes do not change) ·
+//!   when `renew_until_ms` is present, `2` u8 · `renew_until_ms` u64. A grant
+//!   without it keeps its original bytes.
 //! - **schema:** `namespace`(u16+utf8) · `definition`(u32+bytes, UTF-8 JSON)
 //! - **blob_delete:** `sha256`(32)
 //! - **heads:** tips (`u16` + `device_id`(32)·`writer_seq`(u64)·`entry_hash`(32)×)
@@ -169,6 +171,10 @@ fn encode_grant(buf: &mut Vec<u8>, body: &GrantBody) -> Result<(), EncodeError> 
     put_u16(buf, 0);
     buf.push(1);
     put_u64(buf, body.until_ms);
+    if let Some(renew_until_ms) = body.renew_until_ms {
+        buf.push(2);
+        put_u64(buf, renew_until_ms);
+    }
     Ok(())
 }
 
