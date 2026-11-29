@@ -140,7 +140,7 @@ def relay_entries(relay_data, database_id):
     return lines or ["  (the relay holds no entry of this database)"]
 
 
-def dump(members, proposals, relay_data):
+def dump(members, proposals, relay_data=None):
     print("proposal statuses:", file=sys.stderr)
     for label, (member, mid) in proposals.items():
         print(f"  {label}: {member.name} {mid} {member.status(mid)}", file=sys.stderr)
