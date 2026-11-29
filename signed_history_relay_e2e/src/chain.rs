@@ -4,8 +4,8 @@
 use app_identity_crypto::SigningKey;
 use mutation_log::{
     author_birth, author_bundle, author_data, author_grant, author_heads, author_snapshot,
-    decode_signature_b64url, entry_hash, grant_raise, grant_until, AuthorCtx, BundleBody, DataBody,
-    DatabaseId, DeviceHead, DeviceId, EncodeError, Grantee, Hex32, IncorporatedFrom, NodeKey, Role,
+    decode_signature_b64url, entry_hash, grant_until, AuthorCtx, BundleBody, DataBody, DatabaseId,
+    DeviceHead, DeviceId, EncodeError, Grantee, Hex32, IncorporatedFrom, NodeKey, Role,
     SignedEntry, SnapshotBody, StreamHead, StreamKind,
 };
 
@@ -92,10 +92,9 @@ impl Publisher {
         })
     }
 
+    /// A read grant that outlasts the proof. Every grant has a grant end.
     pub fn grant_read(&self, chain: &mut Chain, member: NodeKey) -> Result<SignedEntry, String> {
-        self.author(chain, |ctx, key| {
-            author_grant(ctx, key, grant_raise(Grantee::Member(member), Role::Read))
-        })
+        self.grant_until(chain, member, Role::Read, proof_grant_end())
     }
 
     /// A grant of `role` that ends at `until_ms` (exclusive). Grants only add and
@@ -116,10 +115,9 @@ impl Publisher {
         })
     }
 
+    /// A submit grant that outlasts the proof.
     pub fn grant_submit(&self, chain: &mut Chain, member: NodeKey) -> Result<SignedEntry, String> {
-        self.author(chain, |ctx, key| {
-            author_grant(ctx, key, grant_raise(Grantee::Member(member), Role::Submit))
-        })
+        self.grant_until(chain, member, Role::Submit, proof_grant_end())
     }
 
     /// Incorporate a member's proposal: a direct entry that carries the proposal's
@@ -170,4 +168,9 @@ impl Publisher {
     pub fn snapshot(&self, chain: &mut Chain, body: SnapshotBody) -> Result<SignedEntry, String> {
         self.author(chain, |ctx, key| author_snapshot(ctx, key, body))
     }
+}
+
+/// One hour from now: longer than any proof run.
+fn proof_grant_end() -> u64 {
+    crate::identity::now_ms() + 3_600_000
 }

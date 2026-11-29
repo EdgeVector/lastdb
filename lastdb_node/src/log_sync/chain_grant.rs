@@ -15,13 +15,13 @@ use super::chain_read;
 use crate::host::Host;
 
 /// Append a publisher-signed grant for `grantee` at `role`, ending at `until_ms`
-/// (exclusive) when given.
+/// (exclusive). Every grant has a grant end; renewal is a later grant.
 pub(crate) async fn grant(
     host: &Host,
     selector: &str,
     grantee: Grantee,
     role: Role,
-    until_ms: Option<u64>,
+    until_ms: u64,
 ) -> Result<Value, ChainError> {
     if grantee == Grantee::Any && role != Role::Read {
         return Err(ChainError::Invalid("public access can only be read"));
@@ -60,17 +60,14 @@ pub(crate) async fn grant(
     Ok(ack(&entry.id, role, until_ms, &authored))
 }
 
-fn ack(database_id: &str, role: Role, until_ms: Option<u64>, authored: &Authored) -> Value {
-    let mut reply = json!({
+fn ack(database_id: &str, role: Role, until_ms: u64, authored: &Authored) -> Value {
+    json!({
         "databaseId": database_id,
         "entryHash": authored.entry_hash.to_hex(),
         "writerSeq": authored.writer_seq,
         "role": role,
-    });
-    if let Some(end) = until_ms {
-        reply["untilMs"] = json!(end);
-    }
-    reply
+        "untilMs": until_ms,
+    })
 }
 
 /// Milliseconds since the epoch by this node's clock.

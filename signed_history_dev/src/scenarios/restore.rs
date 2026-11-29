@@ -49,6 +49,7 @@ pub async fn run(relay: &RelayHandle, store_dir: &Path) -> Result<String, String
         grants: &[BootstrapGrant {
             grantee: Grantee::Member(reader.node_key),
             role: Role::Read,
+            until_ms: t0 + 3_600_000,
         }],
     })
     .map_err(|e| e.to_string())?;

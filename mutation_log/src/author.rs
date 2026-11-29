@@ -204,23 +204,13 @@ pub fn author_snapshot(
     Ok(entry)
 }
 
-/// Convenience: a grant that never ends.
-#[must_use]
-pub fn grant_raise(grantee: Grantee, role: Role) -> GrantBody {
-    GrantBody {
-        grantee,
-        role,
-        until_ms: None,
-    }
-}
-
-/// Convenience: a grant that ends at `until_ms` (exclusive).
+/// Convenience: a grant that ends at `until_ms` (exclusive). Every grant has an end.
 #[must_use]
 pub fn grant_until(grantee: Grantee, role: Role, until_ms: u64) -> GrantBody {
     GrantBody {
         grantee,
         role,
-        until_ms: Some(until_ms),
+        until_ms,
     }
 }
 

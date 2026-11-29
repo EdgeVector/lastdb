@@ -1,9 +1,9 @@
 //! Folded grant state.
 //!
 //! Grants only add. A grantee holds, at any moment, the strongest role among its
-//! grants still in force. No entry ends, shortens or narrows a grant; a grant
-//! ends only when its `until_ms` passes. The fold is a union, so the order in
-//! which grants arrive does not matter.
+//! grants still in force. Every grant has a grant end (`until_ms`); no entry
+//! ends, shortens or narrows a grant. Renewal is a later grant with a later end.
+//! The fold is a union, so the order in which grants arrive does not matter.
 
 use std::collections::BTreeMap;
 
@@ -14,29 +14,20 @@ use crate::kinds::{Grantee, Role};
 use crate::payload::RecordPosition;
 
 /// Latest end (`until_ms`, exclusive) of one grantee's grants of each role.
-/// `None` for a role: its latest grant never ends.
-type Ends = BTreeMap<Role, Option<u64>>;
+type Ends = BTreeMap<Role, u64>;
 
 /// Union of the publisher's grant entries.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GrantState {
     /// Per-member grants, by role.
     members: BTreeMap<NodeKey, Ends>,
-    /// Public read: `Some(end)` once `any` was granted read; `Some(None)` never ends.
-    any: Option<Option<u64>>,
+    /// Public read: the latest end of the `any` read grants.
+    any: Option<u64>,
 }
 
 /// Whether a grant with this end is in force at `at_ms`.
-fn in_force(end: Option<u64>, at_ms: u64) -> bool {
-    end.is_none_or(|end| at_ms < end)
-}
-
-/// The later of two ends. `None` (never ends) is the latest.
-fn later(a: Option<u64>, b: Option<u64>) -> Option<u64> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(a.max(b)),
-        _ => None,
-    }
+fn in_force(end: u64, at_ms: u64) -> bool {
+    at_ms < end
 }
 
 impl GrantState {
@@ -64,15 +55,20 @@ impl GrantState {
             .map(|(role, _)| *role)
     }
 
-    /// Latest end among `node_key`'s grants of `role` or stronger.
-    /// `None`: no such grant. `Some(None)`: one of them never ends.
+    /// Latest end among `node_key`'s grants of `role` or stronger. `None`: no such grant.
     #[must_use]
-    pub fn end_of(&self, node_key: &NodeKey, role: Role) -> Option<Option<u64>> {
+    pub fn end_of(&self, node_key: &NodeKey, role: Role) -> Option<u64> {
         self.members
             .get(node_key)?
             .range(role..)
             .map(|(_, end)| *end)
-            .reduce(later)
+            .max()
+    }
+
+    /// Latest end of the public read grants. `None`: `any` was never granted.
+    #[must_use]
+    pub fn any_end(&self) -> Option<u64> {
+        self.any
     }
 
     /// Named member role, or public read, ignoring ends.
@@ -135,18 +131,13 @@ impl GrantState {
             Grantee::Any => {
                 // Public grants are read only; `check_grant` refuses any other role.
                 if body.role == Role::Read {
-                    self.any = Some(
-                        self.any
-                            .map_or(body.until_ms, |end| later(end, body.until_ms)),
-                    );
+                    self.any = Some(self.any.map_or(body.until_ms, |end| end.max(body.until_ms)));
                 }
             }
             Grantee::Member(key) => {
                 let ends = self.members.entry(key).or_default();
-                let end = ends
-                    .get(&body.role)
-                    .map_or(body.until_ms, |end| later(*end, body.until_ms));
-                ends.insert(body.role, end);
+                let end = ends.entry(body.role).or_insert(body.until_ms);
+                *end = (*end).max(body.until_ms);
             }
         }
     }

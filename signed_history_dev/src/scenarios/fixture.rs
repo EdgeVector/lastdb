@@ -27,13 +27,13 @@ pub struct Fixture {
 }
 
 impl Fixture {
-    /// A member grant that never ends.
+    /// A member grant that outlasts the scenario (one hour).
     pub fn new() -> Result<Self, String> {
-        Self::with_grant_end(None)
+        Self::with_grant_end(3_600_000)
     }
 
-    /// A member grant that ends `lasts_ms` after now, when given.
-    pub fn with_grant_end(lasts_ms: Option<u64>) -> Result<Self, String> {
+    /// A member grant that ends `lasts_ms` after now.
+    pub fn with_grant_end(lasts_ms: u64) -> Result<Self, String> {
         let owner = Device::generate();
         let member = Device::generate();
         let birth = DbBirth::generate(owner.node_key);
@@ -45,7 +45,7 @@ impl Fixture {
             birth.database_id,
             member.node_key,
             t0 + 1,
-            lasts_ms.map(|lasts| t0 + lasts),
+            t0 + lasts_ms,
         )?;
         let mut member_hist = VerifiedHistory::new(birth.database_id);
         must_accept(&mut member_hist, birth_entry.clone())?;
