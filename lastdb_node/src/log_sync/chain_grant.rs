@@ -107,7 +107,7 @@ pub(super) async fn author(
         identity: &identity,
     };
     let signed: Mutex<Option<(GrantBody, u64)>> = Mutex::new(None);
-    let authored = chain_author::author_publisher(host, &target, |mut ctx, history| {
+    let authored = chain_author::author_publisher(host, &target, &[], |mut ctx, history| {
         if let Some((hash, lamport)) = history.birth_entry() {
             ctx.cite(hash, lamport);
         }
