@@ -85,13 +85,12 @@ pub(crate) fn mint(
     if app_identity_crypto::hex_lower(&db_key.verifying_key().to_bytes()) != database_id {
         return Err("birth key does not match the database id".into());
     }
-    let (salt, authored_at_ms) = match keyed_salt {
-        Some(salt) => (salt, 0),
-        None => {
-            let mut salt = [0u8; 32];
-            rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut salt);
-            (salt, fold_db::clock::unix_millis())
-        }
+    let (salt, authored_at_ms) = if let Some(salt) = keyed_salt {
+        (salt, 0)
+    } else {
+        let mut salt = [0u8; 32];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut salt);
+        (salt, fold_db::clock::unix_millis())
     };
     let db_salt = Hex32::from_bytes(salt);
     let proof = birth_proof_bytes(NodeKey::from_bytes(owner), db_salt);
