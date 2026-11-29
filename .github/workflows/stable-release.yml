@@ -102,16 +102,13 @@ jobs:
   build:
     needs: plan
     if: needs.plan.outputs.skip != 'true'
+    # Apple silicon only (Tom, 2026-11-29): the Homebrew formula and the primary use only this target.
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-15
             target: aarch64-apple-darwin
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     # The macOS cell signs and notarizes with the Apple credentials of this environment, which
     # accepts only protected main. A pull request build cannot reach it and signs ad hoc.
@@ -185,7 +182,8 @@ jobs:
 
   app-compatibility:
     needs: [plan, build, source-gates]
-    runs-on: ubuntu-24.04
+    # The shipped Apple silicon bundle runs here, so this job needs a macOS arm64 runner.
+    runs-on: macos-15
     timeout-minutes: 20
     permissions:
       contents: read
@@ -209,7 +207,7 @@ jobs:
           path: ${{ runner.temp }}
       - uses: actions/download-artifact@v8
         with:
-          name: stable-bundles-${{ github.run_id }}-x86_64-unknown-linux-gnu
+          name: stable-bundles-${{ github.run_id }}-aarch64-apple-darwin
           path: ${{ runner.temp }}/stable-bundles
       - name: Run frozen apps and validate declarations against the packaged candidate
         run: >-
@@ -228,13 +226,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  qualify:
+  smoke:
     needs: [plan, build, source-gates, app-compatibility]
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success'
       && needs.source-gates.result == 'success' && needs.app-compatibility.result == 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 85
+    # The smoke test runs the shipped Apple silicon bundle, signed and notarized on main.
+    runs-on: macos-15
+    # A safety cap only. The smoke test waits for no time to pass; it takes a minute or two.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -258,35 +258,35 @@ jobs:
           pattern: stable-bundles-${{ github.run_id }}-*
           merge-multiple: true
           path: ${{ runner.temp }}/stable-bundles
-      - name: Prove app compatibility and the uninterrupted one-hour qualification
+      - name: Smoke test the signed, notarized Mac bundle, its durable operations, recovery and apps
         run: >-
-          python3 scripts/release/stable_plan.py qualify --plan "$RUNNER_TEMP/stable-plan.json"
-          --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/stable-qualification"
+          python3 scripts/release/stable_plan.py smoke --plan "$RUNNER_TEMP/stable-plan.json"
+          --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/stable-smoke"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: stable-qualification-${{ github.run_id }}
+          name: stable-smoke-${{ github.run_id }}
           overwrite: true
           path: |
-            ${{ runner.temp }}/stable-qualification/qualification.json
-            ${{ runner.temp }}/stable-qualification/apps.json
-            ${{ runner.temp }}/stable-qualification/*.declaration.json
-            ${{ runner.temp }}/stable-qualification/*.install-receipt.json
-            ${{ runner.temp }}/stable-qualification/*.log
+            ${{ runner.temp }}/stable-smoke/smoke.json
+            ${{ runner.temp }}/stable-smoke/apps.json
+            ${{ runner.temp }}/stable-smoke/*.declaration.json
+            ${{ runner.temp }}/stable-smoke/*.install-receipt.json
+            ${{ runner.temp }}/stable-smoke/*.log
           if-no-files-found: error
           retention-days: 14
-      - name: Summarize qualification
+      - name: Summarize the smoke test
         if: always()
         run: |
-          echo 'Stable qualification uses only a fresh generated CI home. The primary stays unchanged.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The stable smoke test uses only a fresh generated CI home. The primary stays unchanged.' >> "$GITHUB_STEP_SUMMARY"
           if [ '${{ github.event_name }}' = pull_request ]; then
-            echo 'PR preview: operational checks only; not qualified for publication.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'PR preview: the same smoke test on the ad-hoc signed bundle; not eligible for publication.' >> "$GITHUB_STEP_SUMMARY"
           else
-            echo 'Publication requires at least 3600 uninterrupted seconds, health P95 <= 2 seconds, and all three app proofs.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Publication requires a passed smoke test of the Developer ID signed and notarized bundle and both app proofs.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
   attest:
-    needs: [plan, build, source-gates, qualify]
+    needs: [plan, build, source-gates, smoke]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -302,16 +302,16 @@ jobs:
           path: ${{ runner.temp }}/stable-bundles
       - uses: actions/download-artifact@v8
         with:
-          name: stable-qualification-${{ github.run_id }}
-          path: ${{ runner.temp }}/stable-qualification
+          name: stable-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/stable-smoke
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             ${{ runner.temp }}/stable-bundles/*
-            ${{ runner.temp }}/stable-qualification/qualification.json
+            ${{ runner.temp }}/stable-smoke/smoke.json
 
   publish:
-    needs: [plan, build, source-gates, qualify, attest]
+    needs: [plan, build, source-gates, smoke, attest]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -338,11 +338,11 @@ jobs:
           path: ${{ runner.temp }}/stable-bundles
       - uses: actions/download-artifact@v8
         with:
-          name: stable-qualification-${{ github.run_id }}
-          path: ${{ runner.temp }}/stable-qualification
-      - name: Require the qualification proof and merge the Homebrew PR through its normal gates
+          name: stable-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/stable-smoke
+      - name: Require the smoke test proof and merge the Homebrew PR through its normal gates
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
         run: >-
           python3 scripts/release/stable_publish.py --plan "$RUNNER_TEMP/stable-plan.json"
-          --bundles "$RUNNER_TEMP/stable-bundles" --proof "$RUNNER_TEMP/stable-qualification"
+          --bundles "$RUNNER_TEMP/stable-bundles" --proof "$RUNNER_TEMP/stable-smoke"

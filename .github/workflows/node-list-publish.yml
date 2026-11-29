@@ -138,16 +138,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m pip install --quiet cryptography==46.0.3
-      - name: Start the systemd user manager
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          sudo loginctl enable-linger "$USER"
-          uid=$(id -u)
-          for _ in $(seq 1 30); do [ -S "/run/user/$uid/bus" ] && break; sleep 1; done
-          ls -l "/run/user/$uid" || true
-          echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
-          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
       - name: Prove the updater
         env:
           TAG: ${{ inputs.tag }}

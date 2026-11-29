@@ -6,7 +6,8 @@ goes on with the NEW build. The other proofs start from an empty home made by th
 test, so none of them reads a file that an older build wrote. This one does.
 
 The previous build is the newest published, non-draft `nightly-*` release of EdgeVector/lastdb
-that has `lastdb-x86_64-unknown-linux-gnu.tar.gz` and was not built from the commit under test.
+that has `lastdb-aarch64-apple-darwin.tar.gz` and was not built from the commit under test. Apple
+silicon is the one release target (Tom, 2026-11-29), so the proof runs on a macOS arm64 runner.
 Its tarball is checked against `SHA256SUMS.txt` and its binaries against the manifest. The tag,
 its source commit and its version are printed and go to the job summary. Real processes only:
 the two builds' `lastdbd` and `lastdb`, and the `reference_relay` built from the source under test.
@@ -51,7 +52,7 @@ from personal_proof_steps import gamma_view  # noqa: E402
 from record_runs import require  # noqa: E402
 
 REPOSITORY = "EdgeVector/lastdb"
-TARGET = "x86_64-unknown-linux-gnu"
+TARGET = "aarch64-apple-darwin"
 ASSET = f"lastdb-{TARGET}.tar.gz"
 # A syntactically valid key for `backup connect --existing`, which saves it and asks no one. The
 # relay in this proof is the reference relay that LASTDB_RELAY_URL names, so no request carries it.

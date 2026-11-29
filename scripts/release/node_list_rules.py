@@ -7,7 +7,9 @@ from datetime import datetime, timezone
 import json
 import re
 
-TARGETS = ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
+# Apple silicon only (Tom, 2026-11-29). One list covers one channel and one target, so a list
+# validates on its own; no rule needs more than this one target.
+TARGETS = ("aarch64-apple-darwin",)
 CHANNELS = ("stable", "nightly")
 MAX_RELEASES = 20
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
@@ -121,9 +123,10 @@ def check_entry(entry, channel, target):
             raise ListError("A binary entry has an invalid hash or size")
     if sorted(item["name"] for item in binaries) != ["lastdb", "lastdbd"]:
         raise ListError("binaries must name exactly lastdb and lastdbd")
-    expected = "developer-id" if target.endswith("-apple-darwin") else "none"
-    if entry["signing"] != expected:
-        raise ListError(f"signing must be {expected!r} for {target}")
+    if target not in TARGETS:
+        raise ListError(f"{target} is not a release target")
+    if entry["signing"] != "developer-id":
+        raise ListError(f"signing must be 'developer-id' for {target}")
     rollout = entry["rollout"]
     if type(rollout) is not dict or set(rollout) != {"percent", "started_at"}:
         raise ListError("rollout has fields other than percent and started_at")

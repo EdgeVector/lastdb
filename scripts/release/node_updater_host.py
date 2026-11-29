@@ -1,5 +1,6 @@
-"""The node side of the updater proof: a fresh synthetic home, the service manager, the owner
-socket, and the broken candidate. Used by node_updater_proof.py."""
+"""The node side of the updater proof: a fresh synthetic home, the launchd service, the owner
+socket, and the broken candidate. Used by node_updater_proof.py. macOS only: Apple silicon is
+the one release target (Tom, 2026-11-29)."""
 import http.client
 import json
 import os
@@ -101,10 +102,10 @@ def running_build(sock):
 
 class Host:
     def __init__(self):
+        require(sys.platform == "darwin", "the updater proof runs on macOS, the one release target")
         self.root = Path(tempfile.mkdtemp(prefix="lu-", dir="/tmp")).resolve()
         self.home = self.root / "home"
         self.home.mkdir()
-        self.mac = sys.platform == "darwin"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LASTDB", "FOLD", "EXEMEM"))}
         self.env.update(LASTDB_HOME=str(self.home), LASTDB_ENV="dev", RUST_LOG="off")
         self.sock = self.home / "data" / "folddb.sock"
@@ -116,19 +117,8 @@ class Host:
         """The daemon of the service needs these to accept a seeded schema and stay quiet."""
         daemon = {"LASTDB_ISOLATED_COPY": "1", "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1", "LASTDB_ENV": "dev",
                   "RUST_MIN_STACK": "16777216"}
-        if self.mac:
-            for name, value in daemon.items():
-                require(self.manager("launchctl", "setenv", name, value).returncode == 0, f"launchctl setenv {name} failed")
-            return
-        uid = os.getuid()
-        self.env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{uid}")
-        self.env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{uid}/bus")
-        os.environ.update({k: self.env[k] for k in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")})
-        state = self.manager("systemctl", "--user", "is-system-running")
-        require(state.stdout.strip() in ("running", "degraded"),
-                f"no systemd user manager here (is-system-running: {state.stdout.strip()!r} {state.stderr.strip()!r})")
-        require(self.manager("systemctl", "--user", "set-environment",
-                             *[f"{k}={v}" for k, v in daemon.items()]).returncode == 0, "systemctl set-environment failed")
+        for name, value in daemon.items():
+            require(self.manager("launchctl", "setenv", name, value).returncode == 0, f"launchctl setenv {name} failed")
 
     def lastdb(self, folder, *args, timeout=1500):
         # Exit 5 is "busy": another upgrade holds the lock, e.g. the update check that
@@ -178,27 +168,14 @@ class Host:
             if path.exists():
                 print(f"== {name}")
                 print("\n".join(path.read_text(errors="replace").splitlines()[-40:]))
-        if not self.mac:
-            print(self.manager("systemctl", "--user", "status", LABEL + ".service", "--no-pager", "-l").stdout[-2500:])
-            print(self.manager("journalctl", "--user", "-u", LABEL + ".service", "-n", "40", "--no-pager").stdout[-2500:])
 
     def cleanup(self):
         """Stop and remove what this proof installed. The runner is a throwaway machine, but a rerun is not."""
         home = Path(os.environ["HOME"])
-        if self.mac:
-            self.manager("launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}")
-            (home / "Library/LaunchAgents" / f"{LABEL}.plist").unlink(missing_ok=True)
-            for name in ("LASTDB_ISOLATED_COPY", "LASTDB_SUPPRESS_RECOVERY_PHRASE", "LASTDB_ENV", "RUST_MIN_STACK"):
-                self.manager("launchctl", "unsetenv", name)
-        else:
-            self.manager("systemctl", "--user", "disable", "--now", "lastdb-upgrade.timer")
-            self.manager("systemctl", "--user", "stop", LABEL + ".service")
-            self.manager("systemctl", "--user", "reset-failed", LABEL + ".service")
-            for name in (LABEL + ".service", "lastdb-upgrade.service", "lastdb-upgrade.timer"):
-                (home / ".config/systemd/user" / name).unlink(missing_ok=True)
-            self.manager("systemctl", "--user", "daemon-reload")
-            self.manager("systemctl", "--user", "unset-environment", "LASTDB_ISOLATED_COPY",
-                         "LASTDB_SUPPRESS_RECOVERY_PHRASE", "LASTDB_ENV", "RUST_MIN_STACK")
+        self.manager("launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}")
+        (home / "Library/LaunchAgents" / f"{LABEL}.plist").unlink(missing_ok=True)
+        for name in ("LASTDB_ISOLATED_COPY", "LASTDB_SUPPRESS_RECOVERY_PHRASE", "LASTDB_ENV", "RUST_MIN_STACK"):
+            self.manager("launchctl", "unsetenv", name)
         link = home / ".local/bin/lastdb"
         if link.is_symlink():
             link.unlink()
@@ -215,7 +192,6 @@ def broken_pair(host, folder, version):
         done = subprocess.run(["cc", "-O1", *flags, "-o", str(folder / name), str(source)],
                               capture_output=True, text=True, timeout=120, check=False)
         require(done.returncode == 0, f"cc failed: {done.stderr[-500:]}")
-        if sys.platform == "darwin":
-            subprocess.run(["codesign", "--force", "--sign", "-", str(folder / name)], check=True, timeout=60)
+        subprocess.run(["codesign", "--force", "--sign", "-", str(folder / name)], check=True, timeout=60)
     source.unlink()
     return folder

@@ -15,8 +15,6 @@ import tempfile
 from nightly_package import INDEX, MAX_FILE, digest, document, names, prepare, validate
 from nightly_plan import MetadataError, REPOSITORY, SHA, _capture, gh_json, load_plan, wait_gates
 
-NEWEST_TARGET = "aarch64-unknown-linux-gnu"
-
 WORKFLOW = f"{REPOSITORY}/.github/workflows/nightly-release.yml"
 
 
@@ -192,9 +190,9 @@ def previous(plan):
     release = latest_nightly()
     if release is None:
         return None
-    if f"lastdb-{NEWEST_TARGET}.tar.gz" not in {row.get("name") for row in release.get("assets", [])}:
-        # Published before this target joined the fixed asset set: its set cannot be verified
-        # against today's, and it never blocks a new nightly.
+    if any(row.get("name", "").endswith("-linux-gnu.tar.gz") for row in release.get("assets", [])):
+        # Published while Linux targets were in the fixed asset set (before 2026-11-29): its set
+        # cannot be verified against today's Apple silicon set, and it never blocks a new nightly.
         return None
     _capture(["git", "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"], timeout=45)
     value = prior_plan(release, plan)
@@ -240,7 +238,7 @@ def make_draft(plan):
         body = (marker(plan) + "\n\nLastDB nightly prerelease.\n\n"
                 f"Source: https://github.com/{REPOSITORY}/commit/{plan['source']}\n\n"
                 f"Version: `{plan['version']}`. Build: {plan['run_url']}.\n\n"
-                "Matched CLI and daemon for Apple Silicon and for Ubuntu 24.04 on x64 and arm64. "
+                "Matched CLI and daemon for Apple silicon (macOS arm64). "
                 "SHA256SUMS.txt and nightly.json describe the verified files and operational checks. "
                 "GitHub artifact attestations identify the main workflow and exact source.\n\n"
                 "The macOS programs are Developer ID signed and notarized. "
