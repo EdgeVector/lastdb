@@ -29,6 +29,9 @@ const LIMIT: usize = 4096;
 /// The `info` of the birth device of a shared database is this prefix and the
 /// 64 hex characters of the database id.
 const OWNED_BIRTH_DEVICE_PREFIX: &[u8] = b"lastdb:owned-database:v1:birth-device:";
+/// The `info` of the snapshot device of a shared database is this prefix and the
+/// 64 hex characters of the database id. The key material is the birth device.
+const OWNED_SNAPSHOT_DEVICE_PREFIX: &[u8] = b"lastdb:owned-database:v1:snapshot-device:";
 /// The `info` of the database key of a keyed create is this prefix and the key.
 const KEYED_SEED_PREFIX: &[u8] = b"lastdb:shared-database:v1:keyed-seed:";
 /// The `info` of the birth salt of a keyed create is this prefix and the key.
@@ -185,6 +188,23 @@ pub(crate) fn owned_birth_device(node_seed: &[u8; 32], database_id: &str) -> Dev
     Hkdf::<Sha256>::new(None, node_seed)
         .expand(
             &[OWNED_BIRTH_DEVICE_PREFIX, database_id.as_bytes()].concat(),
+            &mut out,
+        )
+        .expect("32 bytes is a valid HKDF-SHA256 output length");
+    DeviceId::from_bytes(out)
+}
+
+/// The device id of the stream that holds the `snapshot` entries of a shared database.
+/// The owner's devices publish the one snapshot of the database on it, and the relay
+/// drops older snapshot entries there, so it must not be the birth stream: a trim that
+/// reaches the birth is refused. It comes from the birth device, which comes from the
+/// node seed and the database id, so every owner device names the same stream, and a
+/// member, which holds the birth but not the seed, names it too.
+pub(crate) fn shared_snapshot_device(birth_device: DeviceId, database_id: &str) -> DeviceId {
+    let mut out = [0u8; 32];
+    Hkdf::<Sha256>::new(None, birth_device.as_bytes())
+        .expand(
+            &[OWNED_SNAPSHOT_DEVICE_PREFIX, database_id.as_bytes()].concat(),
             &mut out,
         )
         .expect("32 bytes is a valid HKDF-SHA256 output length");

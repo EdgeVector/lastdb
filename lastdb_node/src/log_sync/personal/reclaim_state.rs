@@ -12,6 +12,7 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use super::database::Role;
 use super::snapshot_known as known;
 use super::snapshot_state::{file_of, RECLAIM};
 use super::Ctx;
@@ -54,7 +55,15 @@ pub(super) fn mark_due(ctx: &Ctx<'_>, relay_base: &str, snapshot_seq: u64) {
     if let Err(error) = write(&ctx.host.home, &ctx.database_id, DUE, &due) {
         tracing::warn!(target: "lastdbd::log_sync", %error, "the mark for a sweep could not be saved");
     }
-    ctx.host.cloud_sync.mark_reclaim(None);
+    mark(ctx, None);
+}
+
+/// Show why a sweep waits, or that none does, in the status of the node. The node's status names
+/// the personal database's sweep only.
+fn mark(ctx: &Ctx<'_>, message: Option<String>) {
+    if ctx.role == Role::Personal {
+        ctx.host.cloud_sync.mark_reclaim(message);
+    }
 }
 
 /// Schedule a sweep for `snapshot_seq` on `relay_base` if neither `reclaim-due.json` nor
@@ -86,7 +95,7 @@ pub(super) fn hold(ctx: &Ctx<'_>, relay_base: &str, snapshot_seq: u64, reason: &
     if let Err(error) = write(&ctx.host.home, &ctx.database_id, DUE, &due) {
         tracing::warn!(target: "lastdbd::log_sync", %error, "the mark for a sweep could not be saved");
     }
-    ctx.host.cloud_sync.mark_reclaim(message);
+    mark(ctx, message);
 }
 
 /// The snapshot a sweep is due for, unheld when a newer snapshot has appeared on the same relay
@@ -109,7 +118,7 @@ pub(super) fn refresh_due(
         .iter()
         .find(|stream| stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex))
         .map_or(0, |stream| stream.head_seq);
-    let known_seq = known::known(&ctx.host.home)
+    let known_seq = known::known(&ctx.host.home, &ctx.database_id)
         .filter(|status| status.relay.as_deref() == Some(origin.as_str()))
         .and_then(|status| status.snapshot_seq)
         .unwrap_or(0);
@@ -133,7 +142,7 @@ fn due(home: &Path, database_id: &str) -> Option<Due> {
 /// The sweep is done, or its snapshot is no longer due on this relay.
 pub(super) fn clear_due(ctx: &Ctx<'_>) {
     let _ = disk::remove_private(&file_of(&ctx.host.home, &ctx.database_id, DUE));
-    ctx.host.cloud_sync.mark_reclaim(None);
+    mark(ctx, None);
 }
 
 /// Keep what the relay held after a finished sweep, on disk and in the status of the node.
@@ -141,22 +150,16 @@ pub(super) fn record_last(ctx: &Ctx<'_>, status: &ReclaimStatus) {
     if let Err(error) = write(&ctx.host.home, &ctx.database_id, LAST, status) {
         tracing::warn!(target: "lastdbd::log_sync", %error, "the record of the sweep for status could not be saved");
     }
-    ctx.host.cloud_sync.record_reclaim(status.clone());
+    if ctx.role == Role::Personal {
+        ctx.host.cloud_sync.record_reclaim(status.clone());
+    }
 }
 
-/// The last finished sweep recorded in `home`, and why a sweep that is due waits, if either is
-/// recorded. The personal database is the one database with such records, so the folders under
-/// `log-sync` are the whole search.
-pub(crate) fn last(home: &Path) -> Option<ReclaimStatus> {
-    let dirs: Vec<_> = std::fs::read_dir(home.join("log-sync"))
-        .ok()?
-        .flatten()
-        .collect();
-    let held = dirs
-        .iter()
-        .find_map(|dir| read::<Due>(&dir.path().join(DUE)))
-        .and_then(|due| due.held);
-    let last: Option<ReclaimStatus> = dirs.iter().find_map(|dir| read(&dir.path().join(LAST)));
+/// The last finished sweep of the database `database_id` recorded in `home`, and why a sweep
+/// that is due waits, if either is recorded.
+pub(crate) fn last(home: &Path, database_id: &str) -> Option<ReclaimStatus> {
+    let held = due(home, database_id).and_then(|due| due.held);
+    let last: Option<ReclaimStatus> = read(&file_of(home, database_id, LAST));
     if last.is_none() && held.is_none() {
         return None;
     }

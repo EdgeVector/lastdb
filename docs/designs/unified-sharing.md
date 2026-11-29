@@ -191,8 +191,15 @@ changes the home copies records into a fresh home and updates `../home-format.md
 4. Snapshot and cleanup for shared databases, as in section 3, step 5:
    - the reference relay (#1991) and ExeMem (exemem-infra #1035, #1036) accept a snapshot that
      covers every named stream. Done;
-   - the owner publishes the one snapshot, from its own snapshot device;
-   - owner devices and members restore from it.
+   - the owner publishes the one snapshot, from its own snapshot device, and the owner's turn
+     runs the personal sweep after it. Done;
+   - a new owner device and a new member restore from it, and so does a device that reads
+     behind what the relay kept (HTTP 410). Done. The snapshot stream is named from the birth
+     device and the database id, so a member, which holds the birth, finds it too. Open: a
+     device that already signed entries on its own stream (an owner device that wrote, a
+     member that proposed) cannot take the snapshot in place, because the snapshot names that
+     stream at the position the snapshot's store had read, not at the device's own. It opens
+     the database on a new home, as a personal device behind the trim does.
 5. Files in shared databases. Done in #1956.
 
 Moderators other than the owner are not a stage now (6.2).

@@ -170,9 +170,10 @@ silently disagree once heads and dependencies meet.
 4. Local `AcceptEntry` (seen heads by hash from any stream; millisecond order
    `lamport < LAMPORT_LIMIT`) + whole-record LWW merge.
 5. Publisher-signed `heads` for hidden-entry detection (devices + People).
-6. Shared databases have no snapshots and never trim logs. The personal
-   database publishes native-file `snapshot` entries and trims covered log
-   entries (`log.trim`) and unreferenced blobs (`blob.drop`). No `resolve`.
+6. Every database publishes native-file `snapshot` entries and trims covered log
+   entries (`log.trim`) and unreferenced blobs (`blob.drop`): the personal
+   database, and a shared database from its owner's devices, one snapshot that
+   covers every stream (`unified-sharing.md`, stage 4). No `resolve`.
 7. Proposals are **`data` entries with `stream = proposal`**; they count
    as content only after publisher **incorporation**. A member never signs a
    direct `data` entry or a bundle.
@@ -307,8 +308,10 @@ covered history to bound storage remains a future option.
 
 ## Restore, new device, and local state
 
-Shared databases have no snapshots. No `cursor_expired`. Delivery cursors are
-pagination only.
+A shared database has one snapshot, from its owner's devices. A reader behind
+what the relay kept (`log.read` answers 410) restores from it, a new owner device
+and a new member alike (`unified-sharing.md`, stage 4). No `cursor_expired`.
+Delivery cursors are pagination only.
 
 **Restore / new device / new member (shared database):**
 
@@ -460,7 +463,8 @@ Publisher pays. Lapsed: reads work; push/grant/create →
 44. Append-only logs in normal operation (with personal snapshot `log.trim`);
     proposals not GC-deleted; blob delete via chain; product erase via `delete`
     / `deactivate`.
-45. Shared DBs have no snapshots (restore = full log replay). Personal DB
+45. A shared DB has the owner's one snapshot (`unified-sharing.md`, stage 4);
+    a restore installs it and reads on. Personal DB
     publishes native-file `snapshot` entries, trims covered history via
     `log.trim`, and drops unreferenced blobs via `blob.drop`. Fork freezes the
     stream; continue on a new `device_id`.

@@ -542,5 +542,6 @@ The report of `lastdb backup reclaim --wait`, the `cloud_sync.reclaim` object an
 
 ### Not in this change
 
-- Shared databases have no snapshot, so nothing trims or sweeps them.
+- Shared databases had no snapshot here, so nothing trimmed or swept them. Stage 4 of
+  `unified-sharing.md` added the owner's snapshot and the same sweep.
 - No clock, no age threshold, no second snapshot, and no path for a relay without the routes: the relay is deployed before the node that needs them.

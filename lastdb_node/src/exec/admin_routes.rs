@@ -296,8 +296,9 @@ pub(super) async fn seed_system(req: &UdsRequest, ctx: &AccessContext, host: &Ho
 }
 
 /// `POST /api/backup/snapshot {"database": "personal"}` asks for a snapshot of the
-/// personal database now and returns the nonce of the request. `GET` with that
-/// nonce reports whether it is done. With `"reclaim": true` the request is for a
+/// personal database now, or of a shared database this node owns when `database` is
+/// its id, and returns the nonce of the request. `GET` with that nonce (and the same
+/// `database`, the personal database by default) reports whether it is done. With `"reclaim": true` the request is for a
 /// sweep instead (`lastdb backup reclaim`): the relay drops every stored file that
 /// the newest snapshot and the entries after it do not name. `GET` with
 /// `reclaim=<nonce>` reports on that request.
@@ -317,6 +318,7 @@ pub(super) async fn backup_snapshot(
     let res = async {
         require_owner(ctx, "backup snapshot is owner-only")?;
         if req.method == "GET" {
+            let database = wire::query_value(&req.target, "database").filter(|d| !d.is_empty());
             if let Some(nonce) = wire::query_value(&req.target, "reclaim") {
                 if nonce.is_empty() {
                     return Err(HostError::new(
@@ -324,14 +326,14 @@ pub(super) async fn backup_snapshot(
                         "the reclaim query parameter is required",
                     ));
                 }
-                return crate::log_sync::reclaim_status(host, &nonce)
+                return crate::log_sync::reclaim_status(host, database.as_deref(), &nonce)
                     .map_err(|e| HostError::new(503, e));
             }
             let nonce = wire::query_value(&req.target, "nonce").unwrap_or_default();
             if nonce.is_empty() {
                 return Err(HostError::new(400, "the nonce query parameter is required"));
             }
-            return crate::log_sync::snapshot_status(host, &nonce)
+            return crate::log_sync::snapshot_status(host, database.as_deref(), &nonce)
                 .map_err(|e| HostError::new(503, e));
         }
         let body: Body = serde_json::from_slice(&req.body)

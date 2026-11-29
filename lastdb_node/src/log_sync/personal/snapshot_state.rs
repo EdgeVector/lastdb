@@ -117,35 +117,32 @@ impl RequestFiles {
         host: &Host,
         selector: Option<&str>,
     ) -> Result<(String, String), String> {
-        let owner = host
-            .owned
-            .owner()
-            .map_err(|_| "the personal database is not registered".to_owned())?;
-        if selector.is_some_and(|name| name != "personal" && name != owner.id) {
-            return Err("database is not owned by this node".into());
-        }
+        let database_id = selected(host, selector)?;
         if crate::cloud::relay_base_url(&host.home).is_none() {
             return Err("no relay is configured for this home".into());
         }
         let nonce = uuid::Uuid::new_v4().simple().to_string();
-        let _ = disk::remove_private(&file_of(&host.home, &owner.id, self.result));
-        let _ = disk::remove_private(&file_of(&host.home, &owner.id, self.error));
+        let _ = disk::remove_private(&file_of(&host.home, &database_id, self.result));
+        let _ = disk::remove_private(&file_of(&host.home, &database_id, self.error));
         disk::write_private(
-            &file_of(&host.home, &owner.id, self.request),
+            &file_of(&host.home, &database_id, self.request),
             nonce.as_bytes(),
         )
         .map_err(|_| format!("cannot save the {} request", self.what))?;
-        Ok((owner.id, nonce))
+        Ok((database_id, nonce))
     }
 
-    /// The state of the request `nonce`: ready with its report, failed, or neither yet.
-    pub(super) fn state(&self, host: &Host, nonce: &str) -> Result<Value, String> {
-        let owner = host
-            .owned
-            .owner()
-            .map_err(|_| "the personal database is not registered".to_owned())?;
+    /// The state of the request `nonce` for the database `selector` names: ready with its
+    /// report, failed, or neither yet.
+    pub(super) fn state(
+        &self,
+        host: &Host,
+        selector: Option<&str>,
+        nonce: &str,
+    ) -> Result<Value, String> {
+        let database_id = selected(host, selector)?;
         let read = |name: &str| {
-            disk::read_limited(&file_of(&host.home, &owner.id, name), LAST_LIMIT)
+            disk::read_limited(&file_of(&host.home, &database_id, name), LAST_LIMIT)
                 .ok()
                 .flatten()
         };
@@ -153,7 +150,7 @@ impl RequestFiles {
             let value: Value =
                 serde_json::from_slice(&result).map_err(|_| format!("bad {} result", self.what))?;
             if value["request"].as_str() == Some(nonce) {
-                return Ok(json!({ "ready": true, "database_id": owner.id, "report": value }));
+                return Ok(json!({ "ready": true, "database_id": database_id, "report": value }));
             }
         }
         let error =
@@ -209,6 +206,25 @@ impl RequestFiles {
     }
 }
 
+/// The database a request names: the personal database (no selector, `personal` or its id), or
+/// a shared database this node owns, by its id. Only an owner device publishes the snapshot of a
+/// shared database and sweeps for it.
+fn selected(host: &Host, selector: Option<&str>) -> Result<String, String> {
+    let owner = host
+        .owned
+        .owner()
+        .map_err(|_| "the personal database is not registered".to_owned())?;
+    match selector {
+        None | Some("personal") => Ok(owner.id),
+        Some(id) if id == owner.id => Ok(owner.id),
+        Some(id) => crate::host::owned::registered_databases(&host.home)
+            .into_iter()
+            .find(|database| database.kind == "shareable" && database.id == id)
+            .map(|database| database.id)
+            .ok_or_else(|| "database is not owned by this node".to_owned()),
+    }
+}
+
 /// Ask for a snapshot now. Returns the database id and the nonce that names the request.
 pub(crate) fn request(host: &Host, selector: Option<&str>) -> Result<(String, String), String> {
     SNAPSHOT.ask(host, selector)
@@ -227,14 +243,20 @@ pub(super) fn requested(home: &Path, database_id: &str) -> bool {
     SNAPSHOT.waiting(home, database_id).is_some()
 }
 
-/// The state of the snapshot request `nonce`: ready with its report, failed, or neither yet.
-pub(crate) fn status(host: &Host, nonce: &str) -> Result<Value, String> {
-    SNAPSHOT.state(host, nonce)
+/// The state of the snapshot request `nonce` of the database `selector` names (the personal
+/// database by default): ready with its report, failed, or neither yet.
+pub(crate) fn status(host: &Host, selector: Option<&str>, nonce: &str) -> Result<Value, String> {
+    SNAPSHOT.state(host, selector, nonce)
 }
 
-/// The state of the sweep request `nonce`: ready with its report, failed, or neither yet.
-pub(crate) fn reclaim_status(host: &Host, nonce: &str) -> Result<Value, String> {
-    RECLAIM.state(host, nonce)
+/// The state of the sweep request `nonce` of the database `selector` names (the personal
+/// database by default): ready with its report, failed, or neither yet.
+pub(crate) fn reclaim_status(
+    host: &Host,
+    selector: Option<&str>,
+    nonce: &str,
+) -> Result<Value, String> {
+    RECLAIM.state(host, selector, nonce)
 }
 
 /// The mark that a `snapshot` entry of this device is on the relay and the check of its files

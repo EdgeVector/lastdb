@@ -186,7 +186,8 @@ async fn upload_files(
     let total_bytes: u64 = todo.iter().map(|entry| entry.bytes).sum();
     let (mut uploaded_files, mut uploaded_bytes) = (0, 0);
     let progress = |files: usize, bytes: u64| {
-        ctx.host.cloud_sync.mark_snapshot(
+        super::snapshot_known::mark(
+            ctx,
             SnapshotState::InProgress,
             Some(format!(
                 "uploaded {files} of {} files, {bytes} of {total_bytes} bytes",

@@ -103,7 +103,7 @@ pub async fn install_newest_snapshot(
 
 /// Install a verified database snapshot into a fresh directory. The caller selects
 /// the store destination, relay credentials, publisher, birth and snapshot stream.
-async fn install_database_snapshot(
+pub(super) async fn install_database_snapshot(
     data: &Path,
     stream: &SnapshotStream<'_>,
     client: &RelayClient,

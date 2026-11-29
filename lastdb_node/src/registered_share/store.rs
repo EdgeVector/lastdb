@@ -48,6 +48,33 @@ pub(crate) async fn receiver_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> 
     Ok(store)
 }
 
+/// The directory a restore installs the owner's snapshot of `id` in, beside the replica.
+pub(crate) fn replica_staging(home: &Path, id: &Id) -> Result<PathBuf> {
+    Ok(store_dirs(home, id)?.with_file_name(format!("{REPLICA}.restore")))
+}
+
+/// Replace the replica of `id` with the store files installed in `staged`: close the open
+/// store, move its files aside, move the staged files in, and open the replica again. The old
+/// files are removed once the new store is open. A failed move opens the old replica again.
+pub(crate) async fn replace_replica(host: &Host, id: &Id, staged: &Path) -> Result<Arc<FoldDB>> {
+    let data = store_dirs(&host.home, id)?;
+    let old = data.with_file_name(format!("{REPLICA}.old"));
+    let mut open = host.received.lock().await;
+    if let Some(store) = open.remove(id.as_str()) {
+        let _ = store.shutdown().await;
+    }
+    let swapped = crate::host::owned::swap_in(&data, &old, staged);
+    let store = open_receiver(host, id).await?;
+    open.insert(id.as_str().to_owned(), Arc::clone(&store));
+    drop(open);
+    if let Err(error) = swapped {
+        tracing::warn!(target: "lastdbd::log_sync", %error, "the restored replica could not be moved in");
+        return Err(ShareCacheError::Io);
+    }
+    let _ = fs::remove_dir_all(&old);
+    Ok(store)
+}
+
 async fn open_receiver(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
     let keys = content_keys(&host.home, id)?;
     let data = store_dirs(&host.home, id)?;

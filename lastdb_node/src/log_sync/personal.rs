@@ -21,14 +21,17 @@
 //!
 //! A shared database this node owns runs the same turn ([`owned_turn`]): its store signs
 //! each write in the commit, the receiver reads the other owner devices and the proposal
-//! streams of the members, and the inbox decides each proposal (`incorporate`). It takes no
-//! snapshot and no sweep yet.
+//! streams of the members, and the inbox decides each proposal (`incorporate`). Its owner
+//! devices publish the one snapshot of the database and sweep, as the personal database's
+//! devices do; the snapshot covers every stream, the members' too.
 //!
 //! A shared database this node received is a replica ([`member_turn`]): the
 //! same reader applies the owner's entries to the replica store, with the read
 //! key of the invitation. Only the owner's entries count. The replica's spool
 //! holds the proposals this member signs. Both keep, as rows beside the head rows,
-//! what verifying later entries and deciding proposals needs (`cited`).
+//! what verifying later entries and deciding proposals needs (`cited`). A store of a
+//! shared database that reads behind what the relay kept after a snapshot restores from
+//! the owner's snapshot ([`shared_restore`]).
 //!
 //! A new device and a restore are the same operation as an ordinary turn: the
 //! recovery phrase gives the node key, the personal database id and the read
@@ -55,6 +58,7 @@ mod reclaim;
 mod reclaim_count;
 mod reclaim_state;
 mod reclaim_view;
+mod shared_restore;
 mod shared_send;
 mod snapshot;
 mod snapshot_entry;
@@ -195,6 +199,12 @@ pub(super) fn pending(host: &Host) -> bool {
     engine::pending_of(&host.home, &runtime, &database_id, true)
 }
 
+/// True while a snapshot request or a sweep of the shared database `database_id` this node
+/// owns waits for the sync loop.
+pub(super) fn owned_requests_pending(host: &Host, database_id: &str) -> bool {
+    engine::requests_pending(&host.home, database_id)
+}
+
 /// One turn of a shared database this node received: learn its birth once, then run the
 /// engine's turn over the replica: apply what the owner's streams hold that the replica does
 /// not, and send the proposals in its spool. `Ok(false)` before the birth is on the relay.
@@ -214,8 +224,19 @@ pub(super) async fn member_turn(
         return Ok(false);
     };
     let target = Arc::new(SyncDatabase::member(host, share, store, birth)?);
-    Box::pin(engine::turn_of(host, client, target)).await?;
-    Ok(true)
+    let place = shared_restore::Place::Member(share);
+    if shared_restore::pending(&host.home, share.id.as_str()) {
+        shared_restore::restore(host, client, target, place).await?;
+        return Ok(true);
+    }
+    match Box::pin(engine::turn_of(host, client, Arc::clone(&target))).await {
+        Ok(()) => Ok(true),
+        Err(error) if shared_restore::behind(&error) => {
+            shared_restore::restore(host, client, target, place).await?;
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// What the replica of a received database says: whether it holds the birth, and
