@@ -86,6 +86,11 @@ impl MutationManager {
     }
 
     /// Apply the record write of an entry of another device, in the caller's replay scope.
+    ///
+    /// The writer of the record is `mutation.writer` when the caller sets it, and
+    /// the signer of the entry (`stamp.writer_key`) otherwise. A member replica sets
+    /// it to the proposer an owner entry incorporates, so `created_by` names the
+    /// proposer as it does in the owner's store. A personal entry leaves it unset.
     pub async fn merge_replay_record(
         &self,
         mutation: Mutation,
@@ -244,7 +249,11 @@ impl MutationManager {
         let mut patched = as_mutation(&schema.name, live.key.clone(), Some(live.clone()));
         patched.imported_written_at = live.written_at();
         apply_attachment_patch(&mut patched, &mutation, deletes, parts);
-        let writer = live.updated_by.as_deref().unwrap_or(&stamp.writer_key);
+        let writer = live
+            .updated_by
+            .as_deref()
+            .or(mutation.writer.as_deref())
+            .unwrap_or(&stamp.writer_key);
         if schema.file_required && !has_file(&patched, Some(live)) {
             let saved = saved_from_live(live, writer);
             metadata

@@ -16,8 +16,8 @@
 use app_identity_crypto::SigningKey;
 use hkdf::Hkdf;
 use mutation_log::{
-    author_birth, birth_proof_bytes, encode_signature_b64url, position_of, AcceptedMeta, AuthorCtx,
-    DatabaseId, DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
+    author_birth, birth_proof_bytes, encode_signature_b64url, AcceptedMeta, AuthorCtx, DatabaseId,
+    DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
 };
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -172,12 +172,7 @@ pub(crate) fn personal(
     };
     let entry = entry(&derived(seed), &birth_ctx, identity)?;
     let hash = mutation_log::entry_hash(&entry).map_err(|e| e.to_string())?;
-    let meta = AcceptedMeta {
-        position: position_of(&entry),
-        is_publisher: true,
-        grant_body: None,
-        entry: entry.clone(),
-    };
+    let meta = AcceptedMeta::of(entry.clone(), true);
     Ok((entry, meta, hash))
 }
 

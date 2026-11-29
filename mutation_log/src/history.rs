@@ -224,22 +224,13 @@ impl VerifiedHistory {
         let h = entry.header().clone();
         let position = position_of(&entry);
         let is_publisher = self.owner == Some(h.node_key) || (entry.kind() == EntryKind::Birth);
-        let grant_body = match &entry {
-            SignedEntry::Grant { body, .. } => Some(body.clone()),
-            _ => None,
-        };
         if let SignedEntry::Birth { body, .. } = &entry {
             self.owner = Some(body.owner);
             self.birth = Some((hash, h.lamport));
         }
         self.apply_effects(&entry, hash, position, is_publisher);
-        let rebuild = is_publisher && grant_body.is_some();
-        let meta = AcceptedMeta {
-            position,
-            is_publisher,
-            grant_body,
-            entry,
-        };
+        let meta = AcceptedMeta::of(entry, is_publisher);
+        let rebuild = is_publisher && meta.grant_body.is_some();
         self.by_seq.insert((stream, h.writer_seq), hash);
         self.heads.insert(
             stream,

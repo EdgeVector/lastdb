@@ -9,9 +9,7 @@ use cloud_backup_protocol::{AccountId, CloudScope, DecimalU64};
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::UploadIdentity;
 use fold_db::storage::disk_pack::PackRuntime;
-use mutation_log::{
-    entry_hash, position_of, AcceptedMeta, DatabaseId, DeviceId, EntryHash, SignedEntry,
-};
+use mutation_log::{entry_hash, AcceptedMeta, DatabaseId, DeviceId, EntryHash, SignedEntry};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -122,7 +120,9 @@ impl SyncDatabase {
             None => crate::log_sync::histories_for(host)
                 .with_mut(database_id, |history| {
                     let (hash, _) = history.birth_entry()?;
-                    history.get_accepted(&hash).map(|meta| meta.entry.clone())
+                    history
+                        .get_accepted(&hash)
+                        .and_then(|meta| meta.entry.clone())
                 })?
                 .ok_or("this database has no signed birth on this node; sync first")?,
         };
@@ -134,12 +134,7 @@ impl SyncDatabase {
             return Err("this node is not the publisher of this database".into());
         }
         let birth_hash = entry_hash(&birth_entry).map_err(|error| error.to_string())?;
-        let birth = AcceptedMeta {
-            position: position_of(&birth_entry),
-            is_publisher: true,
-            grant_body: None,
-            entry: birth_entry.clone(),
-        };
+        let birth = AcceptedMeta::of(birth_entry.clone(), true);
         // The birth device names the stream that holds only the birth. A shared
         // database has no snapshot stream; the field names the birth stream too.
         let birth_device = birth_entry.header().device_id;
