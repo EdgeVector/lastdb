@@ -22,7 +22,7 @@ from personal_proof_nodes import (
     relay_holds_none, replace, wait)
 from personal_proof_segments import stored_entries
 from personal_proof_status import prove_installed, prove_taken, swept
-from personal_proof_steps import gamma_replace, gamma_seen, gamma_view
+from personal_proof_steps import gamma_body, gamma_replace, gamma_seen, gamma_view
 from record_runs import require
 import v1_records as v1
 
@@ -124,7 +124,7 @@ def write_after(a, state, expected):
     a.write([create(ALPHA, "post-1", "after"), create(BETA, "post-2", "after")])
     a.change([replace(BETA, "c1", "three")])
     a.change([gamma_replace("g2", "grp-y", "g2-three")])
-    a.write([v1.create_item(GAMMA, {"hash": "g4"}, {"id": "g4", "note": "g4-one"},
+    a.write([v1.create_item(GAMMA, {"hash": "g4"}, gamma_body("g4", "grp-x", "g4-one"),
                             alternates={"by_group": {"hash": "grp-x", "range": "g4"}})])
     a.change([{"schema": GAMMA, "op": "delete", "key": {"hash": "g1"}}])
     expect(state, ALPHA, "a1", "three")
@@ -134,7 +134,7 @@ def write_after(a, state, expected):
     expect(state, BETA, "c1", "three")
     expected["groups"] = {"grp-x": ["g4"], "grp-y": ["g2"], "grp-f": ["f1"]}
     expected["records"]["g1"] = None
-    expected["records"]["g2"] = {"id": "g2", "note": "g2-three"}
+    expected["records"]["g2"] = gamma_body("g2", "grp-y", "g2-three")
 
 
 def snapshot_restore_equals_replay(relay, relay2, devices, phrase, state):

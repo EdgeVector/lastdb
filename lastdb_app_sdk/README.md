@@ -177,7 +177,8 @@ addresses the personal database.
   when the read sets `keys_only: true`, or `{ error: { code, message, index?, reason? } }`.
   A per-item error is returned. It is not thrown. Each read names `schema` and
   exactly one of `key` or `range`, and may set `via`, `limit`, `cursor`,
-  `file: true`, and `keys_only: true`. A read with `keys_only: true` and
+  `file: true`, and `keys_only: true`. `via` names a key this device declared
+  with `PUT /v1/x/alternate-keys`. A read with `keys_only: true` and
   neither `key` nor `range` lists the primary keys of the schema; follow
   `next_cursor` for the next page. `range` is one of three forms: hash alone,
   hash plus `prefix`, or hash plus `start` and `end`. On the owner socket,

@@ -152,19 +152,41 @@ def order_by_edit_time(relay, a, b, state):
 
 # 6. Alternate keys and files ---------------------------------------------------------------
 
+# The sidecar key is computed from fields. The schema address of the same name is what a
+# mutation sends; a read does not use it.
+GAMMA_FIELDS = ["id", "note", "group"]
+BY_GROUP = {"hash": {"field": "group"}, "range": [{"field": "id"}]}
+
+
+def gamma_body(key, group, text):
+    return {"id": key, "note": text, "group": group}
+
+
 def gamma_create(key, group, text, file=None):
     address = {"by_group": {"hash": group, "range": key}}
-    return v1.create_item(GAMMA, {"hash": key}, {"id": key, "note": text}, alternates=address, file=file)
+    return v1.create_item(GAMMA, {"hash": key}, gamma_body(key, group, text), alternates=address, file=file)
 
 
 def gamma_replace(key, group, text):
     """A replace names every declared alternate key. It names no file, so the record keeps its file."""
-    return {"schema": GAMMA, "op": "replace", "key": {"hash": key}, "record": {"id": key, "note": text},
+    return {"schema": GAMMA, "op": "replace", "key": {"hash": key}, "record": gamma_body(key, group, text),
             "alternates": {"by_group": {"hash": group, "range": key}}}
+
+
+def declare_by_group(device):
+    """Declare this device's group key and wait until the sidecar has built it.
+
+    The key is local. A device that restored the records, or that received them, declares the
+    same key itself before it reads through the name.
+    """
+    import record_app_api_alt_keys
+    record_app_api_alt_keys.declare(device.node, {"by_group": BY_GROUP}, schema=GAMMA)
+    record_app_api_alt_keys.ready(device.node, schema=GAMMA)
 
 
 def gamma_view(device, directory):
     """What this device reads: each group by the alternate key, each record, and the file of f1."""
+    declare_by_group(device)
     groups = {}
     for group in GROUPS:
         page = v1.read_items(device.node, [v1.range_read(GAMMA, {"hash": group}, via="by_group", limit=100)])[0]
@@ -199,7 +221,7 @@ def alternates_and_files(relay, a, b, c, d, phrase, out):
     content = FILE_MARK.encode() + os.urandom(200_000)
     path = source / "attachment.bin"
     path.write_bytes(content)
-    system_seed(a.node, definition(GAMMA, "Hash", FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
+    system_seed(a.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
     a.write([gamma_create("g1", "grp-x", "g1-one")])
     a.write([gamma_create("g2", "grp-x", "g2-one"), gamma_create("g3", "grp-y", "g3-one")])
     attached = {"path": str(path), "name": f"{NAME_MARK}.bin", "media_type": "application/x-proof"}
@@ -209,8 +231,8 @@ def alternates_and_files(relay, a, b, c, d, phrase, out):
     a.change([gamma_replace("f1", "grp-f", "f1-two")])
     expected = {
         "groups": {"grp-x": ["g2"], "grp-y": ["g1"], "grp-f": ["f1"]},
-        "records": {"g1": {"id": "g1", "note": "g1-two"}, "g2": {"id": "g2", "note": "g2-one"}, "g3": None,
-                    "f1": {"id": "f1", "note": "f1-two"}},
+        "records": {"g1": gamma_body("g1", "grp-y", "g1-two"), "g2": gamma_body("g2", "grp-x", "g2-one"),
+                    "g3": None, "f1": gamma_body("f1", "grp-f", "f1-two")},
         "file": {"name": f"{NAME_MARK}.bin", "media_type": "application/x-proof", "size": len(content),
                  "sha256": hashlib.sha256(content).hexdigest()},
     }
