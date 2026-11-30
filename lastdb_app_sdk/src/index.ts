@@ -113,6 +113,7 @@ export {
 export { LASTDB_API_ROUTES } from './databases.js';
 export type {
   CreateDatabaseRequest,
+  DatabasePermissions,
   DatabaseSpec,
   ListedDatabase,
   PublishAttempt,

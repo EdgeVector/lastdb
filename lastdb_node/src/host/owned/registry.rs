@@ -85,44 +85,6 @@ fn accept_registered(row: &Entry, default: bool) -> Option<RegisteredDatabase> {
     })
 }
 
-/// Resolve one shareable sibling by id or exact name. Share creation also
-/// requires a spec binding.
-pub(crate) fn find_shareable(home: &Path, selector: &str) -> Result<Entry, String> {
-    let entry = find_shareable_database(home, selector)?;
-    if entry.spec.is_none() {
-        return Err("share creation requires a spec binding".into());
-    }
-    Ok(entry)
-}
-
-/// Resolve one shareable sibling by id or exact name, with or without a spec.
-pub(crate) fn find_shareable_database(home: &Path, selector: &str) -> Result<Entry, String> {
-    if !crate::profile::valid_label_64(selector) {
-        return Err("invalid database selector".into());
-    }
-    let file = read(home)
-        .map_err(|_| "database registry is unavailable".to_owned())?
-        .ok_or("database is not registered on this node")?;
-    if matches_entry(&file.owner, selector) {
-        return Err("personal database is not shareable".into());
-    }
-    let mut found = None;
-    for entry in &file.owned {
-        if !matches_entry(entry, selector) {
-            continue;
-        }
-        if found.is_some() {
-            return Err("database registry is unavailable".into());
-        }
-        found = Some(entry.clone());
-    }
-    let Some(entry) = found else {
-        return Err("database is not registered on this node".into());
-    };
-    require_id(&entry.id).map_err(|_| "database registry is unavailable".to_owned())?;
-    Ok(entry)
-}
-
 /// True when this id or name is already the owner or an owned sibling.
 pub(crate) fn registry_claims(home: &Path, id: &str, name: Option<&str>) -> Result<bool, ()> {
     let Some(file) = read(home).map_err(|_| ())? else {

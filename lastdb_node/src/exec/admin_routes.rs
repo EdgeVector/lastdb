@@ -360,10 +360,11 @@ pub(super) async fn backup_snapshot(
             crate::log_sync::request_snapshot(host, body.database.as_deref())
         };
         let (id, nonce) = asked.map_err(|e| {
-            let status = if e == "database is not owned by this node" {
-                404
-            } else {
-                503
+            let status = match e.as_str() {
+                crate::log_sync::SNAPSHOT_NOT_ADMITTED => 403,
+                "database is not registered on this node" => 404,
+                "invalid database identifier" => 400,
+                _ => 503,
             };
             HostError::new(status, e)
         })?;

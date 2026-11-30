@@ -25,9 +25,7 @@ use crate::profile::PublicationSpec;
 mod registry;
 mod store;
 
-pub(crate) use registry::{
-    find_shareable, find_shareable_database, registered_databases, registry_claims, validate_create,
-};
+pub(crate) use registry::{registered_databases, registry_claims, validate_create};
 pub(crate) use store::{CreateArgs, Source};
 
 /// AES content key for one owned sibling. Callers must not treat this as a
@@ -81,8 +79,6 @@ pub(crate) enum OwnedError {
     AlreadyRegistered,
     NotOwned,
     Unavailable,
-    /// The database is registered, and its store is not open on this node.
-    Closed(super::databases::Unavailable),
 }
 
 impl OwnedError {
@@ -94,7 +90,6 @@ impl OwnedError {
             Self::AlreadyRegistered => fixed(409, "database name is already registered"),
             Self::NotOwned => fixed(404, "database is not registered"),
             Self::Unavailable => fixed(503, "database registry is unavailable"),
-            Self::Closed(unavailable) => (503, unavailable.to_string()),
         }
     }
 }

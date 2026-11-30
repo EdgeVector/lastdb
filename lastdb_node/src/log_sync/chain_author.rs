@@ -50,9 +50,26 @@ pub(crate) fn identity_of(host: &Host) -> Result<AuthorIdentity, ChainError> {
     })
 }
 
-/// The shared database `database_id` this node owns, when it can sign on this device.
+/// Whether `admit` lets this node's key sign a publisher entry (a grant, a decision) in the
+/// database `database_id`: an entry of this device's own stream. Asked the same way of
+/// every database. A store with no author signs nothing, which `owned_target` answers.
+pub(super) fn may_sign(host: &Host, database_id: &str) -> Result<(), ChainError> {
+    let refused = crate::database_author::of(&host.home, database_id)
+        .is_some_and(|author| !author.writes_directly());
+    if refused {
+        return Err(ChainError::Forbidden(
+            "this node's key may not sign that entry in this database",
+        ));
+    }
+    Ok(())
+}
+
+/// The database `database_id`, when this node can sign a publisher entry in it on this
+/// device: `admit` lets its key (`may_sign`), its store captures, and its author knows the
+/// birth. Any database of this node is asked the same way.
 pub(super) fn owned_target(host: &Host, database_id: &str) -> Result<OwnedTarget, ChainError> {
-    let store = super::store_for(host, database_id).ok_or(ChainError::NotFound(
+    may_sign(host, database_id)?;
+    let store = super::open_store(host, database_id).ok_or(ChainError::NotFound(
         "this database is not open on this node",
     ))?;
     if !store.db_ops().native_runtime().captures_accepted() {
@@ -60,11 +77,9 @@ pub(super) fn owned_target(host: &Host, database_id: &str) -> Result<OwnedTarget
             "this database does not sign its writes on this node",
         ));
     }
-    let author = crate::database_author::of(&host.home, database_id)
-        .filter(|author| author.writes_directly())
-        .ok_or(ChainError::Conflict(
-            "this database does not sign its writes on this node",
-        ))?;
+    let author = crate::database_author::of(&host.home, database_id).ok_or(
+        ChainError::Conflict("this database does not sign its writes on this node"),
+    )?;
     let birth = author.birth().ok_or(ChainError::Conflict(
         "this database has no signed birth on this node",
     ))?;

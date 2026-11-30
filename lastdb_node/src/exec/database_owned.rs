@@ -80,7 +80,8 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
                 return error_response(503, &format!("the database did not open: {error}"), ctx);
             }
             crate::log_sync::wake_loop();
-            json_ok(&envelope(&json!({ "database": row(&entry) }), &ctx.user_id))
+            let database = described(host, &entry.id, row(&entry)).await;
+            json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
         }
         Err(error) => fail(error, ctx),
     }
@@ -114,7 +115,7 @@ fn valid_create_key(key: &str) -> bool {
         && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-pub(super) fn bind(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
+pub(super) async fn bind(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
     let Some(body) = decode::<BindBody>(req, BODY_LIMIT) else {
         return error_response(400, "invalid spec binding", ctx);
     };
@@ -124,7 +125,10 @@ pub(super) fn bind(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsRes
         return error_response(400, "filtered share specs are not supported", ctx);
     }
     match host.owned.bind_spec(&host.home, &body.id, body.spec) {
-        Ok(entry) => json_ok(&envelope(&json!({ "database": row(&entry) }), &ctx.user_id)),
+        Ok(entry) => {
+            let database = described(host, &entry.id, row(&entry)).await;
+            json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
+        }
         Err(error) => fail(error, ctx),
     }
 }
@@ -136,11 +140,32 @@ pub(super) async fn list(ctx: &AccessContext, host: &Host) -> UdsResponse {
 async fn listed(host: &Host) -> Result<Value, HostError> {
     let shares = registered_share::list(&host.home)
         .map_err(|_| HostError::new(503, "database registry is unavailable"))?;
-    let mut databases: Vec<Value> = host.owned.rows().iter().map(row).collect();
+    let mut databases = Vec::new();
+    for entry in &host.owned.rows() {
+        databases.push(described(host, &entry.id, row(entry)).await);
+    }
     for share in &shares {
         databases.push(shared_database(host, share).await);
     }
     Ok(json!({ "databases": databases }))
+}
+
+/// Add to the row of a database what every database answers the same way: whether a call
+/// that names no database reaches it (`default`), what `admit` lets this node's key do in
+/// it now (`may`), and the role its grants give this node (`role`). A database whose store
+/// is not open yet has no `may`.
+async fn described(host: &Host, id: &str, mut value: Value) -> Value {
+    value["default"] = json!(id == host.owned.default_id());
+    let Some(database) = host.databases.get(id) else {
+        return value;
+    };
+    if let Ok((held, role)) = Box::pin(crate::log_sync::held(host, id, &database.store)).await {
+        value["may"] = json!(held);
+        if let Some(role) = role {
+            value["role"] = json!(role);
+        }
+    }
+    value
 }
 
 pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
@@ -209,7 +234,7 @@ async fn shared_database(host: &Host, share: &RegisteredShare) -> Value {
         value["sharingMode"] = json!("whole_database");
     }
     value["publish"] = crate::log_sync::publish_row(share.id.as_str(), share.signed_log);
-    value
+    described(host, share.id.as_str(), value).await
 }
 
 /// Open the store of a received database that was registered, with the one open, and add

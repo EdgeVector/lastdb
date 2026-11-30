@@ -29,7 +29,7 @@ mod write_signed;
 pub(in crate::exec) use alternate_keys::alternate_keys_route;
 pub(in crate::exec) use change::{apply_change, parse_change, require_change_grant};
 pub(in crate::exec) use changes::changes_route;
-pub(in crate::exec) use database::target;
+pub(in crate::exec) use database::{target, Target};
 pub(in crate::exec) use databases::databases_route;
 pub(in crate::exec) use propose::{may_not_propose, mutation_id, propose_document, write_path};
 pub(in crate::exec) use read::read_route;

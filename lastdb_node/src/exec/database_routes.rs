@@ -1,22 +1,10 @@
 //! Database selection and scoped request dispatch on the owner socket.
 
-use std::sync::Arc;
-
-use fold_db::fold_db_core::FoldDB;
-
+use super::app_api::Target;
 use super::*;
 use crate::lastdb_uds::uds_router::{self, ControlRoute};
 use crate::lastdb_uds::{split_database_path, DATABASES_PATH};
-use crate::registered_share::{self, RegisteredShare};
-
-enum Selection {
-    /// A database of this node's registry. `shareable` holds the id of a shared database.
-    Owned {
-        store: Arc<FoldDB>,
-        shareable: Option<String>,
-    },
-    Signed(Box<RegisteredShare>),
-}
+use crate::log_sync::WritePath;
 
 /// Dispatch a database registry operation, or a schema read, seed, drop,
 /// installer placement, or store maintenance call, on the explicitly selected database. Record reads and
@@ -32,7 +20,9 @@ pub(in crate::exec) async fn execute_database_request(
     match (req.method.as_str(), req.target.as_str()) {
         ("GET", DATABASES_PATH) => return database_owned::list(ctx, host).await,
         ("POST", DATABASES_PATH) => return database_owned::create(req, ctx, host).await,
-        ("POST", database_owned::SPEC_PATH) => return database_owned::bind(req, ctx, host),
+        ("POST", database_owned::SPEC_PATH) => {
+            return database_owned::bind(req, ctx, host).await;
+        }
         ("POST", database_owned::ACCEPT_PATH) => {
             return database_owned::accept(req, ctx, host).await;
         }
@@ -68,65 +58,52 @@ pub(in crate::exec) async fn execute_database_request(
         }
         _ => return content_free(404, "Not Found"),
     };
-    let selection = match resolve_database(&selector, ctx, host) {
-        Ok(selection) => selection,
-        Err(response) => return response,
+    // Every database of this node is reached through the one selector of the `/v1` calls.
+    let target = match super::app_api::target(Some(&selector), host) {
+        Ok(target) => target,
+        Err(error) => return render(Err(error), ctx),
     };
-    if matches!(selection, Selection::Signed(_))
-        && !is_database_operation(route)
-        && !is_store_operation(route)
-    {
-        return content_free(404, "Not Found");
+    if let Some(refusal) = schema_change_refusal(route, &target, host).await {
+        return render(Err(refusal), ctx);
     }
-    if let Selection::Owned {
-        shareable: Some(id),
-        ..
-    } = &selection
-    {
-        if let Some(refusal) = shareable_refusal(route, id, host) {
-            return render(Err(refusal), ctx);
-        }
-    }
-    dispatch(route, req, ctx, host, selection).await
+    host.with_records(
+        target.store,
+        super::execute_data_route_with_timeout(route, req, ctx, host),
+    )
+    .await
 }
 
-/// A shared database cannot drop a schema. A device that joined it by id cannot
-/// declare or seed a schema before the birth arrives from the relay, since the
-/// store signs the declaration in its commit.
-fn shareable_refusal(route: DataRoute, id: &str, host: &Host) -> Option<HostError> {
-    match route {
-        DataRoute::DropSchema => Some(HostError::new(
-            400,
-            "schemas in a shareable database cannot be dropped; declare a new schema name",
-        )),
-        DataRoute::AppsDeclareSchema | DataRoute::SeedSystemSchema
-            if !crate::log_sync::owned_can_sign(host, id) =>
-        {
-            Some(HostError::birth_pending())
-        }
-        _ => None,
-    }
-}
-
-async fn dispatch(
+/// A schema declaration, seed or drop is a write this node signs on its own stream. The
+/// node asks what its key may do in the database, as the write call does, and refuses the
+/// change where it may not write directly. A device that may, but whose store does not hold
+/// the birth yet, waits for it: the store signs the change in its commit, and every entry
+/// cites the birth.
+async fn schema_change_refusal(
     route: DataRoute,
-    req: &UdsRequest,
-    ctx: &AccessContext,
+    target: &Target,
     host: &Host,
-    selection: Selection,
-) -> UdsResponse {
-    match selection {
-        Selection::Owned { store, .. } => {
-            host.with_records(
-                store,
-                super::execute_data_route_with_timeout(route, req, ctx, host),
-            )
-            .await
+) -> Option<HostError> {
+    if !is_schema_change(route) {
+        return None;
+    }
+    match crate::log_sync::write_path(host, &target.id, &target.store).await {
+        Ok(WritePath::Direct) => {}
+        Ok(WritePath::Propose | WritePath::Neither) => {
+            return Some(HostError::new(
+                403,
+                "this node's key may not change the schemas of this database",
+            ));
         }
-        Selection::Signed(share) => {
-            super::database_received::read_signed(route, req, ctx, host, share.as_ref()).await
+        Err(_) => {
+            return Some(HostError::new(
+                503,
+                "the grants of this database are unavailable",
+            ))
         }
     }
+    crate::database_author::of(&host.home, &target.id)
+        .is_some_and(|author| author.birth().is_none())
+        .then(HostError::birth_pending)
 }
 
 /// Bounded mutation and sharing requests can leave the socket worker.
@@ -219,44 +196,6 @@ async fn run_change(
     super::database_received::change_record(req, ctx, host, selector).await
 }
 
-fn resolve_database(
-    selector: &str,
-    ctx: &AccessContext,
-    host: &Host,
-) -> Result<Selection, UdsResponse> {
-    match host.registry_store(selector) {
-        Ok(Some(store)) => {
-            // Every database of the registry but the default one is on a shared signed log.
-            let shareable = host
-                .owned
-                .id_of(selector)
-                .filter(|id| id != host.owned.default_id());
-            Ok(Selection::Owned { store, shareable })
-        }
-        Ok(None) => resolve_share(selector, ctx, host),
-        Err(error) => Err(render(Err(error.into()), ctx)),
-    }
-}
-
-fn resolve_share(
-    selector: &str,
-    ctx: &AccessContext,
-    host: &Host,
-) -> Result<Selection, UdsResponse> {
-    match registered_share::resolve(&host.home, selector) {
-        Ok(Some(share)) if share.signed_log => Ok(Selection::Signed(Box::new(share))),
-        Ok(Some(_) | None) => Err(error_response(
-            404,
-            "database is not registered on this node",
-            ctx,
-        )),
-        Err(crate::share_cache::ShareCacheError::Invalid("database name")) => {
-            Err(error_response(400, "invalid database selector", ctx))
-        }
-        Err(_) => Err(error_response(503, "database registry is unavailable", ctx)),
-    }
-}
-
 fn is_database_operation(route: DataRoute) -> bool {
     matches!(route, DataRoute::GetSchema | DataRoute::ListSchemas)
 }
@@ -276,11 +215,14 @@ fn is_store_operation(route: DataRoute) -> bool {
     )
 }
 
+/// A change of the schemas of a database.
+fn is_schema_change(route: DataRoute) -> bool {
+    matches!(
+        route,
+        DataRoute::SeedSystemSchema | DataRoute::DropSchema | DataRoute::AppsDeclareSchema
+    )
+}
+
 fn is_scoped_operation(route: DataRoute) -> bool {
-    is_database_operation(route)
-        || is_store_operation(route)
-        || matches!(
-            route,
-            DataRoute::SeedSystemSchema | DataRoute::DropSchema | DataRoute::AppsDeclareSchema
-        )
+    is_database_operation(route) || is_store_operation(route) || is_schema_change(route)
 }

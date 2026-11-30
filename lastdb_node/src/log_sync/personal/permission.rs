@@ -88,3 +88,66 @@ pub(crate) async fn write_path(
     }
     Ok(WritePath::Neither)
 }
+
+/// What this node may do in a database now. Each field is one answer of `admit` for this
+/// node's key, by the birth and the grants its store holds. The list of databases reports it.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub(crate) struct Held {
+    /// Read the log and the stored files.
+    pub(crate) read: bool,
+    /// Write records directly: sign entries of this device's own stream.
+    pub(crate) write: bool,
+    /// Sign a proposal, which a node that may write directly publishes or does not.
+    pub(crate) propose: bool,
+    /// Attach a file to a proposal.
+    pub(crate) attach_files: bool,
+    /// Make and remove grants, and decide proposals. They are entries of this device's own
+    /// stream, so the answer is the one `write` has.
+    pub(crate) grant: bool,
+    /// Publish the snapshot. Its entry is one of this device's own stream too.
+    pub(crate) snapshot: bool,
+    /// Sweep the relay storage behind a snapshot.
+    pub(crate) cleanup: bool,
+}
+
+impl Held {
+    /// What a node holds in a store that keeps no signed log: nothing is asked of `admit`,
+    /// and nothing leaves the store.
+    const LOCAL: Self = Self {
+        read: true,
+        write: true,
+        propose: false,
+        attach_files: false,
+        grant: false,
+        snapshot: false,
+        cleanup: false,
+    };
+}
+
+/// What `admit` lets this node do in the database `database_id`, whose open store is
+/// `store`, and the role its grants give it there. Every node runs these lines for every
+/// database.
+pub(crate) async fn held(
+    host: &crate::host::Host,
+    database_id: &str,
+    store: &FoldDB,
+) -> Result<(Held, Option<Role>), String> {
+    let Some(author) = crate::database_author::of(&host.home, database_id) else {
+        return Ok((Held::LOCAL, None));
+    };
+    let book = cited::grant_book(store).await?;
+    let now = now_ms();
+    let may = |operation| author.admits(book.state(), now, operation);
+    let own_stream = may(Operation::DepositSegment);
+    let held = Held {
+        read: may(Operation::Read),
+        write: own_stream,
+        propose: may(Operation::Propose),
+        attach_files: may(Operation::BlobPut),
+        grant: own_stream,
+        snapshot: own_stream,
+        cleanup: may(Operation::Trim),
+    };
+    let node = author.identity().node_key;
+    Ok((held, role_in(store, &node).await?))
+}

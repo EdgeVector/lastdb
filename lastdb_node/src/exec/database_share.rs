@@ -3,7 +3,7 @@
 //! Membership is the signed grant chain (`grant` / `grants`). There
 //! is no ExeMem share/members or sealed-invitation route.
 use super::*;
-use crate::host::owned;
+use crate::host::databases::Database;
 use crate::lastdb_uds::uds_router::method_not_allowed_response;
 use crate::log_sync::CloudState;
 use std::path::Path;
@@ -52,38 +52,48 @@ pub(super) fn execute(
     host: &Host,
     selector: &str,
 ) -> UdsResponse {
-    let entry = match owned::find_shareable(&host.home, selector) {
-        Ok(entry) => entry,
-        Err(message) => {
-            let status = match message.as_str() {
-                "database registry is unavailable" => 503,
-                "database is not registered on this node" => 404,
-                _ => 403,
-            };
-            return error_response(status, &message, ctx);
-        }
+    // Any database of this node, through the one selector.
+    let database = match super::app_api::target(Some(selector), host) {
+        Ok(target) => host.databases.get(&target.id),
+        Err(error) => return render(Err(error), ctx),
+    };
+    let Some(database) = database else {
+        return error_response(503, "database store is unavailable", ctx);
     };
     match (route, req.method.as_str()) {
-        (Route::Link, "POST") => link(req, ctx, host, &entry),
+        (Route::Link, "POST") => link(req, ctx, host, &database),
         (Route::Link, _) => method_not_allowed_response("POST"),
     }
 }
 
-fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, entry: &owned::Entry) -> UdsResponse {
+/// What a link is refused with where `admit` does not let this node's key make grants.
+const MAY_NOT_SHARE: &str = "this node's key may not share this database";
+
+/// Make a link for `database`. The node asks what its key may do there: a link is of use
+/// with a grant, and the node that makes grants is the one that makes the link. Then the
+/// data of the database decides: the key that seals its content must be one that can be
+/// given to another node, and the database must be bound to the whole-database spec.
+fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database) -> UdsResponse {
     if !req.body.is_empty() {
         return error_response(400, "invalid sharing request", ctx);
     }
-    if let Err(error) = ensure_enrolled(host, &entry.id) {
+    let id = database.id.as_str();
+    let refused =
+        crate::database_author::of(&host.home, id).is_some_and(|author| !author.writes_directly());
+    if refused {
+        return error_response(403, MAY_NOT_SHARE, ctx);
+    }
+    if matches!(database.keys, crate::host::databases::KeySource::NodeSeed) {
+        return error_response(409, crate::share_link::CONTENT_KEY_NOT_SHAREABLE, ctx);
+    }
+    if host.owned.row_of(id).and_then(|row| row.spec).is_none() {
+        return error_response(403, "share creation requires a spec binding", ctx);
+    }
+    if let Err(error) = ensure_enrolled(host, id) {
         return render(Err(host_error(error)), ctx);
     }
-    match crate::share_link::issue(host, entry) {
-        Ok(token) => render(
-            Ok(json!({
-                "databaseId": entry.id,
-                "link": token,
-            })),
-            ctx,
-        ),
+    match crate::share_link::issue(host, database) {
+        Ok(token) => render(Ok(json!({ "databaseId": id, "link": token })), ctx),
         Err(error) => link_error(host, &error, ctx),
     }
 }
