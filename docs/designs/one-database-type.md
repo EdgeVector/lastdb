@@ -106,6 +106,85 @@ Three facts the read confirmed, which shape the rest:
 An app that names no database still reaches the personal database. That is a default id, which
 is data, and not a kind.
 
+## 4a. A database shared with you is a database like any other (the design of steps 7 and 8)
+
+Tom, 2026-11-30: "Why would a database shared with you refuse writes? ... You should still be
+able to write because your own database knows the grant rules for that database ... It knows who
+you are, so it just follows the same grant rules." "Why would received databases have their own
+registry or own folder?" "Received databases are just like any other databases. You just follow
+the grant rules, and you are not the owner. Your key doesn't match the owner's key."
+
+That is the rule. On a node, a database is a database. The node holds its birth and its grants and
+knows its own key. If its key is the owner's key it writes directly. Otherwise it follows the
+grants. Nothing else differs.
+
+Inside the node this is true since steps 1 to 5. Two places still treat a database you received
+as a different thing: the calls an app makes, and the files on disk.
+
+### One write call (step 7)
+
+**Today.** There are two calls. The plain write call works only where this node is the owner; on a
+database it received it answers 403 "read-only", whatever grant the node holds. An app must use a
+second call (`change`, or `submissions`) to make a proposal, and a third to ask what became of it.
+Alternate-key lookups and the list of changes are refused for a received database. The list of
+databases says `owner` or `reader` from the kind, and names a `kind`. Sharing calls refuse the
+default database as "not shareable".
+
+**Unified.** One write call for every database. The node looks at the grants it holds and at its
+own key, and does what they allow:
+
+| This node | What the write call does | What the app is told |
+|---|---|---|
+| Is the owner | Writes the record and signs the entry | `applied` |
+| Holds `submit` or `write`, and the record rule (layer 2) allows this change | Signs a proposal and queues it for the owner | `pending`, with the proposal's id |
+| Holds `submit` or `write`, and the record rule does not allow it | Nothing is signed or sent | Refused, with the reason (the member-side check of `acceptance-rules.md` section 3a) |
+| Holds `read` only, or no grant | Nothing | Refused: no grant to write |
+
+- The one real difference is a permission, not a kind: an owner's write is applied at once; a
+  member's is pending until an owner device accepts it. A read on the member's own device shows
+  the change only after the owner's entry arrives.
+- One call asks what became of a pending write: `pending`, `published` or `not_accepted`.
+- `change` and `submissions` fold into the write call. They are removed, not kept beside it.
+- Reads, alternate-key lookups and the list of changes are served for every database. Why they
+  are refused for a received database today is not traced yet (section 9); if a real reason
+  exists it must be stated as a permission or a property of the store, not as a kind.
+- The list of databases reports, for each one, what this node may do there (owner, or its role
+  from the grants). It no longer reports a kind.
+- Sharing calls work on any database this node owns, the default one included (decision C).
+  People decides what it offers.
+- This is a new API version. People follows it in step.
+
+### One list, one folder, one read key (step 8)
+
+**Today.** Three shapes on disk, for no reason that belongs to the databases:
+
+| | The default database | One this node created and shared | One it received |
+|---|---|---|---|
+| Listed in | A special row of `databases/registry.json` | A row of `databases/registry.json` | A separate registry, at most 32 |
+| Folder | `data/` | `databases/<id>/data` | `received-databases/<id>/replica` |
+| Key that seals its files on this disk | From this node's secret | From this node's secret and the database's id. It is also the read key members are given | The read key this node was given |
+
+The second and third are one thing seen from two sides: every database has one read key, and a
+node holds it because it made it or because it was given it. The default database is the odd one:
+its files are not sealed with its own read key.
+
+**Unified.**
+
+- Every database lives at `databases/<id>/data`.
+- One registry lists every database. A row holds the id, a name, the relay, and how this node
+  holds the read key: derived from this node's secret, or given (with the link it came by).
+- Every store is sealed with its database's read key.
+- There is one limit on how many databases a node holds, or none. No reason is recorded for 32.
+- Files that belong to the node and not to one database (`app-grants.json`, the sockets,
+  `local-file-refs.json`) move out of the default database's folder.
+- Restore names a database by id. A database whose read key this node can derive from its
+  recovery phrase is restored from the phrase alone. One whose read key was given needs that key
+  again; how a node gets it back after losing its home is not designed here (section 9).
+
+There is no conversion code. Existing homes move by a one-time manual copy into a fresh home
+(Tom, 2026-10-27). For the primary that is one planned copy, scheduled with Tom, after CI proves
+the new layout on fresh homes.
+
 ## 5. One grant contract
 
 Read at lastdb `9162790e7`, exemem-infra `24a35acb4`, people `4bc4775`.
@@ -232,9 +311,9 @@ node owns with grants, and one it received, and compares them side by side.
 | 4 | **One table in the node.** The personal database is an entry. One open, at startup, for every database; one shutdown loop | Medium (about 60 call sites) | Every proof; a request that names the personal database's id answers the same as one that names none; startup time with 32 received databases is reported | Done in part (#2032). One table `id → database` (`lastdb_node/src/host/databases.rs`) holds every open store; `Host.db`, the stores of `owned::Tables` and `Host.received` are deleted. One `open(entry)` opens every database at startup and when a request makes or accepts one; an entry is data (folder, key source, whether the store captures). One shutdown loop. `ResolvedStore`, `Selection::Owner` and the lazy `receiver_store` open are deleted; a request that names no database reaches the table's default id (`personal_database_proof` step 2c). The node prints `lastdbd: opened N databases in M ms`; `shared_database_proof` step 10 registers 32 received databases on one member and prints its start. Second half, first part (#2033): **a database that does not open does not stop the node**, whichever database it is. It stays in the table with the cause; a request to it gets HTTP 503 with the cause; `/api/status` (`databases.unavailable`) and `lastdb status` name it; it runs no sync turn; the others serve; the next start opens it. A request that names no database gets the cause of the default database. The start fails only when the home cannot be used: no identity key, no readable `databases/registry.json`, or another process that holds a store of the home. `shared_database_proof` step 11 runs the case for a received database, a shared database the node owns and the default database and compares them; the format refusals of `record_inline_files.py` now leave the default database unavailable in a node that serves. The registry is one list of rows with a default id in memory (`owned::Tables`; the file is unchanged). The local-only kind is removed (question B): `lastdb database create --private`, the `kind: personal` of a create and the SDK option are gone. Second half, second part (this change): **a join re-launches never.** A device that joins a database the owner swept (an owner device that joins by id, a member that accepts a link) learns the birth from the relay without a store (`member_birth::fetch`), installs the newest snapshot beside the place of the store and marks the move as begun (`catch_up/join.rs`); the one open moves the files in, and the startup step of that database adopts them. The request that joins answers with the database caught up. Between the open of the store and the end of the adopt the node already serves, so the table holds the joined database back (`Table::hold`): a request to it gets the refusal an unavailable database gives (HTTP 503 with the cause, "it takes the newest snapshot") until the snapshot is adopted and the alternate-key lookups are ready; then the node prints `lastdbd: database <id> opens to requests`, and the trail proof requires the `lookups` line before it, as it requires it before a node serves. `proof_catch_up_trail.py::EXPECTED` says `joined`: `replacing > done > lookups`, 0 re-launches, no second open, for the owned and the received database side by side. Two cases still open an empty store and catch up as a running device does, with one re-launch: a join while the relay cannot be reached (read, not run), and **a member that accepts a link before the owner granted it anything**: the relay refuses its reads (HTTP 403), so it cannot learn the birth or see the snapshot at the accept, and the proof grants before the accept. To close that case the store of a received database must open only once the relay lets the node read it (registered, shown as `restoring`, opened by the turn that first reads the birth); that is not built. Left for step 7: the routes still pick by `Place` and `Selection`. Not proven on a real node: an unreadable registry of received databases (the node starts and `databases.registry_error` says why), and `lastdb upgrade` against a build that cannot open the default database (its check reads `/api/db/native-status`, which answers 503 for a default database that is not open, so the upgrade rolls back; that is read, not run) |
 | 5 | **One install at catch-up.** One function moves a snapshot in for every database. What `catch-up-at-startup.md` step "one mechanism" leaves different by kind is deleted | Medium | The catch-up proofs print the same phases and the same number of re-launches for each kind | Done. One constructor builds the sync of every database from its table entry and the birth this node holds (`SyncDatabase::of`); `SyncDatabase::personal`, `owned` and `member` are deleted. The key source of the entry gives three values and no step: the key that must have signed the birth, the sealing key, and the stream of the `snapshot` entries. One startup step (`startup.rs::start`) runs for every database in one pass over the table, the default database first; `personal_start`, `owned_start`, `member_start`, the branch of `start_joined` and the three passes are deleted. An open database of the table carries its folder and its key source. The trail the proofs hold every kind to is unchanged: stopped 0 re-launches, running 1, joined 0. **Every join re-launches never** (this change): the store of a database opens only once this node holds its birth. A database this node made holds it from the start; one it joins learns it from the relay. While the relay gives none (no grant yet) or cannot be reached, the database waits in the table with the cause, its store closed; `/api/status` (`databases.waiting`) and `lastdb status` name it; a request to it gets HTTP 503 with the cause; each turn asks again, and the turn that learns the birth installs the newest snapshot and opens the store (`log_sync/waiting.rs`, `Table::wait`). The rule reads no kind: it asks whether the birth is held. `shared_database_proof` 8d (a member that accepts before its grant, after a sweep), 8f2 (a member that accepts while its relay is cut off) and 10 (31 links accepted before their grants) hold it. The limit of 32 received databases now bounds two costs: the stores a start opens, and the relay calls of one turn for databases that wait (one listing of streams each) |
 | 6 | **One turn loop.** One loop over the table, one error policy, status for every database, every spool drained before a stop | Medium | The status and upload proofs run on a shared database too; `lastdb status` lists every database | Done. **One turn** (`log_sync/personal/turn.rs`) runs for every open database in one loop over the table (`spawn.rs`), the default database first; `personal::turn`, `owned_turn`, `member_turn` and `spawn/shared_turns.rs` are deleted. **One error policy:** a failed turn of one database does not stop the turns of the others; it is in that database's status (`cloud_sync.databases.<id>.last_turn_error`, and its upload or download error when the engine knows the side); the loop then waits its full pause (2 s) before the next turn, so a relay that refuses is not asked at the rate of the writes. Until this change a failed turn of an owned shared database set the error of the whole turn, and a failed turn of a received one was only its download error. The wake rule is one rule too: a database wakes the loop when its turn was clean and its work is new or moved. **Status:** the snapshot and the sweep of every database are in its entry (`cloud_sync.databases.<id>.snapshot` and `.cleanup`); the `snapshot` and `reclaim` at the top of `cloud_sync` stay the ones of the default database; `Ctx::is_default()` is deleted. `databases.all` of `/api/status` and `lastdb status` list every database with its state and spool. **Stop:** `prepare-stop` sends the spool of every open database (an owner device its entries, any other its proposals) and answers with `databases`; `head`, `acked` and `cloud` stay the default database's. `shared_database_proof` step 12 holds a shared database to this. **Admin routes and jobs** (second half): the owner routes that act on one store (`/api/db/native-status`, `schemas`, `flush`, `cleanup`, `delete-ledger`, `schema-retention` and `/api/admin/shed`) run on the database the path names (`/api/databases/{id}/db/...`), whichever database it is; a path that names none acts on the default database with the same answer as before, so what `lastdb status` and `lastdb upgrade` read is unchanged. The TTL job runs over every open database; it erases where this node may write records directly (the author of the database asks `mutation_log::admit`), and where it may not, the erasures of the node that may arrive with the log. The operation history writes the commit log of every open database (`databases.<id>.commit_log` of a line; `commit_log` stays the default database's). `databases.all` of `/api/status` has, for each open database, the report of its spool, its commit log and `requires_recovery`; `spool` and `commit_log` at the top stay the default database's. The account of what a device put on the relay (`cloud-usage.json`) counts from the spool of its own database, not from the default one's. `/health` stays the health of the database a request reaches when it names none (a store of another database that asks for a recovery is shown in its row, and does not make the node answer 503, as a database that does not open does not). `shared_database_proof` step 13 runs the admin calls and the TTL job on the default database, a shared database the node owns and one it received, side by side. Not done: the `lastdb` commands for these routes take no database (they act on the default one) |
-| 7 | **Routes by permission.** One selector, refusals from permissions, `submissions` folded into `change`, `access` from grants, a new API version; People follows | Medium | The API surface check; a member with `write` uses `change`, gets `pending`, and uses no route that exists for one kind only | In work. **7.1 done (this change): the write call applies or proposes.** `POST /v1/write` asks `mutation_log::admit` what this node's key may do in the database the write names (`log_sync::write_path`), and takes the first that applies: a direct write (HTTP 200, `applied`), a proposal of one mutation (HTTP 202, `pending`, with the proposal's id; the member's device runs the record rule first), or a refusal (HTTP 403). `change` and `submissions` ask the same function and sign with the same function. No line of the node compares its key with the owner's key to choose a path: `SyncDatabase::owner()` and `DatabaseAuthor::owner()` are deleted, and every caller asks `admit` for the operation it is about to do (a log segment, a trim, the list of every stream, the deposit of the birth). `shared_database_proof` step 2 holds the owner, a `write` member and a `read` member to this, and step 13 the default database. Not done in 7.1: a proposal carries no file and one mutation; the SDK returns `applied` or `pending` from `write`, and People still calls `change` (7.3). Left: 7.2 and 7.3 of section 8a |
+| 7 | **Routes by permission** (section 4a, "One write call"). One selector; one write call that applies or proposes by what the grants allow; `change` and `submissions` folded into it; refusals from permissions; `access` from grants; a new API version; People follows | Medium | The API surface check; a member with `write` uses `change`, gets `pending`, and uses no route that exists for one kind only | In work. **7.1 done (this change): the write call applies or proposes.** `POST /v1/write` asks `mutation_log::admit` what this node's key may do in the database the write names (`log_sync::write_path`), and takes the first that applies: a direct write (HTTP 200, `applied`), a proposal of one mutation (HTTP 202, `pending`, with the proposal's id; the member's device runs the record rule first), or a refusal (HTTP 403). `change` and `submissions` ask the same function and sign with the same function. No line of the node compares its key with the owner's key to choose a path: `SyncDatabase::owner()` and `DatabaseAuthor::owner()` are deleted, and every caller asks `admit` for the operation it is about to do (a log segment, a trim, the list of every stream, the deposit of the birth). `shared_database_proof` step 2 holds the owner, a `write` member and a `read` member to this, and step 13 the default database. Not done in 7.1: a proposal carries no file and one mutation; the SDK returns `applied` or `pending` from `write`, and People still calls `change` (7.3). Left: 7.2 and 7.3 of section 8a |
 | 7b | **One grant contract** (section 5.4). One "may this caller do this" function in LastDB, called by the node, the reference relay and ExeMem; ExeMem's own admission code and the Python encoder are deleted; the node's grant call answers in the request's names; the local gates beside the grant go; People's presets are names over the four roles | Medium, across three repos | `relay_probe` against both relays with the same cases; ExeMem's deploy gate; People's sharing checks in DEV | Done, with one part left. The one function `mutation_log::admit` is called by the reference relay (#2012), by ExeMem (exemem-infra #1049) and by the node before it signs or sends a proposal (#2022). `relay_probe` proves the admission table (42 cases) and the union of grants (13 cases) against both relays (#2012, #2021). The gates beside the grant are gone (#2015). The grant call answers in the request's names and `publisher` is out of the API document (#2014). People reads those names (people #73); its presets are names over the roles and its schema scopes are gone (people #74). ExeMem's deploy checker encodes no grant case (exemem-infra #1051). Left: the checker's blob reclaim, immutability and segment proofs still build entries in Python (not grant cases); and the node's other checks of what it may do in a database branch on the kind, which steps 1 to 3 and 7 replace |
-| 8 | **One layout, one registry, one key derivation** (section 6). A home-format change: fresh homes in CI, and one manual copy of the primary | Large | `home-format.md` updated; every proof on fresh homes; a restore by id; the primary copied and checked before the old home is retired | Not started |
+| 8 | **One layout, one registry, one read key** (sections 4a and 6). A home-format change: fresh homes in CI, and one manual copy of the primary | Large | `home-format.md` updated; every proof on fresh homes; a restore by id; the primary copied and checked before the old home is retired | Not started |
 
 Order with the work in flight: the catch-up queue (`catch-up-at-startup.md`) finishes before
 steps 1 to 6, which touch the same files. Its "one mechanism" item is step 5's first half and is
@@ -244,6 +323,47 @@ Rules that bind the work: no second path, no unasked machinery, one source of tr
 migration code, tests stay retired so proof is the CI proof jobs, no local builds, the primary's
 home is never copied or run as a copy for a test.
 
+## 8a. Steps 7 and 8 in detail (Tom asked for this plan on 2026-11-30)
+
+Each row is one change, proven in CI on real nodes with synthetic data, each job under ten
+minutes. Every proof runs the same case on a database with no grants, on one this node owns with
+grants, and on one it received, and compares them.
+
+**Before step 7:** step 6 (one sync loop) and the member-side check (`acceptance-rules.md`
+section 3a) merge first. All three touch the same route files.
+
+### Step 7: one write call
+
+| | Change | Proof |
+|---|---|---|
+| 7.1 | **The write call applies or proposes.** On any database the plain write call asks the grants: the owner's write is applied; a `submit` or `write` member's write becomes a proposal and answers `pending` with its id; anything else is refused with the reason. `change` and `submissions` still exist in this change and call the same code | A member writes with the plain call and the owner publishes it; a `read` member is refused; the owner's own write is unchanged; `change` gives the same answers as the plain call |
+| 7.2 | **One status call, and every database serves the same reads.** One call answers `pending`, `published` or `not_accepted` for a pending write on any database. Alternate-key lookups and the list of changes are served for a received database, after the reason they are refused today is traced | A member's device declares an alternate key on a received database and reads through it; an app follows the list of changes on one; the status call gives the same answers the old one did |
+| 7.3 | **The list and the sharing calls go by permission; the old calls go.** The list of databases reports what this node may do, not a kind. Sharing calls work on any database this node owns. `change`, `submissions` and `kind` are removed. New API version. People, Social and the SDK follow, merged back to back with it | The API surface check; People's DEV sharing checks on the new version; no route is left that exists for one kind only |
+
+### Step 8: one list, one folder, one read key
+
+Every part of step 8 changes the home format, and each home-format change costs one manual copy
+of every existing home. So the parts are built and proven one after another **behind one new
+format number**, and existing homes move once, at the end.
+
+| | Change | Proof |
+|---|---|---|
+| 8.0 | **A guard, before anything else.** Confirm, with a CI case, that `lastdb upgrade` does not move a home onto a build with a different home format: it refuses or rolls back, and the home keeps running the old build. The primary takes nightlies by itself, so this must hold before a new format reaches a nightly | The existing "home of the previous nightly continues on the build under test" job, turned around: a home of the old format meets the new build, the upgrade keeps the old build, nothing in the home is changed |
+| 8.1 | **One registry.** Received databases become rows of `databases/registry.json`. A row holds the id, a name, the relay, and how this node holds the read key (derived from its secret, or given, with the link it came by). One limit for every database, or none | Fresh homes: create, join and accept; restart; every database is listed and opens from the one registry |
+| 8.2 | **One folder shape.** Every database at `databases/<id>/data`, the default one included. Files that belong to the node (`app-grants.json`, the sockets, `local-file-refs.json`) move out of the default database's folder | Every proof on fresh homes; the catch-up proofs (the snapshot moves into the one folder shape) |
+| 8.3 | **One read key.** Every store is sealed with its database's read key, the default database included | Fresh homes; a second device of the default database restores and reads; a snapshot taken by one device opens on another |
+| 8.4 | **Restore by id.** One restore call names a database. One whose read key this node can derive is restored from the recovery phrase alone | A lost home is rebuilt from the phrase: the default database and a shared database this node owns both come back |
+| 8.5 | **Documents.** `home-format.md`, the home-copy runbook for the new format, this document | — |
+| 8.6 | **The primary moves, once.** Scheduled with Tom. A fresh home on the new build; the records are read from the old node and written to the new one through the normal calls; a restore check of the new home; then the old home is retired. The automatic upgrade is held for that window | The new home's record counts and a sample of reads match the old; the first snapshot of the new home is published; `lastdb status` is healthy; the old home is kept until Tom says to remove it |
+
+### What needs Tom
+
+- **Before 7.3 merges:** nothing new. The API version change is decision E.
+- **Before 8.6:** a day and time for the copy of the primary, and the go-ahead. Until then the
+  primary stays on the old format and keeps working; 8.0 makes sure of that.
+- **Open:** how a node gets back the read key of a database it received after it loses its home
+  (section 9). It does not block steps 7 or 8.
+
 ## 9. Not known yet
 
 - Whether a received database can offer the list of changes and alternate-key lookups to apps.
@@ -252,3 +372,5 @@ home is never copied or run as a copy for a test.
 - What opening every received database at startup costs, and why the limit is 32.
 - Who uses the local-only databases.
 - Whether the personal store can be sealed with its read key without the copy of step 8.
+- How a node gets back the read key of a database it received after it loses its home. Today the
+  key lives only in that home's registry.
