@@ -86,13 +86,13 @@ class AppSocket:
         page = results[0] if isinstance(results, list) and len(results) == 1 else reply
         error = page.get("error") if isinstance(page, dict) else {"message": repr(page)}
         if status != 200 or error:
-            return None, f"HTTP {status}: {(error or {}).get('message', page)}"
+            return None, f"refused (HTTP {status}): {(error or {}).get('message', page)}"
         return page, None
 
     def write(self, item):
         status, reply = self.call("/v1/write", {"mutations": [item]})
         if status != 200 or "error" in reply:
-            return None, f"HTTP {status}: {reply.get('error', {}).get('message', reply)}"
+            return None, f"refused (HTTP {status}): {reply.get('error', {}).get('message', reply)}"
         return reply["revisions"][0], None
 
 
