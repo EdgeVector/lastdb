@@ -1,20 +1,29 @@
 //! Presigned blob transfers between a client and the relay's object store (Backblaze B2 on
-//! Exemem). The node's log sync and the relay probe both use this one definition, so the
-//! proof measures the uploader that users run.
+//! Exemem). The node's log sync and the relay probe both use this one definition, for uploads
+//! ([`put_presigned`]) and for downloads ([`get_presigned_file`], [`get_presigned_bytes`]), so the
+//! proof measures the transfers that users run.
 //!
 //! A transfer fails when the connection stalls, not when it is slow: an upload when the
 //! transport takes no byte of the body (or sends no answer after the last one) for
-//! [`STALL_TIMEOUT`], a download when no byte arrives for that long. No minimum rate is
-//! assumed. Each upload uses a fresh connection: a body cannot be sent again on a pooled
-//! connection that the store closed while it was idle ("connection closed before message
-//! completed").
+//! [`STALL_TIMEOUT`], a download when no byte arrives for that long. Each upload uses a fresh
+//! connection: a body cannot be sent again on a pooled connection that the store closed while it
+//! was idle ("connection closed before message completed").
 //!
-//! [`put_presigned`] returns every attempt with its duration, the bytes sent and the outcome,
-//! so a caller can report why an upload was slow or what it retried.
+//! A download does more for a connection that moves but trickles: it replaces the connection and
+//! continues at the same byte (see [`SLOW_FLOOR_BYTES_PER_SECOND`]). A failed try continues
+//! from the bytes it has, too. An upload cannot: the store takes a presigned PUT whole.
+//!
+//! Both return every attempt with its duration, its bytes and its outcome, so a caller can
+//! report why a transfer was slow, what it retried and what it replaced.
 
 mod body;
+mod download;
 
 pub use body::UploadSource;
+pub use download::{
+    get_presigned_bytes, get_presigned_file, Blob, DownloadAttempt, DownloadFailed,
+    MAX_MEMORY_BLOB_BYTES, MAX_REPLACEMENTS, SLOW_FLOOR_BYTES_PER_SECOND, SLOW_WINDOW,
+};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

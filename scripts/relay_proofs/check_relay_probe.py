@@ -2,19 +2,24 @@
 """Check the last stdout line of relay_probe.
 
 Usage: check_relay_probe.py STDOUT_FILE [LABEL] [--expect-streams] [--expect-blob-file BYTES]
-                            [--expect-cleanup] [--expect-trim]
+                            [--expect-cleanup] [--expect-trim] [--expect-slow-download]
 
 --expect-streams also requires every log.streams step to be reported;
 --expect-blob-file BYTES requires the large-file blob step for that size;
 --expect-cleanup requires the run to have deleted every blob it uploaded
 (blobs_dropped == blobs, released_bytes == bytes_uploaded) and the read-back to
 show them gone, and prints one `cleanup:` line;
---expect-trim requires the shared trim step (a reference_relay of the probe's own).
+--expect-trim requires the shared trim step (a reference_relay of the probe's own);
+--expect-slow-download requires the slow download step (reference relays of the probe's own that
+slow their downloads): a slow connection was replaced and the download continued at its offset, a
+store that ignores Range still gave the right file, and a slow link paid one replacement only.
 
 Fails unless the bin printed a JSON object as its last line with ok=true,
 grant_end_ok=true, ended_http_status=403, nongrantee_http_status=403, the grant checks
 (tampered_grant_refused, grant_without_end_refused, renew_until_ms_accepted),
-forged_entry_refused=true, and upload_seconds / restore_seconds both under the limit.
+forged_entry_refused=true, upload_seconds / restore_seconds both under the limit, one download
+report per blob (`blob_gets`), and a `Range` request on a presigned GET answered with HTTP 206 and
+exactly the bytes asked for (`range_get`).
 The limit is the `limit_seconds` the bin reports (its LASTDB_RELAY_PROBE_LIMIT_SECONDS),
 else 60. Prints a one-line verdict.
 """
@@ -116,6 +121,71 @@ def blob_lines(report: dict) -> list[str]:
     return lines
 
 
+def download_lines(report: dict) -> list[str]:
+    """One `blob:` line per blob download: blob.get, the presigned GET with each connection."""
+    lines = []
+    if report.get("blob_gets_seconds") is not None:
+        lines.append(f"blob: all downloads in {report['blob_gets_seconds']:.3f}s")
+    for get in report.get("blob_gets") or []:
+        lines.append(
+            f"blob: download {get.get('index')}: {get.get('bytes')} bytes, blob.get {get.get('get_seconds', 0):.3f}s, "
+            f"download {get.get('download_seconds', 0):.3f}s [{connections(get.get('attempts'))}]"
+        )
+    slow = report.get("slow_download")
+    if isinstance(slow, dict):
+        for case in SLOW_CASES:
+            ran = slow.get(case) or {}
+            lines.append(
+                f"blob: slow download, case {case}: {ran.get('bytes')} bytes in "
+                f"{ran.get('download_seconds', 0):.3f}s [{connections(ran.get('attempts'))}]"
+            )
+    return lines
+
+
+def connections(attempts) -> str:
+    return "; ".join(
+        f"{a.get('outcome')} after {a.get('seconds', 0):.3f}s with {a.get('received_bytes')} bytes from byte "
+        f"{a.get('offset')}" + (f", replaced: {a.get('replaced')}" if a.get("replaced") else "")
+        for a in attempts or []
+    )
+
+
+def download_problems(report: dict) -> list[str]:
+    found: list[str] = []
+    gets = report.get("blob_gets")
+    if not isinstance(gets, list) or len(gets) != report.get("blobs"):
+        found.append(f"blob_gets reports {len(gets) if isinstance(gets, list) else gets!r} downloads for {report.get('blobs')!r} blobs")
+    elif any(not get.get("attempts") for get in gets):
+        found.append("a blob download reports no connection")
+    ranged = report.get("range_get")
+    if not isinstance(ranged, dict):
+        found.append(f"range_get is {ranged!r}, expected the answer to a Range request")
+    elif (
+        ranged.get("status") != 206
+        or ranged.get("bytes") != ranged.get("expected_bytes")
+        or ranged.get("content_range") != ranged.get("expected_content_range")
+    ):
+        found.append(f"a Range request on a presigned GET was not answered with HTTP 206 and the bytes asked for: {ranged!r}")
+    return found
+
+
+SLOW_CASES = ("replaced", "range_ignored", "slow_link")
+
+
+def slow_download_problems(report: dict) -> list[str]:
+    slow = report.get("slow_download")
+    if not isinstance(slow, dict):
+        return [f"slow_download is {slow!r}, expected the slow download report"]
+    found: list[str] = []
+    for case in SLOW_CASES:
+        attempts = (slow.get(case) or {}).get("attempts") or []
+        if len(attempts) != 2 or not attempts[0].get("replaced") or attempts[1].get("replaced"):
+            found.append(f"slow_download case {case}: expected one replaced connection and one that finished, got {attempts!r}")
+        elif attempts[1].get("offset") != attempts[0].get("received_bytes") or not attempts[1].get("offset"):
+            found.append(f"slow_download case {case}: the second connection did not continue at the offset of the first: {attempts!r}")
+    return found
+
+
 TRUE_FIELDS = (
     "grant_end_ok",
     "tampered_grant_refused",
@@ -167,7 +237,9 @@ def main() -> int:
     expect_streams = "--expect-streams" in argv
     expect_cleanup = "--expect-cleanup" in argv
     expect_trim = "--expect-trim" in argv
-    argv = [a for a in argv if a not in ("--expect-streams", "--expect-cleanup", "--expect-trim")]
+    expect_slow_download = "--expect-slow-download" in argv
+    flags = ("--expect-streams", "--expect-cleanup", "--expect-trim", "--expect-slow-download")
+    argv = [a for a in argv if a not in flags]
     blob_file_bytes = None
     if "--expect-blob-file" in argv:
         at = argv.index("--expect-blob-file")
@@ -178,6 +250,9 @@ def main() -> int:
     label = argv[1] if len(argv) > 1 else "relay"
     report = last_json(Path(argv[0]))
     found = problems(report, expect_streams, blob_file_bytes, expect_trim)
+    found += download_problems(report)
+    if expect_slow_download:
+        found += slow_download_problems(report)
     if expect_cleanup:
         found += cleanup_problems(report)
     verdict = "FAIL" if found else "PASS"
@@ -193,7 +268,7 @@ def main() -> int:
         f"blob_file_stream={report.get('blob_file_stream')}"
     )
     print(line)
-    for blob in blob_lines(report):
+    for blob in blob_lines(report) + download_lines(report):
         print(blob)
     if expect_cleanup or report.get("cleanup") is not None:
         print(cleanup_line(report))

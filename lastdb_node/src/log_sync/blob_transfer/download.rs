@@ -1,29 +1,32 @@
-//! Presigned blob download (`blob.get`) with bounded retries and SHA-256 verification.
+//! Presigned blob download (`blob.get`) through [`relay_transfer`], the one downloader of the node
+//! and the relay probe: bounded retries that continue from the bytes on disk, a slow connection
+//! replaced by a fresh one, and SHA-256 verification of the whole blob.
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use app_identity_crypto::hex_lower;
-use futures::StreamExt;
 use relay_protocol::{BlobGet, BlobGetRequest};
+use relay_transfer::{Blob, DownloadAttempt};
 use reqwest::header::{HeaderName, HeaderValue};
-use sha2::{Digest, Sha256};
 use tokio::fs;
-use tokio::io::AsyncWriteExt;
 
-use super::{describe, is_retryable_store_status, upload_backoff, url_guard, UPLOAD_TRIES};
+use super::url_guard;
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
 
-/// Cap initial allocation before reading an untrusted response body into memory.
-const INITIAL_CAPACITY_CAP: u64 = 256 * 1024;
-/// Upper bound on any blob read whole into memory (`fetch_bytes` / `blob_get_bytes`).
-const MAX_MEMORY_BLOB_BYTES: u64 = 64 * 1024 * 1024;
-
-enum DownloadError {
-    Retryable(String),
-    Fatal(String),
+/// Log a connection of a download that another one follows: a failed try, or a slow connection
+/// that was replaced.
+fn warn_again(attempt: &DownloadAttempt) {
+    tracing::warn!(
+        target: "lastdbd::log_sync",
+        outcome = %attempt.outcome,
+        replaced = attempt.replaced.as_deref().unwrap_or("no"),
+        offset = attempt.offset,
+        received_bytes = attempt.received_bytes,
+        seconds = attempt.seconds,
+        "a download connection ended before the blob did; continuing on a new one"
+    );
 }
 
 impl RelayClient {
@@ -39,34 +42,29 @@ impl RelayClient {
     ) -> Result<(), String> {
         let (url, headers) = self.presigned_get(database_id, sha256, expect_size).await?;
         let part = part_path(dest, sha256);
-        let mut tried = 0;
-        loop {
-            tried += 1;
-            match self
-                .get_once(&url, &headers, &part, sha256, expect_size)
-                .await
-            {
-                Ok(()) => {
-                    return fs::rename(&part, dest)
-                        .await
-                        .map_err(|e| format!("blob file: {e}"));
-                }
-                Err(DownloadError::Retryable(error)) if tried < UPLOAD_TRIES => {
-                    cleanup_part(&part).await;
-                    tracing::warn!(
-                        target: "lastdbd::log_sync",
-                        %error,
-                        tried,
-                        "blob download failed transiently; retrying"
-                    );
-                    tokio::time::sleep(upload_backoff(tried)).await;
-                }
-                Err(DownloadError::Retryable(error) | DownloadError::Fatal(error)) => {
-                    cleanup_part(&part).await;
-                    return Err(error);
-                }
-            }
+        let target = part.clone();
+        let opened = tokio::task::spawn_blocking(move || open_part(&target))
+            .await
+            .map_err(|e| format!("blob file: {e}"))?
+            .map_err(|e| format!("blob file: {e}"))?;
+        let mut file = fs::File::from_std(opened);
+        let blob = Blob {
+            url: &url,
+            headers: &headers,
+            sha256,
+            size: expect_size,
+            label: "blob download",
+        };
+        let fetched =
+            relay_transfer::get_presigned_file(&self.download, &blob, &mut file, &warn_again).await;
+        drop(file);
+        if let Err(failed) = fetched {
+            cleanup_part(&part).await;
+            return Err(failed.message);
         }
+        fs::rename(&part, dest)
+            .await
+            .map_err(|e| format!("blob file: {e}"))
     }
 
     /// Fetch a bounded blob into memory via `blob.get`, verifying `expect_size` and `sha256`.
@@ -117,6 +115,8 @@ impl RelayClient {
             .await
     }
 
+    /// The whole blob in memory, at most `relay_transfer::MAX_MEMORY_BLOB_BYTES`. The downloader
+    /// refuses a redirect and an answer from another URL than the one `url_guard` accepted.
     async fn fetch_validated(
         &self,
         url: &str,
@@ -125,116 +125,17 @@ impl RelayClient {
         size: u64,
         label: &str,
     ) -> Result<Vec<u8>, String> {
-        if size > MAX_MEMORY_BLOB_BYTES {
-            return Err(format!(
-                "{label}: {size} bytes exceeds {MAX_MEMORY_BLOB_BYTES}-byte limit"
-            ));
-        }
-        let mut tried = 0;
-        loop {
-            tried += 1;
-            match self.fetch_once(url, headers, sha256, size, label).await {
-                Ok(bytes) => return Ok(bytes),
-                Err(DownloadError::Retryable(error)) if tried < UPLOAD_TRIES => {
-                    tracing::warn!(
-                        target: "lastdbd::log_sync",
-                        label,
-                        %error,
-                        tried,
-                        "download failed transiently; retrying"
-                    );
-                    tokio::time::sleep(upload_backoff(tried)).await;
-                }
-                Err(DownloadError::Retryable(error) | DownloadError::Fatal(error)) => {
-                    return Err(error)
-                }
-            }
-        }
-    }
-
-    async fn send_download(
-        &self,
-        url: &str,
-        headers: &[(HeaderName, HeaderValue)],
-        label: &str,
-    ) -> Result<reqwest::Response, DownloadError> {
-        let mut download = self.download.get(url);
-        for (name, value) in headers {
-            download = download.header(name, value);
-        }
-        let response = download
-            .send()
+        let blob = Blob {
+            url,
+            headers,
+            sha256,
+            size,
+            label,
+        };
+        relay_transfer::get_presigned_bytes(&self.download, &blob, &warn_again)
             .await
-            .map_err(|e| DownloadError::Retryable(format!("{label}: {}", describe(e, url))))?;
-        let status = response.status();
-        if status.is_redirection() {
-            return Err(DownloadError::Fatal(format!(
-                "{label} unexpected redirect HTTP {status}"
-            )));
-        }
-        url_guard::validate_presigned_url(&self.base, response.url().as_str())
-            .map_err(DownloadError::Fatal)?;
-        if !status.is_success() {
-            let msg = format!("{label} HTTP {status}");
-            return if is_retryable_store_status(status) {
-                Err(DownloadError::Retryable(msg))
-            } else {
-                Err(DownloadError::Fatal(msg))
-            };
-        }
-        Ok(response)
-    }
-
-    async fn fetch_once(
-        &self,
-        url: &str,
-        headers: &[(HeaderName, HeaderValue)],
-        sha256: &str,
-        size: u64,
-        label: &str,
-    ) -> Result<Vec<u8>, DownloadError> {
-        let response = self.send_download(url, headers, label).await?;
-        let cap = usize::try_from(size.min(INITIAL_CAPACITY_CAP)).unwrap_or(0);
-        let mut bytes = Vec::with_capacity(cap);
-        let mut chunks = response.bytes_stream();
-        while let Some(chunk) = chunks.next().await {
-            let chunk = chunk.map_err(|e| {
-                DownloadError::Retryable(format!(
-                    "{label} body: {} after {} of {size} bytes",
-                    describe(e, url),
-                    bytes.len()
-                ))
-            })?;
-            if (bytes.len() as u64).saturating_add(chunk.len() as u64) > size {
-                return Err(DownloadError::Fatal(format!(
-                    "{label} {sha256} is larger than the relay said"
-                )));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        if bytes.len() as u64 != size {
-            return Err(DownloadError::Retryable(format!(
-                "{label} {sha256} is shorter than the relay said"
-            )));
-        }
-        if hex_lower(&Sha256::digest(&bytes)) != sha256 {
-            return Err(DownloadError::Fatal(format!(
-                "{label} {sha256} does not match its digest"
-            )));
-        }
-        Ok(bytes)
-    }
-
-    async fn get_once(
-        &self,
-        url: &str,
-        headers: &[(HeaderName, HeaderValue)],
-        part: &Path,
-        sha256: &str,
-        expect_size: u64,
-    ) -> Result<(), DownloadError> {
-        let response = self.send_download(url, headers, "blob download").await?;
-        write_verified(response, part, sha256, expect_size, url).await
+            .map(|(bytes, _)| bytes)
+            .map_err(|failed| failed.message)
     }
 }
 
@@ -261,55 +162,4 @@ fn open_part(part: &Path) -> std::io::Result<std::fs::File> {
 async fn cleanup_part(part: &Path) {
     let path = part.to_path_buf();
     let _ = tokio::task::spawn_blocking(move || disk::remove_private(&path)).await;
-}
-
-/// Stream `response` into `part` (private file mode), then check size and digest.
-async fn write_verified(
-    response: reqwest::Response,
-    part: &Path,
-    sha256: &str,
-    expect_size: u64,
-    url: &str,
-) -> Result<(), DownloadError> {
-    let target = part.to_path_buf();
-    let std_file = tokio::task::spawn_blocking(move || open_part(&target))
-        .await
-        .map_err(|e| DownloadError::Fatal(format!("blob file: {e}")))?
-        .map_err(|e| DownloadError::Fatal(format!("blob file: {e}")))?;
-    let mut file = fs::File::from_std(std_file);
-    let mut hasher = Sha256::new();
-    let mut count = 0u64;
-    let mut chunks = response.bytes_stream();
-    while let Some(chunk) = chunks.next().await {
-        let chunk = chunk.map_err(|e| {
-            DownloadError::Retryable(format!(
-                "blob download body: {} after {count} of {expect_size} bytes",
-                describe(e, url)
-            ))
-        })?;
-        count += chunk.len() as u64;
-        if count > expect_size {
-            return Err(DownloadError::Fatal(format!(
-                "blob download is larger than its entry for {sha256}"
-            )));
-        }
-        hasher.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| DownloadError::Fatal(format!("blob file: {e}")))?;
-    }
-    file.sync_all()
-        .await
-        .map_err(|e| DownloadError::Fatal(format!("blob file: {e}")))?;
-    if count != expect_size {
-        return Err(DownloadError::Retryable(format!(
-            "blob download is shorter than its entry for {sha256}"
-        )));
-    }
-    if hex_lower(&hasher.finalize()) != sha256 {
-        return Err(DownloadError::Fatal(
-            "bundle blob does not match its digest".into(),
-        ));
-    }
-    Ok(())
 }

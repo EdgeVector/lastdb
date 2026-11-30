@@ -4,13 +4,14 @@ version = "0.1.0"
 edition.workspace = true
 publish = false
 autotests = false
-description = "Presigned blob uploads to the object store: the one uploader of the node and the relay probe."
+description = "Presigned blob transfers with the object store: the one uploader and the one downloader of the node and the relay probe."
 
 [dependencies]
 futures = { workspace = true }
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "stream"] }
-tokio = { workspace = true, features = ["time", "rt"] }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "time", "rt"] }
 
 [lints]
 workspace = true

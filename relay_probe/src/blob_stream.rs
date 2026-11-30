@@ -1,9 +1,10 @@
 //! Large-file proof of `blob.put` and `blob.get`. Opt-in
 //! (`LASTDB_RELAY_PROBE_BLOB_FILE_BYTES`, bytes): it generates a file of that size
 //! in the work directory, puts it through the relay from disk, gets it back to
-//! disk, and compares the SHA-256 of the file that went up, the file that came
-//! back, and the digest the relay was told. Neither side holds the file in
-//! memory; the CI job reads the relay's peak memory from `/proc` afterwards.
+//! disk with the node's downloader, and compares the SHA-256 of the file that went
+//! up, the file that came back, and the digest the relay was told. Neither side
+//! holds the file in memory; the CI job reads the relay's peak memory from `/proc`
+//! afterwards.
 
 use std::io::Write;
 use std::path::Path;
@@ -64,8 +65,19 @@ pub async fn prove(
     client.blob_put_file(&sha256, &source, ledger).await?;
     let put_seconds = started.elapsed().as_secs_f64();
     let started = Instant::now();
-    let got = client.blob_get_file(&sha256, bytes, &dest).await?;
+    let fetched = client.blob_get(&sha256, bytes, &dest).await?;
     let get_seconds = started.elapsed().as_secs_f64();
+    eprintln!(
+        "large file: blob.get {:.3}s, download {:.3}s in {} connections",
+        fetched.get_seconds,
+        fetched.download_seconds,
+        fetched.attempts.len()
+    );
+    // The downloader checked the digest as the bytes passed. Read the file back from disk too.
+    let back = dest.clone();
+    let got = tokio::task::spawn_blocking(move || digest_of(&back))
+        .await
+        .map_err(|e| format!("digest worker: {e}"))??;
 
     let downloaded = std::fs::metadata(&dest)
         .map_err(|e| format!("downloaded file: {e}"))?
@@ -87,6 +99,23 @@ pub async fn prove(
         get_seconds,
         refused_uploads,
     })
+}
+
+/// The SHA-256 of the file at `path` as lowercase hex.
+fn digest_of(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| format!("downloaded file: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; GENERATE_CHUNK];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("downloaded file: {e}"))?;
+        if n == 0 {
+            return Ok(hex_lower(&hasher.finalize()));
+        }
+        hasher.update(&buf[..n]);
+    }
 }
 
 /// Write `bytes` random bytes to `path`; return their SHA-256 as lowercase hex.

@@ -89,6 +89,18 @@ struct Cli {
     /// the proof uses it.
     #[arg(long, value_parser = ["close-once", "400"])]
     upload_fault: Option<String>,
+    /// Send a download of 256 KiB or more at most this many bytes a second (a connection that
+    /// trickles, or a slow link). Only the proof uses it.
+    #[arg(long)]
+    download_bytes_per_second: Option<u64>,
+    /// Slow only this many downloads, the first ones (a slow connection on a fast link). Without
+    /// it `--download-bytes-per-second` slows every download. Only the proof uses it.
+    #[arg(long, requires = "download_bytes_per_second")]
+    download_slow_connections: Option<u64>,
+    /// Answer a `Range` request with HTTP 200 and the whole file, as a store does that does not
+    /// serve ranges. Only the proof uses it.
+    #[arg(long)]
+    download_ignore_range: bool,
     /// The revision this relay names in `X-LastDB-Relay-Revision`: `1.<n>` at most the revision
     /// of this build, to act as a relay of that older revision, or `none` to name none, as a relay
     /// from before revisions. The default is the revision of this build. Only the proof uses it.
@@ -152,6 +164,10 @@ async fn run() -> Result<(), String> {
         upload_stall_after: cli.upload_stall_after,
         upload_fault: cli.upload_fault,
         upload_fault_done: std::sync::atomic::AtomicBool::new(false),
+        download_bytes_per_second: cli.download_bytes_per_second,
+        download_slow_connections: cli.download_slow_connections,
+        downloads_seen: std::sync::atomic::AtomicU64::new(0),
+        download_ignore_range: cli.download_ignore_range,
     });
     let mut app = Router::new()
         .route(

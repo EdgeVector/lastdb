@@ -4,22 +4,35 @@
 //! The relay is untrusted transport, so the reader checks the bytes itself with the product's
 //! wire code: every signature verifies, every stream is one unbroken chain from sequence 1
 //! (`prev_hash` is the hash of the entry before), and the head `log.streams` lists is the hash of
-//! the last entry. Each blob must have the length and the SHA-256 its entry names. This is the
-//! transport half of a restore; which entries count is the node's rule and real nodes prove it.
+//! the last entry. Each blob comes back into a file through `relay_transfer`, the node's
+//! downloader, which lets the file stand only with the length and the SHA-256 its entry names.
+//! This is the transport half of a restore; which entries count is the node's rule and real nodes
+//! prove it.
 
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Instant;
 
-use futures::stream::{self, TryStreamExt};
+use futures::stream::{self, StreamExt, TryStreamExt};
 use mutation_log::{entry_hash, verify_entry_signature, EntryHash, Hex32, SignedEntry};
-use sha2::{Digest, Sha256};
+use serde_json::{json, Value};
 
 use crate::relay::{RelayClient, READ_LIMIT};
+use crate::transfer::{attempt_line, attempts_json};
 use crate::upload::UploadReport;
+
+/// The length of the range that [`range_get`] asks for.
+const RANGE_TAIL_BYTES: u64 = 1024;
 
 /// What the reader got from the relay.
 pub struct ReadBack {
     /// The publisher's streams, each from its first entry, by device id (hex).
     pub streams: BTreeMap<String, Vec<SignedEntry>>,
+    /// The wall time of every `blob.get` and download.
+    pub blobs_seconds: f64,
+    /// One report per blob, by index: the time of `blob.get`, of the download, and every
+    /// connection of the download.
+    pub blob_gets: Vec<Value>,
 }
 
 impl ReadBack {
@@ -36,6 +49,7 @@ pub async fn read_back(
     client: &RelayClient,
     up: &UploadReport,
     concurrency: usize,
+    work: &Path,
 ) -> Result<ReadBack, String> {
     let owner = up.owner.to_hex();
     let mut streams = BTreeMap::new();
@@ -72,18 +86,102 @@ pub async fn read_back(
             want.len()
         ));
     }
-    stream::iter(up.blobs.iter().map(Ok::<_, String>))
-        .try_for_each_concurrent(concurrency, |(sha256, size)| async move {
-            let hex = sha256.to_hex();
-            let bytes = client.blob_get(&hex, *size).await?;
-            let digest: [u8; 32] = Sha256::digest(&bytes).into();
-            if bytes.len() as u64 != *size || Hex32::from_bytes(digest) != *sha256 {
-                return Err(format!("blob {hex} came back with other bytes"));
-            }
-            Ok(())
-        })
+    let started = Instant::now();
+    let mut gets: Vec<(usize, Value)> = stream::iter(up.blobs.iter().enumerate())
+        .map(|(index, (sha256, size))| get_blob(client, work, index, *sha256, *size))
+        .buffer_unordered(concurrency)
+        .try_collect()
         .await?;
-    Ok(ReadBack { streams })
+    gets.sort_by_key(|(index, _)| *index);
+    Ok(ReadBack {
+        streams,
+        blobs_seconds: started.elapsed().as_secs_f64(),
+        blob_gets: gets.into_iter().map(|(_, get)| get).collect(),
+    })
+}
+
+/// Fetch one blob into a file of the work directory with the node's downloader, which checks its
+/// length and SHA-256, and report the time and every connection of the download.
+async fn get_blob(
+    client: &RelayClient,
+    work: &Path,
+    index: usize,
+    sha256: Hex32,
+    size: u64,
+) -> Result<(usize, Value), String> {
+    let hex = sha256.to_hex();
+    let dest = work.join(format!("readback-{index}"));
+    let fetched = client.blob_get(&hex, size, &dest).await;
+    let on_disk = std::fs::metadata(&dest).map(|meta| meta.len());
+    let _ = std::fs::remove_file(&dest);
+    let fetched = fetched?;
+    if on_disk.ok() != Some(size) {
+        return Err(format!("blob {hex} came back with another length"));
+    }
+    let tries: Vec<String> = fetched.attempts.iter().map(attempt_line).collect();
+    eprintln!(
+        "blob {index}: {size} bytes, blob.get {:.3}s, download {:.3}s in {} connections [{}]",
+        fetched.get_seconds,
+        fetched.download_seconds,
+        fetched.attempts.len(),
+        tries.join("; ")
+    );
+    Ok((
+        index,
+        json!({
+            "index": index,
+            "bytes": size,
+            "get_seconds": fetched.get_seconds,
+            "download_seconds": fetched.download_seconds,
+            "attempts": attempts_json(&fetched.attempts),
+        }),
+    ))
+}
+
+/// Ask the object store for the last bytes of the first blob with a `Range` header on its
+/// presigned GET, the request the downloader sends to continue a download. A store that serves
+/// ranges answers 206 with exactly those bytes; one that does not answers 200 with the whole
+/// blob, and a continued download then starts over.
+pub async fn range_get(client: &RelayClient, up: &UploadReport) -> Result<Value, String> {
+    let (sha256, size) = up.blobs.first().ok_or("the upload wrote no blob")?;
+    let meta = client.blob_get_meta(&sha256.to_hex()).await?;
+    let start = size.saturating_sub(RANGE_TAIL_BYTES);
+    let mut request = client
+        .http
+        .get(&meta.url)
+        .header(reqwest::header::RANGE, format!("bytes={start}-"));
+    for (name, value) in &meta.headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let mut response = request
+        .send()
+        .await
+        .map_err(|e| format!("range get: {}", relay_transfer::describe(e, &meta.url)))?;
+    let status = response.status().as_u16();
+    let content_range = response
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    // A 200 answer carries the whole blob: its head is enough.
+    let mut bytes = 0u64;
+    if status == 206 {
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| format!("range get body: {}", relay_transfer::describe(e, &meta.url)))?
+        {
+            bytes += chunk.len() as u64;
+        }
+    }
+    Ok(json!({
+        "status": status,
+        "start": start,
+        "bytes": bytes,
+        "expected_bytes": size - start,
+        "content_range": content_range,
+        "expected_content_range": format!("bytes {start}-{}/{size}", size.saturating_sub(1)),
+    }))
 }
 
 /// Every signature verifies and the entries are sequence 1, 2, ... of `device_hex`, each naming

@@ -1,23 +1,20 @@
-//! `blob.put` and `blob.get` for a file on disk, streamed in chunks.
+//! `blob.put` for a file on disk, streamed in chunks, and the proof that the store verifies an upload.
 //!
-//! The blob path in `relay.rs` holds each blob in memory (the timed blobs are a
-//! few tens of MiB and are generated in memory). These two methods move a file of any
-//! size: the upload reads the file in chunks, and the download writes to a file
-//! while hashing, so memory does not grow with the file.
+//! The upload in `relay.rs` holds each blob in memory (the timed blobs are a few tens of MiB and
+//! are generated in memory). `blob_put_file` moves a file of any size through the node's uploader,
+//! which reads the file in chunks, so memory does not grow with the file. Every download of the
+//! probe goes to a file through the node's downloader (`RelayClient::blob_get`).
 
 use std::path::Path;
+use std::sync::Arc;
 
 use app_identity_crypto::hex_lower;
-use futures::StreamExt;
-use relay_protocol::{BlobGet, BlobGetRequest, BlobPut, BlobPutStage};
+use relay_protocol::{BlobPut, BlobPutStage};
 use sha2::{Digest, Sha256};
 use tokio::fs;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::ledger::Ledger;
 use crate::relay::RelayClient;
-
-const CHUNK_BYTES: usize = 64 * 1024;
 
 impl RelayClient {
     /// Prove that the store, not the client, verifies an upload: begin a blob of `body`, then send
@@ -106,7 +103,8 @@ impl RelayClient {
             .map_err(|e| format!("blob upload: {e}"))
     }
 
-    /// `blob.put` begin, the presigned upload streamed from `source`, commit.
+    /// `blob.put` begin, the presigned upload streamed from `source` through the node's uploader
+    /// (`relay_transfer::put_presigned`), commit.
     pub async fn blob_put_file(
         &self,
         sha256: &str,
@@ -129,73 +127,17 @@ impl RelayClient {
             return Ok(());
         }
         let upload = begin.upload.ok_or("blob.put begin has no upload.url")?;
-        let mut req = self
-            .http
-            .put(&upload.url)
-            .header("content-length", size)
-            .body(file_body(file));
-        for (name, value) in upload.headers {
-            // The content-length is set above; a second one makes the object store answer 400.
-            if name.eq_ignore_ascii_case("content-length") {
-                continue;
-            }
-            req = req.header(name, value);
-        }
-        let status = req
-            .send()
-            .await
-            .map_err(|e| format!("blob upload: {e}"))?
-            .status();
-        if !status.is_success() {
-            return Err(format!("blob upload HTTP {status}"));
-        }
+        let source = relay_transfer::UploadSource::File {
+            file: Arc::new(file.into_std().await),
+            start: 0,
+            size,
+        };
+        self.upload(&upload.url, &upload.headers, &source, size)
+            .await?;
         self.call::<BlobPut>(&self.blob_put_request(sha256, size, BlobPutStage::Commit))
             .await?;
         ledger.blob(&self.database_hex, sha256, size);
         Ok(())
-    }
-
-    /// `blob.get`, then the presigned download written to `dest`. Returns the
-    /// SHA-256 (lowercase hex) of the bytes that were written.
-    pub async fn blob_get_file(
-        &self,
-        sha256: &str,
-        expect_size: u64,
-        dest: &Path,
-    ) -> Result<String, String> {
-        let request = BlobGetRequest {
-            database_id: self.database_hex.clone(),
-            sha256: sha256.to_owned(),
-        };
-        let meta = self.call::<BlobGet>(&request).await?;
-        if meta.bytes != expect_size {
-            return Err(format!("blob.get size differs from the entry for {sha256}"));
-        }
-        let mut req = self.http.get(&meta.url);
-        for (name, value) in meta.headers {
-            req = req.header(name, value);
-        }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| format!("blob download: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("blob download HTTP {}", resp.status()));
-        }
-        let mut file = fs::File::create(dest)
-            .await
-            .map_err(|e| format!("blob file: {e}"))?;
-        let mut hasher = Sha256::new();
-        let mut chunks = resp.bytes_stream();
-        while let Some(chunk) = chunks.next().await {
-            let chunk = chunk.map_err(|e| format!("blob download body: {e}"))?;
-            hasher.update(&chunk);
-            file.write_all(&chunk)
-                .await
-                .map_err(|e| format!("blob file: {e}"))?;
-        }
-        file.flush().await.map_err(|e| format!("blob file: {e}"))?;
-        Ok(hex_lower(&hasher.finalize()))
     }
 }
 
@@ -206,19 +148,4 @@ fn flip_first_base64_char(checksum: &str) -> Result<String, String> {
         .ok_or_else(|| "empty x-amz-checksum-sha256 header".to_owned())?;
     let replacement = if first == 'A' { 'B' } else { 'A' };
     Ok(format!("{replacement}{}", chars.as_str()))
-}
-
-fn file_body(file: fs::File) -> reqwest::Body {
-    let chunks = futures::stream::unfold(file, |mut file| async move {
-        let mut buf = vec![0u8; CHUNK_BYTES];
-        match file.read(&mut buf).await {
-            Ok(0) => None,
-            Ok(n) => {
-                buf.truncate(n);
-                Some((Ok::<Vec<u8>, std::io::Error>(buf), file))
-            }
-            Err(error) => Some((Err(error), file)),
-        }
-    });
-    reqwest::Body::wrap_stream(chunks)
 }
