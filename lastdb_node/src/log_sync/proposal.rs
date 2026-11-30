@@ -9,8 +9,15 @@
 //! check that this key may propose. The owner decides each proposal once: it
 //! incorporates it, or signs that it is not accepted. The replica keeps the
 //! decision as a decided row when it reads the owner's entry.
+//!
+//! Before it signs a proposal, the member's device runs the record rule the
+//! owner will run (`rule`), on what its own replica holds. A proposal the owner
+//! would not accept is refused with the reason: nothing is signed and nothing
+//! is sent. A proposal that passes can still end `not_accepted`, because the
+//! record can change before the owner decides.
 
 mod parse;
+pub(super) mod rule;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,13 +28,14 @@ use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
 use mutation_log::{
-    admit, author_data, data_record, entry_hash, AuthorCtx, DatabaseId, EntryHash, Grantee,
-    NodeKey, Operation, SignedEntry, StreamKind,
+    admit, author_data, data_record, entry_hash, AuthorCtx, DatabaseId, EntryHash, GrantBook,
+    Grantee, NodeKey, Operation, SignedEntry, StreamKind,
 };
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use parse::{canonicalize_proposed, envelope, parse, Proposed};
+use rule::{Expect, Live, Refusal};
 
 use super::chain_author::{head_of, AuthorIdentity};
 use super::personal::cited::{self, Mine};
@@ -46,6 +54,12 @@ pub(crate) enum ContributionError {
     Invalid,
     /// The same idempotency key named a different mutation (409).
     Conflict,
+    /// The record rule: this member holds `submit` and another node created
+    /// the record (403, final). Nothing was signed.
+    NotCreator,
+    /// The record rule: the record is not in the state the change expects
+    /// (409, final for this change). Nothing was signed.
+    ExpectedState,
 }
 
 impl std::fmt::Display for ContributionError {
@@ -55,6 +69,11 @@ impl std::fmt::Display for ContributionError {
             Self::Forbidden => "this member cannot submit this shared mutation",
             Self::Invalid => "invalid shared mutation or schema definition",
             Self::Conflict => "the idempotency key names a different shared mutation",
+            Self::NotCreator => {
+                "this member holds submit and may change only a record it created; \
+                 another node created this record"
+            }
+            Self::ExpectedState => "the record is not in the state this change expects",
         })
     }
 }
@@ -78,38 +97,57 @@ fn replica(host: &Host, share: &RegisteredShare) -> Result<Arc<FoldDB>, Contribu
     registered_share::request_store(host, &id).map_err(|_| ContributionError::Unavailable)
 }
 
-/// Name the expected record state by the stamp of the write that won the record
-/// on the replica. The owner's store keeps the same stamp for it. A revision the
-/// replica does not hold names no write, and the owner does not accept it.
-async fn expected_stamp(store: &FoldDB, proposed: &Proposed) -> Result<Value, ContributionError> {
-    let kind = proposed.expected.get("type").and_then(Value::as_str);
-    if proposed.mutation_type == "create" && kind == Some("absent") {
-        return Ok(proposed.expected.clone());
-    }
-    if !matches!(proposed.mutation_type.as_str(), "replace" | "delete") {
-        return Err(ContributionError::Invalid);
-    }
-    let (Some("revision"), Some(revision)) = (
-        kind,
-        proposed.expected.get("revision").and_then(Value::as_str),
-    ) else {
-        return Err(ContributionError::Invalid);
-    };
-    let local = shared_record::read_revision(store, &proposed.namespace, &proposed.record_key)
-        .await
-        .map_err(|_| ContributionError::Unavailable)?;
-    let stamp = if local.as_deref() == Some(revision) {
-        let key = shared_record::key_value(store, &proposed.namespace, &proposed.record_key)
-            .map_err(|_| ContributionError::Invalid)?;
-        store
-            .mutation_manager()
-            .replay_winner_of(&proposed.namespace, &key)
+/// The state the proposal expects and the live record, from the replica. A
+/// revision names the stamp of the write that won the record on the replica;
+/// the owner's store keeps the same stamp for it. A revision the replica does
+/// not hold names no write, and the owner would not accept it.
+async fn expected_state(
+    store: &FoldDB,
+    proposed: &Proposed,
+    owner: &NodeKey,
+) -> Result<(Expect, Option<Live>), ContributionError> {
+    let (namespace, record_key) = (&proposed.namespace, &proposed.record_key);
+    let create = proposed.mutation_type == "create";
+    let live = match shared_record::key_value(store, namespace, record_key) {
+        Ok(at) => rule::live(store, namespace, record_key, &at, owner)
             .await
-            .map_err(|_| ContributionError::Unavailable)?
-    } else {
-        None
+            .map_err(|_| ContributionError::Unavailable)?,
+        // A replica that holds no schema yet holds no record.
+        Err(_) if create => None,
+        Err(_) => return Err(ContributionError::Unavailable),
     };
-    Ok(serde_json::json!({ "type": "stamp", "stamp": stamp }))
+    if create {
+        return Ok((Expect::Absent, live));
+    }
+    let revision = proposed.expected.get("revision").and_then(Value::as_str);
+    let expected = match &live {
+        Some(live) if revision == Some(live.revision.as_str()) => live.as_expected(),
+        _ => Expect::Stamp(None),
+    };
+    Ok((expected, live))
+}
+
+/// The expected state as the signed proposal names it.
+fn expected_value(proposed: &Proposed, expected: &Expect) -> Value {
+    match expected {
+        Expect::Absent => proposed.expected.clone(),
+        Expect::Stamp(stamp) => serde_json::json!({ "type": "stamp", "stamp": stamp }),
+    }
+}
+
+/// Run the owner's record rule on this member's own proposal, from the replica.
+fn predict(
+    book: &GrantBook,
+    proposer: &NodeKey,
+    now: u64,
+    expected: &Expect,
+    live: Option<&Live>,
+) -> Result<(), ContributionError> {
+    rule::check(book, proposer, now, expected, live).map_err(|refusal| match refusal {
+        Refusal::Role => ContributionError::Forbidden,
+        Refusal::NotCreator => ContributionError::NotCreator,
+        Refusal::ExpectedState => ContributionError::ExpectedState,
+    })
 }
 
 /// Sign the proposal for `mutation_id` into the replica's spool, or find the one
@@ -166,11 +204,12 @@ pub(crate) async fn submit(
         .latest_for(Grantee::Member(identity.node_key))
         .ok_or(ContributionError::Forbidden)?;
     canonicalize_proposed(&store, &mut proposed)?;
-    let expected = expected_stamp(&store, &proposed).await?;
-    let value = envelope(&proposed, expected)?;
+    let (expected, live) = expected_state(&store, &proposed, &owner).await?;
+    predict(&book, &identity.node_key, now, &expected, live.as_ref())?;
+    let value = envelope(&proposed, expected_value(&proposed, &expected))?;
     let draft = Draft {
         database: DatabaseId::from_hex(database_id).map_err(|_| ContributionError::Unavailable)?,
-        owner: birth.header().node_key,
+        owner,
         birth: (
             entry_hash(&birth).map_err(|_| ContributionError::Unavailable)?,
             birth.header().lamport,

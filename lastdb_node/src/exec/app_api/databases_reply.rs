@@ -39,6 +39,8 @@ fn owner_code(body: &[u8]) -> Option<&'static str> {
         "no_cloud_account" => Some("no_cloud_account"),
         "database_enrolling" => Some("enrolling"),
         "birth_pending" => Some("birth_pending"),
+        "not_record_creator" => Some("not_record_creator"),
+        "expected_state_mismatch" => Some("expected_state_mismatch"),
         _ => None,
     }
 }

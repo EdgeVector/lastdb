@@ -10,7 +10,7 @@ Tom's decisions of 2026-11-30 are in the box below. Sections 5 to 7 describe lat
 >   no per-schema choices now. Layer 3 waits.
 > - The grant stays as it is. ExeMem reads only layer 1 of it.
 > - Every device knows every rule and applies the same check; ExeMem applies layer 1 only.
->   To build now: a member's device runs the layer-2 check on its own proposal before it sends
+>   Built (#2041): a member's device runs the layer-2 check on its own proposal before it sends
 >   it (section 3a).
 
 Related: `one-database-type.md` (one type of database, one grant contract), `unified-sharing.md`
@@ -66,7 +66,7 @@ untrustworthy, and then applies the third layer as well after it has gone throug
 |---|---|---|---|
 | The question | May this node read the database, deposit a proposal, or write to it directly? | May this proposer create, change or delete this record? | Does the app that owns this schema want this proposal applied, refused or held? |
 | Decided from | The birth (who the owner is) and the signed grants | The proposer's role, the record's creator, the record's state, the schema | What the app declared or decides: protected fields, hold for review, later a program |
-| Applied by | ExeMem and the reference relay; and again by every node, which trusts no relay | Owner devices | Owner devices, after layers 1 and 2 passed |
+| Applied by | ExeMem and the reference relay; and again by every node, which trusts no relay | Owner devices, which decide; and a member's device on its own proposal before it sends it (section 3a) | Owner devices, after layers 1 and 2 passed |
 | Who knows it | ExeMem, the reference relay, every node | Nodes only | Nodes only |
 | Set by | People, through the node's grant call | LastDB's rule, with the per-schema choices of section 5 | The app that brings the schema; the owner can change it |
 | Built | Yes (the grant contract) | As one fixed rule (section 2). This design makes its choices settable | No. This design adds it |
@@ -100,7 +100,7 @@ grant as it is now, and Exemem just reads layer 1 of that grant, so it doesn't m
 reads from a grant only what layer 1 needs (may read, may propose, may attach files). Layer 2
 reads the same role as one of its inputs.
 
-## 3a. Every device applies the same checks (to build now)
+## 3a. Every device applies the same checks (built, #2041)
 
 Tom, 2026-11-30: "Maybe every single device should know every single rule and just selectively
 only apply the ones. Exemem only applies layer 1, but all the devices apply the other ones, so
@@ -110,8 +110,8 @@ they all stay ... synced."
 |---|---|---|---|
 | ExeMem, the reference relay | Yes | Yes | No. It cannot read a proposal |
 | An owner device | Yes | Yes | Yes: it decides every proposal |
-| A member's device, today | Yes | Yes | No: it sends any proposal and learns later that it was not accepted |
-| A member's device, with this change | Yes | Yes | Yes, for its own proposals, before it sends them |
+| A member's device, before #2041 | Yes | Yes | No: it sent any proposal and learned later that it was not accepted |
+| A member's device, since #2041 | Yes | Yes | Yes, for its own proposals, before it sends them |
 
 The change: before a member's device signs a proposal, it runs the same function the owner's
 device runs (`mutation_log::proposal_may_write`) on what its own store holds: its role now, the
@@ -128,10 +128,42 @@ once, with the reason, and is not sent.
   build. If the rule becomes settable later (section 5), it is stored in the database and
   travels like a grant.
 
-Proof: in the shared database proof, a `submit` member's change to a record another member
-created is refused on the member's own device with the reason, nothing is deposited on the
-relay, and the same change by a `write` member is sent and published. The owner's decision for
-every case that is sent is unchanged.
+**As built (#2041).**
+
+- Both sides build the rule's inputs in one place, `lastdb_node/src/log_sync/proposal/rule.rs`:
+  the live record (its revision, the stamp of the write that won it, its creator, where a record
+  no proposer created counts as the owner's) and the expected state. The owner's decision
+  (`incorporate::plan`) and the member's submit (`proposal::submit`) both call it, and it calls
+  `mutation_log::proposal_may_write`. There is no second rule and no branch on a kind of database.
+- The two sides differ in one input, as the design says: the owner uses the proposer's role at the
+  proposal's order value; the member uses its role now, because the proposal has no order value
+  before it is signed.
+- The function answers yes or no. The reason of a refusal comes from the same function: a refusal
+  that it lifts for a `write` role is about the creator; any other is about the record's state.
+
+| The member's device refuses | Status | Code |
+|---|---|---|
+| A `submit` member's replace or delete of a record another node created | 403 | `not_record_creator` |
+| A change whose expected state the replica's record does not have: a create of a record that exists, a replace or delete at a revision the record is not at or of a record that is gone | 409 | `expected_state_mismatch` |
+
+The submissions route and the change route answer the same way (`docs/app-api.md`). Nothing is
+signed, so nothing is in the spool, nothing reaches a relay, and the status call answers `unknown`
+for the id. A refusal is never `pending` or `submitted`, and it is not a `5xx`.
+
+One consequence: an owner device no longer receives, from a node with this change, a `submit`
+member's proposal against another node's record. The owner's rule still refuses one (a node from
+an older build, or a member that changed its node, can send it).
+
+Proof: step 5 of the shared database proof (`scripts/operations/shared_proof_rule.py`), on the
+reference relay and on the Exemem DEV relay. At `submit`, a member's replace and delete of a record
+another member created are refused on its own device on both routes, and a create of an existing
+record and a replace at a stale revision are refused; each refused id is `unknown`; after two more
+changes of another member crossed the relay and reached every node, the refusing member's stream
+on the relay has not moved and the owner signed no `heads` entry. The member's change to its own
+record is sent and published. With a `write` grant the same change is sent and published. An
+owner's inbox row cannot be read from outside the node: the proof shows instead that the relay
+holds nothing new for the owner to read and that the owner signed no decline. The owner's decision
+for every case that is sent is unchanged (steps 3, 4, 6 and 8).
 
 ## 4. Principles
 

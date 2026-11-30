@@ -38,6 +38,8 @@ export const APP_API_ERROR_CODES = [
   'busy',
   'enrolling',
   'birth_pending',
+  'not_record_creator',
+  'expected_state_mismatch',
   'internal',
 ] as const;
 
@@ -742,7 +744,7 @@ export interface DatabasesShareLinkRequest {
   mutationId?: never;
 }
 
-/** POST /api/databases/{id}/submissions. idempotency_key becomes the Idempotency-Key header. The node signs the proposal on this member stream, appends it to the local log, and does not write a record. A folded role other than submit or write is 403 permission_denied and the message is "this member cannot submit this shared mutation", with no Retry-After. An append that is not confirmed is 503 busy, the message is "shared mutation was not confirmed", and Retry-After says when to retry. */
+/** POST /api/databases/{id}/submissions. idempotency_key becomes the Idempotency-Key header. The node signs the proposal on this member stream, appends it to the local log, and does not write a record. A folded role other than submit or write is 403 permission_denied and the message is "this member cannot submit this shared mutation", with no Retry-After. Before it signs, the node runs the owner's record rule on the proposal from its own replica, and a change the owner would not accept is refused at once and not sent: a submit member's replace or delete of a record another node created is 403 not_record_creator, and a change whose expected state the replica's record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A change that passes can still end not_accepted. An append that is not confirmed is 503 busy, the message is "shared mutation was not confirmed", and Retry-After says when to retry. */
 export interface DatabasesSubmitRequest {
   action: 'submit';
   database?: DatabaseSelector;
@@ -768,7 +770,7 @@ export interface DatabasesSubmitRequest {
   mutationId?: never;
 }
 
-/** POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. An owned or personal database applies the change at once and the reply is 200 with status applied. A received database queues a proposal for the owner's node and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition. */
+/** POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. An owned or personal database applies the change at once and the reply is 200 with status applied. A received database queues a proposal for the owner's node and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A change to a received database that the record rule refuses is 403 not_record_creator or 409 expected_state_mismatch, as on submit, and nothing is queued. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition. */
 export interface DatabasesChangeRequest {
   action: 'change';
   database?: DatabaseSelector;

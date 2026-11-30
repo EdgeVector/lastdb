@@ -581,9 +581,9 @@
         "description": "code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is \"this node has no cloud account\"; do not retry. A database that is still enrolling is 503 enrolling, the message is \"the database is still enrolling with the cloud; retry\", and Retry-After says when to retry. The message \"share configuration is not confirmed\" is 503 busy when the database is enrolled, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict.",
         "x-lastdb-status-codes": {
           "400": "invalid_request. Status 422 is returned as 400.",
-          "403": "permission_denied. Status 401 is returned as 403.",
+          "403": "permission_denied. Status 401 is returned as 403. A submit member's change to a record another node created, refused by this node before it is sent, is not_record_creator.",
           "404": "not_found",
-          "409": "conflict. A share call with no cloud account is no_cloud_account.",
+          "409": "conflict. A share call with no cloud account is no_cloud_account. A proposal whose expected record state this node's replica does not have, refused before it is sent, is expected_state_mismatch.",
           "413": "too_large",
           "500": "internal. message is replaced with \"internal error\".",
           "503": "busy. Status 423 and 429 are returned as 503. A share call on a database that is still enrolling is enrolling. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After.",
@@ -602,6 +602,8 @@
               "busy",
               "enrolling",
               "birth_pending",
+              "not_record_creator",
+              "expected_state_mismatch",
               "internal"
             ]
           },
@@ -1090,7 +1092,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action", "mutation", "idempotency_key"],
-        "description": "POST /api/databases/{id}/submissions. idempotency_key becomes the Idempotency-Key header. The node signs the proposal on this member stream, appends it to the local log, and does not write a record. A folded role other than submit or write is 403 permission_denied and the message is \"this member cannot submit this shared mutation\", with no Retry-After. An append that is not confirmed is 503 busy, the message is \"shared mutation was not confirmed\", and Retry-After says when to retry.",
+        "description": "POST /api/databases/{id}/submissions. idempotency_key becomes the Idempotency-Key header. The node signs the proposal on this member stream, appends it to the local log, and does not write a record. A folded role other than submit or write is 403 permission_denied and the message is \"this member cannot submit this shared mutation\", with no Retry-After. Before it signs, the node runs the owner's record rule on the proposal from its own replica, and a change the owner would not accept is refused at once and not sent: a submit member's replace or delete of a record another node created is 403 not_record_creator, and a change whose expected state the replica's record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A change that passes can still end not_accepted. An append that is not confirmed is 503 busy, the message is \"shared mutation was not confirmed\", and Retry-After says when to retry.",
         "properties": {
           "action": {"const": "submit"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"},
@@ -1102,7 +1104,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action", "mutation", "idempotency_key"],
-        "description": "POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. An owned or personal database applies the change at once and the reply is 200 with status applied. A received database queues a proposal for the owner's node and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition.",
+        "description": "POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. An owned or personal database applies the change at once and the reply is 200 with status applied. A received database queues a proposal for the owner's node and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A change to a received database that the record rule refuses is 403 not_record_creator or 409 expected_state_mismatch, as on submit, and nothing is queued. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition.",
         "properties": {
           "action": {"const": "change"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"},

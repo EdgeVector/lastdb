@@ -11,8 +11,9 @@ proof follows the People "direct" recipe:
 3. A proposes a create: `published`, on every node, created and updated by A.
 4. A and B both create one new key: one `published`, the other `not_accepted`
    (the publisher's decline path). C restarts and still holds what it held.
-5. Grants only add: the publisher grants A and B `submit`, and their short `write`
-   grants end. B's replace of A's record ends `not_accepted`; A's own, `published`.
+5. Grants only add: the publisher grants A and B `submit`, and their short `write` grants end. B's own
+   device refuses its replace of A's record, and A's a stale change; A's own is `published`
+   (`shared_proof_rule.py`).
 6. A second publisher device joins by `databaseId`. A keyed create is born and retries to one id.
    Both publisher devices then create one key at the same time, before either sees the
    other's write. Every node ends with one record and the same creator, whatever the order
@@ -57,6 +58,7 @@ from shared_proof_restore import cli, prove_own_stream, prove_restore  # noqa: E
 from shared_proof_restart import prove_restart, self_restarts  # noqa: E402
 from shared_proof_relay import prove_cleaned, relay_bytes  # noqa: E402
 from shared_proof_table import prove_table  # noqa: E402
+from shared_proof_rule import prove_record_rule  # noqa: E402
 
 APP = "relayproof"
 SCHEMA = "relayproof/Note"
@@ -296,21 +298,13 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     converge((c,), "k2", note, winner.key, winner.key)
     print("4b. member C restarted and still holds the seed and k2", flush=True)
 
-    # 5. At `submit`, a member may change only a record it created, once `write` has ended.
+    # 5. At `submit`, once `write` has ended, each device applies the record rule to its own changes.
     for member in (a, b):
         pub.act(action="grant", database=pub.db, grantee=member.key, role="submit",
                 until_ms=write_end_ms + LONG_GRANT_MS)
     time.sleep(max(0.0, write_end_ms / 1000 + 2 - time.time()))
-    row = b.row("k1")
-    proposals["b-replace-k1"] = (b, b.propose(
-        "replace", "k1", {"id": "k1", "note": "from-b"}, {"type": "revision", "revision": row["revision"]}))
-    settle({"b-replace-k1": proposals["b-replace-k1"]}, {"b-replace-k1": "not_accepted"})
-    row = a.row("k1")
-    proposals["a-replace-k1"] = (a, a.propose(
-        "replace", "k1", {"id": "k1", "note": "a2"}, {"type": "revision", "revision": row["revision"]}))
-    settle({"a-replace-k1": proposals["a-replace-k1"]}, {"a-replace-k1": "published"})
-    converge(members, "k1", "a2", a.key, a.key)
-    print("5. write ended, at submit: B's replace of A's record not accepted; A's own published", flush=True)
+    kit = types.SimpleNamespace(wait=wait, converge=converge, settle=settle, schema=SCHEMA, proposals=proposals)
+    OUTCOMES["record_rule"] = prove_record_rule(pub, a, b, members, kit, relay, write_end_ms + LONG_GRANT_MS)
 
     # 6. A second publisher device (same publisher key, distinct device stream, no local birth.json)
     #    pulls the first device's chain, writes and replaces records, and neither publisher stalls.
