@@ -1,0 +1,123 @@
+//! The record rule of a proposal (layer 2), with its inputs built one way.
+//!
+//! The rule itself is `mutation_log::proposal_may_write`. An owner device runs
+//! it when it decides a proposal (`incorporate`). A member's device runs it on
+//! its own proposal before it signs it (`proposal::submit`), from what its own
+//! replica holds, so a proposal the owner would not accept is refused at once
+//! and never sent. Both sides read the live record and name the expected state
+//! here, so their answers cannot drift. The member's answer is a prediction:
+//! the record can change before the owner decides.
+
+use fold_db::fold_db_core::mutation_manager::ReplayStamp;
+use fold_db::fold_db_core::FoldDB;
+use fold_db::schema::types::KeyValue;
+use mutation_log::{may_propose, proposal_may_write, GrantBook, NodeKey, ProposalBase, Role};
+
+/// The record state a proposal expects.
+pub(in crate::log_sync) enum Expect {
+    Absent,
+    /// The stamp of the write that won the live record. `None` names no write,
+    /// so it never matches.
+    Stamp(Option<ReplayStamp>),
+}
+
+/// The live record a proposal targets, as this node's store holds it.
+pub(in crate::log_sync) struct Live {
+    /// This node's revision of the record.
+    pub(in crate::log_sync) revision: String,
+    /// The stamp of the write that won the record, the same on every node.
+    stamp: Option<ReplayStamp>,
+    /// The node that created the record (`created_by`).
+    creator: NodeKey,
+}
+
+impl Live {
+    /// The expected state that names this record as it is now.
+    pub(super) fn as_expected(&self) -> Expect {
+        Expect::Stamp(self.stamp.clone())
+    }
+}
+
+/// Read the live record at `at`, or `None` when no record is there.
+pub(in crate::log_sync) async fn live(
+    store: &FoldDB,
+    namespace: &str,
+    record_key: &str,
+    at: &KeyValue,
+    owner: &NodeKey,
+) -> Result<Option<Live>, String> {
+    let Some((revision, creator)) =
+        shared_record::read_revision_and_creator(store, namespace, record_key).await?
+    else {
+        return Ok(None);
+    };
+    let stamp = store
+        .mutation_manager()
+        .replay_winner_of(namespace, at)
+        .await
+        .map_err(|error| error.to_string())?;
+    // A record no proposer created counts as the owner's.
+    let creator = creator
+        .as_deref()
+        .and_then(|hex| NodeKey::from_hex(hex).ok())
+        .unwrap_or(*owner);
+    Ok(Some(Live {
+        revision,
+        stamp,
+        creator,
+    }))
+}
+
+fn allowed(role: Option<Role>, proposer: &NodeKey, expected: &Expect, live: Option<&Live>) -> bool {
+    let base = match expected {
+        Expect::Absent => ProposalBase::Absent,
+        Expect::Stamp(stamp) => ProposalBase::Record(stamp.clone().map(Some)),
+    };
+    let winner = live.map(|live| (live.stamp.clone(), live.creator));
+    proposal_may_write(role, proposer, base, winner)
+}
+
+/// Whether the record rule lets `proposer` make this change, with the role its
+/// grants gave it at `at_ms`.
+pub(in crate::log_sync) fn may_write(
+    book: &GrantBook,
+    proposer: &NodeKey,
+    at_ms: u64,
+    expected: &Expect,
+    live: Option<&Live>,
+) -> bool {
+    let role = book.state().role_at(proposer, at_ms);
+    allowed(role, proposer, expected, live)
+}
+
+/// Why the record rule refuses a proposal.
+pub(super) enum Refusal {
+    /// The proposer holds no role that may propose.
+    Role,
+    /// The proposer holds `submit`, and another node created the record.
+    NotCreator,
+    /// The record is not in the state the proposal expects.
+    ExpectedState,
+}
+
+/// [`may_write`], with the reason of a refusal. The rule answers yes or no. A
+/// refusal that the same rule lifts for a `write` role is about the creator;
+/// any other is about the record's state.
+pub(super) fn check(
+    book: &GrantBook,
+    proposer: &NodeKey,
+    at_ms: u64,
+    expected: &Expect,
+    live: Option<&Live>,
+) -> Result<(), Refusal> {
+    let role = book.state().role_at(proposer, at_ms);
+    if allowed(role, proposer, expected, live) {
+        Ok(())
+    } else if !may_propose(role) {
+        Err(Refusal::Role)
+    } else if allowed(Some(Role::Write), proposer, expected, live) {
+        Err(Refusal::NotCreator)
+    } else {
+        Err(Refusal::ExpectedState)
+    }
+}

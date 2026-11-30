@@ -17,7 +17,8 @@
 //! proposal out of this device's inbox as well.
 //!
 //! A `write` grant lets a member change any record. A `submit` grant lets it
-//! create records and change the ones it created (`created_by`). A proposal names
+//! create records and change the ones it created (`created_by`): the record rule
+//! (`proposal::rule`), which the member's device ran before it sent. A proposal names
 //! the record state it expects by the stamp of the write that won the record,
 //! which is the same on the member's replica and on every owner device; a
 //! proposal whose expected state no longer holds is not accepted. A failure that
@@ -29,20 +30,19 @@
 
 use std::collections::{HashMap, HashSet};
 
-use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType};
 use fold_db::schema::SchemaError;
 use mutation_log::{
-    entry_hash, proposal_may_write, stream_id_of, DeviceHead, DeviceId, EntryHash, GrantBook,
-    NodeKey, ProposalBase, SignedEntry,
+    entry_hash, stream_id_of, DeviceHead, DeviceId, EntryHash, GrantBook, NodeKey, SignedEntry,
 };
 use serde_json::Value;
 
 use super::chain_author;
 use super::incorporate_publish::{citation, decline};
 use super::personal::{cited, Ctx};
+use super::proposal::rule::{self, Expect};
 use super::relay::StreamHead as RelayStream;
 use crate::database_author::Acceptance;
 use crate::owner_seal::OwnerOpener;
@@ -134,14 +134,6 @@ async fn owner_tips(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Vec<Device
     Ok(tips)
 }
 
-/// The record state a proposal expects.
-enum Expect {
-    Absent,
-    /// The stamp of the write that won the live record. `None` names no write,
-    /// so it never matches.
-    Stamp(Option<ReplayStamp>),
-}
-
 struct Intent {
     mutation_type: MutationType,
     expected: Expect,
@@ -175,35 +167,17 @@ async fn plan(
     let Ok(at) = shared_record::key_value(store, &namespace, &record_key) else {
         return Ok(None);
     };
-    let live = shared_record::read_revision_and_creator(store, &namespace, &record_key).await?;
-    let winner = match &live {
-        None => None,
-        Some((_, creator)) => {
-            let stamp = store
-                .mutation_manager()
-                .replay_winner_of(&namespace, &at)
-                .await
-                .map_err(|error| error.to_string())?;
-            // A record no proposer created counts as the owner's.
-            let creator = creator
-                .as_deref()
-                .and_then(|hex| NodeKey::from_hex(hex).ok())
-                .unwrap_or(*owner);
-            Some((stamp, creator))
-        }
-    };
+    let live = rule::live(store, &namespace, &record_key, &at, owner).await?;
     // The role in force when the member signed the proposal.
-    let role = book.state().role_at(&proposer, entry.header().lamport);
-    let base = match &intent.expected {
-        Expect::Absent => ProposalBase::Absent,
-        Expect::Stamp(stamp) => ProposalBase::Record(stamp.clone().map(Some)),
-    };
-    if !proposal_may_write(role, &proposer, base, winner) {
+    let signed_at = entry.header().lamport;
+    if !rule::may_write(book, &proposer, signed_at, &intent.expected, live.as_ref()) {
         return Ok(None);
     }
     let expected = match (&intent.expected, live) {
         (Expect::Absent, _) => CasExpectation::Absent,
-        (Expect::Stamp(_), Some((revision, _))) => CasExpectation::Revision { revision },
+        (Expect::Stamp(_), Some(live)) => CasExpectation::Revision {
+            revision: live.revision,
+        },
         (Expect::Stamp(_), None) => return Ok(None),
     };
     let Some(alternates) = target_alternates(store, &namespace, &record_key, &intent).await? else {

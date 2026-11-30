@@ -51,7 +51,28 @@ fn contribution_failure(
         ContributionError::Forbidden => error_response(403, &error.to_string(), ctx),
         ContributionError::Invalid => error_response(400, &error.to_string(), ctx),
         ContributionError::Conflict => error_response(409, &error.to_string(), ctx),
+        ContributionError::NotCreator => rule_refusal(403, NOT_RECORD_CREATOR, error, ctx),
+        ContributionError::ExpectedState => rule_refusal(409, EXPECTED_STATE_MISMATCH, error, ctx),
     }
+}
+
+/// The member's device ran the owner's record rule on its own proposal and
+/// refused it. Nothing was signed, so nothing waits and nothing is sent.
+const NOT_RECORD_CREATOR: &str = "not_record_creator";
+const EXPECTED_STATE_MISMATCH: &str = "expected_state_mismatch";
+
+fn rule_refusal(
+    status: u16,
+    code: &'static str,
+    error: &crate::log_sync::ContributionError,
+    ctx: &AccessContext,
+) -> UdsResponse {
+    let message = error.to_string();
+    let body = json!({ "error": code, "message": message });
+    render(
+        Err(HostError::structured(status, message, body).with_code(code)),
+        ctx,
+    )
 }
 
 /// `POST /api/databases/{id}/change`: one change to one record, from the

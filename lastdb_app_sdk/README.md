@@ -109,7 +109,14 @@ socket, with the proposal id in the `Idempotency-Key` header. The document
 is the mutation document a received database used to accept. It is not a
 `/v1/write` item, and the call does not write a record on this node. A
 `202` receipt means the proposal log accepted the append. The
-publisher still checks the proposal. Reuse the same id and the same body
+publisher still checks the proposal. Before the node queues a proposal it runs
+the publisher's record rule on it, from its own copy of the database. A change
+the publisher would not accept is refused at once and never sent: the error
+code is `not_record_creator` (403: a `submit` member's change to a record
+another node created) or `expected_state_mismatch` (409: the record is not in
+the state `expected` names; read it again). Through the app API the error is an
+`AppApiError` with that `code`. `changeRecord` refuses the same way, and such a
+change is never `pending`. Reuse the same id and the same body
 when the outcome is uncertain: `submitProposal` throws
 `ShareSubmissionUncertainError` with `.mutationId`.
 
