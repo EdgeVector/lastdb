@@ -159,7 +159,13 @@ fn serve_node(
     let data_dir = home.join("data");
     let host = Arc::new(rt.block_on(Host::boot(home))?);
     // A shared database that is behind what the relay kept catches up before anything is served.
-    rt.block_on(log_sync::catch_up_at_start(&host));
+    // The work runs on a runtime thread: its futures are too deep for the stack of this one.
+    let caught_up = {
+        let host = Arc::clone(&host);
+        rt.spawn(async move { log_sync::catch_up_at_start(&host).await }.in_current_span())
+    };
+    rt.block_on(caught_up)
+        .map_err(|error| format!("the catch-up at start stopped: {error}"))?;
     let stop = Arc::new(AtomicBool::new(false));
     let target_sock = sock_path.unwrap_or_else(|| data_dir.join(lastdb_uds::SOCKET_FILE_NAME));
     let app_sock = target_sock.with_file_name(lastdb_uds::APP_SOCKET_FILE_NAME);
