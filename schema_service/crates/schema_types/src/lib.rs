@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, fmt};
 
 pub mod alternate_key_recipe;
 mod declarative_schemas;
+pub mod field_keys;
 mod manifest_schema;
 mod range_profile;
 pub mod typed_key;
