@@ -63,7 +63,7 @@
     "/v1/write": {
       "post": {
         "operationId": "write",
-        "summary": "Apply conditional mutations. The list commits all or nothing.",
+        "summary": "Apply conditional mutations, or propose one. The call is the same for every database: the node does what the grants of the database let its key do. A key that may write directly commits the list, all or nothing (200, applied). A key that may only propose signs a proposal of one mutation (202, pending), and a node that may decide it publishes it or does not. A key that may do neither is refused (403). An Idempotency-Key header, a lowercase hyphenated UUID, names the proposal; without it the node makes the id.",
         "security": [{}, {"app": []}],
         "requestBody": {
           "required": true,
@@ -79,6 +79,14 @@
             "content": {
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/WriteResult"}
+              }
+            }
+          },
+          "202": {
+            "description": "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The submission_status action of /v1/x/databases says what became of it.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/WritePending"}
               }
             }
           },
@@ -267,7 +275,7 @@
     "schemas": {
       "DatabaseName": {
         "type": "string",
-        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is \"database is not registered on this node\". A received database can be read. /v1/write to one is always permission_denied (\"a received database is read only\") and writes use /v1/x/databases (change or submit). /v1/x/changes does not serve a received database."
+        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is \"database is not registered on this node\". A received database can be read. /v1/write to one does what the grants let this node do: pending (202) for a member that may propose, permission_denied for one that may not. /v1/x/changes does not serve a received database."
       },
       "SchemaName": {
         "type": "string",
@@ -756,11 +764,23 @@
           }
         }
       },
+      "WritePending": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status", "mutation_id", "submission_sequence"],
+        "description": "A write that became a proposal. The record changes when a node that may decide the proposal publishes it.",
+        "properties": {
+          "status": {"type": "string", "enum": ["pending"]},
+          "mutation_id": {"type": "string", "description": "The id of the proposal: the Idempotency-Key of the request, or the id the node made."},
+          "submission_sequence": {"type": "integer", "minimum": 1}
+        }
+      },
       "WriteResult": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["written", "revisions"],
+        "required": ["status", "written", "revisions"],
         "properties": {
+          "status": {"type": "string", "enum": ["applied"]},
           "written": {
             "type": "integer",
             "minimum": 1,

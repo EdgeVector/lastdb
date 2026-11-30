@@ -61,7 +61,7 @@ pub(super) fn owned_target(host: &Host, database_id: &str) -> Result<OwnedTarget
         ));
     }
     let author = crate::database_author::of(&host.home, database_id)
-        .filter(|author| author.owner())
+        .filter(|author| author.writes_directly())
         .ok_or(ChainError::Conflict(
             "this database does not sign its writes on this node",
         ))?;

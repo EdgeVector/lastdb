@@ -282,7 +282,8 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
             "{BEHIND_THE_TRIM}: the relay holds no snapshot of this database"
         ));
     };
-    if ctx.node_hex != ctx.publisher_hex {
+    // A node that may not list every stream of the database asks for its own.
+    if !ctx.may(mutation_log::Operation::ListStreams) {
         streams.extend(client.streams(id, &ctx.node_hex).await?);
     }
     let relay = streams

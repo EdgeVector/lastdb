@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use fold_db::storage::disk_pack::PackRuntime;
+use mutation_log::Operation;
 
 use super::{
     catch_up, incoming, is_unborn_403, member_streams, normalize_error, outgoing, reclaim,
@@ -94,19 +95,15 @@ pub(super) async fn turn_of(
     }
     // An owner device decides the proposals it holds and renews the grants that are due, so
     // the entries go up with this turn's send.
-    let moderated = if ctx.owner() && read.is_ok() {
+    let moderated = if ctx.may(Operation::DepositSegment) && read.is_ok() {
         crate::log_sync::incorporate::moderate(&ctx, &streams).await
     } else {
         Ok(())
     };
-    let sent = if ctx.owner() {
-        outgoing::run(&ctx, client, &streams).await
-    } else {
-        shared_send::member(&ctx, client, &streams).await
-    };
+    let sent = send(&ctx, client, &streams).await;
     // A sweep that is due or asked for runs after the send step: the relay then drops every
     // stored file that the newest snapshot and the entries after it do not name.
-    let swept = if ctx.owner() && sent.is_ok() {
+    let swept = if ctx.may(Operation::Trim) && sent.is_ok() {
         reclaim::run(&ctx, client, &streams).await
     } else {
         Ok(())
@@ -114,7 +111,7 @@ pub(super) async fn turn_of(
     // A snapshot is frozen only after a clean turn: the spool is on the relay and the streams
     // are applied, so the cut holds exactly what the relay holds. Its upload then goes on in
     // the snapshot lane, and the next turns send and read as usual.
-    let snapped = if ctx.owner() && sent.is_ok() && read.is_ok() {
+    let snapped = if ctx.may(Operation::DepositSegment) && sent.is_ok() && read.is_ok() {
         snapshot::run(&ctx, client, host).await
     } else {
         Ok(())
@@ -126,13 +123,23 @@ pub(super) async fn turn_of(
         .and(snapped)
 }
 
+/// The send step of a turn. A node that may send log segments sends its entries; any other
+/// node sends its proposals.
+async fn send(ctx: &Ctx<'_>, client: &RelayClient, streams: &[RelayStream]) -> Result<(), String> {
+    if ctx.may(Operation::DepositSegment) {
+        outgoing::run(ctx, client, streams).await
+    } else {
+        shared_send::member(ctx, client, streams).await
+    }
+}
+
 /// A home that held data before it began to capture its writes names its first snapshot
 /// before anything else goes up: until it does, the spool is not read for upload.
 async fn first_snapshot(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(), String> {
     if !ctx.runtime.accepted_status().snapshot_required {
         return Ok(());
     }
-    let first = if ctx.owner() {
+    let first = if ctx.may(Operation::DepositSegment) {
         snapshot::run_first(ctx, client).await
     } else {
         Err(NO_FIRST_SNAPSHOT.to_owned())
@@ -195,12 +202,7 @@ pub(super) async fn send_spool_of(
             Vec::new()
         }
     };
-    // The send step of the turn: an owner device sends its entries, any other its proposals.
-    if ctx.owner() {
-        outgoing::run(&ctx, client, &streams).await
-    } else {
-        shared_send::member(&ctx, client, &streams).await
-    }
+    send(&ctx, client, &streams).await
 }
 
 /// True while the spool of the database `database_id` in `home`, a snapshot request, or a
@@ -251,7 +253,7 @@ pub(super) async fn list_streams(
 /// that already holds the head of a stream other than the birth's read or sent it on a relay,
 /// so for it the same answer is an error.
 async fn unborn(ctx: &Ctx<'_>, error: &str) -> Result<bool, String> {
-    if !ctx.owner() || !is_unborn_403(error) {
+    if !ctx.may(Operation::DepositSegment) || !is_unborn_403(error) {
         return Ok(false);
     }
     let birth_stream = format!("{}:{}", ctx.publisher_hex, ctx.birth_device_hex);

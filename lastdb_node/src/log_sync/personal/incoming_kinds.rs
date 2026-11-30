@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 
 use fold_db::fold_db_core::mutation_manager::LogRow;
-use mutation_log::{AcceptedMeta, EntryHash, NodeKey, SignedEntry};
+use mutation_log::{AcceptedMeta, EntryHash, NodeKey, Operation, SignedEntry};
 
 use super::{cited, Ctx};
 
@@ -35,7 +35,7 @@ pub(super) fn rows(
         // A member's proposal: later owner entries cite it.
         let meta = AcceptedMeta::of(entry.clone(), false);
         let mut rows = vec![cited::cited_row(hash, &meta)?];
-        if ctx.owner() {
+        if ctx.may(Operation::DepositSegment) {
             rows.push(cited::inbox_row(entry, hash)?);
         }
         return Ok(rows);
@@ -87,7 +87,7 @@ pub(super) fn rows(
 /// True when this node keeps the decision on a proposal of `proposer`: an owner
 /// device keeps every decision, a member only those on its own proposals.
 fn decides_for(ctx: &Ctx<'_>, proposer: NodeKey) -> bool {
-    ctx.owner() || proposer == ctx.identity.node_key
+    ctx.may(Operation::DepositSegment) || proposer == ctx.identity.node_key
 }
 
 /// The decided row of `proposal`, and on an owner device the deletion of its inbox row.
@@ -98,7 +98,7 @@ fn decision(
     outcome: &str,
 ) -> Vec<LogRow> {
     let mut rows = vec![cited::decided_row(proposal, outcome)];
-    if ctx.owner() {
+    if ctx.may(Operation::DepositSegment) {
         rows.push(cited::inbox_delete(meta.position.lamport, proposal));
     }
     rows

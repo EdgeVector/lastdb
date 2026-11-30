@@ -23,7 +23,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use cloud_backup_protocol::Id;
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
@@ -41,7 +40,6 @@ use super::chain_author::{head_of, AuthorIdentity};
 use super::personal::cited::{self, Mine};
 use crate::host::Host;
 use crate::owner_seal::{seal_proposal, ProposalSlot};
-use crate::registered_share::{self, RegisteredShare};
 
 /// Share-write contribution failures, in the owner route's terms.
 #[derive(Debug)]
@@ -91,10 +89,12 @@ fn submit_lock(home: &Path, database_id: &str) -> Arc<tokio::sync::Mutex<()>> {
     )
 }
 
-fn replica(host: &Host, share: &RegisteredShare) -> Result<Arc<FoldDB>, ContributionError> {
-    let id =
-        Id::try_from(share.id.as_str().to_owned()).map_err(|_| ContributionError::Unavailable)?;
-    registered_share::request_store(host, &id).map_err(|_| ContributionError::Unavailable)
+/// The open store of the database `database_id` on this node, as a request sees it.
+fn replica(host: &Host, database_id: &str) -> Result<Arc<FoldDB>, ContributionError> {
+    match host.databases.find(database_id) {
+        Some(Ok(database)) => Ok(Arc::clone(&database.store)),
+        Some(Err(_)) | None => Err(ContributionError::Unavailable),
+    }
 }
 
 /// The state the proposal expects and the live record, from the replica. A
@@ -154,16 +154,15 @@ fn predict(
 /// already signed. Returns its `writer_seq`, the submission sequence.
 pub(crate) async fn submit(
     host: &Host,
-    share: &RegisteredShare,
+    database_id: &str,
     mutation_id: &uuid::Uuid,
     body: &[u8],
 ) -> Result<u64, ContributionError> {
-    let database_id = share.id.as_str();
     let mut proposed = parse(body)?;
     let digest = hex_digest(body);
     let lock = submit_lock(&host.home, database_id);
     let _guard = lock.lock().await;
-    let store = replica(host, share)?;
+    let store = replica(host, database_id)?;
     let key = mutation_id.to_string();
     if let Some(done) = cited::mine(&store, &key)
         .await
@@ -326,10 +325,10 @@ pub(super) fn hex_digest(bytes: &[u8]) -> String {
 /// the owner has not decided, or its decision has not been read yet.
 pub(crate) async fn status(
     host: &Host,
-    share: &RegisteredShare,
+    database_id: &str,
     mutation_id: &uuid::Uuid,
 ) -> Result<&'static str, ContributionError> {
-    let store = replica(host, share)?;
+    let store = replica(host, database_id)?;
     let Some(done) = cited::mine(&store, &mutation_id.to_string())
         .await
         .map_err(|_| ContributionError::Unavailable)?

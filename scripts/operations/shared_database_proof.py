@@ -7,7 +7,7 @@ proof follows the People "direct" recipe:
 
 1. The publisher creates a whole-database share, declares a schema, writes a
    seed record, and grants A write, B write, and C read. B signs nothing yet.
-2. A /v1/write to the received database is refused with 403.
+2. /v1/write applies, proposes (pending) or refuses by what the node's key may do.
 3. A proposes a create: `published`, on every node, created and updated by A.
 4. A and B both create one new key: one `published`, the other `not_accepted`
    (the publisher's decline path). C restarts and still holds what it held.
@@ -58,6 +58,7 @@ from shared_proof_restore import cli, prove_own_stream, prove_restore  # noqa: E
 from shared_proof_restart import prove_restart, self_restarts  # noqa: E402
 from shared_proof_relay import prove_cleaned, relay_bytes  # noqa: E402
 from shared_proof_table import prove_table  # noqa: E402
+from shared_proof_write import prove_write  # noqa: E402
 from shared_proof_rule import prove_record_rule  # noqa: E402
 
 APP = "relayproof"
@@ -262,19 +263,14 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
         wait(f"{member.name} to hold the seed record", lambda m=member: m.row("seed"))
     print("1. publisher database shared with A (write), B (write), C (read)", flush=True)
 
-    # 2. A received database is read only, whatever the role.
-    item = v1.create_item(SCHEMA, {"hash": "direct"}, {"id": "direct", "note": "no"}, database=pub.db)
-    status, reply = a.post("/v1/write", {"mutations": [item]})
-    error = reply.get("error") or {}
-    require(status == 403 and error.get("message") == "a received database is read only",
-            f"a received write was HTTP {status} {reply!r}")
+    # 2. The plain write call applies, proposes or refuses by what the node's key may do.
+    proposals["a-plain-write"] = (a, prove_write(pub, a, c, (pub, a, b, c), wait))
     c_status, c_reply = c.post("/v1/x/databases", {
         "action": "submit", "database": pub.db, "idempotency_key": str(uuid.uuid4()),
         "mutation": {"type": "mutation", "schema": SCHEMA, "key_value": {"hash": "c"},
                      "mutation_type": "create", "expected": {"type": "absent"},
                      "record": {"id": "c", "note": "c"}}})
     require(c_status == 403, f"a read member submit was HTTP {c_status} {c_reply!r}")
-    print("2. direct write refused 403; read member cannot submit", flush=True)
 
     # 3. The first proposal of the first writer is published. B has signed nothing.
     proposals["a-create-k1"] = (a, a.propose("create", "k1", {"id": "k1", "note": "a1"}, {"type": "absent"}))

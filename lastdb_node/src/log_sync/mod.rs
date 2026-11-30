@@ -60,7 +60,7 @@ pub use personal::{
 };
 pub(crate) use personal::{
     known_snapshot, last_reclaim, member_state, reclaim_status, request_reclaim, request_snapshot,
-    snapshot_status,
+    snapshot_status, write_path, WritePath,
 };
 pub(crate) use proposal::{
     status as share_write_status, submit as submit_share_write, ContributionError,
@@ -107,25 +107,6 @@ pub use spawn::spawn;
 pub(crate) use waiting::{open_waiting, Waited};
 pub use wake::request_wake;
 pub(crate) use wake::wake_loop;
-
-/// An owned database that a write names.
-pub(crate) struct WriteTarget {
-    /// Its 64-hex id.
-    pub(crate) id: String,
-}
-
-/// The owned database a write names by id or by name, or the personal database
-/// when it names none. `None` for a database this node does not own.
-pub(crate) fn write_target(
-    host: &crate::host::Host,
-    selector: Option<&str>,
-) -> Option<WriteTarget> {
-    let id = match selector {
-        None => host.owned.default_id().to_owned(),
-        Some(selector) => host.owned.id_of(selector)?,
-    };
-    Some(WriteTarget { id })
-}
 
 /// Catalog identity digest for a declared schema.
 pub(crate) fn schema_id(schema: &Schema) -> Result<Digest, String> {
@@ -176,10 +157,10 @@ pub(crate) fn store_for(host: &crate::host::Host, database_id: &str) -> Option<A
     host.registry_store(database_id).ok().flatten()
 }
 
-/// True when this node signs the record writes of the database `database_id`: its author
-/// signs for the owner and knows the birth. A device that joined the database by id learns
+/// True when this node signs the record writes of the database `database_id`: `admit` lets
+/// its author write directly, and the author knows the birth. A device that joined the database by id learns
 /// the birth from the relay.
 pub(crate) fn owned_can_sign(host: &crate::host::Host, database_id: &str) -> bool {
     crate::database_author::of(&host.home, database_id)
-        .is_some_and(|author| author.owner() && author.birth().is_some())
+        .is_some_and(|author| author.writes_directly() && author.birth().is_some())
 }

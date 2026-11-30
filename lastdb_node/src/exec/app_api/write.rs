@@ -1,5 +1,10 @@
 //! `POST /v1/write`: a list of conditional mutations, committed all or nothing.
 //!
+//! The call is the same lines on every node and for every database. It asks
+//! `mutation_log::admit` what this node's key may do there. A key that may write
+//! directly applies the list (`applied`). A key that may only propose signs a
+//! proposal (`pending`, see `propose`). A key that may do neither is refused.
+//!
 //! A `create` writes only when no record holds the key. A `replace` and a
 //! `delete` name the revision the caller read and write only when the record
 //! is still at it. A mutation whose condition does not hold refuses the list
@@ -17,6 +22,7 @@ use fold_db::schema::types::{CasExpectation, FileWrite, KeyValue, Mutation, Muta
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::database::Target;
 use super::refusal::{conflict_error, name_conflict, WrittenKey, ABSENT};
 use super::{bad, fail, ok, require_exact_name, require_write};
 use crate::exec::mutation::{commit_mutations, prepare_mutations};
@@ -25,6 +31,7 @@ use crate::exec::schema_routes::resolve_schema_name;
 use crate::host::ops::WriteTimes;
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
+use crate::log_sync::WritePath;
 
 pub(super) type Alternates = BTreeMap<String, Option<KeyValue>>;
 
@@ -100,44 +107,86 @@ pub(in crate::exec) async fn write_route(
     host: &Host,
 ) -> UdsResponse {
     match write(req, host).await {
-        Ok(body) => ok(&body),
+        Ok(Written::Applied(body)) => ok(&body),
+        Ok(Written::Pending(pending)) => pending.response(),
         Err(error) => fail(&error),
     }
 }
 
-async fn write(req: &UdsRequest, host: &Host) -> Result<Value, HostError> {
+/// What a write call did: what `mutation_log::admit` lets this node's key do.
+pub(in crate::exec) enum Written {
+    /// The node wrote the records and signed the entry. The body has `written` and `revisions`.
+    Applied(Value),
+    /// The node signed a proposal. A node that may decide it publishes it, or does not.
+    Pending(super::propose::Pending),
+}
+
+async fn write(req: &UdsRequest, host: &Host) -> Result<Written, HostError> {
     let started = Instant::now();
     let items = parse(req)?;
+    let key = super::propose::idempotency_key(req)?;
     let mut times = WriteTimes {
         parse: started.elapsed(),
         ..WriteTimes::default()
     };
-    let written = run_timed(host, items, &mut times).await?;
-    times.handler = started.elapsed();
-    host.ops.record_write(&times);
+    let written = run_timed(host, items, key, &mut times).await?;
+    if matches!(written, Written::Applied(_)) {
+        times.handler = started.elapsed();
+        host.ops.record_write(&times);
+    }
     Ok(written)
 }
 
-pub(super) async fn run(host: &Host, items: Vec<WriteItem>) -> Result<Value, HostError> {
-    run_timed(host, items, &mut WriteTimes::default()).await
+/// Write `items` as the database they name lets this node: applied, or pending as the
+/// proposal `key` names.
+pub(super) async fn run(
+    host: &Host,
+    items: Vec<WriteItem>,
+    key: Option<uuid::Uuid>,
+) -> Result<Written, HostError> {
+    run_timed(host, items, key, &mut WriteTimes::default()).await
 }
 
-/// Commit `items` and fill every phase of `times` but `parse` and `handler`.
+/// The one write call. It asks what this node's key may do in the database the items name
+/// and takes the first that applies: a direct write, a proposal, a refusal. It does not ask
+/// which node owns the database.
 async fn run_timed(
     host: &Host,
-    mut items: Vec<WriteItem>,
+    items: Vec<WriteItem>,
+    key: Option<uuid::Uuid>,
     times: &mut WriteTimes,
-) -> Result<Value, HostError> {
+) -> Result<Written, HostError> {
     // A prepare-stop hold refuses the write before it stages anything. The guard stays
     // until the write, its mirror onto the signed log and its reply data are done.
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
-    let begun = Instant::now();
-    let mut core = WritePhases::default();
     for (index, item) in items.iter().enumerate() {
         require_write(&item.schema).map_err(|error| error.at(index))?;
     }
     let database = items.first().and_then(|item| item.database.clone());
-    let revisions = super::database::write_in(database.as_deref(), host, async {
+    let (target, path) = super::propose::write_path(host, database.as_deref()).await?;
+    match path {
+        WritePath::Direct => apply(host, items, &target, times)
+            .await
+            .map(Written::Applied),
+        WritePath::Propose => super::propose::propose(host, &target, items, key)
+            .await
+            .map(Written::Pending),
+        WritePath::Neither => Err(super::propose::no_permission()),
+    }
+}
+
+/// Commit `items` in the store of `target` and fill every phase of `times` but `parse` and
+/// `handler`.
+async fn apply(
+    host: &Host,
+    mut items: Vec<WriteItem>,
+    target: &Target,
+    times: &mut WriteTimes,
+) -> Result<Value, HostError> {
+    let begun = Instant::now();
+    let mut core = WritePhases::default();
+    let store = std::sync::Arc::clone(&target.store);
+    let commit = async {
         for (index, item) in items.iter_mut().enumerate() {
             require_exact_name(host, &item.schema).map_err(|error| error.at(index))?;
             if let Some(canonical) =
@@ -149,7 +198,7 @@ async fn run_timed(
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
         prepare_mutations(host, &mut mutations).await?;
-        super::write_signed::prepare_owned(host, database.as_deref())?;
+        super::write_signed::prepare_owned(host, &target.id)?;
         let (receipt, phases) = measure_write_phases(commit_mutations(host, mutations)).await;
         core = phases;
         let receipt = receipt.map_err(|error| name_conflict(error, &located))?;
@@ -158,13 +207,12 @@ async fn run_timed(
             .iter()
             .map(|id| json!(receipt.record_revisions.get(id)))
             .collect();
-        Ok(revisions)
-    })
-    .await?;
+        Ok::<_, HostError>(revisions)
+    };
+    let revisions = host.with_records(store, commit).await?;
     let committed = Instant::now();
-    // The personal database and owned shared databases signed the write in its
-    // commit. A received database refuses `/v1/write`.
-    super::write_signed::mirror_committed(host, database.as_deref());
+    // The store signed the write in its commit: sync wakes to send it.
+    super::write_signed::mirror_committed();
     let core_total = core.lock_wait + core.read_and_stage + core.commit;
     *times = WriteTimes {
         prepare: committed.duration_since(begun).saturating_sub(core_total),
@@ -172,7 +220,7 @@ async fn run_timed(
         after_commit: committed.elapsed(),
         ..*times
     };
-    Ok(json!({ "written": revisions.len(), "revisions": revisions }))
+    Ok(json!({ "status": "applied", "written": revisions.len(), "revisions": revisions }))
 }
 
 async fn prepare(host: &Host, items: Vec<WriteItem>) -> Result<Vec<Mutation>, HostError> {

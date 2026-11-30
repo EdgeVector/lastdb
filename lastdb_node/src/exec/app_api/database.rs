@@ -1,11 +1,10 @@
 //! Which store a `/v1` item names.
 //!
-//! An owned database and the personal database behave as before. A received
-//! database is readable once its signed log has materialized into the
-//! receiver store. Only the publisher signs changes that count: a member
-//! changes it by a proposal on the submissions route (or by the change call,
-//! which proposes), and `/v1/write` is refused with 403 whatever its role.
-//! `changes` does not open a received database.
+//! A read reaches the open store of the database the item names. A write
+//! reaches it too, with its id: what the write becomes there (a record write, a
+//! proposal, or a refusal) is what `mutation_log::admit` lets this node's key do,
+//! and is decided in `write`. `changes` and `alternate-keys` do not open a
+//! received database.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -20,7 +19,6 @@ use crate::registered_share::{self, RegisteredShare};
 use crate::share_cache::ShareCacheError;
 
 const NOT_REGISTERED: &str = "database is not registered on this node";
-const READ_ONLY: &str = "a received database is read only";
 const CHANGES_UNSERVED: &str = "a received database is not served by /v1/x/changes";
 const ALTERNATE_KEYS_UNSERVED: &str = "a received database is not served by /v1/x/alternate-keys";
 const STORE_UNAVAILABLE: &str = "database store is unavailable";
@@ -33,7 +31,6 @@ enum Place {
 
 enum OnReceived {
     Read,
-    Write,
     RefuseChanges,
     RefuseAlternateKeys,
 }
@@ -46,12 +43,31 @@ pub(super) async fn read_in<T>(
     dispatch(selector, host, OnReceived::Read, future).await
 }
 
-pub(super) async fn write_in<T>(
+/// The database a write names: its id and its open store.
+pub(in crate::exec) struct Target {
+    pub(in crate::exec) id: String,
+    pub(in crate::exec) store: Arc<FoldDB>,
+}
+
+/// The database `selector` names for a write, or the default one when it names none: any
+/// database of this node, whichever registry lists it.
+pub(in crate::exec) fn write_target(
     selector: Option<&str>,
     host: &Host,
-    future: impl Future<Output = Result<T, HostError>>,
-) -> Result<T, HostError> {
-    dispatch(selector, host, OnReceived::Write, future).await
+) -> Result<Target, HostError> {
+    match place(selector, host)? {
+        Place::Open(store) => {
+            let id = selector
+                .and_then(|selector| host.owned.id_of(selector))
+                .unwrap_or_else(|| host.owned.default_id().to_owned());
+            Ok(Target { id, store })
+        }
+        Place::Received(share) => {
+            let id = share.id.as_str().to_owned();
+            let store = received_store(host, &share)?;
+            Ok(Target { id, store })
+        }
+    }
 }
 
 /// The store of `/v1/x/alternate-keys`. A received database has no follower
@@ -82,7 +98,6 @@ async fn dispatch<T>(
         Place::Open(store) => host.with_records(store, future).await,
         Place::Received(share) => match received {
             OnReceived::Read => read_received(host, &share, future).await,
-            OnReceived::Write => Err(HostError::new(403, READ_ONLY)),
             OnReceived::RefuseChanges => Err(HostError::new(404, CHANGES_UNSERVED)),
             OnReceived::RefuseAlternateKeys => Err(HostError::new(404, ALTERNATE_KEYS_UNSERVED)),
         },
@@ -117,11 +132,17 @@ async fn read_received<T>(
     share: &RegisteredShare,
     future: impl Future<Output = Result<T, HostError>>,
 ) -> Result<T, HostError> {
+    let store = received_store(host, share)?;
+    host.with_records(store, future).await
+}
+
+/// The open store of the received database `share`.
+fn received_store(host: &Host, share: &RegisteredShare) -> Result<Arc<FoldDB>, HostError> {
     let store = match host.databases.find(share.id.as_str()) {
         Some(Ok(database)) => Arc::clone(&database.store),
         Some(Err(unavailable)) => return Err(unavailable.into()),
         None => return Err(HostError::new(503, STORE_UNAVAILABLE)),
     };
     crate::log_sync::note_receiver(share.id.as_str(), &store);
-    host.with_records(store, future).await
+    Ok(store)
 }

@@ -56,7 +56,7 @@ export const APP_API_ERROR_REASONS = [
 /** One value of `APP_API_ERROR_REASONS`. */
 export type ErrorReason = (typeof APP_API_ERROR_REASONS)[number];
 
-/** 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is "database is not registered on this node". A received database can be read. /v1/write to one is always permission_denied ("a received database is read only") and writes use /v1/x/databases (change or submit). /v1/x/changes does not serve a received database. */
+/** 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is "database is not registered on this node". A received database can be read. /v1/write to one does what the grants let this node do: pending (202) for a member that may propose, permission_denied for one that may not. /v1/x/changes does not serve a received database. */
 export type DatabaseName = string;
 
 /** Schema name. On the app socket the name must be exact. On the owner socket a loose form can resolve. An empty name is refused on changes. */
@@ -326,7 +326,17 @@ export interface WriteRequest {
   mutations: WriteItem[];
 }
 
+/** A write that became a proposal. The record changes when a node that may decide the proposal publishes it. */
+export interface WritePending {
+  status: 'pending';
+  /** The id of the proposal: the Idempotency-Key of the request, or the id the node made. */
+  mutation_id: string;
+  /** Integer. Minimum 1. */
+  submission_sequence: number;
+}
+
 export interface WriteResult {
+  status: 'applied';
   /** The number of mutations committed. Equal to the length of revisions. Integer. Minimum 1. */
   written: number;
   /** The new revision of each mutation, in request order. Minimum items 1. */
