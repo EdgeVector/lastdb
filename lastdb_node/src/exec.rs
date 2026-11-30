@@ -217,6 +217,9 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
                 heap_route!(admin_routes::db_delete_ledger, req, ctx, host)
             }
             DataRoute::DbSchemaRetention => heap_route!(admin_routes::db_retention, req, ctx, host),
+            DataRoute::DbAlternateIndex => {
+                heap_route!(admin_routes::db_alternate_index, req, ctx, host)
+            }
             DataRoute::BackupSnapshot => heap_route!(admin_routes::backup_snapshot, req, ctx, host),
             DataRoute::CloudWake => return admin_routes::cloud_wake(req, ctx, host),
             DataRoute::PrepareStop => {
@@ -245,6 +248,7 @@ pub(in crate::exec) fn data_route_budget(route: DataRoute) -> Duration {
     match route {
         DataRoute::DbSchemas
         | DataRoute::DbDeleteLedger
+        | DataRoute::DbAlternateIndex
         | DataRoute::AppsDeclareSchema
         | DataRoute::DropSchema
         | DataRoute::BackupSnapshot

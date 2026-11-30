@@ -212,6 +212,7 @@ fn is_store_operation(route: DataRoute) -> bool {
             | DataRoute::DbNativeStatus
             | DataRoute::DbDeleteLedger
             | DataRoute::DbSchemaRetention
+            | DataRoute::DbAlternateIndex
     )
 }
 

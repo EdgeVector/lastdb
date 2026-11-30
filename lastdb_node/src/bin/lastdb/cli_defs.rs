@@ -14,6 +14,8 @@ pub(crate) enum AdminCommand {
     Storage(AdminStorageCommand),
     #[command(subcommand)]
     Backup(AdminBackupCommand),
+    #[command(subcommand)]
+    AlternateKeys(AdminAlternateKeysCommand),
 }
 
 #[derive(Subcommand, Debug)]
@@ -33,6 +35,27 @@ pub(crate) enum AdminStorageCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct AlternateIndexArgs {
+    /// The id or the name of a database of this node. Defaults to the default database.
+    #[arg(long)]
+    pub database: Option<String>,
+    /// One schema. Defaults to every schema that declares alternate keys.
+    #[arg(long)]
+    pub schema: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum AdminAlternateKeysCommand {
+    /// Compare the alternate-key index of each schema with its records. Changes nothing.
+    /// Exits 1 when a row is missing, has no record, or does not match its record.
+    Check(AlternateIndexArgs),
+    /// Make the alternate-key index of each schema match its records. Safe to run again.
+    Rebuild(AlternateIndexArgs),
 }
 
 #[derive(Subcommand, Debug)]
