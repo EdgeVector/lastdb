@@ -741,6 +741,14 @@ made required, a changed type or a removed route is a breaking change and needs 
   reviewed break through (removing v1 once v2 serves every client).
 - Exemem builds its relay from the same crate through its `fold/` submodule, so the relay
   it deploys carries the contract of that `fold/` commit.
+- The rules behind the shapes that every relay must apply the same way are compiled too, and
+  both relays call them; neither keeps a copy. `mutation_log` decodes a signed entry and
+  checks its signed bytes (`SignedEntry`, `verify_birth`, `verify_publisher_grant`,
+  `verify_named_snapshot`). `relay_protocol::cleanup` holds what a `log.trim` may drop
+  (`trim_permits`), where the trim of a stream ends (`trim_stop`), that the birth stays
+  (`trim_keeps_birth`), and the form and the conditions of a `blob.drop`
+  (`BlobDropRequest::check`, `fenced`). A relay keeps only what depends on its store: how it
+  reads a stream, writes a floor, batches deletes and releases bytes.
 
 ## CI conformance
 
