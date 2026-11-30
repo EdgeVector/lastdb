@@ -93,6 +93,15 @@ pub(crate) fn resolve_schema_alternates(
 ) -> Result<Alternates, String> {
     let keys = schema.require_record_keys().map_err(|e| e.to_string())?;
     for (name, def) in &keys.alternates {
+        // LastDB computes a key defined by fields. A proposal carries no value for it.
+        if def.fields.is_some() {
+            if supplied.contains_key(name) {
+                return Err(format!(
+                    "alternate key {name} is computed by LastDB from the record's fields; a write sends no value for it"
+                ));
+            }
+            continue;
+        }
         match supplied.get_mut(name) {
             Some(Some(kv)) if kv.range.is_some() => {
                 let raw_range = kv.range.as_deref().unwrap_or_default();

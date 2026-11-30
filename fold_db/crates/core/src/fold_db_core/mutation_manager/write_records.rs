@@ -88,11 +88,18 @@ impl MutationManager {
         Ok(key)
     }
 
+    /// Put each app-sent alternate address in its canonical form. An address
+    /// for a key LastDB computes from fields is dropped: the store never takes
+    /// such a value from a caller, a log entry or a stored record.
     pub(super) fn canonicalize_alternates(
         schema: &Schema,
         alternates: &mut BTreeMap<String, Option<KeyValue>>,
     ) -> Result<(), SchemaError> {
         let record_keys = schema.require_record_keys()?;
+        alternates.retain(|name, _| {
+            let key = record_keys.alternates.get(name);
+            key.is_none_or(|key| key.fields.is_none())
+        });
         for (name, alt_key) in alternates {
             let def = record_keys.alternates.get(name).ok_or_else(|| {
                 SchemaError::InvalidData(format!("undeclared alternate key '{name}'"))
@@ -169,7 +176,7 @@ impl MutationManager {
         let stored = read_write_preimages(records, &addrs, &purges).await?;
         let mut prepared = Vec::with_capacity(indices.len());
         for (&index, (address, before)) in indices.iter().zip(addrs.into_iter().zip(stored)) {
-            check_expectation(&mutations[index], before.as_deref())?;
+            check_expectation(&schema, &mutations[index], before.as_deref())?;
             let replacement = build_replacement(&schema, &mutations[index], before.as_deref())?;
             prepared.push(PreparedRecord {
                 index,

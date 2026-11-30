@@ -95,6 +95,13 @@ impl DeclarativeSchemaDefinition {
             return Err("owned schemas require explicit record_keys".into());
         };
         keys.validate()?;
+        for (name, key) in &keys.alternates {
+            if let Some(fields) = &key.fields {
+                fields
+                    .check_typed(self)
+                    .map_err(|e| format!("alternate key {name}: {e}"))?;
+            }
+        }
         if self.schema_type != keys.primary.kind.schema_type() {
             let msg =
                 "record_keys require one owned Hash/HashRange layout without field-derived keys";
@@ -114,13 +121,14 @@ impl DeclarativeSchemaDefinition {
         }
     }
 
-    /// Part of every alternate entry address. It hashes the whole key
-    /// declaration, so a schema with alternate keys cannot add another one.
+    /// Part of the address of every entry of an app-sent alternate key. It
+    /// hashes the primary key and every app-sent key, so a schema with
+    /// app-sent alternate keys cannot add another one.
     #[must_use]
     pub fn alternate_key_revision(&self) -> String {
         let bytes = self.record_keys.as_ref().map_or_else(
             || b"[true,{}]".to_vec(),
-            |k| serde_json::to_vec(k).expect("record key declarations serialize"),
+            |k| serde_json::to_vec(&k.app_sent()).expect("record key declarations serialize"),
         );
         format!("{:x}", Sha256::digest(bytes))
     }

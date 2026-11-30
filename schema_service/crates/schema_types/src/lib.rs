@@ -9,6 +9,7 @@ pub mod alternate_key_recipe;
 mod declarative_schemas;
 mod manifest_schema;
 mod range_profile;
+pub mod typed_key;
 
 pub use declarative_schemas::DeclarativeSchemaDefinition;
 pub use manifest_schema::expand_manifest_schema;
@@ -264,6 +265,10 @@ pub mod record_keys {
         pub allow_absent: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub range_type: Option<FieldValueType>,
+        /// The fields LastDB computes this alternate key from. `None` for a
+        /// key whose address the app sends on each write.
+        #[serde(skip)]
+        pub fields: Option<crate::alternate_key_recipe::AlternateKeyRecipe>,
     }
 
     impl RecordKeyDefinition {
@@ -307,8 +312,18 @@ pub mod record_keys {
     }
 
     impl RecordKeys {
+        /// These declarations without the keys LastDB computes from fields.
+        /// The address of an app-sent key's entries hashes this, so adding,
+        /// changing or removing a computed key moves no app-sent entry.
+        #[must_use]
+        pub fn app_sent(&self) -> Self {
+            let mut keys = self.clone();
+            keys.alternates.retain(|_, key| key.fields.is_none());
+            keys
+        }
+
         pub fn validate(&self) -> Result<(), String> {
-            if self.primary.allow_absent {
+            if self.primary.allow_absent || self.primary.fields.is_some() {
                 return Err("a primary key cannot allow an absent address".into());
             }
             self.primary.range_profile()?;

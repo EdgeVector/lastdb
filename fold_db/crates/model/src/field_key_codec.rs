@@ -186,7 +186,17 @@ pub mod field_key_id {
 
     #[must_use]
     pub fn alternate_field_key_id(schema: &crate::schema::types::Schema, name: &str) -> String {
-        let revision = schema.alternate_key_revision();
+        // A key LastDB computes is addressed by its own definition, so a
+        // change to one key moves the entries of that key only.
+        let computed = schema.record_keys.as_ref();
+        let computed = computed.and_then(|keys| keys.alternates.get(name)?.fields.as_ref());
+        let revision = computed.map_or_else(
+            || schema.alternate_key_revision(),
+            |fields| {
+                let bytes = serde_json::to_vec(fields).expect("key fields serialize");
+                format!("fields:{}", crate::keys::canonical::hex::sha256_hex(bytes))
+            },
+        );
         let mut hash = Sha256::new();
         hash.update(b"lastdb:alternate-key:v1");
         for part in [schema.name.as_str(), revision.as_str(), name] {
