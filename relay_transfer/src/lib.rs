@@ -9,21 +9,29 @@
 //! connection: a body cannot be sent again on a pooled connection that the store closed while it
 //! was idle ("connection closed before message completed").
 //!
-//! A download does more for a connection that moves but trickles: it replaces the connection and
-//! continues at the same byte (see [`SLOW_FLOOR_BYTES_PER_SECOND`]). A failed try continues
-//! from the bytes it has, too. An upload cannot: the store takes a presigned PUT whole.
+//! Both do more for a connection that moves but trickles (see [`SLOW_FLOOR_BYTES_PER_SECOND`]).
+//! A download replaces the connection and continues at the same byte, and a failed try continues
+//! from the bytes it has, too. An upload cannot continue: the store takes a presigned PUT whole.
+//! So an upload replaces only a connection that was slow from its start, where sending the blob
+//! again costs under one window of work (see [`put_presigned`]).
 //!
 //! Both return every attempt with its duration, its bytes and its outcome, so a caller can
 //! report why a transfer was slow, what it retried and what it replaced.
 
 mod body;
 mod download;
+mod head;
+mod sink;
+mod slow_start;
+mod slow_window;
 
 pub use body::UploadSource;
 pub use download::{
     get_presigned_bytes, get_presigned_file, Blob, DownloadAttempt, DownloadFailed,
-    MAX_MEMORY_BLOB_BYTES, MAX_REPLACEMENTS, SLOW_FLOOR_BYTES_PER_SECOND, SLOW_WINDOW,
+    MAX_MEMORY_BLOB_BYTES,
 };
+pub use slow_start::SLOW_LINK_MEMORY;
+pub use slow_window::{MAX_REPLACEMENTS, SLOW_FLOOR_BYTES_PER_SECOND, SLOW_WINDOW};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -119,6 +127,8 @@ pub struct Attempt {
     pub sent_bytes: u64,
     /// `HTTP <status>`, or why no answer came (a stall, a transport error).
     pub outcome: String,
+    /// Why the connection was replaced although it had not failed (it was slow from its start).
+    pub replaced: Option<String>,
 }
 
 /// The last answer of the store to an upload, and every try that led to it.
@@ -141,6 +151,11 @@ pub struct UploadFailed {
 /// [`upload_client`]). A transient store status or a failure before an answer is tried again,
 /// [`UPLOAD_TRIES`] in all; `on_retry` hears of each try that will be followed by another.
 /// Any other answer ends it, a success or not: the caller judges the status and the final URL.
+///
+/// A connection that takes fewer bytes than the floor in its first [`SLOW_WINDOW`] and has no
+/// answer by then is dropped, and the blob is sent again on a fresh one (`slow_start.rs` has the
+/// rule and its bounds). That is not a failed try. `on_retry` hears of it too, with
+/// [`Attempt::replaced`] set.
 pub async fn put_presigned(
     client: &reqwest::Client,
     url: &str,
@@ -150,18 +165,26 @@ pub async fn put_presigned(
     on_retry: &(dyn Fn(u32, &Attempt) + Sync),
 ) -> Result<Uploaded, UploadFailed> {
     let mut attempts = Vec::new();
+    let mut failed = 0u32;
+    let mut slow = slow_start::SlowStart::new();
     loop {
-        let tried = u32::try_from(attempts.len()).unwrap_or(u32::MAX) + 1;
-        let (result, attempt) = put_once(client, url, headers, source, size).await;
+        let sent = u32::try_from(attempts.len()).unwrap_or(u32::MAX) + 1;
+        let (result, attempt) = put_once(client, url, headers, source, size, &mut slow).await;
         attempts.push(attempt.clone());
-        let again = tried < UPLOAD_TRIES
-            && match &result {
-                Ok((status, _)) => is_retryable_store_status(*status),
-                Err(_) => true,
-            };
+        if attempt.replaced.is_some() {
+            on_retry(sent, &attempt);
+            continue;
+        }
+        let again = match &result {
+            Ok((status, _)) => is_retryable_store_status(*status),
+            Err(_) => true,
+        };
         if again {
-            on_retry(tried, &attempt);
-            tokio::time::sleep(upload_backoff(tried)).await;
+            failed += 1;
+        }
+        if again && failed < UPLOAD_TRIES {
+            on_retry(sent, &attempt);
+            tokio::time::sleep(upload_backoff(failed)).await;
             continue;
         }
         return match result {
@@ -183,6 +206,7 @@ async fn put_once(
     headers: &[(HeaderName, HeaderValue)],
     source: &UploadSource,
     size: u64,
+    slow: &mut slow_start::SlowStart,
 ) -> (Answer, Attempt) {
     let taken = Arc::new(AtomicU64::new(0));
     let body = source.body(Arc::clone(&taken));
@@ -191,6 +215,7 @@ async fn put_once(
         upload = upload.header(name, value);
     }
     let started = Instant::now();
+    let mut replaced = None;
     let result = tokio::select! {
         sent = upload.send() => sent
             .map(|response| (response.status(), response.url().as_str().to_owned()))
@@ -203,6 +228,10 @@ async fn put_once(
                 )
             }),
         message = stalled(&taken, size, url) => Err(message),
+        why = slow.replace_after_first_window(&taken) => {
+            replaced = Some(why.clone());
+            Err(format!("blob upload replaced: {why} (for {})", place(url)))
+        }
     };
     let attempt = Attempt {
         seconds: started.elapsed().as_secs_f64(),
@@ -211,6 +240,7 @@ async fn put_once(
             Ok((status, _)) => format!("HTTP {}", status.as_u16()),
             Err(message) => message.clone(),
         },
+        replaced,
     };
     (result, attempt)
 }

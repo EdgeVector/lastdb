@@ -125,6 +125,21 @@ pub(crate) fn attempts_json(attempts: &[DownloadAttempt]) -> Value {
         .collect()
 }
 
+/// The tries of an upload for the report.
+pub(crate) fn put_attempts_json(attempts: &[relay_transfer::Attempt]) -> Value {
+    attempts
+        .iter()
+        .map(|attempt| {
+            json!({
+                "seconds": attempt.seconds,
+                "sent_bytes": attempt.sent_bytes,
+                "replaced": attempt.replaced,
+                "outcome": attempt.outcome,
+            })
+        })
+        .collect()
+}
+
 /// The stages of one `blob.get`: get is the relay call, download is the presigned GET.
 #[derive(Debug)]
 pub struct BlobGetTiming {

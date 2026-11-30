@@ -506,7 +506,10 @@ way. Exemem's presigned GET signs `host` only, and the reference relay serves th
 range. The relay probe asks for a range on every run and reports the answer (`range_get`). The
 rule that replaces a slow connection is the client's (`relay_transfer`,
 `SLOW_FLOOR_BYTES_PER_SECOND`): under 2 MiB a second over 5 seconds, at most twice in a download,
-and not again once a fresh connection was no faster.
+and not again once a fresh connection was no faster. An upload cannot continue, so the client
+replaces an upload connection only when it is that slow in its first 5 seconds, and sends the
+blob again to the same presigned PUT; a relay's store must take a second PUT to an upload URL
+whose first PUT was abandoned, as it must after a connection that closed.
 
 **Who verifies the upload.** The relay does not read a large upload to check it. The
 `blob.put` begin answer names the presigned PUT in `upload` with `headers` that include

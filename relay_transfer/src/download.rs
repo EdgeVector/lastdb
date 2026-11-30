@@ -13,45 +13,26 @@
 //!
 //! * Stalled: no byte for [`STALL_TIMEOUT`](crate::STALL_TIMEOUT) (the read timeout of
 //!   [`download_client`](crate::download_client)). This is a failed try, [`UPLOAD_TRIES`] in all.
-//! * Slow: see [`SLOW_FLOOR_BYTES_PER_SECOND`]. The connection is replaced by a fresh one that
-//!   continues at the same offset. This is not a failed try and costs no byte already on disk.
+//! * Slow: see [`SLOW_FLOOR_BYTES_PER_SECOND`](crate::SLOW_FLOOR_BYTES_PER_SECOND). The
+//!   connection is replaced by a fresh one that continues at the same offset. This is not a
+//!   failed try and costs no byte already on disk.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use futures::StreamExt;
-use reqwest::header::{HeaderName, HeaderValue, CONTENT_RANGE, RANGE};
+use reqwest::header::{HeaderName, HeaderValue, RANGE};
 use reqwest::StatusCode;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
+use crate::head::{range_start, Head};
+use crate::sink::Sink;
+use crate::slow_window::{SlowRule, Window};
 use crate::{describe, is_retryable_store_status, upload_backoff, UPLOAD_TRIES};
 
 /// Upper bound on a blob read whole into memory ([`get_presigned_bytes`]).
 pub const MAX_MEMORY_BLOB_BYTES: u64 = 64 * 1024 * 1024;
 /// Cap on the first allocation for a body of a length the relay named.
 const INITIAL_CAPACITY_CAP: u64 = 256 * 1024;
-
-/// A connection that delivers fewer bytes than this floor over one [`SLOW_WINDOW`] is replaced.
-///
-/// Why 2 MiB a second over 5 seconds. The object store normally serves a connection at tens of
-/// MiB a second, and one that trickles keeps trickling (deploy run 46325726752: 300 MiB took 44 s
-/// where 3 s is usual, with no stall and no error, so nothing was retried). 2 MiB/s is 16 Mbit/s:
-/// under the speed of an ordinary broadband link, so a healthy connection on such a link is never
-/// judged slow, and still above the 1.25 MiB/s each of four connections needs to move 300 MiB in
-/// 60 s. Five seconds is long enough to cover a handshake, TCP slow start and a short pause of
-/// the store, and short enough that a replaced connection costs a few seconds, not the transfer.
-///
-/// A link that is itself slower than the floor must not pay for this, so the rule is bounded
-/// twice. A download replaces at most [`MAX_REPLACEMENTS`] connections. And after a replacement
-/// the new connection is compared with the old one: if it did not at least double the bytes of a
-/// window, the link is slow, not the connection, and the rule is off for the rest of the
-/// download. Only the stall rule applies then, as before. So a slow link pays one extra
-/// connection for a file that takes longer than a window, and loses no byte it received.
-pub const SLOW_FLOOR_BYTES_PER_SECOND: u64 = 2 * 1024 * 1024;
-/// The time over which a connection is measured against the floor.
-pub const SLOW_WINDOW: Duration = Duration::from_secs(5);
-/// The most connections one download replaces for being slow.
-pub const MAX_REPLACEMENTS: u32 = 2;
 
 /// What to fetch: a presigned URL with its headers, and the size and SHA-256 the bytes must have.
 #[derive(Clone, Copy)]
@@ -128,44 +109,6 @@ pub async fn get_presigned_bytes(
     }
 }
 
-enum Sink<'a> {
-    File(&'a mut tokio::fs::File),
-    Memory(Vec<u8>),
-}
-
-impl Sink<'_> {
-    async fn write(&mut self, chunk: &[u8]) -> std::io::Result<()> {
-        match self {
-            Self::File(file) => file.write_all(chunk).await,
-            Self::Memory(bytes) => {
-                bytes.extend_from_slice(chunk);
-                Ok(())
-            }
-        }
-    }
-
-    /// Drop every byte taken so far.
-    async fn restart(&mut self) -> std::io::Result<()> {
-        match self {
-            Self::File(file) => {
-                file.set_len(0).await?;
-                file.seek(std::io::SeekFrom::Start(0)).await.map(|_| ())
-            }
-            Self::Memory(bytes) => {
-                bytes.clear();
-                Ok(())
-            }
-        }
-    }
-
-    async fn finish(&mut self) -> std::io::Result<()> {
-        match self {
-            Self::File(file) => file.sync_all().await,
-            Self::Memory(_) => Ok(()),
-        }
-    }
-}
-
 /// How one connection ended.
 enum End {
     /// The body ended with every byte of the blob taken.
@@ -175,58 +118,6 @@ enum End {
     /// A failure that a new try may not repeat.
     Retry(String),
     Fatal(String),
-}
-
-/// The slow rule of one download (see [`SLOW_FLOOR_BYTES_PER_SECOND`]).
-struct SlowRule {
-    replaced: u32,
-    /// The bytes the connection replaced last delivered in its last window.
-    before: Option<u64>,
-    off: bool,
-}
-
-/// The current window of one connection.
-struct Window {
-    ends: tokio::time::Instant,
-    bytes: u64,
-}
-
-impl Window {
-    fn open() -> Self {
-        Self {
-            ends: tokio::time::Instant::now() + SLOW_WINDOW,
-            bytes: 0,
-        }
-    }
-}
-
-impl SlowRule {
-    /// Called when a window of a connection ends before the download does. Returns why the
-    /// connection is replaced, or `None` to keep it, and opens the next window.
-    fn judge(&mut self, window: &mut Window) -> Option<String> {
-        let got = std::mem::take(&mut window.bytes);
-        window.ends += SLOW_WINDOW;
-        let seconds = SLOW_WINDOW.as_secs();
-        if self.off || got >= SLOW_FLOOR_BYTES_PER_SECOND * seconds {
-            return None;
-        }
-        if let Some(before) = self.before {
-            if got < before.saturating_mul(2).max(1) {
-                // A fresh connection was no faster: the link is slow, not the connection.
-                self.off = true;
-                return None;
-            }
-        }
-        if self.replaced >= MAX_REPLACEMENTS {
-            self.off = true;
-            return None;
-        }
-        self.replaced += 1;
-        self.before = Some(got);
-        Some(format!(
-            "{got} bytes in {seconds} s, under the floor of {SLOW_FLOOR_BYTES_PER_SECOND} bytes a second"
-        ))
-    }
 }
 
 struct Transfer<'a> {
@@ -244,11 +135,7 @@ impl<'a> Transfer<'a> {
             sink,
             hasher: Sha256::new(),
             count: 0,
-            slow: SlowRule {
-                replaced: 0,
-                before: None,
-                off: false,
-            },
+            slow: SlowRule::new(),
             attempts: Vec::new(),
         }
     }
@@ -370,14 +257,11 @@ impl<'a> Transfer<'a> {
         }
         let mut chunks = response.bytes_stream();
         loop {
-            let next = match tokio::time::timeout_at(window.ends, chunks.next()).await {
-                Ok(next) => next,
-                Err(_) => {
-                    if let Some(why) = self.slow.judge(&mut window) {
-                        return End::Replace(why);
-                    }
-                    continue;
+            let Ok(next) = tokio::time::timeout_at(window.ends, chunks.next()).await else {
+                if let Some(why) = self.slow.judge(&mut window) {
+                    return End::Replace(why);
                 }
+                continue;
             };
             let chunk = match next {
                 Some(Ok(chunk)) => chunk,
@@ -466,29 +350,6 @@ impl<'a> Transfer<'a> {
     }
 }
 
-/// The head of an answer: what [`Transfer::accept`] judges.
-struct Head {
-    status: StatusCode,
-    /// The answer came from the URL that was asked, so no redirect moved it.
-    same_url: bool,
-    content_range: String,
-}
-
-impl Head {
-    fn of(response: &reqwest::Response, url: &str) -> Self {
-        Self {
-            status: response.status(),
-            same_url: reqwest::Url::parse(url).ok().as_ref() == Some(response.url()),
-            content_range: response
-                .headers()
-                .get(CONTENT_RANGE)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("")
-                .to_owned(),
-        }
-    }
-}
-
 /// What one connection showed, for its [`DownloadAttempt`].
 #[derive(Default)]
 struct Seen {
@@ -509,12 +370,6 @@ impl Seen {
             None => "no answer".to_owned(),
         }
     }
-}
-
-/// The first byte of a `Content-Range: bytes <start>-<end>/<total>` value.
-fn range_start(value: &str) -> Option<u64> {
-    let (start, _) = value.trim().strip_prefix("bytes ")?.split_once('-')?;
-    start.trim().parse().ok()
 }
 
 fn hex_lower(bytes: &[u8]) -> String {

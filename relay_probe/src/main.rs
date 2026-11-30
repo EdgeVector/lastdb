@@ -18,7 +18,7 @@
 //! Further steps are opt-in: `LASTDB_RELAY_PROBE_STREAMS=true` proves `log.streams`,
 //! `LASTDB_RELAY_PROBE_BLOB_FILE_BYTES=<n>` proves a large file through the blob routes, and
 //! `LASTDB_RELAY_PROBE_RELAY_BIN=<reference_relay>` proves the shared trim and the replacement of
-//! a slow download connection, each on a relay of its own.
+//! a slow download connection and of a slow upload connection, each on a relay of its own.
 //!
 //! Afterwards the run deletes the blobs it uploaded (`cleanup.rs`), also when a step failed, and
 //! reports it under `cleanup`. A failed cleanup fails the run without replacing the first error.
@@ -35,6 +35,7 @@ mod ledger;
 mod readback;
 mod relay;
 mod slow_download;
+mod slow_upload;
 mod spawn;
 mod streams;
 mod transfer;
@@ -83,8 +84,8 @@ struct Cli {
     #[arg(long, env = "LASTDB_RELAY_PROBE_CLEANUP", default_value_t = true, action = clap::ArgAction::Set)]
     cleanup: bool,
     /// A `reference_relay` binary. With it the run also proves the shared trim (`trim.rs`) and the
-    /// replacement of a slow download connection (`slow_download.rs`) on relay processes of its
-    /// own.
+    /// replacement of a slow download or upload connection (`slow_download.rs`,
+    /// `slow_upload.rs`) on relay processes of its own.
     #[arg(long, env = "LASTDB_RELAY_PROBE_RELAY_BIN")]
     relay_bin: Option<PathBuf>,
 }
@@ -213,13 +214,7 @@ async fn prove(
 
     let (streams_steps, blob_file) = opt_in_steps(cli, http, relay_url, work, ledger).await?;
     let range_get = readback::range_get(&client, &up).await?;
-    let mut shared_trim = None;
-    let mut slow_download = None;
-    if let Some(relay_bin) = cli.relay_bin.as_deref() {
-        trim::prove(http, relay_bin, work).await?;
-        shared_trim = Some(true);
-        slow_download = Some(slow_download::prove(http, relay_bin, work).await?);
-    }
+    let (shared_trim, slow_download, slow_upload) = own_relay_steps(cli, http, work).await?;
 
     let limit = cli.limit_seconds;
     let (ok, error) = verdict(
@@ -255,6 +250,7 @@ async fn prove(
             "blob_gets": back.blob_gets,
             "range_get": range_get,
             "slow_download": slow_download,
+            "slow_upload": slow_upload,
             "blob_file_stream": blob_file,
             "shared_trim": shared_trim,
         }),
@@ -276,6 +272,23 @@ fn verdict(limit: f64, upload: f64, restore: f64, nongrantee: u16) -> (bool, Opt
     } else {
         (false, Some(format!("a phase took {limit}s or longer")))
     }
+}
+
+/// The steps on `reference_relay` processes of the probe's own (`--relay-bin`): the shared trim,
+/// and the reports of the slow download and the slow upload step. All `None` without the option.
+async fn own_relay_steps(
+    cli: &Cli,
+    http: &reqwest::Client,
+    work: &Path,
+) -> Result<(Option<bool>, Option<Value>, Option<Value>), String> {
+    let Some(relay_bin) = cli.relay_bin.as_deref() else {
+        return Ok((None, None, None));
+    };
+    trim::prove(http, relay_bin, work).await?;
+    let slow_download = slow_download::prove(http, relay_bin, work).await?;
+    // Last: it leaves this process with the verdict that its uplink is slow.
+    let slow_upload = slow_upload::prove(http, relay_bin, work).await?;
+    Ok((Some(true), Some(slow_download), Some(slow_upload)))
 }
 
 /// The opt-in steps: the step names of `log.streams`, and the large-file report.

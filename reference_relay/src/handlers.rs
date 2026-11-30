@@ -38,6 +38,11 @@ pub(crate) struct AppState {
     pub(crate) max_blob_bytes: Option<u64>,
     /// Proof only: read an upload body at most this many bytes a second.
     pub(crate) upload_bytes_per_second: Option<u64>,
+    /// Proof only: `upload_bytes_per_second` applies to this many large uploads, the first ones;
+    /// later ones are not slowed. `None` slows every one.
+    pub(crate) upload_slow_connections: Option<u64>,
+    /// Proof only: the large uploads counted against `upload_slow_connections`.
+    pub(crate) uploads_seen: std::sync::atomic::AtomicU64,
     /// Proof only: after this many bytes of an upload body, stop reading it.
     pub(crate) upload_stall_after: Option<u64>,
     /// Proof only: `close-once` drops the connection of the first large upload after part of its

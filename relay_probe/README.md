@@ -43,6 +43,7 @@ CI builds only (this repo's rule); do not build it on a developer machine.
 | `log.streams` (opt-in) | `streams_empty_writer`, `streams_two_devices`, `streams_granted_callers_list`, `streams_head_advances`, `streams_contiguous_head`, `streams_nongrantee_refused`, `streams_ended_refused`. |
 | Large file (opt-in) | A generated file goes up from disk and comes back to disk through the blob routes (the download through the node's downloader); a wrong upload (no checksum header, other bytes, another checksum) is refused. CI reads the relay's peak memory. |
 | Slow download (opt-in, reference relay) | On three `reference_relay` processes of the probe's own that slow their downloads, with the floor and window the node ships with (under 2 MiB/s over 5 s). `replaced`: the first connection trickles, is replaced after one window, and the second continues at the offset the first reached (`Range`, HTTP 206) and delivers exactly the rest. `range_ignored`: the same on a store that answers a `Range` request with HTTP 200; the download starts over on that answer. `slow_link`: every connection is under the floor; one is replaced, the fresh one is no faster, so it is kept to the end. Each file read back from disk has the SHA-256 of the blob. |
+| Slow upload (opt-in, reference relay) | On two `reference_relay` processes of the probe's own that read uploads slowly. `replaced`: the first upload connection is read at a trickle, is replaced after its first window, the blob is sent again on a second connection and answered 200, and the blob that comes back has its SHA-256. `slow_link`: every upload is read at a trickle; one connection is replaced, the fresh one is no faster, so it is kept to its answer. `slow_link_remembered`: the next blob goes up on one connection, because the verdict of a slow uplink is kept for ten minutes. |
 | Shared trim (opt-in, reference relay) | On a `reference_relay` of the probe's own: one owner snapshot names the owner's and a member's streams, `log/trim` drops the grant, the write, the heads and the proposals and keeps the birth, a read from 1 is 410, the member is admitted after a restart although its grant entry is gone, and `blob/drop` drops a file. |
 
 ## Contract
@@ -58,7 +59,7 @@ Environment (flags exist for each):
 | `LASTDB_RELAY_PROBE_WORK_DIR` | temp dir | Scratch directory; removed on exit |
 | `LASTDB_RELAY_PROBE_STREAMS` | off | `true` also proves `log.streams` |
 | `LASTDB_RELAY_PROBE_BLOB_FILE_BYTES` | 0 (off) | Also puts and gets one generated file of this size, from and to disk |
-| `LASTDB_RELAY_PROBE_RELAY_BIN` | unset | A `reference_relay` binary: also proves the shared trim and the slow download step on relays of the probe's own |
+| `LASTDB_RELAY_PROBE_RELAY_BIN` | unset | A `reference_relay` binary: also proves the shared trim and the slow download and slow upload steps on relays of the probe's own |
 | `LASTDB_RELAY_PROBE_CLEANUP` | true | Delete the blobs the run uploaded at the end; `false` keeps them |
 
 stdout ends with exactly one JSON object; progress goes to stderr. Exit 0 only when every step passed and
@@ -75,7 +76,7 @@ both phases are under the limit. A failure prints `{"ok": false, "error": "..."}
    "attempts": [{"seconds": 0.0, "offset": 0, "received_bytes": 47185920, "outcome": "HTTP 200", "replaced": null}]}],
  "range_get": {"status": 206, "start": 47184896, "bytes": 1024, "expected_bytes": 1024,
    "content_range": "bytes 47184896-47185919/47185920", "expected_content_range": "bytes 47184896-47185919/47185920"},
- "slow_download": null, "blob_file_stream": null,
+ "slow_download": null, "slow_upload": null, "blob_file_stream": null,
  "shared_trim": null, "cleanup": {"ok": true, "error": null, "blobs_dropped": 7, "released_bytes": 314572800,
  "databases": []}}
 ```

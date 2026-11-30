@@ -169,8 +169,9 @@ impl RelayClient {
                 outcome = %attempt.outcome,
                 seconds = attempt.seconds,
                 sent_bytes = attempt.sent_bytes,
+                replaced = attempt.replaced.as_deref().unwrap_or("no"),
                 tried,
-                "blob upload got a transient store status or no answer; sending the blob again"
+                "blob upload got a transient store status or no answer, or its connection was slow from the start; sending the blob again"
             );
         };
         let uploaded =

@@ -10,9 +10,11 @@ Usage: check_relay_probe.py STDOUT_FILE [LABEL] [--expect-streams] [--expect-blo
 (blobs_dropped == blobs, released_bytes == bytes_uploaded) and the read-back to
 show them gone, and prints one `cleanup:` line;
 --expect-trim requires the shared trim step (a reference_relay of the probe's own);
---expect-slow-download requires the slow download step (reference relays of the probe's own that
-slow their downloads): a slow connection was replaced and the download continued at its offset, a
-store that ignores Range still gave the right file, and a slow link paid one replacement only.
+--expect-slow-download requires the slow download and the slow upload step (reference relays of
+the probe's own that slow their transfers): a slow download connection was replaced and the
+download continued at its offset, a store that ignores Range still gave the right file, and a slow
+link paid one replacement only; an upload connection that was slow from its start was replaced and
+the blob sent again, and a slow uplink paid one replacement and then none.
 
 Fails unless the bin printed a JSON object as its last line with ok=true,
 grant_end_ok=true, ended_http_status=403, nongrantee_http_status=403, the grant checks
@@ -111,6 +113,7 @@ def blob_lines(report: dict) -> list[str]:
     for put in report.get("blob_puts") or []:
         tries = "; ".join(
             f"{a.get('outcome')} after {a.get('seconds', 0):.3f}s with {a.get('sent_bytes')} bytes sent"
+            + (f", replaced: {a.get('replaced')}" if a.get("replaced") else "")
             for a in put.get("attempts") or []
         )
         lines.append(
@@ -139,6 +142,14 @@ def download_lines(report: dict) -> list[str]:
                 f"blob: slow download, case {case}: {ran.get('bytes')} bytes in "
                 f"{ran.get('download_seconds', 0):.3f}s [{connections(ran.get('attempts'))}]"
             )
+    slow_up = report.get("slow_upload")
+    if isinstance(slow_up, dict):
+        for case in SLOW_UPLOAD_CASES:
+            tries = "; ".join(
+                f"{a.get('outcome')} after {a.get('seconds', 0):.3f}s with {a.get('sent_bytes')} bytes sent"
+                for a in (slow_up.get(case) or {}).get("attempts") or []
+            )
+            lines.append(f"blob: slow upload, case {case}: {(slow_up.get(case) or {}).get('bytes')} bytes [{tries}]")
     return lines
 
 
@@ -170,6 +181,7 @@ def download_problems(report: dict) -> list[str]:
 
 
 SLOW_CASES = ("replaced", "range_ignored", "slow_link")
+SLOW_UPLOAD_CASES = ("replaced", "slow_link", "slow_link_remembered")
 
 
 def slow_download_problems(report: dict) -> list[str]:
@@ -183,6 +195,16 @@ def slow_download_problems(report: dict) -> list[str]:
             found.append(f"slow_download case {case}: expected one replaced connection and one that finished, got {attempts!r}")
         elif attempts[1].get("offset") != attempts[0].get("received_bytes") or not attempts[1].get("offset"):
             found.append(f"slow_download case {case}: the second connection did not continue at the offset of the first: {attempts!r}")
+    up = report.get("slow_upload")
+    if not isinstance(up, dict):
+        return found + [f"slow_upload is {up!r}, expected the slow upload report"]
+    for case in ("replaced", "slow_link"):
+        attempts = (up.get(case) or {}).get("attempts") or []
+        if len(attempts) != 2 or not attempts[0].get("replaced") or attempts[1].get("outcome") != "HTTP 200":
+            found.append(f"slow_upload case {case}: expected one replaced connection and one answered 200, got {attempts!r}")
+    attempts = (up.get("slow_link_remembered") or {}).get("attempts") or []
+    if len(attempts) != 1 or attempts[0].get("replaced") or attempts[0].get("outcome") != "HTTP 200":
+        found.append(f"slow_upload case slow_link_remembered: expected one connection answered 200, got {attempts!r}")
     return found
 
 

@@ -17,7 +17,7 @@
 //! In each case the file that arrives has the length and the SHA-256 of the blob that went up,
 //! read back from disk.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use app_identity_crypto::hex_lower;
@@ -174,39 +174,10 @@ async fn run(
     case: &Case,
 ) -> Result<Ran, String> {
     let options: Vec<&str> = case.options.iter().map(String::as_str).collect();
-    let relay = SpawnedRelay::spawn_with(
-        relay_bin,
-        work.join(format!("slow-download-relay-{}", case.name)),
-        &options,
-    )?;
-    let owner = Actor::generate();
-    let birth = DbBirth::generate(owner.node_key);
-    let publisher = Publisher {
-        actor: owner,
-        database_id: birth.database_id,
-    };
-    let device = new_device_id();
-    let client = RelayClient::new(
-        &relay.base_url,
-        http,
-        &publisher.actor,
-        birth.database_id,
-        device,
-    );
-    let mut chain = Chain::new(device);
-    let opening = publisher.birth(&mut chain, &birth)?;
-    client.append(std::slice::from_ref(&opening)).await?;
-
+    let dir = work.join(format!("slow-download-relay-{}", case.name));
+    let (_relay, client) = open(http, relay_bin, dir, &options).await?;
     let size = case.blob_bytes;
-    let len = usize::try_from(size).map_err(|_| "blob size over usize")?;
-    let (blob, sha256) = tokio::task::spawn_blocking(move || {
-        let mut bytes = vec![0u8; len];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let sha256 = hex_lower(&Sha256::digest(&bytes));
-        (Arc::<[u8]>::from(bytes), sha256)
-    })
-    .await
-    .map_err(|e| format!("blob worker: {e}"))?;
+    let (blob, sha256) = random_blob(size).await?;
     client.blob_put_timed(&sha256, blob).await?;
 
     let dest = work.join(format!("slow-download-{}", case.name));
@@ -230,4 +201,46 @@ async fn run(
         ran.attempts.len()
     );
     Ok(ran)
+}
+
+/// A `reference_relay` of the probe's own with `options`, and a publisher's client of a new
+/// database on it. The relay stops when the first value is dropped.
+pub(crate) async fn open(
+    http: &reqwest::Client,
+    relay_bin: &Path,
+    data_dir: PathBuf,
+    options: &[&str],
+) -> Result<(SpawnedRelay, RelayClient), String> {
+    let relay = SpawnedRelay::spawn_with(relay_bin, data_dir, options)?;
+    let owner = Actor::generate();
+    let birth = DbBirth::generate(owner.node_key);
+    let publisher = Publisher {
+        actor: owner,
+        database_id: birth.database_id,
+    };
+    let device = new_device_id();
+    let client = RelayClient::new(
+        &relay.base_url,
+        http,
+        &publisher.actor,
+        birth.database_id,
+        device,
+    );
+    let mut chain = Chain::new(device);
+    let opening = publisher.birth(&mut chain, &birth)?;
+    client.append(std::slice::from_ref(&opening)).await?;
+    Ok((relay, client))
+}
+
+/// `size` random bytes and their SHA-256 as lowercase hex.
+pub(crate) async fn random_blob(size: u64) -> Result<(Arc<[u8]>, String), String> {
+    let len = usize::try_from(size).map_err(|_| "blob size over usize")?;
+    tokio::task::spawn_blocking(move || {
+        let mut bytes = vec![0u8; len];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        let sha256 = hex_lower(&Sha256::digest(&bytes));
+        (Arc::<[u8]>::from(bytes), sha256)
+    })
+    .await
+    .map_err(|e| format!("blob worker: {e}"))
 }

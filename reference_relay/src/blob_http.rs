@@ -50,7 +50,14 @@ pub(crate) async fn blob_upload(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
         .is_some_and(|length| length >= PROOF_MIN_BYTES);
-    let rate = state.upload_bytes_per_second.filter(|_| large);
+    // The first `upload_slow_connections` large uploads (every one when it is not set) are read
+    // at `upload_bytes_per_second`.
+    let rate = state.upload_bytes_per_second.filter(|_| {
+        large
+            && state
+                .upload_slow_connections
+                .is_none_or(|slow| state.uploads_seen.fetch_add(1, Ordering::SeqCst) < slow)
+    });
     let stall_after = state.upload_stall_after.filter(|_| large);
     let mut close_after = None;
     match state.upload_fault.as_deref() {
