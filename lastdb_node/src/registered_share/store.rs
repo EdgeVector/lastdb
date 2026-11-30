@@ -83,7 +83,12 @@ pub(crate) fn entries(home: &Path) -> Result<Vec<Listed>> {
         match entry_of(home, &share) {
             Ok(Some(entry)) => entries.push((id, Ok(entry))),
             Ok(None) => {}
-            Err(error) => entries.push((id, Err(error.to_string()))),
+            Err(error) => entries.push((
+                id,
+                Err(format!(
+                    "its registration or its store cannot be read: {error}"
+                )),
+            )),
         }
     }
     Ok(entries)

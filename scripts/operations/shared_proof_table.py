@@ -2,7 +2,8 @@
 
 A database whose store does not open does not stop the node. The rule is the same for every
 database: the node starts, the database is in its table with the cause, a request to it gets that
-cause with HTTP 503, `/api/status` and `lastdb status` name it, the other databases serve, and the
+cause as a refusal that can be tried again (HTTP 503 on an owner route, the item error `busy` on
+`/v1/read`), `/api/status` and `lastdb status` name it, the other databases serve, and the
 next start opens it again. `prove_unavailable` runs the same case for a database the node received,
 a shared database it owns and its default database, and prints them side by side.
 """
@@ -20,9 +21,20 @@ UNAVAILABLE = "is unavailable on this node"
 
 
 def read(member, database):
-    """HTTP status and reply text of a read of the seed record in `database` (None: the default one)."""
+    """What a read of the seed record in `database` (None: the default one) answers, and the reply text.
+
+    200: the record. 503: the refusal of a database that is not open, which `/v1/read` gives for the item
+    (code `busy`) in a reply of HTTP 200. Anything else: the HTTP status, or 0 for another item error.
+    """
     status, reply = member.post("/v1/read", {"reads": [v1.point(SCHEMA, {"hash": "seed"}, database=database)]})
-    return status, json.dumps(reply)
+    text = json.dumps(reply)
+    if status != 200:
+        return status, text
+    result = (reply.get("results") or [{}])[0]
+    if result.get("records"):
+        return 200, text
+    busy = (result.get("error") or {}).get("code") == "busy"
+    return (503 if busy else 0), text
 
 
 def native_status(member):
