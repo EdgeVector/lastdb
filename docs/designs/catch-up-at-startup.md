@@ -1,0 +1,238 @@
+# Design and plan: a device that fell behind catches up at startup
+
+Date: 2026-11-29. Author: Claude, for Tom. Status: approved by Tom on 2026-11-29; being built
+(section 9). Nothing in this document is on `main` yet unless section 9 says so.
+
+Related: `unified-sharing.md` (section 3, "Cleanup is only a new snapshot", and the open item of
+stage 4, which this closes), `personal-database-signed-log.md`, `shared-databases.md`,
+`relay-protocol.md`, `../home-format.md`. Decision record:
+`decision-2026-11-29-lastdb-behind-device-catches-up-at-startup-soft-restart`.
+
+Code pointers are from `main` at `5ad4cc75f` and were read, not run.
+
+## 1. The problem
+
+When the owner publishes a new snapshot of a database, the relay deletes every entry that the
+snapshot covers. It does this at once and keeps no margin. A device that had not yet read those
+entries is **behind**: what it needs is gone, so it must take the snapshot instead. The relay
+tells it so with HTTP 410 on `log.read`.
+
+Today:
+
+| Device | What happens when it is behind |
+|---|---|
+| A new device, or one that never wrote to the database | Shared: restores in place. Personal: `lastdb backup restore` into a new home |
+| A device that already signed anything on the database (an owner device that wrote, a member that ever proposed) | Refused. It is told to open the database in a new home |
+
+The refusal exists because the snapshot is the owner's copy of the store. Swapping it in loses
+two things that live inside the store:
+
+- **The device's own numbering.** The snapshot records the device's stream at the position `P`
+  the owner had read. The device has signed up to `Q`, which can be higher. On the owner's copy
+  it would sign its next entry as `P+1`, a number it has already used.
+- **Its unsent work.** Entries signed but not yet sent are rows in the store being replaced.
+
+A new home sidesteps both only because it starts a new, empty stream. For a member that is
+heavy: the home is the whole LastDB, not one shared database.
+
+### How often
+
+A routine snapshot is taken every 25,000 entries the owner's device signs on that database, or
+on request. A device is hit when it has unread entries at that moment and has ever written.
+
+| Database | Between snapshots | Who is hit |
+|---|---|---|
+| Quiet share, about 100 writes a day | About 8 months | Almost nobody |
+| Busy org, about 5,000 writes a day | About 5 days | Any active member away for a week |
+| A personal database with about 40,000 entries a day | About twice a day | A second device left off overnight |
+
+A device can be behind without restarting: a closed laptop (the program is frozen, not stopped),
+no network for days, the relay unreachable, or a start with no network.
+
+## 2. The rule
+
+One process for every database: the personal database, a shared database this node owns, and a
+shared database it received. No kind has a path of its own.
+
+1. **A database that is behind is caught up during startup, before the program accepts
+   requests.** Startup restores the newest snapshot, puts back the device's own numbering and
+   unsent work, and only then opens to apps.
+2. **A running program that finds a database behind soft-restarts at once.** It does not keep
+   serving and it does not download in the background. Startup does the download.
+3. **Only one store is ever open for a database.** There is no second copy loaded beside the
+   first, and no in-process swap.
+4. **The existing home is kept.** Same home, same device ID, same stream. `lastdb backup
+   restore` into a new home stays for what it is for: a new device, or a lost home.
+
+## 3. The startup step: "open this database caught up"
+
+One function replaces the bare open at the three places a store is opened:
+
+| Kind | Where it opens today |
+|---|---|
+| Personal | `Host::boot_inner`, `lastdb_node/src/host.rs`, before any socket listens |
+| Shared, owned | `Tables::open` → `store::open`, `lastdb_node/src/host/owned/` |
+| Shared, received | `open_receiver`, `lastdb_node/src/registered_share/store.rs`, on first use. Startup adds one pass over the databases that have a mark |
+
+The steps:
+
+1. **Decide.** A mark on disk beside the sync state means "catch up". With no mark, startup may
+   ask the relay (two small calls: the stream heads and the one snapshot entry) on a short
+   timeout. The database is behind when a local head is below the snapshot's position for that
+   stream. Not behind: open as today.
+2. **Download.** Fetch the snapshot's files into a staging folder beside the store, each checked
+   against the signed snapshot entry and its manifest. Free disk space is checked against the
+   manifest's size first.
+3. **Set aside the own stream.** Open the old store without serving it, copy out the device's
+   own stream to a folder beside the mark, and close it. The own stream is:
+   - the row naming the newest entry this device signed;
+   - the position the relay has confirmed;
+   - every unsent entry, with its sealed file;
+   - for a member, its own-proposal rows, so it keeps the status of its proposals.
+4. **Move the snapshot in.** Three moves: the marker, `disk-run` and `disk-cas`. The mark
+   records which are done. Everything else in the folder stays where it is (section 6).
+5. **Adopt.** Open the new store. Put the own stream back: the spool starts at the device's
+   confirmed position with the unsent entries queued again, the same bytes and the same numbers,
+   never re-signed. Signing continues from the device's own newest entry, never from `P`.
+6. **Read back.** The device's own entries after `P` are still on the relay, because cleanup
+   deletes only what the snapshot covers. They are read through the normal receive path, like
+   any other device's stream, and applied with the normal rule (the newest stamp wins for each
+   part of a record). The unsent entries are applied the same way.
+7. **Finish.** Wait until alternate-key lookups are ready. Remove the mark. Accept requests.
+
+The normal sender then sends the unsent entries. Nothing about them is special.
+
+## 4. A running device: soft restart
+
+When a sync turn of any database reads behind (410):
+
+1. The program writes the mark for that database. That database does not send in that turn.
+2. The program stops cleanly with the existing shutdown (requests in progress finish, every
+   store is flushed) and **re-launches its own program in place**, with the same arguments and
+   environment.
+3. Startup runs from the top and does the step in section 3.
+
+Why the program re-launches itself and does not exit and wait to be started:
+
+- On a Mac the system does not always start an exited service again. The upgrade of 2026-11-29
+  left the primary stopped that way, and `lastdb upgrade` works around it by starting the program
+  from outside.
+- A program started by hand, or by the CI harness, has nothing to start it again.
+- To the system a re-launch in place is the same running program.
+
+Rules for the re-launch:
+
+- It runs the exact program file the process was started from, so it never picks up a newer
+  version by accident.
+- It does not happen while `lastdb upgrade` holds writes for a stop.
+
+Why not close and reopen everything inside the running program: too much state outlives the
+stores (author bindings, turn locks, sweep counters, the cloud work guard), and one leftover
+hold on a store makes the reopen fail. That is harder to prove correct than a fresh start.
+
+**What apps see.** Every database on the device and both sockets go away for the clean stop, the
+start, the download and the catch-up. Apps reconnect. The length is dominated by the download,
+which is one full snapshot, the same as a new device. It is not measured yet.
+
+## 5. When the catch-up cannot finish
+
+Startup must not loop.
+
+- If the download, the check, the read-back or the disk space fails, startup records the cause
+  and the time in the mark, **opens on the old data and serves**.
+- The running program does not soft-restart again for that mark until a minimum wait has passed
+  and the cause can have changed: the relay is reachable again, a newer snapshot exists, or disk
+  was freed.
+- The mark is the only state. There is no separate counter file.
+- A device that starts with no network opens promptly on the old data. The first sync turn that
+  reaches the relay and reads behind then follows section 4.
+
+### Crash safety
+
+| Stopped at | On disk | Next startup |
+|---|---|---|
+| Mark written, download incomplete | Old store, partial staging | Downloads again |
+| Download complete | Old store, full staging | Continues from step 3 |
+| Own stream copied, before the moves | Old store, staging, the copy | Copies again from the old store (the old store is the truth) |
+| Between the three moves | A mix; the mark says which are done | Finishes the moves before opening anything |
+| Moved, not yet adopted or read back | New store, the copy, the mark | Adopts again from the copy. The step can be repeated |
+| Mark removed | New store | Deletes the old files and the copy |
+
+An unsent entry is always in the old store or in the copy until the new store holds it and the
+mark is gone.
+
+## 6. What the snapshot does not carry
+
+| State | What happens |
+|---|---|
+| The device's own stream and unsent entries | Set aside and put back (section 3, steps 3 and 5) |
+| A member's own-proposal rows | Copied with the own stream |
+| Unsent sealed files (`disk-run/accepted-files/`) | Replaced with `disk-run`; put back from the copy |
+| Alternate-key lookups (`data/local/alt-keys`) | Device-only. Rebuilt for the new store; startup waits for them (step 7) |
+| `app-grants.json`, `local-file-refs.json`, `local/`, the sockets | Stay in `data/`. Only the marker, `disk-run` and `disk-cas` move |
+| `log-sync/<db>/*` (device ID, usage counters, snapshot and cleanup records), `registry.json`, `identity.key` | Untouched |
+| Schemas, records and file blobs | In the snapshot; later changes arrive as entries |
+
+## 7. Decisions (Tom, 2026-11-29)
+
+| Question | Decision |
+|---|---|
+| Which databases | Every one, with no difference |
+| Where the catch-up runs | In startup, before requests are accepted |
+| A running device that finds it is behind | Soft restart at once; startup does the download |
+| How the soft restart is done | The program re-launches itself in place |
+| Alternate-key lookups after a catch-up | Ready before the database opens to apps |
+| Not enough disk, or the catch-up fails | Clear status, serve the old data, try again later. No second process |
+| A connected device pushed behind (below) | Accepted for now |
+
+**A connected device can still be pushed behind.** A connected device reads about every two
+seconds. If the owner writes faster than it reads, or a manual snapshot lands in the middle of
+its read, the relay deletes entries it had not read yet, though it never went offline. It then
+soft-restarts and catches up like any other device. The alternative was a margin: the relay
+deletes one snapshot late. That costs relay storage and changes "cleanup is only a new snapshot",
+so it is not built. The step-3 proof counts how often it happens, and the margin can be added if
+it is not rare.
+
+Considered and dropped on the way:
+
+- Restore in place only for shared databases, with the store stopped (the first build).
+- A live swap: load the new copy beside the old one and move a pointer. It needs a second open
+  store, rounds of copying writes that arrive meanwhile, and a movable handle for the personal
+  store, which about 60 places in the node hold directly.
+- Download while serving, then restart. Dropped so that no new write goes into a store that is
+  about to be replaced, and so that a device that starts behind and one that finds out while
+  running follow one path.
+
+## 8. Not known yet
+
+Each is settled by reading the code or by the CI proof of the step that depends on it.
+
+- How long startup and catch-up take on a large home.
+- Whether the Mac's service entry stays healthy after a re-launch in place, and whether the
+  socket files come back cleanly.
+- Whether records that point at a file by its path (`local-file-refs.json`) stay valid.
+- What an app that follows the list of changes sees after the catch-up. The new store has a new
+  change-list ID, which is the documented restart signal.
+- Whether the receive code can run for the personal store before the node serves. It needs the
+  node's `Host`, and the personal store opens before `Host` exists; the plan runs the read-back
+  right after `Host` is built and before startup returns.
+- Whether making startup wait for alternate-key lookups is a small change. If it is large it
+  becomes a step of its own.
+
+## 9. Plan
+
+Four changes, in order. Each is proven in CI on real nodes with synthetic data, each job under
+ten minutes, and every device in a proof holds one unsent change when it falls behind.
+
+| Step | Change | Proof | Status |
+|---|---|---|---|
+| 1 | A restored store keeps the device's own stream. The startup step for owned and received shared stores. Delete the in-process swap (`replace_store`, `replace_replica`, the swap in `shared_restore.rs`) and the refusal | `shared_database_proof`: a member that proposed, and a second owner device that wrote, each stopped and behind at restart. Same home and device ID, records equal the owner's, the unsent change arrives and is decided, the numbering continues | In progress |
+| 2 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: the same case for a second personal device | Not started |
+| 3 | The running device: mark, soft restart at once, the guard of section 5 | For all three kinds: the program is left running, falls behind, re-launches itself as the same process, and catches up; apps reconnect. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Not started |
+| 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
+
+Rules that bind the work: every database runs the personal database's code; no second path; no
+migration code; tests stay retired, so proof is the CI proof jobs; no local builds.
+
+Not in this plan: a margin on the relay (section 7), and any change to how often a snapshot is
+taken.
