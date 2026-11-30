@@ -6,6 +6,7 @@ use mutation_log::{
     admit, author_bundle, author_schema, data_record, BundleBody, Hex32, Operation, Role,
     SchemaBody, SignedEntry, StreamKind,
 };
+use relay_protocol::{LogRead, LogReadRequest, ReadItem};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -17,7 +18,8 @@ use crate::relay::RelayClient;
 
 impl Stage<'_> {
     /// The member proposes on a second device. One read by writer, with no device, returns the
-    /// proposals of both devices. Returns how many entries of the member the owner read.
+    /// proposals of both devices, and so do two pages of one entry. Returns how many entries of
+    /// the member the owner read.
     pub(super) async fn second_device(
         &self,
         root: &RelayClient,
@@ -40,6 +42,34 @@ impl Stage<'_> {
                 read.len(),
                 devices.len()
             ));
+        }
+        // Pages of one entry walk both devices: the cursor carries the device.
+        let mut paged = std::collections::BTreeSet::new();
+        let mut cursor = None;
+        for page in 1..=2 {
+            let answer = root
+                .call::<LogRead>(&LogReadRequest {
+                    database_id: root.database_hex.clone(),
+                    writer_key: Some(member.actor.node_key.to_hex()),
+                    cursor: cursor.take(),
+                    limit: Some(1),
+                    ..LogReadRequest::default()
+                })
+                .await?;
+            let [ReadItem::Entry(entry)] = answer.entries.as_slice() else {
+                return Err(format!(
+                    "grant union: page {page} of a read by writer with limit 1 has {} items",
+                    answer.entries.len()
+                ));
+            };
+            paged.extend(entry["device_id"].as_str().map(str::to_owned));
+            cursor = answer.cursor;
+        }
+        if paged != devices {
+            return Err(
+                "grant union: two pages of one entry did not walk both devices of the member"
+                    .into(),
+            );
         }
         Ok(read.len())
     }
