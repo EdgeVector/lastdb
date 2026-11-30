@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use mutation_log::{DatabaseId, NodeKey};
+use mutation_log::{DatabaseId, NodeKey, Operation};
 use relay_protocol::{
     AppendBody, Endpoint, LogAppend, LogAppendAnswer, LogRead, LogReadAnswer, LogReadRequest,
     LogStreams, LogStreamsAnswer, ReadItem,
@@ -63,12 +63,12 @@ pub(crate) struct AppState {
 impl AppState {
     pub(crate) async fn check_read(&self, db: &DatabaseId, caller: &NodeKey) -> ApiResult<()> {
         let grants = self.grants.lock().await;
-        gate::authorize_read(&grants, db, caller)
+        gate::admit(&grants, db, caller, Operation::Read)
     }
 
     pub(crate) async fn check_blob_put(&self, db: &DatabaseId, caller: &NodeKey) -> ApiResult<()> {
         let grants = self.grants.lock().await;
-        gate::authorize_blob_put(&grants, db, caller)
+        gate::admit(&grants, db, caller, Operation::BlobPut)
     }
 }
 
@@ -184,9 +184,7 @@ pub(crate) async fn log_streams(
         state.store.list_streams(&req.database_id, writer)
     } else {
         let grants = state.grants.lock().await;
-        if grants.birth(&db).is_none_or(|birth| birth.owner != caller) {
-            return Err(ApiError::forbidden("publisher"));
-        }
+        gate::admit(&grants, &db, &caller, Operation::ListStreams)?;
         state.store.heads.list(&req.database_id, None)
     };
     Ok(Json(LogStreamsAnswer { streams }))

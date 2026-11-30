@@ -4,12 +4,13 @@
 use std::collections::BTreeMap;
 
 use axum::Json;
-use mutation_log::{DatabaseId, NodeKey};
+use mutation_log::{DatabaseId, NodeKey, Operation};
 use relay_protocol::{LogAppendAnswer, ReadItem, SegmentAppend, SegmentRef};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::{ApiError, ApiResult};
+use crate::gate;
 use crate::handlers::AppState;
 use crate::presign;
 use crate::segment::{self, Appended, StoredSegment};
@@ -27,12 +28,7 @@ pub(crate) async fn append_segment(
     // until the item is stored, and the item is stored before the drop compares the heads.
     let _blob_guard = state.blob_lock.lock().await;
     let grants = state.grants.lock().await;
-    let birth = grants
-        .birth(db)
-        .ok_or_else(|| ApiError::forbidden("publisher"))?;
-    if birth.owner != *caller {
-        return Err(ApiError::forbidden("publisher"));
-    }
+    gate::admit(&grants, db, caller, Operation::DepositSegment)?;
     let appended = state
         .store
         .append_segment(&db.to_hex(), &caller.to_hex(), segment)

@@ -19,7 +19,9 @@ the blob sent again, and a slow uplink paid one replacement and then none.
 Fails unless the bin printed a JSON object as its last line with ok=true,
 grant_end_ok=true, ended_http_status=403, nongrantee_http_status=403, the grant checks
 (tampered_grant_refused, grant_without_end_refused, renew_until_ms_accepted),
-forged_entry_refused=true, upload_seconds / restore_seconds both under the limit, one download
+forged_entry_refused=true, the admission table (every caller of ADMISSION_CALLERS tried every
+operation of ADMISSION_OPERATIONS, and the relay answered HTTP 403 exactly where
+`mutation_log::admit` refuses), upload_seconds / restore_seconds both under the limit, one download
 report per blob (`blob_gets`), and a `Range` request on a presigned GET answered with HTTP 206 and
 exactly the bytes asked for (`range_get`).
 The limit is the `limit_seconds` the bin reports (its LASTDB_RELAY_PROBE_LIMIT_SECONDS),
@@ -63,14 +65,14 @@ def cleanup_problems(report: dict) -> list[str]:
     if cleanup.get("ok") is not True:
         return [f"cleanup failed: {cleanup.get('error')}"]
     found: list[str] = []
-    if cleanup.get("blobs_dropped") != report.get("blobs"):
-        found.append(
-            f"cleanup dropped {cleanup.get('blobs_dropped')!r} blobs, the run uploaded {report.get('blobs')!r}"
-        )
-    if cleanup.get("released_bytes") != report.get("bytes_uploaded"):
-        found.append(
-            f"cleanup released {cleanup.get('released_bytes')!r} bytes, the run uploaded {report.get('bytes_uploaded')!r}"
-        )
+    # The admitted `blob.put` calls of the admission table store blobs too.
+    admission = report.get("admission") if isinstance(report.get("admission"), dict) else {}
+    blobs = (report.get("blobs") or 0) + (admission.get("blobs") or 0)
+    uploaded = (report.get("bytes_uploaded") or 0) + (admission.get("bytes") or 0)
+    if cleanup.get("blobs_dropped") != blobs:
+        found.append(f"cleanup dropped {cleanup.get('blobs_dropped')!r} blobs, the run uploaded {blobs!r}")
+    if cleanup.get("released_bytes") != uploaded:
+        found.append(f"cleanup released {cleanup.get('released_bytes')!r} bytes, the run uploaded {uploaded!r}")
     for db in cleanup.get("databases") or []:
         back = db.get("readback") or {}
         listed = db.get("blobs_listed")
@@ -208,6 +210,42 @@ def slow_download_problems(report: dict) -> list[str]:
     return found
 
 
+ADMISSION_CALLERS = ("owner", "read", "submit", "write", "no_grant", "ended_write", "any_read")
+ADMISSION_OPERATIONS = ("read", "deposit_proposal", "deposit_direct", "blob_put", "trim", "blob_drop")
+
+
+def admission_cases(report: dict) -> dict[tuple[str, str], dict]:
+    admission = report.get("admission")
+    cases = admission.get("cases") if isinstance(admission, dict) else None
+    return {(c.get("caller"), c.get("operation")): c for c in cases or [] if isinstance(c, dict)}
+
+
+def admission_problems(report: dict) -> list[str]:
+    """Every caller tried every operation, and the relay answered each as `admit` said."""
+    cases = admission_cases(report)
+    found: list[str] = []
+    for caller in ADMISSION_CALLERS:
+        for operation in ADMISSION_OPERATIONS:
+            case = cases.get((caller, operation))
+            if case is None:
+                found.append(f"admission: no case for {caller} {operation}")
+            elif (case.get("http_status") == 403) == (case.get("admitted") is True):
+                found.append(f"admission: {caller} {operation}: the relay disagrees with admit: {case!r}")
+    return found
+
+
+def admission_lines(report: dict) -> list[str]:
+    """One `admission:` line per caller: what it was admitted to, and the rest (HTTP 403)."""
+    cases = admission_cases(report)
+    lines = []
+    for caller in ADMISSION_CALLERS:
+        mine = [(op, cases[(caller, op)]) for op in ADMISSION_OPERATIONS if (caller, op) in cases]
+        yes = ", ".join(f"{op} (HTTP {c.get('http_status')})" for op, c in mine if c.get("admitted"))
+        no = ", ".join(op for op, c in mine if not c.get("admitted"))
+        lines.append(f"admission: {caller}: admitted {yes or 'nothing'}; refused with HTTP 403: {no or 'nothing'}")
+    return lines
+
+
 TRUE_FIELDS = (
     "grant_end_ok",
     "tampered_grant_refused",
@@ -273,6 +311,7 @@ def main() -> int:
     report = last_json(Path(argv[0]))
     found = problems(report, expect_streams, blob_file_bytes, expect_trim)
     found += download_problems(report)
+    found += admission_problems(report)
     if expect_slow_download:
         found += slow_download_problems(report)
     if expect_cleanup:
@@ -290,7 +329,7 @@ def main() -> int:
         f"blob_file_stream={report.get('blob_file_stream')}"
     )
     print(line)
-    for blob in blob_lines(report) + download_lines(report):
+    for blob in blob_lines(report) + download_lines(report) + admission_lines(report):
         print(blob)
     if expect_cleanup or report.get("cleanup") is not None:
         print(cleanup_line(report))

@@ -127,19 +127,37 @@ impl GrantState {
 
     /// Add one grant entry. Grants only add, so order does not matter.
     pub fn apply_grant(&mut self, body: &GrantBody) {
-        match body.grantee {
+        self.raise(body.grantee, body.role, body.until_ms);
+    }
+
+    /// Add one grant as its three deciding values: the rule of [`Self::apply_grant`], for a
+    /// holder that keeps folded rows and not grant entries. Each `(grantee, role)` keeps the
+    /// latest end it was given.
+    pub fn raise(&mut self, grantee: Grantee, role: Role, until_ms: u64) {
+        match grantee {
             Grantee::Any => {
                 // Public grants are read only; `check_grant` refuses any other role.
-                if body.role == Role::Read {
-                    self.any = Some(self.any.map_or(body.until_ms, |end| end.max(body.until_ms)));
+                if role == Role::Read {
+                    self.any = Some(self.any.map_or(until_ms, |end| end.max(until_ms)));
                 }
             }
             Grantee::Member(key) => {
                 let ends = self.members.entry(key).or_default();
-                let end = ends.entry(body.role).or_insert(body.until_ms);
-                *end = (*end).max(body.until_ms);
+                let end = ends.entry(role).or_insert(until_ms);
+                *end = (*end).max(until_ms);
             }
         }
+    }
+
+    /// The folded rows: each `(grantee, role)` with the latest end of its grants. Feeding them
+    /// to [`Self::raise`] rebuilds this state.
+    pub fn rows(&self) -> impl Iterator<Item = (Grantee, Role, u64)> + '_ {
+        let any = self.any.map(|end| (Grantee::Any, Role::Read, end));
+        let members = self.members.iter().flat_map(|(key, ends)| {
+            ends.iter()
+                .map(|(role, end)| (Grantee::Member(*key), *role, *end))
+        });
+        any.into_iter().chain(members)
     }
 
     /// Union of every accepted publisher grant body.

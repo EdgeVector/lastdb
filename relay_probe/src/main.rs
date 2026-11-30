@@ -12,7 +12,9 @@
 //! Steps: signed append and read-back with ~300 MiB of blobs (each phase under the time limit), a
 //! grant that ends at its `until_ms` (403 after), member roles (403), never-granted calls (403), a
 //! grant with a changed signature or no `until_ms` (400), a grant with `renew_until_ms` (stored),
-//! and forged entries handed to the node's `evaluate`. It prints one JSON object as the last
+//! forged entries handed to the node's `evaluate`, and the admission table (`admission.rs`): every
+//! kind of caller tries every operation and the relay must answer as `mutation_log::admit` does,
+//! the one rule both relays call. It prints one JSON object as the last
 //! stdout line. Progress goes to stderr. Exit 0 only when every step passed.
 //!
 //! Further steps are opt-in: `LASTDB_RELAY_PROBE_STREAMS=true` proves `log.streams`,
@@ -24,6 +26,7 @@
 //! reports it under `cleanup`. A failed cleanup fails the run without replacing the first error.
 //! `LASTDB_RELAY_PROBE_CLEANUP=false` keeps the data (the reference_relay runs in CI).
 
+mod admission;
 mod blob_file;
 mod blob_stream;
 mod chain;
@@ -211,6 +214,7 @@ async fn prove(
         .and_then(|(_, entries)| entries.first())
         .ok_or("the reader got no second publisher stream")?;
     forge::prove(birth, first)?;
+    let admission = admission::prove(http, relay_url, ledger).await?;
 
     let (streams_steps, blob_file) = opt_in_steps(cli, http, relay_url, work, ledger).await?;
     let range_get = readback::range_get(&client, &up).await?;
@@ -241,6 +245,7 @@ async fn prove(
             "grant_without_end_refused": true,
             "renew_until_ms_accepted": true,
             "forged_entry_refused": true,
+            "admission": admission,
             "streams_read": back.streams.len(),
             "database_id": up.database_id.to_hex(),
             "streams_steps": streams_steps,

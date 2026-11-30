@@ -5,8 +5,9 @@
 //! author functions that sign them, **`AcceptEntry(E, S) → accept | pending | reject`**
 //! ([`evaluate`]) over Ed25519-signed device streams, and the grant book ([`GrantBook`]). It keeps
 //! no state of a database: the node holds the stream heads, the grants and the records in its own
-//! store (`lastdb_node`, `log_sync`) and calls these functions. Relays are untrusted transport;
-//! acceptance and authorization are node-side only. No clock and no I/O.
+//! store (`lastdb_node`, `log_sync`) and calls these functions. Relays are untrusted transport:
+//! which entries count is decided node-side only. What a caller may deposit, read and delete on
+//! a relay is one function, [`admit`], which every relay calls. No clock and no I/O.
 //!
 //! # Signed bytes
 //!
@@ -49,6 +50,7 @@
 #![warn(missing_docs)]
 
 mod accept;
+mod admission;
 mod auth;
 mod author;
 mod bundle;
@@ -70,6 +72,7 @@ pub use accept::{
     birth_proof_bytes, evaluate, position_of, stream_id_of, verify_birth_signature, AcceptContext,
     AcceptOutcome, PendingReason, RejectReason, StreamHead, LAMPORT_LIMIT,
 };
+pub use admission::{admit, Operation, Refused};
 pub use author::{
     author_birth, author_bundle, author_data, author_grant, author_heads, author_schema,
     author_snapshot, data_record, data_record_with_file, grant_renewing, grant_until, hash_of,

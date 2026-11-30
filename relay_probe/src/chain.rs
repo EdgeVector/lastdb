@@ -113,6 +113,17 @@ impl Publisher {
         })
     }
 
+    /// The `any` read grant, which outlasts the probe: every caller may read.
+    pub fn grant_any_read(&self, chain: &mut Chain) -> Result<SignedEntry, String> {
+        self.author(chain, |ctx, key| {
+            author_grant(
+                ctx,
+                key,
+                grant_until(Grantee::Any, Role::Read, proof_grant_end()),
+            )
+        })
+    }
+
     /// A submit grant that outlasts the probe.
     pub fn grant_submit(&self, chain: &mut Chain, member: NodeKey) -> Result<SignedEntry, String> {
         self.grant_until(chain, member, Role::Submit, proof_grant_end())

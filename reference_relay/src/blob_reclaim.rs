@@ -14,6 +14,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::Json;
+use mutation_log::Operation;
 use relay_protocol::{
     BlobDrop, BlobDropAnswer, BlobList, BlobListAnswer, BlobListed, StreamPosition,
 };
@@ -23,7 +24,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::gate;
 use crate::handlers::{authenticate, AppState};
 use crate::store::{is_hex64, require_hex64, Store};
-use crate::trim::{require_publisher, snapshot_entry, SnapshotName};
+use crate::trim::{snapshot_entry, SnapshotName};
 
 /// Blobs in one page of `blob/list`.
 const LIST_PAGE: usize = 1_000;
@@ -90,7 +91,7 @@ pub(crate) async fn blob_drop(
     let _trim_guard = state.trim_lock.lock().await;
     let _blob_guard = state.blob_lock.lock().await;
     let grants = state.grants.lock().await;
-    require_publisher(&grants, &db, &verified.node_key)?;
+    gate::admit(&grants, &db, &verified.node_key, Operation::BlobDrop)?;
     let read = |at: &StreamPosition| {
         state
             .store
