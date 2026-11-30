@@ -75,7 +75,7 @@ fn submit_lock(home: &Path, database_id: &str) -> Arc<tokio::sync::Mutex<()>> {
 fn replica(host: &Host, share: &RegisteredShare) -> Result<Arc<FoldDB>, ContributionError> {
     let id =
         Id::try_from(share.id.as_str().to_owned()).map_err(|_| ContributionError::Unavailable)?;
-    registered_share::receiver_store(host, &id).map_err(|_| ContributionError::Unavailable)
+    registered_share::request_store(host, &id).map_err(|_| ContributionError::Unavailable)
 }
 
 /// Name the expected record state by the stamp of the write that won the record

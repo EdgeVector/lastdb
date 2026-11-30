@@ -26,10 +26,20 @@ use crate::share_cache::{
 
 use super::{RegisteredShare, SNAPSHOT_ABSENT};
 
+/// The open store of the received database `id` as a request sees it: none while the
+/// database is held or its store is not open.
+pub(crate) fn request_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
+    match host.databases.find(id.as_str()) {
+        Some(Ok(database)) => Ok(Arc::clone(&database.store)),
+        Some(Err(_)) | None => Err(ShareCacheError::Unavailable),
+    }
+}
+
 /// The directory of the replica store, beside the registration.
 const REPLICA: &str = "replica";
 
-/// The open store of the received database `id`, from the table of the host.
+/// The open store of the received database `id`, from the table of the host, held or not:
+/// the sync of the database uses it.
 pub(crate) fn receiver_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
     host.databases
         .get(id.as_str())

@@ -106,28 +106,49 @@ pub(crate) async fn prepare_join(
         Ok(client) => personal::prepare_join(host, &client, database_id, owner, store).await,
         Err(error) => Err(error),
     };
-    prepared.unwrap_or_else(|error| {
+    let prepared = prepared.unwrap_or_else(|error| {
         tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "the snapshot of a database this node joins was not installed before its store opened");
         false
-    })
+    });
+    // The store opens on the snapshot before it is adopted. No request reaches it until the
+    // join ends: the node serves, so the table holds the database back.
+    if prepared {
+        host.databases.hold(database_id);
+    }
+    prepared
+}
+
+/// The join of `database_id` ended: it answers requests from here on.
+fn open_to_requests(host: &crate::host::Host, database_id: &str) {
+    use std::io::Write as _;
+    if host.databases.release(database_id) {
+        let _ = writeln!(
+            std::io::stdout().lock(),
+            "lastdbd: database {database_id} opens to requests"
+        );
+    }
 }
 
 /// After the store of a database that [`prepare_join`] prepared opened: adopt the snapshot.
+/// The database answers no request before this ends: the snapshot is adopted and the
+/// alternate-key lookups of the store are ready, as after any catch-up.
 pub(crate) async fn finish_join(host: &crate::host::Host, database_id: &str) {
-    let Some(base) = relay_base_url(&host.home) else {
-        return;
-    };
-    match relay::RelayClient::for_host(host, &base) {
+    let client = relay_base_url(&host.home)
+        .ok_or_else(|| "cloud sync is not connected".to_owned())
+        .and_then(|base| relay::RelayClient::for_host(host, &base));
+    match client {
         Ok(client) => personal::start_joined(host, &client, database_id).await,
         Err(error) => {
             tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "a database this node joined has no relay client to adopt its snapshot");
         }
     }
+    open_to_requests(host, database_id);
 }
 
 /// The store of a database that [`prepare_join`] prepared does not open: remove what it wrote.
 pub(crate) fn abandon_join(host: &crate::host::Host, database_id: &str, store: &Path) {
     personal::abandon_join(host, database_id, store);
+    host.databases.release(database_id);
 }
 pub use spawn::spawn;
 pub use wake::request_wake;
@@ -195,8 +216,15 @@ pub(crate) fn publish_row(database_id: &str, signed_log: bool) -> serde_json::Va
     publish_state::row(database_id, signed_log)
 }
 
-/// The store of `database_id`, when it is a database of this node's registry: one this
-/// node made or joined as an owner.
+/// The open store of the database `database_id` for its sync, whether it answers requests
+/// yet or not.
+pub(crate) fn sync_store(host: &crate::host::Host, database_id: &str) -> Option<Arc<FoldDB>> {
+    let database = host.databases.get(database_id)?;
+    Some(Arc::clone(&database.store))
+}
+
+/// The store of `database_id` as a request sees it, when it is a database of this node's
+/// registry: one this node made or joined as an owner.
 pub(crate) fn store_for(host: &crate::host::Host, database_id: &str) -> Option<Arc<FoldDB>> {
     host.registry_store(database_id).ok().flatten()
 }

@@ -5,7 +5,7 @@
 //! the cause, the status of the node shows it, and the next start opens it again. The rule is
 //! the same for every database, the default one included.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::Database;
@@ -23,7 +23,7 @@ impl std::fmt::Display for Unavailable {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "database {} is unavailable on this node: {}; the node opens it again when it starts",
+            "database {} is unavailable on this node: {}",
             self.id, self.error
         )
     }
@@ -34,6 +34,9 @@ impl From<Unavailable> for String {
         unavailable.to_string()
     }
 }
+
+/// What a request to a held database is told.
+const HELD: &str = "it takes the newest snapshot of the database; ask again in a moment";
 
 enum Slot {
     Open(Arc<Database>),
@@ -46,6 +49,8 @@ pub(crate) struct Table {
     rows: RwLock<HashMap<String, Slot>>,
     /// Why a registry could not be listed at the start, when one could not.
     listing_error: Option<String>,
+    /// The databases that are open and do not answer requests yet: each takes a snapshot.
+    held: RwLock<HashSet<String>>,
 }
 
 impl Table {
@@ -55,6 +60,7 @@ impl Table {
             default_id: default_id.to_owned(),
             rows: RwLock::new(HashMap::new()),
             listing_error,
+            held: RwLock::new(HashSet::new()),
         }
     }
 
@@ -73,20 +79,59 @@ impl Table {
         })
     }
 
-    /// The database `id`: open, or why it is not. `None` when the table does not hold it.
+    /// The database `id` as a request sees it: open, or why it does not answer. `None` when
+    /// the table does not hold it. A database that is held answers no request: its store is
+    /// open, and it is not caught up yet.
     pub(crate) fn find(&self, id: &str) -> Option<Result<Arc<Database>, Unavailable>> {
+        let refused = |error: String| Unavailable {
+            id: id.to_owned(),
+            error,
+        };
+        if self.is_held(id) {
+            return Some(Err(refused(HELD.to_owned())));
+        }
         self.read().get(id).map(|slot| match slot {
             Slot::Open(database) => Ok(Arc::clone(database)),
-            Slot::Failed(error) => Err(Unavailable {
-                id: id.to_owned(),
-                error: error.clone(),
-            }),
+            Slot::Failed(error) => Err(refused(format!(
+                "{error}; the node opens it again when it starts"
+            ))),
         })
     }
 
-    /// The open database `id`.
+    /// The open database `id`, held or not. The sync of the database uses it; a request
+    /// uses [`Self::find`].
     pub(crate) fn get(&self, id: &str) -> Option<Arc<Database>> {
-        self.find(id).and_then(Result::ok)
+        match self.read().get(id) {
+            Some(Slot::Open(database)) => Some(Arc::clone(database)),
+            Some(Slot::Failed(_)) | None => None,
+        }
+    }
+
+    /// From now on the database `id` answers no request, until [`Self::release`]. A join
+    /// calls it before the store opens on an installed snapshot, so no request reaches the
+    /// store before it is adopted and its lookups are ready.
+    pub(crate) fn hold(&self, id: &str) {
+        let mut held = match self.held.write() {
+            Ok(held) => held,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        held.insert(id.to_owned());
+    }
+
+    /// The database `id` answers requests again. `true` when it was held.
+    pub(crate) fn release(&self, id: &str) -> bool {
+        let mut held = match self.held.write() {
+            Ok(held) => held,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        held.remove(id)
+    }
+
+    fn is_held(&self, id: &str) -> bool {
+        match self.held.read() {
+            Ok(held) => held.contains(id),
+            Err(poisoned) => poisoned.into_inner().contains(id),
+        }
     }
 
     /// Add a database that the one open opened. One that is already open under the id stays.
