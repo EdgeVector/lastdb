@@ -1,0 +1,127 @@
+//! The catch-up mark of a database and what is kept beside it while its store is replaced.
+
+use std::path::{Path, PathBuf};
+
+use fold_db::storage::disk_backup::accepted::{Entry, EntryFile, LocalEntry, OwnStream};
+use serde::{Deserialize, Serialize};
+
+use super::super::snapshot_manifest as manifest;
+use super::super::snapshot_state::file_of;
+use crate::profile::private_fs as disk;
+
+/// The mark of a database that is behind, beside its sync state.
+const MARK: &str = "restore-pending";
+/// The folder of the unsent entries of this device's own stream, kept while the store is replaced.
+pub(super) const KEPT: &str = "restore-own";
+/// The mark holds a member's rows of its own proposals, so it is not small.
+const MARK_LIMIT: usize = 64 << 20;
+/// A signed entry of the spool, read back from the kept folder.
+const ENTRY_LIMIT: usize = 8 << 20;
+
+/// Where the catch-up of a database stands.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub(super) enum Mark {
+    /// The database is behind. The next start restores it. `cause` is why the last start
+    /// did not, at `at_ms`.
+    Behind {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<String>,
+        at_ms: u64,
+    },
+    /// The own stream is kept and the store is being replaced by the snapshot.
+    Replacing {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own: Option<Own>,
+    },
+    /// The restored store holds the own stream again. Its entries through `through` are still
+    /// to be applied.
+    Applying { through: u64 },
+}
+
+/// This device's own stream of a database, as its store held it before the snapshot replaced it.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Own {
+    /// The newest entry this device signed.
+    pub(super) head: LocalEntry,
+    /// The spool position the relay confirmed.
+    pub(super) sent: u64,
+    /// The entries after `sent`. Their bytes are in the kept folder.
+    pub(super) unsent: Vec<Unsent>,
+    /// A member's rows of its own proposals, by idempotency key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) mine: Vec<(String, Vec<u8>)>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Unsent {
+    pub(super) sequence: u64,
+    /// SHA-256 and length of the sealed file the entry names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) file: Option<(String, u64)>,
+}
+
+impl Own {
+    /// The stream as the store takes it: the kept entries with their bytes.
+    pub(super) fn stream(&self, dir: &Path) -> Result<OwnStream, String> {
+        let mut unsent = Vec::with_capacity(self.unsent.len());
+        for entry in &self.unsent {
+            let signed = disk::read_limited(&entry_path(dir, entry.sequence), ENTRY_LIMIT)
+                .ok()
+                .flatten()
+                .ok_or("a kept entry of this device's own stream is missing")?;
+            unsent.push(Entry {
+                sequence: entry.sequence,
+                signed,
+                file: entry.file.as_ref().map(|(sha256, bytes)| EntryFile {
+                    path: file_path(dir, entry.sequence),
+                    sha256: sha256.clone(),
+                    bytes: *bytes,
+                }),
+            });
+        }
+        Ok(OwnStream {
+            head: self.head.clone(),
+            sent: self.sent,
+            unsent,
+        })
+    }
+}
+
+pub(super) fn entry_path(dir: &Path, sequence: u64) -> PathBuf {
+    dir.join(format!("{sequence:020}.entry"))
+}
+
+pub(super) fn file_path(dir: &Path, sequence: u64) -> PathBuf {
+    dir.join(format!("{sequence:020}.bin"))
+}
+
+pub(super) fn now_ms() -> u64 {
+    crate::log_sync::chain_grant::now_ms()
+}
+
+pub(super) fn read_mark(home: &Path, database_id: &str) -> Result<Option<Mark>, String> {
+    let bytes = disk::read_limited(&file_of(home, database_id, MARK), MARK_LIMIT)
+        .map_err(|error| format!("the catch-up mark of this database cannot be read: {error}"))?;
+    bytes
+        .map(|bytes| {
+            serde_json::from_slice(&bytes)
+                .map_err(|_| "the catch-up mark of this database is not valid".to_owned())
+        })
+        .transpose()
+}
+
+pub(super) fn write_mark(home: &Path, database_id: &str, mark: &Mark) -> Result<(), String> {
+    let bytes = serde_json::to_vec(mark).map_err(|_| "cannot encode the catch-up mark")?;
+    disk::write_private(&file_of(home, database_id, MARK), &bytes)
+        .map_err(|error| format!("the catch-up mark of this database cannot be written: {error}"))
+}
+
+/// The catch-up ended: the mark goes, then what was kept for it.
+pub(super) fn clear(home: &Path, database_id: &str) -> Result<(), String> {
+    disk::remove_private(&file_of(home, database_id, MARK)).map_err(|error| {
+        format!("the catch-up mark of this database cannot be removed: {error}")
+    })?;
+    let _ = manifest::remove_tree(&file_of(home, database_id, KEPT));
+    Ok(())
+}

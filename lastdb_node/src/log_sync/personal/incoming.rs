@@ -33,8 +33,11 @@ use super::body::{self, Change, RecordFile};
 use super::database::GrantSource;
 use super::verify::{self, Verdict};
 use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
-use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
+use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
+
+mod own;
+pub(super) use own::{apply_spooled, reads_behind};
 
 /// What one run applied.
 #[derive(Default)]
@@ -53,8 +56,6 @@ pub(super) struct Applied {
 
 /// The most listings of one shared database turn.
 const PASSES: usize = 4;
-/// The spool is read this many entries at a time.
-const SPOOL_PAGE: u32 = 90;
 
 /// One stream being read.
 struct Cursor {
@@ -130,108 +131,6 @@ pub(super) async fn run(
     }
     merge(ctx, client, &mut cursors, &mut applied).await?;
     Ok(applied)
-}
-
-/// True when a stream that a turn of this database reads stands below what the relay kept after
-/// a snapshot: the read of its next entry answers 410. Nothing is applied. It asks for the
-/// stream heads, and for one entry of each stream this store is behind on.
-pub(super) async fn reads_behind(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool, String> {
-    let streams = match ctx.grants {
-        GrantSource::StoreRows => member_streams::list(ctx, client).await?.streams,
-        GrantSource::OwnerOnly => client.streams(&ctx.database_id, &ctx.node_hex).await?,
-    };
-    let read: Vec<&RelayStream> = streams
-        .iter()
-        .filter(|stream| {
-            !(stream.is(&ctx.node_hex, &ctx.device_hex)
-                || stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
-                || stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex))
-        })
-        .collect();
-    let names: Vec<String> = read.iter().map(|stream| stream.row()).collect();
-    let heads = ctx
-        .store
-        .mutation_manager()
-        .replay_stream_heads(&names)
-        .await
-        .map_err(|error| format!("the stream heads could not be read: {error}"))?;
-    for (stream, head) in read.iter().zip(heads) {
-        if head.as_ref().is_some_and(|held| held.frozen) {
-            continue;
-        }
-        let held = head.map_or(0, |held| held.seq);
-        if stream.head_seq <= held {
-            continue;
-        }
-        let next = client
-            .read(
-                &ctx.database_id,
-                &stream.writer,
-                Some(&stream.device_id),
-                held + 1,
-                None,
-                1,
-            )
-            .await;
-        match next {
-            Err(error) if error.contains(BEHIND_THE_TRIM) => return Ok(true),
-            Err(error) => return Err(error),
-            Ok(_) => {}
-        }
-    }
-    Ok(false)
-}
-
-/// Apply the entries of this device's own stream that its spool holds after the own head row,
-/// through `through`, as the entries of any stream are applied: verified against the head
-/// row, with the stamp of the entry, and the head row moves with each. A store restored from
-/// another device's snapshot holds the spool again and not yet what its entries wrote.
-pub(super) async fn apply_spooled(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    through: u64,
-) -> Result<(), String> {
-    let mut cursor = Cursor {
-        // Nothing is read from the relay: the range is empty.
-        reader: StreamReader::new(&ctx.node_hex, &ctx.device_hex, 1, Some(0)),
-        name: ctx.own_stream.clone(),
-        head: ctx.own_head().await?,
-        spooled: None,
-    };
-    let mut applied = Applied::default();
-    loop {
-        let after = cursor.head.as_ref().map_or(0, |head| head.seq);
-        if after >= through || cursor.head.as_ref().is_some_and(|head| head.frozen) {
-            return Ok(());
-        }
-        let runtime = std::sync::Arc::clone(&ctx.runtime);
-        let page = tokio::task::spawn_blocking(move || runtime.accepted_prefix(after, SPOOL_PAGE))
-            .await
-            .map_err(|_| "the spool reader stopped".to_owned())?
-            .map_err(|error| format!("the spool of this device could not be read: {error:?}"))?;
-        if page.items.is_empty() {
-            return Err(
-                "the spool holds fewer entries of this device than its stream names".into(),
-            );
-        }
-        for item in page.items {
-            if item.sequence > through {
-                return Ok(());
-            }
-            let entry: SignedEntry = serde_json::from_slice(&item.signed)
-                .map_err(|_| "a spool entry is not a signed entry of this device".to_owned())?;
-            cursor.spooled = item.file.map(|file| file.path);
-            if !apply_entry(ctx, client, &mut cursor, &entry, &mut applied).await? {
-                return Err(
-                    "an entry this device signed cites an entry the restored store does not hold yet"
-                        .into(),
-                );
-            }
-            if cursor.head.as_ref().is_some_and(|head| head.frozen) {
-                return Ok(());
-            }
-        }
-    }
 }
 
 /// Apply what the relay holds of a shared database: the owner's streams, then the

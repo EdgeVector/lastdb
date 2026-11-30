@@ -38,9 +38,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fold_db::fold_db_core::mutation_manager::LogRow;
-use fold_db::storage::disk_backup::accepted::{Entry, EntryFile, LocalEntry, OwnStream};
 use mutation_log::entry_hash;
-use serde::{Deserialize, Serialize};
 
 use super::snapshot_entry::SnapshotStream;
 use super::snapshot_manifest as manifest;
@@ -48,24 +46,16 @@ use super::snapshot_restore::{adopt, install_database_snapshot, SnapshotBase};
 use super::snapshot_state::file_of;
 use super::{cited, incoming, Ctx, SyncDatabase};
 use crate::host::Host;
-use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
-use crate::profile::private_fs as disk;
+use crate::log_sync::relay::{RelayClient, BEHIND_THE_TRIM};
 use crate::registered_share::{self, RegisteredShare};
 
-/// The mark of a database that is behind, beside its sync state.
-const MARK: &str = "restore-pending";
-/// The folder of the unsent entries of this device's own stream, kept while the store is replaced.
-const KEPT: &str = "restore-own";
-/// The mark holds a member's rows of its own proposals, so it is not small.
-const MARK_LIMIT: usize = 64 << 20;
-/// A signed entry of the spool, read back from the kept folder.
-const ENTRY_LIMIT: usize = 8 << 20;
-/// A sealed file of the spool, read back from the kept folder.
-const FILE_LIMIT: usize = 64 << 20;
+mod keep;
+mod mark;
+use keep::keep;
+use mark::{clear, now_ms, read_mark, write_mark, Mark, Own, KEPT};
+
 /// How long a start waits for the relay to say whether a database is behind.
 const ASK: Duration = Duration::from_secs(5);
-/// The spool is read this many entries at a time.
-const PAGE: u32 = 90;
 /// Signed-log rows staged in one commit.
 const ROWS: usize = 500;
 
@@ -78,117 +68,9 @@ pub(super) enum Place<'a> {
     Member(&'a RegisteredShare),
 }
 
-/// Where the catch-up of a database stands.
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "phase", rename_all = "snake_case")]
-enum Mark {
-    /// The database is behind. The next start restores it. `cause` is why the last start
-    /// did not, at `at_ms`.
-    Behind {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cause: Option<String>,
-        at_ms: u64,
-    },
-    /// The own stream is kept and the store is being replaced by the snapshot.
-    Replacing {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        own: Option<Own>,
-    },
-    /// The restored store holds the own stream again. Its entries through `through` are still
-    /// to be applied.
-    Applying { through: u64 },
-}
-
-/// This device's own stream of a database, as its store held it before the snapshot replaced it.
-#[derive(Clone, Serialize, Deserialize)]
-struct Own {
-    /// The newest entry this device signed.
-    head: LocalEntry,
-    /// The spool position the relay confirmed.
-    sent: u64,
-    /// The entries after `sent`. Their bytes are in the kept folder.
-    unsent: Vec<Unsent>,
-    /// A member's rows of its own proposals, by idempotency key.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    mine: Vec<(String, Vec<u8>)>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct Unsent {
-    sequence: u64,
-    /// SHA-256 and length of the sealed file the entry names.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    file: Option<(String, u64)>,
-}
-
-impl Own {
-    /// The stream as the store takes it: the kept entries with their bytes.
-    fn stream(&self, dir: &Path) -> Result<OwnStream, String> {
-        let mut unsent = Vec::with_capacity(self.unsent.len());
-        for entry in &self.unsent {
-            let signed = disk::read_limited(&entry_path(dir, entry.sequence), ENTRY_LIMIT)
-                .ok()
-                .flatten()
-                .ok_or("a kept entry of this device's own stream is missing")?;
-            unsent.push(Entry {
-                sequence: entry.sequence,
-                signed,
-                file: entry.file.as_ref().map(|(sha256, bytes)| EntryFile {
-                    path: file_path(dir, entry.sequence),
-                    sha256: sha256.clone(),
-                    bytes: *bytes,
-                }),
-            });
-        }
-        Ok(OwnStream {
-            head: self.head.clone(),
-            sent: self.sent,
-            unsent,
-        })
-    }
-}
-
-fn entry_path(dir: &Path, sequence: u64) -> PathBuf {
-    dir.join(format!("{sequence:020}.entry"))
-}
-
-fn file_path(dir: &Path, sequence: u64) -> PathBuf {
-    dir.join(format!("{sequence:020}.bin"))
-}
-
-fn now_ms() -> u64 {
-    crate::log_sync::chain_grant::now_ms()
-}
-
 /// True when `error`, of a turn of a database, is a read behind what the relay kept.
 pub(super) fn behind(error: &str) -> bool {
     error.contains(BEHIND_THE_TRIM)
-}
-
-fn read_mark(home: &Path, database_id: &str) -> Result<Option<Mark>, String> {
-    let bytes = disk::read_limited(&file_of(home, database_id, MARK), MARK_LIMIT)
-        .map_err(|error| format!("the catch-up mark of this database cannot be read: {error}"))?;
-    bytes
-        .map(|bytes| {
-            serde_json::from_slice(&bytes)
-                .map_err(|_| "the catch-up mark of this database is not valid".to_owned())
-        })
-        .transpose()
-}
-
-fn write_mark(home: &Path, database_id: &str, mark: &Mark) -> Result<(), String> {
-    let bytes = serde_json::to_vec(mark).map_err(|_| "cannot encode the catch-up mark")?;
-    disk::write_private(&file_of(home, database_id, MARK), &bytes)
-        .map_err(|error| format!("the catch-up mark of this database cannot be written: {error}"))
-}
-
-/// The catch-up ended: the mark goes, then what was kept for it.
-fn clear(home: &Path, database_id: &str) -> Result<(), String> {
-    disk::remove_private(&file_of(home, database_id, MARK)).map_err(|error| {
-        format!("the catch-up mark of this database cannot be removed: {error}")
-    })?;
-    let _ = manifest::remove_tree(&file_of(home, database_id, KEPT));
-    Ok(())
 }
 
 /// A turn of a running node read behind what the relay kept: leave the mark for the next start.
@@ -306,19 +188,18 @@ async fn prepare(
             "{BEHIND_THE_TRIM}: the relay holds no snapshot of this database"
         ));
     };
-    let own = match kept {
-        Some(own) => own,
-        None => {
-            if ctx.node_hex != ctx.publisher_hex {
-                streams.extend(client.streams(id, &ctx.node_hex).await?);
-            }
-            let relay = streams
-                .iter()
-                .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex));
-            let own = keep(ctx, relay).await?;
-            write_mark(home, id, &Mark::Replacing { own: own.clone() })?;
-            own
+    let own = if let Some(own) = kept {
+        own
+    } else {
+        if ctx.node_hex != ctx.publisher_hex {
+            streams.extend(client.streams(id, &ctx.node_hex).await?);
         }
+        let relay = streams
+            .iter()
+            .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex));
+        let own = keep(ctx, relay).await?;
+        write_mark(home, id, &Mark::Replacing { own: own.clone() })?;
+        own
     };
     if let Some(own) = &own {
         let covered = base.through_of(&ctx.own_stream).unwrap_or(0);
@@ -331,85 +212,6 @@ async fn prepare(
         }
     }
     Ok((base, own))
-}
-
-/// Step 2: copy this device's own stream out of the store that the snapshot replaces. `None`
-/// when the device signed no entry of the database. `relay` is the relay's head of the stream.
-/// A device whose stream the relay does not hold as the device left it is refused.
-async fn keep(ctx: &Ctx<'_>, relay: Option<&RelayStream>) -> Result<Option<Own>, String> {
-    const CANNOT: &str = "this device cannot continue its stream on this database";
-    let head = ctx
-        .store
-        .mutation_manager()
-        .local_stream_head()
-        .await
-        .map_err(|error| format!("{CANNOT}: {error}"))?;
-    let Some(head) = head else {
-        return Ok(None);
-    };
-    let status = ctx.runtime.accepted_status();
-    if status.gap || status.head != head.seq {
-        return Err(format!(
-            "{CANNOT}: its spool ends at entry {} and the newest entry it signed is {}",
-            status.head, head.seq
-        ));
-    }
-    let relay_seq = relay.map_or(0, |stream| stream.head_seq);
-    if relay_seq < status.acked || relay_seq > head.seq {
-        return Err(format!(
-            "{CANNOT}: the relay holds its entries through {relay_seq}, and the device sent \
-             them through {} and signed them through {}",
-            status.acked, head.seq
-        ));
-    }
-    if let (Some(row), Some(relay)) = (ctx.own_head().await?, relay) {
-        if row.seq == relay.head_seq && row.hash != relay.head_hash {
-            return Err(format!(
-                "{CANNOT}: the relay's head of this device's stream, entry {}, is not the entry \
-                 in the device's own head row",
-                row.seq
-            ));
-        }
-    }
-    let dir = file_of(&ctx.host.home, &ctx.database_id, KEPT);
-    manifest::remove_tree(&dir)
-        .and_then(|()| std::fs::create_dir_all(dir.parent().unwrap_or(&dir)))
-        .and_then(|()| manifest::reserve_destination(&dir))
-        .map_err(|error| format!("the own stream of this database cannot be kept: {error}"))?;
-    let failed = |error: std::io::Error| format!("an unsent entry cannot be kept: {error}");
-    let mut unsent = Vec::new();
-    let mut after = status.acked;
-    while after < head.seq {
-        let runtime = Arc::clone(&ctx.runtime);
-        let page = tokio::task::spawn_blocking(move || runtime.accepted_prefix(after, PAGE))
-            .await
-            .map_err(|_| "the spool reader stopped".to_owned())?
-            .map_err(|error| format!("the spool of this device could not be read: {error:?}"))?;
-        if page.items.is_empty() {
-            return Err(format!(
-                "{CANNOT}: its spool holds no entry after {after}, and the stream ends at {}",
-                head.seq
-            ));
-        }
-        for item in page.items {
-            disk::write_private(&entry_path(&dir, item.sequence), &item.signed).map_err(failed)?;
-            if let Some(file) = &item.file {
-                let sealed = std::fs::read(&file.path).map_err(failed)?;
-                disk::write_private(&file_path(&dir, item.sequence), &sealed).map_err(failed)?;
-            }
-            unsent.push(Unsent {
-                sequence: item.sequence,
-                file: item.file.map(|file| (file.sha256, file.bytes)),
-            });
-            after = item.sequence;
-        }
-    }
-    Ok(Some(Own {
-        head,
-        sent: status.acked,
-        unsent,
-        mine: cited::mine_rows(&ctx.store).await?,
-    }))
 }
 
 /// Steps 3 to 5: put the installed snapshot in the place of the store, adopt it with the kept
