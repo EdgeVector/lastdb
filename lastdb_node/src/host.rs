@@ -201,6 +201,15 @@ impl Host {
         self.keypair.public_key_base64()
     }
 
+    /// The folder of every store this host holds open: the personal store, each owned store
+    /// and each received store that was opened.
+    pub async fn store_folders(&self) -> Vec<PathBuf> {
+        let mut stores = vec![Arc::clone(&self.db)];
+        stores.extend(self.owned.open_stores());
+        stores.extend(self.received.lock().await.values().cloned());
+        stores.iter().filter_map(|store| store.folder()).collect()
+    }
+
     /// Flush signed-log receiver stores before the owned sibling stores.
     pub async fn shutdown_received_databases(&self) -> Result<(), String> {
         let stores: Vec<Arc<FoldDB>> = {

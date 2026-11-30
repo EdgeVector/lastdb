@@ -237,5 +237,33 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
     print(f"8e. member A and the second publisher device started behind, each with one unsent entry, and kept "
           f"their own streams: on the relay before {before}, after the unsent entry {arrived}, after the next {after}",
           flush=True)
+    again = after_the_second_open(pub, pub2, a, nodes, kit, seq)
     return {"snapshot_seq": seq, "stream_before": before, "stream_after_unsent": arrived,
-            "stream_after_next": after, "device_ids": devices, "catch_up": stopped}
+            "stream_after_next": after, "device_ids": devices, "catch_up": stopped, "after_the_second_open": again}
+
+
+def after_the_second_open(pub, pub2, a, nodes, kit, seq):
+    """8e, after it. The two nodes that opened their stores twice in one start go on as any node does.
+
+    Each caught up in a start that closed every store and opened them again in the same process. Neither
+    was restarted since. The owner device takes the snapshot of the database and sweeps the relay, which
+    uses the node's one snapshot lane, its guard for cloud work and its sweep counters; the member
+    proposes; and the turns after it run: every node holds what both wrote next, and none falls behind.
+    """
+    starts = {device.name: boots(device) for device in nodes}
+    cli(pub2, "backup", "snapshot", "--database", pub.db, "--wait")
+    taken = known(pub2)
+    require(taken and taken.get("state") == "published" and taken.get("snapshot_seq", 0) > seq,
+            f"the second publisher device did not publish the next snapshot after {seq}: {taken!r}")
+    reclaim = cli(pub2, "backup", "reclaim", "--database", pub.db, "--wait")
+    kit.proposals["a-create-k6b"] = (a, a.propose("create", "k6b", {"id": "k6b", "note": "a6b"}, {"type": "absent"}))
+    kit.settle({"a-create-k6b": kit.proposals["a-create-k6b"]}, {"a-create-k6b": "published"})
+    write(pub2, kit.schema, "w6b", "pub2-after-its-snapshot")
+    kit.converge(nodes, "k6b", "a6b", a.key, a.key)
+    kit.converge(nodes, "w6b", "pub2-after-its-snapshot", pub.key, pub.key)
+    require({device.name: boots(device) for device in nodes} == starts,
+            f"a node started again after the snapshot of the second publisher device: {starts!r}")
+    print(f"8e. after the second open in one process: the second publisher device published snapshot "
+          f"{taken['snapshot_seq']} over {taken.get('streams')} streams and swept ({reclaim!r}); member A proposed and "
+          "was decided; every node holds both, and none started again", flush=True)
+    return {"snapshot_seq": taken["snapshot_seq"], "streams": taken.get("streams"), "reclaim": reclaim}

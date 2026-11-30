@@ -113,7 +113,8 @@ The steps:
    way by the next start. The mark holds what the adopt checks the store against, so nothing
    is downloaded twice. No store is closed and opened again under a program that serves. Every
    database that is behind at a start is prepared in that start, so one reopen moves all of
-   them in.
+   them in. Before it opens a store again, the start waits until nothing holds a closed store
+   (section 3a).
 5. **Adopt.** Open the new store. Put the own stream back: the spool starts at the device's
    confirmed position with the unsent entries queued again, the same bytes and the same numbers,
    never re-signed. Signing continues from the device's own newest entry, never from `P`.
@@ -130,6 +131,36 @@ The steps:
    declared key is ready at once. The node prints `lastdbd: catch-up of <database>: lookups`.
 
 The normal sender then sends the unsent entries. Nothing about them is special.
+
+## 3a. The second open in one process
+
+Step 4 opens every store a second time in the process that closed it. A new process starts
+with nothing in memory; this one does not. The audit of 2026-11-30 read what the first open
+and the first pass of the startup step leave behind, and what the second open meets. Nothing
+is served between the two: no socket listens, no background job runs, no sync turn runs.
+
+| State that outlives a store | What the second open meets |
+|---|---|
+| The lock of each store folder (`disk-run/LOCK`, `disk-cas/LOCK`, `local/alt-keys/LOCK`), held until the last handle on the store drops | **Was a defect.** The close flushes, but a handle can outlive it: a cleanup step that was pending when the store opened runs beside the store and holds it for one step, and the follower of the alternate keys holds it to the end of its step. A store opened again while one was held either failed to open (the node exited), lost its alternate keys until the next start (the sidecar did not open, which is only logged), or, for a store being replaced, left the old store running on a folder whose files had been moved away. Now the start looks at every lock and waits until none is held (`snapshot_move::released`, at most 30 seconds). If one stays held, the node restarts in place: a new process holds nothing. `move_in` refuses a store that is held |
+| The author of each owned shared database, by home and database (`database_author.rs`) | Replaced: each open of the store registers a new author. A device that joined binds the birth again in the second pass (`owned_start`) |
+| The author of the personal database | Not kept: each open makes it |
+| Turn locks, by home and database (`engine.rs`) | Reused. The first pass let go of each one when it returned |
+| Sweep refusal counters, the refused-snapshot memory, the publish slots, the snapshot lane, the guard for cloud work, the submit locks, the writer watch of the TTL sweep | Empty. Only a sync turn, a background job or a request touches them, and none ran |
+| The wake flag | A wake left set makes the first turn run at once, which it does anyway |
+| The mark of a move that waits (`snapshot_move.rs`), the request for a soft restart | Taken by the start between the two opens |
+| The hold of an updater (`prepare-stop`) | Not set: only a request sets it |
+| The HTTP client, the relay environment, the device id, the start time, logging, the crash hook | Made once for the process and meant to be shared |
+| Signal handlers, the sockets, the worker pools, the background jobs | Made after the last open, once |
+| Tasks of the first stores: the follower of the alternate keys, the cleanup worker, the merge thread | Each ends when its store is gone. The wait above is what proves it |
+
+The proofs hold every kind to this: a start that catches up prints that every store closed
+and opens again exactly once, and no line that says a store was held. A node that opened its
+stores twice in one start then goes on without a restart: it writes and sends, an owner
+device takes the next snapshot and sweeps the relay, and the turns after it leave every node
+equal (`shared_database_proof` step 8e, `personal_database_proof` step 16c).
+
+Not proven: the case in which a store stays held. No CI case holds a store past its close;
+the wait and the restart in place that follows it are read, not run.
 
 ## 4. A running device: soft restart
 
@@ -156,9 +187,11 @@ Rules for the re-launch:
 - It does not happen while `lastdb upgrade` holds writes for a stop (`prepare-stop`). The mark
   stays, and the program restarts once the hold ends.
 
-Why not close and reopen everything inside the running program: too much state outlives the
-stores (author bindings, turn locks, sweep counters, the cloud work guard), and one leftover
-hold on a store makes the reopen fail. That is harder to prove correct than a fresh start.
+Why a running program does not close and reopen its stores in place: it serves. Requests and
+sync turns hold stores, and state built by them outlives a store (author bindings, sweep
+counters, the cloud work guard). A fresh start has none of it. The start itself does open its
+stores twice in one process (section 3, step 4), because it serves nothing yet; section 3a
+lists what that second open meets.
 
 **How many re-launches.** A device that was stopped when it fell behind re-launches never: its
 start catches up and serves. A running device re-launches once, when it reads behind. A
@@ -282,6 +315,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 | 3 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: a second personal device, stopped and behind, and running and behind | Done (#2009) |
 | 3b | One mechanism for every kind: the snapshot moves in only before a store opens (`snapshot_move.rs`), the start hands over with a re-launch for every kind, and the in-host close, move and reopen (`install_store`, `install_replica`) is deleted | Both proofs print the phases of the mark and the re-launches of a stopped and a running device of each kind side by side and fail when they differ | Done (this change) |
 | 3d | The start opens the stores again in the same process to move a snapshot in, in place of a second re-launch: a stopped device re-launches never, a running one once | The side-by-side trail of both proofs: 0 re-launches stopped, 1 running, 1 joined, for every kind | Done (this change) |
+| 3e | The second open in one process waits until nothing holds a closed store, and restarts in place when one stays held (section 3a) | Both proofs: every kind opens its stores again exactly once and reports none held; a node that did so writes, sends, takes a snapshot and sweeps without a restart | Done (this change) |
 | 3c | Startup waits for the alternate-key lookups of a store that a snapshot replaced | Both proofs require the `lookups` line before the node serves, for every kind. `personal_database_proof` 16b: a declared key is `ready` in the first call after the start, and the first read through it returns every record | Done (this change) |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 

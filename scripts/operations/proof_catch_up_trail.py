@@ -6,6 +6,10 @@ the node owns and one it received take the same steps with the same code, so a d
 same case must leave the same phases and the same number of re-launches. `side_by_side` prints them next
 to each other and fails when one differs from another or from `EXPECTED`. The shared proof and the personal
 proof are separate jobs: both hold their devices to `EXPECTED`, so the kinds are equal across the jobs too.
+
+A start that installed a snapshot closes every store and opens them again in the same process, once
+(`REOPENED`). It does so only after nothing holds a closed store. `HELD` are the lines a node prints when a
+store of the first open was still held: the trail of every device must hold none.
 """
 import re
 
@@ -14,6 +18,9 @@ from record_runs import require
 RESTARTING = "lastdbd: restarting in place"
 PHASE = re.compile(r"lastdbd: catch-up of ([0-9a-f]+): ([a-z]+)")
 SERVING = "lastdbd serving the owner socket"
+REOPENED = "lastdbd: every store closed; the start opens them again"
+HELD = ("lastdbd: a closed store is still held", "another owner holds the home",
+        "the alternate-key sidecar did not open", "a store that is still open")
 CAUGHT_UP = ["behind", "replacing", "applying", "done", "lookups"]
 # case -> (the phases of the mark in order, the re-launches in place).
 EXPECTED = {
@@ -43,17 +50,21 @@ def trail(log, start, database):
     # `lookups` says the alternate-key lookups of the new store are ready. The node serves after it.
     ready = text.rfind(f"lastdbd: catch-up of {database}: lookups")
     return {"phases": phases, "relaunches": text.count(RESTARTING),
-            "lookups_before_serving": 0 <= ready < text.rfind(SERVING)}
+            "lookups_before_serving": 0 <= ready < text.rfind(SERVING),
+            "reopens": text.count(REOPENED), "held": sum(text.count(line) for line in HELD)}
 
 
 def side_by_side(case, rows):
     """Print the trail of each device of `case` next to the others; fail when they are not the same."""
     phases, relaunches = EXPECTED[case]
-    print(f"catch-up, {case} and behind (expected: {' > '.join(phases)}; {relaunches} re-launch(es)):", flush=True)
+    print(f"catch-up, {case} and behind (expected: {' > '.join(phases)}; {relaunches} re-launch(es); the stores "
+          "open again once in the process, and none is held):", flush=True)
     for label, row in rows.items():
         print(f"  {label:<40} {' > '.join(row['phases']):<50} re-launches {row['relaunches']}, lookups ready "
-              f"before it served: {row['lookups_before_serving']}", flush=True)
+              f"before it served: {row['lookups_before_serving']}, stores opened again {row['reopens']}, "
+              f"held {row['held']}", flush=True)
     for label, row in rows.items():
-        require(row == {"phases": phases, "relaunches": relaunches, "lookups_before_serving": True},
+        require(row == {"phases": phases, "relaunches": relaunches, "lookups_before_serving": True,
+                        "reopens": 1, "held": 0},
                 f"{label} did not catch up as every database does ({case}): {row!r}")
     return rows

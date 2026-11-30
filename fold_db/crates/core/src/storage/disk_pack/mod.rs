@@ -33,8 +33,8 @@ pub use crate::storage::format::{HOME_FORMAT, NODE_MARKER, RECORD_NODE_BYTES};
 pub use cas_delete::{CasDeleteRecovery, CasDeleteRecoveryOutcome};
 pub(crate) use physical::CAS_COLLECTION;
 pub use {
-    physical::NativeDiskStatus, run_commit::NativeFlushReceipt, run_node::CAS_DIR,
-    run_node::RUN_DIR, transaction::PackReadScope,
+    physical::NativeDiskStatus, run_commit::NativeFlushReceipt, run_node::store_is_released,
+    run_node::CAS_DIR, run_node::RUN_DIR, transaction::PackReadScope,
 };
 
 #[derive(Serialize)]
@@ -90,6 +90,14 @@ pub struct PackRuntime {
 }
 
 impl PackRuntime {
+    /// The folder of this store: the one that holds `disk-run` and `disk-cas`.
+    pub fn folder(&self) -> Option<std::path::PathBuf> {
+        self.physical
+            .path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+    }
+
     pub fn requires_recovery(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }

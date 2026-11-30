@@ -161,12 +161,14 @@ fn catch_up_at_start(rt: &tokio::runtime::Runtime, host: &Arc<Host>) -> Result<(
         .map_err(|error| format!("the catch-up at start stopped: {error}"))
 }
 
-/// Close every store of a host that serves nothing.
-fn close_stores(rt: &tokio::runtime::Runtime, host: &Host) -> Result<(), String> {
+/// Close every store of a host that serves nothing. It gives the folder of each one.
+fn close_stores(rt: &tokio::runtime::Runtime, host: &Host) -> Result<Vec<PathBuf>, String> {
+    let folders = rt.block_on(host.store_folders());
     let _ = rt.block_on(host.shutdown_received_databases());
     let _ = rt.block_on(host.shutdown_owned_databases());
     rt.block_on(host.db.shutdown())
-        .map_err(|error| format!("the store did not close: {error}"))
+        .map_err(|error| format!("the store did not close: {error}"))?;
+    Ok(folders)
 }
 
 fn serve_node(
@@ -180,8 +182,20 @@ fn serve_node(
     // A snapshot installed beside a store moves in before that store opens. Nothing is served
     // yet, so nothing else holds a store: close every store, open them again, and adopt.
     while lastdb_node::snapshot_move::take_waiting() {
-        close_stores(&rt, &host)?;
+        let folders = close_stores(&rt, &host)?;
         drop(host);
+        // A store lets go of its files when its last handle drops. No store opens again, and
+        // no snapshot moves, while one is held: a new process holds none, so `main` runs the
+        // program again, and that start moves the snapshot in.
+        if !lastdb_node::snapshot_move::released(&folders) {
+            println!("lastdbd: a closed store is still held");
+            return if lastdb_node::soft_restart::request() {
+                Ok(())
+            } else {
+                Err("a closed store is still held, and the node cannot restart in place".into())
+            };
+        }
+        println!("lastdbd: every store closed; the start opens them again");
         host = Arc::new(rt.block_on(Host::boot(home))?);
         catch_up_at_start(&rt, &host)?;
     }
