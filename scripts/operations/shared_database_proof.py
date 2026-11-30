@@ -102,11 +102,11 @@ class Member:
         self.key = json.loads(result.stdout)["recipient_public_key"]
         require(len(self.key) == 64, f"{self.name}: the node key is not 64 hex characters")
 
-    def post(self, path, body, extra_headers=None):
+    def post(self, path, body, extra_headers=None, method="POST"):
         headers = {"Content-Type": "application/json", "X-LastDB-App": APP}
         if extra_headers:
             headers.update(extra_headers)
-        status, raw, _, _, _ = send_unix_request(self.sock, "POST", path, body, headers)
+        status, raw, _, _, _ = send_unix_request(self.sock, method, path, body, headers)
         try:
             return status, (json.loads(raw) if raw else {})
         except json.JSONDecodeError:
