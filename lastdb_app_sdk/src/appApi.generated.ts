@@ -571,7 +571,7 @@ export interface DatabasesGrantRequest {
   role: 'read' | 'submit' | 'write';
   /** The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed. Integer. Minimum 1. */
   until_ms?: number;
-  /** The grant period. Default 86400000 (24 hours). Integer. Minimum 1000. Maximum 31622400000. */
+  /** The grant period: a default of this call, not a field of the signed grant, which carries its end (until_ms) only. It sets the end when until_ms is omitted, and it is the most that until_ms may be ahead. Default 86400000 (24 hours). Integer. Minimum 1000. Maximum 31622400000. */
   period_ms?: number;
   /** Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts. Integer. Minimum 1. */
   renew_until_ms?: number;
@@ -882,7 +882,7 @@ export interface DatabasesDeclareReply {
   [key: string]: unknown;
 }
 
-/** grant and remove_member. entryHash and writerSeq name the signed entry on this node's publisher stream. untilMs is its grant end, periodMs the time from signing to that end, and renewUntilMs its renew-until when it has one. */
+/** grant and remove_member. entryHash and writerSeq name the signed entry on this node's publisher stream. The grant fields carry the names of the request and of the signed entry: until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one. */
 export interface DatabasesGrantReply {
   ok: boolean;
   user_hash: string;
@@ -893,11 +893,11 @@ export interface DatabasesGrantReply {
   writerSeq: number;
   role: 'read' | 'submit' | 'write';
   /** Integer. Minimum 1. */
-  untilMs: number;
+  until_ms: number;
   /** Integer. Minimum 0. */
-  periodMs: number;
+  period_ms: number;
   /** Integer. Minimum 1. */
-  renewUntilMs?: number;
+  renew_until_ms?: number;
   [key: string]: unknown;
 }
 
@@ -906,11 +906,11 @@ export interface DatabasesGrantMember {
   nodeKey: string;
   role: 'read' | 'submit' | 'write';
   /** The latest end among this member's grants of this role or stronger. Integer. Minimum 1. */
-  untilMs: number;
+  until_ms: number;
   /** The grant period of this member's newest grant. Integer. Minimum 0. */
-  periodMs?: number;
+  period_ms?: number;
   /** Renew-until of this member's newest grant. At or before now: the member is being removed. Integer. Minimum 1. */
-  renewUntilMs?: number;
+  renew_until_ms?: number;
 }
 
 /** The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entryHash and writerSeq name the latest signed grant. */
@@ -921,11 +921,11 @@ export interface DatabasesGrantsReply {
   members: DatabasesGrantMember[];
   any?: 'read';
   /** The latest end of the public read grants; present with any. Integer. Minimum 1. */
-  anyUntilMs?: number;
+  any_until_ms?: number;
   /** Integer. Minimum 0. */
-  anyPeriodMs?: number;
+  any_period_ms?: number;
   /** Integer. Minimum 1. */
-  anyRenewUntilMs?: number;
+  any_renew_until_ms?: number;
   entryHash?: string;
   /** Integer. Minimum 1. */
   writerSeq?: number;
