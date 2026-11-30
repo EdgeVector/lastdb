@@ -38,6 +38,8 @@ SHARING_LEGS = (
     "people-prepare in DEV",
     "people-link in DEV",
     "people-direct in DEV",
+    "people-org in DEV",
+    "people-org-lifecycle in DEV",
 )
 
 

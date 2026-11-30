@@ -139,7 +139,7 @@ class Member:
     def spool_files_dir(self):
         """The spool's sealed files in this node's store of the database (owner store or replica)."""
         owned = self.node.home / "databases" / str(self.db) / "data"
-        data = owned if owned.is_dir() else self.node.home / "received-shares-v1" / str(self.db) / "replica"
+        data = owned if owned.is_dir() else self.node.home / "received-databases" / str(self.db) / "replica"
         return data / "disk-run" / "accepted-files"
 
 

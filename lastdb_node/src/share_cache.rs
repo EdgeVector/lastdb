@@ -13,7 +13,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
 
-pub(crate) const MANAGED_SHARE_DIRECTORY: &str = "received-shares-v1";
+pub(crate) const MANAGED_SHARE_DIRECTORY: &str = "received-databases";
 const STATE_FILE: &str = "registration";
 const STATE_BYTES: u64 = 16 * 1024;
 
