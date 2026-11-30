@@ -74,7 +74,13 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
     let client = relay::RelayClient::for_host(host, &base)?;
     personal::send_spool(host, &client).await
 }
-/// The startup step of every shared database: one that is behind what the relay kept takes the
+/// Before the host boots: move the personal store's installed snapshot in, when an earlier
+/// start of this home marked that move as begun (`personal::catch_up`). Nothing happens otherwise.
+pub fn move_personal_snapshot_in(home: &Path) -> Result<(), String> {
+    personal::move_personal_snapshot_in(home)
+}
+
+/// The startup step of every database: one that is behind what the relay kept takes the
 /// newest snapshot and keeps its own stream (`personal::catch_up`). The daemon calls it after
 /// the host boots and before it serves. Nothing runs without a relay.
 pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {

@@ -6,6 +6,7 @@ use fold_db::storage::disk_backup::accepted::{Entry, EntryFile, LocalEntry, OwnS
 use serde::{Deserialize, Serialize};
 
 use super::super::snapshot_manifest as manifest;
+use super::super::snapshot_restore::SnapshotBase;
 use super::super::snapshot_state::file_of;
 use crate::profile::private_fs as disk;
 
@@ -33,6 +34,9 @@ pub(super) enum Mark {
     Replacing {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         own: Option<Own>,
+        /// The snapshot that is installed: what the adopt checks the store against.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<Box<SnapshotBase>>,
     },
     /// The restored store holds the own stream again. Its entries through `through` are still
     /// to be applied.

@@ -33,6 +33,7 @@ use crate::log_sync::relay::RelayClient;
 use crate::personal_identity;
 
 /// A snapshot whose files are installed in a home that has no store open yet.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SnapshotBase {
     /// The sequence number of the `snapshot` entry on the snapshot stream.
     pub snapshot_seq: u64,

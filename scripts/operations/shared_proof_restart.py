@@ -16,92 +16,21 @@ before it serves. Four running nodes fall behind in one sweep, and none is resta
 
 The step also counts the restarts no step planned: a connected node that a sweep pushed behind.
 """
-import http.server
 import os
 import shutil
 import signal
-import threading
 import time
-import urllib.error
-import urllib.request
 
+from personal_proof_gate import Gate
 from record_runs import require
 from shared_proof_relay import stream_head
 from shared_proof_restore import (
     answers, boots, cli, device_id, installed, known, mark_of, restarts_itself, write)
 
 RESTARTING = "lastdbd: restarting in place"
-DROPPED = ("host", "connection", "content-length", "accept-encoding", "transfer-encoding", "content-encoding")
 # Restarts the steps plan: the third publisher device and D when they join (8c, 8d), and B, the third
 # publisher device, D and C here.
 PLANNED = 6
-
-
-class Gate:
-    """A relay address that can be shut: a request passes to the relay while it is open, and gets 503 while shut.
-
-    A plain-HTTP relay (the reference relay) names its own address in the URLs it hands out for files. The gate
-    puts its own address there, so those requests pass through it too: a node takes a plain-HTTP file URL only
-    from the address it syncs with.
-    """
-
-    def __init__(self, upstream):
-        gate = self
-        self.upstream, self.open = upstream.rstrip("/"), True
-        self.own_urls = self.upstream.startswith("http://")
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def log_message(self, *_):
-                pass
-
-            def pass_on(self):
-                body = self.body()
-                if not gate.open:
-                    return self.answer(503, {}, b'{"code":"unavailable"}')
-                headers = {name: value for name, value in self.headers.items() if name.lower() not in DROPPED}
-                request = urllib.request.Request(gate.upstream + self.path, data=body, headers=headers,
-                                                 method=self.command)
-                try:
-                    with urllib.request.urlopen(request, timeout=120) as reply:
-                        found = reply.read()
-                        if gate.own_urls:
-                            found = found.replace(gate.upstream.encode(), gate.url.encode())
-                        return self.answer(reply.status, reply.headers, found)
-                except urllib.error.HTTPError as error:
-                    return self.answer(error.code, error.headers, error.read())
-                except OSError:
-                    return self.answer(502, {}, b"")
-
-            def body(self):
-                """The request body: by its length, or in chunks."""
-                if "chunked" not in (self.headers.get("Transfer-Encoding") or "").lower():
-                    length = int(self.headers.get("Content-Length") or 0)
-                    return self.rfile.read(length) if length else None
-                found = b""
-                while True:
-                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
-                    found += self.rfile.read(size)
-                    self.rfile.readline()
-                    if size == 0:
-                        return found
-
-            def answer(self, status, headers, body):
-                self.send_response(status)
-                for name, value in headers.items():
-                    if name.lower() not in DROPPED:
-                        self.send_header(name, value)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                if self.command != "HEAD":
-                    self.wfile.write(body)
-
-            do_GET = do_POST = do_PUT = do_HEAD = do_DELETE = pass_on
-
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
 
 def freeze(device, frozen):

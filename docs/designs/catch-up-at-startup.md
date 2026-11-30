@@ -92,7 +92,12 @@ The steps:
 4. **Move the snapshot in.** For a shared store, two moves of the whole store folder: the store
    aside, the staged files in. A stop between them leaves no store folder, and the next start
    moves the staged files in. For the personal store, three moves: the marker, `disk-run` and
-   `disk-cas`; everything else in its folder stays where it is (section 6).
+   `disk-cas`; everything else in its folder stays where it is (section 6). The personal store
+   is the node's own, so it moves while no store is open: the start that installed the snapshot
+   and kept the own stream marks the move as begun (`data.restore/moving`) and re-launches the
+   program in place; the next start moves the pieces in before it opens the store, and then
+   adopts. The mark holds what the adopt checks the store against, so nothing is downloaded
+   twice.
 5. **Adopt.** Open the new store. Put the own stream back: the spool starts at the device's
    confirmed position with the unsent entries queued again, the same bytes and the same numbers,
    never re-signed. Signing continues from the device's own newest entry, never from `P`.
@@ -224,9 +229,9 @@ Each is settled by reading the code or by the CI proof of the step that depends 
 - Whether records that point at a file by its path (`local-file-refs.json`) stay valid.
 - What an app that follows the list of changes sees after the catch-up. The new store has a new
   change-list ID, which is the documented restart signal.
-- Whether the receive code can run for the personal store before the node serves. It needs the
-  node's `Host`, and the personal store opens before `Host` exists; the plan runs the read-back
-  right after `Host` is built and before startup returns.
+- Settled: the receive code runs for the personal store before the node serves. The start runs
+  it right after `Host` is built and before the sockets bind (`personal_database_proof`, steps
+  16b and 16c).
 - Whether making startup wait for alternate-key lookups is a small change. If it is large it
   becomes a step of its own.
 
@@ -240,7 +245,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 |---|---|---|---|
 | 1 | A restored store keeps the device's own stream. The startup step for owned and received shared stores. Delete the in-process swap (`replace_store`, `replace_replica`, the swap in `shared_restore.rs`) and the refusal | `shared_database_proof`: a member that proposed, and a second owner device that wrote, each stopped and behind at restart. Same home and device ID, records equal the owner's, the unsent change arrives and is decided, the numbering continues | Done (#2007) |
 | 2 | The running device: mark, soft restart at once (`lastdb_node/src/soft_restart.rs`), the guard of section 5 | The re-launch itself: same process, sockets back, apps reconnect, arguments and environment carried. For shared databases end to end: a running member and a running second owner device fall behind, re-launch themselves and catch up. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Done (#2007) |
-| 3 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: a second personal device, stopped and behind, and running and behind | Not started |
+| 3 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: a second personal device, stopped and behind, and running and behind | Done (#2009) |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 
 Rules that bind the work: every database runs the personal database's code; no second path; no

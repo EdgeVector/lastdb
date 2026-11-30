@@ -8,7 +8,8 @@ it, and takes a third snapshot:
 - the relay holds one snapshot entry, the newest, and no entry at or before its positions, on any
   stream, and keeps the birth and every entry after the positions;
 - a late repeat of an append at and below the floor is answered as a duplicate and stored nowhere;
-- a device that stopped before those positions is told it is behind and applies nothing;
+- a device that stopped before those positions catches up in place when it starts, with the write it
+  had not sent (`personal_proof_catch_up.py`);
 - a restore from the recovery phrase installs the newest snapshot, replays only the entries after
   it, and equals A key by key, alternate keys and file included;
 - the relay restarts and still lists the streams, takes the next append of each device, and
@@ -29,6 +30,7 @@ import time
 import urllib.error
 import urllib.request
 
+from personal_proof_catch_up import stopped_and_behind
 from personal_proof_nodes import ALPHA, BETA, converged, create, expect, wait
 from personal_proof_snapshot import (
     last_record, snapshot_stream, stored_seqs, stream_dirs, stream_kind, views)
@@ -165,17 +167,6 @@ def late_repeat(relay, a, database, newest, kept):
           "not stored, and a read there is 410", flush=True)
 
 
-def behind_device(c, relay, phrase):
-    """A device that stopped before the positions is told it is behind, and applies nothing."""
-    c.start()
-    before = wait("C to read its home", c.snapshot)
-    wait("C to be told it is behind", lambda: told_behind(c), seconds=120)
-    time.sleep(5)
-    require(c.snapshot() == before, "C applied entries although the relay dropped the ones it needs")
-    c.stop()
-    return before
-
-
 def restore_equals(relay, device, phrase, state, folders, expected, snapshot_seq, tail):
     """A fresh home from the phrase installs the newest snapshot, replays only the tail, and equals A."""
     device.stop()
@@ -209,16 +200,15 @@ def trimmed_relay_restores(relay, a, b, c, f, g, phrase, state, folders, expecte
 
     late_repeat(relay, a, database, newest, kept)
 
-    # A device behind the positions fails clearly and applies nothing.
-    behind = behind_device(c, relay, phrase)
-    require(behind != state, "C is not behind: the proof did not make a device that needs dropped entries")
+    # A device behind the positions catches up in place when it starts, with the write it had not sent.
+    caught_up = stopped_and_behind(c, relay, a, state)
 
     # A restore from the trimmed relay: the newest snapshot, then only what follows it.
     tail_newest = tail_after(relay, database, newest)
     first_restore = restore_equals(relay, g, phrase, state, folders, expected, 2, tail_newest)
     print(f"16. the relay dropped the {dropped} entries that snapshot 2 covers and snapshot 1, and keeps the birth, "
-          f"snapshot 2 and what follows; G restored from the phrase and replayed {tail_newest} entries and equals A; C, "
-          "which stopped before the positions, was told it is behind and applied nothing", flush=True)
+          f"snapshot 2 and what follows; G restored from the phrase and replayed {tail_newest} entries and equals A",
+          flush=True)
 
     # The relay restarts: the floors are on disk, the streams list, appends and a restore work.
     relay.stop()
@@ -265,7 +255,7 @@ def trimmed_relay_restores(relay, a, b, c, f, g, phrase, state, folders, expecte
     print(f"   a third snapshot dropped snapshot 2, its manifest and the {len(only_second) - 1} files that only it "
           f"named; G restored from snapshot 3 ({tail_third} entries replayed) and equals A; A, B, C and F were never "
           "told they are behind", flush=True)
-    return {"dropped_entries": dropped, "tail_after_snapshot_2": tail_newest, "blobs_dropped_with_snapshot_2": len(only_second),
+    return {"caught_up_in_place": caught_up, "dropped_entries": dropped, "tail_after_snapshot_2": tail_newest, "blobs_dropped_with_snapshot_2": len(only_second),
             "restore_after_trim": {k: first_restore[k] for k in ("replayed", "devices")},
             "restore_after_third": {k: restored[k] for k in ("replayed", "devices")}}
 
