@@ -11,7 +11,7 @@ relay at --relay-url (CI: the Exemem DEV relay). The grant period is short
    the first grant end has passed, the member still receives a new record and its
    proposal is published, so the relay still serves it.
 3. Role change: the publisher grants `read`. `write` stays in force until its end;
-   from the next period the member holds `read` and cannot submit.
+   from the next period the member holds `read` and its write is refused.
 4. Removing a member: remove_member sets renew-until to now. Renewal stops, the
    member leaves the grants within one period, and a record written after its
    grant end does not reach it.
@@ -76,13 +76,9 @@ def write(pub, key, note):
     require(status == 200, f"{key} write: HTTP {status} {reply!r}")
 
 
-def submit_status(member, key):
-    status, reply = member.post("/v1/x/databases", {
-        "action": "submit", "database": member.db, "idempotency_key": str(uuid.uuid4()),
-        "mutation": {"type": "mutation", "schema": SCHEMA, "key_value": {"hash": key},
-                     "mutation_type": "create", "expected": {"type": "absent"},
-                     "record": {"id": key, "note": key}}})
-    return status, reply
+def write_answer(member, key):
+    """What the plain write call answers the member for a create of `key`."""
+    return member.write("create", key, {"id": key, "note": key}, {"type": "absent"}, str(uuid.uuid4()))
 
 
 def renewals(pub, member, first_end, period_s):
@@ -139,11 +135,11 @@ def prove(pub, member, proposals, period_ms):
          lambda: (member_grant(pub, member.key) or {}).get("role") == "read",
          seconds=period_s + MARGIN_S)
     require(now_ms() >= write_end, "read replaced write before the write grant ended")
-    status, reply = wait("the member's submit to be refused",
-                         lambda: (lambda r: r if r[0] == 403 else None)(submit_status(member, "m2")),
+    status, reply = wait("the member's write to be refused",
+                         lambda: (lambda r: r if r[0] == 403 else None)(write_answer(member, "m2")),
                          seconds=MARGIN_S * 2)
     OUTCOMES["role_change_ms"] = now_ms() - changed
-    print(f"3. role change to read applied after the write grant ended; submit refused {status}", flush=True)
+    print(f"3. role change to read applied after the write grant ended; the member's write refused {status}", flush=True)
 
     removed = pub.act(action="remove_member", database=pub.db, grantee=member.key)
     end = removed["until_ms"]
