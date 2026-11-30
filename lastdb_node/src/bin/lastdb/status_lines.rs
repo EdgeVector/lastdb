@@ -69,6 +69,25 @@ fn database_lines(databases: &Value) -> Vec<String> {
     if let Some(open) = databases["open"].as_u64() {
         lines.push(format!("Databases: {open} open"));
     }
+    for database in databases["all"].as_array().into_iter().flatten() {
+        let Some(id) = database["id"].as_str() else {
+            continue;
+        };
+        let default = if database["default"].as_bool() == Some(true) {
+            " (default)"
+        } else {
+            ""
+        };
+        let state = database["state"].as_str().unwrap_or("?");
+        let spool = match (
+            database["spool_head"].as_u64(),
+            database["spool_acked"].as_u64(),
+        ) {
+            (Some(head), Some(acked)) => format!(", spool {acked} of {head} sent"),
+            _ => String::new(),
+        };
+        lines.push(format!("Database {id}{default}: {state}{spool}"));
+    }
     for database in databases["unavailable"].as_array().into_iter().flatten() {
         lines.push(format!(
             "Database {} is unavailable: {}",

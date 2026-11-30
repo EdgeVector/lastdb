@@ -73,17 +73,16 @@ pub(super) fn record(ctx: &Ctx<'_>, taken: &Taken<'_>) {
         tracing::warn!(target: "lastdbd::log_sync", %error, "the snapshot record for status could not be saved");
     }
     clear_refusal(&ctx.host.home, &ctx.database_id);
-    if ctx.is_default() {
-        ctx.host.cloud_sync.record_snapshot(status);
-    }
+    ctx.host
+        .cloud_sync
+        .record_snapshot(&ctx.database_id, status);
 }
 
-/// Show `state` as the snapshot state in the status of the node. The node's status names the
-/// personal database's snapshot only, so a shared database's snapshot leaves it as it is.
+/// Show `state` as the snapshot state of the database in the status of the node.
 pub(super) fn mark(ctx: &Ctx<'_>, state: SnapshotState, message: Option<String>) {
-    if ctx.is_default() {
-        ctx.host.cloud_sync.mark_snapshot(state, message);
-    }
+    ctx.host
+        .cloud_sync
+        .mark_snapshot(&ctx.database_id, state, message);
 }
 
 /// The snapshot recorded in `home` for the database `database_id`, if any.

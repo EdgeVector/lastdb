@@ -13,9 +13,8 @@
 
 use fold_db::fold_db_core::FoldDB;
 use mutation_log::{admit, GrantBook, NodeKey, Operation, Role};
-use zeroize::Zeroizing;
 
-use super::{cited, Ctx, SyncDatabase};
+use super::{cited, SyncDatabase};
 use crate::log_sync::chain_grant::now_ms;
 
 impl SyncDatabase {
@@ -35,15 +34,6 @@ impl SyncDatabase {
         let owner = self.owner_key();
         let node = self.identity.node_key;
         admit(&node, Some(&owner), book.state(), now_ms(), operation).is_ok()
-    }
-}
-
-impl Ctx<'_> {
-    /// True for the database an app reaches when it names none. The node's status shows the
-    /// snapshot and the sweep of this one database. It is an id, not a kind.
-    pub(super) fn is_default(&self) -> bool {
-        let seed = Zeroizing::new(self.host.keypair.secret_key_bytes());
-        crate::personal_identity::database_id(&seed) == self.database_id
     }
 }
 

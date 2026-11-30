@@ -6,8 +6,7 @@
 //! snapshot and reclaim. It holds no state of its own beyond one turn lock for each home and
 //! database id, so one instance can run for each database.
 //!
-//! Every database runs [`turn_of`]: the personal database (`personal::turn`), each shared
-//! database this node owns (`owned_turn`) and each one it received (`member_turn`). Every
+//! Every database of the node runs [`turn_of`], from the one turn (`turn::turn`). Every
 //! database reads its grants from the store's signed-log rows; a database with no grants
 //! counts only its owner's entries and reads only its owner's streams. On an owner device the
 //! turn also decides the proposals its inbox holds and renews the grants that are due, after
@@ -53,7 +52,7 @@ pub(super) async fn turn_of(
 ) -> Result<(), String> {
     let ctx = Ctx { host, target };
     if !ctx.runtime.captures_accepted() {
-        let error = capture_off(&ctx);
+        let error = CAPTURE_OFF.to_owned();
         outgoing::record_pre_send_error(&ctx, &error);
         return Err(error);
     }
@@ -175,7 +174,7 @@ pub(super) async fn send_spool_of(
 ) -> Result<(), String> {
     let ctx = Ctx { host, target };
     if !ctx.runtime.captures_accepted() {
-        let error = capture_off(&ctx);
+        let error = CAPTURE_OFF.to_owned();
         outgoing::record_pre_send_error(&ctx, &error);
         return Err(error);
     }
@@ -196,7 +195,12 @@ pub(super) async fn send_spool_of(
             Vec::new()
         }
     };
-    outgoing::run(&ctx, client, &streams).await
+    // The send step of the turn: an owner device sends its entries, any other its proposals.
+    if ctx.owner() {
+        outgoing::run(&ctx, client, &streams).await
+    } else {
+        shared_send::member(&ctx, client, &streams).await
+    }
 }
 
 /// True while the spool of the database `database_id` in `home`, a snapshot request, or a
@@ -220,13 +224,9 @@ pub(super) fn requests_pending(home: &Path, database_id: &str) -> bool {
 const NO_FIRST_SNAPSHOT: &str = "this shared database holds writes from before it signed them \
                                  in the commit; copy its records to a new database";
 
-fn capture_off(ctx: &Ctx<'_>) -> String {
-    if ctx.is_default() {
-        "local capture is off: the node must restart with a relay configured".to_owned()
-    } else {
-        "this shared database does not capture its writes".to_owned()
-    }
-}
+/// A store that does not capture its writes has no spool to send. The default database
+/// captures once the node starts with a relay configured.
+const CAPTURE_OFF: &str = "local capture is off: the node must restart with a relay configured";
 
 /// This node's own streams of the database on the relay, for the snapshot of an owner
 /// device. `None` when the relay does not know the database yet ([`unborn`]).
