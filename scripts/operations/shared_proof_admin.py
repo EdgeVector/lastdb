@@ -87,7 +87,7 @@ def prove_admin(pub, member, wait, default):
     def write(key, note, database):
         item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=database)
         code, reply = pub.post("/v1/write", {"mutations": [item]})
-        require(code == 200 and not (reply.get("results") or [{}])[0].get("error"),
+        require(code == 200 and reply.get("status") == "applied",
                 f"the write of {key}: HTTP {code} {reply!r}")
 
     # A received database: this node may not write records directly, so its own job erases nothing.

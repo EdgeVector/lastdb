@@ -244,7 +244,23 @@ function parseWriteResult(body: unknown, expected: number): Api.WriteResult {
   if (body['written'] !== expected || revisions.length !== expected) {
     throw invalid('app API write returned an invalid written count', body);
   }
-  return { written: expected, revisions };
+  return { status: 'applied', written: expected, revisions };
+}
+
+function parseWritePending(body: unknown): Api.WritePending {
+  if (
+    !isObject(body) ||
+    body['status'] !== 'pending' ||
+    typeof body['mutation_id'] !== 'string' ||
+    typeof body['submission_sequence'] !== 'number'
+  ) {
+    throw new UnexpectedResponseError('app API write returned an invalid pending reply', 202, body);
+  }
+  return {
+    status: 'pending',
+    mutation_id: body['mutation_id'],
+    submission_sequence: body['submission_sequence'],
+  };
 }
 
 function parseCount(value: JsonValue | undefined, label: string, body: unknown): number {
@@ -296,9 +312,15 @@ export async function executeAppRead(
 export async function executeAppWrite(
   ctx: ClientContext,
   mutations: readonly Api.WriteItem[],
-): Promise<Api.WriteResult> {
-  const body = await postAppApi(ctx, WRITE_PATH, { mutations: mutations.map(mutationBody) });
-  return parseWriteResult(body, mutations.length);
+): Promise<Api.WriteResult | Api.WritePending> {
+  const app = process.env.LASTDB_APP; // the app id, set by the launcher
+  const body = { mutations: mutations.map(mutationBody) };
+  const opts = app ? { body, headers: { 'X-LastDB-App': app } } : { body };
+  const res = await ctx.transport.send('POST', WRITE_PATH, opts);
+  // 202: this node may only propose changes to the database. The write is a proposal now.
+  if (res.status === 202) return parseWritePending(res.body);
+  if (res.status !== 200) throw appApiFailure(res.status, res.body);
+  return parseWriteResult(res.body, mutations.length);
 }
 
 export async function executeAppChanges(

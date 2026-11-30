@@ -170,11 +170,6 @@ impl DatabaseAuthor {
         Ok(author.registered(home))
     }
 
-    /// `owner`: this node's key is the key that signed the birth.
-    pub(crate) fn owner(&self) -> bool {
-        self.identity.node_key == self.owner
-    }
-
     /// The key and device that sign what this node authors in the database: a record write
     /// on a device of the owner, a proposal on any other node.
     pub(crate) fn identity(&self) -> &AuthorIdentity {
@@ -185,15 +180,18 @@ impl DatabaseAuthor {
     /// of this device's stream. `admit` gives that to the owner alone, whatever the grants
     /// say and at any time, so no grant is read here.
     fn admitted(&self) -> Result<(), String> {
+        if self.admits(&GrantState::empty(), 0, Operation::DepositSegment) {
+            Ok(())
+        } else {
+            Err(NOT_OWNER.to_owned())
+        }
+    }
+
+    /// Whether `admit` lets this node do `operation` at `at_ms` in the database, with the
+    /// grants `grants`. The birth names the owner; `admit` reads it as the owner's grant.
+    pub(crate) fn admits(&self, grants: &GrantState, at_ms: u64, operation: Operation<'_>) -> bool {
         let node = self.identity.node_key;
-        admit(
-            &node,
-            Some(&self.owner),
-            &GrantState::empty(),
-            0,
-            Operation::DepositSegment,
-        )
-        .map_err(|_| NOT_OWNER.to_owned())
+        admit(&node, Some(&self.owner), grants, at_ms, operation).is_ok()
     }
 
     /// Whether this node may write records directly in the database: what `admit` answers.

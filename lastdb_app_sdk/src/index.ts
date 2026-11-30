@@ -94,6 +94,7 @@ export type {
   WriteItem,
   WriteReplace,
   WriteRequest,
+  WritePending,
   WriteResult,
 } from './appApi.generated.js';
 export {

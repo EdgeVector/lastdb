@@ -55,9 +55,9 @@ pub(super) struct Batch {
     pub(super) files: Vec<EntryFile>,
 }
 
-/// True for a database this node owns: its key signed the birth.
+/// True for a database whose log segments this node may send: it sends its entries.
 pub(super) fn owned(ctx: &Ctx<'_>) -> bool {
-    ctx.owner()
+    ctx.may(mutation_log::Operation::DepositSegment)
 }
 
 /// Record a personal upload error before [`run`] starts (such as capture disabled or a blocked
@@ -331,7 +331,8 @@ async fn finish(
     relay_head: &mut u64,
 ) -> Result<(), String> {
     if !*birth_known {
-        if ctx.node_hex != ctx.publisher_hex {
+        // Only the key that signed the birth may deposit it.
+        if !ctx.may(mutation_log::Operation::Deposit(&ctx.birth_entry)) {
             return Err("the relay has no verified publisher birth".into());
         }
         let stored = client
@@ -350,7 +351,7 @@ async fn finish(
         &ctx.database_id,
         &batch.entries,
         &files,
-        if ctx.node_hex == ctx.publisher_hex {
+        if ctx.may(mutation_log::Operation::DepositSegment) {
             Transport::SegmentAfter(*relay_head)
         } else {
             Transport::Inline

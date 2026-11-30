@@ -19,6 +19,7 @@ import type {
   ReadItem,
   ReadResult,
   WriteItem,
+  WritePending,
   WriteResult,
 } from './appApi.generated.js';
 import {
@@ -164,8 +165,12 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
     return executeAppRead(this.context, reads);
   }
 
-  /** `POST /v1/write` — commit a list of conditional mutations after the write is on disk. */
-  write(mutations: readonly WriteItem[]): Promise<WriteResult> {
+  /**
+   * `POST /v1/write` — the one write call. The node does what the grants of the database let
+   * its key do: `applied` (the list is on disk) or `pending` (one mutation, signed as a
+   * proposal for a node that may decide it). Check `status`.
+   */
+  write(mutations: readonly WriteItem[]): Promise<WriteResult | WritePending> {
     return executeAppWrite(this.context, mutations);
   }
 

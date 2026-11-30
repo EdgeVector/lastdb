@@ -86,6 +86,7 @@ export function classifyPermissionReason(reason: string): PermissionCategory {
   if (
     r.includes('write denied by namespace isolation') ||
     r.includes('this member cannot submit this shared mutation') ||
+    r.includes('this node holds no permission to write in this database') ||
     r.includes('unavailable on a received database')
   ) {
     return 'write_denied';

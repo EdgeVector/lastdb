@@ -152,5 +152,5 @@ pub(in crate::exec) fn require_change_grant(body: &[u8]) -> Result<(), HostError
 
 /// Commit one parsed change through the same path as `/v1/write`.
 pub(in crate::exec) async fn apply_change(host: &Host, change: Change) -> Result<(), HostError> {
-    run(host, vec![change.0]).await.map(|_| ())
+    run(host, vec![change.0], None).await.map(|_| ())
 }
