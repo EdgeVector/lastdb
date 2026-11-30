@@ -1,6 +1,6 @@
-# Design: one sharing path for personal, share and org (draft)
+# Design: one sharing path for personal, share and org
 
-Date: 2026-11-28, updated 2026-11-29. Author: Claude, for Tom. Status: accepted direction; stages in progress (section 7).
+Date: 2026-11-28, updated 2026-11-30. Author: Claude, for Tom. Status: accepted; every stage of section 7 is built. What comes next is `one-database-type.md`.
 Related: `shared-databases.md` (shared databases as built), `signed-log-on-local-machinery.md`
 and `personal-database-signed-log.md` (the personal database as built), `relay-protocol.md`
 (the relay). Write leases and member direct writes are retired (design
@@ -75,7 +75,9 @@ whether a reader still needs an entry or a file. Devices never delete cloud obje
 with the snapshot or log entry that owns it.
 
 A reader that is behind the oldest kept entry restores from the latest snapshot, then reads on from
-the snapshot's positions. This is the same for a new owner device and a new member.
+the snapshot's positions. This is the same for a new owner device and a new member. A device that
+already wrote takes the snapshot in the same home and keeps its own stream: it catches up when the
+node starts, before it serves (`catch-up-at-startup.md`).
 
 There is one snapshot per database, from the owner, for owner devices and members alike
 (`decision-2026-11-29-unified-sharing-stage-3-4-choices`). Proposals in it stay sealed to the
@@ -195,11 +197,13 @@ changes the home copies records into a fresh home and updates `../home-format.md
      runs the personal sweep after it. Done;
    - a new owner device and a new member restore from it, and so does a device that reads
      behind what the relay kept (HTTP 410). Done. The snapshot stream is named from the birth
-     device and the database id, so a member, which holds the birth, finds it too. Open: a
-     device that already signed entries on its own stream (an owner device that wrote, a
-     member that proposed) cannot take the snapshot in place, because the snapshot names that
-     stream at the position the snapshot's store had read, not at the device's own. It opens
-     the database on a new home, as a personal device behind the trim does.
+     device and the database id, so a member, which holds the birth, finds it too;
+   - a device that already signed entries on its own stream (an owner device that wrote, a
+     member that proposed, a second personal device) takes the snapshot in the same home and
+     keeps its own stream. Done: `catch-up-at-startup.md` is the design and its section 9 the
+     status. One process for the personal database, an owned shared database and a received
+     one: the catch-up runs when the node starts, and a running node that reads behind
+     restarts in place.
 5. Files in shared databases. Done in #1956.
 6. One copy of the rules. Done: with every database on the engine, the old model of a database
    in `mutation_log` (`VerifiedHistory`: every entry and every record winner in memory) had no

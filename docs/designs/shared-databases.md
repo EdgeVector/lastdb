@@ -1,6 +1,6 @@
 # Design: shared databases
 
-Status: approved by Tom, 2026-11-22; updated for unified sharing stage 2.4 (2026-11-29). Describes the code in `lastdb_node/src/log_sync` and `mutation_log`.
+Status: approved by Tom, 2026-11-22; updated for unified sharing stage 2.4 (2026-11-29) and the catch-up at startup (2026-11-30). Describes the code in `lastdb_node/src/log_sync` and `mutation_log`.
 Related: `unified-sharing.md` (one path for every database), `signed-log-on-local-machinery.md` (the engine every database runs), `relay-protocol.md` (the relay), `cloud-api.md` (the wire format).
 
 ## Principles
@@ -85,6 +85,8 @@ A shared database keeps no files of entries. Its store keeps, under `share/`, as
 | `share/relays`, `share/heads` | The owner's latest relay list and device heads. |
 
 A restart replays nothing: the rows, the head rows and the spool agree. `birth.json` under `log-sync/<id>/` holds the birth salt of a database this device minted (`../home-format.md`).
+
+A device that is behind what the relay kept after the owner's snapshot (`log.read` answers 410) takes that snapshot in the same home. A device that already wrote or proposed keeps its own stream: its numbering goes on, its unsent entries are sent, and a member keeps the status of its proposals (the `share/mine` rows are kept with the stream). The catch-up runs when the node starts, before it serves, with the code the personal database uses; a running node that reads behind restarts in place (`catch-up-at-startup.md`). While a database is not caught up, `/api/status` says so in `cloud_sync.databases.<id>.catch_up`.
 
 ## What is not built
 
