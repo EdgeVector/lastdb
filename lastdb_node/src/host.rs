@@ -19,7 +19,10 @@ mod logging;
 pub(crate) mod ops;
 pub(crate) mod owned;
 mod recovery;
+mod select;
+
 pub use logging::init_daemon_logging;
+pub(crate) use select::NoDatabase;
 
 const SHUTDOWN_FLUSH_READY_FILE: &str = ".shutdown_flush_ready";
 /// What a store says when another process holds its folder (`laststore`, the run home).
@@ -191,23 +194,6 @@ impl Host {
         self.databases
             .default()
             .map(|database| Arc::clone(&database.store))
-    }
-
-    /// The store of the database `selector` names, by id or by name, among the databases of
-    /// this node's registry: the default database and each one this node made or joined as
-    /// an owner. `None` for any other selector. `Err` when the database is not open.
-    pub(crate) fn registry_store(
-        &self,
-        selector: &str,
-    ) -> Result<Option<Arc<FoldDB>>, owned::OwnedError> {
-        let Some(id) = self.owned.id_of(selector) else {
-            return Ok(None);
-        };
-        match self.databases.find(&id) {
-            Some(Ok(database)) => Ok(Some(Arc::clone(&database.store))),
-            Some(Err(unavailable)) => Err(owned::OwnedError::Closed(unavailable)),
-            None => Err(owned::OwnedError::Unavailable),
-        }
     }
 
     /// Open the database of `entry` with the one open, and add it to the table. A request

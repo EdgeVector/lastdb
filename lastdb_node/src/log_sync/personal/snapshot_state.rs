@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use mutation_log::{SignedEntry, SnapshotThrough};
+use mutation_log::{GrantState, Operation, SignedEntry, SnapshotThrough};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -76,6 +76,9 @@ pub(super) struct RequestFiles {
     error: &'static str,
     /// What is asked for, as the messages name it.
     what: &'static str,
+    /// What the node does on the relay to serve the request. `admit` says whether this
+    /// node's key may do it in the database.
+    operation: Operation<'static>,
 }
 
 /// A request for a snapshot now (`lastdb backup snapshot`).
@@ -84,6 +87,7 @@ pub(super) const SNAPSHOT: RequestFiles = RequestFiles {
     result: "snapshot-result",
     error: "snapshot-error",
     what: "snapshot",
+    operation: Operation::DepositSegment,
 };
 
 /// A request for a sweep now (`lastdb backup reclaim`).
@@ -92,6 +96,7 @@ pub(super) const RECLAIM: RequestFiles = RequestFiles {
     result: "reclaim-result",
     error: "reclaim-error",
     what: "reclaim",
+    operation: Operation::Trim,
 };
 
 fn is_valid_nonce(nonce: &str) -> bool {
@@ -118,6 +123,12 @@ impl RequestFiles {
         selector: Option<&str>,
     ) -> Result<(String, String), String> {
         let database_id = selected(host, selector)?;
+        // A store with no author keeps no signed log yet, so nothing is asked.
+        let admitted = crate::database_author::of(&host.home, &database_id)
+            .is_none_or(|author| author.admits(&GrantState::empty(), 0, self.operation));
+        if !admitted {
+            return Err(NOT_ADMITTED.to_owned());
+        }
         if crate::cloud::relay_base_url(&host.home).is_none() {
             return Err("no relay is configured for this home".into());
         }
@@ -206,20 +217,19 @@ impl RequestFiles {
     }
 }
 
-/// The database a request names: the personal database (no selector, `personal` or its id), or
-/// a shared database this node owns, by its id. Only an owner device publishes the snapshot of a
-/// shared database and sweeps for it.
+/// What a request answers when `admit` does not let this node's key serve it.
+pub(crate) const NOT_ADMITTED: &str =
+    "this node's key may not publish a snapshot or sweep the relay storage of this database";
+
+/// The database a request names: the default one (no selector, or `personal`), or any
+/// database of this node, by id or by name. What the node may do there is asked of `admit`
+/// when the request is made.
 fn selected(host: &Host, selector: Option<&str>) -> Result<String, String> {
-    let default_id = host.owned.default_id();
     match selector {
-        None | Some("personal") => Ok(default_id.to_owned()),
-        Some(id) => host
-            .owned
-            .rows()
-            .into_iter()
-            .find(|row| row.id == id)
-            .map(|row| row.id)
-            .ok_or_else(|| "database is not owned by this node".to_owned()),
+        None | Some("personal") => Ok(host.owned.default_id().to_owned()),
+        Some(selector) => host
+            .database_id(selector)
+            .map_err(|none| none.status().1.to_owned()),
     }
 }
 

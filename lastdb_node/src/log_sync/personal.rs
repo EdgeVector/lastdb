@@ -68,13 +68,14 @@ mod turn;
 mod verify;
 
 pub(super) use catch_up::{abandon_join, prepare_join, Asked};
-pub(crate) use permission::{write_path, WritePath};
+pub(crate) use permission::{held, write_path, WritePath};
 pub(crate) use reclaim_state::last as last_reclaim;
 pub(crate) use snapshot_known::known as known_snapshot;
 pub(super) use snapshot_lane::stop as stop_snapshot_lane;
 pub use snapshot_restore::{install_newest_snapshot, SnapshotBase};
 pub(crate) use snapshot_state::{
     reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
+    NOT_ADMITTED as SNAPSHOT_NOT_ADMITTED,
 };
 pub(super) use startup::{catch_up_at_start, start_joined};
 pub(super) use turn::{pending, send_spool, turn, waits_for_first_snapshot};

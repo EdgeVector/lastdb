@@ -1,12 +1,10 @@
 //! Received signed-log route handlers.
 //!
-//! Read a received database, sign a proposal where this node may propose, and read
-//! that proposal's status.
+//! Sign a proposal where this node may propose, and read that proposal's status.
 
 use super::app_api::mutation_id;
 use super::*;
 use crate::log_sync::WritePath;
-use crate::registered_share::RegisteredShare;
 
 /// `POST /api/databases/{id}/submissions`: sign a proposal. The node asks what its key may
 /// do in the database, as the write call does. Where it may propose, it signs the proposal.
@@ -76,26 +74,6 @@ pub(super) async fn change_record(
 async fn apply(host: &Host, selector: &str, body: &[u8]) -> Result<(), HostError> {
     let change = super::app_api::parse_change(body, selector)?;
     super::app_api::apply_change(host, change).await
-}
-
-pub(super) async fn read_signed(
-    route: DataRoute,
-    req: &UdsRequest,
-    ctx: &AccessContext,
-    host: &Host,
-    share: &RegisteredShare,
-) -> UdsResponse {
-    let store = match host.databases.find(share.id.as_str()) {
-        Some(Ok(database)) => std::sync::Arc::clone(&database.store),
-        Some(Err(unavailable)) => return render(Err(unavailable.into()), ctx),
-        None => return error_response(503, "database store is unavailable", ctx),
-    };
-    crate::log_sync::note_pending(share.id.as_str(), &store);
-    host.with_records(
-        store,
-        super::execute_data_route_with_timeout(route, req, ctx, host),
-    )
-    .await
 }
 
 /// `POST /api/databases/{id}/write/status`: what became of a write that waits for a node

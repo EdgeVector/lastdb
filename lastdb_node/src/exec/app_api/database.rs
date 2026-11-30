@@ -13,16 +13,10 @@ use std::sync::Arc;
 
 use fold_db::fold_db_core::FoldDB;
 
-use super::bad;
 use crate::exec::reply::HostError;
 use crate::host::Host;
-use crate::lastdb_uds::uds_router::valid_selector;
-use crate::registered_share;
-use crate::share_cache::ShareCacheError;
 
-const NOT_REGISTERED: &str = "database is not registered on this node";
 const STORE_UNAVAILABLE: &str = "database store is unavailable";
-const REGISTRY_UNAVAILABLE: &str = "database registry is unavailable";
 
 /// The database a call names: its id and its open store.
 pub(in crate::exec) struct Target {
@@ -57,20 +51,10 @@ pub(in crate::exec) fn target(selector: Option<&str>, host: &Host) -> Result<Tar
     Ok(Target { id, store })
 }
 
-/// The id of the database `selector` names. The node keeps two lists of names until the
-/// layout on disk is one (`docs/designs/one-database-type.md`, step 8); both are read here,
-/// and the answer is an id of the one table of open databases.
+/// The id of the database `selector` names, from the one selector of the host.
 fn id_of(selector: &str, host: &Host) -> Result<String, HostError> {
-    if !valid_selector(selector) {
-        return Err(bad("invalid database identifier"));
-    }
-    if let Some(id) = host.owned.id_of(selector) {
-        return Ok(id);
-    }
-    match registered_share::resolve(&host.home, selector) {
-        Ok(Some(share)) if share.signed_log => Ok(share.id.as_str().to_owned()),
-        Ok(_) => Err(HostError::new(404, NOT_REGISTERED)),
-        Err(ShareCacheError::Invalid("database name")) => Err(bad("invalid database identifier")),
-        Err(_) => Err(HostError::new(503, REGISTRY_UNAVAILABLE)),
-    }
+    host.database_id(selector).map_err(|none| {
+        let (status, text) = none.status();
+        HostError::new(status, text)
+    })
 }

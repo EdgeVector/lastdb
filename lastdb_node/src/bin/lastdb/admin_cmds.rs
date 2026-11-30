@@ -280,6 +280,7 @@ fn format_cloud_sync_line(sync: &Value) -> Option<String> {
 pub(super) fn run_admin(data_dir: Option<PathBuf>, action: AdminCommand) -> Result<(), String> {
     match action {
         AdminCommand::Storage(AdminStorageCommand::Cleanup {
+            database,
             status,
             wait,
             timeout,
@@ -287,7 +288,12 @@ pub(super) fn run_admin(data_dir: Option<PathBuf>, action: AdminCommand) -> Resu
         }) => {
             let (_, socket) = resolve_client_home_and_socket(data_dir)?;
             require_reachable(&socket)?;
-            db_cleanup(&socket, status, wait, timeout, json)
+            // The same call for every database: the scoped path names one by id or name.
+            let path = database.map_or_else(
+                || "/api/db/cleanup".to_owned(),
+                |id| format!("/api/databases/{id}/db/cleanup"),
+            );
+            db_cleanup(&socket, &path, status, wait, timeout, json)
         }
         AdminCommand::Backup(b) => admin_backup_command(data_dir, b),
     }
@@ -308,6 +314,7 @@ fn decode_cleanup(raw: &str, label: &str) -> Result<NativeCleanupStatus, String>
 
 fn db_cleanup(
     socket: &Path,
+    path: &str,
     status_only: bool,
     wait: bool,
     timeout: u64,
@@ -315,12 +322,12 @@ fn db_cleanup(
 ) -> Result<(), String> {
     let (raw, label) = if status_only {
         (
-            get_path(socket, "/api/db/cleanup", Duration::from_secs(30))?,
+            get_path(socket, path, Duration::from_secs(30))?,
             "cleanup status",
         )
     } else {
         (
-            post_json_admin(socket, "/api/db/cleanup", &json!({}))?,
+            post_json_admin(socket, path, &json!({}))?,
             "/api/db/cleanup",
         )
     };
@@ -341,7 +348,7 @@ fn db_cleanup(
         std::thread::sleep(Duration::from_millis(250).min(left));
         if let Some(left) = limit.checked_sub(started.elapsed()) {
             s = decode_cleanup(
-                &get_path(socket, "/api/db/cleanup", Duration::from_secs(30).min(left))?,
+                &get_path(socket, path, Duration::from_secs(30).min(left))?,
                 "cleanup status",
             )?;
             if s.request_id != id {

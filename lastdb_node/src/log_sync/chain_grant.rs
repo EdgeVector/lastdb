@@ -96,9 +96,11 @@ pub(super) async fn author(
     grantee: Grantee,
     make: impl FnOnce(u64, &GrantBook) -> Result<GrantBody, ChainError> + Send,
 ) -> Result<Value, ChainError> {
-    let entry = chain_read::owned_database(host, selector)?;
-    require_enrolled(host, &entry.id)?;
-    let target = chain_author::owned_target(host, &entry.id)?;
+    let id = chain_read::database_id(host, selector)?;
+    // What this node's key may do is asked first, so a key that may not make a grant is told so.
+    chain_author::may_sign(host, &id)?;
+    require_enrolled(host, &id)?;
+    let target = chain_author::owned_target(host, &id)?;
     if grantee == Grantee::Member(target.identity.node_key) {
         return Err(ChainError::Invalid(
             "the publisher already holds every role",
@@ -128,7 +130,7 @@ pub(super) async fn author(
         .unwrap_or_else(PoisonError::into_inner)
         .ok_or(ChainError::Unconfirmed)?;
     let mut reply = json!({
-        "databaseId": entry.id,
+        "databaseId": id,
         "entryHash": authored.entry_hash.to_hex(),
         "writerSeq": authored.writer_seq,
         "role": body.role,

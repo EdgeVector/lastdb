@@ -18,7 +18,12 @@ pub(crate) enum AdminCommand {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum AdminStorageCommand {
+    /// Clean the store of one database of this node: the default one, or the one
+    /// `--database` names.
     Cleanup {
+        /// The id or the name of a database of this node. Defaults to the default database.
+        #[arg(long)]
+        database: Option<String>,
         #[arg(long)]
         status: bool,
         #[arg(long)]
@@ -287,23 +292,21 @@ pub(crate) enum AppCommand {
 pub(crate) enum BackupCommand {
     Connect(BackupConnectArgs),
     Restore(BackupRestoreArgs),
-    /// Take a snapshot of the personal database, or of a shared database this node owns, now
-    /// and name it on the relay.
+    /// Take a snapshot of a database of this node now and name it on the relay. The node
+    /// asks what its key may do in that database, and refuses where it may not publish one.
     Snapshot {
-        /// `personal` or its database id, or the id of a shared database this node owns.
-        /// Defaults to the personal database.
+        /// The id or the name of a database of this node. Defaults to the default database.
         #[arg(long)]
         database: Option<String>,
         /// Return after the snapshot entry is on the relay.
         #[arg(long)]
         wait: bool,
     },
-    /// Sweep the relay storage of the personal database, or of a shared database this node
-    /// owns, now: the relay drops every entry the newest snapshot covers and every stored file
+    /// Sweep the relay storage of a database of this node, where its key may,
+    /// now: the relay drops every entry the newest snapshot covers and every stored file
     /// that the snapshot and the entries after it do not name.
     Reclaim {
-        /// `personal` or its database id, or the id of a shared database this node owns.
-        /// Defaults to the personal database.
+        /// The id or the name of a database of this node. Defaults to the default database.
         #[arg(long)]
         database: Option<String>,
         /// Return after the sweep, and print what the relay dropped and what it holds.

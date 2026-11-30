@@ -1,8 +1,7 @@
 //! Reads of the signed chain of a shared database: grants, publisher heads, and relay URLs.
 //!
 //! Nothing here asks a side channel. Every answer is a view of the signed-log
-//! rows the database's store keeps (`personal::cited`): the store of a database
-//! this node owns, or the replica of one it received.
+//! rows the database's store keeps (`personal::cited`), for every database of this node.
 
 use std::sync::Arc;
 
@@ -12,8 +11,7 @@ use serde_json::{json, Value};
 
 use super::chain_error::{require_enrolled, ChainError};
 use super::personal::cited;
-use crate::host::owned::{self, Entry};
-use crate::host::Host;
+use crate::host::{Host, NoDatabase};
 
 /// What a read of the chain answers.
 #[derive(Clone, Copy)]
@@ -28,49 +26,26 @@ pub(crate) enum View {
     BootstrapRelay,
 }
 
-/// The owned shareable database a selector names.
-pub(super) fn owned_database(host: &Host, selector: &str) -> Result<Entry, ChainError> {
-    owned::find_shareable_database(&host.home, selector).map_err(|message| match message.as_str() {
-        "database registry is unavailable" => ChainError::Unconfirmed,
-        "invalid database selector" => ChainError::Invalid("invalid database identifier"),
-        "database is not registered on this node" => {
+/// The id of the database `selector` names: any database of this node.
+pub(super) fn database_id(host: &Host, selector: &str) -> Result<String, ChainError> {
+    host.database_id(selector).map_err(|none| match none {
+        NoDatabase::Invalid => ChainError::Invalid("invalid database identifier"),
+        NoDatabase::NotRegistered => {
             ChainError::NotFound("database is not registered on this node")
         }
-        _ => ChainError::Forbidden("database is not shareable"),
+        NoDatabase::RegistryUnavailable => ChainError::Unconfirmed,
     })
 }
 
-/// The id and store of an owned database, or the replica of a received one.
+/// The id and the open store of the database `selector` names. Every database keeps its
+/// signed chain in its own store, so the read is the same for each.
 fn store_of(host: &Host, selector: &str) -> Result<(String, Arc<FoldDB>), ChainError> {
-    match owned_database(host, selector) {
-        Ok(entry) => {
-            require_enrolled(host, &entry.id)?;
-            let store = super::store_for(host, &entry.id).ok_or(ChainError::NotFound(
-                "this database is not open on this node",
-            ))?;
-            Ok((entry.id, store))
-        }
-        Err(ChainError::NotFound(_)) => {
-            let share = received(host, selector)?;
-            require_enrolled(host, share.id.as_str())?;
-            let store = crate::registered_share::request_store(host, &share.id)
-                .map_err(|_| ChainError::NotFound("no signed chain is held for this database"))?;
-            Ok((share.id.as_str().to_owned(), store))
-        }
-        Err(error) => Err(error),
-    }
-}
-
-fn received(
-    host: &Host,
-    selector: &str,
-) -> Result<crate::registered_share::RegisteredShare, ChainError> {
-    match crate::registered_share::resolve(&host.home, selector) {
-        Ok(Some(share)) if share.signed_log => Ok(share),
-        _ => Err(ChainError::NotFound(
-            "database is not registered on this node",
-        )),
-    }
+    let id = database_id(host, selector)?;
+    require_enrolled(host, &id)?;
+    let store = super::open_store(host, &id).ok_or(ChainError::NotFound(
+        "this database is not open on this node",
+    ))?;
+    Ok((id, store))
 }
 
 /// The answer of `view` for the database `selector` names.

@@ -91,6 +91,20 @@ export interface SharedDatabaseAccess {
   role: 'read' | 'submit' | 'write';
 }
 
+/**
+ * What this node's key may do in a database now. Each field is one answer of the
+ * admission function, from the birth and the grants the database holds.
+ */
+export interface DatabasePermissions {
+  read: boolean;
+  write: boolean;
+  propose: boolean;
+  attach_files: boolean;
+  grant: boolean;
+  snapshot: boolean;
+  cleanup: boolean;
+}
+
 /** Versioned spec binding stored on an owned database. */
 export interface DatabaseSpec {
   name: string;
@@ -120,6 +134,12 @@ export interface ListedDatabase {
   state: string;
   sharingMode?: 'whole_database';
   selfAccess?: SharedDatabaseAccess;
+  /** True for the one database a call reaches when it names none. */
+  default?: boolean;
+  /** What this node's key may do in the database. Absent while its store is not open. */
+  may?: DatabasePermissions;
+  /** The role the grants give this node's key, when they give one. */
+  role?: 'read' | 'submit' | 'write';
   publish?: ReceivedPublish;
   publisher?: string;
   snapshot?: string | null;
@@ -247,6 +267,16 @@ function parseListedDatabase(value: unknown): ListedDatabase {
   if (value['selfAccess'] !== undefined) {
     listed.selfAccess = parseSharedDatabaseAccess(value['selfAccess']);
   }
+  if (typeof value['default'] === 'boolean') {
+    listed.default = value['default'];
+  }
+  if (value['may'] !== undefined) {
+    listed.may = parseDatabasePermissions(value['may']);
+  }
+  const role = value['role'];
+  if (role === 'read' || role === 'submit' || role === 'write') {
+    listed.role = role;
+  }
   if (value['publish'] !== undefined) {
     listed.publish = parseReceivedPublish(value['publish']);
   }
@@ -319,6 +349,32 @@ function parseSpec(value: unknown): DatabaseSpec | null {
     throw new UnexpectedResponseError('database list returned an invalid spec binding', 200, value);
   }
   return { name: value['name'], version: value['version'] };
+}
+
+const PERMISSIONS = [
+  'read',
+  'write',
+  'propose',
+  'attach_files',
+  'grant',
+  'snapshot',
+  'cleanup',
+] as const;
+
+function parseDatabasePermissions(value: unknown): DatabasePermissions {
+  if (!isObject(value) || !PERMISSIONS.every((name) => typeof value[name] === 'boolean')) {
+    throw new UnexpectedResponseError('database list returned invalid permissions', 200, null);
+  }
+  const may = (name: (typeof PERMISSIONS)[number]): boolean => value[name] === true;
+  return {
+    read: may('read'),
+    write: may('write'),
+    propose: may('propose'),
+    attach_files: may('attach_files'),
+    grant: may('grant'),
+    snapshot: may('snapshot'),
+    cleanup: may('cleanup'),
+  };
 }
 
 function parseSharedDatabaseAccess(value: unknown): SharedDatabaseAccess {

@@ -15,6 +15,7 @@ from harness import send_unix_request
 from record_runs import require
 from shared_proof_admin import prove_admin
 from shared_proof_many import prove_many_received
+from shared_proof_permission import prove_permission
 from shared_proof_reads import prove_reads
 from shared_proof_status import prove_status
 import v1_records as v1
@@ -59,7 +60,7 @@ def status_of(member):
 def default_id(member):
     """The id of the database a request reaches when it names none."""
     rows = member.act(action="list")["databases"]
-    return next(row["id"] for row in rows if row["kind"] == "personal")
+    return next(row["id"] for row in rows if row.get("default") is True)
 
 
 def one_case(member, label, database, folder, wait):
@@ -124,13 +125,14 @@ def prove_unavailable(pub2, member, wait):
 
 
 def prove_table(pub, pub2, member, reader, wait, relay):
-    """Steps 10 to 13: the start with 32 received databases, a database that does not open, the status and
-    the drain before a stop of every database, the reads of every database, and the admin calls and the
-    TTL job of every database."""
+    """Steps 10 to 14: the start with 32 received databases, a database that does not open, the status and
+    the drain before a stop of every database, the reads of every database, the admin calls and the
+    TTL job of every database, and the list and the sharing calls by permission."""
     many = prove_many_received(pub, member, wait, relay)
     unavailable = prove_unavailable(pub2, member, wait)
     status = prove_status(pub, member, wait)
     reads = prove_reads(pub, member, reader, wait, default_id(pub))
     admin = prove_admin(pub, member, wait, default_id(pub))
+    permission = prove_permission(pub, reader, default_id(pub))
     return {"many_received": many, "unavailable": unavailable, "status": status, "reads": reads,
-            "admin": admin}
+            "admin": admin, "permission": permission}

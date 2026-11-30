@@ -55,12 +55,12 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
+pub(crate) use personal::{
+    held, known_snapshot, last_reclaim, member_state, reclaim_status, request_reclaim,
+    request_snapshot, snapshot_status, write_path, WritePath, SNAPSHOT_NOT_ADMITTED,
+};
 pub use personal::{
     install_newest_snapshot, restore_personal_database, RestoreReport, SnapshotBase,
-};
-pub(crate) use personal::{
-    known_snapshot, last_reclaim, member_state, reclaim_status, request_reclaim, request_snapshot,
-    snapshot_status, write_path, WritePath,
 };
 pub(crate) use proposal::{
     status as write_status, submit as submit_share_write, ContributionError,
@@ -151,16 +151,11 @@ pub(crate) fn publish_row(database_id: &str, signed_log: bool) -> serde_json::Va
     publish_state::row(database_id, signed_log)
 }
 
-/// The store of `database_id` as a request sees it, when it is a database of this node's
-/// registry: one this node made or joined as an owner.
-pub(crate) fn store_for(host: &crate::host::Host, database_id: &str) -> Option<Arc<FoldDB>> {
-    host.registry_store(database_id).ok().flatten()
-}
-
-/// True when this node signs the record writes of the database `database_id`: `admit` lets
-/// its author write directly, and the author knows the birth. A device that joined the database by id learns
-/// the birth from the relay.
-pub(crate) fn owned_can_sign(host: &crate::host::Host, database_id: &str) -> bool {
-    crate::database_author::of(&host.home, database_id)
-        .is_some_and(|author| author.writes_directly() && author.birth().is_some())
+/// The store of the database `database_id` as a request sees it, when it is open: any
+/// database of this node.
+pub(crate) fn open_store(host: &crate::host::Host, database_id: &str) -> Option<Arc<FoldDB>> {
+    match host.databases.find(database_id) {
+        Some(Ok(database)) => Some(Arc::clone(&database.store)),
+        Some(Err(_)) | None => None,
+    }
 }

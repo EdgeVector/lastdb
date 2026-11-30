@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 use crate::cloud::load_verified_cloud_credentials;
-use crate::host::owned::{self, Entry};
+use crate::host::databases::{Database, KeySource};
+use crate::host::owned;
 use crate::host::Host;
 use crate::profile::PublicationSpec;
 use crate::registered_share::{self, describe, ManagedRegistration, RegisteredShare};
@@ -105,8 +106,35 @@ impl IssueError {
     }
 }
 
-/// Mint the token for one shareable database from local credentials only.
-pub(crate) fn issue(host: &Host, entry: &Entry) -> Result<String, IssueError> {
+/// What a link is refused with when the key that seals the content of the database comes
+/// from the node seed alone. A link carries that key, and a key of the node seed is never
+/// given to another node.
+pub(crate) const CONTENT_KEY_NOT_SHAREABLE: &str =
+    "this database's content key cannot be given to another node yet";
+
+/// The key that seals the content of `database`, as a link carries it. It is decided from
+/// where the keys of the database come from, which its table entry holds.
+fn content_key(
+    host: &Host,
+    database: &Database,
+) -> Result<zeroize::Zeroizing<[u8; 32]>, IssueError> {
+    match &database.keys {
+        KeySource::NodeSeed => Err(IssueError {
+            status: 409,
+            message: CONTENT_KEY_NOT_SHAREABLE,
+            cloud_connection: false,
+        }),
+        KeySource::SeedAndId => {
+            let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
+            owned::content_encryption_key(&seed, &database.id)
+                .map_err(|_| IssueError::unavailable("database content key is unavailable"))
+        }
+        KeySource::Link { key, .. } => Ok(key.clone()),
+    }
+}
+
+/// Mint the token for one database from local credentials only.
+pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueError> {
     let creds = match load_verified_cloud_credentials(&host.home) {
         Ok(Some(creds)) => creds,
         Ok(None) => return Err(IssueError::cloud_connection()),
@@ -133,11 +161,9 @@ pub(crate) fn issue(host: &Host, entry: &Entry) -> Result<String, IssueError> {
         .map_err(|_| IssueError::unavailable("device id is unavailable"))?;
     let device_id = Digest::try_from(device.to_hex())
         .map_err(|_| IssueError::unavailable("device id is not hex32"))?;
-    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
-    let content = owned::content_encryption_key(&seed, &entry.id)
-        .map_err(|_| IssueError::unavailable("database content key is unavailable"))?;
+    let content = content_key(host, database)?;
     let database_id =
-        Id::try_from(entry.id.clone()).map_err(|_| IssueError::invalid("database id"))?;
+        Id::try_from(database.id.clone()).map_err(|_| IssueError::invalid("database id"))?;
     // Phase 2 open tokens carry account identity only. Generation is not fetched
     // from ExeMem; zero matches the local signed-log publisher scope.
     let scope = CloudScope {
