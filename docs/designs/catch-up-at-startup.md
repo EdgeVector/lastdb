@@ -89,15 +89,17 @@ The steps:
    - the position the relay has confirmed;
    - every unsent entry, with its sealed file;
    - for a member, its own-proposal rows, so it keeps the status of its proposals.
-4. **Move the snapshot in.** For a shared store, two moves of the whole store folder: the store
-   aside, the staged files in. A stop between them leaves no store folder, and the next start
-   moves the staged files in. For the personal store, three moves: the marker, `disk-run` and
-   `disk-cas`; everything else in its folder stays where it is (section 6). The personal store
-   is the node's own, so it moves while no store is open: the start that installed the snapshot
-   and kept the own stream marks the move as begun (`data.restore/moving`) and re-launches the
-   program in place; the next start moves the pieces in before it opens the store, and then
-   adopts. The mark holds what the adopt checks the store against, so nothing is downloaded
-   twice.
+4. **Move the snapshot in.** One function does it for every kind
+   (`lastdb_node/src/snapshot_move.rs`), and only while no store is open on the folder. Three
+   moves: the marker, `disk-run` and `disk-cas`; everything else in the store's folder stays
+   where it is (section 6). The start that installed the snapshot and kept the own stream marks
+   the move as begun (the file `moving` in the staging folder) and re-launches the program in
+   place. Every place that opens a store calls the move first (`Host::boot_inner`,
+   `store::open`, `receiver_store`), so the next start moves the pieces in before it opens that
+   store, and then adopts. The mark holds what the adopt checks the store against, so nothing
+   is downloaded twice. No store is closed and opened again under a running program. Every
+   database that is behind at a start is prepared in that start, so one re-launch moves all of
+   them in.
 5. **Adopt.** Open the new store. Put the own stream back: the spool starts at the device's
    confirmed position with the unsent entries queued again, the same bytes and the same numbers,
    never re-signed. Signing continues from the device's own newest entry, never from `P`.
@@ -138,6 +140,13 @@ Why not close and reopen everything inside the running program: too much state o
 stores (author bindings, turn locks, sweep counters, the cloud work guard), and one leftover
 hold on a store makes the reopen fail. That is harder to prove correct than a fresh start.
 
+**How many re-launches.** A device that was stopped when it fell behind re-launches once (the
+move). A running device re-launches twice: once when it reads behind, once for the move. A
+device that joins a database after a sweep is a running device with nothing of its own to
+keep: twice. The numbers are the same for every kind of database, and the proofs print them
+side by side and fail when they differ (`scripts/operations/proof_catch_up_trail.py`). The node
+prints one line for each change of the mark (`lastdbd: catch-up of <database>: <phase>`).
+
 **What apps see.** Every database on the device and both sockets go away for the clean stop, the
 start, the download and the catch-up. Apps reconnect. The length is dominated by the download,
 which is one full snapshot, the same as a new device. It is not measured yet.
@@ -167,9 +176,9 @@ Startup must not loop.
 | Stopped at | On disk | Next startup |
 |---|---|---|
 | Mark `behind`, download incomplete or complete | Old store, staging | Downloads again, then copies the own stream out of the old store (the old store is the truth) |
-| Mark `replacing` (the own stream is copied), before the moves | Old store, staging, the copy | Downloads again and moves it in; adopts with the copy |
-| Between the moves | No store folder, staging, the copy | Moves the staged files in before opening anything, then as the row below |
-| Moved, not yet adopted | New store, the copy, the mark | Downloads again, moves it in, adopts with the copy. The step can be repeated |
+| Mark `replacing` (the own stream is copied), the move not begun | Old store, staging, the copy | Starts again from the old store: downloads, copies the own stream again (the old store is the truth) |
+| The move begun (`moving` in staging), some pieces moved | Mixed pieces, staging, the copy | The open of the store finishes the move before anything reads it, then as the row below |
+| Moved, not yet adopted | New store, the copy, the mark, no staging | Adopts with the copy. Nothing is downloaded again |
 | Mark `applying` (adopted, not yet read back) | New store with the own stream | Reads back and applies; a running node does the same in its next turn |
 | Mark removed | New store | Deletes the old files and the copy |
 
@@ -246,6 +255,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 | 1 | A restored store keeps the device's own stream. The startup step for owned and received shared stores. Delete the in-process swap (`replace_store`, `replace_replica`, the swap in `shared_restore.rs`) and the refusal | `shared_database_proof`: a member that proposed, and a second owner device that wrote, each stopped and behind at restart. Same home and device ID, records equal the owner's, the unsent change arrives and is decided, the numbering continues | Done (#2007) |
 | 2 | The running device: mark, soft restart at once (`lastdb_node/src/soft_restart.rs`), the guard of section 5 | The re-launch itself: same process, sockets back, apps reconnect, arguments and environment carried. For shared databases end to end: a running member and a running second owner device fall behind, re-launch themselves and catch up. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Done (#2007) |
 | 3 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: a second personal device, stopped and behind, and running and behind | Done (#2009) |
+| 3b | One mechanism for every kind: the snapshot moves in only before a store opens (`snapshot_move.rs`), the start hands over with a re-launch for every kind, and the in-host close, move and reopen (`install_store`, `install_replica`) is deleted | Both proofs print the phases of the mark and the re-launches of a stopped and a running device of each kind side by side and fail when they differ | Done (this change) |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 
 Rules that bind the work: every database runs the personal database's code; no second path; no

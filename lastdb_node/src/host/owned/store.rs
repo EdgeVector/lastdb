@@ -170,6 +170,8 @@ pub(super) async fn open(
     let id = &entry.id;
     let root = home.join("databases").join(id);
     let data = root.join("data");
+    // A snapshot installed for this store moves in before the store opens.
+    crate::snapshot_move::move_in(&data)?;
     if !create && !data.join(NODE_MARKER).is_file() {
         return Err(format!("owned database {id} store is missing"));
     }
@@ -201,31 +203,6 @@ pub(super) async fn open(
     )
     .await
     .map_err(|error| format!("open owned database {id}: {error}"))
-}
-
-/// Move the store files in `data` aside to `old`, then the files staged in `staged` into `data`.
-/// No store may be open on `data`. When the second move fails, the old files go back. A stop
-/// between the two moves leaves no `data`: the call then only moves the staged files in.
-pub(crate) fn swap_in(data: &Path, old: &Path, staged: &Path) -> Result<(), String> {
-    match std::fs::remove_dir_all(old) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!(
-                "remove a store left from an earlier restore: {error}"
-            ));
-        }
-        _ => {}
-    }
-    match std::fs::rename(data, old) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("move the old store aside: {error}"));
-        }
-        _ => {}
-    }
-    if let Err(error) = std::fs::rename(staged, data) {
-        let _ = std::fs::rename(old, data);
-        return Err(format!("move the restored store in: {error}"));
-    }
-    Ok(())
 }
 
 fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {

@@ -22,7 +22,7 @@ mod store;
 pub(crate) use registry::{
     find_shareable, find_shareable_database, registered_databases, registry_claims, validate_create,
 };
-pub(crate) use store::{swap_in, CreateArgs, Source};
+pub(crate) use store::{CreateArgs, Source};
 
 /// AES content key for one owned sibling. Callers must not treat this as a
 /// signing seed.
@@ -204,45 +204,6 @@ impl Tables {
     /// The data directory of the store of the owned database `id`.
     pub(crate) fn data_dir(home: &Path, id: &str) -> std::path::PathBuf {
         home.join("databases").join(id).join("data")
-    }
-
-    /// Put the store files installed in `staged` in the place of the store of the shared
-    /// database `id`: close the store, move its files aside, move the staged files in, and open
-    /// the store. The old files are removed once the new store is open. A failed move opens the
-    /// old store again. Startup calls it before the node serves (`log_sync` catch-up), so no
-    /// request ever holds the store it closes.
-    pub(crate) async fn install_store(
-        &self,
-        home: &Path,
-        signer: &Ed25519KeyPair,
-        id: &str,
-        staged: &Path,
-    ) -> Result<Arc<FoldDB>, String> {
-        let unavailable = |_| "the databases of this node are not available".to_owned();
-        let (entry, open) = {
-            let mut state = self.write().map_err(unavailable)?;
-            let entry = state
-                .owned
-                .iter()
-                .find(|entry| entry.id == id && entry.kind == Kind::Shareable)
-                .cloned()
-                .ok_or("this shared database is not registered on this node")?;
-            (entry, state.stores.remove(id))
-        };
-        if let Some(store) = open {
-            let _ = store.shutdown().await;
-        }
-        let data = Self::data_dir(home, id);
-        let old = data.with_file_name("data.old");
-        let swapped = swap_in(&data, &old, staged);
-        let store = store::open(home, &entry, signer, false).await?;
-        self.write()
-            .map_err(unavailable)?
-            .stores
-            .insert(id.to_owned(), Arc::clone(&store));
-        swapped?;
-        let _ = std::fs::remove_dir_all(&old);
-        Ok(store)
     }
 
     pub(crate) async fn shutdown(&self) -> Result<(), String> {

@@ -18,14 +18,10 @@ async fn personal_start(
     let target = Arc::new(SyncDatabase::personal(host)?);
     let lock = engine::turn_lock(&host.home, &target.database_id);
     let _turn = lock.lock().await;
-    let place = catch_up::Place::Personal;
-    Box::pin(catch_up::start(host, client, target, place, ask)).await
-}
-
-/// Before the host boots: move the personal store's installed snapshot in, when a start marked
-/// that move as begun (`catch_up`).
-pub(in crate::log_sync) fn move_personal_snapshot_in(home: &std::path::Path) -> Result<(), String> {
-    catch_up::move_in(home)
+    let place = catch_up::Place {
+        store: host.home.join("data"),
+    };
+    Box::pin(catch_up::start(host, client, target, &place, ask)).await
 }
 
 /// The startup step of a shared database this node received (`catch_up::start`), before the
@@ -38,8 +34,6 @@ async fn member_start(
 ) -> Result<(), String> {
     let lock = engine::turn_lock(&host.home, share.id.as_str());
     let _turn = lock.lock().await;
-    crate::registered_share::resume_install(&host.home, &share.id)
-        .map_err(|error| error.to_string())?;
     let Ok(store) = crate::registered_share::receiver_store(host, &share.id).await else {
         return Ok(());
     };
@@ -47,20 +41,18 @@ async fn member_start(
         return Ok(());
     };
     let target = Arc::new(SyncDatabase::member(host, share, store, birth)?);
-    Box::pin(catch_up::start(
-        host,
-        client,
-        target,
-        catch_up::Place::Member(share),
-        ask,
-    ))
-    .await
+    let place = catch_up::Place {
+        store: crate::registered_share::replica_dir(&host.home, &share.id)
+            .map_err(|error| error.to_string())?,
+    };
+    Box::pin(catch_up::start(host, client, target, &place, ask)).await
 }
 
 /// Catch up every database of this node that is behind what the relay kept: the ones
 /// with a mark, and the ones the relay says are behind. The node calls it when it starts,
 /// before it serves, so no request sees a store being replaced. A database that cannot catch
-/// up now keeps its store and its mark, and the node serves it as it is.
+/// up now keeps its store and its mark, and the node serves it as it is. Every database that is
+/// behind is prepared in this one pass, so one restart in place moves all of them in.
 pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &RelayClient) {
     let mut ask = true;
     if host.db.db_ops().native_runtime().captures_accepted() {
@@ -69,10 +61,6 @@ pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &Re
         }
         if let Ok(owner) = host.owned.owner() {
             catch_up::settle(&host.home, &owner.id);
-        }
-        // The personal store moves while no host is up: the node restarts in place first.
-        if crate::soft_restart::requested() {
-            return;
         }
     }
     let owned = crate::host::owned::registered_databases(&host.home)

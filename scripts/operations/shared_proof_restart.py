@@ -1,8 +1,8 @@
 """Step 8f of shared_database_proof.py: a running node that falls behind restarts itself in place.
 
 A node whose sync turn reads behind what the relay kept (HTTP 410) leaves the catch-up mark, stops
-cleanly and runs its own program again in the same process. That start catches the database up
-before it serves. Four running nodes fall behind in one sweep, and none is restarted by the proof:
+cleanly and runs its own program again in the same process. That start installs the snapshot beside
+the store and re-launches once more, so the files move in before the store opens; then it serves. Four running nodes fall behind in one sweep, and none is restarted by the proof:
 
 - member B and the third publisher device are cut off from the relay (a gate in front of it answers
   503), each sign one entry that stays unsent, and get the relay back after the sweep. Each restarts
@@ -22,15 +22,18 @@ import signal
 import time
 
 from personal_proof_gate import Gate
+from proof_catch_up_trail import position, side_by_side, trail
 from record_runs import require
 from shared_proof_relay import stream_head
 from shared_proof_restore import (
     answers, boots, cli, device_id, installed, known, mark_of, restarts_itself, write)
 
 RESTARTING = "lastdbd: restarting in place"
-# Restarts the steps plan: the third publisher device and D when they join (8c, 8d), and B, the third
-# publisher device, D and C here.
-PLANNED = 6
+# Re-launches the steps plan. A catch-up re-launches once to move the snapshot in, and a running node
+# once more when it reads behind: C stopped (8b) 1; the third publisher device and D joining (8c, 8d)
+# 2 each; A and the second publisher device stopped (8e) 1 each; B and the third publisher device
+# running (8f) 2 each; D failing, then repaired (8g) 1 and 1; C held (8h) 2.
+PLANNED = 15
 
 
 def freeze(device, frozen):
@@ -123,11 +126,15 @@ def prove_restart(pub, b, pub3, c, d, nodes, kit, relay):
     pids = {device.name: device.node.process.pid for device in (b, pub3, c, d)}
 
     # The relay is back: each node reads behind, restarts itself and catches up with its unsent entry.
+    at = {device.name: position(device.out / "node.log") for device in cut}
     gate.open = True
-    for device in cut:
+    running = {}
+    for device, kind in zip(cut, ("received (member B)", "owned (the third publisher device)")):
         restarts_itself(device, kit, booted[device.name], pids[device.name])
         installed(device, kit, seq)
+        running[kind] = trail(device.out / "node.log", at[device.name], str(pub.db))
         require(device_id(device) == devices[device.name], f"{device.name} has another device id")
+    side_by_side("running", running)
     kit.converge(cut, "s7", "while-cut-off", pub.key, pub.key)
     kit.proposals["b-create-k7"] = (b, unsent)
     kit.settle({"b-create-k7": kit.proposals["b-create-k7"]}, {"b-create-k7": "published"})
@@ -151,4 +158,4 @@ def prove_restart(pub, b, pub3, c, d, nodes, kit, relay):
     held_mark = held_by_updater(pub, c, kit, booted[c.name], pids[c.name], seq)
     require({device.name: device_id(device) for device in (b, pub3, c, d)} == devices, "a device id changed")
     return {"snapshot_seq": seq, "stream_before": before, "stream_after_unsent": arrived, "stream_after_next": after,
-            "pids": pids, "failed_mark": failed, "held_mark": held_mark}
+            "pids": pids, "failed_mark": failed, "held_mark": held_mark, "catch_up": running}

@@ -79,7 +79,7 @@ pub use snapshot_restore::{install_newest_snapshot, SnapshotBase};
 pub(crate) use snapshot_state::{
     reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
 };
-pub(super) use startup::{catch_up_at_start, move_personal_snapshot_in};
+pub(super) use startup::catch_up_at_start;
 
 use std::sync::Arc;
 
