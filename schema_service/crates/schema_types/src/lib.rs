@@ -356,7 +356,8 @@ pub mod record_keys {
 
         /// Check that `next` may replace these declarations on an installed
         /// schema. The primary key and every existing alternate key stay
-        /// identical. A schema without alternate keys may add them. The
+        /// identical. A schema without alternate keys may add them. The keys of
+        /// marked fields are not compared here: a mark is not a key declaration. The
         /// address of an alternate entry hashes the whole declaration (see
         /// `alternate_key_revision`), so an addition beside existing alternate
         /// keys would move their stored entries; that stays refused.
@@ -364,7 +365,7 @@ pub mod record_keys {
             let (this, next) = (self.named(), next.named());
             let (this, next) = (&this, &next);
             if this.primary != next.primary
-                || self
+                || this
                     .alternates
                     .iter()
                     .any(|(name, key)| next.alternates.get(name) != Some(key))
