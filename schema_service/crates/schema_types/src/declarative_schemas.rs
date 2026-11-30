@@ -114,6 +114,17 @@ impl DeclarativeSchemaDefinition {
         }
     }
 
+    /// Part of every alternate entry address. It hashes the whole key
+    /// declaration, so a schema with alternate keys cannot add another one.
+    #[must_use]
+    pub fn alternate_key_revision(&self) -> String {
+        let bytes = self.record_keys.as_ref().map_or_else(
+            || b"[true,{}]".to_vec(),
+            |k| serde_json::to_vec(k).expect("record key declarations serialize"),
+        );
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
     pub fn ensure_field_hashes(&mut self) {
         let mut seen = HashSet::new();
         let all = self.fields.iter().flatten().chain(self.field_types.keys());

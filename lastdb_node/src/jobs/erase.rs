@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
+use fold_db::alternate_keys::MAX_ALTERNATE_ENTRIES;
 use fold_db::clock::unix_secs;
 use fold_db::db_operations::WriterWatch;
 use fold_db::record_replacement::{RecordExpectation, RecordTarget};
@@ -59,9 +60,9 @@ fn batch_size(host: &Host, b: &Backlog, pace_batch: usize, is_delete: bool) -> u
         .rev()
         .find(|&k| {
             let chunk_ops = k.div_ceil(64).saturating_mul(b.fields + 8);
-            let ops = k * b.fields * op_f + chunk_ops + k * 4;
-            let reads = k * b.fields * rd_f + chunk_ops + k * 2;
-            ops <= limit && reads <= 40_000
+            let ops = k * b.fields * op_f + chunk_ops + k * (b.alternates + 4);
+            let reads = k * b.fields * rd_f + chunk_ops + k * (b.alternates * 4 + 2);
+            ops <= limit && reads <= 40_000 && k * b.alternates <= MAX_ALTERNATE_ENTRIES
         })
         .unwrap_or(1)
 }

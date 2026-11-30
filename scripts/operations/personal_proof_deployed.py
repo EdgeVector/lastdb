@@ -31,7 +31,7 @@ from personal_proof_reconcile import reconcile_deployed
 from personal_proof_revision import shows_revision
 from personal_proof_snapshot import last_record, views, write_after
 from personal_proof_status import swept
-from personal_proof_steps import GAMMA_FIELDS, gamma_body, gamma_create, gamma_replace, gamma_view
+from personal_proof_steps import gamma_create, gamma_replace, gamma_view
 from record_runs import RANGED, definition, require, system_seed
 
 SYNC_SECONDS = 300
@@ -78,7 +78,7 @@ def a_writes(relay, a, state, out):
     started = time.monotonic()
     for schema in SCHEMAS:
         system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Personal proof "))
-    system_seed(a.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
+    system_seed(a.node, definition(GAMMA, "Hash", FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
     for call in ([create(ALPHA, "a1", "one")], [create(ALPHA, "a2", "one")],
                  [create(ALPHA, "b1", "base"), create(ALPHA, "b2", "base"), create(ALPHA, "b3", "base"),
                   create(BETA, "c1", "one")]):
@@ -119,8 +119,8 @@ def a_writes(relay, a, state, out):
     a.change([gamma_replace("f1", "grp-f", "f1-two")])
     expected = {
         "groups": {"grp-x": ["g2"], "grp-y": ["g1"], "grp-f": ["f1"]},
-        "records": {"g1": gamma_body("g1", "grp-y", "g1-two"), "g2": gamma_body("g2", "grp-x", "g2-one"),
-                    "g3": None, "f1": gamma_body("f1", "grp-f", "f1-two")},
+        "records": {"g1": {"id": "g1", "note": "g1-two"}, "g2": {"id": "g2", "note": "g2-one"}, "g3": None,
+                    "f1": {"id": "f1", "note": "f1-two"}},
         "file": {"name": f"{NAME_MARK}.bin", "media_type": "application/x-proof", "size": len(content),
                  "sha256": hashlib.sha256(content).hexdigest()},
     }

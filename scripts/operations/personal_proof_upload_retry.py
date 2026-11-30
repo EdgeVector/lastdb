@@ -18,8 +18,8 @@ import subprocess
 import time
 
 from personal_proof_cleanup import cleanup_owned
-from personal_proof_nodes import GAMMA, Device, Relay, require, wait
-from personal_proof_steps import GAMMA_FIELDS, gamma_create
+from personal_proof_nodes import FIELDS, GAMMA, Device, Relay, require, wait
+from personal_proof_steps import gamma_create
 from personal_proof_uplink import home_with_file
 from record_runs import RANGED, definition, system_seed
 
@@ -62,7 +62,7 @@ def home_with_file_and_phrase(device, size):
     """Initialize a home, write one record with an attached file of `size` bytes, and return its phrase."""
     phrase = device.init()
     device.start()
-    system_seed(device.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
+    system_seed(device.node, definition(GAMMA, "Hash", FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
     source = device.out / "attachment.bin"
     source.write_bytes(os.urandom(size))
     attached = {"path": str(source), "name": "uplink.bin", "media_type": "application/x-proof"}
@@ -76,7 +76,7 @@ def prove_pull_preserves_blocked_upload(args, out, refusing, two, phrase):
     try:
         peer.restore(phrase)
         peer.start()
-        system_seed(peer.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
+        system_seed(peer.node, definition(GAMMA, "Hash", FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
         peer.write([gamma_create("peer-ok", "grp-f", "small peer write")])
         wait("the peer device to upload its small write", peer.synced_up)
         wait("the refused home to pull the peer write while its own upload stays blocked",

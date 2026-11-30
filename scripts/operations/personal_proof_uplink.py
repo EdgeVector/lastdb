@@ -39,8 +39,8 @@ import re
 import time
 
 from personal_proof_cleanup import cleanup_owned
-from personal_proof_nodes import GAMMA, Device, Relay, require, wait
-from personal_proof_steps import GAMMA_FIELDS, gamma_create
+from personal_proof_nodes import FIELDS, GAMMA, Device, Relay, require, wait
+from personal_proof_steps import gamma_create
 import v1_records as v1
 from record_runs import RANGED, definition, system_seed
 
@@ -62,7 +62,7 @@ def home_with_file(device, size):
     """A home with one record that has a file of `size` random bytes. Returns the time the write was made."""
     device.init()
     device.start()
-    system_seed(device.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
+    system_seed(device.node, definition(GAMMA, "Hash", FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
     source = device.out / "attachment.bin"
     source.write_bytes(os.urandom(size))
     attached = {"path": str(source), "name": "uplink.bin", "media_type": "application/x-proof"}
@@ -100,7 +100,7 @@ def large_file_is_backed_up(args, out):
         relay.start()
         phrase = source.init()
         source.start()
-        system_seed(source.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
+        system_seed(source.node, definition(GAMMA, "Hash", FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
         refuses_file_over_limit(source)
         content = os.urandom(LARGEST_FILE_BYTES)
         attachment = source.out / "large.bin"

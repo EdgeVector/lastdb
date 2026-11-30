@@ -4,8 +4,8 @@ mod encode;
 
 pub(crate) use super::metadata::decrypt_file_row;
 pub(crate) use super::schemas::{applied_deletes, release_families, ReleaseFamily, ReleaseKind};
-pub(crate) use super::RecordAddress;
-pub use super::{AlternateEntry, RecordDeleteLedgerEntry};
+pub(crate) use super::{alternate_bounds, AlternateAddress, RecordAddress};
+pub use super::{AlternateEntry, RecordDeleteLedgerEntry, MAX_ALTERNATE_ENTRIES};
 
 use super::metadata::{encode_files, seal_row, Metadata};
 use super::{
@@ -210,7 +210,8 @@ impl RecordFormat {
         if schema.file_required && missing {
             return Err(inv("this record requires a file"));
         }
-        let (main, files, written) = encode::encode_batch(changes, mutation_types)?;
+        let (main, files, written) =
+            encode::encode_batch(schema, changes, mutation_types, &self.content_key)?;
         let (puts, deletes, refs) = encode_files(&self.issuer, &self.content_key, files)?;
         self.main.batch_mutate(main).await?;
         if !puts.is_empty() {
@@ -292,7 +293,7 @@ fn collect_released_rows(
                     out.released.push(rec.to_owned());
                 }
             }
-            ReleaseKind::InlineFiles => {}
+            ReleaseKind::Alternates | ReleaseKind::InlineFiles => {}
         }
         out.deletes.push(KvMutation::delete(key_bytes));
     }

@@ -1,10 +1,15 @@
-//! Record selection, warm-set span pages, key listing, and probes.
+//! Record selection, warm-set span pages, alternate index scans, key listing, and probes.
 
 use super::{invalid, RecordSpan, RecordStore, SpanKey, SpanPage};
 use crate::schema::types::field::{FilterUtils, HashRangeFilter};
 use crate::schema::types::key_comparison::KeyComparisonContext;
 use crate::schema::types::schema::DeclarativeSchemaType;
 use crate::schema::types::{KeyValue, Schema, SchemaError};
+use crate::storage::format::records::{
+    alternate_bounds, AlternateAddress, AlternateEntry, MAX_ALTERNATE_ENTRIES,
+};
+use lastdb_model::field_key_codec::FieldKeyCodec;
+use lastdb_model::field_key_id::alternate_field_key_id;
 use lastdb_model::record_space::{record_hash_prefix, record_space_uuid, RECORD_PREFIX};
 use lastdb_model::record_value::StoredRecord;
 use std::collections::HashSet;
@@ -15,6 +20,58 @@ pub(super) const MIN_ROWS: usize = 16;
 pub(crate) type KeyedRecord = (KeyValue, Arc<StoredRecord>);
 
 impl RecordStore {
+    pub(crate) async fn select_alternate_entries(
+        &self,
+        schema: &Schema,
+        name: &str,
+        filter: &HashRangeFilter,
+        after: Option<&AlternateEntry>,
+        limit: usize,
+    ) -> Result<Vec<AlternateEntry>, SchemaError> {
+        if limit > MAX_ALTERNATE_ENTRIES {
+            return Err(invalid("alternate page exceeds 4096 entries"));
+        }
+        let def = schema
+            .require_record_keys()?
+            .alternates
+            .get(name)
+            .ok_or_else(|| invalid("alternate key is not declared"))?;
+        let id = alternate_field_key_id(schema, name);
+        let codec = FieldKeyCodec::from_node_key(
+            &self.node_key,
+            &id,
+            def.range_profile().map_err(invalid)?,
+        );
+        let storage_key = |k: &KeyValue, primary: &KeyValue| {
+            AlternateAddress::new(&codec, &id, k, &self.record_address(schema, primary)?)
+                .map(AlternateAddress::into_string)
+        };
+        let (mut start, end) = alternate_bounds(&codec, &id, filter)?;
+        if let Some(after) = after {
+            let cursor = storage_key(&after.matched, &after.primary)?;
+            if cursor < start || cursor >= end {
+                return Err(invalid(
+                    "alternate cursor is outside the requested key range",
+                ));
+            }
+            start = format!("{cursor}\0");
+        }
+        self.reader()
+            .scan_range_paged(start.as_bytes(), end.as_bytes(), limit)
+            .await?
+            .into_iter()
+            .map(|(k, v)| {
+                let e: AlternateEntry =
+                    serde_json::from_slice(&v).map_err(|_| invalid("invalid alternate entry"))?;
+                (storage_key(&e.matched, &e.primary)?.as_bytes() == k)
+                    .then_some(e)
+                    .ok_or_else(|| {
+                        invalid("alternate entry coordinates differ from their storage key")
+                    })
+            })
+            .collect()
+    }
+
     pub(crate) async fn record_span_page(
         &self,
         span: &RecordSpan,

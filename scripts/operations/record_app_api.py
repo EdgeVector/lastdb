@@ -54,8 +54,6 @@ def writes(node):
 
 
 def deletes(node):
-    record_app_api_alt_keys.declare(node, {"by_bucket": record_app_api_alt_keys.FROM_FIELDS})
-    record_app_api_alt_keys.ready(node)
     lookup = {"schema": BY_ID, "via": "by_bucket", "range": {"hash": "b1"}}
     found = sorted(row["key"]["hash"] for row in read(node, lookup)[0]["records"])
     require(found == ["dup", "one"], "the alternate key read differs: " + repr(found))
@@ -338,7 +336,9 @@ def app_socket(node):
     status, reply = call("exercise", "/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]})
     require(status == 200 and reply["results"][0].get("error", {}).get("code") == "permission_denied",
             f"the latest registration still served the previous read list: {status} {reply!r}")
-    status, reply = call("exercise", "/v1/read", {"reads": [{"schema": BY_BUCKET, "key": {"hash": "bk", "range": "a"}}]})
+    status, reply = call(
+        "exercise", "/v1/read",
+        {"reads": [{"schema": BY_BUCKET, "key": {"hash": "bk", "range": "a"}}]})
     require(status == 200 and len(reply["results"][0].get("records") or []) == 1,
             f"the latest read list was not served: {status} {reply!r}")
     status, reply = call("exercise", "/v1/write", {"mutations": [by_id("latest", "b1", "v")]})

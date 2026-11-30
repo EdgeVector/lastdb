@@ -15,8 +15,8 @@ material that clears from memory after use.
 Current state, in short:
 
 - A home encrypts every block of its run files with AES-256-GCM.
-  Records, including the alternate addresses a record carries, and all other
-  entries are inside those blocks.
+  Records, alternate entries, field key metadata, and all other entries are
+  inside those blocks.
 - Each hash in storage is blinded with the blind key of its field key.
 - Each record file has its own key, derived from the account key and the
   file's plaintext SHA-256. The sealed file is a row in the `cas_blobs` run
