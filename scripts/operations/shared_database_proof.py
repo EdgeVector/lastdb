@@ -128,19 +128,26 @@ class Member:
         records = (reply.get("results") or [{}])[0].get("records") or []
         return records[0] if records else None
 
-    def propose(self, mutation_type, key, record, expected):
-        mutation = {"type": "mutation", "schema": SCHEMA, "key_value": {"hash": key},
-                    "mutation_type": mutation_type, "expected": expected}
+    def write(self, op, key, record, expected, mid):
+        """The plain write call for one record, under the id `mid`. `expected` names the revision."""
+        item = {"database": self.db, "schema": SCHEMA, "op": op, "key": {"hash": key}}
         if record is not None:
-            mutation["record"] = record
+            item["record"] = record
+        if expected.get("type") == "revision":
+            item["revision"] = expected["revision"]
+        return self.post("/v1/write", {"mutations": [item]}, extra_headers={"Idempotency-Key": mid})
+
+    def propose(self, op, key, record, expected):
+        """A write by a node that may only propose: it waits (`pending`). The id of the proposal."""
         mid = str(uuid.uuid4())
-        reply = self.act(expect=202, action="submit", database=self.db, mutation=mutation, idempotency_key=mid)
-        require(reply.get("status") == "submitted", f"{self.name} submit: {reply!r}")
+        status, reply = self.write(op, key, record, expected, mid)
+        require(status == 202 and reply.get("status") == "pending" and reply.get("mutation_id") == mid,
+                f"{self.name} write {op} {key}: HTTP {status} {reply!r}")
         return mid
 
     def status(self, mid):
         status, reply = self.post("/v1/x/databases", {
-            "action": "submission_status", "database": self.db, "mutationId": mid})
+            "action": "write_status", "database": self.db, "mutation_id": mid})
         return reply.get("status") if status == 200 else f"HTTP {status}"
 
     def spool_files_dir(self):
@@ -267,12 +274,6 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
 
     # 2. The plain write call applies, proposes or refuses by what the node's key may do.
     proposals["a-plain-write"] = (a, prove_write(pub, a, c, (pub, a, b, c), wait))
-    c_status, c_reply = c.post("/v1/x/databases", {
-        "action": "submit", "database": pub.db, "idempotency_key": str(uuid.uuid4()),
-        "mutation": {"type": "mutation", "schema": SCHEMA, "key_value": {"hash": "c"},
-                     "mutation_type": "create", "expected": {"type": "absent"},
-                     "record": {"id": "c", "note": "c"}}})
-    require(c_status == 403, f"a read member submit was HTTP {c_status} {c_reply!r}")
 
     # 3. The first proposal of the first writer is published. B has signed nothing.
     proposals["a-create-k1"] = (a, a.propose("create", "k1", {"id": "k1", "note": "a1"}, {"type": "absent"}))

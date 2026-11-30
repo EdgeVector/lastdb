@@ -83,7 +83,7 @@
             }
           },
           "202": {
-            "description": "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /v1/x/databases says what became of it.",
+            "description": "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /v1/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400.",
             "content": {
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/WritePending"}
@@ -118,7 +118,7 @@
             "name": "database",
             "in": "query",
             "required": false,
-            "description": "Database identifier. Omit it for the personal database. A received database is not_found.",
+            "description": "Database identifier. Omit it for the default database.",
             "schema": {"type": "string"}
           }
         ],
@@ -221,23 +221,10 @@
         },
         "responses": {
           "200": {
-            "description": "The owner route's success JSON for every action except submit. change answers 200 when the change was applied.",
+            "description": "The owner route's success JSON for the action.",
             "content": {
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/DatabasesReply"}
-              }
-            }
-          },
-          "202": {
-            "description": "submit accepted the proposal into the share's pending log. change answers 202 when it queued the change as a proposal. The node did not write a record.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {"$ref": "#/components/schemas/DatabasesSubmitReply"},
-                    {"$ref": "#/components/schemas/DatabasesChangeReply"}
-                  ]
-                }
               }
             }
           },
@@ -275,7 +262,7 @@
     "schemas": {
       "DatabaseName": {
         "type": "string",
-        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is \"database is not registered on this node\". A received database can be read. /v1/write to one does what the grants let this node do: pending (202) for a member that may propose, permission_denied for one that may not. /v1/x/changes and /v1/x/alternate-keys serve every database of the node."
+        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /v1/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /v1/x/changes and /v1/x/alternate-keys serve every database of the node."
       },
       "SchemaName": {
         "type": "string",
@@ -1015,11 +1002,6 @@
           "name": {"type": "string"}
         }
       },
-      "DatabasesMutation": {
-        "type": "object",
-        "additionalProperties": true,
-        "description": "The mutation document POST /api/databases/{id}/submissions parses. Its tag is type and the value is mutation. This extension does not write the record."
-      },
       "DatabasesListRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -1032,11 +1014,10 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action", "name"],
-        "description": "POST /api/databases. Shareable databases use sharingMode whole_database only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. On a whole_database create it is a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. A key on any other create is invalid_request.",
+        "description": "POST /api/databases. A database is shared as a whole (sharingMode whole_database) only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. On a whole_database create it is a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. A key on any other create is invalid_request.",
         "properties": {
           "action": {"const": "create"},
           "name": {"type": "string"},
-          "kind": {"type": "string", "enum": ["shareable"], "description": "The one kind a create makes. Omit it."},
           "sharingMode": {"const": "whole_database"},
           "databaseId": {"type": "string", "description": "A 64-character lowercase hex database id. Join a whole_database database another device of this owner created. Requires sharingMode whole_database and no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After."}
         }
@@ -1153,45 +1134,11 @@
           "database": {"$ref": "#/components/schemas/DatabaseSelector"}
         }
       },
-      "DatabasesSubmitRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["action", "mutation", "idempotency_key"],
-        "description": "POST /api/databases/{id}/submissions. idempotency_key becomes the Idempotency-Key header. The node signs the proposal on this member stream, appends it to the local log, and does not write a record. A folded role other than submit or write is 403 permission_denied and the message is \"this member cannot submit this shared mutation\", with no Retry-After. Before it signs, the node runs the owner's record rule on the proposal from its own replica, and a change the owner would not accept is refused at once and not sent: a submit member's replace or delete of a record another node created is 403 not_record_creator, and a change whose expected state the replica's record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A change that passes can still end not_accepted. An append that is not confirmed is 503 busy, the message is \"shared mutation was not confirmed\", and Retry-After says when to retry.",
-        "properties": {
-          "action": {"const": "submit"},
-          "database": {"$ref": "#/components/schemas/DatabaseSelector"},
-          "mutation": {"$ref": "#/components/schemas/DatabasesMutation"},
-          "idempotency_key": {"type": "string", "description": "Non-nil lowercase UUID."}
-        }
-      },
-      "DatabasesChangeRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["action", "mutation", "idempotency_key"],
-        "description": "POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. An owned or personal database applies the change at once and the reply is 200 with status applied. A received database queues a proposal for the owner's node and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A change to a received database that the record rule refuses is 403 not_record_creator or 409 expected_state_mismatch, as on submit, and nothing is queued. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition.",
-        "properties": {
-          "action": {"const": "change"},
-          "database": {"$ref": "#/components/schemas/DatabaseSelector"},
-          "mutation": {"$ref": "#/components/schemas/DatabasesMutation"},
-          "idempotency_key": {"type": "string", "description": "Non-nil lowercase UUID."}
-        }
-      },
-      "DatabasesStatusRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["action", "mutationId"],
-        "properties": {
-          "action": {"const": "submission_status"},
-          "database": {"$ref": "#/components/schemas/DatabaseSelector"},
-          "mutationId": {"type": "string"}
-        }
-      },
       "DatabasesWriteStatusRequest": {
         "type": "object",
         "additionalProperties": false,
         "required": ["action", "mutation_id"],
-        "description": "POST /api/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the personal database.",
+        "description": "POST /api/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database.",
         "properties": {
           "action": {"const": "write_status"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"},
@@ -1213,20 +1160,8 @@
           {"$ref": "#/components/schemas/DatabasesRelaysRequest"},
           {"$ref": "#/components/schemas/DatabasesBootstrapRelayRequest"},
           {"$ref": "#/components/schemas/DatabasesShareLinkRequest"},
-          {"$ref": "#/components/schemas/DatabasesSubmitRequest"},
-          {"$ref": "#/components/schemas/DatabasesChangeRequest"},
-          {"$ref": "#/components/schemas/DatabasesStatusRequest"},
           {"$ref": "#/components/schemas/DatabasesWriteStatusRequest"}
         ]
-      },
-      "DatabasesSelfAccess": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["role"],
-        "description": "Folded access of this node on a received signed-log database. Omitted when no history is held or the key has no active grant.",
-        "properties": {
-          "role": {"type": "string", "enum": ["read", "submit", "write"]}
-        }
       },
       "DatabasesPublishAttempt": {
         "type": "object",
@@ -1261,12 +1196,29 @@
           }
         }
       },
+      "DatabasesMay": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["read", "write", "propose", "attach_files", "grant", "snapshot", "cleanup"],
+        "description": "What the admission function lets this node's key do in a database now, from the birth and the grants the database holds.",
+        "properties": {
+          "read": {"type": "boolean"},
+          "write": {"type": "boolean"},
+          "propose": {"type": "boolean"},
+          "attach_files": {"type": "boolean"},
+          "grant": {"type": "boolean"},
+          "snapshot": {"type": "boolean"},
+          "cleanup": {"type": "boolean"}
+        }
+      },
       "DatabasesListItem": {
         "type": "object",
         "additionalProperties": true,
-        "description": "One database from list, create, or accept. A received database includes publish, and includes selfAccess when this node holds its signed log and has an active role.",
+        "description": "One database from list, create, or accept. The row says what this node's key may do in the database, not what kind of database it is. may is absent while the store of the database is not open. role is the role the birth and the grants give this node's key, when they give one. publish is the state of this node's own uploads to a database it registered from a link.",
         "properties": {
-          "selfAccess": {"$ref": "#/components/schemas/DatabasesSelfAccess"},
+          "default": {"type": "boolean", "description": "True for the one database a call reaches when it names none."},
+          "may": {"$ref": "#/components/schemas/DatabasesMay"},
+          "role": {"type": "string", "enum": ["read", "submit", "write"]},
           "publish": {"$ref": "#/components/schemas/DatabasesPublish"}
         }
       },
@@ -1417,29 +1369,6 @@
           "link": {"type": "string"}
         }
       },
-      "DatabasesSubmitReply": {
-        "type": "object",
-        "additionalProperties": true,
-        "required": ["ok", "status", "mutation_id", "submission_sequence"],
-        "properties": {
-          "ok": {"const": true},
-          "status": {"const": "submitted"},
-          "mutation_id": {"type": "string"},
-          "submission_sequence": {"type": "integer", "minimum": 1}
-        }
-      },
-      "DatabasesChangeReply": {
-        "type": "object",
-        "additionalProperties": true,
-        "required": ["ok", "status", "mutation_id"],
-        "description": "applied is 200. pending is 202 and carries submission_sequence.",
-        "properties": {
-          "ok": {"const": true},
-          "status": {"type": "string", "enum": ["applied", "pending"]},
-          "mutation_id": {"type": "string"},
-          "submission_sequence": {"type": "integer", "minimum": 1}
-        }
-      },
       "DatabasesStatusReply": {
         "type": "object",
         "additionalProperties": true,
@@ -1451,7 +1380,7 @@
         }
       },
       "DatabasesReply": {
-        "description": "Success JSON for an action other than submit. submit answers 202. change answers 200 applied or 202 pending.",
+        "description": "Success JSON for an action.",
         "oneOf": [
           {"$ref": "#/components/schemas/DatabasesListReply"},
           {"$ref": "#/components/schemas/DatabasesDatabaseReply"},
@@ -1463,7 +1392,6 @@
           {"$ref": "#/components/schemas/DatabasesRelaysReply"},
           {"$ref": "#/components/schemas/DatabasesBootstrapRelayReply"},
           {"$ref": "#/components/schemas/DatabasesShareLinkReply"},
-          {"$ref": "#/components/schemas/DatabasesChangeReply"},
           {"$ref": "#/components/schemas/DatabasesStatusReply"}
         ]
       },

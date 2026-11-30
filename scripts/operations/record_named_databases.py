@@ -29,8 +29,9 @@ from record_runs import (  # noqa: E402
 def prepare(node, cli, output):
     require(read_value(node, None) == "v3", "personal key one changed before named databases")
     refuse(node, {"name": "personal"}, "invalid database name")
-    # The local-only kind is removed: a create makes one kind of database.
-    refuse(node, {"name": "notes", "kind": "personal"}, "invalid database access policy")
+    # A database has no kind: a create that names one is refused, whatever it names.
+    refuse(node, {"name": "notes", "kind": "personal"}, "unknown field kind")
+    refuse(node, {"name": "notes", "kind": "shareable"}, "unknown field kind")
     refuse(node, {"name": "notes", "spec": {"name": "notes", "version": 1}}, "invalid database sharing mode")
     refuse(node, {"name": "social", "spec": {"name": "social", "version": 1}},
            "invalid database sharing mode")
@@ -108,13 +109,14 @@ def check(node, cli, output):
     print("Named databases survived restart with the same ids and isolated values", flush=True)
 
 
-def create(node, name, kind="shareable", sharing_mode=None):
-    body = {"name": name, "kind": kind}
+def create(node, name, sharing_mode=None):
+    body = {"name": name}
     if sharing_mode is not None:
         body["sharingMode"] = sharing_mode
     database = node.call("/api/databases", body)[0]["database"]
-    require(database["name"] == name and database["kind"] == kind, "create returned the wrong row")
-    require(database["access"] == "owner" and database["state"] == "ready", "create was not ready")
+    require(database["name"] == name and database["default"] is False, "create returned the wrong row")
+    require(no_kind(database) and database["may"]["write"] is True and database["state"] == "ready",
+            "create was not ready: " + repr(database))
     if sharing_mode == "whole_database":
         require(database.get("sharingMode") == "whole_database",
                 "create did not store whole-database sharing")
@@ -184,9 +186,14 @@ def read_value(node, database):
 def owner_id(node):
     rows = node.call("/api/databases")[0]["databases"]
     owner = rows[0]
-    require(owner["name"] == "personal" and owner["kind"] == "personal" and owner["spec"] is None,
-            "the owner row is no longer personal")
+    require(owner["name"] == "personal" and owner["default"] is True and owner["spec"] is None,
+            "the first row is no longer the default database")
     return owner["id"]
+
+
+def no_kind(row):
+    """A row says what this node may do in the database. It names no kind of database."""
+    return not {"kind", "access", "selfAccess"} & set(row)
 
 
 def check_list(node, saved):
@@ -194,8 +201,9 @@ def check_list(node, saved):
     by_name = {row["name"]: row for row in rows}
     require(by_name["personal"]["id"] == saved["personal_id"], "personal id changed")
     notes = by_name["notes"]
-    require(notes["id"] == saved["notes_id"] and notes["kind"] == "shareable"
-            and notes["spec"] is None, "notes lost its registration")
+    require(notes["id"] == saved["notes_id"] and notes["spec"] is None, "notes lost its registration")
+    require(all(no_kind(row) for row in rows) and [row["default"] for row in rows] == [True] + [False] * 5,
+            "a row names a kind, or the default flag is not on the first row alone")
     require(by_name["family"]["id"] == saved["family_id"], "family id changed")
     require(by_name["family"].get("sharingMode") == "whole_database",
             "family lost whole-database sharing")

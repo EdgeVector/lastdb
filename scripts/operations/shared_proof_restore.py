@@ -221,7 +221,7 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
         device.node.start()
     unsent = a.propose("create", "k5", {"id": "k5", "note": "a5"}, {"type": "absent"})
     write(pub2, kit.schema, "w5", "pub2-offline")
-    require(a.status(unsent) == "submitted", f"A's offline proposal is {a.status(unsent)!r}")
+    require(a.status(unsent) == "pending", f"A's offline proposal is {a.status(unsent)!r}")
     require(held(pub2.row("w5")["record"]).get("note") == "pub2-offline", "pub2 does not hold its offline write")
     # Every store takes a declared alternate key: the one this node owns and the one it received.
     for device in away:

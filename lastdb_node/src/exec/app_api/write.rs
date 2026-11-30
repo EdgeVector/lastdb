@@ -138,16 +138,6 @@ async fn write(req: &UdsRequest, host: &Host) -> Result<Written, HostError> {
     Ok(written)
 }
 
-/// Write `items` as the database they name lets this node: applied, or pending as the
-/// proposal `key` names.
-pub(super) async fn run(
-    host: &Host,
-    items: Vec<WriteItem>,
-    key: Option<uuid::Uuid>,
-) -> Result<Written, HostError> {
-    run_timed(host, items, key, &mut WriteTimes::default()).await
-}
-
 /// The one write call. It asks what this node's key may do in the database the items name
 /// and takes the first that applies: a direct write, a proposal, a refusal. It does not ask
 /// which node owns the database.

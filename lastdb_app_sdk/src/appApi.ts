@@ -28,7 +28,7 @@ const WRITE_PATH = '/v1/write';
 const CHANGES_PATH = '/v1/x/changes';
 const DATABASES_PATH = '/v1/x/databases';
 
-/** Owner JSON for one `databases` action. `submit` is the 202 reply. `change` is 200 applied or 202 pending. */
+/** Owner JSON for one `databases` action. */
 export type DatabasesReplyFor<T extends Api.DatabasesRequest> =
   T extends { action: 'list' } ? Api.DatabasesListReply
   : T extends { action: 'create' | 'accept' } ? Api.DatabasesDatabaseReply
@@ -40,9 +40,7 @@ export type DatabasesReplyFor<T extends Api.DatabasesRequest> =
   : T extends { action: 'relays' } ? Api.DatabasesRelaysReply
   : T extends { action: 'bootstrap_relay' } ? Api.DatabasesBootstrapRelayReply
   : T extends { action: 'share_link' } ? Api.DatabasesShareLinkReply
-  : T extends { action: 'submit' } ? Api.DatabasesSubmitReply
-  : T extends { action: 'change' } ? Api.DatabasesChangeReply
-  : T extends { action: 'submission_status' | 'write_status' } ? Api.DatabasesStatusReply
+  : T extends { action: 'write_status' } ? Api.DatabasesStatusReply
   : never;
 
 function invalid(message: string, body: unknown): UnexpectedResponseError {
@@ -315,10 +313,14 @@ export async function executeAppRead(
 export async function executeAppWrite(
   ctx: ClientContext,
   mutations: readonly Api.WriteItem[],
+  idempotencyKey?: string,
 ): Promise<Api.WriteResult | Api.WritePending> {
   const app = process.env.LASTDB_APP; // the app id, set by the launcher
   const body = { mutations: mutations.map(mutationBody) };
-  const opts = app ? { body, headers: { 'X-LastDB-App': app } } : { body };
+  const headers: Record<string, string> = app ? { 'X-LastDB-App': app } : {};
+  // The id of the proposal, where the write becomes one. A write the node applies does not read it.
+  if (idempotencyKey !== undefined) headers['Idempotency-Key'] = idempotencyKey;
+  const opts = { body, headers };
   const res = await ctx.transport.send('POST', WRITE_PATH, opts);
   // 202: this node may only propose changes to the database. The write is a proposal now.
   if (res.status === 202) return parseWritePending(res.body);

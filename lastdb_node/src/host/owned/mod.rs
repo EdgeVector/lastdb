@@ -53,15 +53,6 @@ pub(crate) enum Kind {
     Shareable,
 }
 
-impl Kind {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Personal => "personal",
-            Self::Shareable => "shareable",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entry {

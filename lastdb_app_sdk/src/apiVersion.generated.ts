@@ -5,4 +5,4 @@
 export const LASTDB_SDK_API_VERSION = 49;
 
 /** Minimum protocol `api_version` supported by `lastdbd`. */
-export const LASTDB_MIN_SUPPORTED_API_VERSION = 38;
+export const LASTDB_MIN_SUPPORTED_API_VERSION = 48;

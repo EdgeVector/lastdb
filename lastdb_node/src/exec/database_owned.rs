@@ -16,10 +16,6 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     let Some(body) = decode::<CreateBody>(req, BODY_LIMIT) else {
         return error_response(400, create_decode_message(req), ctx);
     };
-    // A create makes one kind of database. The local-only kind is removed.
-    if !matches!(body.kind.as_deref(), None | Some("shareable")) {
-        return error_response(400, "invalid database access policy", ctx);
-    }
     // Shareable databases are whole-database only. A filtered or app catalog
     // `spec` on create is refused.
     if body.spec.is_some() {
@@ -204,9 +200,7 @@ fn row(entry: &Entry) -> Value {
     json!({
         "id": entry.id,
         "name": entry.name,
-        "kind": entry.kind.as_str(),
         "spec": entry.spec,
-        "access": "owner",
         "state": "ready",
         "sharingMode": entry.spec.as_ref().filter(|spec| {
             database_policy::SpecBinding::is_whole_database_name(&spec.name) && spec.version == 1
@@ -216,20 +210,9 @@ fn row(entry: &Entry) -> Value {
 
 async fn shared_database(host: &Host, share: &RegisteredShare) -> Value {
     let mut value = json!(share);
-    // The replica's rows answer: ready once it holds the birth, and the role
-    // the owner's grants give this node.
-    let (ready, role) = if share.signed_log {
-        let state = Box::pin(crate::log_sync::member_state(host, share)).await;
-        (state.ready, state.role)
-    } else {
-        (false, None)
-    };
+    // The store's rows answer: ready once it holds the birth.
+    let ready = share.signed_log && Box::pin(crate::log_sync::holds_birth(host, share)).await;
     value["state"] = json!(if ready { "ready" } else { "restoring" });
-    value["access"] = json!("reader");
-    if let Some(role) = role {
-        value["selfAccess"] = json!({ "role": role });
-    }
-    value["kind"] = json!("received");
     if share.whole_database() {
         value["sharingMode"] = json!("whole_database");
     }
@@ -320,6 +303,8 @@ fn create_decode_message(req: &UdsRequest) -> &'static str {
     };
     if value.get("spec").is_some_and(|spec| !spec.is_null()) {
         "invalid database sharing mode"
+    } else if value.get("kind").is_some() {
+        "unknown field kind"
     } else {
         "invalid database name"
     }
@@ -332,8 +317,6 @@ struct CreateBody {
     /// Present only so a filtered create is refused with a clear message.
     #[serde(default)]
     spec: Option<PublicationSpec>,
-    #[serde(default)]
-    kind: Option<String>,
     #[serde(default, rename = "sharingMode")]
     sharing_mode: Option<String>,
     /// Join a whole database another device of this owner created.

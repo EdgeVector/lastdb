@@ -22,8 +22,6 @@ export type {
   DatabasesAcceptLinkRequest,
   DatabasesBootstrapRelayReply,
   DatabasesBootstrapRelayRequest,
-  DatabasesChangeReply,
-  DatabasesChangeRequest,
   DatabasesGrantMember,
   DatabasesGrantReply,
   DatabasesGrantRequest,
@@ -42,7 +40,7 @@ export type {
   DatabasesListItem,
   DatabasesListReply,
   DatabasesListRequest,
-  DatabasesMutation,
+  DatabasesMay,
   DatabasesPublish,
   DatabasesPublishAttempt,
   DatabasesRetention,
@@ -51,14 +49,10 @@ export type {
   DatabasesSchema,
   DatabasesSchemasReply,
   DatabasesSchemasRequest,
-  DatabasesSelfAccess,
   DatabasesShareLinkReply,
   DatabasesShareLinkRequest,
   DatabasesSpec,
   DatabasesStatusReply,
-  DatabasesStatusRequest,
-  DatabasesSubmitReply,
-  DatabasesSubmitRequest,
   DefinitionMap,
   Error,
   ErrorCode,
@@ -119,7 +113,6 @@ export type {
   PublishAttempt,
   PublishOutcome,
   ReceivedPublish,
-  SharedDatabaseAccess,
 } from './databases.js';
 
 export {
@@ -146,23 +139,9 @@ export type {
 } from './schemaOps.js';
 
 export type {
-  CasExpectation,
   ConnectOptions,
-  ChangeResult,
-  CreateMutationOp,
-  DeleteMutationOp,
-  FileMarker,
   JsonValue,
-  KeyValue,
-  MutationConvergence,
-  MutationDurability,
-  MutationOp,
-  MutationOptions,
   NodeVersion,
-  ReplaceMutationOp,
-  RowFields,
-  ShareSubmissionResult,
-  ShareSubmissionStatus,
   WriteStatus,
 } from './types.js';
 
@@ -175,7 +154,6 @@ export {
   nodeTooOldMessage,
   PermissionDeniedError,
   RequestRejectedError,
-  ShareSubmissionUncertainError,
   TransportError,
   UnexpectedResponseError,
 } from './errors.js';

@@ -9,11 +9,11 @@ sent. A change that passes is sent, and the owner decides it as before.
 
 A and B hold `submit` here: their `write` grants ended.
 
-- B's replace and delete of `k1`, which A created, are refused on B's own device, on `submit` and on
-  `change`: HTTP 403 `not_record_creator`.
+- B's replace and delete of `k1`, which A created, are refused on B's own device by the plain write
+  call: HTTP 403 `not_record_creator`.
 - A stale change is refused the same way: A's replace of `k1` at a revision the record does not have,
   and A's create of `k1`, which exists: HTTP 409 `expected_state_mismatch`.
-- A refused change is unknown to `submission_status`. After the next entries crossed the relay in
+- A refused change is unknown to the status call (`write_status`). After the next entries crossed the relay in
   both directions, the relay holds the stream of the device through the same number, and the owner
   signed no `heads` entry: it never held a proposal to decline.
 - A's replace of its own `k1` is sent and published.
@@ -30,18 +30,13 @@ NOT_CREATOR = (403, "not_record_creator")
 STATE = (409, "expected_state_mismatch")
 
 
-def refused(member, action, mutation_type, key, record, expected, want, schema):
-    """`member` asks for a change its own device refuses with `want`. The id it named and the message."""
-    mutation = {"type": "mutation", "schema": schema, "key_value": {"hash": key},
-                "mutation_type": mutation_type, "expected": expected}
-    if record is not None:
-        mutation["record"] = record
+def refused(member, op, key, record, expected, want):
+    """`member` writes a change its own device refuses with `want`. The id it named and the message."""
     mid = str(uuid.uuid4())
-    status, reply = member.post("/v1/x/databases", {
-        "action": action, "database": member.db, "mutation": mutation, "idempotency_key": mid})
+    status, reply = member.write(op, key, record, expected, mid)
     error = reply.get("error") or {}
     require((status, error.get("code")) == want and error.get("message"),
-            f"{member.name} {action} {mutation_type} {key}: HTTP {status} {reply!r}, expected {want!r}")
+            f"{member.name} write {op} {key}: HTTP {status} {reply!r}, expected {want!r}")
     known = member.status(mid)
     require(known == "unknown", f"{member.name} knows the refused change {mid} as {known!r}")
     return mid, error["message"]
@@ -56,7 +51,7 @@ def declines(relay, pub):
 def role_of(member):
     """The role the grants this node holds give it in the database now."""
     rows = member.act(action="list")["databases"]
-    return next(((row.get("selfAccess") or {}).get("role") for row in rows if row["id"] == member.db), None)
+    return next((row.get("role") for row in rows if row["id"] == member.db), None)
 
 
 def own_replace(a, members, kit, note, label):
@@ -74,18 +69,17 @@ def prove_record_rule(pub, a, b, members, kit, relay, write_until_ms):
     current = {"type": "revision", "revision": b.row("k1")["revision"]}
     theirs = {"id": "k1", "note": "from-b"}
     messages = {
-        "submit replace": refused(b, "submit", "replace", "k1", theirs, current, NOT_CREATOR, kit.schema)[1],
-        "change replace": refused(b, "change", "replace", "k1", theirs, current, NOT_CREATOR, kit.schema)[1],
-        "submit delete": refused(b, "submit", "delete", "k1", None, current, NOT_CREATOR, kit.schema)[1],
+        "replace": refused(b, "replace", "k1", theirs, current, NOT_CREATOR)[1],
+        "delete": refused(b, "delete", "k1", None, current, NOT_CREATOR)[1],
         "create of a record that exists": refused(
-            a, "submit", "create", "k1", {"id": "k1", "note": "again"}, {"type": "absent"}, STATE, kit.schema)[1],
+            a, "create", "k1", {"id": "k1", "note": "again"}, {"type": "absent"}, STATE)[1],
     }
     # A's own change is sent and published. Its entry and the owner's cross the relay, so every
     # device ran a turn after the refusals.
     stale = own_replace(a, members, kit, "a1b", "a-replace-k1")
     kit.converge(members, "k1", "a1b", a.key, a.key)
     messages["replace at a stale revision"] = refused(
-        a, "submit", "replace", "k1", {"id": "k1", "note": "stale"}, stale, STATE, kit.schema)[1]
+        a, "replace", "k1", {"id": "k1", "note": "stale"}, stale, STATE)[1]
     marker = {"id": "rule-turn", "note": "after-the-refusals"}
     kit.proposals["a-create-rule-turn"] = (a, a.propose("create", "rule-turn", marker, {"type": "absent"}))
     kit.settle({"a-create-rule-turn": kit.proposals["a-create-rule-turn"]}, {"a-create-rule-turn": "published"})
@@ -109,7 +103,7 @@ def prove_record_rule(pub, a, b, members, kit, relay, write_until_ms):
     require(sent == before[b.name] + 1, f"B's stream on the relay is at {sent}, expected {before[b.name] + 1}")
     own_replace(a, members, kit, "a2", "a-replace-k1-again")
     kit.converge(members, "k1", "a2", a.key, a.key)
-    print(f"5. at submit, B's own device refused its change of A's record {NOT_CREATOR}, and A's a stale change "
+    print(f"5. at the write call, B's own device refused its change of A's record {NOT_CREATOR}, and A's a stale change "
           f"{STATE}: {messages!r}. Nothing of them was signed or sent: B's stream on the relay stayed at "
           f"{before[b.name]} and the owner signed no decline ({declined} before and after). A's own changes "
           f"were published. With a write grant the same change by B was sent and published", flush=True)

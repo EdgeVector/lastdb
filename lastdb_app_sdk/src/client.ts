@@ -4,7 +4,7 @@
  * Wraps the node's Unix-socket data plane. `read`, `write`, and `changes`
  * call the app API (`/v1`). The other methods are owner-socket operations
  * that are not record calls: version, identity, schemas, databases,
- * share proposals, and share-submission status.
+ * and the status of a write that waits.
  */
 
 import { existsSync } from 'node:fs';
@@ -44,10 +44,8 @@ import {
   type LoadedSchema,
   type SchemaDescriptor,
 } from './schemaOps.js';
-import { executeChangeRecord } from './recordChange.js';
-import { executeSubmitProposal } from './shareProposal.js';
-import { executeShareSubmissionStatus, executeWriteStatus } from './shareStatus.js';
 import { openDiscoveredSocket, udsTransport, type Transport } from './transport.js';
+import { executeWriteStatus } from './writeStatus.js';
 import type * as Types from './types.js';
 
 /** Attach `X-LastDB-Client` unless the caller already provided one. */
@@ -128,41 +126,11 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
   }
 
   /**
-   * `POST /api/databases/{id}/submissions` — queue one encrypted proposal.
-   * The body is the proposal document, not a `/v1/write` item.
-   * Select a received whole-database share first. This call does not write a record.
-   */
-  submitProposal(
-    schemaName: string,
-    op: Types.MutationOp,
-    options?: Types.MutationOptions,
-  ): Promise<Types.ShareSubmissionResult> {
-    return executeSubmitProposal(this.context, schemaName, op, options);
-  }
-
-  /**
-   * `POST /api/databases/{id}/change` — change one record. The node applies it at once for an
-   * owned or personal database, and queues a proposal for the owner's node for a received one. The body is the proposal document, not a `/v1/write` item.
-   */
-  changeRecord(
-    schemaName: string,
-    op: Types.MutationOp,
-    options?: Types.MutationOptions,
-  ): Promise<Types.ChangeResult> {
-    return executeChangeRecord(this.context, schemaName, op, options);
-  }
-
-  /**
    * The `write_status` action: what became of a write that answered `pending`, on the
-   * selected database (the personal one when none is selected).
+   * selected database (the default one when none is selected).
    */
   getWriteStatus(mutationId: string): Promise<Types.WriteStatus> {
     return executeWriteStatus(this.context, mutationId);
-  }
-
-  /** Read the outcome of one submission made by this receiving LastDB node. */
-  getShareSubmissionStatus(mutationId: string): Promise<Types.ShareSubmissionStatus> {
-    return executeShareSubmissionStatus(this.context, mutationId);
   }
 
   /**
@@ -176,10 +144,14 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
   /**
    * `POST /v1/write` — the one write call. The node does what the grants of the database let
    * its key do: `applied` (the list is on disk) or `pending` (one mutation, signed as a
-   * proposal for a node that may decide it). Check `status`.
+   * proposal for a node that may decide it). Check `status`. `idempotencyKey`, a lowercase
+   * UUID, names the proposal: a retry with the same key and body finds the one already signed.
    */
-  write(mutations: readonly WriteItem[]): Promise<WriteResult | WritePending> {
-    return executeAppWrite(this.context, mutations);
+  write(
+    mutations: readonly WriteItem[],
+    options?: { idempotencyKey?: string },
+  ): Promise<WriteResult | WritePending> {
+    return executeAppWrite(this.context, mutations, options?.idempotencyKey);
   }
 
   /** `POST /v1/x/changes` — changed record keys after a saved position. */
@@ -232,7 +204,7 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
 
   /**
    * Return a client bound to `databaseId` without mutating `this`.
-   * Schema list, schema get, `submitProposal`, and `getShareSubmissionStatus` use it.
+   * Schema list, schema get, and `getWriteStatus` use it.
    * `read`, `write`, and `changes` do not: name `database` on each item.
    */
   select(databaseId: string): LastDbClient<string> {

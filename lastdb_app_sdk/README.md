@@ -8,14 +8,14 @@ are defined in `lastdb_node/app-api.json`. The TypeScript types are generated
 from that file.
 
 The owner socket still serves version, identity, the schema list, named
-databases, and the status of a share submission.
+databases, and the status of a write that waits.
 `LASTDB_SDK_API_VERSION` and `LASTDB_MIN_SUPPORTED_API_VERSION`
 are generated from the node source.
 
 ## Install a build of the SDK
 
 ```bash
-npm install /path/to/lastdb-app-sdk-0.20.0.tgz
+npm install /path/to/lastdb-app-sdk-0.21.0.tgz
 ```
 
 Build a tarball from this directory with `npm ci`, `npm run build`, and
@@ -62,19 +62,21 @@ await db.requireApiVersion(LASTDB_SDK_API_VERSION);
 
 ## Named databases
 
-`listDatabases` reads `GET /api/databases`. The personal database and received
-shares stay in that list. `createDatabase` calls `POST /api/databases` to create
-an owned database. Shareable shared databases use `sharingMode: 'whole_database'`;
+`listDatabases` reads `GET /api/databases`: every database of the node, one row
+each. A row says what this node's key may do there (`may`: `read`, `write`,
+`propose`, `attach_files`, `grant`, `snapshot`, `cleanup`), the role the birth
+and the grants give it (`role`), and whether a call that names no database
+reaches it (`default`). It names no kind of database. `createDatabase` calls
+`POST /api/databases`. A database is shared as a whole (`sharingMode: 'whole_database'`);
 a filtered or app catalog `spec` is refused. `databaseId` joins a whole
 database that another device of the same owner created; its writes answer 503
 `birth_pending` until the birth arrives from the relay. `bindDatabaseSpec` can clear a
 binding (`null`); attaching a filtered spec is refused. `select` returns a new
 client bound to one database ID or alias without mutating the existing client.
-That selection is the database for schema list, schema get, `submitProposal`,
-and `getShareSubmissionStatus`.
+That selection is the database for schema list, schema get, and `getWriteStatus`.
 
 `read`, `write`, and `changes` do not copy it. Name the database with the
-`database` field on each item. Omit `database` to address the personal database.
+`database` field on each item. Omit `database` to address the default database.
 
 ```ts
 const root = await connect({ appId: 'photos' });
@@ -98,63 +100,44 @@ and calls the installed `people` command. This package is the data client.
 Point both at the same LastDB home. The People client returns the stable
 database ID.
 
-A received database is read with `read` and `database` set to that ID. A
-`write` to a received database is refused: the node answers
-`a received database is read only`.
+Every database is read with `read` and written with `write`, with `database`
+set to its ID. The node does what the grants of the database let its key do.
+A key that may write directly gets `{ written, revisions }`: the record is on
+disk. A key that may only propose gets `{ status: 'pending', mutation_id,
+submission_sequence }`: the node signed a proposal of the one mutation and
+wrote no record, and the database changes only when a node that may decide the
+proposal publishes it. A key that may do neither is refused with `AppApiError`
+403 `permission_denied`.
 
-`submitProposal(schemaName, op, options?)` queues one encrypted proposal on
-a received whole-database share. Select that database first. The call posts
-the proposal document to `POST /api/databases/{id}/submissions` on the owner
-socket, with the proposal id in the `Idempotency-Key` header. The document
-is the mutation document a received database used to accept. It is not a
-`/v1/write` item, and the call does not write a record on this node. A
-`202` receipt means the proposal log accepted the append. The
-publisher still checks the proposal. Before the node queues a proposal it runs
-the publisher's record rule on it, from its own copy of the database. A change
-the publisher would not accept is refused at once and never sent: the error
-code is `not_record_creator` (403: a `submit` member's change to a record
-another node created) or `expected_state_mismatch` (409: the record is not in
-the state `expected` names; read it again). Through the app API the error is an
-`AppApiError` with that `code`. `changeRecord` refuses the same way, and such a
-change is never `pending`. Reuse the same id and the same body
-when the outcome is uncertain: `submitProposal` throws
-`ShareSubmissionUncertainError` with `.mutationId`.
+Before the node signs a proposal it runs the record rule of the database on it,
+from its own store. A change that would not be accepted is refused at once and
+never sent: the `AppApiError` code is `not_record_creator` (403: a `submit`
+member's change to a record another node created) or `expected_state_mismatch`
+(409: the record is not in the state the mutation expects; read it again). A
+proposal carries one mutation and no file.
+
+Pass `idempotencyKey` (a lowercase UUID) to name the proposal; a retry with the
+same key and body finds the proposal already signed. `getWriteStatus(mutationId)`
+on a client selected to that database reports `pending`, `published`,
+`not_accepted`, or `unknown`. A write the node applied itself does not wait and
+is `unknown` there.
 
 ```ts
 import { randomUUID } from 'node:crypto';
 
-const share = recipient.select(albumDatabaseId);
-const mutationId = randomUUID();
-const proposal = await share.submitProposal('social/Comment', {
-  mutationType: 'create',
-  expected: { type: 'absent' },
-  alternates: {},
-  key: { hash: 'photo-7', range: mutationId },
-  record: {
-    target: { database: albumDatabaseId, schema: 'social/Photo', key: 'photo-7' },
-    social_comment_text: 'Great photo',
-    created_at: new Date().toISOString(),
-  },
-}, { mutationId });
-console.log(`Queued ${proposal.mutationId}`);
+const idempotencyKey = randomUUID();
+const answer = await recipient.write([{
+  database: albumDatabaseId,
+  schema: 'social/Comment',
+  op: 'create',
+  key: { hash: 'photo-7', range: idempotencyKey },
+  record: { social_comment_text: 'Great photo', created_at: new Date().toISOString() },
+}], { idempotencyKey });
+if ('status' in answer) {
+  const { status } = await recipient.select(albumDatabaseId).getWriteStatus(answer.mutation_id);
+  console.log(`The write waits: ${status}`);
+}
 ```
-
-`changeRecord(schemaName, op, options?)` changes one record of the selected
-database and lets the node decide how. It takes the same proposal document and
-the same `mutationId` as `submitProposal`, and returns `{ status, mutationId,
-submissionSequence? }`. `applied` means the record is in this node's database
-now: the database is owned or personal. A received database always answers
-`pending`: the node queued a proposal (`submissionSequence` is set) and the
-database changes only after the publisher accepts it. A member that may neither write nor propose
-gets `PermissionDeniedError`, and a document with a file is refused. Reuse the
-same `mutationId` after an uncertain outcome (`ShareSubmissionUncertainError`).
-A repeat of a pending change answers `pending` with the same sequence. The
-direct path keeps no record of ids, so a repeat of an applied create or replace
-is refused with `CasConflictError` by its own condition. It never applies twice.
-
-`getShareSubmissionStatus(mutationId)` on a client selected to that database
-reports `submitted`, `published`, `discarded`, or `unknown` for a submission
-this node already sent.
 
 ## Owner operations
 
@@ -164,9 +147,7 @@ this node already sent.
   schema catalog.
 - `listDatabases()`, `createDatabase(req)`, `bindDatabaseSpec(id, spec)`,
   `select(id)` — named databases.
-- `submitProposal(schemaName, op, options?)` — queue one proposal on a received database.
-- `changeRecord(schemaName, op, options?)` — change one record: applied now or queued as a proposal.
-- `getShareSubmissionStatus(mutationId)` — status of one share submission.
+- `getWriteStatus(mutationId)` — what became of a write that answered `pending`.
 
 ## App API
 
@@ -177,7 +158,7 @@ with every request. The app socket serves only these methods.
 
 Pass `database` on a read, a mutation, or `changes` to name a database. These
 methods do not copy the database chosen by `select`. An omitted `database`
-addresses the personal database.
+addresses the default database.
 
 - `read(reads)` posts `{ reads }` to `POST /v1/read` and returns one result per
   read, in order. A result is `{ records, next_cursor }`, `{ keys, next_cursor }`
@@ -190,8 +171,9 @@ addresses the personal database.
   hash plus `prefix`, or hash plus `start` and `end`. On the owner socket,
   `file: true` with `file_dir` set to an existing directory asks the node to
   name the file. `file_dir` is refused on the app socket.
-- `write(mutations)` posts `{ mutations }` to `POST /v1/write` and returns
-  `{ written, revisions }` after the write is on disk. `create` carries
+- `write(mutations, options?)` posts `{ mutations }` to `POST /v1/write` and returns
+  `{ written, revisions }` after the write is on disk, or the `pending` answer
+  where this node's key may only propose. `create` carries
   `record` and optional `alternates` and `file`, and no `revision`. `replace`
   adds `revision`. `delete` carries `revision` and no `record` and no `file`.
   `file` is `{ path, name?, media_type? }`, a path on disk. On `replace`,
@@ -202,12 +184,11 @@ addresses the personal database.
   Omit `after` and the read starts at 0.
 - `databases(body, timeoutMs?)` posts one action to `POST /v1/x/databases`.
   The reply type follows `body.action`. The body is the owner route's JSON.
-  `submit` answers 202. `submitProposal` uses this call when `LASTDB_APP` is
-  set. Without that variable, `submitProposal` stays on the owner path.
-  `change` takes the same body as `submit` and answers 200 `applied` or 202
-  `pending`. `changeRecord` uses it when `LASTDB_APP` is set.
 
-Version 0.20.0 adds `changeRecord()`. Version 0.19.0 added `databases()` and takes the app API types from `lastdb_node/app-api.json`.
+Version 0.21.0 follows node API 49: `submitProposal()`, `changeRecord()` and
+`getShareSubmissionStatus()` are removed (`write()` and `getWriteStatus()` do
+their work on every database), and a database row has `may`, `role` and
+`default` and no `kind`, `access` or `selfAccess`. Version 0.19.0 added `databases()` and takes the app API types from `lastdb_node/app-api.json`.
 Regenerate them with `python3 scripts/lints/app_api_types.py --write`.
 CI runs the same script with `--check` and fails when the committed file differs.
 Use the schema names: `ReadItem`, `WriteItem`, `ChangesRequest`, `ChangesReply`,

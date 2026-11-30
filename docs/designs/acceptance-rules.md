@@ -146,7 +146,7 @@ once, with the reason, and is not sent.
 | A `submit` member's replace or delete of a record another node created | 403 | `not_record_creator` |
 | A change whose expected state the replica's record does not have: a create of a record that exists, a replace or delete at a revision the record is not at or of a record that is gone | 409 | `expected_state_mismatch` |
 
-The submissions route and the change route answer the same way (`docs/app-api.md`). Nothing is
+The one write call, `POST /v1/write`, answers this way on every database (`docs/app-api.md`). Nothing is
 signed, so nothing is in the spool, nothing reaches a relay, and the status call answers `unknown`
 for the id. A refusal is never `pending` or `submitted`, and it is not a `5xx`.
 
@@ -155,7 +155,7 @@ member's proposal against another node's record. The owner's rule still refuses 
 an older build, or a member that changed its node, can send it).
 
 Proof: step 5 of the shared database proof (`scripts/operations/shared_proof_rule.py`), on the
-reference relay and on the Exemem DEV relay. At `submit`, a member's replace and delete of a record
+reference relay and on the Exemem DEV relay. At the write call, a member's replace and delete of a record
 another member created are refused on its own device on both routes, and a create of an existing
 record and a replace at a stale revision are refused; each refused id is `unknown`; after two more
 changes of another member crossed the relay and reached every node, the refusing member's stream
