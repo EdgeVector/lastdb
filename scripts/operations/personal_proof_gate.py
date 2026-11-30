@@ -72,9 +72,13 @@ class Gate:
                     if name.lower() not in DROPPED:
                         self.send_header(name, value)
                 self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                if self.command != "HEAD":
-                    self.wfile.write(body)
+                try:
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        self.wfile.write(body)
+                except OSError:
+                    # The node gave up on this answer and closed the connection.
+                    self.close_connection = True
 
             do_GET = do_POST = do_PUT = do_HEAD = do_DELETE = pass_on
 
