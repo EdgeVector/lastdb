@@ -809,20 +809,3 @@ jobs:
                 .value.result == (if $run and ((.key | IN("deployed_relay", "shared_deployed", "grant_renewal") | not) or $deployed) then "success" else "skipped" end)))
           ' <<< "$NEEDS" > /dev/null || { echo "::error::A proof in scope did not pass, or the scope job failed."; exit 1; }
           echo "Every proof in scope passed." >> "$GITHUB_STEP_SUMMARY"
-
-  complete_old_name:
-    # Temporary. Ruleset 27944290 on main requires the old check name until it is switched to
-    # `log-sync-proofs-complete`, and a pull request must report the name the ruleset asks for.
-    # The pull request after the switch deletes this job.
-    name: signed-history-proofs-complete
-    needs: [complete]
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: The gate passed
-        env:
-          RESULT: ${{ needs.complete.result }}
-        run: |
-          set -euo pipefail
-          [[ "$RESULT" == success ]] || { echo "::error::log-sync-proofs-complete did not pass."; exit 1; }
