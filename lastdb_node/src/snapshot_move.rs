@@ -12,19 +12,50 @@
 //!
 //! A start that began a move closes every store and opens them again before it serves, in the
 //! same process ([`take_waiting`]): nothing was served yet, so nothing else holds a store.
+//! A closed store lets go of its files when its last handle drops, which a step that runs
+//! beside the store can delay. So the start waits until nothing holds a store ([`released`])
+//! before it opens one again, and [`move_in`] refuses a store that is still held.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-use fold_db::storage::disk_pack::{CAS_DIR, NODE_MARKER, RUN_DIR};
+use fold_db::storage::disk_pack::{store_is_released, CAS_DIR, NODE_MARKER, RUN_DIR};
 
 /// The file in the staging folder that says the move into the store began.
 const MOVING: &str = "moving";
 /// What the snapshot replaces. Everything else in the store's folder stays where it is.
 const PIECES: [&str; 3] = [NODE_MARKER, RUN_DIR, CAS_DIR];
 
+/// How long a start waits for the stores it closed to let go of their files.
+const RELEASE: Duration = Duration::from_secs(30);
+/// How long that wait rests between two looks.
+const RELEASE_REST: Duration = Duration::from_millis(20);
+
 /// A move began in this process and waits for its store to open again.
 static WAITING: AtomicBool = AtomicBool::new(false);
+
+/// After a start closed the stores in `folders`: wait until nothing holds one of them open.
+/// `false` when one is still held after [`RELEASE`], or cannot be looked at. This process then
+/// opens no store and moves none: it starts again in place, and a new process holds nothing.
+/// It rests on the calling thread, so the caller is not a task of the runtime.
+pub fn released(folders: &[PathBuf]) -> bool {
+    let started = Instant::now();
+    loop {
+        let free: std::io::Result<bool> = folders
+            .iter()
+            .try_fold(true, |free, folder| Ok(free && store_is_released(folder)?));
+        match free {
+            Ok(true) => return true,
+            Ok(false) if started.elapsed() < RELEASE => std::thread::sleep(RELEASE_REST),
+            Ok(false) => return false,
+            Err(error) => {
+                tracing::warn!(target: "lastdbd::boot", %error, "a closed store could not be looked at");
+                return false;
+            }
+        }
+    }
+}
 
 /// True, once, when a move began since the last call: the stores must open again before the
 /// node serves.
@@ -61,6 +92,13 @@ pub(crate) fn move_in(store: &Path) -> Result<(), String> {
     let failed = |error: std::io::Error| {
         format!("the snapshot of a database could not be moved into its store: {error}")
     };
+    // The files move only under a store that nothing holds open. The mark of the move stays,
+    // so the next open of the store goes on.
+    if !store_is_released(store).map_err(failed)? {
+        return Err(
+            "the snapshot of a database cannot move into a store that is still open".to_owned(),
+        );
+    }
     std::fs::create_dir_all(store).map_err(failed)?;
     let old = |piece: &str| store.join(format!("{piece}.old"));
     for piece in PIECES {

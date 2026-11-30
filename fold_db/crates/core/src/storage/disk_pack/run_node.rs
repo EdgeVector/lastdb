@@ -12,14 +12,14 @@ use crate::storage::format::metadata::{
     initial_local_author, validate_local_author, LOCAL_AUTHOR_KEY,
 };
 use crate::storage::format::{
-    ALT_KEYS_KEY_LABEL, CAS_KEY_LABEL, CREATION_INTENT, CURRENT_KEY_FORMAT_KEY,
+    ALT_KEYS_DIR, ALT_KEYS_KEY_LABEL, CAS_KEY_LABEL, CREATION_INTENT, CURRENT_KEY_FORMAT_KEY,
     CURRENT_KEY_FORMAT_VALUE, HOME_KEY_LABEL, LOCAL_DIR, MAIN_NAMESPACE, METADATA_NAMESPACE,
     NODE_MARKER, RECORDS_COLLECTION, RECORD_NODE_BYTES, RECORD_PROFILE, RETIRED_SHARED_DIR,
     RETIRED_SHARED_NODE_BYTES, STAGED_NODE_MARKER,
 };
 use lastdb_model::field_key_codec::current_key_format;
 use lastdb_model::kind_partition::exact_prefix_bounds;
-use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome, RunRead};
+use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome, RunRead, LOCK};
 use laststore::space::SpacePolicy;
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -51,6 +51,33 @@ pub(in crate::storage) fn open_nofollow_read(path: &Path) -> std::io::Result<Fil
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
+}
+
+/// True when nothing holds the store in the folder `data` open: no store of this process, and
+/// no other process. An open store holds an exclusive lock on the lock file of each of its
+/// homes (the records, the file blobs and the alternate-key sidecar) until its last handle
+/// drops. That can be later than its shutdown: a step that runs beside the store (a cleanup
+/// step, the follower of its alternate keys) holds a handle until the step ends. This takes
+/// each lock and lets it go at once, so call it only when nothing opens the store meanwhile.
+pub fn store_is_released(data: &Path) -> std::io::Result<bool> {
+    let homes = [
+        data.join(RUN_DIR),
+        data.join(CAS_DIR),
+        data.join(LOCAL_DIR).join(ALT_KEYS_DIR),
+    ];
+    for home in homes {
+        let lock = match open_nofollow_read(&home.join(LOCK)) {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Ok(false),
+            Err(fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
+    Ok(true)
 }
 
 pub(in crate::storage) fn open_private_write(

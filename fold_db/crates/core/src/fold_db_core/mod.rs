@@ -178,6 +178,11 @@ impl FoldDB {
         &self.db_ops
     }
 
+    /// The folder that holds this store on disk.
+    pub fn folder(&self) -> Option<std::path::PathBuf> {
+        self.db_ops.native_runtime().folder()
+    }
+
     pub fn query_executor(&self) -> &QueryExecutor {
         &self.query_executor
     }

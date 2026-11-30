@@ -120,18 +120,51 @@ def running_and_behind(relay, a, b, state):
     wait("B to upload", b.synced_up)
     require(stream_head(relay, database, device) == head + 1,
             f"B's stream is at {stream_head(relay, database, device)}, expected {head + 1}")
+    again = after_the_second_open(relay, a, b, state, report["snapshot_seq"], pid, head + 1)
     b.point_at(relay.url)
     b.write([create(ALPHA, "from-b-next", "after-catch-up")])
     expect(state, ALPHA, "from-b-next", "after-catch-up")
     wait("A to hold B's next write", lambda: converged((a, b), state))
     wait("B to upload", b.synced_up)
-    require(stream_head(relay, database, device) == head + 2,
-            f"B's stream is at {stream_head(relay, database, device)}, expected {head + 2}")
+    require(stream_head(relay, database, device) == head + 3,
+            f"B's stream is at {stream_head(relay, database, device)}, expected {head + 3}")
     print(f"16c. B, running and cut off with one unsent write, read behind after snapshot {report['snapshot_seq']}, "
           f"restarted itself in place (pid {pid} kept) and caught up: its stream on the relay at {head}, then "
-          f"{head + 1} with the unsent write, then {head + 2}; it equals A", flush=True)
+          f"{head + 1} with the unsent write, {head + 2} with the write after its own snapshot, then {head + 3}; "
+          "it equals A", flush=True)
     return {"snapshot_seq": report["snapshot_seq"], "pid": pid, "stream_before": head,
-            "stream_after_unsent": head + 1, "stream_after_next": head + 2, "catch_up": caught_up}
+            "stream_after_unsent": head + 1, "stream_after_next": head + 3, "catch_up": caught_up,
+            "after_the_second_open": again}
+
+
+def after_the_second_open(relay, a, b, state, seq, pid, head):
+    """16c, after it. The node that opened its stores twice in one start goes on as any node does.
+
+    B caught up in a start that closed every store and opened them again in the same process, and it was
+    not restarted since. It takes the snapshot of the database and sweeps the relay, which uses the node's
+    one snapshot lane, its guard for cloud work and its sweep counters. The turns after it run: A holds
+    what B writes next, B holds what A writes next, and neither falls behind.
+    """
+    served = {device.name: log_count(device, SERVING) for device in (a, b)}
+    taken = b.snapshot_now()
+    require(taken["snapshot_seq"] > seq, f"B did not publish the next snapshot after {seq}: {taken!r}")
+    reclaim = swept(b, taken["snapshot_seq"], seconds=300)
+    b.write([create(ALPHA, "from-b-after-its-snapshot", "one")])
+    expect(state, ALPHA, "from-b-after-its-snapshot", "one")
+    a.write([create(ALPHA, "from-a-after-b-snapshot", "one")])
+    expect(state, ALPHA, "from-a-after-b-snapshot", "one")
+    wait("A and B to hold what both wrote after B's snapshot", lambda: converged((a, b), state))
+    wait("A and B to upload", lambda: a.synced_up() and b.synced_up())
+    require(stream_head(relay, a.database, b.device_id()) == head + 1,
+            f"B's stream is at {stream_head(relay, a.database, b.device_id())}, expected {head + 1}")
+    require(b.node.process.poll() is None and b.node.process.pid == pid, "B is not the process it was")
+    require({device.name: log_count(device, SERVING) for device in (a, b)} == served,
+            f"a node started again after B's snapshot: {served!r}")
+    for device in (a, b):
+        require(BEHIND not in str(device.sync_status()), f"{device.name} is told it is behind after B's snapshot")
+    print(f"16c. after the second open in one process: B published snapshot {taken['snapshot_seq']} and swept the "
+          f"relay; A and B hold what both wrote next, and neither started again", flush=True)
+    return {"snapshot_seq": taken["snapshot_seq"], "dropped_files": reclaim.get("dropped_files")}
 
 
 def quiet(probe):

@@ -138,6 +138,13 @@ impl Tables {
         Ok(self.read()?.registry_owner.clone())
     }
 
+    /// Every owned store that is open.
+    pub(crate) fn open_stores(&self) -> Vec<Arc<FoldDB>> {
+        self.read()
+            .map(|state| state.stores.values().cloned().collect())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn owned_entries(&self) -> Result<Vec<Entry>, OwnedError> {
         Ok(self.read()?.owned.clone())
     }
