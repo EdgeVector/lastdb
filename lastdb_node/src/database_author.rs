@@ -1,19 +1,24 @@
 //! The author of the entries of a database that captures its writes: it seals
 //! and signs a write when the store commits it.
 //!
-//! The store of the personal database, and the store of each shared database
-//! this node owns, captures every write for the signed log. It makes each one,
+//! Every store that captures its writes for the signed log has one author of
+//! this one type, whichever database it is. The store makes each captured write,
 //! in the transaction that commits it, the next entry of this device's stream,
-//! and asks this author for the two things it cannot do itself: seal bytes with
+//! and asks the author for the two things it cannot do itself: seal bytes with
 //! the database read key, and sign the entry with the node key. The entry is
 //! final from the commit on. The sender sends its bytes.
 //!
-//! Everything here comes from the node seed, the device id and (for a shared
-//! database) the birth material, so the host can make the author before it
-//! opens the store.
+//! The author signs a record write only on a device of the owner: the node whose
+//! key signed the birth. It asks `mutation_log::admit`, the rule the relays
+//! apply to the same entry. On any other node the store changes only by the
+//! owner's entries, and the node proposes a change instead (`log_sync::proposal`,
+//! which signs the proposal with this author's identity).
 //!
-//! A shared database keeps no history beside the store: the store holds its
-//! records, their stamps, its head rows and its signed-log rows (`log_sync`).
+//! Everything here comes from the node seed, the device id, the read key and the
+//! owner's key, so the host can make the author before it opens the store.
+//!
+//! A database keeps no history beside the store: the store holds its records,
+//! their stamps, its head rows and its signed-log rows (`log_sync`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,8 +26,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use fold_db::storage::disk_backup::accepted::{CaptureAuthor, LocalEntry, SignedLocal};
 use mutation_log::{
-    author_data, entry_hash, AuthorCtx, DataBody, DatabaseId, EntryHash, Hex32, MutationFileRef,
-    SignedEntry, StreamHead, StreamKind, LAMPORT_LIMIT, SEALED_NAMESPACE,
+    admit, author_data, entry_hash, AuthorCtx, DataBody, DatabaseId, EntryHash, GrantState, Hex32,
+    MutationFileRef, NodeKey, Operation, SignedEntry, StreamHead, StreamKind, LAMPORT_LIMIT,
+    SEALED_NAMESPACE,
 };
 use zeroize::Zeroizing;
 
@@ -30,6 +36,8 @@ use crate::author_identity::AuthorIdentity;
 use crate::personal_seal::Sealer;
 
 const NO_BIRTH: &str = "this database has no signed birth on this node; sync first";
+const NOT_OWNER: &str = "this node may not write records directly in this database: only the \
+                         owner's devices do; propose the change";
 
 /// Seals and signs captured writes for a specific database and device.
 pub(crate) struct DatabaseAuthor {
@@ -37,6 +45,8 @@ pub(crate) struct DatabaseAuthor {
     identity: AuthorIdentity,
     device_hex: String,
     sealer: Sealer,
+    /// The node key that signed the birth: the owner of the database.
+    owner: NodeKey,
     /// Every entry cites the birth: its hash and order value. A second device of
     /// the owner learns it from the relay, so it can be set after the store opens.
     birth: OnceLock<(EntryHash, u64)>,
@@ -46,14 +56,15 @@ pub(crate) struct DatabaseAuthor {
 
 type Authors = Mutex<HashMap<(PathBuf, String), Arc<DatabaseAuthor>>>;
 
-/// The authors of the shared databases this process opened, by home and database id.
+/// The author of every database this process opened that captures its writes, by home and
+/// database id.
 fn authors() -> &'static Authors {
     static AUTHORS: OnceLock<Authors> = OnceLock::new();
     AUTHORS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The author of a shared database this node owns, when its store is open.
-pub(crate) fn owned(home: &Path, database_id: &str) -> Option<Arc<DatabaseAuthor>> {
+/// The author of the database `database_id`, when its store is open and captures its writes.
+pub(crate) fn of(home: &Path, database_id: &str) -> Option<Arc<DatabaseAuthor>> {
     authors()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -62,22 +73,63 @@ pub(crate) fn owned(home: &Path, database_id: &str) -> Option<Arc<DatabaseAuthor
 }
 
 impl DatabaseAuthor {
-    /// The author for the home with this node seed. The first call makes the device id.
-    pub(crate) fn of_home(home: &Path, node_seed: &[u8; 32]) -> Result<Self, String> {
+    /// Put the author in the table of this process, under its home and database id.
+    fn registered(self, home: &Path) -> Arc<Self> {
+        let author = Arc::new(self);
+        authors()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                (home.to_path_buf(), author.database.to_hex()),
+                Arc::clone(&author),
+            );
+        author
+    }
+
+    /// The author of the personal database of the home with this node seed. The first call
+    /// makes the device id. Its birth, and so its owner, come from the seed.
+    pub(crate) fn of_home(home: &Path, node_seed: &[u8; 32]) -> Result<Arc<Self>, String> {
         let identity = AuthorIdentity::of_home(home, node_seed)?;
         let database_id = crate::personal_identity::database_id(node_seed);
-        let (_, birth, birth_hash) = crate::database_birth::personal(node_seed, &identity)?;
+        let (entry, birth, birth_hash) = crate::database_birth::personal(node_seed, &identity)?;
         let known = OnceLock::new();
         let _ = known.set((birth_hash, birth.position.lamport));
-        Ok(Self {
+        let author = Self {
             database: DatabaseId::from_hex(&database_id)
                 .map_err(|_| "database id is not hex".to_owned())?,
             device_hex: identity.device_id.to_hex(),
             sealer: Sealer::for_node_seed(node_seed)?,
+            owner: entry.header().node_key,
             birth: known,
             birth_entry: None,
             identity,
-        })
+        };
+        Ok(author.registered(home))
+    }
+
+    /// The author of the database `database_id` that this node received, sealing with its
+    /// read key. `owner` is the key the registration names as the signer of the birth. The
+    /// author never signs a record write here, so it needs no birth.
+    pub(crate) fn of_received(
+        home: &Path,
+        node_seed: &[u8; 32],
+        database_id: &str,
+        read_key: Zeroizing<[u8; 32]>,
+        owner: NodeKey,
+    ) -> Result<Arc<Self>, String> {
+        let identity = AuthorIdentity::of_home(home, node_seed)?;
+        let database =
+            DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex".to_owned())?;
+        let author = Self {
+            database,
+            device_hex: identity.device_id.to_hex(),
+            sealer: Sealer::for_read_key(database, read_key),
+            owner,
+            birth: OnceLock::new(),
+            birth_entry: None,
+            identity,
+        };
+        Ok(author.registered(home))
     }
 
     /// The author of a shared database this node owns, sealing with its read key,
@@ -104,22 +156,44 @@ impl DatabaseAuthor {
             }
             None => None,
         };
-        let author = Arc::new(Self {
+        let author = Self {
             database,
             device_hex: identity.device_id.to_hex(),
             sealer: Sealer::for_read_key(database, read_key),
+            // The database is in this node's registry of databases it made or joined as an
+            // owner. The sync engine refuses a birth that another key signed.
+            owner: identity.node_key,
             birth: known,
             birth_entry,
             identity,
-        });
-        authors()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(
-                (home.to_path_buf(), database_id.to_owned()),
-                Arc::clone(&author),
-            );
-        Ok(author)
+        };
+        Ok(author.registered(home))
+    }
+
+    /// `owner`: this node's key is the key that signed the birth.
+    pub(crate) fn owner(&self) -> bool {
+        self.identity.node_key == self.owner
+    }
+
+    /// The key and device that sign what this node authors in the database: a record write
+    /// on a device of the owner, a proposal on any other node.
+    pub(crate) fn identity(&self) -> &AuthorIdentity {
+        &self.identity
+    }
+
+    /// Whether this node may send what a captured write becomes: an entry of a log segment
+    /// of this device's stream. `admit` gives that to the owner alone, whatever the grants
+    /// say and at any time, so no grant is read here.
+    fn admitted(&self) -> Result<(), String> {
+        let node = self.identity.node_key;
+        admit(
+            &node,
+            Some(&self.owner),
+            &GrantState::empty(),
+            0,
+            Operation::DepositSegment,
+        )
+        .map_err(|_| NOT_OWNER.to_owned())
     }
 
     /// The signed birth of a shared database this device minted.
@@ -144,6 +218,7 @@ impl CaptureAuthor for DatabaseAuthor {
     }
 
     fn seal_file(&self, seq: u64, plain: &[u8]) -> Result<Vec<u8>, String> {
+        self.admitted()?;
         self.sealer
             .seal(self.identity.node_key, self.identity.device_id, seq, plain)
     }
@@ -156,9 +231,9 @@ impl CaptureAuthor for DatabaseAuthor {
         file_sha256: Option<&str>,
         note: Option<&[u8]>,
     ) -> Result<SignedLocal, String> {
-        // This author signs for the owner of its database, and the owner decides the
-        // proposals: a note names the proposal that this write accepts. Only the inbox
-        // passes one.
+        self.admitted()?;
+        // The owner decides the proposals: a note names the proposal that this write
+        // accepts. Only the inbox passes one.
         let acceptance = note.map(Acceptance::decode).transpose()?;
         let (birth_hash, birth_order) = self.birth.get().copied().ok_or(NO_BIRTH)?;
         if order >= LAMPORT_LIMIT {

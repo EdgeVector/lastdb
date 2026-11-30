@@ -2,9 +2,10 @@
 //!
 //! Open-link registrations store the content key locally. The replica lives in
 //! `replica/` beside the registration. Its store captures, as the owner's does,
-//! so its head rows and signed-log rows commit the same way, but its author
-//! refuses every record and file capture: a member signs nothing that counts,
-//! and its store changes only by the owner's entries.
+//! so its head rows and signed-log rows commit the same way, and it has the
+//! author every capturing store has (`database_author`). That author signs a
+//! record write only for the owner, so this store changes only by the owner's
+//! entries.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -15,7 +16,7 @@ use cloud_backup_protocol::Id;
 use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::config::DatabaseConfig;
-use fold_db::storage::disk_backup::accepted::{CaptureAuthor, LocalEntry, SignedLocal};
+use fold_db::storage::disk_backup::accepted::CaptureAuthor;
 use fold_db::storage::disk_pack::NODE_MARKER;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -48,7 +49,7 @@ pub(crate) async fn receiver_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> 
     if !store_ready(&host.home, id)? {
         return Err(ShareCacheError::Unavailable);
     }
-    let store = open_receiver(host, id).await?;
+    let store = open_receiver(host, id, share.publisher.as_str()).await?;
     open.insert(id.as_str().to_owned(), Arc::clone(&store));
     Ok(store)
 }
@@ -64,14 +65,20 @@ pub(crate) fn replica_dir(home: &Path, id: &Id) -> Result<PathBuf> {
         .join(REPLICA))
 }
 
-async fn open_receiver(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
+async fn open_receiver(host: &Host, id: &Id, publisher: &str) -> Result<Arc<FoldDB>> {
     let keys = content_keys(&host.home, id)?;
     let data = store_dirs(&host.home, id)?;
-    let device =
-        crate::device_identity::device_id(&host.home).map_err(|_| ShareCacheError::Unavailable)?;
-    let author: Arc<dyn CaptureAuthor> = Arc::new(MemberAuthor {
-        device_hex: device.to_hex(),
-    });
+    let owner = mutation_log::NodeKey::from_hex(publisher)
+        .map_err(|_| ShareCacheError::Invalid("publisher"))?;
+    let seed = Zeroizing::new(host.keypair.secret_key_bytes());
+    let author: Arc<dyn CaptureAuthor> = crate::database_author::DatabaseAuthor::of_received(
+        &host.home,
+        &seed,
+        id.as_str(),
+        content_material(&host.home, id)?,
+        owner,
+    )
+    .map_err(|_| ShareCacheError::Unavailable)?;
     fold_db::fold_db_core::factory::create_fold_db_with_options(
         &DatabaseConfig::local(data),
         &keys,
@@ -83,37 +90,6 @@ async fn open_receiver(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
     )
     .await
     .map_err(|_| ShareCacheError::Unavailable)
-}
-
-/// The author of a replica store: it refuses every record and file write the
-/// store would capture. The member's proposals reach the replica's spool through
-/// `append_log_entry` (`log_sync::proposal`), which signs them itself and does
-/// not ask this author.
-struct MemberAuthor {
-    device_hex: String,
-}
-
-const MEMBER_WRITE: &str = "a received database changes only by the owner's entries";
-
-impl CaptureAuthor for MemberAuthor {
-    fn device(&self) -> &str {
-        &self.device_hex
-    }
-
-    fn seal_file(&self, _seq: u64, _plain: &[u8]) -> std::result::Result<Vec<u8>, String> {
-        Err(MEMBER_WRITE.into())
-    }
-
-    fn sign(
-        &self,
-        _previous: Option<&LocalEntry>,
-        _order: u64,
-        _body: &[u8],
-        _file_sha256: Option<&str>,
-        _note: Option<&[u8]>,
-    ) -> std::result::Result<SignedLocal, String> {
-        Err(MEMBER_WRITE.into())
-    }
 }
 
 /// Content key for a received open-link registration.

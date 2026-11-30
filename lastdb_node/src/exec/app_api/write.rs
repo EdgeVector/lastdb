@@ -149,7 +149,7 @@ async fn run_timed(
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
         prepare_mutations(host, &mut mutations).await?;
-        super::write_signed::prepare_owned(host, database.as_deref(), &mut mutations)?;
+        super::write_signed::prepare_owned(host, database.as_deref())?;
         let (receipt, phases) = measure_write_phases(commit_mutations(host, mutations)).await;
         core = phases;
         let receipt = receipt.map_err(|error| name_conflict(error, &located))?;

@@ -96,8 +96,6 @@ pub(crate) use wake::wake_loop;
 pub(crate) struct WriteTarget {
     /// Its 64-hex id.
     pub(crate) id: String,
-    /// True for the personal database, whose entries are sealed.
-    pub(crate) personal: bool,
 }
 
 /// The owned database a write names by id or by name, or the personal database
@@ -108,10 +106,7 @@ pub(crate) fn write_target(
 ) -> Option<WriteTarget> {
     let owner = host.owned.owner().ok()?;
     if selector.is_none_or(|name| name == owner.id || owner.name.as_deref() == Some(name)) {
-        return Some(WriteTarget {
-            id: owner.id,
-            personal: true,
-        });
+        return Some(WriteTarget { id: owner.id });
     }
     let selector = selector?;
     host.owned
@@ -119,10 +114,7 @@ pub(crate) fn write_target(
         .ok()?
         .into_iter()
         .find(|entry| entry.id == selector || entry.name.as_deref() == Some(selector))
-        .map(|entry| WriteTarget {
-            id: entry.id,
-            personal: false,
-        })
+        .map(|entry| WriteTarget { id: entry.id })
 }
 
 /// Catalog identity digest for a declared schema.
@@ -177,9 +169,10 @@ pub(crate) fn store_for(host: &crate::host::Host, database_id: &str) -> Option<A
     }
 }
 
-/// True when the author of a shared database this node owns can sign: it knows
-/// the birth. A device that joined the database by id learns it from the relay.
+/// True when this node signs the record writes of the database `database_id`: its author
+/// signs for the owner and knows the birth. A device that joined the database by id learns
+/// the birth from the relay.
 pub(crate) fn owned_can_sign(host: &crate::host::Host, database_id: &str) -> bool {
-    crate::database_author::owned(&host.home, database_id)
-        .is_some_and(|author| author.birth().is_some())
+    crate::database_author::of(&host.home, database_id)
+        .is_some_and(|author| author.owner() && author.birth().is_some())
 }

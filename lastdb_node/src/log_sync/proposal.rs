@@ -29,7 +29,7 @@ use sha2::{Digest as _, Sha256};
 
 use parse::{canonicalize_proposed, envelope, parse, Proposed};
 
-use super::chain_author::{self, head_of, AuthorIdentity};
+use super::chain_author::{head_of, AuthorIdentity};
 use super::personal::cited::{self, Mine};
 use crate::host::Host;
 use crate::owner_seal::{seal_proposal, ProposalSlot};
@@ -143,7 +143,11 @@ pub(crate) async fn submit(
         .await
         .map_err(|_| ContributionError::Unavailable)?
         .ok_or(ContributionError::Unavailable)?;
-    let identity = chain_author::identity_of(host).map_err(|_| ContributionError::Unavailable)?;
+    // The replica's author: the one author of this database on this node. It signs no record
+    // write here, and its identity signs the proposal.
+    let author = crate::database_author::of(&host.home, database_id)
+        .ok_or(ContributionError::Unavailable)?;
+    let identity = author.identity();
     let book = cited::grant_book(&store)
         .await
         .map_err(|_| ContributionError::Unavailable)?;
@@ -181,7 +185,7 @@ pub(crate) async fn submit(
         digest: &digest,
     };
     let at_least = draft.birth.1.max(grant.1).saturating_add(1);
-    let sign = |previous: Option<&LocalEntry>, order: u64| draft.sign(&identity, previous, order);
+    let sign = |previous: Option<&LocalEntry>, order: u64| draft.sign(identity, previous, order);
     // The engine's commit future is large; keep it off the caller's stack.
     let appended = Box::pin(
         store
