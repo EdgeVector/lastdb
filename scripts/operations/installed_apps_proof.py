@@ -246,7 +246,9 @@ def main():
     parser.add_argument("--revision", required=True, help="the build under test reports bench-<revision>")
     parser.add_argument("--version", help="the exact version a published build reports")
     parser.add_argument("--channel", default="next")
-    parser.add_argument("--strict", action="store_true", help="a known failure fails the run")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--strict", action="store_true", help="a known failure fails the run")
+    mode.add_argument("--known", action="store_true", help="a known failure is reported (the default)")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("run this product exercise in CI")

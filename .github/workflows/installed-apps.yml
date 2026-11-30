@@ -99,11 +99,11 @@ jobs:
           STRICT: ${{ inputs.strict }}
         run: |
           set -euo pipefail
-          strict=()
-          if [ "$STRICT" = "true" ]; then strict=(--strict); fi
+          mode=--known
+          if [ "$STRICT" = "true" ]; then mode=--strict; fi
           python3 scripts/operations/installed_apps_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --revision "$BUILT_SHA" --output "$RUNNER_TEMP/installed-apps" "${strict[@]}"
+            --revision "$BUILT_SHA" --output "$RUNNER_TEMP/installed-apps" "$mode"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
