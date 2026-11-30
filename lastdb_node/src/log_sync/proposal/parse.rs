@@ -20,7 +20,7 @@ pub(super) struct Proposed {
     pub(super) mutation_type: String,
     pub(super) expected: Value,
     pub(super) record: Option<Value>,
-    pub(super) alternates: signed_history_materialize::Alternates,
+    pub(super) alternates: shared_record::Alternates,
 }
 
 /// Map the owner submission document onto the proposal record convention.
@@ -126,7 +126,7 @@ pub(super) fn canonicalize_proposed(
         }
         return check_proposed_size(None, proposed);
     }
-    proposed.record_key = signed_history_materialize::canonical_record_key(
+    proposed.record_key = shared_record::canonical_record_key(
         store,
         &proposed.namespace,
         &proposed.hash,
@@ -134,7 +134,7 @@ pub(super) fn canonicalize_proposed(
     )
     .map_err(|_| ContributionError::Invalid)?;
     if proposed.mutation_type != "delete" {
-        proposed.alternates = signed_history_materialize::resolve_alternates(
+        proposed.alternates = shared_record::resolve_alternates(
             store,
             &proposed.namespace,
             std::mem::take(&mut proposed.alternates),
@@ -155,7 +155,7 @@ fn check_proposed_size(
         return Err(ContributionError::Invalid);
     };
     let key = if let Some(store) = store {
-        signed_history_materialize::key_value(store, &proposed.namespace, &proposed.record_key)
+        shared_record::key_value(store, &proposed.namespace, &proposed.record_key)
             .map_err(|_| ContributionError::Invalid)?
     } else {
         KeyValue::new(Some(proposed.hash.clone()), proposed.range.clone())
@@ -166,7 +166,7 @@ fn check_proposed_size(
         alternates: proposed.alternates.clone(),
     };
     let fields: HashMap<String, Value> = map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    signed_history_materialize::check_shared_record_size(&target, &fields)
+    shared_record::check_shared_record_size(&target, &fields)
         .map_err(|_| ContributionError::Invalid)
 }
 

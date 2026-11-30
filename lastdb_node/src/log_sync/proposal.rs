@@ -97,14 +97,12 @@ async fn expected_stamp(store: &FoldDB, proposed: &Proposed) -> Result<Value, Co
     ) else {
         return Err(ContributionError::Invalid);
     };
-    let local =
-        signed_history_materialize::read_revision(store, &proposed.namespace, &proposed.record_key)
-            .await
-            .map_err(|_| ContributionError::Unavailable)?;
+    let local = shared_record::read_revision(store, &proposed.namespace, &proposed.record_key)
+        .await
+        .map_err(|_| ContributionError::Unavailable)?;
     let stamp = if local.as_deref() == Some(revision) {
-        let key =
-            signed_history_materialize::key_value(store, &proposed.namespace, &proposed.record_key)
-                .map_err(|_| ContributionError::Invalid)?;
+        let key = shared_record::key_value(store, &proposed.namespace, &proposed.record_key)
+            .map_err(|_| ContributionError::Invalid)?;
         store
             .mutation_manager()
             .replay_winner_of(&proposed.namespace, &key)

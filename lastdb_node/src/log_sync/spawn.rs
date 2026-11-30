@@ -40,7 +40,7 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
                         let _ = wake::consume_wake(&host.home);
                         tracing::trace!(
                             target: "lastdbd::log_sync",
-                            "no relay URL configured; signed-history sync idle"
+                            "no relay URL configured; signed-log sync idle"
                         );
                         tokio::time::sleep(IDLE).await;
                     }

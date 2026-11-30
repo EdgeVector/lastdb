@@ -51,7 +51,7 @@ deleted the desktop node on **2026-07-12**.
 ├── schema_service/             # shared schema types + offline advice vocabulary
 │   └── crates/{schema_types,core}
 ├── scripts/                    # CI lints, benchmarks, release, and cloud checks
-├── signed_history_materialize/ # shared record values and keys against the store
+├── shared_record/ # shared record values and keys against the store
 ├── vendor/laststore/           # disk engine: disk format v2 (`laststore::disk_run`)
 └── docs/                       # designs for work in progress
 ```
@@ -212,7 +212,7 @@ get its stable database ID. Use `@lastdb/app-sdk`'s data client to work with
 the records.
 [App SDK sharing guide](lastdb_app_sdk/README.md#set-up-sharing-with-people)
 
-Personal and shared databases sync through signed history (AcceptEntry) and a
+Personal and shared databases sync through signed log (AcceptEntry) and a
 grant-gating relay. The personal database is sealed: the relay stores the
 streams of every device of the owner and cannot read them, and a new device
 or a restore needs only the recovery phrase

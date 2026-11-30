@@ -299,7 +299,7 @@ The owner's home was written by the old build and moved to this build once, on 2
 
 ### What CI proves
 
-Job `existing_home` of `signed-history-dev.yml` (`scripts/operations/existing_home_proof.py`) starts the current build on a home with no relay, writes records in three schemas (an alternate key and a file in one), stops it, and starts it again with the reference relay. It proves: the first snapshot is named once; every record reads by primary key and alternate key and the file's bytes match; the relay holds one entry for each write after the snapshot and none for the earlier records; a restore from the recovery phrase installs the snapshot, replays only the later entries and equals the home key by key; the relay holds no marker. The kill windows before the snapshot is named, a second device, and the large-file upload are no longer proven by CI: they were proven on the old home with the old build, and no other job reaches them.
+Job `existing_home` of `log-sync-proofs.yml` (`scripts/operations/existing_home_proof.py`) starts the current build on a home with no relay, writes records in three schemas (an alternate key and a file in one), stops it, and starts it again with the reference relay. It proves: the first snapshot is named once; every record reads by primary key and alternate key and the file's bytes match; the relay holds one entry for each write after the snapshot and none for the earlier records; a restore from the recovery phrase installs the snapshot, replays only the later entries and equals the home key by key; the relay holds no marker. The kill windows before the snapshot is named, a second device, and the large-file upload are no longer proven by CI: they were proven on the old home with the old build, and no other job reaches them.
 
 ### A limit found on the way
 
@@ -360,7 +360,7 @@ The snapshot then stops. The report is the one in the status (`state` `blocked`,
 
 ## 13. What is proven against the Exemem DEV relay
 
-Job `deployed_relay` of `signed-history-dev.yml` runs `personal_database_proof.py --relay-url` against the deployed DEV relay. The URL is the `exemem_relay_url` input, the variable `EXEMEM_RELAY_URL`, or `environments.dev.exemem_api`. It runs on pushes, on the daily run and on dispatch, and on a pull request only when the PR changes the proof, its node helpers, the blob transfer or the workflow.
+Job `deployed_relay` of `log-sync-proofs.yml` runs `personal_database_proof.py --relay-url` against the deployed DEV relay. The URL is the `exemem_relay_url` input, the variable `EXEMEM_RELAY_URL`, or `environments.dev.exemem_api`. It runs on pushes, on the daily run and on dispatch, and on a pull request only when the PR changes the proof, its node helpers, the blob transfer or the workflow.
 
 **A fresh identity needs no account.** The relay checks a request by its node-key signature alone. The first `birth` entry of a database names its publisher, and the relay bills the account that the publisher's node key derives (`derive_user_hash`), creating the billing row on the first charge with the default quota. In DEV `REQUIRE_PAID_STORAGE` is false, so no subscription is read. `lastdb admin backup init` makes a seed offline, so every run has a new node key, a new personal database id and a new account row, and restores nothing of an earlier run. No API key, account or secret is used. (In PROD the relay refuses a publisher with no active subscription.)
 
@@ -377,7 +377,7 @@ Not proven against it, because the relay's process, request log and disk are not
 
 ## 14. What was built for step 6: the relay drops what a snapshot covers
 
-Basis: Tom, 2026-11-22: reuse the previous accepted machinery. The build before signed history (`d06054159`) already kept a covered log prefix and dropped it later, and this step keeps its shape and removes its separate state.
+Basis: Tom, 2026-11-22: reuse the previous accepted machinery. The build before signed log (`d06054159`) already kept a covered log prefix and dropped it later, and this step keeps its shape and removes its separate state.
 
 ### What is reused, and what is not
 

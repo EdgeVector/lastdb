@@ -1,6 +1,6 @@
 [package]
 autotests = false
-name = "signed_history_materialize"
+name = "shared_record"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

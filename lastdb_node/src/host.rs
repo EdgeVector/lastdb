@@ -164,7 +164,7 @@ impl Host {
         // A home that held data before it began to capture writes keeps the files as they are
         // now, as the cut of its first snapshot, before any write is accepted. It does nothing
         // for any other home. The node refuses to start when it cannot keep the cut, because a
-        // capture that began without it would leave that data out of the signed history.
+        // capture that began without it would leave that data out of the signed log.
         if existing && !signed_restore {
             db.db_ops()
                 .begin_first_snapshot()

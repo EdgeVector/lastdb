@@ -1,6 +1,6 @@
 //! The `databases` extension. Most actions call the owner route's handler.
 //! A success reply is that handler's JSON. A refusal uses the app API error shape.
-//! The signed-history grant actions are served in `databases_chain`.
+//! The signed-log grant actions are served in `databases_chain`.
 
 use fold_db::access::AccessContext;
 use serde_json::{Map, Value};

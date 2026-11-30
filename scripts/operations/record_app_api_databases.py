@@ -2,7 +2,7 @@
 
 An app that did not declare databases is refused. An app that did lists and
 creates a database, places schemas, reads the schema list, and calls the
-signed-history grant actions (grant, grants, heads, relays,
+signed-log grant actions (grant, grants, heads, relays,
 bootstrap_relay) on a home with no cloud account. A following /v1/write and /v1/read round-trips one record of a schema the
 write list names.
 
@@ -75,7 +75,7 @@ def exercise(node):
     round_trip(sock, database)
     round_trip(sock, database, FOREIGN, FOREIGN_NOTE)
     print("Databases extension: list, create, declare_schema without a write grant, "
-          "a schema in another namespace, schemas, the signed-history grant "
+          "a schema in another namespace, schemas, the signed-log grant "
           "actions without a cloud account, and a named read and write passed", flush=True)
 
 

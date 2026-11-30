@@ -30,7 +30,7 @@ const CODE_PREFIXES: &[&str] = &[
     "laststore",
     "database_policy",
     "app_identity",
-    "signed_history",
+    "shared_record",
 ];
 
 /// Remember the Lambda / binary service name for the `service` tag.

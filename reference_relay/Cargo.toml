@@ -4,7 +4,7 @@ name = "reference_relay"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "In-repo grant-gating reference relay (publisher-signed birth/grant index) for CI signed-history scenarios."
+description = "In-repo grant-gating reference relay (publisher-signed birth/grant index) for CI signed-log scenarios."
 
 [lints]
 workspace = true

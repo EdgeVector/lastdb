@@ -216,7 +216,7 @@ pub(crate) struct UploadSyncStatus {
     pub(crate) oldest_blocked: Option<BlockedUploadStatus>,
 }
 
-/// Local applied tip for signed-history pull (stream writer_seq).
+/// Local applied tip for signed-log pull (stream writer_seq).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct DownloadSyncStatus {
     pub(crate) applied_through: Option<u64>,

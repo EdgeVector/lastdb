@@ -841,7 +841,7 @@ export interface DatabasesPublish {
   lastAttempt: null | DatabasesPublishAttempt;
 }
 
-/** One database from list, create, or accept. A received database includes publish, and includes selfAccess when this node holds its signed history and has an active role. */
+/** One database from list, create, or accept. A received database includes publish, and includes selfAccess when this node holds its signed log and has an active role. */
 export interface DatabasesListItem {
   selfAccess?: DatabasesSelfAccess;
   publish?: DatabasesPublish;

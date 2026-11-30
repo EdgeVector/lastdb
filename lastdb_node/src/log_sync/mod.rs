@@ -126,7 +126,7 @@ pub(crate) fn schema_id(schema: &Schema) -> Result<Digest, String> {
 pub enum CloudState {
     /// No cloud credentials on disk.
     NoAccount,
-    /// Ready for signed-history sync when a relay URL is configured.
+    /// Ready for signed-log sync when a relay URL is configured.
     Enrolled,
 }
 
