@@ -16,8 +16,9 @@ BODY = "Installed apps proof record\n"
 SECRET = "generated-nonsecret-ci-value"
 
 
-def step(name, argv, stdin=None, expect=None, quiet=False):
-    return {"name": name, "argv": argv, "stdin": stdin, "expect": expect, "quiet": quiet}
+def step(name, argv, stdin=None, expect=None, quiet=False, setup=False):
+    """`setup` marks a row that only some versions of the app have: its failure is not reported."""
+    return {"name": name, "argv": argv, "stdin": stdin, "expect": expect, "quiet": quiet, "setup": setup}
 
 
 COMMANDS = {
@@ -39,6 +40,8 @@ COMMANDS = {
     ],
     "papercuts": [
         step("ping", ["papercut", "ping"]),
+        # A version with count records needs them written once on a new home.
+        step("recount", ["papercut", "recount"], setup=True),
         step("file", ["papercut", "file", "--slug", "ci-app-gate", "--title", "CI app gate",
                       "--symptom", "a synthetic symptom from the installed apps proof",
                       "--component", "ci", "--severity", "p3", "--text", "synthetic"]),
@@ -97,6 +100,8 @@ def run_app(app, links, home, environment, output, timeout=60):
         code, out, err = run_one(argv, environment, output, row["stdin"], timeout)
         (output / (label + ".log")).write_text(("" if row["quiet"] else out) + "\n--- stderr\n" + err)
         shown = " ".join(row["argv"])
+        if row["setup"] and code != 0:
+            continue
         done.append(shown)
         if code != 0:
             tail = " | ".join((err or out).strip().splitlines()[-4:])
