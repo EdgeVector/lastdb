@@ -1120,22 +1120,6 @@
         "minLength": 1,
         "maxLength": 256
       },
-      "GrantGrantee": {
-        "oneOf": [
-          {
-            "type": "string",
-            "description": "Member node public key",
-            "pattern": "^[0-9a-f]{64}$",
-            "minLength": 64,
-            "maxLength": 64
-          },
-          {
-            "type": "string",
-            "const": "any",
-            "description": "Public-read grantee"
-          }
-        ]
-      },
       "StreamKind": {
         "type": "string",
         "enum": [
@@ -1644,8 +1628,8 @@
           },
           "role": {
             "type": "string",
+            "description": "The caller's role in the database by its grants in force. The owner is not a grant: a database the caller owns is listed with write.",
             "enum": [
-              "publisher",
               "read",
               "submit",
               "write"

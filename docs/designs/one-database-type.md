@@ -122,32 +122,38 @@ The owner is not a grant: it is the node key that signed the birth. Grants only 
 that read a grant are in the same crate: how grants add up (`GrantState`), what role a node has
 now, who may propose, and what the owner may accept (`GrantBook`).
 
-### 5.2 Who uses it today
+### 5.2 Who uses it
+
+State on 2026-11-30, after the first part of step 7b (lastdb #2012 and #2015, exemem-infra
+#1049). The table of the first read is in the history of this file.
 
 | Layer | Uses the one definition? |
 |---|---|
 | The node, deciding what counts | Yes |
+| The node, deciding whether it may propose on a received database | Yes: the role from the grant book (`may_propose`, the rule `admit` asks) and nothing beside it (#2015) |
 | The node's grant book | Yes |
-| The reference relay, deciding who may deposit and read | Yes |
+| The reference relay, deciding who may deposit, read and delete | Yes: `mutation_log::admit`, the one admission function, for every operation (#2012). Its own copy is deleted |
 | ExeMem, checking a grant's signature | Yes: it builds against LastDB's `mutation_log` |
-| ExeMem, adding grants up and deciding who may deposit and read | **No. Its own copy** (`storage_service/src/grants.rs`). It gives the same answers today, from separate code |
-| ExeMem's deploy checker | **No. Its own encoder in Python**, which still writes a retired field and treats the grant end as optional |
-| The node's call that sets a grant (`/v1/x/databases`, action `grant` or `remove_member`) | The one body, with two additions of its own: an unsigned `period_ms`, and a reply in different field names (`untilMs`) from the request (`until_ms`) |
-| People | It calls the node. On top it has its own words: presets (`viewer`, `commenter`, `album-organizer`) and scopes (`read`, `write`, `all`, or a list of schemas), which it maps to `submit` or `write` |
+| ExeMem, adding grants up and deciding who may deposit, read and delete | Yes: it fills a `GrantState` from its stored rows (`GrantState::raise`) and asks `mutation_log::admit` (exemem-infra #1049). Its own admission code and fold are deleted |
+| ExeMem's deploy checker | **Partly.** It no longer writes the retired field, and it reads the admission table of `relay_probe`. It still encodes entries and grants in Python for its own grant cases |
+| The node's call that sets a grant (`/v1/x/databases`, action `grant` or `remove_member`) | The one body. `period_ms` is a stated default of the call. The reply still answers in other field names (`untilMs`) until lastdb #2014 merges, back to back with People |
+| People | It calls the node. On top it still has its own words: presets (`viewer`, `commenter`, `album-organizer`) and scopes (`read`, `write`, `all`, or a list of schemas), which it maps to `submit` or `write` |
 
-Both relays decide the same way and neither has a rule that cannot be worked out from the birth
-and the grants. Every layer names a node key as the subject; none uses a device key.
+Both relays decide by the same function. `relay_probe` runs one table against whichever relay it
+is pointed at: seven kinds of caller by six operations, each compared with what `admit` says.
+Every layer names a node key as the subject; none uses a device key.
 
 ### 5.3 What is not the grant, but acts like one
 
 - **People's schema scopes.** A share "for these schemas" is not in the signed grant, and nothing
   enforces it. People's own text says so. A member with `submit` may propose to any schema.
-- **A local gate on received databases.** The node refuses a member's proposal unless the share
-  was registered as a whole database, whatever role the grant gives. A second expiry sits in the
-  registration and is always zero for links.
+- **A local gate on received databases.** Removed in #2015. The node refused a member's proposal
+  unless the share was registered as a whole database, whatever role the grant gives, and a
+  second expiry sat in the registration, always zero for links.
 - **`period_ms`.** The length of one grant period is a default of the node's call, not part of
   the signed grant.
 - **`publisher` as a role** in one table of `cloud-api.openapi.json`. Nothing implements it.
+  #2014 removes it.
 
 Different things that only share the name: `data/app-grants.json` (which local app may use which
 schema on this machine), and ExeMem's account, quota and billing rules (cost, not access).
@@ -217,7 +223,7 @@ node owns with grants, and one it received, and compares them side by side.
 | 5 | **One install at catch-up.** One function moves a snapshot in for every database. What `catch-up-at-startup.md` step "one mechanism" leaves different by kind is deleted | Medium | The catch-up proofs print the same phases and the same number of re-launches for each kind | Not started |
 | 6 | **One turn loop.** One loop over the table, one error policy, status for every database, every spool drained before a stop | Medium | The status and upload proofs run on a shared database too; `lastdb status` lists every database | Not started |
 | 7 | **Routes by permission.** One selector, refusals from permissions, `submissions` folded into `change`, `access` from grants, a new API version; People follows | Medium | The API surface check; a member with `write` uses `change`, gets `pending`, and uses no route that exists for one kind only | Not started |
-| 7b | **One grant contract** (section 5.4). One "may this caller do this" function in LastDB, called by the node, the reference relay and ExeMem; ExeMem's own admission code and the Python encoder are deleted; the node's grant call answers in the request's names; the local gates beside the grant go; People's presets are names over the four roles | Medium, across three repos | `relay_probe` against both relays with the same cases; ExeMem's deploy gate; People's sharing checks in DEV | In progress |
+| 7b | **One grant contract** (section 5.4). One "may this caller do this" function in LastDB, called by the node, the reference relay and ExeMem; ExeMem's own admission code and the Python encoder are deleted; the node's grant call answers in the request's names; the local gates beside the grant go; People's presets are names over the four roles | Medium, across three repos | `relay_probe` against both relays with the same cases; ExeMem's deploy gate; People's sharing checks in DEV | In progress. Done: the one function `mutation_log::admit`, called by the reference relay (#2012) and by ExeMem (exemem-infra #1049); `relay_probe` proves 42 cases against both relays; the gates beside the grant are gone (#2015). Proven together and not merged: the grant call answers in the request's names (#2014) and People reads them (people branch `kanban/grant-contract`). Not done: People's presets as names over the four roles with schema scopes dropped; the Python grant cases of ExeMem's deploy checker |
 | 8 | **One layout, one registry, one key derivation** (section 6). A home-format change: fresh homes in CI, and one manual copy of the primary | Large | `home-format.md` updated; every proof on fresh homes; a restore by id; the primary copied and checked before the old home is retired | Not started |
 
 Order with the work in flight: the catch-up queue (`catch-up-at-startup.md`) finishes before

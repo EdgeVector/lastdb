@@ -19,7 +19,8 @@ use super::chain_error::{require_enrolled, ChainError};
 use super::chain_read;
 use crate::host::Host;
 
-/// The grant period when a request names none: 24 hours.
+/// The grant period when a request names none: 24 hours. The period is a default of
+/// the grant call, not a field of the signed grant: a grant carries its end only.
 pub(crate) const DEFAULT_PERIOD_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// What a grant request asks for.
@@ -86,7 +87,9 @@ pub(crate) async fn remove_member(
 }
 
 /// Author one grant entry whose body `make` builds from the time it is signed and
-/// the grant book the store's rows hold, and answer with its acknowledgement.
+/// the grant book the store's rows hold, and answer with its acknowledgement. The
+/// acknowledgement names the grant's fields as the request and the signed entry do:
+/// `until_ms`, `period_ms`, `renew_until_ms`.
 pub(super) async fn author(
     host: &Host,
     selector: &str,
@@ -129,11 +132,11 @@ pub(super) async fn author(
         "entryHash": authored.entry_hash.to_hex(),
         "writerSeq": authored.writer_seq,
         "role": body.role,
-        "untilMs": body.until_ms,
-        "periodMs": body.until_ms.saturating_sub(authored_at_ms),
+        "until_ms": body.until_ms,
+        "period_ms": body.until_ms.saturating_sub(authored_at_ms),
     });
     if let Some(renew_until_ms) = body.renew_until_ms {
-        reply["renewUntilMs"] = json!(renew_until_ms);
+        reply["renew_until_ms"] = json!(renew_until_ms);
     }
     Ok(reply)
 }
