@@ -125,9 +125,7 @@ fn route(value: &str) -> Option<String> {
     if value == "$default" || value == "<unmatched>" {
         return Some(value.to_owned());
     }
-    let Some(path) = route_path(value) else {
-        return None;
-    };
+    let path = route_path(value)?;
     if value.len() <= ROUTE_MAX && path.starts_with('/') && path.bytes().all(route_char) {
         Some(value.to_owned())
     } else {
@@ -147,10 +145,7 @@ fn route_char(byte: u8) -> bool {
 }
 
 fn status_code_text(value: &str) -> Option<String> {
-    let Ok(status) = value.parse::<u16>() else {
-        return None;
-    };
-    status_text(status)
+    status_text(value.parse().ok()?)
 }
 
 fn status_text(status: u16) -> Option<String> {
