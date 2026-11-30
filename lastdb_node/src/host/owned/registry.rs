@@ -96,10 +96,6 @@ pub(crate) fn registry_claims(home: &Path, id: &str, name: Option<&str>) -> Resu
     Ok(claimed(&file.owner) || file.owned.iter().any(claimed))
 }
 
-fn matches_entry(entry: &Entry, selector: &str) -> bool {
-    entry.id == selector || entry.name.as_deref() == Some(selector)
-}
-
 pub(super) fn read(home: &Path) -> Result<Option<RegistryFile>, String> {
     let Some(bytes) =
         crate::profile::private_fs::read_limited(&registry_path(home), REGISTRY_LIMIT)
