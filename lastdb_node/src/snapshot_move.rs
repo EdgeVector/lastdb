@@ -9,8 +9,12 @@
 //!
 //! [`begin`] marks the move as begun. From then on the installed files are the store, and a
 //! stop at any point is finished by the next [`move_in`].
+//!
+//! A start that began a move closes every store and opens them again before it serves, in the
+//! same process ([`take_waiting`]): nothing was served yet, so nothing else holds a store.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use fold_db::storage::disk_pack::{CAS_DIR, NODE_MARKER, RUN_DIR};
 
@@ -18,6 +22,15 @@ use fold_db::storage::disk_pack::{CAS_DIR, NODE_MARKER, RUN_DIR};
 const MOVING: &str = "moving";
 /// What the snapshot replaces. Everything else in the store's folder stays where it is.
 const PIECES: [&str; 3] = [NODE_MARKER, RUN_DIR, CAS_DIR];
+
+/// A move began in this process and waits for its store to open again.
+static WAITING: AtomicBool = AtomicBool::new(false);
+
+/// True, once, when a move began since the last call: the stores must open again before the
+/// node serves.
+pub fn take_waiting() -> bool {
+    WAITING.swap(false, Ordering::AcqRel)
+}
 
 /// The folder a snapshot of the store at `store` is installed in, beside it.
 pub(crate) fn staging_of(store: &Path) -> PathBuf {
@@ -31,7 +44,9 @@ pub(crate) fn staging_of(store: &Path) -> PathBuf {
 pub(crate) fn begin(store: &Path) -> std::io::Result<()> {
     let staged = staging_of(store);
     std::fs::write(staged.join(MOVING), b"1")?;
-    std::fs::File::open(&staged)?.sync_all()
+    std::fs::File::open(&staged)?.sync_all()?;
+    WAITING.store(true, Ordering::Release);
+    Ok(())
 }
 
 /// Before the store at `store` opens: when a move was marked as begun, move the marker,

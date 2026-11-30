@@ -1,5 +1,5 @@
-//! Steps 3 to 5 of the catch-up: the move of the installed snapshot is marked as begun and the
-//! node restarts in place ([`hand_over`]); the open of the store moves the files in
+//! Steps 3 to 5 of the catch-up: the move of the installed snapshot is marked as begun
+//! ([`hand_over`]) and the start opens the stores again; the open of the store moves the files in
 //! (`crate::snapshot_move`); then the store is adopted with the kept stream, and the own
 //! entries it lacks are applied.
 
@@ -139,16 +139,14 @@ pub(super) async fn apply_own(
 }
 
 /// Step 3: the snapshot is installed and the own stream is kept, and the store that is open is
-/// the old one. Mark the move as begun and ask for the restart in place: the next start moves
-/// the files in before it opens the store. A node that cannot restart itself now goes back to
-/// `behind` and serves the store it has: it must not serve on while a kept copy of its stream
-/// waits, or a later write would be left out of the copy.
+/// the old one. Mark the move as begun: the start closes every store and opens them again
+/// before it serves, and that open moves the files in (`crate::snapshot_move`). A move that
+/// cannot begin goes back to `behind`, and the node serves the store it has.
 pub(super) fn hand_over(home: &Path, database_id: &str, place: &Place) -> Result<(), String> {
-    let cause = match crate::snapshot_move::begin(&place.store) {
-        Ok(()) if crate::soft_restart::request() => return Ok(()),
-        Ok(()) => "the node cannot restart itself now to move the snapshot in".to_owned(),
-        Err(error) => format!("the move of the snapshot could not begin: {error}"),
+    let Err(error) = crate::snapshot_move::begin(&place.store) else {
+        return Ok(());
     };
+    let cause = format!("the move of the snapshot could not begin: {error}");
     let mark = Mark::Behind {
         cause: Some(cause.clone()),
         at_ms: now_ms(),

@@ -22,6 +22,6 @@ pub(crate) mod registered_share;
 pub(crate) mod share_cache;
 pub mod share_invitation;
 pub(crate) mod share_link;
-pub(crate) mod snapshot_move;
+pub mod snapshot_move;
 pub mod soft_restart;
 pub mod version;

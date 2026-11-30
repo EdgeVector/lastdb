@@ -18,12 +18,13 @@ CAUGHT_UP = ["behind", "replacing", "applying", "done", "lookups"]
 # case -> (the phases of the mark in order, the re-launches in place).
 EXPECTED = {
     # A device that was stopped when it fell behind, with one unsent entry: its start installs the
-    # snapshot and re-launches once, so the files move in before the store opens.
-    "stopped": (CAUGHT_UP, 1),
-    # A running device with one unsent entry: one re-launch when it reads behind, one for the move.
-    "running": (CAUGHT_UP, 2),
-    # A device that joined a database after a sweep: it signed nothing, so there is nothing to apply.
-    "joined": (["behind", "replacing", "done", "lookups"], 2),
+    # snapshot, opens the stores again so the files move in, and serves. No re-launch.
+    "stopped": (CAUGHT_UP, 0),
+    # A running device with one unsent entry: one re-launch when it reads behind.
+    "running": (CAUGHT_UP, 1),
+    # A device that joined a database after a sweep is a running device that signed nothing, so
+    # there is nothing to apply.
+    "joined": (["behind", "replacing", "done", "lookups"], 1),
 }
 
 
