@@ -3,8 +3,8 @@
 Draining range and walk cursors across a long deleted run returns live keys in order;
 counts report exact totals or read-limit cursors; Hash schemas without key fields keep
 opaque keys. TTL sweep reads past deleted runs and clears per-hash floors on writes
-below the floor. Schema drop blocks concurrent writes and releases records and alternate
-entries without affecting other schemas.
+below the floor. Schema drop blocks concurrent writes and releases the schema's
+records without affecting other schemas. A device field key is not part of that release.
 """
 from pathlib import Path
 import sys
@@ -99,6 +99,12 @@ def install(node):
     for schema in [definition("RecordRun", "HashRange", FIELDS), definition("RecordNoKey", "Hash", ["value"]),
                    definition("RecordAged", "HashRange", FIELDS), DROPPED, RACED]:
         system_seed(node, schema)
+    # Imported here: this module is loaded while the alternate-keys operation loads.
+    import record_app_api_alt_keys
+    for name in ("RecordDrop", "RecordRace"):
+        record_app_api_alt_keys.declare(
+            node, {"by_bucket": record_app_api_alt_keys.FROM_FIELDS}, schema=name)
+        record_app_api_alt_keys.ready(node, schema=name)
 
 
 def mutation(schema, key, values, operation):
@@ -241,7 +247,7 @@ def ledger(node):
 
 
 def bucket_rows(node, schema, bucket):
-    """Every live record of `schema`, by key list and by its `by_bucket` alternate key."""
+    """Every live record of `schema`, by key list and by the device's field key."""
     listed = listed_hashes(node, schema)
     page = v1.read_items(node, [v1.range_read(schema, {"hash": bucket}, via="by_bucket", limit=1_000)])[0]
     require(page.get("next_cursor") is None, f"the alternate read of {schema} was truncated")
@@ -270,8 +276,8 @@ def drop_release(node):
     require(listed == [] and alternate == [],
             f"the schema installed again after its drop holds {len(listed)} listed and "
             f"{len(alternate)} alternate records")
-    # The drop releases the entries of the current alternate revision. The schema has no other:
-    # an installed schema refuses a change of its alternate keys.
+    # Alternate addresses stay on the schema. They are not an index. An installed
+    # schema still refuses a change of those addresses.
     changed = definition("RecordDrop", "Hash", FIELDS,
                          {"by_value": RANGED})
     refused(lambda: system_seed(node, changed), ["alternate"])

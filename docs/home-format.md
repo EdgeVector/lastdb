@@ -159,7 +159,6 @@ in a snapshot.
 | Key | Value | Purpose |
 |---|---|---|
 | `rk:` | One whole record. At most 64 KiB. | The record. Read by key. |
-| `ak:` | One alternate entry: an alternate key and the primary key it points to. | Finds the same record by another key. Holds no copy of the record. |
 | `ad:` | The stamp of an applied delete. | Lets a later purge check the deleted record's tombstone revision. Sync ordering uses the `signed-replay-*` rows in `metadata`, not `ad:`. |
 | `fi:` | An inline file, at most 64 KiB. | A small file travels with its record. |
 | `dellog` | The delete audit ledger. | Who erased what, by key fingerprint. |

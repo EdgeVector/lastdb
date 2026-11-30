@@ -14,7 +14,7 @@ sys.path[:0] = [str(_OPS), str(_SCRIPTS)]
 from benchmarks.node import Node  # noqa: E402
 from harness import HOME_FORMAT, marker_format, poll_until  # noqa: E402
 import v1_records as v1  # noqa: E402
-import record_app_api, record_inline_files, record_named_databases, record_runs  # noqa: E401,E402
+import record_app_api, record_app_api_alt_keys, record_inline_files, record_named_databases, record_runs  # noqa: E401,E402
 import record_app_api_databases, record_commit_log  # noqa: E401,E402
 from record_runs import (  # noqa: E402
     FIELDS, RANGED, definition, held, ids, ledger, listed_hashes, refused, require, system_seed,
@@ -29,6 +29,9 @@ def install(node):
     for name, ranged in [("RecordById", False), ("RecordByBucket", True), ("RecordTtl", False)]:
         alternates = {"by_bucket": RANGED} if name == "RecordById" else {}
         system_seed(node, definition(name, "HashRange" if ranged else "Hash", FIELDS, alternates))
+    record_app_api_alt_keys.declare(
+        node, {"by_bucket": record_app_api_alt_keys.FROM_FIELDS}, schema="RecordById")
+    record_app_api_alt_keys.ready(node, schema="RecordById")
 
 
 # RecordByBucket stores a range under one hash. A hash-only selector is that range, not one key.
@@ -147,9 +150,11 @@ def hash_records(node, cli):
     row = query(node, "RecordById", {"HashKey": "external-key"})[0]
     require(held(row["record"]) == {}, "an empty record did not stay empty")
     mutate(node, "RecordById", {"hash": "external-key"}, {"value": "standalone"}, alternates=external)
-    row = query(node, "RecordById", {"HashKey": "external-alias"}, key_name="by_bucket")[0]
-    require(row["key"]["hash"] == "external-key" and held(row["record"]) == {"value": "standalone"},
-            "independent primary/alternate addresses required payload key fields")
+    row = query(node, "RecordById", {"HashKey": "external-key"})[0]
+    require(row.get("alternates") == external and held(row["record"]) == {"value": "standalone"},
+            "the record did not keep the alternate address supplied by the write")
+    require(query(node, "RecordById", {"HashKey": "external-alias"}, key_name="by_bucket") == [],
+            "a mutation address was read as an index")
     external_boundaries(node, external)
     print("Hash records: create, replacement, alternate range and hash changes, authorship passed", flush=True)
     print("A fresh home sets both authors on create. A later replace keeps created_by, including when the alternate hash changes.", flush=True)
@@ -159,19 +164,15 @@ def external_boundaries(node, external):
     mutate(node, "RecordById", {"hash": "external-key-2"}, {}, "create", alternates=external)
     other = {"by_bucket": {"hash": "external-alias", "range": "unrelated\0tail"}}
     mutate(node, "RecordById", {"hash": "external-key-nul"}, {"value": "nul"}, "create", alternates=other)
-    found, cursor = [], None
-    for _ in range(4):
-        read = v1.point("RecordById", {"hash": "external-alias", "range": "unrelated"},
-                        via="by_bucket", limit=1, cursor=cursor)
-        page = v1.read_items(node, [read])[0]
-        found.extend(row["key"]["hash"] for row in page["records"])
-        cursor = page.get("next_cursor")
-        if cursor is None:
-            break
-    require(sorted(found) == ["external-key", "external-key-2"] and cursor is None,
-            "duplicate alternate continuation included a different range or lost a primary")
-    rows = query(node, "RecordById", {"HashRangeKey": other["by_bucket"]}, key_name="by_bucket")
-    require(len(rows) == 1 and rows[0]["key"]["hash"] == "external-key-nul", "NUL range exact read differs")
+    for name, address in (
+        ("external-key", external),
+        ("external-key-2", external),
+        ("external-key-nul", other),
+    ):
+        row = query(node, "RecordById", {"HashKey": name})[0]
+        require(row.get("alternates") == address, f"{name} did not keep its alternate address")
+    require(query(node, "RecordById", {"HashKey": "external-alias"}, key_name="by_bucket") == [],
+            "a mutation address was read as an index")
     v1.commit(node, [{"schema": "RecordById", "op": "delete", "key": {"hash": name}}
                      for name in ("external-key", "external-key-2", "external-key-nul")])
 
@@ -181,9 +182,12 @@ def wide_empty_record_erasure(node):
     system_seed(node, definition(schema, "Hash", [], {"by_alias": {"kind": "hash"}}))
     key, aliases = {"hash": "k" * 65_000}, {"by_alias": {"hash": "wide-empty"}}
     created = mutate(node, schema, key, {}, "create", alternates=aliases)
+    page = v1.read_items(
+        node, [v1.point(schema, {"hash": "wide-empty"}, via="by_alias")], strict=False)[0]
+    require(page.get("error", {}).get("code") == "invalid_request",
+            "an undeclared alternate name was read as an index: " + repr(page))
     v1.write_items(node, [v1.delete_item(schema, key, created)])
-    page = v1.read_items(node, [v1.point(schema, {"hash": "wide-empty"}, via="by_alias")])[0]
-    require(page["records"] == [], "wide empty record retained its alternate after delete")
+    require(query(node, schema, {"HashKey": key["hash"]}) == [], "a deleted wide record still reads")
     print("Wide empty record: complete-address delete passed", flush=True)
 
 
