@@ -1,12 +1,14 @@
 //! Record batch, inline-file, tombstone, and alternate-key KV encoding.
 
 use super::{inv, RecordChange};
-use crate::schema::types::{MutationType, Schema, SchemaError};
+use crate::schema::types::{KeyValue, MutationType, Schema, SchemaError};
 use crate::storage::disk_pack::record_warm::WrittenRecord;
 use crate::storage::format::inline_files;
 use crate::storage::format::metadata::{record_value_error, FileChange};
 use crate::storage::format::schemas::applied_deletes;
-use crate::storage::format::{AlternateAddress, AlternateEntry, MAX_ALTERNATE_ENTRIES};
+use crate::storage::format::{
+    AlternateAddress, AlternateEntry, RecordAddress, MAX_ALTERNATE_ENTRIES,
+};
 use crate::storage::KvMutation;
 use lastdb_model::field_key_codec::FieldKeyCodec;
 use lastdb_model::field_key_id::alternate_field_key_id;
@@ -62,6 +64,32 @@ fn encode_alternates(
         }
     }
     Ok(pointers)
+}
+
+/// The index row of one alternate address of one record: its key and its value, as
+/// `encode_alternates` writes them.
+pub(super) fn alternate_row(
+    schema: &Schema,
+    name: &str,
+    node_key: &[u8; 32],
+    primary: &RecordAddress,
+    matched: &KeyValue,
+) -> Result<(String, Vec<u8>), SchemaError> {
+    let def = schema
+        .require_record_keys()?
+        .alternates
+        .get(name)
+        .ok_or_else(|| inv("alternate key is not declared"))?;
+    let field_key = alternate_field_key_id(schema, name);
+    let codec =
+        FieldKeyCodec::from_node_key(node_key, &field_key, def.range_profile().map_err(inv)?);
+    let key = AlternateAddress::new(&codec, &field_key, matched, primary)?.encoded;
+    let entry = AlternateEntry {
+        primary: primary.key.clone(),
+        matched: matched.clone(),
+    };
+    let value = serde_json::to_vec(&entry).map_err(|_| inv("encode alternate entry"))?;
+    Ok((key, value))
 }
 
 pub(super) fn encode_batch(

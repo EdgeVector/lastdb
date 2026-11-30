@@ -43,6 +43,9 @@ def admin_row(node, database, label):
     require(status == 200 and flush.get("durable") is True, f"{label}: flush answered HTTP {status} {flush!r}")
     status, ledger = call(node, "GET", "/api/db/delete-ledger", database)
     require(status == 200, f"{label}: delete-ledger answered HTTP {status} {ledger!r}")
+    status, index = call(node, "POST", "/api/db/alternate-index", database, {"action": "check"})
+    require(status == 200 and isinstance(index["alternate_index"]["schemas"], list),
+            f"{label}: alternate-index check answered HTTP {status} {index!r}")
     return {"native_status": 200, "flush": 200, "schemas": names, "ledger": 200}
 
 

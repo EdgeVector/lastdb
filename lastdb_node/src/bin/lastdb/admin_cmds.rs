@@ -296,6 +296,12 @@ pub(super) fn run_admin(data_dir: Option<PathBuf>, action: AdminCommand) -> Resu
             db_cleanup(&socket, &path, status, wait, timeout, json)
         }
         AdminCommand::Backup(b) => admin_backup_command(data_dir, b),
+        AdminCommand::AlternateKeys(AdminAlternateKeysCommand::Check(args)) => {
+            alternate_index(data_dir, "check", &args)
+        }
+        AdminCommand::AlternateKeys(AdminAlternateKeysCommand::Rebuild(args)) => {
+            alternate_index(data_dir, "rebuild", &args)
+        }
     }
 }
 

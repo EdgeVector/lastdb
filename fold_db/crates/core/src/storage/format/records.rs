@@ -13,7 +13,7 @@ use super::{
 };
 use crate::error::FoldDbError;
 use crate::schema::types::{
-    FileWrite, FileWriteIssuer, LocalFileReference, MutationType, Schema, SchemaError,
+    FileWrite, FileWriteIssuer, KeyValue, LocalFileReference, MutationType, Schema, SchemaError,
 };
 use crate::storage::current_keys::families::record_file_path;
 use crate::storage::disk_pack::{run_blocking, transaction, PackKvStore, PackRuntime};
@@ -228,6 +228,49 @@ impl RecordFormat {
             Ok::<_, StorageError>(())
         })?;
         after_commit_sidecar(&self.runtime, refs)
+    }
+
+    /// The index row of one alternate address of one record: its key and its value.
+    pub(crate) fn alternate_row(
+        &self,
+        schema: &Schema,
+        name: &str,
+        primary: &RecordAddress,
+        matched: &KeyValue,
+    ) -> Result<(String, Vec<u8>), SchemaError> {
+        encode::alternate_row(schema, name, &self.content_key, primary, matched)
+    }
+
+    /// Put or delete index rows of the alternate keys of `schema`. The rows are
+    /// derived from the records, so this is no record change: nothing is signed
+    /// for the spool and the change list gets no entry.
+    pub(crate) async fn stage_alternate_rows(
+        &self,
+        schema: &Schema,
+        deletes: Vec<Vec<u8>>,
+        puts: Vec<(String, Vec<u8>)>,
+    ) -> Result<(), SchemaError> {
+        self.require_scope()?;
+        let rows: Vec<KvMutation> = deletes
+            .into_iter()
+            .map(KvMutation::delete)
+            .chain(
+                puts.into_iter()
+                    .map(|(key, value)| KvMutation::put(key, value)),
+            )
+            .collect();
+        let prefixes: Vec<String> = release_families(schema)?
+            .into_iter()
+            .filter(|family| matches!(family.kind(), ReleaseKind::Alternates))
+            .map(|family| family.prefix().to_owned())
+            .collect();
+        for row in &rows {
+            if !prefixes.iter().any(|p| row.key().starts_with(p.as_bytes())) {
+                return Err(inv("an alternate row has a different owner or family"));
+            }
+        }
+        self.main.batch_mutate(rows).await?;
+        Ok(())
     }
 
     fn require_scope(&self) -> Result<(), SchemaError> {

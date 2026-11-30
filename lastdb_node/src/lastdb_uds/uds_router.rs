@@ -12,7 +12,7 @@ use super::uds_http::{UdsRequest, UdsResponse};
 /// The only hand-edited interface version. ci-required fails a change to the
 /// socket surface that leaves it unchanged; after an edit run
 /// `python3 scripts/lints/api_surface.py --write`.
-pub const API_VERSION: u32 = 48;
+pub const API_VERSION: u32 = 49;
 pub const SOCKET_FILE_NAME: &str = "folddb.sock";
 /// The socket for installed apps. It serves only the app API, to a caller
 /// the node has registered by app id.
@@ -146,6 +146,7 @@ pub enum DataRoute {
     DbNativeStatus,
     DbDeleteLedger,
     DbSchemaRetention,
+    DbAlternateIndex,
     BackupSnapshot,
     CloudWake,
     V1Read,
@@ -217,6 +218,7 @@ pub fn route(req: &UdsRequest) -> ControlRoute {
         "/api/db/flush" => Some(("POST", DbFlush)),
         "/api/db/delete-ledger" => Some(("GET", DbDeleteLedger)),
         "/api/db/schema-retention" => Some(("POST", DbSchemaRetention)),
+        "/api/db/alternate-index" => Some(("POST", DbAlternateIndex)),
         "/v1/read" => Some(("POST", V1Read)),
         "/v1/write" => Some(("POST", V1Write)),
         "/v1/x/changes" => Some(("POST", V1Changes)),

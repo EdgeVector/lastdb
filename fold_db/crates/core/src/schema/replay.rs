@@ -2,6 +2,7 @@
 
 use super::{require_explicit_record_keys, Schema, SchemaCore, SchemaError, SchemaState};
 use crate::db_operations::schema_store::{is_compatible_schema_update, SchemaDrop};
+use crate::db_operations::AlternateIndexReport;
 use crate::storage::format::metadata::{ReplayStamp, SchemaReplayDrop};
 
 impl SchemaCore {
@@ -63,6 +64,51 @@ impl SchemaCore {
         existing.ensure_field_hashes();
         next.ensure_field_hashes();
         is_compatible_schema_update(&existing, &next)
+    }
+
+    /// Check (`rebuild` false) or rebuild the alternate-key index rows of one
+    /// installed schema from its records. No schema drop runs meanwhile, so a
+    /// rebuild writes no row for a schema whose rows a drop released.
+    pub async fn alternate_index(
+        &self,
+        schema_name: &str,
+        rebuild: bool,
+    ) -> Result<AlternateIndexReport, SchemaError> {
+        let _drop = self.drops.lock().await;
+        let Some((schema, state)) = self.schema_and_state(schema_name)? else {
+            return Err(SchemaError::InvalidData(format!(
+                "Schema '{schema_name}' not found"
+            )));
+        };
+        if state == SchemaState::Blocked {
+            return Err(SchemaError::InvalidData(format!(
+                "Schema '{schema_name}' is blocked by a drop"
+            )));
+        }
+        let records = self.db_ops.records();
+        if rebuild {
+            records.rebuild_alternate_index(&schema).await
+        } else {
+            records.check_alternate_index(&schema).await
+        }
+    }
+
+    /// The installed schemas that declare alternate keys, by name.
+    pub fn schemas_with_alternate_keys(&self) -> Result<Vec<String>, SchemaError> {
+        let mut names: Vec<String> = self
+            .get_schemas_with_states()?
+            .into_iter()
+            .filter(|s| s.state != SchemaState::Blocked)
+            .filter(|s| {
+                s.schema
+                    .record_keys
+                    .as_ref()
+                    .is_some_and(|keys| !keys.alternates.is_empty())
+            })
+            .map(|s| s.schema.name.clone())
+            .collect();
+        names.sort();
+        Ok(names)
     }
 
     async fn drop_with_receipt(

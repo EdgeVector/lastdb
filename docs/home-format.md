@@ -170,6 +170,49 @@ stamp, optional metadata (`created_by`, `updated_by`), and the markers of its
 external file and its inline file. Those two slots are independent: a record
 may hold a full file and a small inline file (a thumbnail) together.
 
+#### Check and rebuild the alternate-key index
+
+The `ak:` rows are derived from the records: each live record carries its
+alternate addresses, and each address has one row. An owner call compares the
+two, or makes the rows match the records again.
+
+```
+POST /api/db/alternate-index                    the default database
+POST /api/databases/{id}/db/alternate-index     the database the path names
+{ "action": "check" | "rebuild", "schema": "notes/Note" }
+
+200
+{ "alternate_index": { "action": "check", "schemas": [
+    { "schema": "notes/Note", "alternate_keys": 2, "records": 4120, "rows": 8236,
+      "missing_rows": 4, "rows_without_record": 1, "rows_not_matching": 2,
+      "rows_deleted": 0, "rows_written": 0, "millis": 310 } ] } }
+
+lastdb admin alternate-keys check   [--database <id or name>] [--schema <name>] [--json]
+lastdb admin alternate-keys rebuild [--database <id or name>] [--schema <name>] [--json]
+```
+
+- Without `schema` the call does every schema that declares alternate keys.
+- `missing_rows` counts alternate addresses of live records that have no row.
+  `rows_without_record` counts rows whose record is absent.
+  `rows_not_matching` counts rows whose record now has another address under
+  that key, and rows that cannot be read.
+- `check` changes nothing. The CLI command exits 1 when one of the three counts
+  is not zero.
+- `rebuild` deletes each row that no live record owns and writes each row a
+  live record lacks. It changes no record, signs nothing for the cloud log,
+  and adds nothing to the change list. It works a page at a time (at most 128
+  rows) and holds no schema in memory.
+- A rebuild runs on a serving node. Each page reads its rows and records
+  again inside one write commit, so no write runs between that read and the
+  page's change, and the index is consistent after every page. Other writes
+  wait for one page at a time. A read through a key is served as before the
+  whole time: a page over a stale row is refused until the rebuild has passed
+  that row, and no read is refused or left short because of the rebuild.
+- A rebuild that stops early leaves the pages it finished repaired and the
+  rest as they were. Run it again. A second run over a whole index writes
+  nothing.
+- No schema drop runs on that database during a check or a rebuild.
+
 ### File blobs (`disk-cas`)
 
 | Key | Value |

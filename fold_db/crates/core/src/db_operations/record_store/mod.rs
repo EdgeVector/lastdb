@@ -1,8 +1,10 @@
 //! Record domain store: codecs, warm-set reads, accepted staging, and file sealing.
 
+mod alternates;
 mod reads;
 mod walk;
 
+pub use alternates::AlternateIndexReport;
 pub(crate) use reads::KeyedRecord;
 pub(crate) use walk::RangeWalk;
 
