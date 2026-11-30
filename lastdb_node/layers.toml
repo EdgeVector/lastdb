@@ -21,6 +21,7 @@ modules = [
   "personal_identity",
   "personal_seal",
   "prepare_stop",
+  "soft_restart",
   "profile",
 ]
 
