@@ -55,9 +55,9 @@ pub(super) struct Batch {
     pub(super) files: Vec<EntryFile>,
 }
 
-/// True for a database this node owns: the personal database and each shared one it owns.
+/// True for a database this node owns: its key signed the birth.
 pub(super) fn owned(ctx: &Ctx<'_>) -> bool {
-    ctx.role != super::database::Role::Member
+    ctx.owner()
 }
 
 /// Record a personal upload error before [`run`] starts (such as capture disabled or a blocked

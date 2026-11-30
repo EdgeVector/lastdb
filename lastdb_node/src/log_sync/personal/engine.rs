@@ -21,7 +21,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use fold_db::storage::disk_pack::PackRuntime;
 
-use super::database::{GrantSource, Role};
+use super::database::GrantSource;
 use super::{
     catch_up, incoming, is_unborn_403, normalize_error, outgoing, reclaim, shared_send, snapshot,
     snapshot_lane, snapshot_state, Ctx, SyncDatabase,
@@ -113,19 +113,19 @@ pub(super) async fn turn_of(
     }
     // An owner device decides the proposals it holds and renews the grants that are due, so
     // the entries go up with this turn's send.
-    let moderated = if ctx.role == Role::Owner && read.is_ok() {
+    let moderated = if ctx.owner() && read.is_ok() {
         crate::log_sync::incorporate::moderate(&ctx, &streams).await
     } else {
         Ok(())
     };
-    let sent = if ctx.role == Role::Member {
-        shared_send::member(&ctx, client, &streams).await
-    } else {
+    let sent = if ctx.owner() {
         outgoing::run(&ctx, client, &streams).await
+    } else {
+        shared_send::member(&ctx, client, &streams).await
     };
     // A sweep that is due or asked for runs after the send step: the relay then drops every
     // stored file that the newest snapshot and the entries after it do not name.
-    let swept = if ctx.snapshots && sent.is_ok() {
+    let swept = if ctx.owner() && sent.is_ok() {
         reclaim::run(&ctx, client, &streams).await
     } else {
         Ok(())
@@ -133,7 +133,7 @@ pub(super) async fn turn_of(
     // A snapshot is frozen only after a clean turn: the spool is on the relay and the streams
     // are applied, so the cut holds exactly what the relay holds. Its upload then goes on in
     // the snapshot lane, and the next turns send and read as usual.
-    let snapped = if ctx.snapshots && sent.is_ok() && read.is_ok() {
+    let snapped = if ctx.owner() && sent.is_ok() && read.is_ok() {
         snapshot::run(&ctx, client, host).await
     } else {
         Ok(())
@@ -151,7 +151,7 @@ async fn first_snapshot(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(), Strin
     if !ctx.runtime.accepted_status().snapshot_required {
         return Ok(());
     }
-    let first = if ctx.snapshots {
+    let first = if ctx.owner() {
         snapshot::run_first(ctx, client).await
     } else {
         Err(NO_FIRST_SNAPSHOT.to_owned())
@@ -172,7 +172,7 @@ async fn shared_read(
 ) -> Result<(Vec<RelayStream>, Result<incoming::Applied, String>), String> {
     match incoming::run_shared(ctx, client, false).await {
         Ok((applied, streams)) => Ok((streams, Ok(applied))),
-        Err(error) if ctx.role == Role::Owner && is_unborn_403(&error) => {
+        Err(error) if ctx.owner() && is_unborn_403(&error) => {
             Ok((Vec::new(), Ok(incoming::Applied::default())))
         }
         Err(error) => {
@@ -219,18 +219,11 @@ pub(super) async fn send_spool_of(
 }
 
 /// True while the spool of the database `database_id` in `home`, a snapshot request, or a
-/// sweep holds work for the sync loop. `runtime` is the spool of its store; `snapshots` says
-/// whether the database takes snapshots and sweeps.
-pub(super) fn pending_of(
-    home: &Path,
-    runtime: &PackRuntime,
-    database_id: &str,
-    snapshots: bool,
-) -> bool {
+/// sweep holds work for the sync loop. `runtime` is the spool of its store. Only an owner
+/// device files a snapshot request or a sweep.
+pub(super) fn pending_of(home: &Path, runtime: &PackRuntime, database_id: &str) -> bool {
     let status = runtime.accepted_status();
-    status.head > status.acked
-        || status.snapshot_required
-        || (snapshots && requests_pending(home, database_id))
+    status.head > status.acked || status.snapshot_required || requests_pending(home, database_id)
 }
 
 /// True while a snapshot request or a sweep of the database `database_id` in `home` waits for
@@ -247,7 +240,7 @@ const NO_FIRST_SNAPSHOT: &str = "this shared database holds writes from before i
                                  in the commit; copy its records to a new database";
 
 fn capture_off(ctx: &Ctx<'_>) -> String {
-    if ctx.role == Role::Personal {
+    if ctx.is_default() {
         "local capture is off: the node must restart with a relay configured".to_owned()
     } else {
         "this shared database does not capture its writes".to_owned()

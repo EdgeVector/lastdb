@@ -12,7 +12,6 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::database::Role;
 use super::snapshot_known as known;
 use super::snapshot_state::{file_of, RECLAIM};
 use super::Ctx;
@@ -61,7 +60,7 @@ pub(super) fn mark_due(ctx: &Ctx<'_>, relay_base: &str, snapshot_seq: u64) {
 /// Show why a sweep waits, or that none does, in the status of the node. The node's status names
 /// the personal database's sweep only.
 fn mark(ctx: &Ctx<'_>, message: Option<String>) {
-    if ctx.role == Role::Personal {
+    if ctx.is_default() {
         ctx.host.cloud_sync.mark_reclaim(message);
     }
 }
@@ -150,7 +149,7 @@ pub(super) fn record_last(ctx: &Ctx<'_>, status: &ReclaimStatus) {
     if let Err(error) = write(&ctx.host.home, &ctx.database_id, LAST, status) {
         tracing::warn!(target: "lastdbd::log_sync", %error, "the record of the sweep for status could not be saved");
     }
-    if ctx.role == Role::Personal {
+    if ctx.is_default() {
         ctx.host.cloud_sync.record_reclaim(status.clone());
     }
 }

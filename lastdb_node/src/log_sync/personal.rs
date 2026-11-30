@@ -55,6 +55,7 @@ mod member_birth;
 mod member_streams;
 mod outgoing;
 mod owned_turn;
+mod permission;
 mod reclaim;
 mod reclaim_count;
 mod reclaim_state;
@@ -212,7 +213,7 @@ pub(super) fn pending(host: &Host) -> bool {
         return false;
     };
     let runtime = host.db.db_ops().native_runtime();
-    engine::pending_of(&host.home, &runtime, &database_id, true)
+    engine::pending_of(&host.home, &runtime, &database_id)
 }
 
 /// True while a snapshot request or a sweep of the shared database `database_id` this node
@@ -277,10 +278,7 @@ pub(crate) async fn member_state(host: &Host, share: &RegisteredShare) -> Member
     let node = mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes());
     MemberState {
         ready: matches!(cited::birth(&store).await, Ok(Some(_))),
-        role: cited::grant_book(&store).await.ok().and_then(|book| {
-            book.state()
-                .reader_role_at(&node, crate::log_sync::chain_grant::now_ms())
-        }),
+        role: permission::role_in(&store, &node).await.ok().flatten(),
     }
 }
 

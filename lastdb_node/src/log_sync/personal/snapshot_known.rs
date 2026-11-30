@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 
 use mutation_log::{DeviceId, SnapshotThrough};
 
-use super::database::Role;
 use super::snapshot_state::file_of;
 use super::Ctx;
 use crate::host::cloud_sync::{SnapshotState, SnapshotStatus};
@@ -74,7 +73,7 @@ pub(super) fn record(ctx: &Ctx<'_>, taken: &Taken<'_>) {
         tracing::warn!(target: "lastdbd::log_sync", %error, "the snapshot record for status could not be saved");
     }
     clear_refusal(&ctx.host.home, &ctx.database_id);
-    if ctx.role == Role::Personal {
+    if ctx.is_default() {
         ctx.host.cloud_sync.record_snapshot(status);
     }
 }
@@ -82,7 +81,7 @@ pub(super) fn record(ctx: &Ctx<'_>, taken: &Taken<'_>) {
 /// Show `state` as the snapshot state in the status of the node. The node's status names the
 /// personal database's snapshot only, so a shared database's snapshot leaves it as it is.
 pub(super) fn mark(ctx: &Ctx<'_>, state: SnapshotState, message: Option<String>) {
-    if ctx.role == Role::Personal {
+    if ctx.is_default() {
         ctx.host.cloud_sync.mark_snapshot(state, message);
     }
 }
