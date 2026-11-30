@@ -26,7 +26,6 @@ pub(crate) struct ManagedRegistration {
     pub(crate) name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) spec: Option<crate::profile::PublicationSpec>,
-    pub(crate) expires_ms: u64,
     /// Named-database signed log. Publication shares omit this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) signed_log: bool,
@@ -45,7 +44,6 @@ pub(crate) struct RegisteredShare {
     pub publisher: Digest,
     pub name: Option<String>,
     pub spec: Option<crate::profile::PublicationSpec>,
-    pub expires_ms: u64,
     /// Named-database signed log. Publication shares leave this false.
     #[serde(skip)]
     pub(crate) signed_log: bool,
@@ -142,7 +140,6 @@ pub(crate) fn describe(id: &Id, registration: &Registration) -> Result<Registere
         publisher: registration.publisher.clone(),
         name: state.name.clone(),
         spec: state.spec.clone(),
-        expires_ms: state.expires_ms,
         signed_log: state.signed_log,
     })
 }

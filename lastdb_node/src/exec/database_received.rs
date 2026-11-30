@@ -17,9 +17,7 @@ pub(super) async fn submit_signed(
     if let Err(error) = super::app_api::require_change_grant(&req.body) {
         return render(Err(error), ctx);
     }
-    if !share.whole_database() {
-        return error_response(403, "this share is read-only", ctx);
-    }
+    // The role the owner's grants give this node decides, and nothing beside it.
     match crate::log_sync::submit_share_write(host, share, &id, &req.body).await {
         Ok(sequence) => accepted("submitted", &id, sequence),
         Err(error) => contribution_failure(&error, ctx),
@@ -60,7 +58,8 @@ fn contribution_failure(
 /// proposal document. An owned or the personal database (`share` is `None`)
 /// applies it and answers `applied`. A received database is changed only by a
 /// proposal: the change is queued and the answer is `pending`. Only the
-/// publisher signs changes that count.
+/// publisher signs changes that count. Whether this node may propose is the
+/// role the owner's grants give it, and nothing beside the grant.
 pub(super) async fn change_record(
     req: &UdsRequest,
     ctx: &AccessContext,
@@ -75,9 +74,6 @@ pub(super) async fn change_record(
         return render(Err(error), ctx);
     }
     match share {
-        Some(share) if !share.whole_database() => {
-            error_response(403, "this share is read-only", ctx)
-        }
         Some(share) => match crate::log_sync::submit_share_write(host, share, &id, &req.body).await
         {
             Ok(sequence) => accepted("pending", &id, sequence),
