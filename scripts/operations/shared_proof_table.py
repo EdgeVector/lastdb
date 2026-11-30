@@ -34,9 +34,10 @@ def native_status(member):
 def status_of(member):
     """`databases` of `/api/status`, and the text of `lastdb status`."""
     databases = member.node.call("/api/status")[0]["status"]["databases"]
-    shown = subprocess.run([str(member.cli), "--data-dir", str(member.node.home), "status"],
-                           capture_output=True, text=True, timeout=60, check=False,
-                           env={**os.environ, "LASTDB_HOME": str(member.node.home)})
+    env = {name: value for name, value in os.environ.items() if not name.startswith("LASTDB")}
+    env.update(LASTDB_SOCKET_PATH=str(member.node.socket), LASTDB_HOME=str(member.node.home))
+    shown = subprocess.run([str(member.cli), "status"], capture_output=True, text=True, timeout=60,
+                           check=False, env=env)
     return databases, shown.stdout
 
 
