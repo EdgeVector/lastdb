@@ -14,6 +14,7 @@ keeps its own stream: the same home, the same device id, and the write it had no
 import time
 
 from personal_proof_gate import Gate
+from personal_proof_lookups import declare, ready_at_once
 from personal_proof_nodes import ALPHA, converged, create, expect, wait
 from personal_proof_status import swept
 from proof_catch_up_trail import position, side_by_side, trail
@@ -52,12 +53,14 @@ def stopped_and_behind(c, relay, a, state):
     expect(state, ALPHA, "from-c", "unsent-while-behind")
     spool = c.spool_state()
     require(spool["head"] == spool["acked"] + 1, f"C does not hold exactly one unsent write: {spool!r}")
+    declare(c)
     c.stop()
     require(stream_head(relay, database, device) == head, "C's unsent write reached the relay early")
     c.node.environment["LASTDB_RELAY_URL"] = relay.url
     restarts, log = log_count(c, RESTARTING), c.node.output / "node.log"
     at = position(log)
     c.start()
+    lookups = ready_at_once(c)
     caught_up = side_by_side("stopped", {"personal (device C)": trail(log, at, database)})
     require(log_count(c, RESTARTING) == restarts + 1,
             f"C restarted in place {log_count(c, RESTARTING) - restarts} times to move the snapshot in, expected once")
@@ -77,9 +80,9 @@ def stopped_and_behind(c, relay, a, state):
     c.stop()
     print(f"16b. C, stopped before the positions with one unsent write, caught up in place when it started: the "
           f"same device id, its stream on the relay at {head}, then {head + 1} with the unsent write, then "
-          f"{head + 2}; it equals A", flush=True)
+          f"{head + 2}; it equals A. Its declared alternate key was ready when it served: {lookups}", flush=True)
     return {"stream_before": head, "stream_after_unsent": head + 1, "stream_after_next": head + 2,
-            "catch_up": caught_up}
+            "catch_up": caught_up, "lookups": lookups}
 
 
 def running_and_behind(relay, a, b, state):

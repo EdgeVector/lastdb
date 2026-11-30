@@ -4,6 +4,7 @@
 //! entries it lacks are applied.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use mutation_log::entry_hash;
@@ -13,12 +14,41 @@ use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::{adopt, SnapshotBase};
 use super::super::snapshot_state::file_of;
 use super::super::{cited, incoming, Ctx};
-use super::mark::{clear, now_ms, write_mark, Mark, Own, KEPT};
+use super::mark::{clear, now_ms, say, write_mark, Mark, Own, KEPT};
 use super::Place;
 use crate::log_sync::relay::RelayClient;
 
 /// Signed-log rows staged in one commit.
 const ROWS: usize = 500;
+/// How long a start waits for the alternate-key lookups of a store that a snapshot replaced.
+const LOOKUPS: Duration = Duration::from_secs(600);
+/// How long the wait rests while a key is built.
+const LOOKUPS_REST: Duration = Duration::from_millis(200);
+
+/// Step 6, in a start: wait until the alternate-key lookups of the store are ready. They are
+/// kept on this device only and were derived from the store that the snapshot replaced, so
+/// LastDB builds each declared key again from the new store. The node serves after this, so
+/// no read through a key sees it half built. A store that declares no key is ready at once.
+/// After [`LOOKUPS`] the node serves anyway, and a read through a key waits as it does on any
+/// day (`alternate key catching up`).
+pub(super) async fn lookups_ready(ctx: &Ctx<'_>) {
+    let started = Instant::now();
+    loop {
+        match ctx.store.alternate_keys_caught_up().await {
+            Ok(true) => break,
+            Ok(false) if started.elapsed() < LOOKUPS => tokio::time::sleep(LOOKUPS_REST).await,
+            Ok(false) => {
+                tracing::warn!(target: "lastdbd::log_sync", database = %ctx.database_id, "the alternate-key lookups of a restored store are not ready; the node serves");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(target: "lastdbd::log_sync", database = %ctx.database_id, %error, "the alternate-key lookups of a restored store could not be checked");
+                return;
+            }
+        }
+    }
+    say(&ctx.database_id, "lookups");
+}
 
 /// Steps 4 and 5, on the store that holds the installed snapshot: adopt it with the kept
 /// stream, then apply the own entries it does not hold yet.

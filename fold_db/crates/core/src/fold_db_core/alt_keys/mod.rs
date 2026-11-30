@@ -212,6 +212,19 @@ impl AltKeys {
         Ok(self.status(&schema.name))
     }
 
+    /// True when this device declares no key, so the sidecar follows nothing.
+    pub(crate) fn declares_none(&self) -> bool {
+        self.defs().is_empty()
+    }
+
+    /// True when a declared key is still built from the records.
+    pub(crate) fn building(&self) -> bool {
+        self.defs()
+            .values()
+            .flat_map(BTreeMap::values)
+            .any(|def| matches!(def.state, KeyState::Building { .. }))
+    }
+
     /// Every key the sidecar declares for `schema`, in name order.
     pub(crate) fn status(&self, schema: &str) -> Vec<AlternateKeyStatus> {
         self.defs()

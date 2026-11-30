@@ -41,6 +41,7 @@
 //! 5. Read this device's own entries after the snapshot's position from the relay, as the
 //!    entries of any stream, and apply the unsent entries from the spool the same way. Then the
 //!    mark goes. The normal sender sends the spool in the next turn.
+//! 6. Wait until the alternate-key lookups of the store are ready. The node serves after it.
 //!
 //! A stop at any point leaves the mark, and the next start goes on: from `behind` it starts
 //! again; from `replacing` it adopts when the move began (the open finished the move), and
@@ -64,7 +65,7 @@ mod mark;
 mod replace;
 use keep::keep;
 use mark::{clear, now_ms, read_mark, write_mark, Mark};
-use replace::{adopt_and_apply, apply_own, hand_over};
+use replace::{adopt_and_apply, apply_own, hand_over, lookups_ready};
 
 /// How long a start waits for the relay to say whether a database is behind.
 const ASK: Duration = Duration::from_secs(5);
@@ -198,13 +199,21 @@ pub(super) async fn start(
         Some(Mark::Applying { through }) => match apply_own(&ctx, client, through).await {
             // A newer snapshot passed this store too. Its own stream is whole in it.
             Err(error) if behind(&error) => {}
-            done => return done.and_then(|()| clear(home, &id)),
+            done => {
+                let cleared = done.and_then(|()| clear(home, &id));
+                lookups_ready(&ctx).await;
+                return cleared;
+            }
         },
         // The open of the store moved the installed files in: the store holds the snapshot.
         Some(Mark::Replacing {
             own,
             base: Some(base),
-        }) => return adopt_and_apply(&ctx, client, &base, own).await,
+        }) => {
+            let caught_up = adopt_and_apply(&ctx, client, &base, own).await;
+            lookups_ready(&ctx).await;
+            return caught_up;
+        }
         Some(Mark::Replacing { .. } | Mark::Behind { .. }) => {}
         None => {
             if !*ask {

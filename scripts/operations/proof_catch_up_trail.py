@@ -1,6 +1,6 @@
 """What one catch-up leaves in the log of a node, and the rule that it is the same for every database.
 
-A node prints one line when the catch-up mark of a database changes (`lastdbd: catch-up of <database>:
+A node prints one line when the catch-up of a database moves on (`lastdbd: catch-up of <database>:
 <phase>`) and one line each time it re-launches itself in place. The personal database, a shared database
 the node owns and one it received take the same steps with the same code, so a device of each kind in the
 same case must leave the same phases and the same number of re-launches. `side_by_side` prints them next
@@ -13,7 +13,8 @@ from record_runs import require
 
 RESTARTING = "lastdbd: restarting in place"
 PHASE = re.compile(r"lastdbd: catch-up of ([0-9a-f]+): ([a-z]+)")
-CAUGHT_UP = ["behind", "replacing", "applying", "done"]
+SERVING = "lastdbd serving the owner socket"
+CAUGHT_UP = ["behind", "replacing", "applying", "done", "lookups"]
 # case -> (the phases of the mark in order, the re-launches in place).
 EXPECTED = {
     # A device that was stopped when it fell behind, with one unsent entry: its start installs the
@@ -22,7 +23,7 @@ EXPECTED = {
     # A running device with one unsent entry: one re-launch when it reads behind, one for the move.
     "running": (CAUGHT_UP, 2),
     # A device that joined a database after a sweep: it signed nothing, so there is nothing to apply.
-    "joined": (["behind", "replacing", "done"], 2),
+    "joined": (["behind", "replacing", "done", "lookups"], 2),
 }
 
 
@@ -38,7 +39,10 @@ def trail(log, start, database):
     for found, phase in PHASE.findall(text):
         if found == database and phases[-1:] != [phase]:
             phases.append(phase)
-    return {"phases": phases, "relaunches": text.count(RESTARTING)}
+    # `lookups` says the alternate-key lookups of the new store are ready. The node serves after it.
+    ready = text.rfind(f"lastdbd: catch-up of {database}: lookups")
+    return {"phases": phases, "relaunches": text.count(RESTARTING),
+            "lookups_before_serving": 0 <= ready < text.rfind(SERVING)}
 
 
 def side_by_side(case, rows):
@@ -46,8 +50,9 @@ def side_by_side(case, rows):
     phases, relaunches = EXPECTED[case]
     print(f"catch-up, {case} and behind (expected: {' > '.join(phases)}; {relaunches} re-launch(es)):", flush=True)
     for label, row in rows.items():
-        print(f"  {label:<44} {' > '.join(row['phases']):<40} re-launches {row['relaunches']}", flush=True)
+        print(f"  {label:<40} {' > '.join(row['phases']):<50} re-launches {row['relaunches']}, lookups ready "
+              f"before it served: {row['lookups_before_serving']}", flush=True)
     for label, row in rows.items():
-        require(row == {"phases": phases, "relaunches": relaunches},
+        require(row == {"phases": phases, "relaunches": relaunches, "lookups_before_serving": True},
                 f"{label} did not catch up as every database does ({case}): {row!r}")
     return rows
