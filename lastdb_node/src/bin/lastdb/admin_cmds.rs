@@ -203,15 +203,7 @@ pub(super) fn status(
         {
             println!("{line}");
         }
-        if let Some(line) = warm.as_ref().and_then(super::status_lines::warm_set_line) {
-            println!("{line}");
-        }
-        for line in status_val
-            .iter()
-            .flat_map(|s| super::status_lines::database_lines(&s["databases"]))
-        {
-            println!("{line}");
-        }
+        super::status_lines::print_local(warm.as_ref(), status_val.as_ref());
         if let Some(line) = cloud_sync.as_ref().and_then(format_cloud_sync_line) {
             println!("{line}");
         }
