@@ -324,7 +324,7 @@ fn mark_signed_log_ready(home: &Path, id: &Id) -> Result<(), ShareCacheError> {
     Ok(())
 }
 
-/// Lock `<home>/received-shares-v1/registry.lock` when the directory exists.
+/// Lock `<home>/received-databases/registry.lock` when the directory exists.
 pub(crate) fn lock_existing_registry(home: &Path) -> Result<Option<File>, ShareCacheError> {
     let Some(cache) = ShareCache::open_managed(home, false)? else {
         return Ok(None);

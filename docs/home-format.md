@@ -49,7 +49,7 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
     <id>/data/               each owned sibling database's store (same run/cas layout, no sockets)
     <id>/data.restore/       a shared database's restore installs the owner's snapshot here, then
     <id>/data.old/           moves the store aside to data.old/ and the snapshot in; both go after it
-  received-shares-v1/
+  received-databases/
     <id>/                    a received database registration, snapshot-absent, and replica/ store
                              (replica.restore/ and replica.old/ while a restore runs, as above)
   data/
