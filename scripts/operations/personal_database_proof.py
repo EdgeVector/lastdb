@@ -77,8 +77,13 @@ as its own stream and applies the other streams through the store's last-writer 
     together are not above the local store's files plus the manifest and the entries; and the relay does not
     grow from the first round to the last. `lastdb backup reclaim`, `/api/status` and `lastdb status` say what
     the relay says.
-10. Scale: tens of thousands of writes. The peak resident memory of the daemons does not grow with
+10. Scale: ten thousand writes in CI (`PROOF_SCALE_WRITES`; 20,000 took 14 minutes, most of it the second
+    device, which applies about 24 entries a second on the runner). The peak resident memory of the daemons does not grow with
     the number of entries, the spool returns to near empty, and an idle turn reads nothing.
+
+With `--relay-bin` the proof runs in three parts, one CI job each (`--part`): `devices` (steps 1 to 7, 11 to
+16d, 21, 22 and the refused snapshot of step 15), `uplink` (steps 17 to 20 and 23, which have relays and homes
+of their own) and `load` (steps 8 to 10, on a home that steps 1 and 2 make again).
 
 With `--relay-url` the relay is a parameter: a deployed relay (the Exemem DEV relay) instead of a
 `reference_relay` process. The identity is fresh, so the proof writes to a personal database of its
@@ -123,7 +128,12 @@ from personal_proof_steps import (  # noqa: E402
 
 # Run ---------------------------------------------------------------------------------------
 
-def prove(relay, relay2, relay3, relay4, a, b, c, d, e, f, g, h, j, k, m, n, p, out, args):
+# The reference-relay proof runs as three jobs, each under ten minutes.
+PARTS = ("devices", "uplink", "load")
+
+
+def prove_devices(relay, relay2, relay3, a, b, c, d, e, f, g, h, j, k, out):
+    """Part `devices`: steps 1 to 7, 11 to 16d, 21 and 22, and the refused snapshot of step 15."""
     report = {}
     phrase = a.init()
     a.start()
@@ -183,23 +193,38 @@ def prove(relay, relay2, relay3, relay4, a, b, c, d, e, f, g, h, j, k, m, n, p, 
     k.start()
     report["refused_snapshot"] = refused_snapshot(relay3, k)
     k.stop()
-    relay3.stop()
-    report["retries"] = prove_retries(relay4, m, n, p)
+    return report
+
+
+def prove_uplink_part(relay4, m, n, p, args):
+    """Part `uplink`: steps 17 to 20 and 23. Each has relays and homes of its own."""
+    report = {"retries": prove_retries(relay4, m, n, p)}
     relay4.stop()
     report["uplink"] = prove_uplink(args)
     report["upload_retry"] = prove_upload_retry(args)
     report["lane"] = prove_lane(args)
     report["cloud"] = prove_cloud(args)
-    # Only A and B again: the homes restored for the proof are done.
-    for device in (e, f, h):
-        device.stop()
-    relay2.stop()
+    return report
+
+
+def prove_load(relay, a, b, j, args):
+    """Part `load`: steps 8 to 10 on a home of its own, after steps 1 and 2 made A and B."""
+    report, state = {}, {}
+    phrase = a.init()
+    a.start()
+    signed = single_and_batched_writes(a, relay, state)
+    restored = b.restore(phrase)
+    require(restored["devices"] == 1 and restored["replayed"] == signed, f"B restore: {restored!r}")
+    b.start()
+    wait("B to hold every record", lambda: b.snapshot() == state)
     report["idle"] = idle_turn_reads_nothing(relay, a)
     report["kill"] = kill_under_load(relay, a, b, args.kills)
     report["scale"] = scale(relay, a, b, args.scale_writes)
     report["scale_snapshot"] = scale_snapshot(relay, a, j, phrase, DELTA)
-    report["reconcile"] = reconcile_reference(relay, a, on_relay, "21. at the end")
-    (out / "summary.json").write_text(json.dumps(report, indent=2))
+    report["reconcile"] = reconcile_reference(relay, a, [a, b, j], "21. at the end")
+    return report
+
+
 
 
 def dump(devices):
@@ -245,39 +270,51 @@ def main():
     parser.add_argument("--scale-writes", type=int, default=int(os.environ.get("PROOF_SCALE_WRITES", "20000")),
                         help="writes of the scale step (default 20000, or PROOF_SCALE_WRITES)")
     parser.add_argument("--kills", type=int, default=5, help="kill -9 rounds under write load")
+    parser.add_argument("--part", choices=PARTS, help="the part of the reference-relay proof to run (one CI job each)")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     if args.relay_url:
         return run_deployed(args)
+    require(args.part is not None, "--part is required with --relay-bin")
     relay = Relay(Path(args.relay_bin), args.output)
-    relay.start()
-    # The relay with no snapshot stream: a copy of the first from before its first snapshot, given the later entries.
-    relay2_root = args.output / "relay2"
-    relay2_root.mkdir()
-    relay2 = Relay(Path(args.relay_bin), relay2_root)
-    # The relay that refuses a blob over a limit, as Exemem does, for the oversized snapshot file.
-    relay3_root = args.output / "relay3"
-    relay3_root.mkdir()
-    relay3 = Relay(Path(args.relay_bin), relay3_root, max_blob_bytes=RELAY_LIMIT_BYTES)
-    relay3.start()
-    # The relay that answers a first request with a 429 that says try again, for step 17.
-    relay4_root = args.output / "relay4"
-    relay4_root.mkdir()
-    relay4 = Relay(Path(args.relay_bin), relay4_root)
-    devices = [Device(name, args, args.output, relay) for name in ("device-a", "device-b", "device-c", "device-d")]
-    devices.append(Device("device-e", args, args.output, relay2))
-    devices += [Device(name, args, args.output, relay) for name in ("device-f", "device-g", "device-h", "device-j")]
-    devices.append(Device("device-k", args, args.output, relay3))
-    devices += [Device(name, args, args.output, relay4) for name in ("device-m", "device-n", "device-p")]
+    relays, devices = [relay], []
+
+    def more(names, at=relay):
+        devices.extend(Device(name, args, args.output, at) for name in names)
+        return devices[-len(names):]
+
+    def other_relay(name, **options):
+        root = args.output / name
+        root.mkdir()
+        relays.append(Relay(Path(args.relay_bin), root, **options))
+        return relays[-1]
+
     failure = None
     try:
-        prove(relay, relay2, relay3, relay4, *devices, args.output, args)
+        if args.part == "devices":
+            relay.start()
+            # relay2 has no snapshot stream: a copy of the first from before its first snapshot, given the later
+            # entries. relay3 refuses a blob over a limit, as Exemem does, for the oversized snapshot file.
+            relay2, relay3 = other_relay("relay2"), other_relay("relay3", max_blob_bytes=RELAY_LIMIT_BYTES)
+            relay3.start()
+            first = more(("device-a", "device-b", "device-c", "device-d"))
+            report = prove_devices(relay, relay2, relay3, *first, *more(("device-e",), relay2),
+                                   *more(("device-f", "device-g", "device-h", "device-j")),
+                                   *more(("device-k",), relay3), args.output)
+        elif args.part == "uplink":
+            # relay4 answers a first request with a 429 that says try again, for step 17.
+            relay4 = other_relay("relay4")
+            report = prove_uplink_part(relay4, *more(("device-m", "device-n", "device-p"), relay4), args)
+        else:
+            relay.start()
+            report = prove_load(relay, *more(("device-a", "device-b", "device-j")), args)
+        (args.output / "summary.json").write_text(json.dumps(report, indent=2))
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)
         dump(devices)
     finally:
-        cleanup_owned(devices, (relay, relay2, relay3, relay4))
+        cleanup_owned(devices, relays)
     if failure is not None:
         raise SystemExit(1)
     print("Personal database proof passed", flush=True)

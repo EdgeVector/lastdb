@@ -111,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           # The files the proofs depend on. This is the only list.
-          proofs='^(mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|relay_probe/|shared_record/|app_identity_crypto/|cloud_backup_protocol/|database_policy/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_steps|shared_proof_restore|shared_proof_restart|shared_proof_relay|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|upgrade_proof|record_runs|record_ops)\.py$|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/registered_share/|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_cache|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|\.github/workflows/log-sync-dev\.yml$)'
+          proofs='^(mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|relay_probe/|shared_record/|app_identity_crypto/|cloud_backup_protocol/|database_policy/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|upgrade_proof|record_runs|record_ops)\.py$|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/registered_share/|lastdb_node/src/(soft_restart|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_cache|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|\.github/workflows/log-sync-(dev|proofs)\.yml$)'
           # The personal sync: its proofs, the log sync, the replay and spool code it imports, both relays.
           own='^(scripts/operations/personal_[^/]*|scripts/operations/(grant_renewal_proof|shared_database_proof|shared_proof_steps|shared_proof_restore|shared_proof_restart|shared_proof_relay)\.py|scripts/operations/record_(runs|ops)\.py|scripts/(harness|v1_records)\.py|scripts/benchmarks/node\.py|lastdb_node/environments\.json|lastdb_node/src/log_sync/.*|lastdb_node/src/registered_share/.*|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity|offline_home)\.rs|lastdb_node/src/(cloud|host|profile)(\.rs|/.*)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs|/.*)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs|/.*)|lastdb_node/src/exec/admin_routes\.rs|mutation_log/.*|relay_protocol/.*|relay_transfer/.*|reference_relay/.*|relay_probe/.*|app_identity_crypto/.*|cloud_backup_protocol/.*|vendor/laststore/.*|fold_db/crates/model/.*|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/.*|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs|/.*)|fold_db/crates/core/src/crypto\.rs|\.github/workflows/log-sync-dev\.yml)$'
           # Dispatch, the daily call and anything else run every proof.
@@ -408,15 +408,23 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   personal_nodes:
-    name: personal database on real nodes (reference_relay)
+    # One proof in three parts, so that each job ends in under ten minutes (`--part` of
+    # personal_database_proof.py): `devices` is steps 1 to 7, 11 to 16d, 21, 22 and the refused
+    # snapshot; `uplink` is steps 17 to 20 and 23; `load` is steps 8 to 10. `complete` needs all three.
+    name: personal database on real nodes (reference_relay, ${{ matrix.part }})
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [devices, uplink, load]
     env:
       CARGO_BUILD_JOBS: "2"
-      # Writes of the scale step. Tens of thousands, sized to finish in a few minutes.
-      PROOF_SCALE_WRITES: "20000"
+      # Writes of the scale step (part `load`). A second device applies about 24 entries a second on
+      # this runner, so 10,000 is what fits a job of under ten minutes; 20,000 took 14 minutes.
+      PROOF_SCALE_WRITES: "10000"
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
@@ -432,19 +440,19 @@ jobs:
           set -euo pipefail
           cargo build --locked -p reference_relay --bin reference_relay --bin entry_audit
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: Devices A to D, the relay, order by edit time, kill -9 under load, and scale
+      - name: The part ${{ matrix.part }} of the proof on real nodes and a reference relay
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/personal-nodes"
           mkdir -p "$OUT"
-          python3 scripts/operations/personal_database_proof.py \
+          python3 scripts/operations/personal_database_proof.py --part "${{ matrix.part }}" \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: log-sync-personal-nodes-${{ github.sha }}
+          name: log-sync-personal-nodes-${{ matrix.part }}-${{ github.sha }}
           path: |
             ${{ runner.temp }}/personal-nodes/proof.log
             ${{ runner.temp }}/personal-nodes/nodes/relay.stderr
@@ -458,9 +466,9 @@ jobs:
         if: always()
         run: |
           {
-            echo "## Personal database on real nodes"
+            echo "## Personal database on real nodes, part ${{ matrix.part }}"
             echo "Source: $GITHUB_SHA"
-            echo "Device A writes single and batched records in two schemas, device B and restored homes C and D start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive with the relay stopped, the relay holds no key, value or schema name, an idle turn reads nothing, kill -9 under write load loses and repeats nothing, and tens of thousands of writes run in bounded memory. A snapshot is the checkpoint: a restore installs it and reads only the tail, equals a full replay, survives a kill during the install, and a second snapshot uploads only the changed files."
+            echo "Device A writes single and batched records in two schemas, device B and restored homes C and D start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive with the relay stopped, the relay holds no key, value or schema name, an idle turn reads nothing, kill -9 under write load loses and repeats nothing, and ten thousand writes run in bounded memory. The proof runs in three parts, one job each: this is one of them. A snapshot is the checkpoint: a restore installs it and reads only the tail, equals a full replay, survives a kill during the install, and a second snapshot uploads only the changed files."
             if [[ -f "${RUNNER_TEMP}/personal-nodes/nodes/summary.json" ]]; then
               echo '```json'
               cat "${RUNNER_TEMP}/personal-nodes/nodes/summary.json"
