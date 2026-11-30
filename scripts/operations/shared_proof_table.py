@@ -123,14 +123,14 @@ def prove_unavailable(pub2, member, wait):
     return rows
 
 
-def prove_table(pub, pub2, member, wait, relay):
+def prove_table(pub, pub2, member, reader, wait, relay):
     """Steps 10 to 13: the start with 32 received databases, a database that does not open, the status and
     the drain before a stop of every database, the reads of every database, and the admin calls and the
     TTL job of every database."""
     many = prove_many_received(pub, member, wait, relay)
     unavailable = prove_unavailable(pub2, member, wait)
     status = prove_status(pub, member, wait)
-    reads = prove_reads(pub, member, wait, default_id(pub))
+    reads = prove_reads(pub, member, reader, wait, default_id(pub))
     admin = prove_admin(pub, member, wait, default_id(pub))
     return {"many_received": many, "unavailable": unavailable, "status": status, "reads": reads,
             "admin": admin}

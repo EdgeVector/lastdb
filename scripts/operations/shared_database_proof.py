@@ -344,7 +344,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     OUTCOMES["self_restarts"] = self_restarts(all_nodes + (pub3, d))
     print(f"self restarts: {OUTCOMES['self_restarts']}", flush=True)
     OUTCOMES["cleanup"] = prove_cleaned(relay, pub, (pub, a, b, d), {"circles": pub.db, "keyed": keyed}, cli)
-    OUTCOMES.update(prove_table(pub, pub2, a, wait, relay))
+    OUTCOMES.update(prove_table(pub, pub2, a, c, wait, relay))
 
 
 def main():

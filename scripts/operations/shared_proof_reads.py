@@ -8,8 +8,11 @@ prints them side by side:
 
 - the list of changes: the head is read, one record is written by the node that may write it directly,
   and the list of this node names the record's key after that head;
-- an alternate key: the node declares one key over the schema (kept on this device only), waits until
-  it is built, and reads every record of the schema through it.
+- an alternate key: the device declares one key over the schema, waits until it is built, and reads
+  every record of the schema through it, then a record the owner writes later. The key is in a sidecar
+  of this device's store (`data/local/alt-keys/`). It is not signed, not sent and not in a snapshot, so
+  no permission is asked: a `read` member declares one too. Each device is checked to hold no key
+  before it declares its own, after other devices declared theirs.
 """
 import json
 import time
@@ -48,13 +51,12 @@ def names(node, database, after, key):
         after = page["through"]
 
 
-def key_state(node, database):
+def declared(node, database):
+    """The alternate keys `node` reports for the schema in `database`, by name."""
     path = f"{PATH}?schema={quote(SCHEMA)}&database={database}"
     status, reply = node.post(path, None, method="GET")
     require(status == 200, f"{node.name}: GET {PATH} of {database[:8]} answered HTTP {status} {reply!r}")
-    found = [key for key in reply["keys"] if key["name"] == NAME]
-    require(len(found) == 1, f"{node.name} does not report the declared key: {reply!r}")
-    return found[0]
+    return {key["name"]: key for key in reply["keys"]}
 
 
 def listed(node, database, through_the_key):
@@ -75,45 +77,64 @@ def listed(node, database, through_the_key):
             return sorted(found)
 
 
-def through_a_key(node, database, wait):
+def whole(node, database):
+    """How many records the schema holds, when a read through the declared key gives every one."""
+    through, held = listed(node, database, True), listed(node, database, False)
+    return len(held) if held and through == held else None
+
+
+def declare(node, database, wait):
     """Declare the key on `node`, wait until it is built, and read every record through it."""
     status, reply = node.post(PATH, {"schema": SCHEMA, "database": database, "keys": {NAME: ALL}}, method="PUT")
     require(status == 200, f"{node.name}: PUT {PATH} of {database[:8]} answered HTTP {status} {reply!r}")
-    wait(f"{node.name} to build the declared key", lambda: key_state(node, database)["state"] == "ready")
-
-    def whole():
-        through, held = listed(node, database, True), listed(node, database, False)
-        return len(held) if held and through == held else None
-    return wait(f"{node.name} to read every record through the declared key", whole)
+    wait(f"{node.name} to build the declared key",
+         lambda: declared(node, database).get(NAME, {}).get("state") == "ready")
+    return wait(f"{node.name} to read every record through the declared key", lambda: whole(node, database))
 
 
-def prove_reads(pub, member, wait, default):
+def write(pub, key, databases):
+    for database in databases:
+        item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": "followed"}, database=database)
+        code, reply = pub.post("/v1/write", {"mutations": [item]})
+        require(code == 200 and reply.get("status") == "applied", f"the write of {key}: HTTP {code} {reply!r}")
+
+
+def prove_reads(pub, member, reader, wait, default):
     """12b. The list of changes and an alternate key on every database of a node."""
     shared = str(pub.db)
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ")
     schema.pop("source", None)
     pub.act(action="declare_schema", database=default, schema=schema)
-    cases = {"no grants": (pub, default), "owned, shared": (pub, shared), "received": (member, shared)}
+    # The members first: a declaration is local, so the owner's node holds none until it makes its own.
+    cases = {"received, write member": (member, shared), "received, read member": (reader, shared),
+             "owned, shared": (pub, shared), "no grants": (pub, default)}
     heads = {label: changes(node, database, 0, limit=0)["head"] for label, (node, database) in cases.items()}
     stamp = str(int(time.time()))
-    for database in (default, shared):
-        key = f"follow-{stamp}"
-        item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": "followed"}, database=database)
-        code, reply = pub.post("/v1/write", {"mutations": [item]})
-        require(code == 200 and reply.get("status") == "applied", f"the write of {key}: HTTP {code} {reply!r}")
+    write(pub, f"follow-{stamp}", (default, shared))
     rows = {}
     for label, (node, database) in cases.items():
         wait(f"the list of changes of {label} on {node.name} to name the written record",
              lambda n=node, d=database, h=heads[label]: names(n, d, h, f"follow-{stamp}"))
-        rows[label] = {"changes": 200, "named_after_head": True,
-                       "records_through_the_key": through_a_key(node, database, wait)}
+        # No trace of a declaration another device made: this device has none before its own.
+        before = sorted(declared(node, database))
+        require(NAME not in before, f"{label} on {node.name} holds a key it did not declare: {before!r}")
+        rows[label] = {"changes": 200, "named_after_head": True, "trace_of_another_device": False,
+                       "records_through_the_key": declare(node, database, wait)}
+    # The lookups stay current: a record the owner writes later is read through the key on every device.
+    write(pub, f"later-{stamp}", (default, shared))
+    for label, (node, database) in cases.items():
+        wait(f"{label} on {node.name} to read the later record through the declared key",
+             lambda n=node, d=database: f"later-{stamp}" in listed(n, d, True) and whole(n, d))
+        rows[label]["later_record_through_the_key"] = True
     print("12b. the same reads on every database (expected for each: /v1/x/changes answers 200 and names a "
-          "record written after the head that was read; a declared alternate key builds and reads every "
-          "record of the schema):", flush=True)
+          "record written after the head that was read; the device holds no alternate key before it declares "
+          "one, though other devices declared theirs first; its key builds, reads every record of the schema, "
+          "and reads a record the owner writes later):", flush=True)
     for label, row in rows.items():
-        print(f"  {label:<14} on {cases[label][0].name:<12} changes {row['changes']}, named after the head "
-              f"{row['named_after_head']}; records read through the declared key: "
-              f"{row['records_through_the_key']}", flush=True)
-    require(len({(row["changes"], row["named_after_head"]) for row in rows.values()}) == 1,
-            f"the databases did not answer the same: {rows!r}")
+        print(f"  {label:<22} on {cases[label][0].name:<12} changes {row['changes']}, named after the head "
+              f"{row['named_after_head']}; another device's declaration seen: {row['trace_of_another_device']}; "
+              f"records read through its own key: {row['records_through_the_key']}; later record read through "
+              f"it: {row['later_record_through_the_key']}", flush=True)
+    require(len({(row["changes"], row["named_after_head"], row["later_record_through_the_key"])
+                 for row in rows.values()}) == 1, f"the databases did not answer the same: {rows!r}")
     return rows
