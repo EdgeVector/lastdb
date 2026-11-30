@@ -171,7 +171,7 @@ impl DeclarativeSchemaDefinition {
         if self.record_keys.is_some() {
             self.validate_owned_schema()?;
         }
-        Ok(())
+        self.check_field_keys()
     }
 
     pub fn compute_identity_hash(&mut self) {

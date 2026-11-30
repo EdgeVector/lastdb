@@ -142,6 +142,17 @@ impl DeclarativeSchemaDefinition {
     }
 }
 
+impl DeclarativeSchemaDefinition {
+    /// Every mark is valid and its key is in `record_keys.alternates`.
+    pub fn check_field_keys(&self) -> Result<(), String> {
+        let mut applied = self.clone();
+        applied.apply_field_keys()?;
+        (applied.record_keys == self.record_keys)
+            .then_some(())
+            .ok_or_else(|| "the keys of the marked fields are not applied to this schema".into())
+    }
+}
+
 fn check_names(keys: &RecordKeys, computed: &BTreeMap<String, ComputedKey>) -> Result<(), String> {
     if let Some(field) = computed.keys().find(|f| keys.alternates.contains_key(*f)) {
         return Err(format!(
