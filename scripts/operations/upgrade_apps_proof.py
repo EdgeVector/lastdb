@@ -12,8 +12,8 @@ Each home is a fresh synthetic one under /tmp of a CI runner. Brain is installed
 registry with `lastdb app install`, and its manifest declares alternate keys.
 
   refuse   edit the checked-out source so the next build is the bad one
-  run      1. a home whose service runs the bad build: `lastdb app status --check` is red and
-              names the app, a schema, a key and the refusal
+  run      1. a home that the bad build serves (a plain process): `lastdb app status --check`
+              is red and names the app, a schema, a key and the refusal
            2. a home whose service runs base, with Brain installed: the status is current
            3. `lastdb upgrade --pair bad`: exit 3, step `apps`, the reason names the app and the
               key, base runs again, the version is rejected, `--status` shows it
@@ -24,11 +24,12 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
-from node_updater_host import (Fail, Host, read_record, require, running_build,  # noqa: E402
+from node_updater_host import (Fail, Host, call, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 
 APP = "brain"
@@ -78,44 +79,72 @@ def wait_current(host, base, seconds=60):
         time.sleep(2)
 
 
-def install(host, folder):
-    """A service that runs the pair in `folder`, a known record, and Brain from the registry."""
-    done = host.lastdb(folder, "service", "install", "--json")
-    require(done.returncode == 0, f"service install exited {done.returncode}")
-    host.set_soak(5)
-    note = f"proof-{os.urandom(6).hex()}"
-    seed_and_write(host.sock, note)
+def install_app(host, folder):
+    """Brain from the registry. Returns the count of alternate keys its manifest declares."""
     done = host.lastdb(folder, "app", "install", APP, "--env", "prod", "--channel", "next", "--accept-install",
                        "--json", timeout=600)
     require(done.returncode == 0, f"lastdb app install {APP} exited {done.returncode}")
     manifest = json.loads((host.apps / APP / "current/source/lastdb-app.json").read_text())
     keys = sum(len((entry.get("record_keys") or {}).get("alternates") or {}) for entry in manifest["schemas"])
     require(keys > 0, f"the {APP} manifest declares no alternate key")
-    return note, keys
+    return keys
+
+
+def healthy(host):
+    try:
+        reply = call(host.sock, "/health")
+        return reply.get("status") == "ok" or reply.get("ok") is True
+    except (Fail, OSError, ValueError):
+        return False
 
 
 def step_red(bad, results):
+    """The refusing build as a plain process on its own home: no service, so no second job of one label."""
     say("1. lastdb app status --check on a build that refuses the app's reads")
     host = new_host()
-    try:
-        host.prepare()
-        _, keys = install(host, bad)
-        state = app_state(host, bad)
-        problem = str(state.get("probe"))
-        require(state["state"] == "red" and f"{APP}/" in problem and " through " in problem and REFUSAL in problem,
-                f"on the refusing build the status is {state['state']}: {problem}")
-    except BaseException:
-        host.diagnostics()
-        raise
-    finally:
-        clean(host)
+    launcher = Path(os.environ["HOME"]) / ".local/bin/lastdb"
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    if not launcher.exists() and not launcher.is_symlink():
+        launcher.symlink_to(bad / "lastdb")
+    environment = {**host.env, "LASTDB_ISOLATED_COPY": "1", "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1",
+                   "RUST_MIN_STACK": "16777216"}
+    with (host.root / "daemon.log").open("w") as log:
+        daemon = subprocess.Popen([str(bad / "lastdbd"), "--data-dir", str(host.home), "--socket-path", str(host.sock)],
+                                  env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        try:
+            deadline = time.monotonic() + 90
+            while not healthy(host):
+                require(daemon.poll() is None and time.monotonic() < deadline, "the refusing build did not start")
+                time.sleep(0.5)
+            keys = install_app(host, bad)
+            state = app_state(host, bad)
+            problem = str(state.get("probe"))
+            require(state["state"] == "red" and f"{APP}/" in problem and " through " in problem and REFUSAL in problem,
+                    f"on the refusing build the status is {state['state']}: {problem}")
+        except BaseException:
+            log.flush()
+            print("\n".join((host.root / "daemon.log").read_text(errors="replace").splitlines()[-30:]))
+            raise
+        finally:
+            daemon.terminate()
+            try:
+                daemon.wait(60)
+            except subprocess.TimeoutExpired:
+                daemon.kill()
+                daemon.wait(30)
+            clean(host)
     results.append(f"1 status --check on the refusing build: red ({keys} alternate keys declared): ok")
     results.append(f"  {problem[:400]}")
 
 
 def step_current(host, base, results):
     say("2. install the build under test as a service and Brain; lastdb app status --check is current")
-    note, keys = install(host, base)
+    done = host.lastdb(base, "service", "install", "--json")
+    require(done.returncode == 0, f"service install exited {done.returncode}")
+    host.set_soak(5)
+    note = f"proof-{os.urandom(6).hex()}"
+    seed_and_write(host.sock, note)
+    keys = install_app(host, base)
     wait_current(host, base)
     results.append(f"2 service on the build under test, {APP} with {keys} alternate keys, status --check current: ok")
     return note
