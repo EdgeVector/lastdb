@@ -70,7 +70,7 @@ struct Cursor {
 ///
 /// With `own`, this device's own stream is read as any other: a store restored from another
 /// device's snapshot holds it only through the snapshot's position (`catch_up`).
-pub(super) async fn run(
+async fn run(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     streams: &[RelayStream],
@@ -169,17 +169,6 @@ pub(super) async fn receive(
         }
     }
     Ok((streams.unwrap_or_default(), Ok(total)))
-}
-
-/// [`receive`] under its old name and answer, for `catch_up::replace` until that file calls
-/// [`receive`].
-pub(super) async fn run_shared(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    own: bool,
-) -> Result<(Applied, Vec<RelayStream>), String> {
-    let (streams, applied) = receive(ctx, client, own).await?;
-    Ok((applied?, streams))
 }
 
 /// Apply the entries of the cursors in merge order.

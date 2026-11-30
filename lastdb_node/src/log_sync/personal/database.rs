@@ -37,27 +37,6 @@ pub(in crate::log_sync) struct SyncDatabase {
     pub(in crate::log_sync) birth_hash: EntryHash,
     pub(in crate::log_sync) runtime: Arc<PackRuntime>,
     pub(in crate::log_sync) upload: Arc<UploadIdentity>,
-    /// Always `StoreRows`. `catch_up::replace` still reads it; it goes when that file does not.
-    pub(in crate::log_sync) grants: GrantSource,
-}
-
-/// Where the receiver finds what `AcceptEntry` needs beyond the stream head. Every database
-/// reads the signed-log rows its store keeps beside its head rows (`cited`): the entries that
-/// later entries cite, the grants among them, counted by the grant rules of `mutation_log`.
-/// A database with no grants holds no such rows, and then only its owner's key counts.
-///
-/// The engine no longer asks. The type stays, with its retired variant, only for
-/// `catch_up::replace`, which another change owns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::log_sync) enum GrantSource {
-    /// Retired: no database is built with it.
-    #[allow(
-        dead_code,
-        reason = "catch_up::replace still matches on it; it goes with that match"
-    )]
-    OwnerOnly,
-    /// The signed-log rows of the store.
-    StoreRows,
 }
 
 /// The upload position of a spool is bound to this identity. The relay is named
@@ -121,7 +100,6 @@ impl SyncDatabase {
             birth,
             birth_hash,
             upload,
-            grants: GrantSource::StoreRows,
         })
     }
 
@@ -172,7 +150,6 @@ impl SyncDatabase {
             birth,
             birth_hash,
             upload,
-            grants: GrantSource::StoreRows,
         })
     }
 
@@ -223,7 +200,6 @@ impl SyncDatabase {
             birth,
             birth_hash,
             upload,
-            grants: GrantSource::StoreRows,
         })
     }
 }

@@ -24,7 +24,7 @@ pub(in crate::log_sync) async fn owned_turn(
     let _turn = lock.lock().await;
     let store = crate::log_sync::store_for(host, database_id)
         .ok_or("this shared database is not open on this node")?;
-    let author = crate::database_author::owned(&host.home, database_id)
+    let author = crate::database_author::of(&host.home, database_id)
         .ok_or("this shared database does not sign its writes on this node")?;
     // The store keeps the birth this device minted as a replica keeps it: its row
     // and the head row of the birth stream. A device that joined learns it.
@@ -74,7 +74,7 @@ pub(super) async fn owned_start(
     let _turn = lock.lock().await;
     let store = crate::log_sync::store_for(host, database_id)
         .ok_or("this shared database is not open on this node")?;
-    let author = crate::database_author::owned(&host.home, database_id)
+    let author = crate::database_author::of(&host.home, database_id)
         .ok_or("this shared database does not sign its writes on this node")?;
     let held = match author.birth_entry() {
         Some(minted) => Some(minted.clone()),

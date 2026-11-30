@@ -144,10 +144,7 @@ impl Host {
         // stream of the personal database. The store gets the author that seals and signs it.
         let capture_author = if capture_accepted {
             let author = crate::database_author::DatabaseAuthor::of_home(home, &seed)?;
-            Some(Arc::new(author)
-                as Arc<
-                    dyn fold_db::storage::disk_backup::accepted::CaptureAuthor,
-                >)
+            Some(author as Arc<dyn fold_db::storage::disk_backup::accepted::CaptureAuthor>)
         } else {
             None
         };

@@ -803,9 +803,8 @@ jobs:
           echo "hung peer timed out as required (RELAY_URL=$RELAY_URL)" >> "$GITHUB_STEP_SUMMARY"
 
   macos_service:
-    # The soft restart of a node that launchd runs (`macos_soft_restart_proof.py`). It is not in the
-    # needs of `complete`: a hosted Mac builds the node from a cold cache in more than ten minutes, and
-    # a pull request does not save the cache. A failure shows on the run and in the failure review.
+    # The soft restart of a node that launchd runs (`macos_soft_restart_proof.py`). It is in the
+    # needs of `complete`: it runs in about two and a half minutes.
     name: soft restart of a LaunchAgent (macOS, reference_relay)
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
@@ -862,7 +861,7 @@ jobs:
   complete:
     # The merge gate. Ruleset `log-sync-proofs-required` on main requires a check of this name.
     name: log-sync-proofs-complete
-    needs: [scope, relay_probe, blob_stream, shared_nodes, personal_nodes, existing_home, upgrade, deployed_relay, shared_deployed, grant_renewal, log_sync_relay_timeout]
+    needs: [scope, relay_probe, blob_stream, shared_nodes, personal_nodes, existing_home, upgrade, deployed_relay, shared_deployed, grant_renewal, log_sync_relay_timeout, macos_service]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -60,9 +60,11 @@ pub(super) fn owned_target(host: &Host, database_id: &str) -> Result<OwnedTarget
             "this database does not sign its writes on this node",
         ));
     }
-    let author = crate::database_author::owned(&host.home, database_id).ok_or(
-        ChainError::Conflict("this database does not sign its writes on this node"),
-    )?;
+    let author = crate::database_author::of(&host.home, database_id)
+        .filter(|author| author.owner())
+        .ok_or(ChainError::Conflict(
+            "this database does not sign its writes on this node",
+        ))?;
     let birth = author.birth().ok_or(ChainError::Conflict(
         "this database has no signed birth on this node",
     ))?;
