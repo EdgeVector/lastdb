@@ -14,20 +14,9 @@ use lastdb_model::field_key_codec::FieldKeyCodec;
 use lastdb_model::field_key_id::alternate_field_key_id;
 use lastdb_model::record_value::InlineWrite;
 use std::collections::HashSet;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 pub(super) type EncodedBatch = (Vec<KvMutation>, Vec<FileChange>, Vec<WrittenRecord>);
-
-/// A proof switch. An isolated copy started with `LASTDB_PROOF_SKIP_ALTERNATE_ROWS=1`
-/// writes no alternate rows, as a build without the index did. The proof of the
-/// index rebuild makes its damage with it. Both variables must be set.
-fn skip_alternate_rows() -> bool {
-    static SKIP: OnceLock<bool> = OnceLock::new();
-    *SKIP.get_or_init(|| {
-        crate::env_flag::var_truthy("LASTDB_ISOLATED_COPY")
-            && crate::env_flag::var_truthy("LASTDB_PROOF_SKIP_ALTERNATE_ROWS")
-    })
-}
 
 fn encode_alternates(
     schema: &Schema,
@@ -112,11 +101,7 @@ pub(super) fn encode_batch(
     if changes.len() != mutation_types.len() {
         return Err(inv("record batch mutation types do not match changes"));
     }
-    let alternates = if skip_alternate_rows() {
-        Vec::new()
-    } else {
-        encode_alternates(schema, &changes, node_key)?
-    };
+    let alternates = encode_alternates(schema, &changes, node_key)?;
     let count = changes.len();
     let mut seen = HashSet::with_capacity(count);
     if !changes
