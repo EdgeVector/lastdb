@@ -3,7 +3,7 @@
 //! Read a received database, append a proposal, and read that proposal's status.
 
 use super::*;
-use crate::registered_share::{self, RegisteredShare};
+use crate::registered_share::RegisteredShare;
 
 pub(super) async fn submit_signed(
     req: &UdsRequest,

@@ -99,7 +99,7 @@ pub(super) async fn check_retention(
         Some(s) if range_keyed && plan.status == ManifestRetentionStatus::Applied => host
             .records()?
             .db_ops()
-            .records()?
+            .records()
             .schema_may_hold_records(s)
             .await
             .map_err(|e| format!("failed to probe the records of {anchor}: {e}"))?,

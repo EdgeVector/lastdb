@@ -188,7 +188,7 @@ fn prepare(
             let write = ctx
                 .store
                 .db_ops()
-                .records()?
+                .records()
                 .seal_record_file(&plain, marker.name.clone(), marker.media_type.clone())
                 .map_err(|error| format!("a record file could not be sealed: {error}"))?;
             if !matches!(&write, FileWrite::Put(sealed) if sealed.marker() == marker) {
