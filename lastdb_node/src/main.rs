@@ -151,28 +151,44 @@ fn spawn_stop_signals(
     ))
 }
 
+/// A database that is behind what the relay kept catches up before anything is served.
+/// The work runs on a runtime thread: its futures are too deep for the stack of the main one.
+fn catch_up_at_start(rt: &tokio::runtime::Runtime, host: &Arc<Host>) -> Result<(), String> {
+    let host = Arc::clone(host);
+    let caught_up =
+        rt.spawn(async move { log_sync::catch_up_at_start(&host).await }.in_current_span());
+    rt.block_on(caught_up)
+        .map_err(|error| format!("the catch-up at start stopped: {error}"))
+}
+
+/// Close every store of a host that serves nothing.
+fn close_stores(rt: &tokio::runtime::Runtime, host: &Host) -> Result<(), String> {
+    let _ = rt.block_on(host.shutdown_received_databases());
+    let _ = rt.block_on(host.shutdown_owned_databases());
+    rt.block_on(host.db.shutdown())
+        .map_err(|error| format!("the store did not close: {error}"))
+}
+
 fn serve_node(
     rt: tokio::runtime::Runtime,
     home: &Path,
     sock_path: Option<PathBuf>,
 ) -> Result<(), String> {
     let data_dir = home.join("data");
-    let host = Arc::new(rt.block_on(Host::boot(home))?);
-    // A database that is behind what the relay kept catches up before anything is served.
-    // The work runs on a runtime thread: its futures are too deep for the stack of this one.
-    let caught_up = {
-        let host = Arc::clone(&host);
-        rt.spawn(async move { log_sync::catch_up_at_start(&host).await }.in_current_span())
-    };
-    rt.block_on(caught_up)
-        .map_err(|error| format!("the catch-up at start stopped: {error}"))?;
+    let mut host = Arc::new(rt.block_on(Host::boot(home))?);
+    catch_up_at_start(&rt, &host)?;
+    // A snapshot installed beside a store moves in before that store opens. Nothing is served
+    // yet, so nothing else holds a store: close every store, open them again, and adopt.
+    while lastdb_node::snapshot_move::take_waiting() {
+        close_stores(&rt, &host)?;
+        drop(host);
+        host = Arc::new(rt.block_on(Host::boot(home))?);
+        catch_up_at_start(&rt, &host)?;
+    }
     if lastdb_node::soft_restart::requested() {
-        // A snapshot is installed beside a store and moves in before that store opens: close
-        // every store, and `main` runs the program again in place.
-        let _ = rt.block_on(host.shutdown_received_databases());
-        let _ = rt.block_on(host.shutdown_owned_databases());
-        rt.block_on(host.db.shutdown())
-            .map_err(|error| format!("the store did not close for the restart: {error}"))?;
+        // The start itself asked for a restart in place: close every store, and `main` runs
+        // the program again.
+        close_stores(&rt, &host)?;
         return Ok(());
     }
     let stop = Arc::new(AtomicBool::new(false));

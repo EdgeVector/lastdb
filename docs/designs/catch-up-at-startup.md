@@ -93,12 +93,14 @@ The steps:
    (`lastdb_node/src/snapshot_move.rs`), and only while no store is open on the folder. Three
    moves: the marker, `disk-run` and `disk-cas`; everything else in the store's folder stays
    where it is (section 6). The start that installed the snapshot and kept the own stream marks
-   the move as begun (the file `moving` in the staging folder) and re-launches the program in
-   place. Every place that opens a store calls the move first (`Host::boot_inner`,
-   `store::open`, `receiver_store`), so the next start moves the pieces in before it opens that
-   store, and then adopts. The mark holds what the adopt checks the store against, so nothing
-   is downloaded twice. No store is closed and opened again under a running program. Every
-   database that is behind at a start is prepared in that start, so one re-launch moves all of
+   the move as begun (the file `moving` in the staging folder). It then closes every store and
+   opens them again, in the same process: nothing is served yet, so nothing else holds a store
+   (`serve_node` in `lastdb_node/src/main.rs`). Every place that opens a store calls the move
+   first (`Host::boot_inner`, `store::open`, `receiver_store`), so that open moves the pieces
+   in, and a second pass of the startup step adopts. A stop in between is finished the same
+   way by the next start. The mark holds what the adopt checks the store against, so nothing
+   is downloaded twice. No store is closed and opened again under a program that serves. Every
+   database that is behind at a start is prepared in that start, so one reopen moves all of
    them in.
 5. **Adopt.** Open the new store. Put the own stream back: the spool starts at the device's
    confirmed position with the unsent entries queued again, the same bytes and the same numbers,
@@ -146,10 +148,10 @@ Why not close and reopen everything inside the running program: too much state o
 stores (author bindings, turn locks, sweep counters, the cloud work guard), and one leftover
 hold on a store makes the reopen fail. That is harder to prove correct than a fresh start.
 
-**How many re-launches.** A device that was stopped when it fell behind re-launches once (the
-move). A running device re-launches twice: once when it reads behind, once for the move. A
+**How many re-launches.** A device that was stopped when it fell behind re-launches never: its
+start catches up and serves. A running device re-launches once, when it reads behind. A
 device that joins a database after a sweep is a running device with nothing of its own to
-keep: twice. The numbers are the same for every kind of database, and the proofs print them
+keep: once. The numbers are the same for every kind of database, and the proofs print them
 side by side and fail when they differ (`scripts/operations/proof_catch_up_trail.py`). The node
 prints one line for each change of the mark (`lastdbd: catch-up of <database>: <phase>`), and
 one when the lookups are ready.
@@ -262,6 +264,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 | 2 | The running device: mark, soft restart at once (`lastdb_node/src/soft_restart.rs`), the guard of section 5 | The re-launch itself: same process, sockets back, apps reconnect, arguments and environment carried. For shared databases end to end: a running member and a running second owner device fall behind, re-launch themselves and catch up. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Done (#2007) |
 | 3 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: a second personal device, stopped and behind, and running and behind | Done (#2009) |
 | 3b | One mechanism for every kind: the snapshot moves in only before a store opens (`snapshot_move.rs`), the start hands over with a re-launch for every kind, and the in-host close, move and reopen (`install_store`, `install_replica`) is deleted | Both proofs print the phases of the mark and the re-launches of a stopped and a running device of each kind side by side and fail when they differ | Done (this change) |
+| 3d | The start opens the stores again in the same process to move a snapshot in, in place of a second re-launch: a stopped device re-launches never, a running one once | The side-by-side trail of both proofs: 0 re-launches stopped, 1 running, 1 joined, for every kind | Done (this change) |
 | 3c | Startup waits for the alternate-key lookups of a store that a snapshot replaced | Both proofs require the `lookups` line before the node serves, for every kind. `personal_database_proof` 16b: a declared key is `ready` in the first call after the start, and the first read through it returns every record | Done (this change) |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 

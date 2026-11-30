@@ -5,8 +5,8 @@ After a snapshot the relay drops the entries the snapshot covers. A device that 
 keeps its own stream: the same home, the same device id, and the write it had not sent.
 
 - 16b, stopped and behind: C stopped before the positions. It starts offline, makes one write that stays
-  unsent, and stops. Then it starts with the relay: it installs the snapshot, restarts in place once to
-  move it in, holds what A holds and its own write, and sends that write as the next entry of its stream.
+  unsent, and stops. Then it starts with the relay: it installs the snapshot, opens its store again
+  to move it in (no restart), holds what A holds and its own write, and sends that write as the next entry of its stream.
 - 16c, running and behind: B runs behind a gate that cuts it off from the relay, makes one write that
   stays unsent, and gets the relay back after A's next snapshot and sweep. Its turn reads behind, and the
   node restarts itself: the same process id, the same device id, the unsent write arrives.
@@ -62,8 +62,8 @@ def stopped_and_behind(c, relay, a, state):
     c.start()
     lookups = ready_at_once(c)
     caught_up = side_by_side("stopped", {"personal (device C)": trail(log, at, database)})
-    require(log_count(c, RESTARTING) == restarts + 1,
-            f"C restarted in place {log_count(c, RESTARTING) - restarts} times to move the snapshot in, expected once")
+    require(log_count(c, RESTARTING) == restarts,
+            f"C restarted in place {log_count(c, RESTARTING) - restarts} times in a start, expected none")
     require(mark_of(c, database) is None, f"C's catch-up mark is still there: {mark_of(c, database)!r}")
     require(c.device_id() == device, "C has another device id")
     wait("C to hold what A holds and A to hold C's unsent write", lambda: converged((a, c), state))
@@ -111,8 +111,8 @@ def running_and_behind(relay, a, b, state):
     gate.open = True
     wait("B to restart itself and serve again", lambda: log_count(b, SERVING) > served, seconds=300)
     require(b.node.process.poll() is None and b.node.process.pid == pid, "B is not the process it was")
-    require(log_count(b, RESTARTING) == restarts + 2,
-            f"B restarted in place {log_count(b, RESTARTING) - restarts} times, expected twice (behind, then the move)")
+    require(log_count(b, RESTARTING) == restarts + 1,
+            f"B restarted in place {log_count(b, RESTARTING) - restarts} times, expected once (when it read behind)")
     wait("B to hold what A holds and A to hold B's unsent write", lambda: quiet(lambda: converged((a, b), state)))
     require(mark_of(b, database) is None, f"B's catch-up mark is still there: {mark_of(b, database)!r}")
     caught_up = side_by_side("running", {"personal (device B)": trail(log, at, database)})

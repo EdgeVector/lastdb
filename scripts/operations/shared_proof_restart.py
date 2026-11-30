@@ -2,7 +2,7 @@
 
 A node whose sync turn reads behind what the relay kept (HTTP 410) leaves the catch-up mark, stops
 cleanly and runs its own program again in the same process. That start installs the snapshot beside
-the store and re-launches once more, so the files move in before the store opens; then it serves. Four running nodes fall behind in one sweep, and none is restarted by the proof:
+the store, opens the stores again so the files move in before the store opens, and then serves. Four running nodes fall behind in one sweep, and none is restarted by the proof:
 
 - member B and the third publisher device are cut off from the relay (a gate in front of it answers
   503), each sign one entry that stays unsent, and get the relay back after the sweep. Each restarts
@@ -29,11 +29,10 @@ from shared_proof_restore import (
     answers, boots, cli, device_id, installed, known, mark_of, restarts_itself, write)
 
 RESTARTING = "lastdbd: restarting in place"
-# Re-launches the steps plan. A catch-up re-launches once to move the snapshot in, and a running node
-# once more when it reads behind: C stopped (8b) 1; the third publisher device and D joining (8c, 8d)
-# 2 each; A and the second publisher device stopped (8e) 1 each; B and the third publisher device
-# running (8f) 2 each; D failing, then repaired (8g) 1 and 1; C held (8h) 2.
-PLANNED = 15
+# Re-launches the steps plan: a running node re-launches once when it reads behind, and a start
+# catches up with none. The third publisher device and D joining (8c, 8d) 1 each; B and the third
+# publisher device running (8f) 1 each; D failing (8g) 1; C held (8h) 1.
+PLANNED = 6
 
 
 def freeze(device, frozen):

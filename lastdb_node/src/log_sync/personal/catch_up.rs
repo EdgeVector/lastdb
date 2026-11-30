@@ -14,9 +14,9 @@
 //!
 //! The store is replaced only while no store is open on it. [`start`] runs for each database
 //! before the sockets open: it installs the snapshot beside the store, keeps the own stream,
-//! and asks for a soft restart (`crate::soft_restart`). The start that follows moves the
-//! installed files in before it opens the store (`crate::snapshot_move`), and adopts them
-//! after. A turn of a running node that finds the database behind leaves a mark and asks for a
+//! and marks the move as begun. The start then closes every store and opens them again, in the
+//! same process: the open moves the installed files in (`crate::snapshot_move`), and a second
+//! pass of [`start`] adopts them. A turn of a running node that finds the database behind leaves a mark and asks for a
 //! soft restart at once ([`note_behind`]): the node stops cleanly and starts again in place,
 //! and that start catches the database up.
 //!
@@ -33,8 +33,8 @@
 //! 2. Keep this device's own stream beside the mark: the newest entry it signed, the position
 //!    the relay confirmed, each unsent entry with its sealed file, and a member's rows of its
 //!    own proposals. Then the mark says `replacing`.
-//! 3. Mark the move as begun and restart in place. The next start moves the marker, `disk-run`
-//!    and `disk-cas` of the installed files into the store's folder before the store opens.
+//! 3. Mark the move as begun. The start opens the stores again, and the open moves the marker,
+//!    `disk-run` and `disk-cas` of the installed files into the store's folder first.
 //! 4. Adopt: the store takes an author stream of its own, must hold exactly the snapshot's
 //!    positions, and holds the kept stream again (`adopt_restored_snapshot`). Then the mark
 //!    says `applying`.
