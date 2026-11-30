@@ -25,6 +25,10 @@ impl Switch<'_> {
             snap.pid, snap.build, snap.head, snap.acked
         ));
 
+        // What the installed apps can do on this build. It is read before the drain and
+        // compared after the new build verifies.
+        let apps = super::apps::before(&self.paths.home);
+
         // Step 4: drain. After this the daemon refuses writes until it exits or the
         // hold ends, so every refusal below cancels the hold.
         let drained = match daemon::prepare_stop(&self.socket(), &snap) {
@@ -69,6 +73,7 @@ impl Switch<'_> {
             switched: false,
             rewrote: false,
             started_new: false,
+            apps,
         })
     }
 

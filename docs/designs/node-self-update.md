@@ -253,6 +253,17 @@ flush receipt, switch, verify, soak, keep or roll back) are as in the design, se
 Their order is part of this contract: no step that changes the running service comes
 before the drain, and nothing in a download runs before its hashes and signature pass.
 
+The installed apps are part of verify (step `apps`, Tom 2026-11-30). Before the drain,
+on the old build, the upgrade reads through every alternate key that the manifest of each
+installed app declares (`via`, a limit of 1, keys only, on the app socket under the app's
+id) and runs each app's own probe. It writes nothing. After the new build verifies, each
+read the old build served must be served again and each probe that passed must pass
+again. If one does not, the upgrade rolls back like a failed verify: the history line has
+step `apps` and names the app, the schema and the key, and the version is rejected. A
+read or a probe that already failed on the old build is noted and is not held against the
+new build. `lastdb app status --check` makes the same reads, so an app whose reads the
+node refuses is `red`.
+
 ## 11. Service
 
 - **macOS:** `~/Library/LaunchAgents/<service_label>.plist`, `ProgramArguments` =
