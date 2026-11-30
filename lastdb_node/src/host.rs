@@ -111,6 +111,8 @@ impl Host {
         let data_dir = home.join("data");
         std::fs::create_dir_all(&data_dir)
             .map_err(|e| format!("failed to create data dir {}: {e}", data_dir.display()))?;
+        // A snapshot installed for this store moves in before the store opens.
+        crate::snapshot_move::move_in(&data_dir)?;
         let existing = data_dir
             .join(fold_db::storage::disk_pack::NODE_MARKER)
             .is_file();

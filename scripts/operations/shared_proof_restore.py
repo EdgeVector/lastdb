@@ -25,6 +25,7 @@ import os
 import subprocess
 import time
 
+from proof_catch_up_trail import position, side_by_side, trail
 from record_runs import held, require
 from shared_proof_relay import stream_head
 import v1_records as v1
@@ -124,11 +125,13 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     # A third publisher device joins after the sweep: the snapshot is its start.
     kit.write_credentials(pub3)
     pub3.db = pub.db
-    booted, pid = boots(pub3), pub3.node.process.pid
+    booted, pid, joined = boots(pub3), pub3.node.process.pid, {}
+    at = position(pub3.out / "node.log")
     pub3.act(action="create", name="circles", sharingMode="whole_database", databaseId=pub.db)
     restarts_itself(pub3, kit, booted, pid)
     kit.converge((pub3,), "s1", "before-sweep", pub.key, pub.key)
     installed(pub3, kit, seq)
+    joined["owned (a third publisher device)"] = trail(pub3.out / "node.log", at, str(pub.db))
     kit.converge((pub3,), "k1", "a2", kit.a_key, kit.a_key)
     write(pub3, kit.schema, "s3", "from-pub3")
     kit.converge(nodes + (pub3,), "s3", "from-pub3", pub.key, pub.key)
@@ -136,7 +139,7 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
 
     # A new member accepts after the sweep, restores, and then proposes.
     d.db = pub.db
-    booted, pid = boots(d), d.node.process.pid
+    booted, pid, at = boots(d), d.node.process.pid, position(d.out / "node.log")
     d.act(action="accept", link=pub.act(action="share_link", database=pub.db)["link"])
     pub.act(action="grant", database=pub.db, grantee=d.key, role="submit",
             until_ms=int(time.time() * 1000) + kit.long_grant_ms)
@@ -145,12 +148,15 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     restarts_itself(d, kit, booted, pid)
     kit.converge((d,), "s3", "from-pub3", pub.key, pub.key)
     installed(d, kit, seq)
+    joined["received (member D)"] = trail(d.out / "node.log", at, str(pub.db))
+    side_by_side("joined", joined)
     kit.converge((d,), "s4", "after-grant", pub.key, pub.key)
     kit.proposals["d-create-k4"] = (d, d.propose("create", "k4", {"id": "k4", "note": "d4"}, {"type": "absent"}))
     kit.settle({"d-create-k4": kit.proposals["d-create-k4"]}, {"d-create-k4": "published"})
     kit.converge(nodes + (pub3, d), "k4", "d4", d.key, d.key)
     print("8d. a new member restored from the snapshot, proposed, and every node holds its record", flush=True)
-    return {"snapshot_seq": seq, "streams": taken["streams"], "snapshot": snapshot, "reclaim": reclaim}
+    return {"snapshot_seq": seq, "streams": taken["streams"], "snapshot": snapshot, "reclaim": reclaim,
+            "joined": joined}
 
 
 def device_id(device):
@@ -186,12 +192,16 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
     held_now = {device.name: stream_head(relay, device, pub.db) for device in away}
     require(held_now == before, f"an unsent entry reached the relay early: {before!r} then {held_now!r}")
     # Each starts behind and catches up before it serves, in the same home.
-    for device in away:
+    stopped = {}
+    for device, kind in zip(away, ("received (member A)", "owned (the second publisher device)")):
         device.node.environment["LASTDB_RELAY_URL"] = relay.url
+        at = position(device.out / "node.log")
         device.node.start()
         installed(device, kit, seq)
         require(mark_of(device) is None, f"{device.name}: the mark is still there: {mark_of(device)!r}")
+        stopped[kind] = trail(device.out / "node.log", at, str(pub.db))
         require(device_id(device) == devices[device.name], f"{device.name} has another device id")
+    side_by_side("stopped", stopped)
     kit.converge(away, "s5", "while-away", pub.key, pub.key)
     # The unsent entries arrive under the next number of each stream.
     kit.proposals["a-create-k5"] = (a, unsent)
@@ -216,4 +226,4 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
           f"their own streams: on the relay before {before}, after the unsent entry {arrived}, after the next {after}",
           flush=True)
     return {"snapshot_seq": seq, "stream_before": before, "stream_after_unsent": arrived,
-            "stream_after_next": after, "device_ids": devices}
+            "stream_after_next": after, "device_ids": devices, "catch_up": stopped}

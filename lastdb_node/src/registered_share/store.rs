@@ -39,6 +39,11 @@ pub(crate) async fn receiver_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> 
     if let Some(store) = open.get(id.as_str()) {
         return Ok(Arc::clone(store));
     }
+    // A snapshot installed for this replica moves in before the replica opens.
+    crate::snapshot_move::move_in(&replica_dir(&host.home, id)?).map_err(|error| {
+        tracing::warn!(target: "lastdbd::log_sync", %error, "a replica could not take its snapshot");
+        ShareCacheError::Io
+    })?;
     // A read must not create the node marker before sync installs the snapshot.
     if !store_ready(&host.home, id)? {
         return Err(ShareCacheError::Unavailable);
@@ -48,43 +53,15 @@ pub(crate) async fn receiver_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> 
     Ok(store)
 }
 
-/// The directory a restore installs the owner's snapshot of `id` in, beside the replica.
-pub(crate) fn replica_staging(home: &Path, id: &Id) -> Result<PathBuf> {
-    Ok(store_dirs(home, id)?.with_file_name(format!("{REPLICA}.restore")))
-}
-
-/// Finish a move that a stop cut between its two steps: the replica was moved aside and the
-/// installed files were not moved in. Nothing happens in any other state.
-pub(crate) fn resume_install(home: &Path, id: &Id) -> Result<()> {
-    let data = store_dirs(home, id)?;
-    let staged = data.with_file_name(format!("{REPLICA}.restore"));
-    if !regular_file(&staged.join(NODE_MARKER))? || regular_file(&data.join(NODE_MARKER))? {
-        return Ok(());
-    }
-    fs::rename(&staged, &data).map_err(|_| ShareCacheError::Io)
-}
-
-/// Put the store files installed in `staged` in the place of the replica of `id`: close the
-/// store, move its files aside, move the staged files in, and open the replica. The old files
-/// are removed once the new store is open. A failed move opens the old replica again. Startup
-/// calls it before the node serves (`log_sync` catch-up), so no request holds the store it closes.
-pub(crate) async fn install_replica(host: &Host, id: &Id, staged: &Path) -> Result<Arc<FoldDB>> {
-    let data = store_dirs(&host.home, id)?;
-    let old = data.with_file_name(format!("{REPLICA}.old"));
-    let mut open = host.received.lock().await;
-    if let Some(store) = open.remove(id.as_str()) {
-        let _ = store.shutdown().await;
-    }
-    let swapped = crate::host::owned::swap_in(&data, &old, staged);
-    let store = open_receiver(host, id).await?;
-    open.insert(id.as_str().to_owned(), Arc::clone(&store));
-    drop(open);
-    if let Err(error) = swapped {
-        tracing::warn!(target: "lastdbd::log_sync", %error, "the restored replica could not be moved in");
-        return Err(ShareCacheError::Io);
-    }
-    let _ = fs::remove_dir_all(&old);
-    Ok(store)
+/// The directory of the replica store of `id`. Nothing is created.
+pub(crate) fn replica_dir(home: &Path, id: &Id) -> Result<PathBuf> {
+    let home = home
+        .canonicalize()
+        .map_err(|_| ShareCacheError::Unavailable)?;
+    Ok(home
+        .join(MANAGED_SHARE_DIRECTORY)
+        .join(id.as_str())
+        .join(REPLICA))
 }
 
 async fn open_receiver(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {

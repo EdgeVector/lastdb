@@ -157,8 +157,6 @@ fn serve_node(
     sock_path: Option<PathBuf>,
 ) -> Result<(), String> {
     let data_dir = home.join("data");
-    // A start that installed a snapshot for the personal store moves it in before the store opens.
-    log_sync::move_personal_snapshot_in(home)?;
     let host = Arc::new(rt.block_on(Host::boot(home))?);
     // A database that is behind what the relay kept catches up before anything is served.
     // The work runs on a runtime thread: its futures are too deep for the stack of this one.
@@ -169,7 +167,7 @@ fn serve_node(
     rt.block_on(caught_up)
         .map_err(|error| format!("the catch-up at start stopped: {error}"))?;
     if lastdb_node::soft_restart::requested() {
-        // The personal store's snapshot is installed and moves in while no host is up: close
+        // A snapshot is installed beside a store and moves in before that store opens: close
         // every store, and `main` runs the program again in place.
         let _ = rt.block_on(host.shutdown_received_databases());
         let _ = rt.block_on(host.shutdown_owned_databases());

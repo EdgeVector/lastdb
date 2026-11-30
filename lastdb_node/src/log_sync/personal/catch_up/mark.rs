@@ -117,8 +117,26 @@ pub(super) fn read_mark(home: &Path, database_id: &str) -> Result<Option<Mark>, 
 
 pub(super) fn write_mark(home: &Path, database_id: &str, mark: &Mark) -> Result<(), String> {
     let bytes = serde_json::to_vec(mark).map_err(|_| "cannot encode the catch-up mark")?;
-    disk::write_private(&file_of(home, database_id, MARK), &bytes)
-        .map_err(|error| format!("the catch-up mark of this database cannot be written: {error}"))
+    disk::write_private(&file_of(home, database_id, MARK), &bytes).map_err(|error| {
+        format!("the catch-up mark of this database cannot be written: {error}")
+    })?;
+    let phase = match mark {
+        Mark::Behind { .. } => "behind",
+        Mark::Replacing { .. } => "replacing",
+        Mark::Applying { .. } => "applying",
+    };
+    say(database_id, phase);
+    Ok(())
+}
+
+/// Say on standard output where the catch-up of a database stands, as the restart in place is
+/// said: one line for each change of the mark. The log of the node carries no message text.
+fn say(database_id: &str, phase: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(
+        std::io::stdout().lock(),
+        "lastdbd: catch-up of {database_id}: {phase}"
+    );
 }
 
 /// How long ago the mark of the database was written. `None` when there is none.
@@ -129,22 +147,12 @@ pub(super) fn age(home: &Path, database_id: &str) -> Option<std::time::Duration>
         .and_then(|at| at.elapsed().ok())
 }
 
-/// Write the mark again as it is, so its age starts now.
-pub(super) fn touch(home: &Path, database_id: &str) -> Result<(), String> {
-    let path = file_of(home, database_id, MARK);
-    let bytes = disk::read_limited(&path, MARK_LIMIT)
-        .ok()
-        .flatten()
-        .ok_or("the catch-up mark of this database cannot be read")?;
-    disk::write_private(&path, &bytes)
-        .map_err(|error| format!("the catch-up mark of this database cannot be written: {error}"))
-}
-
 /// The catch-up ended: the mark goes, then what was kept for it.
 pub(super) fn clear(home: &Path, database_id: &str) -> Result<(), String> {
     disk::remove_private(&file_of(home, database_id, MARK)).map_err(|error| {
         format!("the catch-up mark of this database cannot be removed: {error}")
     })?;
     let _ = manifest::remove_tree(&file_of(home, database_id, KEPT));
+    say(database_id, "done");
     Ok(())
 }

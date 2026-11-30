@@ -8,10 +8,17 @@
 //! they were signed with. It is the same for a device that fell behind, a new owner device and
 //! a new member. The design is `docs/designs/catch-up-at-startup.md`.
 //!
-//! The store is replaced only while the node does not serve: [`start`] runs for each database
-//! before the sockets open. A turn of a running node that finds the database behind leaves a
-//! mark and asks for a soft restart at once ([`note_behind`], `crate::soft_restart`): the node
-//! stops cleanly and starts again in place, and that start catches the database up.
+//! Every database takes these steps, with this code: the personal database, a shared database
+//! this node owns and one it received. A kind gives only the folder of its store ([`Place`])
+//! and how its `SyncDatabase` is built.
+//!
+//! The store is replaced only while no store is open on it. [`start`] runs for each database
+//! before the sockets open: it installs the snapshot beside the store, keeps the own stream,
+//! and asks for a soft restart (`crate::soft_restart`). The start that follows moves the
+//! installed files in before it opens the store (`crate::snapshot_move`), and adopts them
+//! after. A turn of a running node that finds the database behind leaves a mark and asks for a
+//! soft restart at once ([`note_behind`]): the node stops cleanly and starts again in place,
+//! and that start catches the database up.
 //!
 //! A start that cannot catch a database up leaves the cause and the time in the mark, and the
 //! node serves the store it has. A running node asks for no further restart for that mark
@@ -26,7 +33,8 @@
 //! 2. Keep this device's own stream beside the mark: the newest entry it signed, the position
 //!    the relay confirmed, each unsent entry with its sealed file, and a member's rows of its
 //!    own proposals. Then the mark says `replacing`.
-//! 3. Close the store, move its files aside, move the installed files in, and open the store.
+//! 3. Mark the move as begun and restart in place. The next start moves the marker, `disk-run`
+//!    and `disk-cas` of the installed files into the store's folder before the store opens.
 //! 4. Adopt: the store takes an author stream of its own, must hold exactly the snapshot's
 //!    positions, and holds the kept stream again (`adopt_restored_snapshot`). Then the mark
 //!    says `applying`.
@@ -35,29 +43,28 @@
 //!    mark goes. The normal sender sends the spool in the next turn.
 //!
 //! A stop at any point leaves the mark, and the next start goes on: from `behind` it starts
-//! again, from `replacing` it installs the snapshot again and adopts with the kept stream, and
-//! from `applying` it reads on. An unsent entry is in the old store or beside the mark until
-//! the restored store holds it.
+//! again; from `replacing` it adopts when the move began (the open finished the move), and
+//! starts again when it did not (the store is the old one, and it is the truth); from
+//! `applying` it reads on. An unsent entry is in the old store or beside the mark until the
+//! restored store holds it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::snapshot_entry::SnapshotStream;
 use super::snapshot_manifest as manifest;
-use super::snapshot_restore::{install_database_snapshot, SnapshotBase};
+use super::snapshot_restore::install_database_snapshot;
 use super::{incoming, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, BEHIND_THE_TRIM};
-use crate::registered_share::RegisteredShare;
 
 mod keep;
 mod mark;
 mod replace;
 use keep::keep;
-use mark::{clear, now_ms, read_mark, write_mark, Mark, Own};
-pub(super) use replace::move_in;
-use replace::{adopt_and_apply, apply_own, replace, staging};
+use mark::{clear, now_ms, read_mark, write_mark, Mark};
+use replace::{adopt_and_apply, apply_own, hand_over};
 
 /// How long a start waits for the relay to say whether a database is behind.
 const ASK: Duration = Duration::from_secs(5);
@@ -67,15 +74,18 @@ const RETRY: Duration = Duration::from_secs(600);
 /// What the mark says when a start ended without a cause of its own.
 const UNFINISHED: &str = "the start did not finish the catch-up of this database";
 
-/// Where the store of a database lives on this node.
-#[derive(Clone, Copy)]
-pub(super) enum Place<'a> {
-    /// The personal database: the host's own store.
-    Personal,
-    /// A shared database this node owns.
-    Owned,
-    /// A shared database this node received: its replica.
-    Member(&'a RegisteredShare),
+/// Where the store of a database lives on this node. It is the one thing the catch-up takes
+/// from the kind of the database.
+pub(super) struct Place {
+    /// The folder of the store.
+    pub(super) store: PathBuf,
+}
+
+impl Place {
+    /// The folder the snapshot is installed in, beside the store.
+    fn staging(&self) -> PathBuf {
+        crate::snapshot_move::staging_of(&self.store)
+    }
 }
 
 /// True when `error`, of a turn of a database, is a read behind what the relay kept.
@@ -166,51 +176,42 @@ pub(super) async fn start(
     host: &Arc<Host>,
     client: &RelayClient,
     target: Arc<SyncDatabase>,
-    place: Place<'_>,
+    place: &Place,
     ask: &mut bool,
 ) -> Result<(), String> {
     let home = &host.home;
     let id = target.database_id.clone();
     let ctx = Ctx { host, target };
-    let found = read_mark(home, &id)?;
-    if let Some(Mark::Behind { .. }) = &found {
-        // A start that stops before it ends leaves a cause, so the running node does not
-        // restart for this mark again at once.
-        let mark = Mark::Behind {
-            cause: Some(UNFINISHED.to_owned()),
-            at_ms: now_ms(),
-        };
-        write_mark(home, &id, &mark)?;
-    } else if let Some(Mark::Replacing { .. }) = &found {
-        // This try starts now: a running node waits `RETRY` from here before it asks again.
-        mark::touch(home, &id)?;
-    }
-    let kept = match found {
+    // A mark that says `replacing` while the installed files still wait beside the store: the
+    // move did not begin, so the store is the old one. It is the truth, and the catch-up
+    // starts again from it.
+    let found = match read_mark(home, &id)? {
+        Some(Mark::Replacing { base, .. }) if base.is_none() || place.staging().exists() => {
+            Some(Mark::Behind {
+                cause: None,
+                at_ms: now_ms(),
+            })
+        }
+        found => found,
+    };
+    match found {
         Some(Mark::Applying { through }) => match apply_own(&ctx, client, through).await {
-            Err(error) if behind(&error) => None,
+            // A newer snapshot passed this store too. Its own stream is whole in it.
+            Err(error) if behind(&error) => {}
             done => return done.and_then(|()| clear(home, &id)),
         },
-        Some(Mark::Replacing { own, base }) => {
-            let staged = staging(host, &id, place)?;
-            match base {
-                // The moves are done: the store holds the snapshot.
-                Some(base) if !staged.exists() => {
-                    return adopt_and_apply(&ctx, client, &base, own).await;
-                }
-                // The personal store's snapshot is installed and waits for the move.
-                Some(base) if matches!(place, Place::Personal) => {
-                    return replace(host, client, ctx, place, &base, own).await;
-                }
-                _ => Some(own),
-            }
-        }
-        Some(Mark::Behind { .. }) => None,
+        // The open of the store moved the installed files in: the store holds the snapshot.
+        Some(Mark::Replacing {
+            own,
+            base: Some(base),
+        }) => return adopt_and_apply(&ctx, client, &base, own).await,
+        Some(Mark::Replacing { .. } | Mark::Behind { .. }) => {}
         None => {
             if !*ask {
                 return Ok(());
             }
             match tokio::time::timeout(ASK, incoming::reads_behind(&ctx, client)).await {
-                Ok(Ok(true)) => None,
+                Ok(Ok(true)) => {}
                 Ok(_) => return Ok(()),
                 Err(_) => {
                     *ask = false;
@@ -218,35 +219,31 @@ pub(super) async fn start(
                 }
             }
         }
+    }
+    // A start that stops before it ends leaves a cause, so the running node does not restart
+    // for this mark again at once.
+    let unfinished = Mark::Behind {
+        cause: Some(UNFINISHED.to_owned()),
+        at_ms: now_ms(),
     };
-    let replacing = kept.is_some();
-    let (base, own) = match prepare(&ctx, client, place, kept).await {
-        Ok(prepared) => prepared,
-        Err(cause) => {
-            if !replacing {
-                // The store is the one the node had. It serves it, and the mark says why.
-                let mark = Mark::Behind {
-                    cause: Some(cause.clone()),
-                    at_ms: now_ms(),
-                };
-                write_mark(home, &id, &mark)?;
-            }
-            return Err(cause);
-        }
-    };
-    replace(host, client, ctx, place, &base, own).await
+    write_mark(home, &id, &unfinished)?;
+    if let Err(cause) = prepare(&ctx, client, place).await {
+        // The store is the one the node had. It serves it, and the mark says why.
+        let mark = Mark::Behind {
+            cause: Some(cause.clone()),
+            at_ms: now_ms(),
+        };
+        write_mark(home, &id, &mark)?;
+        return Err(cause);
+    }
+    hand_over(home, &id, place)
 }
 
-/// Steps 1 and 2: install the newest snapshot beside the store, and keep the own stream.
-/// `kept` is the stream an earlier start kept.
-async fn prepare(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    place: Place<'_>,
-    kept: Option<Option<Own>>,
-) -> Result<(SnapshotBase, Option<Own>), String> {
+/// Steps 1 and 2: install the newest snapshot beside the store, and keep the own stream. Then
+/// the mark says `replacing`.
+async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(), String> {
     let (home, id) = (&ctx.host.home, ctx.database_id.as_str());
-    let staged = staging(ctx.host, id, place)?;
+    let staged = place.staging();
     manifest::remove_tree(&staged)
         .map_err(|error| format!("remove an earlier restore of this database: {error}"))?;
     let mut streams = client.streams(id, &ctx.publisher_hex).await?;
@@ -258,22 +255,13 @@ async fn prepare(
             "{BEHIND_THE_TRIM}: the relay holds no snapshot of this database"
         ));
     };
-    let own = if let Some(own) = kept {
-        own
-    } else {
-        if ctx.node_hex != ctx.publisher_hex {
-            streams.extend(client.streams(id, &ctx.node_hex).await?);
-        }
-        let relay = streams
-            .iter()
-            .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex));
-        keep(ctx, relay).await?
-    };
-    let mark = Mark::Replacing {
-        own: own.clone(),
-        base: Some(Box::new(base.clone())),
-    };
-    write_mark(home, id, &mark)?;
+    if ctx.node_hex != ctx.publisher_hex {
+        streams.extend(client.streams(id, &ctx.node_hex).await?);
+    }
+    let relay = streams
+        .iter()
+        .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex));
+    let own = keep(ctx, relay).await?;
     if let Some(own) = &own {
         let covered = base.through_of(&ctx.own_stream).unwrap_or(0);
         if covered > own.head.seq {
@@ -284,5 +272,9 @@ async fn prepare(
             ));
         }
     }
-    Ok((base, own))
+    let mark = Mark::Replacing {
+        own,
+        base: Some(Box::new(base)),
+    };
+    write_mark(home, id, &mark)
 }

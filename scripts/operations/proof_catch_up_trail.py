@@ -1,0 +1,53 @@
+"""What one catch-up leaves in the log of a node, and the rule that it is the same for every database.
+
+A node prints one line when the catch-up mark of a database changes (`lastdbd: catch-up of <database>:
+<phase>`) and one line each time it re-launches itself in place. The personal database, a shared database
+the node owns and one it received take the same steps with the same code, so a device of each kind in the
+same case must leave the same phases and the same number of re-launches. `side_by_side` prints them next
+to each other and fails when one differs from another or from `EXPECTED`. The shared proof and the personal
+proof are separate jobs: both hold their devices to `EXPECTED`, so the kinds are equal across the jobs too.
+"""
+import re
+
+from record_runs import require
+
+RESTARTING = "lastdbd: restarting in place"
+PHASE = re.compile(r"lastdbd: catch-up of ([0-9a-f]+): ([a-z]+)")
+CAUGHT_UP = ["behind", "replacing", "applying", "done"]
+# case -> (the phases of the mark in order, the re-launches in place).
+EXPECTED = {
+    # A device that was stopped when it fell behind, with one unsent entry: its start installs the
+    # snapshot and re-launches once, so the files move in before the store opens.
+    "stopped": (CAUGHT_UP, 1),
+    # A running device with one unsent entry: one re-launch when it reads behind, one for the move.
+    "running": (CAUGHT_UP, 2),
+    # A device that joined a database after a sweep: it signed nothing, so there is nothing to apply.
+    "joined": (["behind", "replacing", "done"], 2),
+}
+
+
+def position(log):
+    """Where the log of a node ends now, in bytes."""
+    return log.stat().st_size if log.is_file() else 0
+
+
+def trail(log, start, database):
+    """The phases of the mark of `database` and the re-launches in the log after `start`."""
+    text = log.read_bytes()[start:].decode(errors="replace")
+    phases = []
+    for found, phase in PHASE.findall(text):
+        if found == database and phases[-1:] != [phase]:
+            phases.append(phase)
+    return {"phases": phases, "relaunches": text.count(RESTARTING)}
+
+
+def side_by_side(case, rows):
+    """Print the trail of each device of `case` next to the others; fail when they are not the same."""
+    phases, relaunches = EXPECTED[case]
+    print(f"catch-up, {case} and behind (expected: {' > '.join(phases)}; {relaunches} re-launch(es)):", flush=True)
+    for label, row in rows.items():
+        print(f"  {label:<44} {' > '.join(row['phases']):<40} re-launches {row['relaunches']}", flush=True)
+    for label, row in rows.items():
+        require(row == {"phases": phases, "relaunches": relaunches},
+                f"{label} did not catch up as every database does ({case}): {row!r}")
+    return rows
