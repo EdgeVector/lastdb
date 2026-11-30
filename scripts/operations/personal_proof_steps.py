@@ -12,6 +12,28 @@ from record_runs import RANGED, definition, held, require, system_seed
 import v1_records as v1
 
 
+# 2b. The writer of a record -----------------------------------------------------------------
+
+def records_show_their_writer(relay, a, b):
+    """2b. A record of the personal database names its writer, as a record of any database does."""
+    writers = [path.parent.name for path in (relay.data / "logs").glob(f"{a.database}/*/{a.device_id()}")]
+    require(len(writers) == 1, f"the relay holds A's stream under {len(writers)} writers")
+    owner = writers[0]
+
+    def authors(device):
+        points = [v1.point(ALPHA, {"hash": key}) for key in device.keys(ALPHA)]
+        rows = v1.flat_records(v1.read_all(device.node, points))
+        require(rows, f"{device.name} holds no record to show a writer")
+        return {(row.get("created_by"), row.get("updated_by")) for row in rows}
+
+    for device in (a, b):
+        found = authors(device)
+        require(found == {(owner, owner)}, f"{device.name}: records name {found!r}, not the owner {owner}")
+    print("2b. every record names the owner's node key in created_by and updated_by, on the device that "
+          "wrote it and on the one that restored", flush=True)
+    return {"writer": owner}
+
+
 # 1. Writes ---------------------------------------------------------------------------------
 
 def single_and_batched_writes(a, relay, state):

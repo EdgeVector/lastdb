@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use mutation_log::entry_hash;
 
-use super::super::database::GrantSource;
 use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::{adopt, SnapshotBase};
 use super::super::snapshot_state::file_of;
@@ -161,14 +160,8 @@ async fn apply_own(
     client: &RelayClient,
     through: u64,
 ) -> Result<Option<(u64, u64)>, String> {
-    let streams = match ctx.grants {
-        GrantSource::StoreRows => incoming::run_shared(ctx, client, true).await?.1,
-        GrantSource::OwnerOnly => {
-            let streams = client.streams(&ctx.database_id, &ctx.node_hex).await?;
-            incoming::run(ctx, client, &streams, true).await?;
-            streams
-        }
-    };
+    let (streams, applied) = incoming::receive(ctx, client, true).await?;
+    applied?;
     let relay = streams
         .iter()
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex))
