@@ -335,9 +335,12 @@ Each is settled by reading the code or by the CI proof of the step that depends 
   the Exemem DEV relay one listing for a database with 26 such members did not end within 5
   seconds at a start; its length was not measured. One call that lists every writer exists
   for the owner's sweep only.
-- Whether the Mac's service entry stays healthy after a re-launch in place. CI runs on Linux
-  and shows only that the process ID does not change. The socket files do come back: the
-  shared database proof reads and writes through them after each re-launch.
+- Settled: the Mac's service entry stays the same job after a re-launch in place. A hosted
+  Mac installs a second personal device with `lastdb service install` as the LaunchAgent
+  `com.edgevector.lastdbd`, lets it fall behind and restart in place, and asks launchd:
+  the job is `running` with the process ID it had, the daemon reports the same process ID
+  and start time, and the sockets answer (`scripts/operations/macos_soft_restart_proof.py`,
+  job "soft restart of a LaunchAgent" of `log-sync-proofs.yml`). The job is not a merge gate.
 - Whether records that point at a file by its path (`local-file-refs.json`) stay valid.
 - What an app that follows the list of changes sees after the catch-up. The new store has a new
   change-list ID, which is the documented restart signal.
