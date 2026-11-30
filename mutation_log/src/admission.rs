@@ -32,6 +32,9 @@ use crate::kinds::{Role, StreamKind};
 pub enum Operation<'a> {
     /// Deposit one signed entry (`log.append` of entries).
     Deposit(&'a SignedEntry),
+    /// Deposit a proposal that the caller has not signed yet: what a node asks before it signs
+    /// or sends one. The answer is the one `Deposit` gives for that proposal.
+    Propose,
     /// Deposit a log segment (`log.append` of a segment).
     DepositSegment,
     /// Read the log or a blob (`log.read`, `log.streams` of one writer, `blob.get`, `blob.list`).
@@ -88,6 +91,7 @@ pub fn admit(
             body.stream == StreamKind::Proposal && may_propose(role)
         }
         Operation::Deposit(_) => false,
+        Operation::Propose => may_propose(role),
         Operation::Read => grants.may_read_at(caller, at_ms),
         Operation::BlobPut => role == Some(Role::Write),
         Operation::DepositSegment

@@ -129,7 +129,7 @@ State on 2026-11-30, after lastdb #2012, #2014 and #2015, exemem-infra #1049 and
 | Layer | Uses the one definition? |
 |---|---|
 | The node, deciding what counts | Yes |
-| The node, deciding whether it may propose on a received database | Yes: the role from the grant book (`may_propose`, the rule `admit` asks) and nothing beside it (#2015) |
+| The node, deciding whether it may propose on a received database | Yes: it asks `mutation_log::admit` (`Operation::Propose`) with the birth owner and the grant book, before it signs a proposal (`log_sync/proposal.rs`) and before it sends its spool (`log_sync/personal/shared_send.rs`). Nothing beside it decides (#2015) |
 | The node's grant book | Yes |
 | The reference relay, deciding who may deposit, read and delete | Yes: `mutation_log::admit`, the one admission function, for every operation (#2012). Its own copy is deleted |
 | ExeMem, checking a grant's signature | Yes: it builds against LastDB's `mutation_log` |

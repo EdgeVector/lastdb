@@ -8,7 +8,7 @@
 //! sends wait for 30 seconds or until the grants change, and the turn does not
 //! fail, so the other databases keep their pace.
 
-use mutation_log::NodeKey;
+use mutation_log::{admit, NodeKey, Operation};
 
 use super::{cited, outgoing, Ctx};
 use crate::host::cloud_sync::BlockedUploadStatus;
@@ -38,10 +38,11 @@ pub(super) async fn member(
         return Ok(());
     }
     let node = NodeKey::from_bytes(ctx.host.keypair.public_key_bytes());
-    let role = book
-        .state()
-        .role_at(&node, crate::log_sync::chain_grant::now_ms());
-    if !mutation_log::may_propose(role) {
+    let owner = cited::birth(&ctx.store)
+        .await?
+        .map(|birth| birth.header().node_key);
+    let now = crate::log_sync::chain_grant::now_ms();
+    if admit(&node, owner.as_ref(), book.state(), now, Operation::Propose).is_err() {
         let message = cannot_deposit(pending, status.acked + 1);
         ctx.host.cloud_sync.record_upload(
             id,
