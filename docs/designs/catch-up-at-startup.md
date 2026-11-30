@@ -218,8 +218,9 @@ Considered and dropped on the way:
 Each is settled by reading the code or by the CI proof of the step that depends on it.
 
 - How long startup and catch-up take on a large home.
-- Whether the Mac's service entry stays healthy after a re-launch in place, and whether the
-  socket files come back cleanly.
+- Whether the Mac's service entry stays healthy after a re-launch in place. CI runs on Linux
+  and shows only that the process ID does not change. The socket files do come back: the
+  shared database proof reads and writes through them after each re-launch.
 - Whether records that point at a file by its path (`local-file-refs.json`) stay valid.
 - What an app that follows the list of changes sees after the catch-up. The new store has a new
   change-list ID, which is the documented restart signal.
@@ -238,7 +239,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 | Step | Change | Proof | Status |
 |---|---|---|---|
 | 1 | A restored store keeps the device's own stream. The startup step for owned and received shared stores. Delete the in-process swap (`replace_store`, `replace_replica`, the swap in `shared_restore.rs`) and the refusal | `shared_database_proof`: a member that proposed, and a second owner device that wrote, each stopped and behind at restart. Same home and device ID, records equal the owner's, the unsent change arrives and is decided, the numbering continues | Done (#2007) |
-| 2 | The running device: mark, soft restart at once (`lastdb_node/src/soft_restart.rs`), the guard of section 5 | The re-launch itself: same process, sockets back, apps reconnect, arguments and environment carried. For shared databases end to end: a running member and a running second owner device fall behind, re-launch themselves and catch up. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Not started |
+| 2 | The running device: mark, soft restart at once (`lastdb_node/src/soft_restart.rs`), the guard of section 5 | The re-launch itself: same process, sockets back, apps reconnect, arguments and environment carried. For shared databases end to end: a running member and a running second owner device fall behind, re-launch themselves and catch up. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Done (#2007) |
 | 3 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: a second personal device, stopped and behind, and running and behind | Not started |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 
