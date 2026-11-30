@@ -13,6 +13,8 @@ and kept its own stream (the node prints `replacing`), so B cannot read its own 
 - The relay comes back. The next turn reads B's entry back and applies the unsent one: B holds every
   write, the status and the mark are gone, B equals A, and its stream goes on with the next numbers.
 """
+import time
+
 from personal_proof_catch_up import (
     RESTARTING, SERVING, log_count, mark_of, pushed_behind, quiet, record_key, stream_head)
 from personal_proof_gate import Gate
@@ -56,13 +58,17 @@ def cut_off_while_applying(relay, a, b, state):
             and status.get("own_through") == head + 2 and "HTTP 503" in status["cause"],
             f"B's status does not say that it serves without its own writes because the relay is away: {status!r}")
     require('"phase":"applying"' in str(mark_of(b, database)), f"B's mark: {mark_of(b, database)!r}")
-    # The node serves: it takes a write and reads it.
+    # A turn that could not read when the relay came back may have sent the unsent write before the
+    # node learned that it is behind. Nothing is sent from here on. The node serves: it takes a write and reads it.
+    during = stream_head(relay, database, device)
+    require(during in (head + 1, head + 2), f"B's stream on the relay is at {during}, expected {head + 1} or {head + 2}")
     b.write([create(ALPHA, "from-b-while-applying", "written-while-the-relay-is-away")])
     expect(state, ALPHA, "from-b-while-applying", "written-while-the-relay-is-away")
     now = b.snapshot()
     key = record_key("from-b-while-applying")
     require(now.get(key) == state[key], "B does not hold the write it took while it waited for the relay")
-    require(stream_head(relay, database, device) == head + 1, "an entry of B reached the relay while the gate was shut")
+    time.sleep(5)
+    require(stream_head(relay, database, device) == during, "an entry of B reached the relay while the gate was shut")
 
     gate.open = True
     wait("B to hold what A holds and A to hold B's writes", lambda: quiet(lambda: converged((a, b), state)))
@@ -83,10 +89,10 @@ def cut_off_while_applying(relay, a, b, state):
     require(stream_head(relay, database, device) == head + 4,
             f"B's stream is at {stream_head(relay, database, device)}, expected {head + 4}")
     print(f"16d. B lost the relay after it installed snapshot {report['snapshot_seq']} (its stream through {head} in "
-          f"the snapshot, through {head + 1} on the relay, one write unsent). It served the snapshot without its two "
+          f"the snapshot, through {during} on the relay, signed through {head + 2}). It served the snapshot without its two "
           f"writes ({held!r}) and said so: {status!r}. It took a write meanwhile. When the relay came back, a turn "
-          f"read its entry {head + 1} back and applied {head + 2}: it equals A, and its stream went on to {head + 4}",
+          f"read back and applied its entries through {head + 2}: it equals A, and its stream went on to {head + 4}",
           flush=True)
     return {"snapshot_seq": report["snapshot_seq"], "snapshot_holds_own_through": head,
-            "relay_held_own_through": head + 1, "served_without": held, "status": status,
+            "relay_held_own_through": during, "served_without": held, "status": status,
             "stream_after": head + 4, "catch_up": caught_up}

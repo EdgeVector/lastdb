@@ -109,12 +109,16 @@ def prove_cut_off(pub, b, pub3, nodes, kit, relay):
             f"the third publisher device, cut off, holds a write the snapshot does not hold: {without!r}")
     known_as = {"sent": b.status(sent), "unsent": b.status(unsent)}
     require(known_as == {"sent": "submitted", "unsent": "submitted"}, f"B lost a proposal of its own: {known_as!r}")
+    # A turn that could not read when the relay came back the first time may have sent the entry that
+    # was unsent then, before the node learned that it is behind. Nothing is sent from here on.
+    during = {device.name: stream_head(relay, device, pub.db) for device in cut}
     write(pub3, kit.schema, "w10w", "pub3-while-the-relay-is-away")
     require(note(pub3, "w10w") == "pub3-while-the-relay-is-away",
             "the third publisher device does not hold the write it took while it waited for the relay")
-    time.sleep(3)
-    require({device.name: stream_head(relay, device, pub.db) for device in cut} == before,
-            f"an entry reached the relay while the gates were shut: {before!r}")
+    time.sleep(5)
+    now = {device.name: stream_head(relay, device, pub.db) for device in cut}
+    require(now == during and all(before[name] <= now[name] <= before[name] + 1 for name in now),
+            f"an entry reached the relay while the gates were shut: {before!r}, then {during!r}, then {now!r}")
 
     for gate in gates.values():
         gate.open = True
@@ -148,11 +152,11 @@ def prove_cut_off(pub, b, pub3, nodes, kit, relay):
             "a node started again after the relay came back")
     require({device.name: device_id(device) for device in cut} == devices, "a device id changed")
     print(f"8i. member B and the third publisher device lost the relay after they installed snapshot {seq} (their "
-          f"streams through {floor} in the snapshot, through {before} on the relay, one entry unsent each). Each "
+          f"streams through {floor} in the snapshot, through {during} on the relay, one more entry signed each). Each "
           f"served the snapshot and said so: {status!r}. The third publisher device did not hold its two writes "
           f"({without!r}) and took one more; B knew its proposals as {known_as!r}. When the relay came back, a turn "
           f"of each read its entry back and applied the unsent one: streams on the relay then {arrived}, after the "
           f"next {after}; every node holds every record", flush=True)
-    return {"snapshot_seq": seq, "snapshot_holds_own_through": floor, "relay_held_own_through": before,
+    return {"snapshot_seq": seq, "snapshot_holds_own_through": floor, "relay_held_own_through": during,
             "status": status, "served_without": without, "proposals_known_as": known_as,
             "stream_after": after, "catch_up": rows}
