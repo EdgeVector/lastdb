@@ -1,0 +1,100 @@
+//! A database whose birth this node did not learn yet waits, and its store is not open.
+//!
+//! The rule is the same for every database: its store opens once this node holds its birth.
+//! A database this node made holds it from the start. One it joins (a database of this owner
+//! by id, or one a link gave) learns it from the relay. While the relay cannot be reached, or
+//! lets this node read no birth because the owner made no grant yet, the database is in the
+//! table of the node with that cause and a request to it is refused with it. Each turn of
+//! the sync loop asks again ([`open_waiting`]). When the relay gives the birth, the newest
+//! snapshot of the database is installed before the store opens for the first time
+//! (`personal::catch_up::join`), so the node never restarts in place for a join.
+
+use std::io::Write as _;
+
+use mutation_log::NodeKey;
+
+use super::personal::{self, Asked};
+use super::relay::RelayClient;
+use crate::host::Host;
+
+/// What became of a database that waited.
+pub(crate) enum Waited {
+    /// Its store is open, and it answers requests.
+    Open,
+    /// It still waits. The table holds the cause.
+    Waits,
+    /// This node learned its birth, and its store did not open. The table holds the cause.
+    Failed(String),
+}
+
+/// One at a time: a request that joins a database and the sync loop both come here.
+static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Ask the relay for the birth of the waiting database `database_id`, and open its store when
+/// the relay gives it. A request that joins a database calls it once, and the sync loop calls
+/// it each turn. It does nothing for a database that does not wait.
+pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
+    let _one = OPENING.lock().await;
+    let Some(entry) = host.databases.waiting_entry(database_id) else {
+        return match host.databases.get(database_id) {
+            Some(_) => Waited::Open,
+            None => Waited::Failed("its store is not open on this node".to_owned()),
+        };
+    };
+    let owner = entry.owner_hex(NodeKey::from_bytes(host.keypair.public_key_bytes()));
+    let asked = match client_of(host) {
+        Ok(client) => personal::prepare_join(host, &client, database_id, &owner, &entry.folder)
+            .await
+            .map(|asked| (client, asked)),
+        Err(error) => Err(error),
+    };
+    let (client, snapshot) = match asked {
+        Ok((client, Asked::Opens { snapshot })) => (client, snapshot),
+        Ok((_, Asked::Waits(cause))) => {
+            host.databases.still_waits(database_id, cause);
+            return Waited::Waits;
+        }
+        Err(error) => {
+            let cause = format!("waiting for the relay: {error}");
+            host.databases.still_waits(database_id, cause);
+            return Waited::Waits;
+        }
+    };
+    // The store opens on the snapshot before it is adopted. No request reaches it until
+    // then: the node serves, so the table holds the database back.
+    if snapshot {
+        host.databases.hold(database_id);
+    }
+    let folder = entry.folder.clone();
+    if let Err(error) = host.install(entry).await {
+        tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "a database this node joined did not open");
+        if snapshot {
+            personal::abandon_join(host, database_id, &folder);
+        }
+        host.databases.release(database_id);
+        host.databases.fail(database_id, error.clone());
+        return Waited::Failed(error);
+    }
+    if snapshot {
+        // Adopt the snapshot, and wait for the alternate-key lookups, as after any catch-up.
+        personal::start_joined(host, &client, database_id).await;
+    }
+    host.databases.release(database_id);
+    let _ = writeln!(
+        std::io::stdout().lock(),
+        "lastdbd: database {database_id} opens to requests"
+    );
+    Waited::Open
+}
+
+/// Open every database of the node that waits and whose birth the relay gives now.
+pub(super) async fn open_all_waiting(host: &Host) {
+    for waiting in host.databases.waiting() {
+        Box::pin(open_waiting(host, &waiting.id)).await;
+    }
+}
+
+fn client_of(host: &Host) -> Result<RelayClient, String> {
+    let base = super::relay_base_url(&host.home).ok_or("cloud sync is not connected")?;
+    RelayClient::for_host(host, &base)
+}

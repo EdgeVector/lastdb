@@ -167,6 +167,7 @@ fn status_route(ctx: &AccessContext, host: &Host) -> UdsResponse {
         "databases": {
             "open": open,
             "unavailable": unavailable,
+            "waiting": host.waiting_databases(),
             "registry_error": host.databases.listing_error(),
         },
     });

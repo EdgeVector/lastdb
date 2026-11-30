@@ -134,6 +134,12 @@ impl Host {
         let databases = databases::Table::new(owned.default_id(), listing_error);
         for (id, entry) in listed {
             let opened = match entry {
+                // This node did not learn the birth of the database yet: its store opens in
+                // the turn that learns it.
+                Ok(entry) if !entry.holds_birth(home) => {
+                    databases.wait(entry, databases::NOT_ASKED);
+                    continue;
+                }
                 Ok(entry) => databases::open(home, &keypair, entry, signed_restore)
                     .await
                     .map_err(|error| error.at_start(home)),
@@ -220,6 +226,11 @@ impl Host {
     /// How many databases are open, and each one whose store did not open.
     pub fn database_counts(&self) -> (usize, Vec<databases::Unavailable>) {
         (self.databases.all().len(), self.databases.unavailable())
+    }
+
+    /// Each database that waits for its birth, with the cause: its store is not open yet.
+    pub fn waiting_databases(&self) -> Vec<databases::Unavailable> {
+        self.databases.waiting()
     }
 
     /// The folder of every store this host holds open.

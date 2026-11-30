@@ -62,7 +62,8 @@ pub(crate) fn warm_set_line(warm: &Value) -> Option<String> {
 }
 
 /// The database lines of `lastdb status`, from `databases` of `/api/status`: how many are
-/// open, and each one whose store did not open, with the cause. The node serves the others.
+/// open, each one whose store did not open, with the cause, and each one that waits for its
+/// birth. The node serves the others.
 fn database_lines(databases: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(open) = databases["open"].as_u64() {
@@ -71,6 +72,13 @@ fn database_lines(databases: &Value) -> Vec<String> {
     for database in databases["unavailable"].as_array().into_iter().flatten() {
         lines.push(format!(
             "Database {} is unavailable: {}",
+            database["id"].as_str().unwrap_or("?"),
+            database["error"].as_str().unwrap_or("?")
+        ));
+    }
+    for database in databases["waiting"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "Database {} is not open yet: {}",
             database["id"].as_str().unwrap_or("?"),
             database["error"].as_str().unwrap_or("?")
         ));

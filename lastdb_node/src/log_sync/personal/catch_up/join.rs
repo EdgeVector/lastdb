@@ -10,7 +10,10 @@
 //! joins by id and for a member that accepts a link: the caller gives the owner and the
 //! folder.
 //!
-//! When the relay cannot be reached, holds no birth or holds no snapshot, nothing is
+//! The store of a database opens only once this node learned its birth. While the relay
+//! cannot be reached, or gives this node no birth it may read (the owner made no grant
+//! yet), the database waits in the table of the node with the cause, and each turn asks
+//! again ([`Asked::Waits`]). When the relay holds the birth and no snapshot, nothing is
 //! written: the store opens empty and reads the streams from their first entries.
 
 use std::path::Path;
@@ -27,30 +30,47 @@ use super::mark::{read_mark, write_mark, Mark, MARK};
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
 
-/// Install the newest snapshot of `database_id`, whose owner is `owner` (hex), beside
-/// `store`, where no store is yet. `Ok(true)`: the open of the store moves it in, and the
-/// startup step of the database adopts it. `Ok(false)`: there is nothing to install.
+/// What the relay said of a database that waits for its birth.
+pub(in crate::log_sync) enum Asked {
+    /// This node cannot learn the birth now, and why. The store stays closed.
+    Waits(String),
+    /// The birth is learned, or the store was opened before: the store opens. `snapshot`:
+    /// the newest snapshot is installed beside the place of the store, the open moves it
+    /// in, and the startup step of the database adopts it.
+    Opens { snapshot: bool },
+}
+
+/// The relay does not let this node read the database: the owner gave it no grant yet, or
+/// the relay holds no birth of the database.
+const NO_GRANT: &str = "waiting for a grant: the relay holds no birth of this database that \
+                        this node may read";
+
+/// Ask the relay for the birth of `database_id`, whose owner is `owner` (hex) and whose
+/// store, at `store`, is not open. When the relay gives it, install the newest snapshot of
+/// the database beside `store`, when there is one.
 pub(in crate::log_sync) async fn prepare(
     host: &Host,
     client: &RelayClient,
     database_id: &str,
     owner: &str,
     store: &Path,
-) -> Result<bool, String> {
+) -> Result<Asked, String> {
     let lock = engine::turn_lock(&host.home, database_id);
     let _turn = lock.lock().await;
-    let fresh = !store.join(NODE_MARKER).exists() && read_mark(&host.home, database_id)?.is_none();
-    if !fresh {
-        return Ok(false);
+    // A store that was opened before holds its birth or learns it in its turn. A mark with
+    // no store: a join stopped after it installed the snapshot, and the startup step of
+    // the database goes on from the mark.
+    let marked = read_mark(&host.home, database_id)?.is_some();
+    if marked || store.join(NODE_MARKER).exists() {
+        return Ok(Asked::Opens { snapshot: marked });
     }
     let streams = match client.streams(database_id, owner).await {
-        // The relay holds no birth of this database yet.
-        Err(error) if is_unborn_403(&error) => return Ok(false),
+        Err(error) if is_unborn_403(&error) => return Ok(Asked::Waits(NO_GRANT.to_owned())),
         streams => streams?,
     };
     let Some((_, birth)) = member_birth::fetch(client, database_id, owner, &streams, &[]).await?
     else {
-        return Ok(false);
+        return Ok(Asked::Waits(NO_GRANT.to_owned()));
     };
     let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
     let device =
@@ -75,7 +95,7 @@ pub(in crate::log_sync) async fn prepare(
         std::fs::create_dir_all(parent).map_err(folders)?;
     }
     let Some(base) = install_database_snapshot(&staged, &stream, client, &streams).await? else {
-        return Ok(false);
+        return Ok(Asked::Opens { snapshot: false });
     };
     // The move is marked first: a stop before the mark leaves installed files that no mark
     // names, and the next join removes them.
@@ -92,7 +112,7 @@ pub(in crate::log_sync) async fn prepare(
         abandon(host, database_id, store);
         return Err(error);
     }
-    Ok(true)
+    Ok(Asked::Opens { snapshot: true })
 }
 
 /// The join did not go on after [`prepare`]: remove the installed files and the mark, so a

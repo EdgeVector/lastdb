@@ -128,6 +128,14 @@ impl Tables {
             return Err(OwnedError::AlreadyRegistered);
         }
         let opening = databases::Entry::of_registry(home, &entry, true);
+        // This device joins a database another device made: it does not hold the birth. The
+        // row is written, and the store opens once the relay gives the birth.
+        if !opening.holds_birth(home) {
+            self.commit_create(home, entry.clone())
+                .map_err(|error| error.kind)?;
+            host.databases.wait(opening, databases::NOT_ASKED);
+            return Ok(entry);
+        }
         let Ok(database) = databases::open(home, &host.keypair, opening, false).await else {
             let _ = remove(home, id);
             return Err(OwnedError::Unavailable);

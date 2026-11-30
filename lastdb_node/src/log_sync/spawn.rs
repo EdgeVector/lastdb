@@ -116,6 +116,8 @@ async fn one_turn(host: &Arc<Host>, base: &str) -> TurnReport {
             };
         }
     };
+    // A database that waits for its birth opens when the relay gives it. Its turn runs below.
+    super::waiting::open_all_waiting(host).await;
     let owned: Vec<_> = crate::host::owned::registered_databases(&host.home)
         .into_iter()
         .filter(|database| !database.default && syncable_owned(&database.id))

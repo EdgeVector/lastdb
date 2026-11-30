@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::host::owned::{self, Entry, OwnedError};
+use crate::log_sync::Waited;
 use crate::profile::PublicationSpec;
 use crate::registered_share::{self, RegisteredShare};
 
@@ -54,17 +55,6 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         Ok(ids) => ids,
         Err(response) => return response,
     };
-    // A device that joins a database the owner swept takes the newest snapshot before the
-    // store opens.
-    let joining = match joined {
-        Some(id) => {
-            let folder = owned::Tables::data_dir(&host.home, id);
-            let owner = mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex();
-            let prepared = crate::log_sync::prepare_join(host, id, &owner, &folder).await;
-            prepared.then(|| (id.to_owned(), folder))
-        }
-        None => None,
-    };
     let created = host
         .owned
         .create(
@@ -84,18 +74,15 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         .await;
     match created {
         Ok(entry) => {
-            if joining.is_some() {
-                crate::log_sync::finish_join(host, &entry.id).await;
+            // A database this device joins opens once the relay gives its birth. Until then
+            // it waits, and the reply names it as any registered database.
+            if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &entry.id).await {
+                return error_response(503, &format!("the database did not open: {error}"), ctx);
             }
             crate::log_sync::wake_loop();
             json_ok(&envelope(&json!({ "database": row(&entry) }), &ctx.user_id))
         }
-        Err(error) => {
-            if let Some((id, folder)) = &joining {
-                crate::log_sync::abandon_join(host, id, folder);
-            }
-            fail(error, ctx)
-        }
+        Err(error) => fail(error, ctx),
     }
 }
 
@@ -232,22 +219,15 @@ async fn install_received(
     share: RegisteredShare,
 ) -> Result<RegisteredShare, crate::share_cache::ShareCacheError> {
     if let Some(entry) = registered_share::entry_of(&host.home, &share)? {
-        // A database the owner swept takes the newest snapshot before its store opens.
-        let (id, owner, folder) = (
-            share.id.as_str(),
-            share.publisher.as_str(),
-            entry.folder.clone(),
-        );
-        let prepared = crate::log_sync::prepare_join(host, id, owner, &folder).await;
-        if let Err(error) = host.install(entry).await {
+        // The store opens once this node learned the birth of the database: now, when the
+        // relay gives it, or in the turn that learns it. A database the owner swept takes
+        // the newest snapshot before its store opens.
+        let id = entry.id.clone();
+        host.databases
+            .wait(entry, crate::host::databases::NOT_ASKED);
+        if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &id).await {
             tracing::warn!(target: "lastdbd::boot", %id, %error, "a received database did not open");
-            if prepared {
-                crate::log_sync::abandon_join(host, id, &folder);
-            }
             return Err(crate::share_cache::ShareCacheError::Io);
-        }
-        if prepared {
-            crate::log_sync::finish_join(host, id).await;
         }
     }
     Ok(share)

@@ -4,11 +4,16 @@
 //! did not open holds the cause: the node starts and serves the others, a request to it gets
 //! the cause, the status of the node shows it, and the next start opens it again. The rule is
 //! the same for every database, the default one included.
+//!
+//! A database whose birth this node did not learn yet is in the table too, and its store is
+//! not open: it waits. A request to it gets the cause, as for a database that is held. The
+//! turn that learns its birth from the relay installs the newest snapshot, when the relay
+//! holds one, and opens the store (`crate::log_sync::open_waiting`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use super::Database;
+use super::{Database, Entry};
 
 /// A database of the table whose store is not open on this node.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -38,9 +43,17 @@ impl From<Unavailable> for String {
 /// What a request to a held database is told.
 const HELD: &str = "it takes the newest snapshot of the database; ask again in a moment";
 
+/// What a request to a waiting database is told after the cause.
+const WAITS: &str = "the node opens it when the relay gives the birth of the database";
+
 enum Slot {
     Open(Arc<Database>),
     Failed(String),
+    /// The store is not open: this node did not learn the birth of the database yet.
+    Waiting {
+        entry: Entry,
+        cause: String,
+    },
 }
 
 /// The databases of the node, by id.
@@ -95,6 +108,7 @@ impl Table {
             Slot::Failed(error) => Err(refused(format!(
                 "{error}; the node opens it again when it starts"
             ))),
+            Slot::Waiting { cause, .. } => Err(refused(format!("{cause}; {WAITS}"))),
         })
     }
 
@@ -103,8 +117,51 @@ impl Table {
     pub(crate) fn get(&self, id: &str) -> Option<Arc<Database>> {
         match self.read().get(id) {
             Some(Slot::Open(database)) => Some(Arc::clone(database)),
-            Some(Slot::Failed(_)) | None => None,
+            Some(Slot::Failed(_) | Slot::Waiting { .. }) | None => None,
         }
+    }
+
+    /// The database of `entry` waits: this node did not learn its birth yet, and its store is
+    /// not open. One that is open stays open.
+    pub(crate) fn wait(&self, entry: Entry, cause: &str) {
+        let mut rows = self.write();
+        if !matches!(rows.get(&entry.id), Some(Slot::Open(_))) {
+            let cause = cause.to_owned();
+            rows.insert(entry.id.clone(), Slot::Waiting { entry, cause });
+        }
+    }
+
+    /// The entry of the database `id`, when it waits.
+    pub(crate) fn waiting_entry(&self, id: &str) -> Option<Entry> {
+        match self.read().get(id) {
+            Some(Slot::Waiting { entry, .. }) => Some(entry.clone()),
+            _ => None,
+        }
+    }
+
+    /// Why the database `id` still waits, from the turn that asked the relay.
+    pub(crate) fn still_waits(&self, id: &str, why: String) {
+        let mut rows = self.write();
+        if let Some(Slot::Waiting { cause, .. }) = rows.get_mut(id) {
+            *cause = why;
+        }
+    }
+
+    /// Every database that waits for its birth, ordered by id, with the cause.
+    pub(crate) fn waiting(&self) -> Vec<Unavailable> {
+        let mut waiting: Vec<Unavailable> = self
+            .read()
+            .iter()
+            .filter_map(|(id, slot)| match slot {
+                Slot::Waiting { cause, .. } => Some(Unavailable {
+                    id: id.clone(),
+                    error: cause.clone(),
+                }),
+                Slot::Open(_) | Slot::Failed(_) => None,
+            })
+            .collect();
+        waiting.sort_by(|a, b| a.id.cmp(&b.id));
+        waiting
     }
 
     /// From now on the database `id` answers no request, until [`Self::release`]. A join
@@ -157,7 +214,7 @@ impl Table {
             .values()
             .filter_map(|slot| match slot {
                 Slot::Open(database) => Some(Arc::clone(database)),
-                Slot::Failed(_) => None,
+                Slot::Failed(_) | Slot::Waiting { .. } => None,
             })
             .collect();
         all.sort_by_key(|database| (database.id == self.default_id, database.id.clone()));
@@ -170,7 +227,7 @@ impl Table {
             .read()
             .iter()
             .filter_map(|(id, slot)| match slot {
-                Slot::Open(_) => None,
+                Slot::Open(_) | Slot::Waiting { .. } => None,
                 Slot::Failed(error) => Some(Unavailable {
                     id: id.clone(),
                     error: error.clone(),

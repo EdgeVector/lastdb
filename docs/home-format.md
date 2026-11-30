@@ -217,7 +217,10 @@ that does not open never stops the node. The rule is the same for every
 database, the default one included: the node starts and serves the others, a
 request to that database gets HTTP 503 with the cause, `/api/status`
 (`databases.unavailable`) and `lastdb status` name it, and the next start opens
-it again. The start fails only when the home itself cannot be used: no identity
+it again. The store of a database this node joins opens only once the node
+learned the birth of the database from the relay: until then the database
+waits, with no store folder contents, and `databases.waiting` names it with the
+cause. The start fails only when the home itself cannot be used: no identity
 key, no readable `databases/registry.json`, or another process that holds a
 store of this home. An
 entry of another device is compared with the stamp rows when it arrives, part
