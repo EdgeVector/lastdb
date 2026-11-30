@@ -166,6 +166,15 @@ def dump(members, proposals, relay_data=None):
     print("\n".join(relay_entries(relay_data, database_id)), file=sys.stderr)
     for member in members:
         print(f"{member.name} key={str(member.key)[:8]}", file=sys.stderr)
+        # The node log names no cause. The catch-up mark and the sync status do.
+        for mark in sorted(member.node.home.glob("log-sync/*/restore-pending")):
+            print(f"{member.name} catch-up mark {mark.parent.name[:12]}: {mark.read_text()[:600]}", file=sys.stderr)
+        try:
+            found = member.node.call("/api/status")[0]
+            sync = found.get("status", found).get("cloud_sync", found)
+            print(f"{member.name} cloud_sync: {json.dumps(sync)[:1500]}", file=sys.stderr)
+        except Exception as error:  # noqa: BLE001 a stopped node has no status
+            print(f"{member.name} status: {error}", file=sys.stderr)
         path = member.out / "node.log"
         log = path.read_text().splitlines() if path.is_file() else []
         print(f"{member.name} log (last 25 warnings):", file=sys.stderr)

@@ -133,6 +133,16 @@ pub(super) async fn install_database_snapshot(
         verified.body.manifest_bytes,
     )
     .await?;
+    // A snapshot that does not fit is refused before anything is written.
+    if let Some(folder) = data.parent() {
+        let free = rustix::fs::statvfs(folder).map(|vfs| vfs.f_bavail.saturating_mul(vfs.f_frsize));
+        if free.is_ok_and(|free| free < list.bytes()) {
+            return Err(format!(
+                "not enough free disk space for the snapshot of this database: it holds {} bytes",
+                list.bytes()
+            ));
+        }
+    }
     // Reserve the destination before installing files. Cleanup is confined to a directory
     // created by this attempt, even when another restore selected the same destination.
     manifest::reserve_destination(data)

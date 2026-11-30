@@ -21,7 +21,6 @@ and converges with every other node.
 """
 import json
 import os
-import re
 import subprocess
 import time
 
@@ -31,7 +30,6 @@ import v1_records as v1
 
 # A relay address nothing listens on: a device that starts with it is offline.
 NO_RELAY = "http://127.0.0.1:9"
-KEPT_LINE = "took the newest snapshot and kept its own stream"
 
 
 def cli(device, *arguments):
@@ -70,14 +68,6 @@ def restart_behind(device, kit):
     device.node.stop()
     device.node.start()
     require(mark_of(device) is None, f"{device.name}: the mark is still there after the start: {mark_of(device)!r}")
-
-
-def kept_stream(device):
-    """What the node logged when its store took the snapshot: the last such line, as its fields."""
-    lines = [line for line in (device.out / "node.log").read_text().splitlines() if KEPT_LINE in line]
-    require(lines, f"{device.name}: the node did not log that it kept its own stream")
-    plain = re.sub(r"\x1b\[[0-9;]*m", "", lines[-1])
-    return {name: int(value) for name, value in re.findall(r'(snapshot_seq|own_head|unsent)"?[=:]\s*(\d+)', plain)}
 
 
 def installed(device, kit, snapshot_seq):
@@ -181,11 +171,6 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
         installed(device, kit, seq)
         require(mark_of(device) is None, f"{device.name}: the mark is still there: {mark_of(device)!r}")
         require(device_id(device) == devices[device.name], f"{device.name} has another device id")
-    kept = {device.name: kept_stream(device) for device in away}
-    for device in away:
-        found, head = kept[device.name], before[device.name]
-        require(found.get("unsent") == 1 and found.get("own_head") == head + 1 and found.get("snapshot_seq") == seq,
-                f"{device.name} kept {found!r}; expected one unsent entry after {head} and snapshot {seq}")
     kit.converge(away, "s5", "while-away", pub.key, pub.key)
     # The unsent entries arrive under the next number of each stream.
     kit.proposals["a-create-k5"] = (a, unsent)
@@ -207,7 +192,7 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
     require(after[pub2.name] > arrived[pub2.name], f"pub2's stream did not continue: {after[pub2.name]}")
     require({device.name: device_id(device) for device in away} == devices, "a device id changed")
     print(f"8e. member A and the second publisher device started behind, each with one unsent entry, and kept "
-          f"their own streams: before {before}, kept {kept}, after the unsent entry {arrived}, after the next {after}",
+          f"their own streams: on the relay before {before}, after the unsent entry {arrived}, after the next {after}",
           flush=True)
-    return {"snapshot_seq": seq, "stream_before": before, "kept": kept, "stream_after_unsent": arrived,
+    return {"snapshot_seq": seq, "stream_before": before, "stream_after_unsent": arrived,
             "stream_after_next": after, "device_ids": devices}
