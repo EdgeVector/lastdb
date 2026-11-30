@@ -43,13 +43,6 @@ modules = [
 ]
 
 [[layer]]
-name = "host"
-doc = "The booted node host and owned-database lifecycle."
-modules = [
-  "host",
-]
-
-[[layer]]
 name = "share_primitives"
 doc = "Recipient contact identity for open-link registrations."
 modules = [
@@ -57,9 +50,10 @@ modules = [
 ]
 
 [[layer]]
-name = "share_state"
-doc = "Local open-link mint and received signed-log databases."
+name = "host"
+doc = "The booted node host: its one table of open databases, the registry of the databases it made, and the registrations of the ones it received. The host opens every database, so it reads both registries."
 modules = [
+  "host",
   "registered_share",
   "share_cache",
   "share_link",

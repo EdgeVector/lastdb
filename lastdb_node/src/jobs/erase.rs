@@ -208,7 +208,7 @@ async fn erase_batch(
 ) -> Result<(usize, usize, usize), String> {
     let listed = chunk.len();
     let Some(policy) = host
-        .db
+        .default_store()
         .db_ops()
         .schemas()
         .get_schema_retention_policy(&b.schema_name)
@@ -252,7 +252,7 @@ async fn erase_batch(
             return Err(error);
         }
         let absent = host
-            .db
+            .default_store()
             .absent_erase_targets(&b.schema_name, &keys)
             .await
             .map_err(|c| format!("{error}; the absent-key check failed: {c}"))?;
@@ -288,7 +288,7 @@ async fn purge_keys(
         })
         .collect();
     let mut rows = host
-        .db
+        .default_store()
         .query_executor()
         .query(Query::new_with_filter(
             schema_name.into(),

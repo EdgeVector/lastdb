@@ -55,7 +55,7 @@ pub mod ttl_sweep {
     async fn sweep_ttl(host: &Host, shutdown: &AtomicBool) {
         let started = Instant::now();
         let policies = match host
-            .db
+            .default_store()
             .db_ops()
             .schemas()
             .list_schema_retention_policies()
@@ -141,7 +141,7 @@ pub mod ttl_sweep {
         now: u64,
     ) -> Result<Option<Backlog>, String> {
         let Some(schema) = host
-            .db
+            .default_store()
             .schema_manager()
             .get_schema_metadata(schema_name)
             .map_err(|e| e.to_string())?
@@ -200,7 +200,7 @@ pub mod ttl_sweep {
             Source::Done => return Ok(()),
             Source::Ages(after) => {
                 let (keys, next) = host
-                    .db
+                    .default_store()
                     .db_ops()
                     .schemas()
                     .expired_schema_retention_page(

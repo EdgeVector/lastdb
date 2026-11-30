@@ -86,7 +86,7 @@ pub(super) async fn db_flush(req: &UdsRequest, ctx: &AccessContext, host: &Host)
         require_owner(ctx, "the local durability barrier is owner-only")?;
         require_empty_json_body(&req.body, "local flush body must be an empty object")?;
         let r = host
-            .db
+            .default_store()
             .db_ops()
             .native_runtime()
             .flush_native()
