@@ -64,11 +64,12 @@ impl TrackerState {
     }
 
     fn attach(&self, databases: &mut BTreeMap<String, DatabaseSyncStatus>) {
-        for (id, kept) in &self.maintenance {
-            if let Some(db) = databases.get_mut(id) {
-                db.snapshot = Some(kept.snapshot.clone());
-                db.cleanup = Some(kept.reclaim.clone());
-            }
+        // Every entry holds both: the facts this node kept, or the empty state before it
+        // kept any.
+        for (id, db) in databases {
+            let kept = self.maintenance.get(id).cloned().unwrap_or_default();
+            db.snapshot = Some(kept.snapshot);
+            db.cleanup = Some(kept.reclaim);
         }
     }
 
