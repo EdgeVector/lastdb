@@ -19,6 +19,9 @@ pub mod release;
 mod fault;
 
 #[cfg(feature = "sentry")]
+mod event_tags;
+
+#[cfg(feature = "sentry")]
 mod error_imp;
 
 /// Where fault events are reported from. Environment is derived here, never from a toggle.
