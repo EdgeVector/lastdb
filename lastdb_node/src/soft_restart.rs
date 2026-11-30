@@ -8,6 +8,10 @@
 //! the same arguments and environment. The process id does not change, so to the system it is
 //! the same running job.
 //!
+//! The job keeps its identity over the restart: the process id, and the start time that
+//! `/api/system/boot-identity` and the shutdown receipt name ([`process_start_ts`]). Whoever
+//! watches the job by that pair (`lastdb upgrade`, a harness that started it) sees one job.
+//!
 //! - [`remember_program`] runs first in `main`: it resolves the program file once, so a later
 //!   restart never runs another version that took its name meanwhile.
 //! - [`request`] asks for the restart. It is refused while `lastdb upgrade` holds writes for a
@@ -24,6 +28,26 @@ use std::sync::OnceLock;
 static PROGRAM: OnceLock<(PathBuf, Vec<OsString>)> = OnceLock::new();
 /// A restart was asked for.
 static REQUESTED: AtomicBool = AtomicBool::new(false);
+/// The start time of this job: of the first start, when the process restarted itself since.
+static START: OnceLock<u64> = OnceLock::new();
+/// How a restart hands the start time to the program it runs: `<process id>:<start time>`. The
+/// process id makes it count only in the process that restarted itself, not in a child of it.
+const KEPT_START: &str = "LASTDBD_SOFT_RESTART_START";
+
+/// The start time of this running job, in Unix seconds. `now` is the time of this start; a
+/// process that restarted itself in place keeps the time of its first start.
+pub fn process_start_ts(now: u64) -> u64 {
+    *START.get_or_init(|| kept_start().unwrap_or(now))
+}
+
+fn kept_start() -> Option<u64> {
+    let kept = std::env::var(KEPT_START).ok()?;
+    let (pid, start) = kept.split_once(':')?;
+    if pid.parse::<u32>().ok()? != std::process::id() {
+        return None;
+    }
+    start.parse().ok()
+}
 
 /// Resolve and keep the program file and the arguments of this process. Call it once, before
 /// anything else. A process that cannot name its program never restarts itself.
@@ -55,6 +79,11 @@ pub fn exec() -> String {
     let Some((program, arguments)) = PROGRAM.get() else {
         return "the program of this process is not known".to_owned();
     };
-    let error = std::process::Command::new(program).args(arguments).exec();
+    let mut command = std::process::Command::new(program);
+    command.args(arguments);
+    if let Some(start) = START.get() {
+        command.env(KEPT_START, format!("{}:{start}", std::process::id()));
+    }
+    let error = command.exec();
     format!("the program could not be run again: {error}")
 }

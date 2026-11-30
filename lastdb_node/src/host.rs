@@ -181,7 +181,7 @@ impl Host {
         tracing::info!(target: "lastdbd::boot", "minimal host booted");
         Ok(Self {
             home: home.to_path_buf(),
-            process_start_ts: fold_db::clock::unix_secs(),
+            process_start_ts: crate::soft_restart::process_start_ts(fold_db::clock::unix_secs()),
             db,
             keypair,
             user_hash,
