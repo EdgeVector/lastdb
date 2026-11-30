@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::SnapshotBase;
 use super::super::snapshot_state::file_of;
+use crate::host::cloud_sync::CatchUpStatus;
+use crate::host::Host;
+use crate::log_sync::relay::not_reached;
 use crate::profile::private_fs as disk;
 
 /// The mark of a database that is behind, beside its sync state.
@@ -115,18 +118,53 @@ pub(super) fn read_mark(home: &Path, database_id: &str) -> Result<Option<Mark>, 
         .transpose()
 }
 
-pub(super) fn write_mark(home: &Path, database_id: &str, mark: &Mark) -> Result<(), String> {
+pub(super) fn write_mark(host: &Host, database_id: &str, mark: &Mark) -> Result<(), String> {
     let bytes = serde_json::to_vec(mark).map_err(|_| "cannot encode the catch-up mark")?;
-    disk::write_private(&file_of(home, database_id, MARK), &bytes).map_err(|error| {
+    disk::write_private(&file_of(&host.home, database_id, MARK), &bytes).map_err(|error| {
         format!("the catch-up mark of this database cannot be written: {error}")
     })?;
-    let phase = match mark {
+    show(host, database_id, mark);
+    say(database_id, phase(mark));
+    Ok(())
+}
+
+fn phase(mark: &Mark) -> &'static str {
+    match mark {
         Mark::Behind { .. } => "behind",
         Mark::Replacing { .. } => "replacing",
         Mark::Applying { .. } => "applying",
+    }
+}
+
+/// Show the mark of a database in `/api/status` (`cloud_sync.databases.<id>.catch_up`). A
+/// write of the mark shows it; a start and a turn show the mark they find, which an earlier
+/// run of the node can have left.
+pub(super) fn show(host: &Host, database_id: &str, mark: &Mark) {
+    let (own_through, cause) = match mark {
+        Mark::Behind { cause, .. } => (None, cause.clone()),
+        Mark::Replacing { .. } => (None, None),
+        Mark::Applying { through } => (Some(*through), None),
     };
-    say(database_id, phase);
-    Ok(())
+    let status = CatchUpStatus {
+        phase: phase(mark),
+        own_through,
+        cause,
+        relay_reached: None,
+    };
+    host.cloud_sync.record_catch_up(database_id, Some(status));
+}
+
+/// The store holds the snapshot, and the read of this device's own entries through `through`
+/// ended with `error`. The node serves the store without them, and `/api/status` says so, and
+/// whether the relay was reached.
+pub(super) fn waits(host: &Host, database_id: &str, through: u64, error: &str) {
+    let status = CatchUpStatus {
+        phase: "applying",
+        own_through: Some(through),
+        cause: Some(error.to_owned()),
+        relay_reached: Some(!not_reached(error)),
+    };
+    host.cloud_sync.record_catch_up(database_id, Some(status));
 }
 
 /// Say on standard output where the catch-up of a database stands, as the restart in place is
@@ -148,11 +186,13 @@ pub(super) fn age(home: &Path, database_id: &str) -> Option<std::time::Duration>
 }
 
 /// The catch-up ended: the mark goes, then what was kept for it.
-pub(super) fn clear(home: &Path, database_id: &str) -> Result<(), String> {
+pub(super) fn clear(host: &Host, database_id: &str) -> Result<(), String> {
+    let home = &host.home;
     disk::remove_private(&file_of(home, database_id, MARK)).map_err(|error| {
         format!("the catch-up mark of this database cannot be removed: {error}")
     })?;
     let _ = manifest::remove_tree(&file_of(home, database_id, KEPT));
+    host.cloud_sync.record_catch_up(database_id, None);
     say(database_id, "done");
     Ok(())
 }

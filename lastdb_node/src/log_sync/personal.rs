@@ -173,7 +173,7 @@ async fn run_turn(host: &Arc<Host>, client: &RelayClient) -> Result<(), String> 
     // place: its start takes the newest snapshot and keeps this device's own stream.
     let turned = Box::pin(engine::turn_of(host, client, target)).await;
     if turned.as_ref().is_err_and(|error| catch_up::behind(error)) {
-        catch_up::note_behind(&host.home, &ctx.database_id);
+        catch_up::note_behind(host, &ctx.database_id);
     }
     turned
 }
@@ -252,7 +252,7 @@ pub(super) async fn member_turn(
         Ok(()) => Ok(true),
         Err(error) => {
             if catch_up::behind(&error) {
-                catch_up::note_behind(&host.home, share.id.as_str());
+                catch_up::note_behind(host, share.id.as_str());
             }
             Err(error)
         }

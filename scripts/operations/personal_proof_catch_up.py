@@ -7,15 +7,18 @@ keeps its own stream: the same home, the same device id, and the write it had no
 - 16b, stopped and behind: C stopped before the positions. It starts offline, makes one write that stays
   unsent, and stops. Then it starts with the relay: it installs the snapshot, opens its store again
   to move it in (no restart), holds what A holds and its own write, and sends that write as the next entry of its stream.
-- 16c, running and behind: B runs behind a gate that cuts it off from the relay, makes one write that
-  stays unsent, and gets the relay back after A's next snapshot and sweep. Its turn reads behind, and the
-  node restarts itself: the same process id, the same device id, the unsent write arrives.
+- 16c, running and behind: B runs behind a gate. While B cannot read, A snapshots and sweeps, and B
+  then sends one write: the relay holds it after the position the snapshot has of B's stream. B makes one
+  more write that stays unsent, and gets the relay back. Its turn reads behind, and the node restarts
+  itself: the same process id, the same device id. The start reads B's own entry back from the relay
+  and applies the unsent one before the node serves, so the first read holds both.
+- 16d, the relay goes away after the snapshot is installed (`personal_proof_cut_off.py`).
 """
 import time
 
 from personal_proof_gate import Gate
 from personal_proof_lookups import declare, ready_at_once
-from personal_proof_nodes import ALPHA, converged, create, expect, wait
+from personal_proof_nodes import ALPHA, MARK, converged, create, expect, wait
 from personal_proof_status import swept
 from proof_catch_up_trail import position, side_by_side, trail
 from record_runs import require
@@ -85,8 +88,50 @@ def stopped_and_behind(c, relay, a, state):
             "catch_up": caught_up, "lookups": lookups}
 
 
+def record_key(key):
+    """The key of the record that `create(ALPHA, key, ...)` writes, as `Device.snapshot` names it."""
+    return (ALPHA, f"{MARK}-key-{key}")
+
+
+def pushed_behind(relay, a, b, state, gate, tag):
+    """B, running behind `gate`, falls behind with one entry on the relay after the snapshot's position, and one unsent.
+
+    The gate refuses every read of entries, so B does not read what A writes and does not learn that
+    it is behind; it still lists the streams and sends. A writes, snapshots and sweeps: the snapshot
+    holds B's stream through `head`. B then writes, and the relay takes the entry `head + 1`. Then the
+    gate shuts, and B's next write stays unsent. Returns `head`, A's snapshot report and the keys of
+    A's record and B's two records.
+    """
+    database, device = a.database, b.device_id()
+    gate.refused = ("/log/read",)
+    time.sleep(3)
+    head, restarts = stream_head(relay, database, device), log_count(b, RESTARTING)
+    names = {"snapshot": f"while-b-away-{tag}", "sent": f"from-b-sent-{tag}", "unsent": f"from-b-unsent-{tag}"}
+    a.write([create(ALPHA, names["snapshot"], "in-the-snapshot")])
+    expect(state, ALPHA, names["snapshot"], "in-the-snapshot")
+    wait("A to upload", a.synced_up)
+    report = a.snapshot_now()
+    swept(a, report["snapshot_seq"], seconds=300)
+    require(relay.stream_floor(database, device) <= head and stream_head(relay, database, device) == head,
+            f"the snapshot does not hold B's stream through {head}: the relay dropped it through "
+            f"{relay.stream_floor(database, device)}")
+    b.write([create(ALPHA, names["sent"], "sent-after-the-snapshot")])
+    expect(state, ALPHA, names["sent"], "sent-after-the-snapshot")
+    wait("the relay to hold B's write while B cannot read",
+         lambda: stream_head(relay, database, device) == head + 1)
+    gate.open = False
+    time.sleep(3)
+    b.write([create(ALPHA, names["unsent"], "unsent-while-cut-off")])
+    expect(state, ALPHA, names["unsent"], "unsent-while-cut-off")
+    require(stream_head(relay, database, device) == head + 1, "B's unsent write reached the relay while the gate was shut")
+    require(head + 1 in relay.stream_entries(database, device), f"the relay does not hold entry {head + 1} of B's stream")
+    require(log_count(b, RESTARTING) == restarts and mark_of(b, database) is None,
+            f"B found out that it is behind while it could not read: {mark_of(b, database)!r}")
+    return head, report, {name: record_key(key) for name, key in names.items()}
+
+
 def running_and_behind(relay, a, b, state):
-    """16c. B, running and cut off with one unsent write, restarts itself when it reads behind, and catches up."""
+    """16c. B, running, behind, with one entry on the relay after the snapshot and one unsent, restarts itself and catches up."""
     database, device = a.database, b.device_id()
     gate = Gate(relay.url)
     b.point_at(gate.url)
@@ -94,25 +139,22 @@ def running_and_behind(relay, a, b, state):
     expect(state, ALPHA, "through-gate", "one")
     wait("B to sync through the gate", lambda: converged((a, b), state))
     wait("B to upload", b.synced_up)
-    gate.open = False
-    time.sleep(3)
-    head = stream_head(relay, database, device)
-    b.write([create(ALPHA, "from-b", "unsent-while-cut-off")])
-    a.write([create(ALPHA, "while-b-away", "two")])
-    wait("A to upload", a.synced_up)
-    report = a.snapshot_now()
-    swept(a, report["snapshot_seq"], seconds=300)
-    require(stream_head(relay, database, device) == head, "B's unsent write reached the relay while the gate was shut")
-    expect(state, ALPHA, "from-b", "unsent-while-cut-off")
-    expect(state, ALPHA, "while-b-away", "two")
+    head, report, keys = pushed_behind(relay, a, b, state, gate, "c")
     pid, served, restarts = b.node.process.pid, log_count(b, SERVING), log_count(b, RESTARTING)
     log = b.node.output / "node.log"
     at = position(log)
+    gate.refused = ()
     gate.open = True
     wait("B to restart itself and serve again", lambda: log_count(b, SERVING) > served, seconds=300)
     require(b.node.process.poll() is None and b.node.process.pid == pid, "B is not the process it was")
     require(log_count(b, RESTARTING) == restarts + 1,
             f"B restarted in place {log_count(b, RESTARTING) - restarts} times, expected once (when it read behind)")
+    # The relay answered all through the start, so the node did not serve before it held its own entries:
+    # the one the relay holds after the snapshot's position, and the unsent one.
+    first = wait("B to answer its first read", lambda: quiet(b.snapshot))
+    own = {name: first.get(keys[name]) == state[keys[name]] for name in ("snapshot", "sent", "unsent")}
+    require(all(own.values()), f"B served before its store held the snapshot and its own writes: {own!r}")
+    head += 1
     wait("B to hold what A holds and A to hold B's unsent write", lambda: quiet(lambda: converged((a, b), state)))
     require(mark_of(b, database) is None, f"B's catch-up mark is still there: {mark_of(b, database)!r}")
     caught_up = side_by_side("running", {"personal (device B)": trail(log, at, database)})
@@ -128,11 +170,13 @@ def running_and_behind(relay, a, b, state):
     wait("B to upload", b.synced_up)
     require(stream_head(relay, database, device) == head + 3,
             f"B's stream is at {stream_head(relay, database, device)}, expected {head + 3}")
-    print(f"16c. B, running and cut off with one unsent write, read behind after snapshot {report['snapshot_seq']}, "
-          f"restarted itself in place (pid {pid} kept) and caught up: its stream on the relay at {head}, then "
-          f"{head + 1} with the unsent write, {head + 2} with the write after its own snapshot, then {head + 3}; "
-          "it equals A", flush=True)
-    return {"snapshot_seq": report["snapshot_seq"], "pid": pid, "stream_before": head,
+    print(f"16c. B, running, read behind after snapshot {report['snapshot_seq']}, which holds its stream through "
+          f"{head - 1}, while the relay held it through {head}. It restarted itself in place (pid {pid} kept), read "
+          f"its entry {head} back from the relay and applied its unsent one before it served: the first read held "
+          f"both ({own!r}). Its stream on the relay: {head}, then {head + 1} with the unsent write, {head + 2} with "
+          f"the write after its own snapshot, then {head + 3}; it equals A", flush=True)
+    return {"snapshot_seq": report["snapshot_seq"], "pid": pid, "snapshot_holds_own_through": head - 1,
+            "relay_held_own_through": head, "first_read_held": own, "stream_before": head,
             "stream_after_unsent": head + 1, "stream_after_next": head + 3, "catch_up": caught_up,
             "after_the_second_open": again}
 

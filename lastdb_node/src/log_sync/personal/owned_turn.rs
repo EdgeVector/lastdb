@@ -56,7 +56,7 @@ pub(in crate::log_sync) async fn owned_turn(
     // store takes the owner's snapshot when the node starts.
     let turned = Box::pin(engine::turn_of(host, client, target)).await;
     if turned.as_ref().is_err_and(|error| catch_up::behind(error)) {
-        catch_up::note_behind(&host.home, database_id);
+        catch_up::note_behind(host, database_id);
     }
     turned
 }

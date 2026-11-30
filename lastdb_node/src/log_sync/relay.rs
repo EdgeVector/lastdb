@@ -23,6 +23,18 @@ const HUNG_PEER_BUDGET: Duration = Duration::from_secs(45);
 /// Starts the error of a read of entries that the relay dropped after a snapshot.
 pub(super) const BEHIND_THE_TRIM: &str = "this device is behind history that the relay dropped after a snapshot; it takes the newest snapshot and keeps its own writes when the node starts";
 
+/// True when `error`, of a call of the relay, says the relay could not be reached: no answer
+/// came (`relay request failed`, `relay response body`), or the answer was a 5xx after the
+/// client's own retries. Any other answer is the relay's word on the request.
+pub(super) fn not_reached(error: &str) -> bool {
+    error.contains("relay request failed: ")
+        || error.contains("relay response body: ")
+        || error
+            .split(" HTTP ")
+            .skip(1)
+            .any(|answer| answer.starts_with('5'))
+}
+
 /// A contiguous relay head bound to the writer whose streams were requested.
 #[derive(Clone, Debug)]
 pub(super) struct StreamHead {

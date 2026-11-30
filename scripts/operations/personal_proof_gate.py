@@ -18,12 +18,20 @@ class Gate:
     It can also answer late: the next `late` listings of streams (`log/streams`) each wait `delay` seconds
     before they pass. That is a relay that answers every call, slowly, as a distant relay does for a
     database with many members.
+
+    It can refuse a part of the relay: a request whose path holds one of `refused` gets 503 while the rest
+    passes. With `("/log/read",)` a node lists the streams and sends its entries, and cannot read the
+    entries of any stream, so it does not learn that it is behind.
+
+    It can shut itself: `shut_when` is asked before each request, and the gate shuts when it says so.
+    With a test of the node's log, the relay goes away at a known step of the node, and not a moment later.
     """
 
     def __init__(self, upstream):
         gate = self
         self.upstream, self.open = upstream.rstrip("/"), True
         self.late, self.delay = 0, 0.0
+        self.refused, self.shut_when = (), None
         self.own_urls = self.upstream.startswith("http://")
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -34,7 +42,9 @@ class Gate:
 
             def pass_on(self):
                 body = self.body()
-                if not gate.open:
+                if gate.open and gate.shut_when is not None and gate.shut_when():
+                    gate.open, gate.shut_when = False, None
+                if not gate.open or any(part in self.path for part in gate.refused):
                     return self.answer(503, {}, b'{"code":"unavailable"}')
                 if gate.late > 0 and "/log/streams" in self.path:
                     gate.late -= 1

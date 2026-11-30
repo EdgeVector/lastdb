@@ -106,6 +106,23 @@ def installed(device, kit, snapshot_seq):
     return found
 
 
+def sent_past_the_snapshot(pub, b, pub3, kit, relay, key, floor):
+    """B and the third publisher device, which cannot read, each send one entry after the owner's snapshot.
+
+    The snapshot holds each stream through `floor`. The relay takes the next entry of each, and the
+    owner's first device reads it: the entry is on the relay after the snapshot's position.
+    """
+    sent = b.propose("create", f"k{key}", {"id": f"k{key}", "note": f"b{key}"}, {"type": "absent"})
+    write(pub3, kit.schema, f"w{key}", "pub3-sent-after-the-snapshot")
+    kit.wait("the relay to hold B's proposal while B cannot read",
+             lambda: stream_head(relay, b, pub.db) == floor[b.name] + 1)
+    kit.converge((pub,), f"w{key}", "pub3-sent-after-the-snapshot", pub.key, pub.key)
+    heads = {device.name: stream_head(relay, device, pub.db) for device in (b, pub3)}
+    require(heads[pub3.name] > floor[pub3.name], f"the third publisher device sent nothing: {heads!r}")
+    require(all(mark_of(device) is None for device in (b, pub3)), "a device that cannot read found out that it is behind")
+    return sent, heads
+
+
 def prove_restore(pub, pub3, c, d, nodes, kit):
     """The owner publishes one snapshot and sweeps; C, a third publisher device and D restore."""
     c.node.stop()
