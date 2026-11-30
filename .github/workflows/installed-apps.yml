@@ -100,3 +100,56 @@ jobs:
             ${{ runner.temp }}/installed-apps/*.log
           retention-days: 7
           if-no-files-found: warn
+
+  # `lastdb upgrade` checks the installed apps before it keeps a new build. A home with Brain
+  # installed upgrades to a build that refuses the app's reads through an alternate key: the
+  # upgrade rolls back, the old build serves, and the version is rejected. The same home then
+  # upgrades to a build that serves them, and it is kept.
+  upgrade:
+    name: An upgrade that breaks an installed app rolls back
+    # It proves the commit of the event. A run that names another commit proves the apps only.
+    if: ${{ inputs.lastdb_ref == '' }}
+    runs-on: macos-15
+    # A safety cap. A run with a warm build cache takes less than 10 minutes.
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.2'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: log-sync-upgrade-macos
+          save-if: false
+      - name: Build the build under test, the same source under another version, and one that refuses the reads
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          # The release build links Homebrew openssl@3 on macOS; this debug build uses the same.
+          brew list --versions openssl@3 > /dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
+          OPENSSL_DIR="$(brew --prefix openssl@3)"
+          export OPENSSL_DIR
+          build() {
+            FOLDDB_BUILD_VERSION_OVERRIDE="$1" cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+            mkdir -p "$RUNNER_TEMP/pairs/$2"
+            cp target/debug/lastdb target/debug/lastdbd "$RUNNER_TEMP/pairs/$2/"
+            codesign --force --sign - "$RUNNER_TEMP/pairs/$2/lastdb" "$RUNNER_TEMP/pairs/$2/lastdbd"
+          }
+          build "bench-$GITHUB_SHA" base
+          build "bench-$GITHUB_SHA-good" good
+          python3 scripts/operations/upgrade_apps_proof.py refuse
+          build "bench-$GITHUB_SHA-bad" bad
+      - name: The upgrade rolls back from the build that refuses the reads and keeps the one that serves them
+        run: |
+          set -euo pipefail
+          python3 scripts/operations/upgrade_apps_proof.py run --base "$RUNNER_TEMP/pairs/base" \
+            --good "$RUNNER_TEMP/pairs/good" --bad "$RUNNER_TEMP/pairs/bad"
+
