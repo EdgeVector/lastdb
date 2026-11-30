@@ -47,7 +47,7 @@ birth owner and the grant role of the calling node key (`reference_relay/src/gat
 | Registry | A special owner row in `databases/registry.json` | A row in `databases/registry.json` | A separate registry with the link material, at most 32 |
 | Store key | From the node seed | From the seed and the id; doubles as the read key | The link key |
 | Author | Personal author, not in the author table | Owned author, in the author table | `MemberAuthor`, which refuses every record write |
-| Whose entries count | Hard-coded "owner only" (`GrantSource::OwnerOnly`, `verify::check`) | The grant book | The grant book |
+| Whose entries count | The grant book, which is empty (since #2029; it was hard-coded "owner only") | The grant book | The grant book |
 | Sync turn | `personal::turn` | `owned_turn` | `member_turn` |
 | Node status, admin routes, jobs | Yes | No | No |
 | Restore from the recovery phrase | Yes | No | No |
@@ -181,8 +181,15 @@ schema on this machine), and ExeMem's account, quota and billing rules (cost, no
 
 ## 6. What changes on disk
 
-Steps 1 to 7 of the plan change no file layout. One row is added: the personal store keeps its
-birth row, as shared stores do. That is a row write at open, not a format change.
+Steps 1 to 7 of the plan change no file layout. Two rows are added to the personal store, the
+two a shared store this node owns already keeps: the signed-log row `share/cited/birth` (the
+signed birth entry) and the head row of the birth stream. The first sync turn writes them, in one
+transaction, if they are missing (#2029). That is a row write, not a format change.
+
+Since #2029 a snapshot's positions (`through`) do not name the birth stream, for any database.
+Every store holds that head row, a sweep never drops the birth, and a sweep counts what the
+positions do not cover: with the birth named, the node counted one entry fewer than the relay
+keeps. A shared database this node owns had that miscount before.
 
 Step 8 changes the home format:
 
@@ -217,7 +224,7 @@ node owns with grants, and one it received, and compares them side by side.
 | Step | Change | Size | Proof | Status |
 |---|---|---|---|---|
 | 1 | **Permissions.** `owner` and `role`, derived from the birth row and the grant book, replace `Role`, `snapshots` and the author's `shared` flag | Small to medium | The personal and shared proofs pass unchanged; no `Role::` is left in `log_sync` | Done (#2025). `SyncDatabase::owner()` and `admits` (a call of `mutation_log::admit`) and `role_in` (`GrantBook::role_of`) are in `log_sync/personal/permission.rs`. The node's status still shows one database, picked by the default id (`Ctx::is_default`), until step 6. `GrantSource` still picks the receive path, until step 2 |
-| 2 | **The personal database on the grant rules.** It keeps its birth row and runs with an empty grant book. `verify::check`, `GrantSource::OwnerOnly` and the personal stream listing are deleted | Small to medium | The personal proofs; an entry from a key that is not the owner is refused by the grant rules | Not started |
+| 2 | **The personal database on the grant rules.** It keeps its birth row and runs with an empty grant book. `verify::check`, `GrantSource::OwnerOnly` and the personal stream listing are deleted | Small to medium | The personal proofs; an entry from a key that is not the owner is refused by the grant rules | Done (#2029), with two spots left. One receive path (`incoming::receive`) and one check (`verify::check`) for every database; the personal store keeps its birth (`cited::keep_birth`); one rule for a relay that does not hold the database yet (`engine::unborn`). Left: `catch_up/replace.rs` still matches on `GrantSource` and calls `incoming::run_shared`, so both names stay until the catch-up work lets that file call `receive`; and no proof step shows the refusal of a foreign entry on a real node, because a relay never lists one (the relay refuses the deposit, which `relay_probe` proves, and `verify::check` refuses what is left) |
 | 3 | **One author.** It signs directly only for the owner. `MemberAuthor` is deleted. Every author is in the table. Every write records its writer | Small to medium | A member still cannot write a record directly and can propose; personal records carry their writer | Not started |
 | 4 | **One table in the node.** The personal database is an entry. One open, at startup, for every database; one shutdown loop | Medium (about 60 call sites) | Every proof; a request that names the personal database's id answers the same as one that names none; startup time with 32 received databases is reported | Not started |
 | 5 | **One install at catch-up.** One function moves a snapshot in for every database. What `catch-up-at-startup.md` step "one mechanism" leaves different by kind is deleted | Medium | The catch-up proofs print the same phases and the same number of re-launches for each kind | Not started |

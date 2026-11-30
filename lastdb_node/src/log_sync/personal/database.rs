@@ -37,23 +37,26 @@ pub(in crate::log_sync) struct SyncDatabase {
     pub(in crate::log_sync) birth_hash: EntryHash,
     pub(in crate::log_sync) runtime: Arc<PackRuntime>,
     pub(in crate::log_sync) upload: Arc<UploadIdentity>,
-    /// Where the receiver finds the entries an incoming entry cites and the grants that count.
+    /// Always `StoreRows`. `catch_up::replace` still reads it; it goes when that file does not.
     pub(in crate::log_sync) grants: GrantSource,
 }
 
-/// Where the receiver finds what `AcceptEntry` needs beyond the stream head: the entries
-/// an incoming entry cites and the grants in force. It is what makes the engine's check
-/// the check of one database.
+/// Where the receiver finds what `AcceptEntry` needs beyond the stream head. Every database
+/// reads the signed-log rows its store keeps beside its head rows (`cited`): the entries that
+/// later entries cite, the grants among them, counted by the grant rules of `mutation_log`.
+/// A database with no grants holds no such rows, and then only its owner's key counts.
+///
+/// The engine no longer asks. The type stays, with its retired variant, only for
+/// `catch_up::replace`, which another change owns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::log_sync) enum GrantSource {
-    /// No grants: only the owner's key counts and an entry cites only the birth, which the
-    /// database names itself. The personal database.
+    /// Retired: no database is built with it.
+    #[allow(
+        dead_code,
+        reason = "catch_up::replace still matches on it; it goes with that match"
+    )]
     OwnerOnly,
-    /// The signed-log rows the store keeps beside its head rows (`cited`): the entries that
-    /// later entries cite, the grants among them, counted by the grant rules of
-    /// `mutation_log`. Each applied entry writes its rows in the transaction of its head row
-    /// (`incoming_kinds`), and each entry this device signs writes them in its commit. A
-    /// shared database, on an owner device and on a member's replica.
+    /// The signed-log rows of the store.
     StoreRows,
 }
 
@@ -118,7 +121,7 @@ impl SyncDatabase {
             birth,
             birth_hash,
             upload,
-            grants: GrantSource::OwnerOnly,
+            grants: GrantSource::StoreRows,
         })
     }
 

@@ -13,15 +13,15 @@
 //! is replayed: the head rows say where each stream stands. A file that a record
 //! names is fetched and checked before the record commits.
 //!
-//! A shared database, on an owner device and on a member's replica, runs the
-//! same reader over the owner's streams and the streams of every member a grant
-//! let propose ([`run_shared`]). Each entry is checked by kind
-//! (`verify::check_shared`) and leaves its rows by kind (`incoming_kinds`). An
-//! entry that cites one this node does not hold yet stops its stream for the
-//! pass, and the streams are listed again, a bounded number of times, so a grant
-//! read in one pass names the member streams of the next.
+//! Every database, on an owner device and on a member's replica, runs the same
+//! reader over the owner's streams and the streams of every member a grant let
+//! propose ([`receive`]). A database with no grants has no such member, so the
+//! reader lists and reads its owner's streams only. Each entry is checked by kind
+//! (`verify::check`) and leaves its rows by kind (`incoming_kinds`). An entry that
+//! cites one this node does not hold yet stops its stream for the pass, and the
+//! streams are listed again, a bounded number of times, so a grant read in one
+//! pass names the member streams of the next.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::log_sync::stream_reader::StreamReader;
@@ -30,7 +30,6 @@ use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use mutation_log::{DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind};
 
 use super::body::{self, Change, RecordFile};
-use super::database::GrantSource;
 use super::verify::{self, Verdict};
 use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -54,7 +53,7 @@ pub(super) struct Applied {
     waited: bool,
 }
 
-/// The most listings of one shared database turn.
+/// The most listings of one turn.
 const PASSES: usize = 4;
 
 /// One stream being read.
@@ -67,7 +66,7 @@ struct Cursor {
     spooled: Option<PathBuf>,
 }
 
-/// Apply what the relay holds of the other devices that this node does not.
+/// Apply what the listed `streams` hold that this node does not: one pass of [`receive`].
 ///
 /// With `own`, this device's own stream is read as any other: a store restored from another
 /// device's snapshot holds it only through the snapshot's position (`catch_up`).
@@ -133,31 +132,54 @@ pub(super) async fn run(
     Ok(applied)
 }
 
-/// Apply what the relay holds of a shared database: the owner's streams, then the
-/// streams of every member a grant let propose. Also returns the last listing.
+/// Apply what the relay holds of a database: the owner's streams, and the streams of every
+/// member a grant let propose. Returns the last listing with what the read applied or why it
+/// stopped, so a caller can send on that listing after a failed read. `Err` when the relay
+/// gave no listing at all.
+pub(super) async fn receive(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    own: bool,
+) -> Result<(Vec<RelayStream>, Result<Applied, String>), String> {
+    let mut total = Applied::default();
+    let mut streams: Option<Vec<RelayStream>> = None;
+    for _ in 0..PASSES {
+        let listed = match member_streams::list(ctx, client).await {
+            Ok(listed) => listed,
+            Err(error) => {
+                return match streams {
+                    Some(streams) => Ok((streams, Err(error))),
+                    None => Err(error),
+                }
+            }
+        };
+        let pass = match Box::pin(run(ctx, client, &listed.streams, own)).await {
+            Ok(pass) => pass,
+            Err(error) => return Ok((listed.streams, Err(error))),
+        };
+        streams = Some(listed.streams);
+        total.entries += pass.entries;
+        total.through = total.through.max(pass.through);
+        total.tip = total.tip.max(pass.tip);
+        total.streams = pass.streams;
+        // Another pass helps only when an entry waited, or a grant that this pass applied
+        // named a member whose streams were not listed.
+        if !pass.waited && member_streams::members(ctx).await? == listed.members {
+            break;
+        }
+    }
+    Ok((streams.unwrap_or_default(), Ok(total)))
+}
+
+/// [`receive`] under its old name and answer, for `catch_up::replace` until that file calls
+/// [`receive`].
 pub(super) async fn run_shared(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     own: bool,
 ) -> Result<(Applied, Vec<RelayStream>), String> {
-    let mut total = Applied::default();
-    let mut writers = None;
-    let mut streams = Vec::new();
-    for _ in 0..PASSES {
-        let listed = member_streams::list(ctx, client).await?;
-        let pass = Box::pin(run(ctx, client, &listed.streams, own)).await?;
-        streams = listed.streams;
-        total.entries += pass.entries;
-        total.through = total.through.max(pass.through);
-        total.tip = total.tip.max(pass.tip);
-        total.streams = pass.streams;
-        let unchanged = writers.replace(listed.writers) == Some(listed.writers);
-        // Another pass helps only when an entry waited, or a grant named a new member.
-        if !pass.waited && (unchanged || pass.entries == 0) {
-            break;
-        }
-    }
-    Ok((total, streams))
+    let (streams, applied) = receive(ctx, client, own).await?;
+    Ok((applied?, streams))
 }
 
 /// Apply the entries of the cursors in merge order.
@@ -191,28 +213,15 @@ async fn apply_entry(
 ) -> Result<bool, String> {
     let head = cursor.head.as_ref().map(super::chain_head).transpose()?;
     let (writer, device) = (&cursor.reader.writer, &cursor.reader.device);
-    let (verdict, cites) = match ctx.grants {
-        GrantSource::StoreRows => {
-            let cites = cited::load(ctx, &entry.header().seen_heads).await?;
-            let verdict = verify::check_shared(ctx, writer, device, head, entry, &cites)?;
-            (verdict, cites)
-        }
-        GrantSource::OwnerOnly => {
-            let verdict = verify::check(ctx, writer, device, head, entry)?;
-            (verdict, HashMap::new())
-        }
-    };
-    let hash = match verdict {
+    let cites = cited::load(ctx, &entry.header().seen_heads).await?;
+    let hash = match verify::check(ctx, writer, device, head, entry, &cites)? {
         Verdict::Next { hash } => hash,
         Verdict::Refused(reason) => return freeze(ctx, cursor, &reason).await.map(|()| true),
         Verdict::Wait => return Ok(false),
     };
     let header = entry.header();
     let next = apply::head_of(header, &hash);
-    let rows = match ctx.grants {
-        GrantSource::StoreRows => incoming_kinds::rows(ctx, entry, &hash, &cites)?,
-        GrantSource::OwnerOnly => Vec::new(),
-    };
+    let rows = incoming_kinds::rows(ctx, entry, &hash, &cites)?;
     match entry {
         SignedEntry::Data { body: data, .. } if data.stream == StreamKind::Direct => {
             if !apply_data(ctx, client, cursor, (header, data), &next, &rows).await? {

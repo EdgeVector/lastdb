@@ -42,7 +42,9 @@ pub(super) struct VerifiedSnapshot {
     pub(super) authored_at_ms: u64,
 }
 
-/// The signed stream positions represented in the frozen store.
+/// The signed stream positions represented in the frozen store. The birth stream is not among
+/// them: every store keeps its head row (`cited::keep_birth`), a sweep never drops the birth,
+/// and a snapshot covers what a sweep may drop.
 pub(super) fn through_of(
     ctx: &Ctx<'_>,
     heads: &[(
@@ -54,10 +56,10 @@ pub(super) fn through_of(
     let mut through = Vec::new();
     for (stream, head) in heads {
         let (writer, device) = stream.split_once(':').ok_or("invalid stream head key")?;
-        let writer = NodeKey::from_hex(writer).map_err(|_| "a stream head row has a bad signer")?;
-        if head.seq == 0 {
+        if head.seq == 0 || (writer == ctx.publisher_hex && device == ctx.birth_device_hex) {
             continue;
         }
+        let writer = NodeKey::from_hex(writer).map_err(|_| "a stream head row has a bad signer")?;
         let stream = mutation_log::StreamId {
             node_key: writer,
             device_id: DeviceId::from_hex(device)

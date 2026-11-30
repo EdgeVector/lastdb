@@ -1,5 +1,5 @@
-//! The streams one turn of a shared database reads: the owner's, and those of
-//! every member a grant let propose.
+//! The streams one turn of a database reads: the owner's, and those of every
+//! member a grant let propose. A database with no grants has no such member.
 
 use super::{cited, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -7,8 +7,8 @@ use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 /// What one listing found.
 pub(super) struct Listed {
     pub(super) streams: Vec<RelayStream>,
-    /// The number of member writers whose streams were asked for.
-    pub(super) writers: usize,
+    /// The members whose streams were asked for.
+    pub(super) members: Vec<String>,
 }
 
 /// The members whose streams a turn reads beside the owner's: every member a grant let propose.
@@ -28,8 +28,5 @@ pub(super) async fn list(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Listed, 
     for writer in &members {
         streams.extend(client.streams(&ctx.database_id, writer).await?);
     }
-    Ok(Listed {
-        streams,
-        writers: members.len(),
-    })
+    Ok(Listed { streams, members })
 }

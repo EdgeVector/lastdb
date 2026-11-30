@@ -29,7 +29,7 @@ pub(in crate::log_sync) async fn owned_turn(
     // The store keeps the birth this device minted as a replica keeps it: its row
     // and the head row of the birth stream. A device that joined learns it.
     let birth = if let Some(minted) = author.birth_entry() {
-        cited::keep_owned_birth(&store, minted).await?;
+        cited::keep_birth(&store, minted).await?;
         minted.clone()
     } else {
         let node = NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex();

@@ -1,19 +1,18 @@
 //! The sync engine of one database, whichever database it is.
 //!
-//! The engine runs the personal database's machinery for the store, database id and grant
-//! source that a [`SyncDatabase`] names: the spool reader and sender (`outgoing`), the
-//! receiver that reads on from each stream's head row and applies with per-part stamps
-//! (`incoming`), and, for a database that takes them (the personal database, and a shared
-//! database on an owner device), snapshot and reclaim. It holds no
-//! state of its own beyond one turn lock for each home and database id, so one instance can
-//! run for each database.
+//! The engine runs one machinery for the store and database id that a [`SyncDatabase`] names:
+//! the spool reader and sender (`outgoing`), the receiver that reads on from each stream's
+//! head row and applies with per-part stamps (`incoming`), and, on a device of the owner,
+//! snapshot and reclaim. It holds no state of its own beyond one turn lock for each home and
+//! database id, so one instance can run for each database.
 //!
 //! Every database runs [`turn_of`]: the personal database (`personal::turn`), each shared
-//! database this node owns (`owned_turn`) and each one it received (`member_turn`). A
-//! shared database reads its grants from the store's signed-log rows. On an owner device the
+//! database this node owns (`owned_turn`) and each one it received (`member_turn`). Every
+//! database reads its grants from the store's signed-log rows; a database with no grants
+//! counts only its owner's entries and reads only its owner's streams. On an owner device the
 //! turn also decides the proposals its inbox holds and renews the grants that are due, after
 //! the read and before the send, so the decisions go up in the same turn, and then sweeps and
-//! publishes the database's snapshot as the personal database does.
+//! publishes the database's snapshot.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,10 +20,9 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use fold_db::storage::disk_pack::PackRuntime;
 
-use super::database::GrantSource;
 use super::{
-    catch_up, incoming, is_unborn_403, normalize_error, outgoing, reclaim, shared_send, snapshot,
-    snapshot_lane, snapshot_state, Ctx, SyncDatabase,
+    catch_up, incoming, is_unborn_403, member_streams, normalize_error, outgoing, reclaim,
+    shared_send, snapshot, snapshot_lane, snapshot_state, Ctx, SyncDatabase,
 };
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -59,28 +57,12 @@ pub(super) async fn turn_of(
         outgoing::record_pre_send_error(&ctx, &error);
         return Err(error);
     }
-    let (streams, read) = match ctx.grants {
-        GrantSource::OwnerOnly => {
-            let streams = match list_streams(&ctx, client).await {
-                Ok(streams) => streams.unwrap_or_default(),
-                Err(error) => {
-                    outgoing::record_streams_error(&ctx, &error);
-                    return Err(error);
-                }
-            };
-            first_snapshot(&ctx, client).await?;
-            let read = incoming::run(&ctx, client, &streams, false).await;
-            (streams, read)
-        }
-        GrantSource::StoreRows => {
-            first_snapshot(&ctx, client).await?;
-            match shared_read(&ctx, client).await {
-                Ok(read) => read,
-                Err(error) => {
-                    outgoing::record_streams_error(&ctx, &error);
-                    return Err(error);
-                }
-            }
+    first_snapshot(&ctx, client).await?;
+    let (streams, read) = match read_streams(&ctx, client).await {
+        Ok(read) => read,
+        Err(error) => {
+            outgoing::record_streams_error(&ctx, &error);
+            return Err(error);
         }
     };
     // Read the other streams and send this device's spool; neither side's error stops the
@@ -162,27 +144,23 @@ async fn first_snapshot(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(), Strin
     first
 }
 
-/// The read of a shared database: the owner's streams and the members' proposal streams,
-/// and the listing the send step uses. A relay that does not hold the birth yet answers
-/// `HTTP 403` to the owner's first device, whose first send puts the birth up: that is an
-/// empty relay, not an error.
-async fn shared_read(
+/// The read step: the owner's streams and the streams of every member a grant let propose,
+/// and the listing the send step uses. A read that fails after the listing keeps the listing,
+/// so the send step still runs. A relay that does not hold the birth yet answers `HTTP 403` to
+/// the owner's first device, whose first send puts the birth up: that is an empty relay, not
+/// an error ([`unborn`]).
+async fn read_streams(
     ctx: &Ctx<'_>,
     client: &RelayClient,
 ) -> Result<(Vec<RelayStream>, Result<incoming::Applied, String>), String> {
-    match incoming::run_shared(ctx, client, false).await {
-        Ok((applied, streams)) => Ok((streams, Ok(applied))),
-        Err(error) if ctx.owner() && is_unborn_403(&error) => {
-            Ok((Vec::new(), Ok(incoming::Applied::default())))
-        }
+    match incoming::receive(ctx, client, false).await {
+        Ok(read) => Ok(read),
         Err(error) => {
-            // The send step still runs on what the relay holds of the owner's streams and
-            // this device's own.
-            let mut streams = client.streams(&ctx.database_id, &ctx.publisher_hex).await?;
-            if ctx.node_hex != ctx.publisher_hex {
-                streams.extend(client.streams(&ctx.database_id, &ctx.node_hex).await?);
+            if unborn(ctx, &error).await? {
+                Ok((Vec::new(), Ok(incoming::Applied::default())))
+            } else {
+                Err(error)
             }
-            Ok((streams, Err(error)))
         }
     }
 }
@@ -208,11 +186,14 @@ pub(super) async fn send_spool_of(
         outgoing::record_pre_send_error(&ctx, error);
         return Err(error.to_owned());
     }
-    let streams = match list_streams(&ctx, client).await {
-        Ok(streams) => streams.unwrap_or_default(),
+    let streams = match member_streams::list(&ctx, client).await {
+        Ok(listed) => listed.streams,
         Err(error) => {
-            outgoing::record_streams_error(&ctx, &error);
-            return Err(error);
+            if !unborn(&ctx, &error).await? {
+                outgoing::record_streams_error(&ctx, &error);
+                return Err(error);
+            }
+            Vec::new()
         }
     };
     outgoing::run(&ctx, client, &streams).await
@@ -247,10 +228,8 @@ fn capture_off(ctx: &Ctx<'_>) -> String {
     }
 }
 
-/// The streams of the database on the relay. `None` when the relay does not know the
-/// database yet, which is the state of an owner who has not written anywhere. A payment
-/// refusal or a home that already holds stream heads must not treat `HTTP 403` as an empty
-/// relay.
+/// This node's own streams of the database on the relay, for the snapshot of an owner
+/// device. `None` when the relay does not know the database yet ([`unborn`]).
 pub(super) async fn list_streams(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -258,7 +237,7 @@ pub(super) async fn list_streams(
     match client.streams(&ctx.database_id, &ctx.node_hex).await {
         Ok(streams) => Ok(Some(streams)),
         Err(error) => {
-            if is_unborn_403(&error) && !has_any_stream_head(ctx).await? {
+            if unborn(ctx, &error).await? {
                 Ok(None)
             } else {
                 Err(error)
@@ -267,10 +246,20 @@ pub(super) async fn list_streams(
     }
 }
 
-async fn has_any_stream_head(ctx: &Ctx<'_>) -> Result<bool, String> {
-    ctx.store
+/// True when `error` is the relay's answer for a database it does not hold yet, given to an
+/// owner who has not written anywhere: an empty relay. A payment refusal is not one. A store
+/// that already holds the head of a stream other than the birth's read or sent it on a relay,
+/// so for it the same answer is an error.
+async fn unborn(ctx: &Ctx<'_>, error: &str) -> Result<bool, String> {
+    if !ctx.owner() || !is_unborn_403(error) {
+        return Ok(false);
+    }
+    let birth_stream = format!("{}:{}", ctx.publisher_hex, ctx.birth_device_hex);
+    let synced = ctx
+        .store
         .mutation_manager()
-        .has_any_replay_stream_head()
+        .has_replay_stream_head_beside(&birth_stream)
         .await
-        .map_err(|error| format!("the stream heads could not be checked: {error}"))
+        .map_err(|error| format!("the stream heads could not be checked: {error}"))?;
+    Ok(!synced)
 }

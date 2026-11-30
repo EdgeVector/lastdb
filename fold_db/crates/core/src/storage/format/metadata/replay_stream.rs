@@ -42,16 +42,21 @@ impl Metadata {
             .transpose()
     }
 
-    pub(crate) async fn has_any_replay_stream_head(&self) -> Res<bool> {
+    /// True when the store holds a stream head row other than the row of `stream`.
+    pub(crate) async fn has_replay_stream_head_beside(&self, stream: &str) -> Res<bool> {
         self.require_scope().map_err(read_err)?;
         let (lower, upper) =
             lastdb_model::kind_partition::exact_prefix_bounds("signed-replay-head:");
-        let scan = self
+        // Two rows are enough: at most one of them is the row of `stream`.
+        let rows = self
             .store
-            .scan_range_yielding(lower.as_bytes(), upper.as_bytes(), 1, 1)
+            .scan_range_paged(lower.as_bytes(), upper.as_bytes(), 2)
             .await
             .map_err(read_err)?;
-        Ok(!scan.rows.is_empty())
+        let excepted = head_key(stream);
+        Ok(rows
+            .iter()
+            .any(|(key, _)| key.as_slice() != excepted.as_bytes()))
     }
 
     pub(crate) async fn stage_replay_stream_head(

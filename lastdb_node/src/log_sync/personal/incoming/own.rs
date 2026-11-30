@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use mutation_log::SignedEntry;
 
-use super::super::database::GrantSource;
 use super::super::{member_streams, Ctx};
 use super::{apply_entry, Applied, Cursor};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
@@ -29,10 +28,7 @@ pub(in crate::log_sync::personal) async fn reads_behind(
     client: &RelayClient,
     each: Duration,
 ) -> Result<Option<bool>, String> {
-    let members = match ctx.grants {
-        GrantSource::StoreRows => member_streams::members(ctx).await?,
-        GrantSource::OwnerOnly => Vec::new(),
-    };
+    let members = member_streams::members(ctx).await?;
     let owner = std::slice::from_ref(&ctx.publisher_hex);
     for writers in [owner, members.as_slice()] {
         let mut streams = Vec::new();
