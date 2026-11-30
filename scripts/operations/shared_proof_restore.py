@@ -25,6 +25,7 @@ import os
 import subprocess
 import time
 
+from personal_proof_gate import Gate
 from proof_catch_up_trail import position, side_by_side, trail
 from record_runs import held, require
 from shared_proof_relay import stream_head
@@ -32,6 +33,10 @@ import v1_records as v1
 
 # A relay address nothing listens on: a device that starts with it is offline.
 NO_RELAY = "http://127.0.0.1:9"
+# A relay that answers late (8e): this many listings of streams, each after this many seconds. One
+# answer stays well inside the 5 seconds a start waits for it; the listings of one database together
+# (the owner and at least two members that propose) do not.
+LATE_LISTINGS, LATE_SECONDS = 8, 2.0
 
 
 def cli(device, *arguments):
@@ -191,12 +196,19 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
     cli(pub, "backup", "reclaim", "--database", pub.db, "--wait")
     held_now = {device.name: stream_head(relay, device, pub.db) for device in away}
     require(held_now == before, f"an unsent entry reached the relay early: {before!r} then {held_now!r}")
-    # Each starts behind and catches up before it serves, in the same home.
+    # Each starts behind and catches up before it serves, in the same home. The relay answers the
+    # first listings of streams late: every answer comes, each after LATE_SECONDS. A start asks
+    # the relay for the streams of the owner and of every member that proposes, one call each,
+    # so the answers together take longer than the start waits for one. The start must still find
+    # the database behind, and not serve first and restart.
     stopped = {}
     for device, kind in zip(away, ("received (member A)", "owned (the second publisher device)")):
-        device.node.environment["LASTDB_RELAY_URL"] = relay.url
+        slow = Gate(relay.url)
+        slow.late, slow.delay = LATE_LISTINGS, LATE_SECONDS
+        device.node.environment["LASTDB_RELAY_URL"] = slow.url
         at = position(device.out / "node.log")
         device.node.start()
+        require(slow.late < LATE_LISTINGS, f"{device.name} did not ask the relay through the gate")
         installed(device, kit, seq)
         require(mark_of(device) is None, f"{device.name}: the mark is still there: {mark_of(device)!r}")
         stopped[kind] = trail(device.out / "node.log", at, str(pub.db))
