@@ -141,14 +141,11 @@ fn print_database_row(database: &Value) -> Result<(), String> {
 fn held_words(database: &Value) -> String {
     let may = database["may"].as_object().into_iter().flatten();
     let held = may.filter(|(_, on)| on.as_bool() == Some(true));
-    let words = held
-        .map(|(word, _)| word.as_str())
-        .collect::<Vec<_>>()
-        .join(",");
+    let words: Vec<&str> = held.map(|(word, _)| word.as_str()).collect();
     if words.is_empty() {
         "-".into()
     } else {
-        words
+        words.join(",")
     }
 }
 
