@@ -22,6 +22,7 @@
 //! - Before a birth is known, the only thing admitted is the birth itself, from its owner.
 
 use crate::entry::SignedEntry;
+use crate::grant_book::may_propose;
 use crate::grants::GrantState;
 use crate::ids::NodeKey;
 use crate::kinds::{Role, StreamKind};
@@ -84,7 +85,7 @@ pub fn admit(
     let role = grants.role_at(caller, at_ms);
     let admitted = match operation {
         Operation::Deposit(SignedEntry::Data { body, .. }) => {
-            body.stream == StreamKind::Proposal && matches!(role, Some(Role::Submit | Role::Write))
+            body.stream == StreamKind::Proposal && may_propose(role)
         }
         Operation::Deposit(_) => false,
         Operation::Read => grants.may_read_at(caller, at_ms),

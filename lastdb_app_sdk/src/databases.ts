@@ -123,7 +123,6 @@ export interface ListedDatabase {
   publish?: ReceivedPublish;
   publisher?: string;
   snapshot?: string | null;
-  expires_ms?: number;
 }
 
 /** Body of `POST /api/databases`. Omit `kind` for a shareable database. */
@@ -259,9 +258,6 @@ function parseListedDatabase(value: unknown): ListedDatabase {
   }
   if (value['snapshot'] === null || typeof value['snapshot'] === 'string') {
     listed.snapshot = value['snapshot'];
-  }
-  if (typeof value['expires_ms'] === 'number') {
-    listed.expires_ms = value['expires_ms'];
   }
   return listed;
 }

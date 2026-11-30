@@ -301,7 +301,6 @@ fn managed(name: Option<String>, publisher_device_id: String) -> ManagedRegistra
             name: binding.name().to_owned(),
             version: binding.version(),
         }),
-        expires_ms: 0,
         signed_log: true,
         link: true,
         publisher_device_id: Some(publisher_device_id),

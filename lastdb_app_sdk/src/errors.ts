@@ -85,7 +85,7 @@ export function classifyPermissionReason(reason: string): PermissionCategory {
   }
   if (
     r.includes('write denied by namespace isolation') ||
-    r.includes('this share is read-only') ||
+    r.includes('this member cannot submit this shared mutation') ||
     r.includes('unavailable on a received database')
   ) {
     return 'write_denied';
