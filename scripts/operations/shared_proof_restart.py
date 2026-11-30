@@ -38,11 +38,17 @@ PLANNED = 6
 
 
 class Gate:
-    """A relay address that can be shut: a request passes to the relay while it is open, and gets 503 while shut."""
+    """A relay address that can be shut: a request passes to the relay while it is open, and gets 503 while shut.
+
+    A plain-HTTP relay (the reference relay) names its own address in the URLs it hands out for files. The gate
+    puts its own address there, so those requests pass through it too: a node takes a plain-HTTP file URL only
+    from the address it syncs with.
+    """
 
     def __init__(self, upstream):
         gate = self
         self.upstream, self.open = upstream.rstrip("/"), True
+        self.own_urls = self.upstream.startswith("http://")
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -51,8 +57,7 @@ class Gate:
                 pass
 
             def pass_on(self):
-                length = int(self.headers.get("Content-Length") or 0)
-                body = self.rfile.read(length) if length else None
+                body = self.body()
                 if not gate.open:
                     return self.answer(503, {}, b'{"code":"unavailable"}')
                 headers = {name: value for name, value in self.headers.items() if name.lower() not in DROPPED}
@@ -60,11 +65,27 @@ class Gate:
                                                  method=self.command)
                 try:
                     with urllib.request.urlopen(request, timeout=120) as reply:
-                        return self.answer(reply.status, reply.headers, reply.read())
+                        found = reply.read()
+                        if gate.own_urls:
+                            found = found.replace(gate.upstream.encode(), gate.url.encode())
+                        return self.answer(reply.status, reply.headers, found)
                 except urllib.error.HTTPError as error:
                     return self.answer(error.code, error.headers, error.read())
                 except OSError:
                     return self.answer(502, {}, b"")
+
+            def body(self):
+                """The request body: by its length, or in chunks."""
+                if "chunked" not in (self.headers.get("Transfer-Encoding") or "").lower():
+                    length = int(self.headers.get("Content-Length") or 0)
+                    return self.rfile.read(length) if length else None
+                found = b""
+                while True:
+                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    found += self.rfile.read(size)
+                    self.rfile.readline()
+                    if size == 0:
+                        return found
 
             def answer(self, status, headers, body):
                 self.send_response(status)
