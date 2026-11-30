@@ -157,8 +157,10 @@ fn serve_node(
     sock_path: Option<PathBuf>,
 ) -> Result<(), String> {
     let data_dir = home.join("data");
+    // A start that installed a snapshot for the personal store moves it in before the store opens.
+    log_sync::move_personal_snapshot_in(home)?;
     let host = Arc::new(rt.block_on(Host::boot(home))?);
-    // A shared database that is behind what the relay kept catches up before anything is served.
+    // A database that is behind what the relay kept catches up before anything is served.
     // The work runs on a runtime thread: its futures are too deep for the stack of this one.
     let caught_up = {
         let host = Arc::clone(&host);
@@ -166,6 +168,15 @@ fn serve_node(
     };
     rt.block_on(caught_up)
         .map_err(|error| format!("the catch-up at start stopped: {error}"))?;
+    if lastdb_node::soft_restart::requested() {
+        // The personal store's snapshot is installed and moves in while no host is up: close
+        // every store, and `main` runs the program again in place.
+        let _ = rt.block_on(host.shutdown_received_databases());
+        let _ = rt.block_on(host.shutdown_owned_databases());
+        rt.block_on(host.db.shutdown())
+            .map_err(|error| format!("the store did not close for the restart: {error}"))?;
+        return Ok(());
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let target_sock = sock_path.unwrap_or_else(|| data_dir.join(lastdb_uds::SOCKET_FILE_NAME));
     let app_sock = target_sock.with_file_name(lastdb_uds::APP_SOCKET_FILE_NAME);

@@ -103,10 +103,10 @@ pub(super) async fn turn_of(
             );
         }
     }
-    // A shared database that reads behind what the relay kept sends nothing more: the next
-    // start replaces its store (`catch_up`), and the restored store holds this device's spool
-    // and sends it.
-    if let (GrantSource::StoreRows, Err(error)) = (ctx.grants, &read) {
+    // A database that reads behind what the relay kept sends nothing more: the next start
+    // replaces its store (`catch_up`), and the restored store holds this device's spool and
+    // sends it.
+    if let Err(error) = &read {
         if catch_up::behind(error) {
             return Err(error.clone());
         }

@@ -21,7 +21,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const HUNG_PEER_BUDGET: Duration = Duration::from_secs(45);
 
 /// Starts the error of a read of entries that the relay dropped after a snapshot.
-pub(super) const BEHIND_THE_TRIM: &str = "this device is behind history that the relay dropped after a snapshot; restore the database into a new home with `lastdb backup restore`";
+pub(super) const BEHIND_THE_TRIM: &str = "this device is behind history that the relay dropped after a snapshot; it takes the newest snapshot and keeps its own writes when the node starts";
 
 /// A contiguous relay head bound to the writer whose streams were requested.
 #[derive(Clone, Debug)]

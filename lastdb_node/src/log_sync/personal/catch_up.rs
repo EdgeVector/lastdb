@@ -39,40 +39,39 @@
 //! from `applying` it reads on. An unsent entry is in the old store or beside the mark until
 //! the restored store holds it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fold_db::fold_db_core::mutation_manager::LogRow;
-use mutation_log::entry_hash;
-
 use super::snapshot_entry::SnapshotStream;
 use super::snapshot_manifest as manifest;
-use super::snapshot_restore::{adopt, install_database_snapshot, SnapshotBase};
-use super::snapshot_state::file_of;
-use super::{cited, incoming, Ctx, SyncDatabase};
+use super::snapshot_restore::{install_database_snapshot, SnapshotBase};
+use super::{incoming, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, BEHIND_THE_TRIM};
-use crate::registered_share::{self, RegisteredShare};
+use crate::registered_share::RegisteredShare;
 
 mod keep;
 mod mark;
+mod replace;
 use keep::keep;
-use mark::{clear, now_ms, read_mark, write_mark, Mark, Own, KEPT};
+use mark::{clear, now_ms, read_mark, write_mark, Mark, Own};
+pub(super) use replace::move_in;
+use replace::{adopt_and_apply, apply_own, replace, staging};
 
 /// How long a start waits for the relay to say whether a database is behind.
 const ASK: Duration = Duration::from_secs(5);
-/// Signed-log rows staged in one commit.
-const ROWS: usize = 500;
 /// How long a running node waits before it restarts again for a database that a start could
 /// not catch up.
 const RETRY: Duration = Duration::from_secs(600);
 /// What the mark says when a start ended without a cause of its own.
 const UNFINISHED: &str = "the start did not finish the catch-up of this database";
 
-/// Where the store of a shared database lives on this node.
+/// Where the store of a database lives on this node.
 #[derive(Clone, Copy)]
 pub(super) enum Place<'a> {
+    /// The personal database: the host's own store.
+    Personal,
     /// A shared database this node owns.
     Owned,
     /// A shared database this node received: its replica.
@@ -191,7 +190,20 @@ pub(super) async fn start(
             Err(error) if behind(&error) => None,
             done => return done.and_then(|()| clear(home, &id)),
         },
-        Some(Mark::Replacing { own }) => Some(own),
+        Some(Mark::Replacing { own, base }) => {
+            let staged = staging(host, &id, place)?;
+            match base {
+                // The moves are done: the store holds the snapshot.
+                Some(base) if !staged.exists() => {
+                    return adopt_and_apply(&ctx, client, &base, own).await;
+                }
+                // The personal store's snapshot is installed and waits for the move.
+                Some(base) if matches!(place, Place::Personal) => {
+                    return replace(host, client, ctx, place, &base, own).await;
+                }
+                _ => Some(own),
+            }
+        }
         Some(Mark::Behind { .. }) => None,
         None => {
             if !*ask {
@@ -255,10 +267,13 @@ async fn prepare(
         let relay = streams
             .iter()
             .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex));
-        let own = keep(ctx, relay).await?;
-        write_mark(home, id, &Mark::Replacing { own: own.clone() })?;
-        own
+        keep(ctx, relay).await?
     };
+    let mark = Mark::Replacing {
+        own: own.clone(),
+        base: Some(Box::new(base.clone())),
+    };
+    write_mark(home, id, &mark)?;
     if let Some(own) = &own {
         let covered = base.through_of(&ctx.own_stream).unwrap_or(0);
         if covered > own.head.seq {
@@ -270,129 +285,4 @@ async fn prepare(
         }
     }
     Ok((base, own))
-}
-
-/// Steps 3 to 5: put the installed snapshot in the place of the store, adopt it with the kept
-/// stream, and apply the own entries it does not hold yet.
-async fn replace(
-    host: &Arc<Host>,
-    client: &RelayClient,
-    ctx: Ctx<'_>,
-    place: Place<'_>,
-    base: &SnapshotBase,
-    own: Option<Own>,
-) -> Result<(), String> {
-    let home = &host.home;
-    let id = ctx.database_id.clone();
-    let staged = staging(host, &id, place)?;
-    let birth = ctx.birth_entry.clone();
-    // The old store closes now: nothing reads it again.
-    drop(ctx);
-    let store = match place {
-        Place::Owned => {
-            host.owned
-                .install_store(home, &host.keypair, &id, &staged)
-                .await?
-        }
-        Place::Member(share) => registered_share::install_replica(host, &share.id, &staged)
-            .await
-            .map_err(|error| format!("the restored replica could not be opened: {error}"))?,
-    };
-    let held = cited::birth(&store).await?;
-    let same = match &held {
-        Some(entry) => entry_hash(entry).ok() == entry_hash(&birth).ok(),
-        None => false,
-    };
-    if !same {
-        return Err("the snapshot of this database holds another birth".into());
-    }
-    // Opening the store made a new author for it. A device that joined the database by id has no
-    // birth of its own to give that author, so it signs only once the birth is bound again, as
-    // `owned_turn` binds it; without this its writes wait for the next turn (`birth_pending`).
-    if let Place::Owned = place {
-        let author = crate::database_author::owned(home, &id)
-            .ok_or("the restored store does not sign its writes on this node")?;
-        let hash = entry_hash(&birth).map_err(|error| error.to_string())?;
-        author.bind_birth(hash, birth.header().lamport);
-    }
-    let target = match place {
-        Place::Owned => SyncDatabase::owned(host, &id, store, birth)?,
-        Place::Member(share) => SyncDatabase::member(host, share, store, birth)?,
-    };
-    let ctx = Ctx {
-        host,
-        target: Arc::new(target),
-    };
-    let stream = own
-        .as_ref()
-        .map(|own| own.stream(&file_of(home, &id, KEPT)))
-        .transpose()?;
-    adopt(&ctx, base, stream).await?;
-    tracing::info!(
-        target: "lastdbd::log_sync",
-        database = %id,
-        snapshot_seq = base.snapshot_seq,
-        files = base.files,
-        own_head = own.as_ref().map_or(0, |own| own.head.seq),
-        unsent = own.as_ref().map_or(0, |own| own.unsent.len()),
-        "a database behind the relay took the newest snapshot and kept its own stream"
-    );
-    let Some(own) = own else {
-        return clear(home, &id);
-    };
-    let through = own.head.seq;
-    let rows: Vec<LogRow> = own
-        .mine
-        .into_iter()
-        .map(|(key, value)| LogRow {
-            key,
-            value: Some(value),
-        })
-        .collect();
-    for part in rows.chunks(ROWS) {
-        ctx.store
-            .mutation_manager()
-            .stage_signed_log_rows(part)
-            .await
-            .map_err(|error| format!("a member's proposal rows could not be kept: {error}"))?;
-    }
-    write_mark(home, &id, &Mark::Applying { through })?;
-    let _ = manifest::remove_tree(&file_of(home, &id, KEPT));
-    apply_own(&ctx, client, through).await?;
-    clear(home, &id)
-}
-
-/// Step 5: read this device's own entries that the relay holds after the store's position, as
-/// the entries of any stream, then apply the entries its spool holds, through `through`.
-async fn apply_own(ctx: &Ctx<'_>, client: &RelayClient, through: u64) -> Result<(), String> {
-    let (_, streams) = incoming::run_shared(ctx, client, true).await?;
-    let relay = streams
-        .iter()
-        .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex))
-        .map_or(0, |stream| stream.head_seq);
-    let held = ctx.own_head().await?;
-    if held.as_ref().is_some_and(|head| head.frozen) {
-        // The stream carried an entry that is not valid. It is not read again, here or anywhere.
-        return Ok(());
-    }
-    let held = held.map_or(0, |head| head.seq);
-    if held < relay.min(through) {
-        return Err(format!(
-            "this device's own entries are applied through {held} and the relay holds them \
-             through {relay}; the next turn reads on"
-        ));
-    }
-    incoming::apply_spooled(ctx, client, through).await
-}
-
-/// The directory the snapshot is installed in, beside the store.
-fn staging(host: &Host, database_id: &str, place: Place<'_>) -> Result<PathBuf, String> {
-    match place {
-        Place::Owned => Ok(
-            crate::host::owned::Tables::data_dir(&host.home, database_id)
-                .with_file_name("data.restore"),
-        ),
-        Place::Member(share) => registered_share::replica_staging(&host.home, &share.id)
-            .map_err(|error| format!("the replica of this database is not available: {error}")),
-    }
 }
