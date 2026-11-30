@@ -1,0 +1,238 @@
+# Design and plan: one database type, one grant contract
+
+Date: 2026-11-30. Author: Claude, for Tom. Status: approved by Tom on 2026-11-30, with the
+answers of section 7. Nothing here is built yet; section 8 holds the status of each step.
+
+Related: `unified-sharing.md` (every database runs the personal database's code),
+`catch-up-at-startup.md`, `shared-databases.md`, `relay-protocol.md`, `cloud-api.md`,
+`../home-format.md`. Decision record: `decision-2026-11-30-lastdb-full-unification-of-database-types`.
+Rule record: `preference-lastdb-all-databases-same-behaviour-same-code`.
+
+The findings are from a read of `main` at `9162790e7`. They were read, not run.
+
+## 1. The rule
+
+Tom, 2026-11-30:
+
+- "All the database types should be unified."
+- "It's just permissions and grants based on the node that wrote the log."
+- "Make it so the local lastdb node is also agnostic to the three different sharing types, but
+  instead just has different rules based on the ... node based writer grants."
+- "A single unified grant contract across the entire system ... and then we can have the people
+  app set it."
+
+So:
+
+1. **There is one type of database.** The personal database, a shared database this node owns,
+   and a shared database it received are the same thing in code: one holder, one open function,
+   one layout, one set of routes and commands, one sync turn.
+2. **The node does not know the kind.** What this node may do in a database is worked out from
+   the database's birth and its grants. Nothing is decided by which table a store sits in.
+3. **There is one grant contract.** The node, the reference relay, ExeMem and People use one
+   definition of a grant. People sets grants.
+
+## 2. Where main stands
+
+**Already one.** The sync engine: one `SyncDatabase`, one turn (`engine::turn_of`), one spool,
+one snapshot and cleanup, one catch-up flow. The relay is already agnostic: it looks only at the
+birth owner and the grant role of the calling node key (`reference_relay/src/gate.rs`).
+
+**Still three.** Everything around the engine:
+
+| What | Personal | Shared, owned | Shared, received |
+|---|---|---|---|
+| Holder in the node | `Host.db` | `owned::Tables` | `Host.received` |
+| Opened | Once at boot | At boot, by `Tables::open` | On first use |
+| Folder | `data/` | `databases/<id>/data` | `received-databases/<id>/replica` |
+| Registry | A special owner row in `databases/registry.json` | A row in `databases/registry.json` | A separate registry with the link material, at most 32 |
+| Store key | From the node seed | From the seed and the id; doubles as the read key | The link key |
+| Author | Personal author, not in the author table | Owned author, in the author table | `MemberAuthor`, which refuses every record write |
+| Whose entries count | Hard-coded "owner only" (`GrantSource::OwnerOnly`, `verify::check`) | The grant book | The grant book |
+| Sync turn | `personal::turn` | `owned_turn` | `member_turn` |
+| Node status, admin routes, jobs | Yes | No | No |
+| Restore from the recovery phrase | Yes | No | No |
+| Sharing (grants, links) | Refused: "not shareable" | Yes | — |
+
+The code picks between these with seven selectors: `Role`, `Place`, `GrantSource`,
+`ResolvedStore`, `Selection`, `app_api::Place` and `Kind`. Each hard-codes from the kind
+something the grant rules can already compute.
+
+**A fourth kind.** An owned database of `Kind::Personal` is local only: no author, no signed
+log, never synced (`host/owned/store.rs`). It is a kind too, and section 7 asks what it becomes.
+
+**Nothing is forced by the kind.** Every real difference found reduces to one of two questions:
+is this node's key the key that signed the birth, and what role does the grant book give this
+node's key.
+
+## 3. Permissions in place of kinds
+
+For each database the node derives three things, each time it needs them:
+
+| Derived | From | It decides |
+|---|---|---|
+| `owner`: this node's key is the birth's owner key | The birth row in the store | Writing records directly, deciding proposals and keeping the inbox, publishing the snapshot, running cleanup, making grants and links |
+| `role`: what the grant book gives this node's key now | `GrantBook::role_of` (the owner gets `write`) | Reading, proposing (`submit` or `write`), which proposals the owner may accept |
+| Streams to read: the owner's streams and every proposer's | `GrantBook::proposers` | The receive step. With no grants this is the owner's streams, which is the personal case |
+
+These replace every one of the seven selectors.
+
+Three facts the read confirmed, which shape the rest:
+
+- **Grants are per node key, not per device.** Every device of one node key holds the same
+  permissions. The device appears only as the name of a stream.
+- **No grant confers direct writing.** Only the birth owner's key signs entries that count.
+  `write` means "may propose a change to any record". This is decision D9 and it does not change.
+- **A personal database is a database with an empty grant book.** It needs no code of its own:
+  the same rules, applied to no grants, count only the owner's key.
+
+## 4. One database type in the node
+
+| Today | Unified |
+|---|---|
+| Three holders | One table, `id → database`. The personal database is an entry in it |
+| Three open functions, at three moments | One `open(entry)`, at startup, for every database |
+| Three authors | One author. It signs a direct entry only when `owner` is true; otherwise the node proposes |
+| Personal on "owner only"; no birth row in its store | Every store keeps its birth row and runs the grant rules. The personal book is empty |
+| Three turn functions in a fixed order, each with its own error policy | One loop over the table, one policy |
+| Status, admin routes and jobs act on the personal store | They act on a database by id, or on every database |
+| Three selectors in the routes; some routes exist for one kind | One selector: an id resolves to a database. A refusal comes from a permission ("this node may not write directly here: propose") |
+| "Not shareable" for the personal database | It has no grants. Nothing in the node forbids one (section 7, question C) |
+| Restore from the recovery phrase for personal only | Restore of a database by id |
+| Three folders, two registries, three key derivations | One folder shape, one registry, one key derivation (section 6) |
+
+An app that names no database still reaches the personal database. That is a default id, which
+is data, and not a kind.
+
+## 5. One grant contract
+
+Read at lastdb `9162790e7`, exemem-infra `24a35acb4`, people `4bc4775`.
+
+### 5.1 The one definition
+
+A grant is a signed entry, defined once in `mutation_log` (`GrantBody`):
+
+| Field | Meaning |
+|---|---|
+| `grantee` | A node key, or `any` (which may hold `read` only) |
+| `role` | `read`, `submit` or `write` |
+| `until_ms` | The grant end. Required |
+| `renew_until_ms` | How long the owner's devices keep renewing it. Optional |
+
+The owner is not a grant: it is the node key that signed the birth. Grants only add. The rules
+that read a grant are in the same crate: how grants add up (`GrantState`), what role a node has
+now, who may propose, and what the owner may accept (`GrantBook`).
+
+### 5.2 Who uses it today
+
+| Layer | Uses the one definition? |
+|---|---|
+| The node, deciding what counts | Yes |
+| The node's grant book | Yes |
+| The reference relay, deciding who may deposit and read | Yes |
+| ExeMem, checking a grant's signature | Yes: it builds against LastDB's `mutation_log` |
+| ExeMem, adding grants up and deciding who may deposit and read | **No. Its own copy** (`storage_service/src/grants.rs`). It gives the same answers today, from separate code |
+| ExeMem's deploy checker | **No. Its own encoder in Python**, which still writes a retired field and treats the grant end as optional |
+| The node's call that sets a grant (`/v1/x/databases`, action `grant` or `remove_member`) | The one body, with two additions of its own: an unsigned `period_ms`, and a reply in different field names (`untilMs`) from the request (`until_ms`) |
+| People | It calls the node. On top it has its own words: presets (`viewer`, `commenter`, `album-organizer`) and scopes (`read`, `write`, `all`, or a list of schemas), which it maps to `submit` or `write` |
+
+Both relays decide the same way and neither has a rule that cannot be worked out from the birth
+and the grants. Every layer names a node key as the subject; none uses a device key.
+
+### 5.3 What is not the grant, but acts like one
+
+- **People's schema scopes.** A share "for these schemas" is not in the signed grant, and nothing
+  enforces it. People's own text says so. A member with `submit` may propose to any schema.
+- **A local gate on received databases.** The node refuses a member's proposal unless the share
+  was registered as a whole database, whatever role the grant gives. A second expiry sits in the
+  registration and is always zero for links.
+- **`period_ms`.** The length of one grant period is a default of the node's call, not part of
+  the signed grant.
+- **`publisher` as a role** in one table of `cloud-api.openapi.json`. Nothing implements it.
+
+Different things that only share the name: `data/app-grants.json` (which local app may use which
+schema on this machine), and ExeMem's account, quota and billing rules (cost, not access).
+
+### 5.4 The single contract
+
+- **One definition:** `GrantBody`, and one set of rules over it. One function, in LastDB, answers
+  "may this caller do this, given the birth and these grants". The node, the reference relay and
+  ExeMem all call it.
+- **One way to set it:** People calls the node's one grant call. The request and the reply use
+  the same field names. People's presets are names in its own screens for `read`, `submit`,
+  `write` and `any read`, and nothing more.
+- **Nothing beside it decides access to a database's log.** The local gate of 5.3 goes; the role
+  decides.
+
+| Change | Where | Size |
+|---|---|---|
+| ExeMem keeps its stored rows but fills and reads them through LastDB's rules; its own admission code is deleted | exemem-infra | Small to medium |
+| The deploy checker stops encoding grants itself | exemem-infra | Small |
+| The node's grant call answers in the request's field names; `period_ms` is a stated default of the call, or removed | lastdb | Small |
+| The whole-database gate and the second expiry are replaced by the role from the grant book | lastdb | Small to medium |
+| People's presets become names over the four roles | people | Small |
+| Schema scopes: dropped, or put into the signed grant (section 7, question F) | people, or lastdb and both relays | Small, or large |
+| The `publisher` role is removed from the API document, and the duplicate grantee type with it | lastdb | Small |
+
+## 6. What changes on disk
+
+Steps 1 to 7 of the plan change no file layout. One row is added: the personal store keeps its
+birth row, as shared stores do. That is a row write at open, not a format change.
+
+Step 8 changes the home format:
+
+- every database lives at `databases/<id>/data`, the personal one included;
+- one registry holds every database, with a received database's link material in its entry;
+- the personal store is sealed with its read key, like every other store;
+- node-wide files that sit inside the personal store's folder today (`app-grants.json`, the
+  sockets, `local-file-refs.json`) move out of it.
+
+There is no conversion code. A home-format change is a one-time manual copy of each existing
+home into a fresh home (Tom, 2026-10-27). For the primary that is one planned copy, done once,
+at the end.
+
+## 7. Decisions (Tom, 2026-11-30: "I approve them as recommended")
+
+| | Question | Decision |
+|---|---|---|
+| A | One layout on disk (step 8), which needs a one-time manual copy of the primary's home | Yes. Last, once |
+| B | The local-only database (the fourth kind) | The same type with no relay if anything uses it; removed if nothing does. Step 4 finds out who uses it |
+| C | A grant on the personal database | The node allows it. A refusal would be a check on the kind. People decides what it offers |
+| D | Received databases opened at startup like every other database | Yes. Step 4 measures the cost and settles the limit of 32 |
+| E | A new API version (one selector, `submissions` folded into `change`, `access` from grants, no `kind` in the list); People follows | Yes. No old version is kept alive |
+| F | People's shares "for these schemas", which nothing enforces | Dropped from People for now. A share is of a whole database. A per-schema grant would be a design of its own |
+| G | The whole-database gate on a member's proposals | Removed. The role alone decides |
+
+## 8. Plan
+
+Nine changes, in order. Each is one change, proven in CI on real nodes with synthetic data, each
+job under ten minutes. Every proof runs the same case for a database with no grants, one this
+node owns with grants, and one it received, and compares them side by side.
+
+| Step | Change | Size | Proof | Status |
+|---|---|---|---|---|
+| 1 | **Permissions.** `owner` and `role`, derived from the birth row and the grant book, replace `Role`, `snapshots` and the author's `shared` flag | Small to medium | The personal and shared proofs pass unchanged; no `Role::` is left in `log_sync` | Not started |
+| 2 | **The personal database on the grant rules.** It keeps its birth row and runs with an empty grant book. `verify::check`, `GrantSource::OwnerOnly` and the personal stream listing are deleted | Small to medium | The personal proofs; an entry from a key that is not the owner is refused by the grant rules | Not started |
+| 3 | **One author.** It signs directly only for the owner. `MemberAuthor` is deleted. Every author is in the table. Every write records its writer | Small to medium | A member still cannot write a record directly and can propose; personal records carry their writer | Not started |
+| 4 | **One table in the node.** The personal database is an entry. One open, at startup, for every database; one shutdown loop | Medium (about 60 call sites) | Every proof; a request that names the personal database's id answers the same as one that names none; startup time with 32 received databases is reported | Not started |
+| 5 | **One install at catch-up.** One function moves a snapshot in for every database. What `catch-up-at-startup.md` step "one mechanism" leaves different by kind is deleted | Medium | The catch-up proofs print the same phases and the same number of re-launches for each kind | Not started |
+| 6 | **One turn loop.** One loop over the table, one error policy, status for every database, every spool drained before a stop | Medium | The status and upload proofs run on a shared database too; `lastdb status` lists every database | Not started |
+| 7 | **Routes by permission.** One selector, refusals from permissions, `submissions` folded into `change`, `access` from grants, a new API version; People follows | Medium | The API surface check; a member with `write` uses `change`, gets `pending`, and uses no route that exists for one kind only | Not started |
+| 7b | **One grant contract** (section 5.4). One "may this caller do this" function in LastDB, called by the node, the reference relay and ExeMem; ExeMem's own admission code and the Python encoder are deleted; the node's grant call answers in the request's names; the local gates beside the grant go; People's presets are names over the four roles | Medium, across three repos | `relay_probe` against both relays with the same cases; ExeMem's deploy gate; People's sharing checks in DEV | In progress |
+| 8 | **One layout, one registry, one key derivation** (section 6). A home-format change: fresh homes in CI, and one manual copy of the primary | Large | `home-format.md` updated; every proof on fresh homes; a restore by id; the primary copied and checked before the old home is retired | Not started |
+
+Order with the work in flight: the catch-up queue (`catch-up-at-startup.md`) finishes before
+steps 1 to 6, which touch the same files. Its "one mechanism" item is step 5's first half and is
+not redone. Step 7b touches other files and other repositories, so it runs alongside.
+
+Rules that bind the work: no second path, no unasked machinery, one source of truth, no
+migration code, tests stay retired so proof is the CI proof jobs, no local builds, the primary's
+home is never copied or run as a copy for a test.
+
+## 9. Not known yet
+
+- Whether a received database can offer the list of changes and alternate-key lookups to apps.
+  Today both are refused for it, and the reason was not traced.
+- Why removing a schema is refused only on shared databases.
+- What opening every received database at startup costs, and why the limit is 32.
+- Who uses the local-only databases.
+- Whether the personal store can be sealed with its read key without the copy of step 8.
