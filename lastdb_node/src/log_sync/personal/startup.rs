@@ -55,22 +55,18 @@ async fn member_start(
 /// behind is prepared in this one pass, so one restart in place moves all of them in.
 pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &RelayClient) {
     let mut ask = true;
-    if host
+    let captures = host
         .default_store()
-        .db_ops()
-        .native_runtime()
-        .captures_accepted()
-    {
+        .is_ok_and(|store| store.db_ops().native_runtime().captures_accepted());
+    if captures {
         if let Err(error) = personal_start(host, client, &mut ask).await {
             tracing::warn!(target: "lastdbd::log_sync", %error, "the personal database did not catch up at start");
         }
-        if let Ok(owner) = host.owned.owner() {
-            catch_up::settle(host, &owner.id);
-        }
+        catch_up::settle(host, host.owned.default_id());
     }
     let owned = crate::host::owned::registered_databases(&host.home)
         .into_iter()
-        .filter(|database| database.kind == "shareable")
+        .filter(|database| !database.default)
         .filter(|database| mutation_log::DatabaseId::from_hex(&database.id).is_ok());
     for database in owned {
         if let Err(error) = owned_start(host, client, &database.id, &mut ask).await {

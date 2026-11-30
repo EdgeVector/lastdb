@@ -36,7 +36,7 @@ pub(in crate::exec) async fn execute_query(
     host: &Host,
     req: QueryRequest,
 ) -> Result<Value, HostError> {
-    host.records()
+    host.records()?
         .db_ops()
         .read_scope()
         .await
@@ -75,12 +75,12 @@ async fn execute_query_scoped(host: &Host, mut req: QueryRequest) -> Result<Valu
     if req.query.key_name.is_some() {
         return alternate_execute(host, req).await;
     }
-    let cmp: Option<Arc<KeyComparisonContext>> = host
-        .records()
+    let records = host.records()?;
+    let cmp: Option<Arc<KeyComparisonContext>> = records
         .schema_manager()
         .resolve_schema(&req.query.schema_name)
         .await?
-        .map(|s| host.records().db_ops().records().key_comparison_context(&s))
+        .map(|s| records.db_ops().records().key_comparison_context(&s))
         .transpose()?;
     let (query, cursor, binding) = prepare_comparison(req.query, req.cursor, cmp.as_deref())?;
     let limit = clamp_request_limit(req.limit);
@@ -93,7 +93,7 @@ async fn execute_query_scoped(host: &Host, mut req: QueryRequest) -> Result<Valu
 }
 
 async fn alternate_execute(host: &Host, req: QueryRequest) -> Result<Value, HostError> {
-    let records = host.records();
+    let records = host.records()?;
     let exec = records.query_executor();
     let limit = clamp_request_limit(req.limit);
     if req.response_format == QueryResponseFormat::Keys {
@@ -123,7 +123,7 @@ async fn execute_primary_query(
         Some(after) => KeyWindow::after(after, overfetch),
         None => KeyWindow::offset(0, overfetch),
     };
-    let records = host.records();
+    let records = host.records()?;
     let exec = records.query_executor();
     let (mut results, end) = if fmt == QueryResponseFormat::Keys {
         let (keys, end) =

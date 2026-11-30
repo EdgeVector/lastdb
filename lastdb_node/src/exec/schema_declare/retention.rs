@@ -74,7 +74,7 @@ pub(super) async fn check_retention(
 ) -> Result<(ManifestRetentionPlan, bool), String> {
     let binding = d.local_schema_id.as_str();
     let meta = host
-        .records()
+        .records()?
         .schema_manager()
         .get_schema_metadata(anchor)
         .map_err(|e| format!("failed to read schema {anchor}: {e}"))?;
@@ -89,7 +89,7 @@ pub(super) async fn check_retention(
         ));
     }
     let plan = host
-        .records()
+        .records()?
         .db_ops()
         .schemas()
         .plan_manifest_retention(anchor, ttl)
@@ -97,9 +97,9 @@ pub(super) async fn check_retention(
         .map_err(|e| e.to_string())?;
     let may_expire = match meta.as_ref() {
         Some(s) if range_keyed && plan.status == ManifestRetentionStatus::Applied => host
-            .records()
+            .records()?
             .db_ops()
-            .records()
+            .records()?
             .schema_may_hold_records(s)
             .await
             .map_err(|e| format!("failed to probe the records of {anchor}: {e}"))?,
@@ -135,7 +135,7 @@ pub(super) async fn finish_retention(
     layout: Option<ManifestRetentionLayout>,
     checked: Option<&(ManifestRetentionPlan, bool)>,
 ) -> Result<Option<Value>, String> {
-    let records = host.records();
+    let records = host.records()?;
     let schemas = records.db_ops().schemas();
     let Some((mut lay, &(ref plan, may_expire))) = layout.zip(checked) else {
         let policy = match schemas.get_schema_retention_policy(anchor).await {

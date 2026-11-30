@@ -148,13 +148,21 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
                     .app_uds_workers
                     .get()
                     .map(crate::lastdb_uds::UdsWorkerPool::snapshot);
-                let runtime = host.default_store().db_ops().native_runtime();
+                // The spool and the commit log are the default database's. They are absent
+                // while it is not open, and `databases` says why.
+                let default = host.default_store().ok();
+                let runtime = default
+                    .as_ref()
+                    .map(|store| store.db_ops().native_runtime());
                 let mut cloud_sync = host.cloud_sync.snapshot();
                 crate::log_sync::usage::fill(
                     &host.home,
-                    runtime.accepted_status().acked,
+                    runtime
+                        .as_ref()
+                        .map_or(0, |runtime| runtime.accepted_status().acked),
                     &mut cloud_sync,
                 );
+                let (open, unavailable) = host.database_counts();
                 host.cloud_sync.attach_personal_maintenance(&mut cloud_sync);
                 let st = json!({
                     "build": { "version": crate::version::build_version() },
@@ -162,8 +170,13 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
                     "uds": uds,
                     "app_socket": app_socket,
                     "cloud_sync": cloud_sync,
-                    "spool": runtime.accepted_report(),
-                    "commit_log": runtime.commit_log_stats(),
+                    "spool": runtime.as_ref().map(|runtime| runtime.accepted_report()),
+                    "commit_log": runtime.as_ref().and_then(|runtime| runtime.commit_log_stats()),
+                    "databases": {
+                        "open": open,
+                        "unavailable": unavailable,
+                        "registry_error": host.databases.listing_error(),
+                    },
                 });
                 return json_ok(&envelope(&json!({ "status": st }), &ctx.user_id));
             }

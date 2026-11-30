@@ -103,17 +103,11 @@ pub(crate) fn write_target(
     host: &crate::host::Host,
     selector: Option<&str>,
 ) -> Option<WriteTarget> {
-    let owner = host.owned.owner().ok()?;
-    if selector.is_none_or(|name| name == owner.id || owner.name.as_deref() == Some(name)) {
-        return Some(WriteTarget { id: owner.id });
-    }
-    let selector = selector?;
-    host.owned
-        .owned_entries()
-        .ok()?
-        .into_iter()
-        .find(|entry| entry.id == selector || entry.name.as_deref() == Some(selector))
-        .map(|entry| WriteTarget { id: entry.id })
+    let id = match selector {
+        None => host.owned.default_id().to_owned(),
+        Some(selector) => host.owned.id_of(selector)?,
+    };
+    Some(WriteTarget { id })
 }
 
 /// Catalog identity digest for a declared schema.

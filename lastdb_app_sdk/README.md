@@ -78,7 +78,7 @@ and `getShareSubmissionStatus`.
 
 ```ts
 const root = await connect({ appId: 'photos' });
-const created = await root.createDatabase({ name: 'photo-drafts', kind: 'personal' });
+const created = await root.createDatabase({ name: 'photo-drafts' });
 const drafts = root.select(created.id);
 const same = await connect({ appId: 'photos', databaseId: created.name ?? created.id });
 const [album] = await root.read([

@@ -24,11 +24,12 @@ struct TurnReport {
 pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
     // The status names the snapshot of the personal database this node kept, before the first
     // turn runs.
-    if let Ok(owner) = host.owned.owner() {
-        if let Some(snapshot) = super::known_snapshot(&host.home, &owner.id) {
+    {
+        let default_id = host.owned.default_id();
+        if let Some(snapshot) = super::known_snapshot(&host.home, default_id) {
             host.cloud_sync.record_snapshot(snapshot);
         }
-        if let Some(reclaim) = super::last_reclaim(&host.home, &owner.id) {
+        if let Some(reclaim) = super::last_reclaim(&host.home, default_id) {
             host.cloud_sync.record_reclaim(reclaim);
         }
     }
@@ -61,12 +62,7 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
 
 async fn run_turn_and_pause(host: &Arc<Host>, base: &str) {
     let personal_was_pending = super::personal::pending(host);
-    let pre_acked = host
-        .default_store()
-        .db_ops()
-        .native_runtime()
-        .accepted_status()
-        .acked;
+    let (_, pre_acked) = default_spool(host);
     let _ = wake::consume_wake(&host.home);
     let report = one_turn(host, base).await;
     if let Some(err) = report.turn_error {
@@ -85,24 +81,29 @@ async fn run_turn_and_pause(host: &Arc<Host>, base: &str) {
     // errors remain active until their own upload or pull succeeds.
     host.cloud_sync.clear_turn_error();
     let shareable_ready = shareable_uploads_pending(host);
-    let post_accepted = host
-        .default_store()
-        .db_ops()
-        .native_runtime()
-        .accepted_status();
+    let (post_head, post_acked) = default_spool(host);
     let personal_ready = report.personal_ok
         && super::personal::pending(host)
         && (!personal_was_pending
-            || post_accepted.acked > pre_acked
+            || post_acked > pre_acked
             // A write can reach the spool after this turn observed its empty page. Its ack has
             // not advanced, but the next turn must drain it before a requested fresh snapshot.
-            || post_accepted.head > post_accepted.acked);
+            || post_head > post_acked);
     if shareable_ready || personal_ready {
         wake::wake_loop();
     } else if !report.personal_ok {
         let _ = wake::consume_wake(&host.home);
     }
     wake::pause_unless_wake(&host.home, ACTIVE).await;
+}
+
+/// The head and the acknowledged position of the spool of the default database. Both are 0
+/// while that database is not open.
+fn default_spool(host: &Host) -> (u64, u64) {
+    host.default_store().map_or((0, 0), |store| {
+        let status = store.db_ops().native_runtime().accepted_status();
+        (status.head, status.acked)
+    })
 }
 
 async fn one_turn(host: &Arc<Host>, base: &str) -> TurnReport {
@@ -117,7 +118,9 @@ async fn one_turn(host: &Arc<Host>, base: &str) -> TurnReport {
     };
     let owned: Vec<_> = crate::host::owned::registered_databases(&host.home)
         .into_iter()
-        .filter(|database| database.kind == "shareable" && syncable_owned(&database.id))
+        .filter(|database| !database.default && syncable_owned(&database.id))
+        // A database whose store is not open runs no turn: `/api/status` names it.
+        .filter(|database| host.databases.get(&database.id).is_some())
         .collect();
     // Each shared database this node owns runs the engine's turn: read the other owner
     // devices and the members' proposals, decide, renew, send. A failure fails the turn
@@ -134,7 +137,10 @@ async fn one_turn(host: &Arc<Host>, base: &str) -> TurnReport {
             turn_error = Some(err);
         }
     }
-    let personal_ok = if let Some(err) = super::personal::turn(host, &client).await {
+    let personal_ok = if host.default_store().is_err() {
+        // The default database is not open: it runs no turn, and the others do.
+        true
+    } else if let Some(err) = super::personal::turn(host, &client).await {
         tracing::warn!(
             target: "lastdbd::log_sync",
             %err,
@@ -161,7 +167,7 @@ async fn one_turn(host: &Arc<Host>, base: &str) -> TurnReport {
 fn shareable_uploads_pending(host: &Host) -> bool {
     crate::host::owned::registered_databases(&host.home)
         .iter()
-        .filter(|database| database.kind == "shareable")
+        .filter(|database| !database.default)
         .any(|database| {
             let spool = super::store_for(host, &database.id).is_some_and(|store| {
                 let status = store.db_ops().native_runtime().accepted_status();

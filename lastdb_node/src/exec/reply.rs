@@ -176,6 +176,14 @@ impl HostError {
     }
 }
 
+/// A request reached a database whose store is not open on this node. The node opens it
+/// again when it starts, so the refusal can be tried again.
+impl From<crate::host::databases::Unavailable> for HostError {
+    fn from(unavailable: crate::host::databases::Unavailable) -> Self {
+        Self::new(503, unavailable.to_string())
+    }
+}
+
 impl From<OwnedError> for HostError {
     fn from(error: OwnedError) -> Self {
         let (status, message) = error.status();

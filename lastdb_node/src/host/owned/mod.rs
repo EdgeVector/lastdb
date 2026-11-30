@@ -1,9 +1,15 @@
 //! The registry of the databases this node made or joined as an owner.
 //!
-//! The registry file is `<home>/databases/registry.json`. It names the default database
-//! of the home, whose store is `<home>/data`, and each other database, whose store is
-//! `<home>/databases/<id>/data`. The registry holds no store: every store is opened by
-//! the one open and held in the one table (`super::databases`).
+//! The registry file is `<home>/databases/registry.json`. In memory it is one list of rows
+//! and the id of the default database: the one a request reaches when it names none, which
+//! is the one the recovery phrase names. The file keeps the row of the default database in
+//! its `owner` field and the others in `owned`; that format does not change here. The store
+//! of the default database is `<home>/data`, and the store of each other one is
+//! `<home>/databases/<id>/data`. The registry holds no store: every store is opened by the
+//! one open and held in the one table (`super::databases`).
+//!
+//! The `kind` of a row is a word of the file format: `personal` on the row of the default
+//! database and `shareable` on every other row. Nothing reads it to choose a step.
 
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -75,26 +81,31 @@ pub(crate) enum OwnedError {
     AlreadyRegistered,
     NotOwned,
     Unavailable,
+    /// The database is registered, and its store is not open on this node.
+    Closed(super::databases::Unavailable),
 }
 
 impl OwnedError {
-    pub(crate) fn status(self) -> (u16, &'static str) {
+    pub(crate) fn status(self) -> (u16, String) {
+        let fixed = |status, message: &str| (status, message.to_owned());
         match self {
-            Self::InvalidName => (400, "invalid database name"),
-            Self::InvalidSpec => (400, "invalid spec binding"),
-            Self::AlreadyRegistered => (409, "database name is already registered"),
-            Self::NotOwned => (404, "database is not registered"),
-            Self::Unavailable => (503, "database registry is unavailable"),
+            Self::InvalidName => fixed(400, "invalid database name"),
+            Self::InvalidSpec => fixed(400, "invalid spec binding"),
+            Self::AlreadyRegistered => fixed(409, "database name is already registered"),
+            Self::NotOwned => fixed(404, "database is not registered"),
+            Self::Unavailable => fixed(503, "database registry is unavailable"),
+            Self::Closed(unavailable) => (503, unavailable.to_string()),
         }
     }
 }
 
+/// The rows of the registry, the row of the default database first.
 struct State {
-    registry_owner: Entry,
-    owned: Vec<Entry>,
+    rows: Vec<Entry>,
 }
 
 pub(crate) struct Tables {
+    default_id: String,
     state: RwLock<State>,
     creating: tokio::sync::Mutex<()>,
 }
@@ -120,33 +131,39 @@ impl Tables {
         if registry::read(home)?.is_none() {
             registry::write(home, &file).map_err(|error| error.to_string())?;
         }
+        let default_id = file.owner.id.clone();
+        let mut rows = vec![file.owner];
+        rows.extend(file.owned);
         Ok(Self {
-            state: RwLock::new(State {
-                registry_owner: file.owner,
-                owned: file.owned,
-            }),
+            default_id,
+            state: RwLock::new(State { rows }),
             creating: tokio::sync::Mutex::new(()),
         })
     }
 
-    /// The row of the default database of the home.
-    pub(crate) fn owner(&self) -> Result<Entry, OwnedError> {
-        Ok(self.read()?.registry_owner.clone())
+    /// The id of the database a request reaches when it names none.
+    pub(crate) fn default_id(&self) -> &str {
+        &self.default_id
     }
 
-    pub(crate) fn owned_entries(&self) -> Result<Vec<Entry>, OwnedError> {
-        Ok(self.read()?.owned.clone())
+    /// Every row of the registry, the row of the default database first.
+    pub(crate) fn rows(&self) -> Vec<Entry> {
+        match self.state.read() {
+            Ok(state) => state.rows.clone(),
+            Err(poisoned) => poisoned.into_inner().rows.clone(),
+        }
+    }
+
+    /// The row of this registry that `selector` names, by id or by name.
+    pub(crate) fn row_of(&self, selector: &str) -> Option<Entry> {
+        self.rows()
+            .into_iter()
+            .find(|entry| entry.id == selector || entry.name.as_deref() == Some(selector))
     }
 
     /// The id of the database of this registry that `selector` names, by id or by name.
-    pub(crate) fn id_of(&self, selector: &str) -> Result<Option<String>, OwnedError> {
-        let state = self.read()?;
-        let named =
-            |entry: &&Entry| entry.id == selector || entry.name.as_deref() == Some(selector);
-        Ok(std::iter::once(&state.registry_owner)
-            .chain(state.owned.iter())
-            .find(named)
-            .map(|entry| entry.id.clone()))
+    pub(crate) fn id_of(&self, selector: &str) -> Option<String> {
+        self.row_of(selector).map(|entry| entry.id)
     }
 
     pub(crate) fn bind_spec(
@@ -156,31 +173,29 @@ impl Tables {
         spec: Option<PublicationSpec>,
     ) -> Result<Entry, OwnedError> {
         let mut state = self.write()?;
+        // The default database takes no binding: its row in the file holds none.
         let index = state
-            .owned
+            .rows
             .iter()
-            .position(|entry| entry.id == id)
+            .position(|entry| entry.id == id && entry.id != self.default_id)
             .ok_or(OwnedError::NotOwned)?;
-        if state.owned[index].kind == Kind::Personal && spec.is_some() {
-            return Err(OwnedError::InvalidSpec);
-        }
-        if state.owned[index].spec.as_ref().is_some_and(|binding| {
+        if state.rows[index].spec.as_ref().is_some_and(|binding| {
             database_policy::SpecBinding::is_whole_database_name(&binding.name)
         }) {
             return Err(OwnedError::InvalidSpec);
         }
         registry::validate_binding(spec.as_ref())?;
-        let previous = state.owned[index].spec.clone();
-        state.owned[index].spec = spec;
-        let file = snapshot(&state);
+        let previous = state.rows[index].spec.clone();
+        state.rows[index].spec = spec;
+        let file = snapshot(&self.default_id, &state);
         if let Err(error) = registry::write(home, &file) {
             if !error.renamed {
-                state.owned[index].spec = previous;
+                state.rows[index].spec = previous;
             }
             tracing::warn!(error = %error, "owned database spec binding was not saved");
             return Err(OwnedError::Unavailable);
         }
-        Ok(state.owned[index].clone())
+        Ok(state.rows[index].clone())
     }
 
     /// The data directory of the store of the owned database `id`.
@@ -191,7 +206,7 @@ impl Tables {
     fn allocate(&self, name: &str) -> Result<(String, Zeroizing<[u8; 32]>), OwnedError> {
         let state = self.read()?;
         ensure_free(&state, name)?;
-        registry::fresh_db_key(&registry::used_ids(&state.registry_owner, &state.owned))
+        registry::fresh_db_key(&used_ids(&state))
     }
 
     fn commit_create(&self, home: &Path, entry: Entry) -> Result<(), CommitError> {
@@ -204,13 +219,13 @@ impl Tables {
             .ok_or(OwnedError::Unavailable)
             .map_err(CommitError::plain)?;
         ensure_free(&state, name).map_err(CommitError::plain)?;
-        if registry::used_ids(&state.registry_owner, &state.owned).contains(&entry.id) {
+        if used_ids(&state).contains(&entry.id) {
             return Err(CommitError::plain(OwnedError::AlreadyRegistered));
         }
-        state.owned.push(entry);
-        if let Err(error) = registry::write(home, &snapshot(&state)) {
+        state.rows.push(entry);
+        if let Err(error) = registry::write(home, &snapshot(&self.default_id, &state)) {
             if !error.renamed {
-                state.owned.pop();
+                state.rows.pop();
             }
             tracing::warn!(error = %error, "owned database registry write failed");
             return Err(CommitError {
@@ -231,10 +246,14 @@ impl Tables {
 }
 
 impl Host {
-    pub(crate) fn records(&self) -> Arc<FoldDB> {
-        ACTIVE_STORE
-            .try_with(Arc::clone)
-            .unwrap_or_else(|_| Arc::clone(self.default_store()))
+    /// The store of the database this request runs in: the one it named, or the default
+    /// one when it named none. `Err` when it named none and the default database is not
+    /// open on this node.
+    pub(crate) fn records(&self) -> Result<Arc<FoldDB>, super::databases::Unavailable> {
+        match ACTIVE_STORE.try_with(Arc::clone) {
+            Ok(store) => Ok(store),
+            Err(_) => self.default_store(),
+        }
     }
 
     pub(crate) async fn with_records<T>(
@@ -247,11 +266,10 @@ impl Host {
 }
 
 fn ensure_free(state: &State, name: &str) -> Result<(), OwnedError> {
-    let taken = state.registry_owner.name.as_deref() == Some(name)
-        || state
-            .owned
-            .iter()
-            .any(|entry| entry.name.as_deref() == Some(name));
+    let taken = state
+        .rows
+        .iter()
+        .any(|entry| entry.name.as_deref() == Some(name));
     if taken {
         Err(OwnedError::AlreadyRegistered)
     } else {
@@ -259,10 +277,24 @@ fn ensure_free(state: &State, name: &str) -> Result<(), OwnedError> {
     }
 }
 
-fn snapshot(state: &State) -> registry::RegistryFile {
+fn used_ids(state: &State) -> std::collections::HashSet<String> {
+    state.rows.iter().map(|entry| entry.id.clone()).collect()
+}
+
+/// The registry as its file holds it: the row of the default database in `owner`, the
+/// others in `owned`.
+fn snapshot(default_id: &str, state: &State) -> registry::RegistryFile {
+    let (default, owned): (Vec<Entry>, Vec<Entry>) = state
+        .rows
+        .iter()
+        .cloned()
+        .partition(|entry| entry.id == default_id);
     registry::RegistryFile {
         format: registry::FORMAT,
-        owner: state.registry_owner.clone(),
-        owned: state.owned.clone(),
+        owner: default
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| registry::default_row(default_id.to_owned())),
+        owned,
     }
 }

@@ -32,10 +32,10 @@ pub(super) async fn link_file(
             "the file is {length} bytes; a record file holds at most {limit} bytes"
         )));
     }
-    let records = host.records();
+    let records = host.records()?;
     let write = records
         .db_ops()
-        .records()
+        .records()?
         .reference_local_file(&real, name, media_type)
         .await
         .map_err(|_| bad(UNUSABLE_FILE))?;

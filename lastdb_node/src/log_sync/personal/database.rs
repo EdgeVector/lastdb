@@ -65,12 +65,8 @@ impl SyncDatabase {
     pub(in crate::log_sync) fn personal(host: &Host) -> Result<Self, String> {
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         let database_id = personal_identity::database_id(&seed);
-        let registered = host
-            .owned
-            .owner()
-            .map_err(|_| "the personal database is not registered".to_owned())?
-            .id;
-        if registered != database_id {
+        let store = host.default_store()?;
+        if host.owned.default_id() != database_id {
             return Err("the personal database id is not the one of the recovery phrase".into());
         }
         let database = DatabaseId::from_hex(&database_id).map_err(|_| "database id is not hex")?;
@@ -83,14 +79,14 @@ impl SyncDatabase {
         let device_hex = identity.device_id.to_hex();
         let upload = upload_identity(&database_id, &node_hex, &device_hex)?;
         Ok(Self {
-            store: Arc::clone(host.default_store()),
+            runtime: store.db_ops().native_runtime(),
+            store,
             sealer: Sealer::for_node_seed(&seed)?,
             publisher_hex: birth_entry.header().node_key.to_hex(),
             birth_device_hex: birth_device.to_hex(),
             snapshot_device,
             snapshot_device_hex: snapshot_device.to_hex(),
             own_stream: format!("{node_hex}:{device_hex}"),
-            runtime: host.default_store().db_ops().native_runtime(),
             database_id,
             database,
             identity,

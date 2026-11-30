@@ -37,7 +37,10 @@ pub(in crate::exec) fn list_schemas(
         return error_response(400, "schema listing does not count records", ctx);
     }
     let full = query_flag(&req.target, "include_full");
-    let mgr = host.records().schema_manager();
+    let mgr = match host.records() {
+        Ok(records) => records.schema_manager(),
+        Err(unavailable) => return render(Err(unavailable.into()), ctx),
+    };
     let rows = if full {
         mgr.get_schemas_with_states()
             .ok()
@@ -73,7 +76,7 @@ fn attach_wire(target: &str, host: &Host, mut rows: Vec<Value>) -> Option<Vec<Va
     if !ids && !defs {
         return Some(rows);
     }
-    let schemas = host.records().schema_manager().get_schemas().ok()?;
+    let schemas = host.records().ok()?.schema_manager().get_schemas().ok()?;
     for row in &mut rows {
         let schema = row
             .get("name")
@@ -93,7 +96,7 @@ fn attach_wire(target: &str, host: &Host, mut rows: Vec<Value>) -> Option<Vec<Va
 }
 
 fn get_schema_value(host: &Host, name: &str) -> Result<Value, HostError> {
-    let mgr = host.records().schema_manager();
+    let mgr = host.records()?.schema_manager();
     let nf = || HostError::new(404, format!("Schema not found: {name}"));
     let c = resolve_schema_name(host, name)?.ok_or_else(nf)?;
     let s = mgr
@@ -147,7 +150,7 @@ pub(in crate::exec) async fn drop_schema(
                 "pass exactly one of schema or owner_app",
             ));
         }
-        let mgr = host.records().schema_manager();
+        let mgr = host.records()?.schema_manager();
         let drop_err = |e| HostError::internal(format!("schema drop failed: {e}"));
         if !app.is_empty() {
             let names = mgr
@@ -196,6 +199,7 @@ fn blocked_drop_target(host: &Host, requested: &str, error: &HostError) -> Optio
     (error.status == 400).then_some(())?;
     let schemas = host
         .records()
+        .ok()?
         .schema_manager()
         .get_schemas_with_states()
         .ok()?;
@@ -212,7 +216,7 @@ pub(in crate::exec) fn resolve_schema_name(
     host: &Host,
     name: &str,
 ) -> Result<Option<String>, HostError> {
-    let mgr = host.records().schema_manager();
+    let mgr = host.records()?.schema_manager();
     let has = |n: &str| {
         mgr.get_schema_metadata(n)
             .map(|s| s.is_some())
@@ -333,7 +337,7 @@ pub(super) fn check_owned_local(
         s.fields.iter().flatten().map(String::as_str).collect()
     }
     let schemas = host
-        .records()
+        .records()?
         .schema_manager()
         .get_schemas()
         .map_err(|e| e.to_string())?;

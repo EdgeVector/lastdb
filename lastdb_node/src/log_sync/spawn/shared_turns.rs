@@ -25,6 +25,10 @@ pub(super) async fn receive_shares(host: &Arc<Host>, client: &RelayClient) {
             continue;
         }
         let id = share.id.as_str();
+        // A database whose store is not open runs no turn: `/api/status` names it.
+        if host.databases.get(id).is_none() {
+            continue;
+        }
         match Box::pin(personal::member_turn(host, client, &share)).await {
             Ok(true) => {}
             // The relay holds no birth this node may read yet.

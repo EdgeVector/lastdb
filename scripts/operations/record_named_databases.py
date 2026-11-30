@@ -1,6 +1,6 @@
 """Owned named databases on a fresh generated home.
 
-Creates private and shareable siblings under ordinary names, including names
+Creates sibling databases under ordinary names, including names
 that used to be reserved, and checks that the same key stays isolated. After
 the daemon restarts, the same database ids still return those values through
 the socket and the lastdb CLI.
@@ -29,11 +29,12 @@ from record_runs import (  # noqa: E402
 def prepare(node, cli, output):
     require(read_value(node, None) == "v3", "personal key one changed before named databases")
     refuse(node, {"name": "personal"}, "invalid database name")
-    refuse(node, {"name": "notes", "kind": "personal",
-                  "spec": {"name": "notes", "version": 1}}, "invalid database sharing mode")
+    # The local-only kind is removed: a create makes one kind of database.
+    refuse(node, {"name": "notes", "kind": "personal"}, "invalid database access policy")
+    refuse(node, {"name": "notes", "spec": {"name": "notes", "version": 1}}, "invalid database sharing mode")
     refuse(node, {"name": "social", "spec": {"name": "social", "version": 1}},
            "invalid database sharing mode")
-    notes = create(node, "notes", kind="personal")
+    notes = create(node, "notes")
     refused(lambda: node.call("/api/databases/spec", {
         "id": notes["id"], "spec": {"name": "notes", "version": 1},
     }), "filtered share specs are not supported")
@@ -193,8 +194,8 @@ def check_list(node, saved):
     by_name = {row["name"]: row for row in rows}
     require(by_name["personal"]["id"] == saved["personal_id"], "personal id changed")
     notes = by_name["notes"]
-    require(notes["id"] == saved["notes_id"] and notes["kind"] == "personal"
-            and notes["spec"] is None, "notes lost its owner-only registration")
+    require(notes["id"] == saved["notes_id"] and notes["kind"] == "shareable"
+            and notes["spec"] is None, "notes lost its registration")
     require(by_name["family"]["id"] == saved["family_id"], "family id changed")
     require(by_name["family"].get("sharingMode") == "whole_database",
             "family lost whole-database sharing")

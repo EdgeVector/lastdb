@@ -210,17 +210,15 @@ impl RequestFiles {
 /// a shared database this node owns, by its id. Only an owner device publishes the snapshot of a
 /// shared database and sweeps for it.
 fn selected(host: &Host, selector: Option<&str>) -> Result<String, String> {
-    let owner = host
-        .owned
-        .owner()
-        .map_err(|_| "the personal database is not registered".to_owned())?;
+    let default_id = host.owned.default_id();
     match selector {
-        None | Some("personal") => Ok(owner.id),
-        Some(id) if id == owner.id => Ok(owner.id),
-        Some(id) => crate::host::owned::registered_databases(&host.home)
+        None | Some("personal") => Ok(default_id.to_owned()),
+        Some(id) => host
+            .owned
+            .rows()
             .into_iter()
-            .find(|database| database.kind == "shareable" && database.id == id)
-            .map(|database| database.id)
+            .find(|row| row.id == id)
+            .map(|row| row.id)
             .ok_or_else(|| "database is not owned by this node".to_owned()),
     }
 }

@@ -212,11 +212,11 @@ pub(super) fn normalize_error(error: &str) -> String {
 
 /// True while the spool, a snapshot request, or a sweep holds work for the sync loop.
 pub(super) fn pending(host: &Host) -> bool {
-    let Ok(database_id) = host.owned.owner().map(|owner| owner.id) else {
+    let Ok(store) = host.default_store() else {
         return false;
     };
-    let runtime = host.default_store().db_ops().native_runtime();
-    engine::pending_of(&host.home, &runtime, &database_id)
+    let runtime = store.db_ops().native_runtime();
+    engine::pending_of(&host.home, &runtime, host.owned.default_id())
 }
 
 /// True while a snapshot request or a sweep of the shared database `database_id` this node

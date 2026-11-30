@@ -29,7 +29,11 @@ pub(super) fn require_empty_json_body(body: &[u8], msg: &'static str) -> Result<
 }
 
 pub(super) async fn admin_shed(ctx: &AccessContext, host: &Host) -> UdsResponse {
-    let rt = host.default_store().db_ops().native_runtime();
+    let store = match host.default_store() {
+        Ok(store) => store,
+        Err(unavailable) => return render(Err(unavailable.into()), ctx),
+    };
+    let rt = store.db_ops().native_runtime();
     let flush_err = rt.flush_native().await.err().map(|e| e.to_string());
     let (met, purged, purge_err) = match rt.purge_clean_memory(0) {
         Ok(r) => (flush_err.is_none() && r.target_met, r.records_purged, None),
@@ -42,8 +46,12 @@ pub(super) async fn admin_shed(ctx: &AccessContext, host: &Host) -> UdsResponse 
 }
 
 pub(super) async fn db_schemas(ctx: &AccessContext, host: &Host) -> UdsResponse {
+    let store = match host.default_store() {
+        Ok(store) => store,
+        Err(unavailable) => return render(Err(unavailable.into()), ctx),
+    };
     render(
-        host.default_store()
+        store
             .db_ops()
             .schema_storage_report()
             .await
@@ -61,7 +69,7 @@ pub(super) async fn db_cleanup(req: &UdsRequest, ctx: &AccessContext, host: &Hos
     }
     let res = async {
         require_owner(ctx, "native cleanup is owner-only")?;
-        let rt = host.default_store().db_ops().native_runtime();
+        let rt = host.default_store()?.db_ops().native_runtime();
         if req.method == "GET" {
             return Ok(json!({ "cleanup": rt.status_cleanup() }));
         }
@@ -86,7 +94,7 @@ pub(super) async fn db_flush(req: &UdsRequest, ctx: &AccessContext, host: &Host)
         require_owner(ctx, "the local durability barrier is owner-only")?;
         require_empty_json_body(&req.body, "local flush body must be an empty object")?;
         let r = host
-            .default_store()
+            .default_store()?
             .db_ops()
             .native_runtime()
             .flush_native()
@@ -110,7 +118,7 @@ pub(super) async fn db_native_status(
     }
     let res = async {
         require_owner(ctx, "the native status route is owner-only")?;
-        let rt = host.default_store().db_ops().native_runtime();
+        let rt = host.default_store()?.db_ops().native_runtime();
         let mut status = json!({ "native_disk": rt.status_native() });
         if std::env::var("LASTDB_SNAPSHOT_TIMING")
             .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "on"))
@@ -141,8 +149,12 @@ pub(super) async fn db_delete_ledger(
     let limit = wire::query_value(&req.target, "limit")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0) as usize;
+    let store = match host.default_store() {
+        Ok(store) => store,
+        Err(unavailable) => return render(Err(unavailable.into()), ctx),
+    };
     render(
-        host.default_store()
+        store
             .db_ops()
             .records()
             .list_record_delete_ledger(limit)
@@ -178,7 +190,8 @@ pub(super) async fn db_retention(
         if b.schema.is_empty() {
             return Err(HostError::new(400, "schema is required"));
         }
-        let store = host.default_store().db_ops().schemas();
+        let records = host.default_store()?;
+        let store = records.db_ops().schemas();
         let ret_err = |e| HostError::new(400, format!("schema retention failed: {e}"));
         if b.action == "partitions" {
             let (p, next) = store
@@ -284,7 +297,7 @@ pub(super) async fn seed_system(req: &UdsRequest, ctx: &AccessContext, host: &Ho
             .validate()
             .map_err(|e| map_host_err("system seed setup failed", e.into()))?;
         let name = r.schema.name.clone();
-        host.records()
+        host.records()?
             .schema_manager()
             .load_schema_internal(r.schema)
             .await

@@ -57,7 +57,8 @@ async fn run_core_commit(
     ) -> Pin<Box<dyn Future<Output = Result<ResidentCommitReceipt, SchemaError>> + Send + '_>> {
         Box::pin(mgr.write_mutations_receipt(m))
     }
-    start(host.records().mutation_manager(), mutations)
+    let records = host.records()?;
+    start(records.mutation_manager(), mutations)
         .await
         .map_err(|error| {
             if matches!(&error, SchemaError::InvalidData(m) if m == POISONED_READ_VIEW) {
@@ -81,7 +82,7 @@ async fn validate_mutation_fields(
         return Ok(());
     }
     let Ok(Some(schema)) = host
-        .records()
+        .records()?
         .schema_manager()
         .resolve_schema(canonical)
         .await

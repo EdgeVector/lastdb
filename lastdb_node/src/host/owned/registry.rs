@@ -16,14 +16,14 @@ const REGISTRY_DIR: &str = "databases";
 const REGISTRY_FILE: &str = "registry.json";
 const REGISTRY_LIMIT: usize = 65_536;
 
-/// One database this node owns. `native` is an owned sibling, not the owner row.
+/// One database of this node's registry. `default`: it is the one a request reaches when
+/// it names none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RegisteredDatabase {
     pub id: String,
     pub name: Option<String>,
-    pub kind: &'static str,
     pub spec: Option<PublicationSpec>,
-    pub native: bool,
+    pub default: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,7 +46,7 @@ pub(super) fn load(home: &Path, node_seed: &[u8; 32]) -> Result<RegistryFile, St
     }
 }
 
-/// Owner row, then each usable owned sibling.
+/// The row of the default database, then each other usable row.
 pub(crate) fn registered_databases(home: &Path) -> Vec<RegisteredDatabase> {
     let Some(file) = read(home).ok().flatten() else {
         return Vec::new();
@@ -54,12 +54,12 @@ pub(crate) fn registered_databases(home: &Path) -> Vec<RegisteredDatabase> {
     if file.format != FORMAT {
         return Vec::new();
     }
-    let Some(owner) = accept_registered(&file.owner, false) else {
+    let Some(owner) = accept_registered(&file.owner, true) else {
         return Vec::new();
     };
     let mut rows = vec![owner];
     for entry in &file.owned {
-        let Some(row) = accept_registered(entry, true) else {
+        let Some(row) = accept_registered(entry, false) else {
             continue;
         };
         if rows.iter().any(|existing| existing.id == row.id) {
@@ -70,19 +70,18 @@ pub(crate) fn registered_databases(home: &Path) -> Vec<RegisteredDatabase> {
     rows
 }
 
-fn accept_registered(row: &Entry, native: bool) -> Option<RegisteredDatabase> {
+fn accept_registered(row: &Entry, default: bool) -> Option<RegisteredDatabase> {
     require_id(&row.id).ok()?;
     let spec = match &row.spec {
         Some(spec) if validate_binding(Some(spec)).is_ok() => Some(spec.clone()),
-        Some(_) if native => return None,
+        Some(_) if !default => return None,
         None | Some(_) => None,
     };
     Some(RegisteredDatabase {
         id: row.id.clone(),
         name: row.name.clone(),
-        kind: row.kind.as_str(),
         spec,
-        native,
+        default,
     })
 }
 
@@ -120,9 +119,6 @@ pub(crate) fn find_shareable_database(home: &Path, selector: &str) -> Result<Ent
     let Some(entry) = found else {
         return Err("database is not registered on this node".into());
     };
-    if entry.kind != Kind::Shareable {
-        return Err("database is not shareable".into());
-    }
     require_id(&entry.id).map_err(|_| "database registry is unavailable".to_owned())?;
     Ok(entry)
 }
@@ -219,12 +215,6 @@ impl WriteError {
     }
 }
 
-pub(super) fn used_ids(owner: &Entry, owned: &[Entry]) -> HashSet<String> {
-    let mut ids = HashSet::from([owner.id.clone()]);
-    ids.extend(owned.iter().map(|entry| entry.id.clone()));
-    ids
-}
-
 /// A fresh database id and the seed of the key whose verifying key is that id.
 /// Only a database that signs its own birth keeps the seed, and only until then.
 pub(super) fn fresh_db_key(
@@ -261,16 +251,20 @@ pub(super) fn validate_binding(spec: Option<&PublicationSpec>) -> Result<(), Own
     Ok(())
 }
 
-fn fresh(owner_id: String) -> RegistryFile {
-    let owner = Entry {
-        id: owner_id,
+/// The row of the default database as the file holds it.
+pub(super) fn default_row(id: String) -> Entry {
+    Entry {
+        id,
         name: Some("personal".to_owned()),
         kind: Kind::Personal,
         spec: None,
-    };
+    }
+}
+
+fn fresh(owner_id: String) -> RegistryFile {
     RegistryFile {
         format: FORMAT,
-        owner,
+        owner: default_row(owner_id),
         owned: Vec::new(),
     }
 }
@@ -307,12 +301,17 @@ fn accept_sibling(
         .name
         .clone()
         .ok_or_else(|| format!("owned database {} has no name", entry.id))?;
-    if (entry.kind == Kind::Personal && entry.spec.is_some())
-        || !ids.insert(entry.id.clone())
-        || !names.insert(name.clone())
-    {
+    // The local-only kind is removed: only the row of the default database says `personal`.
+    if entry.kind != Kind::Shareable {
         return Err(format!(
-            "owned database {} has a duplicate identity or an invalid spec",
+            "owned database {} is a local-only database, which this build does not hold; \
+             start a fresh home and copy the data once",
+            entry.id
+        ));
+    }
+    if !ids.insert(entry.id.clone()) || !names.insert(name.clone()) {
+        return Err(format!(
+            "owned database {} has a duplicate identity",
             entry.id
         ));
     }

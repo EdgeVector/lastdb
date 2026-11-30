@@ -140,11 +140,9 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Cloud(c) => cloud_account_command(cli.data_dir, c),
         Command::Share(a) => share_cmds::run(cli.data_dir, a),
         Command::Db(DatabaseCommand::List { json }) => list_databases(cli.data_dir, json),
-        Command::Db(DatabaseCommand::Create {
-            name,
-            private,
-            json,
-        }) => create_database(cli.data_dir, &name, private, json),
+        Command::Db(DatabaseCommand::Create { name, json }) => {
+            create_database(cli.data_dir, &name, json)
+        }
         Command::Admin(a) => run_admin(cli.data_dir, a),
         Command::App(a) => app_command(cli.data_dir, a),
         Command::Upgrade(a) => upgrade::run_upgrade(cli.data_dir, &a),

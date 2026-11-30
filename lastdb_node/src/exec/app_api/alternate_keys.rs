@@ -59,7 +59,7 @@ async fn declare(host: &Host, body: &[u8]) -> Result<Value, HostError> {
             schema: schema.clone(),
             keys: request.keys.clone(),
         };
-        let keys = host.records().declare_alternate_keys(&set).await?;
+        let keys = host.records()?.declare_alternate_keys(&set).await?;
         Ok(reply(&schema, &keys))
     })
     .await
@@ -72,7 +72,7 @@ async fn status(host: &Host, target: &str) -> Result<Value, HostError> {
     let selector = query_value(target, "database");
     database::alternate_keys_in(selector.as_deref(), host, async {
         let schema = schema_name(host, &requested, require_read)?;
-        let keys = host.records().alternate_key_status(&schema).await?;
+        let keys = host.records()?.alternate_key_status(&schema).await?;
         Ok(reply(&schema, &keys))
     })
     .await

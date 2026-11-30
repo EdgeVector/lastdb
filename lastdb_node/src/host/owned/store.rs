@@ -20,7 +20,6 @@ const OWNED_CONTENT_DOMAIN: &[u8] = b"lastdb:owned-database:content:v1";
 /// Inputs for [`Tables::create`] besides the home, signer, and birth mint.
 pub(crate) struct CreateArgs<'a> {
     pub name: &'a str,
-    pub kind: Kind,
     pub spec: Option<PublicationSpec>,
     pub source: Source,
     pub reserved_ids: &'a [String],
@@ -53,7 +52,7 @@ impl Tables {
         let claimed = |entry: &Entry| {
             entry.id == id || name.is_some_and(|wanted| entry.name.as_deref() == Some(wanted))
         };
-        Ok(claimed(&state.registry_owner) || state.owned.iter().any(claimed))
+        Ok(state.rows.iter().any(claimed))
     }
 
     pub(crate) async fn create(
@@ -63,20 +62,17 @@ impl Tables {
         args: CreateArgs<'_>,
         mint_birth: impl FnOnce(&str, &[u8; 32], Option<[u8; 32]>) -> Result<(), String>,
     ) -> Result<Entry, OwnedError> {
-        if args.kind == Kind::Personal && args.spec.is_some() {
-            return Err(OwnedError::InvalidSpec);
-        }
         validate_create(args.name, args.spec.as_ref())?;
         let (id, birth) = self.resolve_source(&args, &host.keypair)?;
         let entry = Entry {
             id,
             name: Some(args.name.to_owned()),
-            kind: args.kind,
+            kind: Kind::Shareable,
             spec: args.spec,
         };
         if !matches!(args.source, Source::Fresh) {
             let state = self.read()?;
-            if let Some(existing) = state.owned.iter().find(|row| row.id == entry.id) {
+            if let Some(existing) = state.rows.iter().find(|row| row.id == entry.id) {
                 return if existing == &entry {
                     Ok(entry)
                 } else {
@@ -84,14 +80,11 @@ impl Tables {
                 };
             }
             ensure_free(&state, args.name)?;
-            if state.registry_owner.id == entry.id {
-                return Err(OwnedError::AlreadyRegistered);
-            }
         }
         if args.reserved_ids.contains(&entry.id) {
             return Err(OwnedError::AlreadyRegistered);
         }
-        if let (Kind::Shareable, Some((seed, salt))) = (entry.kind, &birth) {
+        if let Some((seed, salt)) = &birth {
             mint_birth(&entry.id, seed, *salt).map_err(|_| OwnedError::Unavailable)?;
         }
         self.create_registered(host, entry).await
@@ -131,7 +124,7 @@ impl Tables {
     ) -> Result<Entry, OwnedError> {
         let home = &host.home;
         let id = &entry.id;
-        if host.databases.get(id).is_some() {
+        if host.databases.find(id).is_some() {
             return Err(OwnedError::AlreadyRegistered);
         }
         let opening = databases::Entry::of_registry(home, &entry, true);
