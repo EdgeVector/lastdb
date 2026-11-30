@@ -1,14 +1,13 @@
-//! External and inline file sections inside a shared-history record value.
+//! External and inline file sections inside a shared record value.
 //!
 //! These keys use the same `lastdb:` prefix as the fields/alternates wrap, so
 //! they cannot collide with user field names. Absent keys mean the write does
-//! not touch that slot (Keep / no inline change in the decoded sense used by
-//! materialize of a complete winner value).
+//! not touch that slot (Keep / no inline change).
 
 use fold_db::record_value::{FileMarker, InlineFile, InlineWrite};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
-/// What a history value says about the external file slot.
+/// What a record value says about the external file slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileSection {
     /// The write does not touch the external file.
@@ -21,70 +20,6 @@ pub enum FileSection {
 
 pub(crate) const WRAP_FILE: &str = "lastdb:file";
 pub(crate) const WRAP_INLINE: &str = "lastdb:inline_file";
-
-/// Encode a file section into the wrap map, or omit it for Keep.
-pub(crate) fn insert_file(map: &mut Map<String, Value>, file: &FileSection) -> Result<(), String> {
-    match file {
-        FileSection::Keep => Ok(()),
-        FileSection::Clear => {
-            map.insert(WRAP_FILE.to_owned(), json!({ "cleared": true }));
-            Ok(())
-        }
-        FileSection::Put(marker) => {
-            if !marker.has_valid_hash() {
-                return Err("file marker hash is not 64 hex digits".into());
-            }
-            let mut section = Map::new();
-            section.insert("cleared".into(), Value::Bool(false));
-            section.insert(
-                "content_sha256".into(),
-                Value::String(marker.sha256.clone()),
-            );
-            section.insert("size".into(), json!(marker.size_bytes));
-            if let Some(name) = &marker.name {
-                section.insert("name".into(), Value::String(name.clone()));
-            }
-            if let Some(media_type) = &marker.media_type {
-                section.insert("media_type".into(), Value::String(media_type.clone()));
-            }
-            map.insert(WRAP_FILE.to_owned(), Value::Object(section));
-            Ok(())
-        }
-    }
-}
-
-/// Encode an inline write into the wrap map, or omit it when absent.
-pub(crate) fn insert_inline(
-    map: &mut Map<String, Value>,
-    inline: Option<&InlineWrite>,
-) -> Result<(), String> {
-    let Some(write) = inline else {
-        return Ok(());
-    };
-    match write {
-        InlineWrite::Clear => {
-            map.insert(WRAP_INLINE.to_owned(), json!({ "cleared": true }));
-            Ok(())
-        }
-        InlineWrite::Put(file) => {
-            if !file.is_well_formed() {
-                return Err("inline file does not match its marker".into());
-            }
-            file.bytes()?;
-            let marker = serde_json::to_value(&file.marker)
-                .map_err(|error| format!("cannot encode inline marker: {error}"))?;
-            map.insert(
-                WRAP_INLINE.to_owned(),
-                json!({
-                    "cleared": false,
-                    "marker": marker,
-                    "data": file.data,
-                }),
-            );
-            Ok(())
-        }
-    }
-}
 
 /// Decode the external file section from a wrap map (or a plain fields map).
 pub(crate) fn take_file(map: &mut Map<String, Value>) -> Result<FileSection, String> {

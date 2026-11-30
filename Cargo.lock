@@ -2438,71 +2438,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "signed_history_client"
-version = "0.1.0"
-dependencies = [
- "app_identity_crypto",
- "base64",
- "mutation_log",
- "rand 0.8.8",
- "relay_protocol",
- "reqwest 0.12.28",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "signed_history_dev"
-version = "0.1.0"
-dependencies = [
- "app_identity_crypto",
- "base64",
- "clap",
- "mutation_log",
- "rand 0.8.8",
- "relay_protocol",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2",
- "signed_history_client",
- "signed_history_materialize",
- "tokio",
-]
-
-[[package]]
 name = "signed_history_materialize"
 version = "0.1.0"
 dependencies = [
  "fold_db",
  "mutation_log",
  "serde_json",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "signed_history_relay_e2e"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "app_identity_crypto",
- "base64",
- "bytes",
- "clap",
- "fold_db",
- "futures",
- "hkdf",
- "mutation_log",
- "rand 0.8.8",
- "relay_protocol",
- "relay_transfer",
- "reqwest 0.12.28",
- "serde_json",
- "sha2",
- "signed_history_materialize",
- "tokio",
- "uuid",
 ]
 
 [[package]]

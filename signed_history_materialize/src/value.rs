@@ -1,4 +1,4 @@
-//! Encode and decode shared-history record value payloads.
+//! Decode shared record value payloads.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,41 +15,11 @@ pub type Alternates = BTreeMap<String, Option<KeyValue>>;
 const RECORD_WRAP_FIELDS: &str = "lastdb:record";
 const RECORD_WRAP_ALTS: &str = "lastdb:alternates";
 
+/// What a keyed read keeps of the live record.
 pub(crate) struct Stored {
     pub(crate) revision: String,
     pub(crate) created_by: Option<String>,
-    pub(crate) updated_by: Option<String>,
-    pub(crate) fields: HashMap<String, Value>,
     pub(crate) alternates: Alternates,
-    pub(crate) file: Option<fold_db::record_value::FileMarker>,
-    pub(crate) inline_file: Option<fold_db::record_value::FileMarker>,
-}
-
-/// Encode record fields, alternates, and attachment sections as UTF-8 JSON.
-///
-/// When `alternates` is empty and both attachment sections are Keep/absent,
-/// encodes plain `fields` JSON so schemas without alternates or attachments
-/// produce identical bytes. Field names in LastDB cannot contain `:`, so the
-/// `lastdb:*` wrap keys never collide with user fields.
-pub fn encode_record_value(
-    fields: &Value,
-    alternates: &Alternates,
-    file: &FileSection,
-    inline: Option<&InlineWrite>,
-) -> Result<Vec<u8>, String> {
-    let plain = alternates.is_empty() && matches!(file, FileSection::Keep) && inline.is_none();
-    if plain {
-        return serde_json::to_vec(fields).map_err(|e| format!("cannot encode record fields: {e}"));
-    }
-    let mut map = serde_json::Map::with_capacity(4);
-    map.insert(RECORD_WRAP_FIELDS.to_owned(), fields.clone());
-    let alts = serde_json::to_value(alternates)
-        .map_err(|e| format!("cannot encode record alternates: {e}"))?;
-    map.insert(RECORD_WRAP_ALTS.to_owned(), alts);
-    attachments::insert_file(&mut map, file)?;
-    attachments::insert_inline(&mut map, inline)?;
-    serde_json::to_vec(&Value::Object(map))
-        .map_err(|e| format!("cannot encode record envelope: {e}"))
 }
 
 /// Decoded record fields, alternate keys, and attachment sections.

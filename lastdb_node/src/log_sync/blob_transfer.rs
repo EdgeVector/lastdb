@@ -7,7 +7,7 @@
 //! Memory use does not depend on the size of the blob.
 //!
 //! A transfer fails when the connection stalls, not when it is slow (see [`relay_transfer`],
-//! the one uploader of the node and the relay e2e proof).
+//! the one uploader of the node and the relay probe).
 
 mod download;
 mod reclaim;

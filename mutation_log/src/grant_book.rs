@@ -2,16 +2,15 @@
 //!
 //! The book holds the owner's grant entries of one database in owner order
 //! (`lamport`, node key, device) and their folded [`GrantState`]. It is filled
-//! one grant at a time with [`GrantBook::note`], from the verified history or
-//! from the signed-log rows a store keeps, so the node and the history read the
-//! same answers. Grants only add; the order in which they are noted does not
-//! change any answer.
+//! one grant at a time with [`GrantBook::note`], from the signed-log rows a store
+//! keeps. Grants only add; the order in which they are noted does not change any
+//! answer.
 //!
 //! The counting rules are plain functions over that state:
 //!
 //! - Only the owner's entries count. A direct data entry changes a record only
-//!   when the owner signed it ([`counting_author`]); a member's direct entry is
-//!   refused before it gets here.
+//!   when the owner signed it; a member's direct entry is refused before it gets
+//!   here ([`crate::evaluate`]).
 //! - A member signs proposals. A proposal enters the member's stream when a grant
 //!   it cites lets it propose at the proposal's own order value
 //!   ([`may_propose`]). It changes nothing until the owner incorporates it, and
@@ -22,10 +21,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::entry::{DataBody, EntryHeader, GrantBody};
+use crate::entry::{EntryHeader, GrantBody};
 use crate::grants::GrantState;
 use crate::ids::{DeviceId, EntryHash, NodeKey};
-use crate::kinds::{Grantee, Role, StreamKind};
+use crate::kinds::{Grantee, Role};
 use crate::payload::RecordPosition;
 
 /// Owner order of a grant entry: `(lamport, node_key, device_id)`.
@@ -296,26 +295,6 @@ impl GrantBook {
 #[must_use]
 pub fn may_propose(role: Option<Role>) -> bool {
     matches!(role, Some(Role::Submit | Role::Write))
-}
-
-/// The author a data entry counts for, when it changes a record: an owner's
-/// direct entry counts, for its proposer when it incorporates a proposal and
-/// for the owner otherwise. A proposal, or any entry another node signed,
-/// counts for nothing.
-#[must_use]
-pub fn counting_author(
-    header: &EntryHeader,
-    body: &DataBody,
-    owner_signed: bool,
-) -> Option<NodeKey> {
-    if !owner_signed || body.stream != StreamKind::Direct {
-        return None;
-    }
-    Some(
-        body.incorporated_from
-            .as_ref()
-            .map_or(header.node_key, |from| from.node_key),
-    )
 }
 
 /// The record state a proposal expects. `W` names the write that won the

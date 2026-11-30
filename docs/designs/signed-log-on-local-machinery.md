@@ -119,7 +119,7 @@ A new relay call lists a writer's device streams with each head. A node then rea
 - Kept from #1843: the identity and key derivation, the sealing, the restore from the recovery phrase alone, the reference relay, the CI proof.
 - Not brought back: the old journal that wrote one file per applied change. The row per entry replaces it.
 
-Shared databases keep the in-memory history for now. They are small. They move to the same rows later.
+Shared databases kept the in-memory history at that step. They moved to the same rows with unified sharing (`unified-sharing.md`), and the in-memory history is deleted.
 
 ## 6. Order of work
 
@@ -212,7 +212,7 @@ A home captures every write exactly when something sends the spool: it has a rel
 
 ### Deferred
 
-Steps 5 and 6: the move of an existing home (section 11), and the relay dropping entries a snapshot covers (section 14). Shared databases still use the in-memory history. The pure `mutation_log` crate still carries the `bundle` entry kind and the opener of sealed payloads, which only the relay end-to-end tool uses now. The relay's contiguous head (`log/streams`) is used for the listing only; a read that returns fewer entries than the head reports is an error.
+Steps 5 and 6: the move of an existing home (section 11), and the relay dropping entries a snapshot covers (section 14). Shared databases moved to the same rows with unified sharing (`unified-sharing.md`); the in-memory history is deleted. The pure `mutation_log` crate still carries the `bundle` entry kind as a wire kind that no node authors. The relay's contiguous head (`log/streams`) is used for the listing only; a read that returns fewer entries than the head reports is an error.
 
 ## 10. What was built for step 4
 

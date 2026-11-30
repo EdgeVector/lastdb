@@ -43,10 +43,15 @@ deleted the desktop node on **2026-07-12**.
 │   └── crates/{core,model,observability}
 ├── lastdb_app_sdk/             # TypeScript app SDK (data client)
 ├── lastdb_node/                # Mini product: lastdb + lastdbd (host, UDS, sync)
-├── mutation_log/               # pure published-log state machine
+├── mutation_log/               # the signed log: entry wire format, signing, AcceptEntry, grant book
+├── reference_relay/            # in-repo relay for the CI proofs
+├── relay_probe/                # relay checks a real node cannot make (raw signed entries, no model)
+├── relay_protocol/             # the relay routes, requests, answers and errors
+├── relay_transfer/             # presigned blob uploads and downloads
 ├── schema_service/             # shared schema types + offline advice vocabulary
 │   └── crates/{schema_types,core}
 ├── scripts/                    # CI lints, benchmarks, release, and cloud checks
+├── signed_history_materialize/ # shared record values and keys against the store
 ├── vendor/laststore/           # disk engine: disk format v2 (`laststore::disk_run`)
 └── docs/                       # designs for work in progress
 ```

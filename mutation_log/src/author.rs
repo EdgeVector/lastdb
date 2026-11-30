@@ -7,7 +7,6 @@ use crate::entry::{
     BirthBody, BundleBody, DataBody, DeviceHead, EntryHeader, GrantBody, HeadsBody, SchemaBody,
     SignedEntry, SnapshotBody,
 };
-use crate::history_util::next_lamport;
 use crate::ids::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey};
 use crate::kinds::{Grantee, Role, StreamKind};
 use crate::wire::{encode_signature_b64url, EncodeError};
@@ -83,6 +82,12 @@ impl AuthorCtx {
             signature: String::new(),
         }
     }
+}
+
+/// One more than the highest order value among the previous entry of the stream and the cited
+/// entries.
+fn next_lamport(prev_lamport: u64, seen_lamports: impl Iterator<Item = u64>) -> u64 {
+    1 + seen_lamports.fold(prev_lamport, u64::max)
 }
 
 /// Sign `entry` in place with `signing_key` (fills `signature`).

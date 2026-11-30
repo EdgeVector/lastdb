@@ -1,11 +1,11 @@
-//! Map a history record key onto the FoldDB key of its schema.
+//! Map a joined record key onto the FoldDB key of its schema.
 
 use fold_db::fold_db_core::FoldDB;
-use fold_db::schema::types::{KeyValue, Schema};
+use fold_db::schema::types::KeyValue;
 use mutation_log::split_record_key;
 
 /// Canonicalize `(hash, range)` against `namespace`'s primary key when `namespace`
-/// is declared in `store`, and join into a history `record_key`.
+/// is declared in `store`, and join into one `record_key`.
 pub fn canonical_record_key(
     store: &FoldDB,
     namespace: &str,
@@ -44,14 +44,6 @@ pub fn key_value(store: &FoldDB, namespace: &str, record_key: &str) -> Result<Ke
         .get_schema_metadata(namespace)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("schema {namespace} is not declared"))?;
-    key_value_for_schema(&schema, namespace, record_key)
-}
-
-pub(crate) fn key_value_for_schema(
-    schema: &Schema,
-    namespace: &str,
-    record_key: &str,
-) -> Result<KeyValue, String> {
     let keys = schema.require_record_keys().map_err(|e| e.to_string())?;
     let kv = if keys.primary.range_type.is_none() {
         KeyValue::new(Some(record_key.to_owned()), None)
@@ -69,7 +61,7 @@ pub(crate) fn key_value_for_schema(
     Ok(kv)
 }
 
-/// Canonicalize an already-joined history `record_key` against `namespace` in `store`.
+/// Canonicalize an already-joined `record_key` against `namespace` in `store`.
 pub fn canonical_record_key_from_joined(
     store: &FoldDB,
     namespace: &str,
