@@ -28,6 +28,7 @@ import time
 from personal_proof_gate import Gate
 from proof_catch_up_trail import position, side_by_side, trail
 from record_runs import held, require
+from shared_proof_lookups import declare, ready_at_once, refused
 from shared_proof_relay import stream_head
 import v1_records as v1
 
@@ -203,6 +204,9 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
     write(pub2, kit.schema, "w5", "pub2-offline")
     require(a.status(unsent) == "submitted", f"A's offline proposal is {a.status(unsent)!r}")
     require(held(pub2.row("w5")["record"]).get("note") == "pub2-offline", "pub2 does not hold its offline write")
+    # The owned store takes a declared alternate key; a received one answers 404 and has none to build.
+    declare(pub2, kit.schema)
+    lookups = {"received (member A)": {"refused": refused(a, kit.schema)}}
     for device in away:
         device.node.stop()
     # The publisher writes, snapshots and sweeps: both devices are now behind what the relay kept.
@@ -226,6 +230,8 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
         at = position(device.out / "node.log")
         device.node.start()
         require(slow.late < LATE_LISTINGS, f"{device.name} did not ask the relay through the gate")
+        if device is pub2:
+            lookups[kind] = ready_at_once(pub2, kit.schema)
         installed(device, kit, seq)
         require(mark_of(device) is None, f"{device.name}: the mark is still there: {mark_of(device)!r}")
         stopped[kind] = trail(device.out / "node.log", at, str(pub.db))
@@ -252,11 +258,12 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
     require(after[pub2.name] > arrived[pub2.name], f"pub2's stream did not continue: {after[pub2.name]}")
     require({device.name: device_id(device) for device in away} == devices, "a device id changed")
     print(f"8e. member A and the second publisher device started behind, each with one unsent entry, and kept "
-          f"their own streams: on the relay before {before}, after the unsent entry {arrived}, after the next {after}",
-          flush=True)
+          f"their own streams: on the relay before {before}, after the unsent entry {arrived}, after the next {after}. "
+          f"The declared alternate key when the node served: {lookups!r}", flush=True)
     again = after_the_second_open(pub, pub2, a, nodes, kit, seq)
     return {"snapshot_seq": seq, "stream_before": before, "stream_after_unsent": arrived,
-            "stream_after_next": after, "device_ids": devices, "catch_up": stopped, "after_the_second_open": again}
+            "stream_after_next": after, "device_ids": devices, "catch_up": stopped, "lookups": lookups,
+            "after_the_second_open": again}
 
 
 def after_the_second_open(pub, pub2, a, nodes, kit, seq):
