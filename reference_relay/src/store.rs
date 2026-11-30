@@ -11,6 +11,8 @@ use tokio::fs;
 use crate::error::{ApiError, ApiResult};
 use crate::heads::{self, Heads};
 
+pub(crate) use relay_protocol::is_hex64;
+
 pub(crate) const MAX_BATCH: usize = 90;
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -271,12 +273,6 @@ fn str_field(entry: &Value, field: &str) -> ApiResult<String> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| ApiError::invalid(format!("entries.{field}")))
-}
-
-pub(crate) fn is_hex64(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub(crate) fn require_hex64(s: &str, field: &str) -> ApiResult<()> {

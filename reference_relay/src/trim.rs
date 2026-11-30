@@ -14,15 +14,15 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::Json;
-use mutation_log::{verify_entry_signature, DatabaseId, NodeKey, SignedEntry, SnapshotBody};
-use relay_protocol::{LogTrim, LogTrimAnswer};
+use mutation_log::{verify_named_snapshot, DatabaseId, NodeKey, SignedEntry, SnapshotBody};
+use relay_protocol::{trim_permits, LogTrim, LogTrimAnswer, TrimItem};
 
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
 use crate::grant_index::GrantIndex;
 use crate::handlers::{authenticate, AppState};
 use crate::store::{read_json, require_hex64, Store};
-use crate::trim_plan::{apply, permits_entry, plan, TrimScope};
+use crate::trim_plan::{apply, plan, TrimScope};
 
 pub(crate) async fn log_trim(
     State(state): State<Arc<AppState>>,
@@ -57,7 +57,7 @@ pub(crate) async fn log_trim(
         if entry.get("segment").is_some() {
             return Err(ApiError::forbidden("namespace"));
         }
-        if !permits_entry(true, &entry) {
+        if !trim_permits(true, TrimItem::of(&entry)) {
             return Err(ApiError::invalid("kind"));
         }
         return Ok(Json(LogTrimAnswer {
@@ -179,8 +179,8 @@ pub(crate) struct SnapshotName<'a> {
     pub(crate) writer_seq: u64,
 }
 
-/// The stored `snapshot` entry that `req` names, after a check of its signature, its kind and
-/// its writer.
+/// The stored `snapshot` entry that `req` names, after the check of its signature, its kind and
+/// its place (`mutation_log::verify_named_snapshot`, the check the Exemem relay makes too).
 pub(crate) async fn snapshot_entry(
     store: &Store,
     req: &SnapshotName<'_>,
@@ -198,16 +198,10 @@ pub(crate) async fn snapshot_entry(
     }
     let entry: SignedEntry =
         serde_json::from_value(value).map_err(|_| ApiError::invalid("entries"))?;
-    verify_entry_signature(&entry).map_err(|_| ApiError::invalid("signature"))?;
-    let SignedEntry::Snapshot { header, body, .. } = entry else {
-        return Err(ApiError::invalid("kind"));
-    };
-    if header.writer_seq != req.writer_seq
-        || header.node_key.to_hex() != writer
-        || header.database_id.to_hex() != req.database_id
-        || header.device_id.to_hex() != req.device_id
-    {
-        return Err(ApiError::invalid("kind"));
-    }
-    Ok(body)
+    let db = gate::parse_id(req.database_id, "kind")?;
+    let publisher = gate::parse_id(writer, "kind")?;
+    let device = gate::parse_id(req.device_id, "kind")?;
+    verify_named_snapshot(&db, &publisher, &device, req.writer_seq, &entry)
+        .cloned()
+        .map_err(ApiError::invalid)
 }

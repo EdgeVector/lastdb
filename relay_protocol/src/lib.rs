@@ -7,6 +7,9 @@
 //! (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`), and CI refuses a
 //! committed file that differs and any breaking change under `/relay/v1/`. The behavior behind the
 //! shapes (what a relay stores, trims, drops and charges) is in `docs/designs/relay-protocol.md`.
+//! The cleanup rules of that behavior, what a `log.trim` and a `blob.drop` may delete, are the
+//! functions of [`trim_permits`], [`trim_stop`], [`trim_keeps_birth`] and
+//! [`BlobDropRequest::check`]: every relay calls them, so no relay keeps a copy of the rules.
 //!
 //! # The rule
 //!
@@ -23,12 +26,14 @@
 //! `mutation_log` does not decode one, so a relay that decodes entries refuses it.
 
 mod blob;
+mod cleanup;
 mod error;
 mod log;
 #[cfg(feature = "schema")]
 pub mod openapi;
 
 pub use blob::*;
+pub use cleanup::*;
 pub use error::*;
 pub use log::*;
 

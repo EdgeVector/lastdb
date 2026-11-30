@@ -64,6 +64,13 @@ impl ApiError {
     }
 }
 
+/// A refusal by a cleanup rule of the protocol (`relay_protocol::cleanup`).
+impl From<relay_protocol::Refusal> for ApiError {
+    fn from(refusal: relay_protocol::Refusal) -> Self {
+        Self::new(refusal.code, refusal.field)
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status =

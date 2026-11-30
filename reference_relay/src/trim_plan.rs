@@ -1,9 +1,14 @@
 //! Per-stream verification, planning, and deletion helpers for `log/trim`, for a personal and a
 //! shared database alike.
+//!
+//! What may go, where a trim ends and that the birth stays are the rules of
+//! `relay_protocol` (`trim_permits`, `trim_stop`, `trim_keeps_birth`), which the Exemem relay
+//! calls too. This file reads the stream directory for them and deletes what they allow.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use relay_protocol::{trim_keeps_birth, trim_permits, trim_refused, trim_stop, Holder, TrimItem};
 use serde_json::Value;
 use tokio::fs;
 
@@ -38,31 +43,6 @@ pub(crate) struct Plan {
     dir: PathBuf,
     floor: Option<(u64, String)>,
     covered: Vec<u64>,
-}
-
-/// May a trim drop this stored item? On a device stream: a sealed `data` or `schema` entry (a
-/// member's proposal is sealed `data`), a segment, and the owner's `grant`, `heads`, `relays` and
-/// `blob_delete` entries, which the snapshot carries as signed-log rows. The relay admits those
-/// kinds only from the publisher, so a member stream holds proposals alone. On the snapshot
-/// stream: only older `snapshot` entries. Never a `birth` or a `bundle`.
-pub(crate) fn permits_entry(is_snapshot: bool, entry: &Value) -> bool {
-    // A segment holds sealed entries of a device stream (only the publisher appends one).
-    if entry.get("segment").is_some() {
-        return !is_snapshot;
-    }
-    let kind = entry.get("kind").and_then(Value::as_str);
-    if is_snapshot {
-        return kind == Some("snapshot");
-    }
-    match kind {
-        Some("data" | "schema") => entry.get("namespace").and_then(Value::as_str) == Some("sealed"),
-        Some("grant" | "heads" | "relays" | "blob_delete") => true,
-        _ => false,
-    }
-}
-
-fn is_birth(entry: &Value) -> bool {
-    entry.get("kind").and_then(Value::as_str) == Some("birth")
 }
 
 fn is_grant(entry: &Value) -> bool {
@@ -103,9 +83,13 @@ pub(crate) async fn plan(
                 let last: Value =
                     serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid("through"))?;
                 let hash = segment::last_hash(&last)?;
-                if expect.is_some_and(|want| want != hash.as_str()) {
-                    return Err(ApiError::invalid("through"));
-                }
+                let (first_seq, last_seq) = segment::covers(through, &last)?;
+                let holder = Holder {
+                    first_seq,
+                    last_seq,
+                    last_hash: Some(&hash),
+                };
+                trim_stop(through, expect, Some(holder))?;
                 Some((through, hash))
             }
             Err(err) if err.kind() == ErrorKind::NotFound => {
@@ -131,10 +115,12 @@ pub(crate) async fn plan(
     // The birth stays. A stream that holds only the birth is left as it is (no floor, so a
     // read from 1 still finds it); a stream where the birth would go with later entries is
     // refused, because the floor would hide it.
-    if covered.first() == Some(&1) && is_birth(&read_json(&dir.join("1.json")).await?) {
-        if dropped_through > 1 {
-            return Err(ApiError::forbidden("namespace"));
-        }
+    let first = if covered.first() == Some(&1) {
+        Some(read_json(&dir.join("1.json")).await?)
+    } else {
+        None
+    };
+    if trim_keeps_birth(first.as_ref().map(TrimItem::of), dropped_through)? {
         return Ok(Plan {
             writer: scope.writer.to_owned(),
             device: device.to_owned(),
@@ -144,11 +130,9 @@ pub(crate) async fn plan(
         });
     }
     for seq in &covered {
-        if !permits_entry(
-            is_snapshot,
-            &read_json(&dir.join(format!("{seq}.json"))).await?,
-        ) {
-            return Err(ApiError::forbidden("namespace"));
+        let item = read_json(&dir.join(format!("{seq}.json"))).await?;
+        if !trim_permits(is_snapshot, TrimItem::of(&item)) {
+            return Err(trim_refused().into());
         }
     }
     Ok(Plan {
@@ -168,15 +152,20 @@ async fn inside_segment(
     current_floor: u64,
     through: u64,
 ) -> ApiResult<Option<(u64, String)>> {
-    let holder = stored_seqs(dir, through + 1, u64::MAX).await?;
-    let Some(key) = holder.first() else {
-        return Err(ApiError::invalid("through"));
+    let above = stored_seqs(dir, through + 1, u64::MAX).await?;
+    let holder = match above.first() {
+        Some(key) => {
+            let item = read_json(&dir.join(format!("{key}.json"))).await?;
+            let (first_seq, last_seq) = segment::covers(*key, &item)?;
+            Some(Holder {
+                first_seq,
+                last_seq,
+                last_hash: None,
+            })
+        }
+        None => None,
     };
-    let item = read_json(&dir.join(format!("{key}.json"))).await?;
-    let (first, _) = segment::covers(*key, &item)?;
-    if first > through {
-        return Err(ApiError::invalid("through"));
-    }
+    trim_stop(through, None, holder)?;
     let below = stored_seqs(dir, current_floor + 1, through).await?;
     let Some(last) = below.last() else {
         return Ok(None);

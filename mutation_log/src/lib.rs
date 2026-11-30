@@ -86,7 +86,9 @@ pub use grant_book::{
     may_propose, proposal_may_write, BookGrant, GrantBook, GrantTip, NewestGrant, ProposalBase,
     MIN_RENEWAL_PERIOD_MS,
 };
-pub use grant_verify::{verify_birth, verify_publisher_grant, VerifiedBirth};
+pub use grant_verify::{
+    verify_birth, verify_named_snapshot, verify_publisher_grant, VerifiedBirth,
+};
 pub use grants::{AcceptedMeta, GrantState};
 pub use ids::{DatabaseId, DeviceId, EntryHash, Hex32, IdError, NodeKey, StreamId};
 pub use kinds::{domain, EntryKind, Grantee, Role, StreamKind};

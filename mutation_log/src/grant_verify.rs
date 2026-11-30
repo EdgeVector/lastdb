@@ -1,8 +1,9 @@
-//! Publisher-signature checks for the entries the relay folds into its grant index.
+//! Publisher-signature checks for the entries a relay acts on: the birth and the grants it folds
+//! into its grant index, and the snapshot entry a cleanup call names.
 
 use crate::{
-    verify_birth_signature, verify_entry_signature, DatabaseId, EntryHash, Grantee, Hex32, NodeKey,
-    Role, SignedEntry,
+    verify_birth_signature, verify_entry_signature, DatabaseId, DeviceId, EntryHash, Grantee,
+    Hex32, NodeKey, Role, SignedEntry, SnapshotBody,
 };
 
 /// Database identity established by its signed birth.
@@ -59,4 +60,29 @@ pub fn verify_publisher_grant(
         return Err("grants.any.role");
     }
     verify_entry_signature(entry).map_err(|_| "entries.signature")
+}
+
+/// Verify the stored `snapshot` entry that a `log.trim` or a `blob.drop` names by its place: its
+/// signature, its kind, and that it is the entry of `publisher` at `(device, writer_seq)` in `db`.
+/// A relay acts on the body of this entry and on nothing else a request claims about it. The
+/// error is the field a relay refuses with (400 `invalid_request`).
+pub fn verify_named_snapshot<'a>(
+    db: &DatabaseId,
+    publisher: &NodeKey,
+    device: &DeviceId,
+    writer_seq: u64,
+    entry: &'a SignedEntry,
+) -> Result<&'a SnapshotBody, &'static str> {
+    verify_entry_signature(entry).map_err(|_| "signature")?;
+    let SignedEntry::Snapshot { header, body, .. } = entry else {
+        return Err("kind");
+    };
+    if header.writer_seq != writer_seq
+        || header.node_key != *publisher
+        || header.database_id != *db
+        || header.device_id != *device
+    {
+        return Err("kind");
+    }
+    Ok(body)
 }
