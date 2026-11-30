@@ -1,7 +1,7 @@
 # Design: one sharing path for personal, share and org (draft)
 
 Date: 2026-11-28, updated 2026-11-29. Author: Claude, for Tom. Status: accepted direction; stages in progress (section 7).
-Related: `signed-history-sharing.md` (shared databases as built), `signed-log-on-local-machinery.md`
+Related: `shared-databases.md` (shared databases as built), `signed-log-on-local-machinery.md`
 and `personal-database-signed-log.md` (the personal database as built), `relay-protocol.md`
 (the relay). Write leases and member direct writes are retired (design
 `design-lastdb-cloud-definitive`, decision D9): only the owner's key signs entries that count.
@@ -169,7 +169,7 @@ takes effect at the owner's next decision.
 ## 7. Stages
 
 Each stage is one PR, built and proved in CI (`shared_database_proof.py`,
-`personal_database_proof.py` and the other jobs of `signed-history-dev.yml`). A stage that
+`personal_database_proof.py` and the other jobs of `log-sync-proofs.yml`). A stage that
 changes the home copies records into a fresh home and updates `../home-format.md` in the same PR.
 
 1. Proposals sealed to the owner. In #1955.

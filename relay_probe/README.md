@@ -11,7 +11,7 @@ count: the one copy of those rules is the one the node runs.
 
 It is the executable behind `LASTDB_RELAY_PROBE_BIN` in `EdgeVector/exemem-infra`
 (`scripts/deploy/prove_dev_relay.py`) and behind the jobs `relay_probe` and `blob_stream` of
-`.github/workflows/signed-history-dev.yml`. It needs no secrets: every run makes fresh keys and databases.
+`.github/workflows/log-sync-proofs.yml`. It needs no secrets: every run makes fresh keys and databases.
 
 ## Build
 
@@ -70,7 +70,7 @@ both phases are under the limit. A failure prints `{"ok": false, "error": "..."}
 
 `upload_seconds` covers the keys, the birth and the grants, the member's proposal, `blob.put` of every blob
 and `log.append` of the entries. `restore_seconds` covers `log.streams`, `log.read`, the signature and chain
-checks, and `blob.get` with the digest check of every blob. `scripts/signed_history/check_relay_probe.py`
+checks, and `blob.get` with the digest check of every blob. `scripts/relay_proofs/check_relay_probe.py`
 reads the report in CI.
 
 ## Cleanup

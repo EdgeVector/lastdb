@@ -162,7 +162,7 @@ member's proposals are not accepted. Delayed delivery is liveness; signed
 **Limit:** relays can delay or stop delivery. They cannot make honest nodes
 silently disagree once heads and dependencies meet.
 
-## Minimal signed history
+## Minimal signed log
 
 1. Writer signature on every change.
 2. One hash chain per stream `(node_key, device_id)`, gapless.

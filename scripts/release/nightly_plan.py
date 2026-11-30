@@ -17,7 +17,7 @@ import time
 
 REPOSITORY = "EdgeVector/lastdb"
 ACTIONS_APP_ID = 15368
-CHECKS = ("ci-required", "benchmark-complete", "signed-history-proofs-complete",
+CHECKS = ("ci-required", "benchmark-complete", "log-sync-proofs-complete",
           "CodeQL security (actions)", "CodeQL security (python)", "CodeQL security (rust)",
           "CodeQL security (ruby)", "CodeQL security (javascript-typescript)")
 SHA = re.compile(r"[0-9a-f]{40}\Z")

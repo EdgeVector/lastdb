@@ -94,7 +94,7 @@ No conversion code. The primary moves once, by a manual copy: a fresh home on th
 
 ## 13. What is built
 
-Sections 3 to 8 are built. The code is in `lastdb_node/src/log_sync/personal/` and `personal.rs`, `lastdb_node/src/log_sync/sealed.rs`, `lastdb_node/src/personal_identity.rs`, and `mutation_log/src/sealed.rs`. The proof is `scripts/operations/personal_database_proof.py`, job `personal_nodes` in `signed-history-dev.yml`. `docs/designs/signed-log-on-local-machinery.md` section 9 lists the rows, the crash windows and what is deferred. Sealing was built in the first step and is unchanged.
+Sections 3 to 8 are built. The code is in `lastdb_node/src/log_sync/personal/` and `personal.rs`, `lastdb_node/src/log_sync/sealed.rs`, `lastdb_node/src/personal_identity.rs`, and `mutation_log/src/sealed.rs`. The proof is `scripts/operations/personal_database_proof.py`, job `personal_nodes` in `log-sync-proofs.yml`. `docs/designs/signed-log-on-local-machinery.md` section 9 lists the rows, the crash windows and what is deferred. Sealing was built in the first step and is unchanged.
 
 ### Keys
 

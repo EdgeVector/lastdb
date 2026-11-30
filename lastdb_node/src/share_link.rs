@@ -139,7 +139,7 @@ pub(crate) fn issue(host: &Host, entry: &Entry) -> Result<String, IssueError> {
     let database_id =
         Id::try_from(entry.id.clone()).map_err(|_| IssueError::invalid("database id"))?;
     // Phase 2 open tokens carry account identity only. Generation is not fetched
-    // from ExeMem; zero matches the local signed-history publisher scope.
+    // from ExeMem; zero matches the local signed-log publisher scope.
     let scope = CloudScope {
         account_id,
         account_generation: DecimalU64::new(0),

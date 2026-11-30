@@ -1,7 +1,7 @@
 //! Which store a `/v1` item names.
 //!
 //! An owned database and the personal database behave as before. A received
-//! database is readable once its signed history has materialized into the
+//! database is readable once its signed log has materialized into the
 //! receiver store. Only the publisher signs changes that count: a member
 //! changes it by a proposal on the submissions route (or by the change call,
 //! which proposes), and `/v1/write` is refused with 403 whatever its role.

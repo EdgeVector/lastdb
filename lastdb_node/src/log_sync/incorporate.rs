@@ -146,7 +146,7 @@ struct Intent {
     mutation_type: MutationType,
     expected: Expect,
     fields: HashMap<String, Value>,
-    alternates: signed_history_materialize::Alternates,
+    alternates: shared_record::Alternates,
 }
 
 /// The owner write that accepts `entry`, or `None` when it is not accepted.
@@ -167,19 +167,15 @@ async fn plan(
         return Ok(None);
     };
     let proposer = entry.header().node_key;
-    let Ok(record_key) = signed_history_materialize::canonical_record_key_from_joined(
-        store,
-        &namespace,
-        &payload.record_key,
-    ) else {
+    let Ok(record_key) =
+        shared_record::canonical_record_key_from_joined(store, &namespace, &payload.record_key)
+    else {
         return Ok(None);
     };
-    let Ok(at) = signed_history_materialize::key_value(store, &namespace, &record_key) else {
+    let Ok(at) = shared_record::key_value(store, &namespace, &record_key) else {
         return Ok(None);
     };
-    let live =
-        signed_history_materialize::read_revision_and_creator(store, &namespace, &record_key)
-            .await?;
+    let live = shared_record::read_revision_and_creator(store, &namespace, &record_key).await?;
     let winner = match &live {
         None => None,
         Some((_, creator)) => {
@@ -219,7 +215,7 @@ async fn plan(
         alternates,
     };
     if intent.mutation_type != MutationType::Delete
-        && signed_history_materialize::check_shared_record_size(&target, &intent.fields).is_err()
+        && shared_record::check_shared_record_size(&target, &intent.fields).is_err()
     {
         return Ok(None);
     }
@@ -267,17 +263,14 @@ async fn target_alternates(
     namespace: &str,
     record_key: &str,
     intent: &Intent,
-) -> Result<Option<signed_history_materialize::Alternates>, String> {
+) -> Result<Option<shared_record::Alternates>, String> {
     if intent.mutation_type == MutationType::Delete {
-        let alternates = signed_history_materialize::read_alternates(store, namespace, record_key)
+        let alternates = shared_record::read_alternates(store, namespace, record_key)
             .await?
             .unwrap_or_default();
         return Ok(Some(alternates));
     }
-    Ok(
-        signed_history_materialize::resolve_alternates(store, namespace, intent.alternates.clone())
-            .ok(),
-    )
+    Ok(shared_record::resolve_alternates(store, namespace, intent.alternates.clone()).ok())
 }
 
 /// True when the store refused the write because of what the proposal asks,
@@ -321,14 +314,11 @@ fn parse_intent(value: &[u8]) -> Result<Intent, ()> {
         _ => return Err(()),
     };
     let (fields, alternates) = if kind == "delete" {
-        (
-            HashMap::new(),
-            signed_history_materialize::Alternates::new(),
-        )
+        (HashMap::new(), shared_record::Alternates::new())
     } else {
         let record = doc.get("record").ok_or(())?;
         let raw = serde_json::to_vec(record).map_err(|_| ())?;
-        let mut decoded = signed_history_materialize::decode_record_value(&raw)
+        let mut decoded = shared_record::decode_record_value(&raw)
             .map_err(|_| ())?
             .ok_or(())?;
         if let Some(val) = doc.get("alternates").filter(|v| !v.is_null()) {

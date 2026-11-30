@@ -1,5 +1,5 @@
 //! Stable database handles, node-owned Share bindings, and receiver stores that follow the mutation log.
-//! Decided state: docs/designs/cloud-api.md (signed history; grants in-chain).
+//! Decided state: docs/designs/cloud-api.md (signed log; grants in-chain).
 
 use crate::share_cache::{
     private_directory, Lock, Registration, Result, ShareCache, ShareCacheError,

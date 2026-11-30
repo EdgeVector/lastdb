@@ -42,16 +42,16 @@ built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
 
-## Signed history and sharing (cloud API v3)
+## Signed log and sharing (cloud API v3)
 
 The unsigned mutation log, proposal log, and snapshot path are retired.
 Read `docs/designs/cloud-api.md` and `docs/designs/relay-protocol.md` before
 changing sync, AcceptEntry, or relay code. Grants live only as signed chain
 entries; relays gate access from publisher-signed grant entries (and list a writer's device streams with `log/streams`, gated like an all-devices `log/read`). The personal database has a snapshot: the native files of the store plus a publisher-signed `snapshot` entry on its own stream (`docs/designs/relay-protocol.md`); the old cloud snapshot is gone. DEV proofs run in
-`.github/workflows/signed-history-dev.yml` against in-repo `reference_relay`.
+`.github/workflows/log-sync-proofs.yml` against in-repo `reference_relay`.
 
-A pull request merges only when the check `signed-history-proofs-complete` of that
-workflow passes (ruleset `signed-history-proofs-required` on main). The check reports
+A pull request merges only when the check `log-sync-proofs-complete` of that
+workflow passes (ruleset `log-sync-proofs-required` on main). The check reports
 on every pull request. It passes when every proof in scope passed, and when the pull
 request changes no file of the proofs. The files in scope are one list, in job `scope`
 of the workflow: add a path there when a proof starts to depend on it. Do not merge
@@ -164,7 +164,7 @@ publisher keys stay in `lastdb_node/environments.json`.
 Snapshot roundtrip DEV CI and `snapshot_gate*.py` were removed with the
 unsigned mutation log. The personal snapshot (native files, manifest by digest,
 `snapshot` entry) is proved by `scripts/operations/personal_database_proof.py`
-(steps 11 to 14), job `personal_nodes` of `signed-history-dev.yml`.
+(steps 11 to 14), job `personal_nodes` of `log-sync-proofs.yml`.
 
 ## Cursor Cloud specific instructions
 

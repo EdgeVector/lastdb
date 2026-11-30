@@ -1,4 +1,4 @@
-//! Position-bound AES-256-GCM sealing and opening for signed-history payloads.
+//! Position-bound AES-256-GCM sealing and opening for signed-log payloads.
 //!
 //! Both the personal database (`Sealer::for_node_seed`) and shared databases
 //! (`Sealer::for_read_key`) use [`Sealer`] so

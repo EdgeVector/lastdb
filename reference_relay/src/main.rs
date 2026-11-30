@@ -1,4 +1,4 @@
-//! In-repo reference relay for CI signed-history proofs.
+//! In-repo reference relay for CI signed-log proofs.
 //!
 //! `reference_relay --listen 127.0.0.1:0 --data-dir DIR` prints the bound
 //! address, then serves every `relay_protocol::Route` and writes one line per request to stderr. HTTP `nodeSignature` is

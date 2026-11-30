@@ -28,7 +28,7 @@ members = [
     # In-repo grant-gating reference relay for the CI proofs.
     "reference_relay",
     # Shared record values and keys against the store (proposals and incorporation).
-    "signed_history_materialize",
+    "shared_record",
     # Relay probe: raw signed entries against a live relay, for the checks real nodes cannot make
     # (CI job `relay_probe`; exemem-infra `LASTDB_RELAY_PROBE_BIN`).
     "relay_probe",
@@ -61,7 +61,7 @@ default-members = [
     "database_policy",
     "mutation_log",
     "reference_relay",
-    "signed_history_materialize",
+    "shared_record",
     "relay_probe",
     "lastdb_node",
 ]

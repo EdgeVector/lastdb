@@ -1,4 +1,4 @@
-//! Signed-history grant actions of the `databases` extension.
+//! Signed-log grant actions of the `databases` extension.
 //!
 //! These answer from the signed-log rows this node's store keeps for the
 //! database. They do not call an owner route and they do not reach any member

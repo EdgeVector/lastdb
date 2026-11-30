@@ -1,4 +1,4 @@
-//! Failures of signed-history grant, relay, and proposal calls.
+//! Failures of signed-log grant, relay, and proposal calls.
 
 use super::CloudState;
 

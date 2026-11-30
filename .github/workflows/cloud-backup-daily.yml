@@ -13,16 +13,16 @@ concurrency:
   cancel-in-progress: false
 
 # Unsigned mutation-log DEV load and snapshot roundtrip are retired.
-# The DEV gate is signed-history-dev.yml (AcceptEntry + reference_relay).
+# The DEV gate is log-sync-proofs.yml (AcceptEntry + reference_relay).
 jobs:
-  signed_history:
-    name: Signed-history DEV proofs
+  log_sync_proofs:
+    name: Log sync proofs
     if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/signed-history-dev.yml
+    uses: ./.github/workflows/log-sync-proofs.yml
 
   notify:
     name: Notify on failure
-    needs: [signed_history]
+    needs: [log_sync_proofs]
     if: always() && github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -30,4 +30,4 @@ jobs:
     uses: ./.github/workflows/notify-scheduled-failure.yml
     with:
       workflow_file: cloud-backup-daily.yml
-      job_results: ${{ needs.signed_history.result }}
+      job_results: ${{ needs.log_sync_proofs.result }}
