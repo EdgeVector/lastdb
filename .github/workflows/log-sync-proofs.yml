@@ -802,6 +802,63 @@ jobs:
           ./target/release/log_sync_relay_timeout_probe | tee "$OUT/probe.stderr"
           echo "hung peer timed out as required (RELAY_URL=$RELAY_URL)" >> "$GITHUB_STEP_SUMMARY"
 
+  macos_service:
+    # The soft restart of a node that launchd runs (`macos_soft_restart_proof.py`). It is not in the
+    # needs of `complete`: a hosted Mac builds the node from a cold cache in more than ten minutes, and
+    # a pull request does not save the cache. A failure shows on the run and in the failure review.
+    name: soft restart of a LaunchAgent (macOS, reference_relay)
+    needs: scope
+    if: ${{ needs.scope.outputs.run == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: log-sync-macos-service
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build reference_relay, lastdbd and lastdb
+        run: |
+          set -euo pipefail
+          cargo build --locked -p reference_relay --bin reference_relay
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+      - name: Device B runs as a LaunchAgent, reads behind and restarts in place
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/macos-service"
+          mkdir -p "$OUT"
+          python3 scripts/operations/macos_soft_restart_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
+            --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-sync-macos-service-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/macos-service/proof.log
+            ${{ runner.temp }}/macos-service/nodes/summary.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Publish summary
+        if: always()
+        run: |
+          {
+            echo "## Soft restart of a LaunchAgent (macOS)"
+            echo "Source: $GITHUB_SHA"
+            echo "Device B is installed with lastdb service install as the LaunchAgent com.edgevector.lastdbd on a synthetic home. It falls behind a snapshot of device A, reads behind and restarts in place. launchd reports the same job, running, with the same process id; the daemon reports the same process id and start time; both sockets answer."
+            if [[ -f "${RUNNER_TEMP}/macos-service/nodes/summary.json" ]]; then
+              echo '```json'
+              cat "${RUNNER_TEMP}/macos-service/nodes/summary.json"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   complete:
     # The merge gate. Ruleset `log-sync-proofs-required` on main requires a check of this name.
     name: log-sync-proofs-complete
