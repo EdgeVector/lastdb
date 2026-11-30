@@ -114,9 +114,31 @@ you are, so it just follows the same grant rules." "Why would received databases
 registry or own folder?" "Received databases are just like any other databases. You just follow
 the grant rules, and you are not the owner. Your key doesn't match the owner's key."
 
+And: "You don't have to say, 'If your key is the owner's key, you write directly.' The owner is a
+grant too ... It should just check the grant thing every single time ... It should follow the
+exact same line of code."
+
 That is the rule. On a node, a database is a database. The node holds its birth and its grants and
-knows its own key. If its key is the owner's key it writes directly. Otherwise it follows the
-grants. Nothing else differs.
+knows its own key. For everything it wants to do, it asks one function what its key may do in
+that database (`mutation_log::admit`), and does what the answer allows. Nothing else differs.
+
+**The owner is not a special case in the node's code.** The birth is the first grant: it gives
+the key that signed it every permission, the way a later grant gives a member some of them. The
+one function reads the birth and the grants together and answers for any key. So:
+
+- no line of the node compares its key with the owner's key to choose a path. That comparison
+  lives in one place, inside the function, where the birth is read as the owner's grant;
+- the owner's node and a member's node run the same lines. They get different answers because
+  they hold different permissions;
+- the signed format does not change. The birth already names the owner; it does not need to be
+  rewritten as a grant entry.
+
+| Permission | Who holds it today |
+|---|---|
+| Read | The birth's key; any key with a grant |
+| Propose | A key with `submit` or `write` |
+| Attach a file to a proposal | A key with `write` |
+| Write directly, decide proposals, publish the snapshot, run cleanup, make grants | The birth's key |
 
 Inside the node this is true since steps 1 to 5. Two places still treat a database you received
 as a different thing: the calls an app makes, and the files on disk.
@@ -133,15 +155,19 @@ default database as "not shareable".
 **Unified.** One write call for every database. The node looks at the grants it holds and at its
 own key, and does what they allow:
 
-| This node | What the write call does | What the app is told |
+| The function says this node may | What the write call does | What the app is told |
 |---|---|---|
-| Is the owner | Writes the record and signs the entry | `applied` |
-| Holds `submit` or `write`, and the record rule (layer 2) allows this change | Signs a proposal and queues it for the owner | `pending`, with the proposal's id |
-| Holds `submit` or `write`, and the record rule does not allow it | Nothing is signed or sent | Refused, with the reason (the member-side check of `acceptance-rules.md` section 3a) |
-| Holds `read` only, or no grant | Nothing | Refused: no grant to write |
+| Write directly | Writes the record and signs the entry | `applied` |
+| Propose, and the record rule (layer 2) allows this change | Signs a proposal and queues it for a node that may decide it | `pending`, with the proposal's id |
+| Propose, and the record rule does not allow it | Nothing is signed or sent | Refused, with the reason (the member-side check of `acceptance-rules.md` section 3a) |
+| Neither | Nothing | Refused: no permission to write |
 
-- The one real difference is a permission, not a kind: an owner's write is applied at once; a
-  member's is pending until an owner device accepts it. A read on the member's own device shows
+The write call is the same lines for every node: ask what this key may do, then take the first
+row that applies. It never asks "am I the owner".
+
+- The one real difference is a permission, not a kind: a write by a key that may write directly
+  is applied at once; a write by a key that may only propose is pending until a node that may
+  decide it accepts it. A read on the member's own device shows
   the change only after the owner's entry arrives.
 - One call asks what became of a pending write: `pending`, `published` or `not_accepted`.
 - `change` and `submissions` fold into the write call. They are removed, not kept beside it.
@@ -336,7 +362,7 @@ section 3a) merge first. All three touch the same route files.
 
 | | Change | Proof |
 |---|---|---|
-| 7.1 | **The write call applies or proposes.** On any database the plain write call asks the grants: the owner's write is applied; a `submit` or `write` member's write becomes a proposal and answers `pending` with its id; anything else is refused with the reason. `change` and `submissions` still exist in this change and call the same code | A member writes with the plain call and the owner publishes it; a `read` member is refused; the owner's own write is unchanged; `change` gives the same answers as the plain call |
+| 7.1 | **The write call applies or proposes.** On any database the plain write call asks the one function what this node's key may do: with "write directly" the write is applied; with "propose" it becomes a proposal and answers `pending` with its id; with neither it is refused with the reason. No line compares the node's key with the owner's outside that function; the last such comparisons in the node (`permission::owner()` and its callers) become questions to the function. `change` and `submissions` still exist in this change and call the same code | A member writes with the plain call and the owner publishes it; a `read` member is refused; the owner's own write is unchanged; `change` gives the same answers as the plain call |
 | 7.2 | **One status call, and every database serves the same reads.** One call answers `pending`, `published` or `not_accepted` for a pending write on any database. Alternate-key lookups and the list of changes are served for a received database, after the reason they are refused today is traced | A member's device declares an alternate key on a received database and reads through it; an app follows the list of changes on one; the status call gives the same answers the old one did |
 | 7.3 | **The list and the sharing calls go by permission; the old calls go.** The list of databases reports what this node may do, not a kind. Sharing calls work on any database this node owns. `change`, `submissions` and `kind` are removed. New API version. People, Social and the SDK follow, merged back to back with it | The API surface check; People's DEV sharing checks on the new version; no route is left that exists for one kind only |
 
