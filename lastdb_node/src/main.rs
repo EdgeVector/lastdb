@@ -268,7 +268,17 @@ fn main() -> std::process::ExitCode {
         };
     }
     observability::crash::install_private_panic_hook();
-    if run().is_ok() {
+    lastdb_node::soft_restart::remember_program();
+    let ran = run();
+    // A node that found a database behind what the relay kept starts again in place, after its
+    // clean stop: the start catches the database up before it serves.
+    if lastdb_node::soft_restart::requested() {
+        println!("lastdbd: restarting in place");
+        let error = lastdb_node::soft_restart::exec();
+        let _ = writeln!(std::io::stderr().lock(), "lastdbd: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
+    if ran.is_ok() {
         std::process::ExitCode::SUCCESS
     } else {
         let _ = writeln!(std::io::stderr().lock(), "lastdbd: daemon_failed");

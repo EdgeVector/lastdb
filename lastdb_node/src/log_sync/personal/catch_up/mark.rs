@@ -117,6 +117,25 @@ pub(super) fn write_mark(home: &Path, database_id: &str, mark: &Mark) -> Result<
         .map_err(|error| format!("the catch-up mark of this database cannot be written: {error}"))
 }
 
+/// How long ago the mark of the database was written. `None` when there is none.
+pub(super) fn age(home: &Path, database_id: &str) -> Option<std::time::Duration> {
+    std::fs::metadata(file_of(home, database_id, MARK))
+        .and_then(|held| held.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+}
+
+/// Write the mark again as it is, so its age starts now.
+pub(super) fn touch(home: &Path, database_id: &str) -> Result<(), String> {
+    let path = file_of(home, database_id, MARK);
+    let bytes = disk::read_limited(&path, MARK_LIMIT)
+        .ok()
+        .flatten()
+        .ok_or("the catch-up mark of this database cannot be read")?;
+    disk::write_private(&path, &bytes)
+        .map_err(|error| format!("the catch-up mark of this database cannot be written: {error}"))
+}
+
 /// The catch-up ended: the mark goes, then what was kept for it.
 pub(super) fn clear(home: &Path, database_id: &str) -> Result<(), String> {
     disk::remove_private(&file_of(home, database_id, MARK)).map_err(|error| {

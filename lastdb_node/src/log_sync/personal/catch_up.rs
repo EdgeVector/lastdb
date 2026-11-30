@@ -10,7 +10,13 @@
 //!
 //! The store is replaced only while the node does not serve: [`start`] runs for each database
 //! before the sockets open. A turn of a running node that finds the database behind leaves a
-//! mark ([`note_behind`]) and changes nothing else.
+//! mark and asks for a soft restart at once ([`note_behind`], `crate::soft_restart`): the node
+//! stops cleanly and starts again in place, and that start catches the database up.
+//!
+//! A start that cannot catch a database up leaves the cause and the time in the mark, and the
+//! node serves the store it has. A running node asks for no further restart for that mark
+//! until [`RETRY`] passed and a turn reached the relay and read behind again. The mark is the
+//! only state.
 //!
 //! The steps of [`start`], for a database with a mark or one that the relay says is behind:
 //!
@@ -58,6 +64,11 @@ use mark::{clear, now_ms, read_mark, write_mark, Mark, Own, KEPT};
 const ASK: Duration = Duration::from_secs(5);
 /// Signed-log rows staged in one commit.
 const ROWS: usize = 500;
+/// How long a running node waits before it restarts again for a database that a start could
+/// not catch up.
+const RETRY: Duration = Duration::from_secs(600);
+/// What the mark says when a start ended without a cause of its own.
+const UNFINISHED: &str = "the start did not finish the catch-up of this database";
 
 /// Where the store of a shared database lives on this node.
 #[derive(Clone, Copy)]
@@ -73,17 +84,42 @@ pub(super) fn behind(error: &str) -> bool {
     error.contains(BEHIND_THE_TRIM)
 }
 
-/// A turn of a running node read behind what the relay kept: leave the mark for the next start.
-/// A mark that is there stays as it is.
+/// A turn of a running node read behind what the relay kept. It leaves the mark and asks for a
+/// soft restart: the start catches the database up. A mark that a start left with a cause asks
+/// again only once [`RETRY`] passed; the turn that calls this reached the relay, so the cause
+/// can have changed.
 pub(super) fn note_behind(home: &Path, database_id: &str) {
-    if matches!(read_mark(home, database_id), Ok(None)) {
+    let restart = match read_mark(home, database_id) {
+        Ok(None) => {
+            let mark = Mark::Behind {
+                cause: None,
+                at_ms: now_ms(),
+            };
+            write_mark(home, database_id, &mark).is_ok()
+        }
+        Ok(Some(Mark::Behind { cause, at_ms })) => {
+            cause.is_none() || now_ms().saturating_sub(at_ms) >= retry_ms()
+        }
+        _ => false,
+    };
+    if restart && crate::soft_restart::request() {
+        tracing::info!(target: "lastdbd::log_sync", %database_id, "a database is behind what the relay kept; the node restarts in place");
+    }
+}
+
+fn retry_ms() -> u64 {
+    u64::try_from(RETRY.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// A start ended for this database. A mark that still says `behind` with no cause gets one, so
+/// a running node does not restart for it again at once.
+pub(super) fn settle(home: &Path, database_id: &str) {
+    if let Ok(Some(Mark::Behind { cause: None, .. })) = read_mark(home, database_id) {
         let mark = Mark::Behind {
-            cause: None,
+            cause: Some(UNFINISHED.to_owned()),
             at_ms: now_ms(),
         };
-        if let Err(error) = write_mark(home, database_id, &mark) {
-            tracing::warn!(target: "lastdbd::log_sync", %database_id, %error, "a database is behind and its mark was not written");
-        }
+        let _ = write_mark(home, database_id, &mark);
     }
 }
 
@@ -93,7 +129,9 @@ pub(super) fn note_behind(home: &Path, database_id: &str) {
 pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool, String> {
     let (home, id) = (&ctx.host.home, ctx.database_id.as_str());
     match read_mark(home, id)? {
-        None => Ok(true),
+        // With `behind` the turn runs: it reads behind again, sends nothing, and `note_behind`
+        // decides whether the node restarts for it.
+        None | Some(Mark::Behind { .. }) => Ok(true),
         Some(Mark::Applying { through }) => match apply_own(ctx, client, through).await {
             Ok(()) => clear(home, id).map(|()| false),
             Err(error) if behind(&error) => {
@@ -104,13 +142,20 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
                     at_ms: now_ms(),
                 };
                 write_mark(home, id, &mark)?;
+                crate::soft_restart::request();
                 Err(error)
             }
             Err(error) => Err(error),
         },
-        Some(_) => Err(format!(
-            "{BEHIND_THE_TRIM}: this database catches up when the node starts"
-        )),
+        Some(Mark::Replacing { .. }) => {
+            // A start stopped while it replaced the store. The next start goes on.
+            if mark::age(home, id).is_some_and(|age| age >= RETRY) {
+                crate::soft_restart::request();
+            }
+            Err(format!(
+                "{BEHIND_THE_TRIM}: this database catches up when the node starts"
+            ))
+        }
     }
 }
 
@@ -128,7 +173,20 @@ pub(super) async fn start(
     let home = &host.home;
     let id = target.database_id.clone();
     let ctx = Ctx { host, target };
-    let kept = match read_mark(home, &id)? {
+    let found = read_mark(home, &id)?;
+    if let Some(Mark::Behind { .. }) = &found {
+        // A start that stops before it ends leaves a cause, so the running node does not
+        // restart for this mark again at once.
+        let mark = Mark::Behind {
+            cause: Some(UNFINISHED.to_owned()),
+            at_ms: now_ms(),
+        };
+        write_mark(home, &id, &mark)?;
+    } else if let Some(Mark::Replacing { .. }) = &found {
+        // This try starts now: a running node waits `RETRY` from here before it asks again.
+        mark::touch(home, &id)?;
+    }
+    let kept = match found {
         Some(Mark::Applying { through }) => match apply_own(&ctx, client, through).await {
             Err(error) if behind(&error) => None,
             done => return done.and_then(|()| clear(home, &id)),

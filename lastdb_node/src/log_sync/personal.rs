@@ -280,6 +280,7 @@ pub(super) async fn catch_up_at_start(host: &Arc<Host>, client: &RelayClient) {
         if let Err(error) = owned_start(host, client, &database.id, &mut ask).await {
             tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "an owned shared database did not catch up at start");
         }
+        catch_up::settle(&host.home, &database.id);
     }
     let shares = crate::registered_share::list(&host.home).unwrap_or_default();
     for share in shares {
@@ -289,6 +290,7 @@ pub(super) async fn catch_up_at_start(host: &Arc<Host>, client: &RelayClient) {
         if let Err(error) = member_start(host, client, &share, &mut ask).await {
             tracing::warn!(target: "lastdbd::log_sync", id = %share.id.as_str(), %error, "a received database did not catch up at start");
         }
+        catch_up::settle(&host.home, share.id.as_str());
     }
 }
 
