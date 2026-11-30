@@ -92,7 +92,7 @@ def renewals(pub, member, first_end, period_s):
         row = member_grant(pub, member.key)
         require(row is not None and row.get("role") == "write",
                 f"the member lost its write grant before two renewals: {row!r} ends {ends}")
-        end = row["untilMs"]
+        end = row["until_ms"]
         if end > ends[-1]:
             require(now_ms() < ends[-1], f"renewal came after the grant end {ends[-1]}: {end}")
             ends.append(end)
@@ -114,13 +114,13 @@ def prove(pub, member, proposals, period_ms):
     member.act(action="accept", link=link)
     granted = pub.act(action="grant", database=pub.db, grantee=member.key, role="write",
                       period_ms=period_ms, renew_until_ms=now_ms() + 3_600_000)
-    require(granted.get("periodMs") == period_ms and "renewUntilMs" in granted, f"grant reply {granted!r}")
+    require(granted.get("period_ms") == period_ms and "renew_until_ms" in granted, f"grant reply {granted!r}")
     wait("member to hold the seed record", lambda: member.row("seed"))
     print(f"1. write granted for {period_s:.0f}s with renew-until an hour ahead; the member holds the seed",
           flush=True)
 
-    ends = renewals(pub, member, granted["untilMs"], period_s)
-    time.sleep(max(0.0, granted["untilMs"] / 1000 + 2 - time.time()))
+    ends = renewals(pub, member, granted["until_ms"], period_s)
+    time.sleep(max(0.0, granted["until_ms"] / 1000 + 2 - time.time()))
     write(pub, "after-renewal", "renewed")
     converge((member,), "after-renewal", "renewed", pub.key, pub.key)
     proposals["after-renewal"] = (member, member.propose("create", "m1", {"id": "m1", "note": "m1"},
@@ -130,7 +130,7 @@ def prove(pub, member, proposals, period_ms):
     print(f"2. renewed {len(ends) - 1} times; after the first grant end the member still reads and proposes",
           flush=True)
 
-    write_end = member_grant(pub, member.key)["untilMs"]
+    write_end = member_grant(pub, member.key)["until_ms"]
     changed = now_ms()
     pub.act(action="grant", database=pub.db, grantee=member.key, role="read",
             period_ms=period_ms, renew_until_ms=now_ms() + 3_600_000)
@@ -146,8 +146,8 @@ def prove(pub, member, proposals, period_ms):
     print(f"3. role change to read applied after the write grant ended; submit refused {status}", flush=True)
 
     removed = pub.act(action="remove_member", database=pub.db, grantee=member.key)
-    end = removed["untilMs"]
-    require(removed.get("renewUntilMs", end + 1) <= now_ms(), f"remove_member reply {removed!r}")
+    end = removed["until_ms"]
+    require(removed.get("renew_until_ms", end + 1) <= now_ms(), f"remove_member reply {removed!r}")
     require(end <= now_ms() + period_ms, f"access after removal ends past one period: {removed!r}")
     wait("the member to leave the grants", lambda: member_grant(pub, member.key) is None,
          seconds=period_s + MARGIN_S)
