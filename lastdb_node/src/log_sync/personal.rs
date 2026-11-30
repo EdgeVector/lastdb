@@ -263,7 +263,14 @@ async fn member_start(
         return Ok(());
     };
     let target = Arc::new(SyncDatabase::member(host, share, store, birth)?);
-    catch_up::start(host, client, target, catch_up::Place::Member(share), ask).await
+    Box::pin(catch_up::start(
+        host,
+        client,
+        target,
+        catch_up::Place::Member(share),
+        ask,
+    ))
+    .await
 }
 
 /// Catch up every shared database of this node that is behind what the relay kept: the ones

@@ -86,5 +86,12 @@ pub(super) async fn owned_start(
     let hash = entry_hash(&birth).map_err(|error| error.to_string())?;
     author.bind_birth(hash, birth.header().lamport);
     let target = Arc::new(SyncDatabase::owned(host, database_id, store, birth)?);
-    catch_up::start(host, client, target, catch_up::Place::Owned, ask).await
+    Box::pin(catch_up::start(
+        host,
+        client,
+        target,
+        catch_up::Place::Owned,
+        ask,
+    ))
+    .await
 }
