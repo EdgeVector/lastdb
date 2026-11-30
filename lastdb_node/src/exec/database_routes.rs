@@ -18,8 +18,8 @@ enum Selection {
     Signed(Box<RegisteredShare>),
 }
 
-/// Dispatch a database registry operation, or a schema read, seed, drop, or
-/// installer placement, on the explicitly selected database. Record reads and
+/// Dispatch a database registry operation, or a schema read, seed, drop,
+/// installer placement, or store maintenance call, on the explicitly selected database. Record reads and
 /// writes use `/v1`.
 pub(in crate::exec) async fn execute_database_request(
     req: &mut UdsRequest,
@@ -69,7 +69,10 @@ pub(in crate::exec) async fn execute_database_request(
         Ok(selection) => selection,
         Err(response) => return response,
     };
-    if matches!(selection, Selection::Signed(_)) && !is_database_operation(route) {
+    if matches!(selection, Selection::Signed(_))
+        && !is_database_operation(route)
+        && !is_store_operation(route)
+    {
         return content_free(404, "Not Found");
     }
     if let Selection::Owned {
@@ -275,8 +278,24 @@ fn is_database_operation(route: DataRoute) -> bool {
     matches!(route, DataRoute::GetSchema | DataRoute::ListSchemas)
 }
 
+/// Maintenance and reports of the store this node holds of a database. They act on the
+/// local store, so they run for every database of the node.
+fn is_store_operation(route: DataRoute) -> bool {
+    matches!(
+        route,
+        DataRoute::AdminShed
+            | DataRoute::DbSchemas
+            | DataRoute::DbFlush
+            | DataRoute::DbCleanup
+            | DataRoute::DbNativeStatus
+            | DataRoute::DbDeleteLedger
+            | DataRoute::DbSchemaRetention
+    )
+}
+
 fn is_scoped_operation(route: DataRoute) -> bool {
     is_database_operation(route)
+        || is_store_operation(route)
         || matches!(
             route,
             DataRoute::SeedSystemSchema | DataRoute::DropSchema | DataRoute::AppsDeclareSchema

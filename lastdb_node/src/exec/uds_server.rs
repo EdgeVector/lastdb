@@ -202,6 +202,8 @@ impl UdsServer {
         }
         let resp = match routed {
             // The node answers while a database is not open: `/api/status` names it.
+            // The health of the node is the health of the database a request reaches when
+            // it names none. `databases.all` of the status has `requires_recovery` of each.
             ControlRoute::Health => uds_router::health_response(
                 self.host
                     .default_store()

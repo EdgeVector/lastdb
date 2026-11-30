@@ -230,14 +230,20 @@ impl Host {
 
     /// Every database of the table, the default one first: its id, whether a request that
     /// names no database reaches it, its state (`open`, `waiting` or `unavailable`), and the
-    /// head and the acknowledged position of its spool when it is open.
+    /// head and the acknowledged position of its spool when it is open. An open database
+    /// also has the report of its spool, its commit log and whether its store asks for a
+    /// recovery: what `spool` and `commit_log` of the status say of the default database.
     pub fn database_rows(&self) -> Vec<serde_json::Value> {
         let default_id = self.owned.default_id();
         let mut rows: Vec<(String, serde_json::Value)> = Vec::new();
         for database in self.databases.all() {
-            let status = database.store.db_ops().native_runtime().accepted_status();
+            let runtime = database.store.db_ops().native_runtime();
+            let status = runtime.accepted_status();
             let row = serde_json::json!({
                 "state": "open", "spool_head": status.head, "spool_acked": status.acked,
+                "spool": runtime.accepted_report(),
+                "commit_log": runtime.commit_log_stats(),
+                "requires_recovery": runtime.requires_recovery(),
             });
             rows.push((database.id.clone(), row));
         }
@@ -255,6 +261,17 @@ impl Host {
                 row["default"] = serde_json::json!(id == default_id);
                 row["id"] = serde_json::json!(id);
                 row
+            })
+            .collect()
+    }
+
+    /// The acknowledged position of the spool of every open database, by id.
+    pub(crate) fn spool_acked(&self) -> std::collections::HashMap<String, u64> {
+        let open = self.databases.all();
+        open.iter()
+            .map(|database| {
+                let status = database.store.db_ops().native_runtime().accepted_status();
+                (database.id.clone(), status.acked)
             })
             .collect()
     }

@@ -42,9 +42,9 @@
 //! - a kill -9 in the moment between a relay answer and the write of this file for a snapshot entry
 //!   or a trim answer, which nothing sends again, is not repaired.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use mutation_log::SignedEntry;
 use serde::{Deserialize, Serialize};
@@ -80,8 +80,9 @@ struct Saved {
 #[derive(Clone)]
 pub(super) struct Ledger {
     home: PathBuf,
-    /// The acknowledged spool position of the home when the ledger was made.
-    spool_acked: u64,
+    /// The acknowledged spool position of each open database when the ledger was made, by
+    /// id. The account of a database counts from the spool of that database.
+    spool_acked: Arc<HashMap<String, u64>>,
 }
 
 fn path(home: &Path, database_id: &str) -> PathBuf {
@@ -165,11 +166,17 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 impl Ledger {
-    pub(super) fn new(home: &Path, spool_acked: u64) -> Self {
+    pub(super) fn new(home: &Path, spool_acked: HashMap<String, u64>) -> Self {
         Self {
             home: home.to_owned(),
-            spool_acked,
+            spool_acked: Arc::new(spool_acked),
         }
+    }
+
+    /// The acknowledged spool position of `database_id` when the ledger was made. A
+    /// database that was not open then had sent nothing from this process.
+    fn acked(&self, database_id: &str) -> u64 {
+        self.spool_acked.get(database_id).copied().unwrap_or(0)
     }
 
     /// The relay accepted `accepted` of these entries (stored or duplicate). Each counts once, and
@@ -186,7 +193,7 @@ impl Ledger {
             return Ok(());
         }
         let _guard = lock();
-        let mut saved = load(&self.home, database_id, self.spool_acked)?;
+        let mut saved = load(&self.home, database_id, self.acked(database_id))?;
         let mut changed = false;
         for entry in entries {
             let entry = entry.borrow();
@@ -225,7 +232,8 @@ impl Ledger {
         bytes: u64,
     ) -> Result<(), String> {
         let _guard = lock();
-        let Some(mut saved) = load_existing(&self.home, database_id, self.spool_acked)? else {
+        let Some(mut saved) = load_existing(&self.home, database_id, self.acked(database_id))?
+        else {
             return Ok(());
         };
         if saved.pending.remove(sha256).is_none() {
@@ -244,7 +252,7 @@ impl Ledger {
         bytes: u64,
     ) -> Result<(), String> {
         let _guard = lock();
-        let mut saved = load(&self.home, database_id, self.spool_acked)?;
+        let mut saved = load(&self.home, database_id, self.acked(database_id))?;
         if !saved.pending.contains_key(sha256) {
             saved.pending.insert(sha256.to_owned(), bytes);
             store(&self.home, database_id, &mut saved)?;
@@ -261,7 +269,7 @@ impl Ledger {
         counted: bool,
     ) -> Result<(), String> {
         let _guard = lock();
-        let mut saved = load(&self.home, database_id, self.spool_acked)?;
+        let mut saved = load(&self.home, database_id, self.acked(database_id))?;
         if saved.pending.remove(sha256).is_none() {
             // A listing confirmed it already, or another commit of the same blob ended first.
             return Ok(());
@@ -284,7 +292,7 @@ impl Ledger {
             return Ok(());
         }
         let _guard = lock();
-        let mut saved = load(&self.home, database_id, self.spool_acked)?;
+        let mut saved = load(&self.home, database_id, self.acked(database_id))?;
         saved.usage.released_entries = saved.usage.released_entries.saturating_add(entries);
         saved.usage.released_bytes = saved.usage.released_bytes.saturating_add(bytes);
         store(&self.home, database_id, &mut saved)
@@ -300,7 +308,8 @@ impl Ledger {
         listed: &BTreeMap<String, u64>,
     ) -> Result<(), String> {
         let _guard = lock();
-        let Some(mut saved) = load_existing(&self.home, database_id, self.spool_acked)? else {
+        let Some(mut saved) = load_existing(&self.home, database_id, self.acked(database_id))?
+        else {
             return Ok(());
         };
         if saved.pending.is_empty() {
@@ -326,7 +335,7 @@ impl Ledger {
             return Ok(());
         }
         let _guard = lock();
-        let mut saved = load(&self.home, database_id, self.spool_acked)?;
+        let mut saved = load(&self.home, database_id, self.acked(database_id))?;
         saved.usage.released_blobs = saved.usage.released_blobs.saturating_add(blobs);
         saved.usage.released_blob_bytes = saved.usage.released_blob_bytes.saturating_add(bytes);
         store(&self.home, database_id, &mut saved)
@@ -341,7 +350,7 @@ fn read(home: &Path, database_id: &str, spool_acked: u64) -> Option<CloudUsage> 
 }
 
 /// Put the totals of every database of `home` into the status of the node.
-pub(crate) fn fill(home: &Path, spool_acked: u64, status: &mut CloudSyncStatus) {
+pub(crate) fn fill(home: &Path, spool_acked: &HashMap<String, u64>, status: &mut CloudSyncStatus) {
     let Ok(dirs) = std::fs::read_dir(home.join("log-sync")) else {
         return;
     };
@@ -349,7 +358,8 @@ pub(crate) fn fill(home: &Path, spool_acked: u64, status: &mut CloudSyncStatus) 
         let Some(id) = dir.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if let Some(usage) = read(home, &id, spool_acked) {
+        let acked = spool_acked.get(&id).copied().unwrap_or(0);
+        if let Some(usage) = read(home, &id, acked) {
             status.databases.entry(id).or_default().usage = Some(usage);
         }
     }

@@ -196,6 +196,11 @@ impl DatabaseAuthor {
         .map_err(|_| NOT_OWNER.to_owned())
     }
 
+    /// Whether this node may write records directly in the database: what `admit` answers.
+    pub(crate) fn writes_directly(&self) -> bool {
+        self.admitted().is_ok()
+    }
+
     /// The signed birth of a shared database this device minted.
     pub(crate) fn birth_entry(&self) -> Option<&SignedEntry> {
         self.birth_entry.as_ref()

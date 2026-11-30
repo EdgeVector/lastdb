@@ -51,9 +51,9 @@ pub(super) struct PassTotals {
 type PaceCfg = (bool, usize, u64, Duration);
 
 fn batch_size(host: &Host, b: &Backlog, pace_batch: usize, is_delete: bool) -> usize {
-    // No batch is made while the default database is not open.
+    // No batch is made while the database of the sweep is not open.
     let limit = host
-        .default_store()
+        .records()
         .map_or(0, |store| store.db_ops().batch_operation_limit());
     let (op_f, rd_f) = if is_delete { (5, 13) } else { (4, 12) };
     (1..=pace_batch.min(b.batch_cap))
@@ -211,7 +211,7 @@ async fn erase_batch(
 ) -> Result<(usize, usize, usize), String> {
     let listed = chunk.len();
     let Some(policy) = host
-        .default_store()?
+        .records()?
         .db_ops()
         .schemas()
         .get_schema_retention_policy(&b.schema_name)
@@ -229,7 +229,7 @@ async fn erase_batch(
         DeclarativeSchemaType::Hash | DeclarativeSchemaType::Single
     );
     let mut keys = if hash_or_single {
-        host.default_store()?
+        host.records()?
             .db_ops()
             .schemas()
             .retention_keys_still_expired(&b.schema_name, &chunk, cutoff)
@@ -255,7 +255,7 @@ async fn erase_batch(
             return Err(error);
         }
         let absent = host
-            .default_store()?
+            .records()?
             .absent_erase_targets(&b.schema_name, &keys)
             .await
             .map_err(|c| format!("{error}; the absent-key check failed: {c}"))?;
@@ -291,7 +291,7 @@ async fn purge_keys(
         })
         .collect();
     let mut rows = host
-        .default_store()?
+        .records()?
         .query_executor()
         .query(Query::new_with_filter(
             schema_name.into(),
@@ -328,7 +328,7 @@ async fn purge_keys(
             m
         })
         .collect();
-    host.default_store()?
+    host.records()?
         .mutation_manager()
         .write_mutations(mutations)
         .await
