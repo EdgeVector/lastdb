@@ -14,7 +14,7 @@
 use fold_db::fold_db_core::FoldDB;
 use mutation_log::{admit, GrantBook, NodeKey, Operation, Role};
 
-use super::{cited, Ctx, SyncDatabase};
+use super::{cited, SyncDatabase};
 use crate::log_sync::chain_grant::now_ms;
 
 impl SyncDatabase {
