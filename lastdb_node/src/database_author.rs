@@ -42,9 +42,6 @@ pub(crate) struct DatabaseAuthor {
     birth: OnceLock<(EntryHash, u64)>,
     /// The signed birth of a shared database this node minted.
     birth_entry: Option<SignedEntry>,
-    /// True for a shared database: its inbox passes a note on the write that
-    /// accepts a proposal.
-    shared: bool,
 }
 
 type Authors = Mutex<HashMap<(PathBuf, String), Arc<DatabaseAuthor>>>;
@@ -79,7 +76,6 @@ impl DatabaseAuthor {
             sealer: Sealer::for_node_seed(node_seed)?,
             birth: known,
             birth_entry: None,
-            shared: false,
             identity,
         })
     }
@@ -114,7 +110,6 @@ impl DatabaseAuthor {
             sealer: Sealer::for_read_key(database, read_key),
             birth: known,
             birth_entry,
-            shared: true,
             identity,
         });
         authors()
@@ -161,15 +156,10 @@ impl CaptureAuthor for DatabaseAuthor {
         file_sha256: Option<&str>,
         note: Option<&[u8]>,
     ) -> Result<SignedLocal, String> {
-        // Only the inbox of a shared database passes a note: the proposal an
-        // owner write accepts.
-        let acceptance = match note {
-            None => None,
-            Some(_) if !self.shared => {
-                return Err("a captured write of this database takes no note".into());
-            }
-            Some(bytes) => Some(Acceptance::decode(bytes)?),
-        };
+        // This author signs for the owner of its database, and the owner decides the
+        // proposals: a note names the proposal that this write accepts. Only the inbox
+        // passes one.
+        let acceptance = note.map(Acceptance::decode).transpose()?;
         let (birth_hash, birth_order) = self.birth.get().copied().ok_or(NO_BIRTH)?;
         if order >= LAMPORT_LIMIT {
             return Err("the order value of a write is at or past the lamport limit".into());

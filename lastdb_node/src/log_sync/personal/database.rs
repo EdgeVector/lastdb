@@ -37,14 +37,8 @@ pub(in crate::log_sync) struct SyncDatabase {
     pub(in crate::log_sync) birth_hash: EntryHash,
     pub(in crate::log_sync) runtime: Arc<PackRuntime>,
     pub(in crate::log_sync) upload: Arc<UploadIdentity>,
-    /// Whose database this is to this node.
-    pub(in crate::log_sync) role: Role,
     /// Where the receiver finds the entries an incoming entry cites and the grants that count.
     pub(in crate::log_sync) grants: GrantSource,
-    /// True when the engine freezes snapshots of this database and sweeps the relay for it:
-    /// the personal database, and a shared database on an owner device. A member publishes
-    /// no snapshot; it restores from the owner's.
-    pub(in crate::log_sync) snapshots: bool,
 }
 
 /// Where the receiver finds what `AcceptEntry` needs beyond the stream head: the entries
@@ -61,19 +55,6 @@ pub(in crate::log_sync) enum GrantSource {
     /// (`incoming_kinds`), and each entry this device signs writes them in its commit. A
     /// shared database, on an owner device and on a member's replica.
     StoreRows,
-}
-
-/// What a database is to this node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::log_sync) enum Role {
-    /// Its personal database.
-    Personal,
-    /// A shared database it owns. It reads the other owner devices and the members'
-    /// proposals, and decides each proposal.
-    Owner,
-    /// A shared database it received: a replica of the owner's streams. It signs only
-    /// proposals.
-    Member,
 }
 
 /// The upload position of a spool is bound to this identity. The relay is named
@@ -137,9 +118,7 @@ impl SyncDatabase {
             birth,
             birth_hash,
             upload,
-            role: Role::Personal,
             grants: GrantSource::OwnerOnly,
-            snapshots: true,
         })
     }
 
@@ -190,9 +169,7 @@ impl SyncDatabase {
             birth,
             birth_hash,
             upload,
-            role: Role::Owner,
             grants: GrantSource::StoreRows,
-            snapshots: true,
         })
     }
 
@@ -243,9 +220,7 @@ impl SyncDatabase {
             birth,
             birth_hash,
             upload,
-            role: Role::Member,
             grants: GrantSource::StoreRows,
-            snapshots: false,
         })
     }
 }
