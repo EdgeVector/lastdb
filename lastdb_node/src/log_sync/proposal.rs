@@ -318,11 +318,12 @@ pub(super) fn hex_digest(bytes: &[u8]) -> String {
     app_identity_crypto::hex_lower(&Sha256::digest(bytes))
 }
 
-/// `submitted`, `published`, `not_accepted`, or `unknown`, from the replica's rows.
+/// `pending`, `published`, `not_accepted`, or `unknown`, from the rows of the store.
 ///
 /// `published`: an owner data entry cites the proposal in `incorporated_from`.
-/// `not_accepted`: an owner `heads` entry cites it. Both are final. `submitted`:
-/// the owner has not decided, or its decision has not been read yet.
+/// `not_accepted`: an owner `heads` entry cites it. Both are final. `pending`:
+/// the owner has not decided, or its decision has not been read yet. `unknown`: this
+/// node signed no proposal under that id. Every database answers by these lines.
 pub(crate) async fn status(
     host: &Host,
     database_id: &str,
@@ -341,6 +342,6 @@ pub(crate) async fn status(
     Ok(match decided.as_deref() {
         Some("published") => "published",
         Some("not_accepted") => "not_accepted",
-        _ => "submitted",
+        _ => "pending",
     })
 }

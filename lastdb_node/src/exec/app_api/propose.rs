@@ -10,7 +10,7 @@
 use serde_json::{json, Value};
 
 use super::bad;
-use super::database::{write_target, Target};
+use super::database::{target, Target};
 use super::write::{FileInput, Op, WriteItem};
 use crate::exec::reply::{json_ok, HostError};
 use crate::host::Host;
@@ -90,7 +90,7 @@ pub(in crate::exec) async fn write_path(
     host: &Host,
     selector: Option<&str>,
 ) -> Result<(Target, WritePath), HostError> {
-    let target = write_target(selector, host)?;
+    let target = target(selector, host)?;
     let path = crate::log_sync::write_path(host, &target.id, &target.store)
         .await
         .map_err(|error| HostError::new(503, error).with_retry_after(RETRY_AFTER_SECS))?;

@@ -38,8 +38,8 @@ pub(in crate::exec) async fn execute_database_request(
         }
         _ => {}
     }
-    if let Some(selector) = submission_status_selector(req) {
-        return run_submission_status(selector, req, ctx, host).await;
+    if let Some((selector, word)) = status_selector(req) {
+        return super::database_received::write_status(req, ctx, host, selector, word).await;
     }
     if let Some(selector) = submission_selector(req) {
         return run_submission(selector, req, ctx, host).await;
@@ -50,7 +50,10 @@ pub(in crate::exec) async fn execute_database_request(
     let Some((selector, path)) = split_database_path(&req.target) else {
         return content_free(404, "Not Found");
     };
-    if path == "submissions/status" || path == "submissions" || path == "change" {
+    if matches!(
+        path,
+        "write/status" | "submissions/status" | "submissions" | "change"
+    ) {
         return uds_router::method_not_allowed_response("POST");
     }
     if let Some(route) = super::database_share::Route::parse(path) {
@@ -128,7 +131,7 @@ async fn dispatch(
 
 /// Bounded mutation and sharing requests can leave the socket worker.
 pub(in crate::exec) fn is_deferred_database_request(req: &UdsRequest) -> bool {
-    submission_status_selector(req).is_some()
+    status_selector(req).is_some()
         || submission_selector(req).is_some()
         || change_selector(req).is_some()
         || split_database_path(&req.target)
@@ -143,9 +146,9 @@ pub(in crate::exec) async fn execute_deferred_database_request(
     if !ctx.is_owner {
         return content_free(404, "Not Found");
     }
-    if let Some(selector) = submission_status_selector(req) {
+    if let Some((selector, word)) = status_selector(req) {
         return with_handler_timeout_budget(ctx, handler_timeout(), async {
-            run_submission_status(selector, req, ctx, host).await
+            super::database_received::write_status(req, ctx, host, selector, word).await
         })
         .await;
     }
@@ -172,9 +175,18 @@ pub(in crate::exec) async fn execute_deferred_database_request(
     content_free(404, "Not Found")
 }
 
-fn submission_status_selector(req: &UdsRequest) -> Option<&str> {
+/// The status call of a pending write, for any database: `write/status`. The older
+/// `submissions/status` is the same call; it names a write that waits `submitted`.
+fn status_selector(req: &UdsRequest) -> Option<(&str, &'static str)> {
     let (selector, path) = split_database_path(&req.target)?;
-    (req.method == "POST" && path == "submissions/status").then_some(selector)
+    if req.method != "POST" {
+        return None;
+    }
+    match path {
+        "write/status" => Some((selector, "pending")),
+        "submissions/status" => Some((selector, "submitted")),
+        _ => None,
+    }
 }
 
 fn submission_selector(req: &UdsRequest) -> Option<&str> {
@@ -185,21 +197,6 @@ fn submission_selector(req: &UdsRequest) -> Option<&str> {
 fn change_selector(req: &UdsRequest) -> Option<&str> {
     let (selector, path) = split_database_path(&req.target)?;
     (req.method == "POST" && path == "change").then_some(selector)
-}
-
-async fn run_submission_status(
-    selector: &str,
-    req: &UdsRequest,
-    ctx: &AccessContext,
-    host: &Host,
-) -> UdsResponse {
-    match resolve_database(selector, ctx, host) {
-        Ok(Selection::Signed(share)) => {
-            super::database_received::submission_status(req, ctx, host, &share).await
-        }
-        Ok(_) => error_response(404, super::database_received::NO_SUBMISSIONS, ctx),
-        Err(response) => response,
-    }
 }
 
 async fn run_submission(

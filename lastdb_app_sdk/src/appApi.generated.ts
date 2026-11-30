@@ -56,7 +56,7 @@ export const APP_API_ERROR_REASONS = [
 /** One value of `APP_API_ERROR_REASONS`. */
 export type ErrorReason = (typeof APP_API_ERROR_REASONS)[number];
 
-/** 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is "database is not registered on this node". A received database can be read. /v1/write to one does what the grants let this node do: pending (202) for a member that may propose, permission_denied for one that may not. /v1/x/changes does not serve a received database. */
+/** 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is "database is not registered on this node". A received database can be read. /v1/write to one does what the grants let this node do: pending (202) for a member that may propose, permission_denied for one that may not. /v1/x/changes and /v1/x/alternate-keys serve every database of the node. */
 export type DatabaseName = string;
 
 /** Schema name. On the app socket the name must be exact. On the owner socket a loose form can resolve. An empty name is refused on changes. */
@@ -469,6 +469,7 @@ export interface DatabasesListRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** POST /api/databases. Shareable databases use sharingMode whole_database only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. On a whole_database create it is a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. A key on any other create is invalid_request. */
@@ -496,6 +497,7 @@ export interface DatabasesCreateRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** POST /api/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. People may wrap it as a consent code. */
@@ -522,6 +524,7 @@ export interface DatabasesAcceptLinkRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 export interface DatabasesSchemasRequest {
@@ -546,6 +549,7 @@ export interface DatabasesSchemasRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** On the app socket app_id is optional. A present string is passed to the owner handler as the schema namespace. Omit it and app_id is the calling app. On the owner socket app_id is required. The databases extension is the permission for declare_schema. The read list and the write list are not consulted. */
@@ -572,6 +576,7 @@ export interface DatabasesDeclareRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
@@ -601,6 +606,7 @@ export interface DatabasesGrantRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply. */
@@ -627,6 +633,7 @@ export interface DatabasesRemoveMemberRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** Read the folded grants. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
@@ -652,6 +659,7 @@ export interface DatabasesGrantsRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** Read the publisher-signed stream tips this node holds. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
@@ -677,6 +685,7 @@ export interface DatabasesHeadsRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** Read the relay URLs of the latest publisher-signed relays entry. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
@@ -702,6 +711,7 @@ export interface DatabasesRelaysRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** Return the first signed relay URL. 404 when no relays entry is held. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
@@ -727,6 +737,7 @@ export interface DatabasesBootstrapRelayRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** POST /api/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call ExeMem blob/bytes or share members. No cloud account is 409 no_cloud_account. Still enrolling waits, then 503 enrolling with Retry-After. Saved credentials that cannot be verified is 503 busy. */
@@ -752,6 +763,7 @@ export interface DatabasesShareLinkRequest {
   mutation?: never;
   idempotency_key?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** POST /api/databases/{id}/submissions. idempotency_key becomes the Idempotency-Key header. The node signs the proposal on this member stream, appends it to the local log, and does not write a record. A folded role other than submit or write is 403 permission_denied and the message is "this member cannot submit this shared mutation", with no Retry-After. Before it signs, the node runs the owner's record rule on the proposal from its own replica, and a change the owner would not accept is refused at once and not sent: a submit member's replace or delete of a record another node created is 403 not_record_creator, and a change whose expected state the replica's record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A change that passes can still end not_accepted. An append that is not confirmed is 503 busy, the message is "shared mutation was not confirmed", and Retry-After says when to retry. */
@@ -778,6 +790,7 @@ export interface DatabasesSubmitRequest {
   period_ms?: never;
   renew_until_ms?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 /** POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. An owned or personal database applies the change at once and the reply is 200 with status applied. A received database queues a proposal for the owner's node and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A change to a received database that the record rule refuses is 403 not_record_creator or 409 expected_state_mismatch, as on submit, and nothing is queued. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition. */
@@ -804,6 +817,7 @@ export interface DatabasesChangeRequest {
   period_ms?: never;
   renew_until_ms?: never;
   mutationId?: never;
+  mutation_id?: never;
 }
 
 export interface DatabasesStatusRequest {
@@ -828,10 +842,38 @@ export interface DatabasesStatusRequest {
   renew_until_ms?: never;
   mutation?: never;
   idempotency_key?: never;
+  mutation_id?: never;
+}
+
+/** POST /api/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the personal database. */
+export interface DatabasesWriteStatusRequest {
+  action: 'write_status';
+  database?: DatabaseSelector;
+  /** The mutation_id of the pending answer: a non-nil lowercase UUID. */
+  mutation_id: string;
+  name?: never;
+  kind?: never;
+  sharingMode?: never;
+  databaseId?: never;
+  link?: never;
+  include_full?: never;
+  include_definition_ids?: never;
+  schema?: never;
+  intent?: never;
+  retention?: never;
+  app_id?: never;
+  grantee?: never;
+  role?: never;
+  until_ms?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  mutation?: never;
+  idempotency_key?: never;
+  mutationId?: never;
 }
 
 /** One action. A field from another action is invalid_request. */
-export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesSubmitRequest | DatabasesChangeRequest | DatabasesStatusRequest;
+export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesSubmitRequest | DatabasesChangeRequest | DatabasesStatusRequest | DatabasesWriteStatusRequest;
 
 /** Folded access of this node on a received signed-log database. Omitted when no history is held or the key has no active grant. */
 export interface DatabasesSelfAccess {

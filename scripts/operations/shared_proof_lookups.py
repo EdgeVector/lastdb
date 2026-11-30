@@ -8,12 +8,10 @@ new store, and the start waits for that before the node serves. So the first cal
 the key `ready`, and the first read through the key returns every record of the schema, the ones that
 came with the snapshot too.
 
-- A shared database this node owns takes the declaration: the second publisher device declares the key
-  before it falls behind, and `ready_at_once` holds it to the check after its start.
-- A shared database this node received does not take one. The node answers 404 (`refused`), so a
-  received store has no lookups of this kind to build again. Whether it should take one is an open
-  question of `docs/designs/one-database-type.md`; until then the received kind has no such check, and
-  the proof says so in its output.
+Every database takes the declaration, whatever this node may do there: the lookups are derived from the
+store this device holds. The second publisher device (a shared database the node owns) and member A (a
+database it received) each declare the key before they fall behind, and `ready_at_once` holds each to
+the check after its start.
 """
 import time
 from urllib.parse import quote
@@ -43,14 +41,6 @@ def declare(member, schema):
     while state(member, schema)["state"] != "ready":
         require(time.monotonic() < deadline, f"{member.name}: the declared key did not build")
         time.sleep(0.1)
-
-
-def refused(member, schema):
-    """A received database takes no declaration: the answer of the node, which must be 404."""
-    body = {"schema": schema, "database": member.db, "keys": {NAME: EVERY}}
-    status, reply = member.post(PATH, body, method="PUT")
-    require(status == 404, f"{member.name}: a received database answered a declaration with {status} {reply!r}")
-    return reply
 
 
 def keys(member, schema, through_the_key):

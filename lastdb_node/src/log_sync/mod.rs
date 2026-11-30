@@ -63,7 +63,7 @@ pub(crate) use personal::{
     snapshot_status, write_path, WritePath,
 };
 pub(crate) use proposal::{
-    status as share_write_status, submit as submit_share_write, ContributionError,
+    status as write_status, submit as submit_share_write, ContributionError,
 };
 pub use relay::hung_relay_must_timeout;
 
@@ -140,9 +140,9 @@ pub(crate) fn wait_for_enrollment(host: &crate::host::Host, database_id: &str) -
     database_cloud_state(&host.home, database_id)
 }
 
-/// Record the pending count for a received database whose replica the caller opened: the
-/// proposals in its spool that the relay has not acknowledged.
-pub(crate) fn note_receiver(database_id: &str, replica: &FoldDB) {
+/// Record the pending count of a database whose open store a request reached: the
+/// entries in its spool that the relay has not acknowledged.
+pub(crate) fn note_pending(database_id: &str, replica: &FoldDB) {
     let status = replica.db_ops().native_runtime().accepted_status();
     publish_state::note_pending(database_id, status.head.saturating_sub(status.acked));
 }
