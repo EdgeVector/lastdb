@@ -8,8 +8,8 @@ before it serves: it takes the snapshot in place of its store, in the same home.
 
 - member C, stopped before the sweep, catches up when it starts;
 - a third publisher device that joins by `databaseId` after the sweep, and a new member D that
-  accepts the link after it, find out in their first turn, leave the mark, and catch up at the
-  next start (the proof restarts them);
+  accepts the link after it, find out in their first turn, leave the mark, restart themselves in
+  place and catch up in that start;
 - member A, which proposed before, and the second publisher device, which wrote before, go
   offline, each sign one more entry that stays unsent, and are stopped. The publisher writes,
   snapshots and sweeps. Each then starts behind and keeps its own stream: the same device id,
@@ -19,6 +19,7 @@ before it serves: it takes the snapshot in place of its store, in the same home.
 Each one reports the snapshot it installed in `log-sync/<db>/snapshot-known.json`
 and converges with every other node.
 """
+import http.client
 import json
 import os
 import subprocess
@@ -61,13 +62,31 @@ def mark_of(device):
     return json.loads(path.read_text()) if path.is_file() else None
 
 
-def restart_behind(device, kit):
-    """A running device found the database behind and left the mark. Its next start catches up."""
-    found = kit.wait(f"{device.name} to find it is behind and leave the mark", lambda: mark_of(device))
-    require(found.get("phase") == "behind", f"{device.name}: the mark is {found!r}")
-    device.node.stop()
-    device.node.start()
-    require(mark_of(device) is None, f"{device.name}: the mark is still there after the start: {mark_of(device)!r}")
+SERVING = "lastdbd serving the owner socket"
+
+
+def boots(device):
+    """How often the node of `device` started to serve, in its log."""
+    return (device.out / "node.log").read_text(errors="replace").count(SERVING)
+
+
+def answers(device):
+    """True when the app socket of `device` answers a read."""
+    try:
+        return device.row("seed") is not None
+    except (OSError, http.client.HTTPException):
+        return False
+
+
+def restarts_itself(device, kit, booted, pid, caught_up=True):
+    """A running node found the database behind: it restarts in place, as the same process, and serves again."""
+    kit.wait(f"{device.name} to restart itself in place", lambda: boots(device) > booted)
+    process = device.node.process
+    require(process.poll() is None and process.pid == pid, f"{device.name} is not the process it was ({pid})")
+    kit.wait(f"{device.name} to answer on its socket again", lambda: answers(device))
+    require(boots(device) == booted + 1, f"{device.name} started {boots(device) - booted} times")
+    if caught_up:
+        require(mark_of(device) is None, f"{device.name}: the mark is still there: {mark_of(device)!r}")
 
 
 def installed(device, kit, snapshot_seq):
@@ -105,8 +124,9 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     # A third publisher device joins after the sweep: the snapshot is its start.
     kit.write_credentials(pub3)
     pub3.db = pub.db
+    booted, pid = boots(pub3), pub3.node.process.pid
     pub3.act(action="create", name="circles", sharingMode="whole_database", databaseId=pub.db)
-    restart_behind(pub3, kit)
+    restarts_itself(pub3, kit, booted, pid)
     kit.converge((pub3,), "s1", "before-sweep", pub.key, pub.key)
     installed(pub3, kit, seq)
     kit.converge((pub3,), "k1", "a2", kit.a_key, kit.a_key)
@@ -116,12 +136,13 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
 
     # A new member accepts after the sweep, restores, and then proposes.
     d.db = pub.db
+    booted, pid = boots(d), d.node.process.pid
     d.act(action="accept", link=pub.act(action="share_link", database=pub.db)["link"])
     pub.act(action="grant", database=pub.db, grantee=d.key, role="submit",
             until_ms=int(time.time() * 1000) + kit.long_grant_ms)
     # Written after the grant on the same device stream: D holds s4 only once it read the grant.
     write(pub, kit.schema, "s4", "after-grant")
-    restart_behind(d, kit)
+    restarts_itself(d, kit, booted, pid)
     kit.converge((d,), "s3", "from-pub3", pub.key, pub.key)
     installed(d, kit, seq)
     kit.converge((d,), "s4", "after-grant", pub.key, pub.key)

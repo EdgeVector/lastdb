@@ -54,6 +54,7 @@ from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 from shared_proof_steps import iter_entries, prove_concurrent_create, prove_sealed  # noqa: E402
 from shared_proof_restore import cli, prove_own_stream, prove_restore  # noqa: E402
+from shared_proof_restart import prove_restart, self_restarts  # noqa: E402
 from shared_proof_relay import prove_cleaned, relay_bytes  # noqa: E402
 
 APP = "relayproof"
@@ -349,6 +350,9 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
                                 schema=SCHEMA, a_key=a.key, long_grant_ms=LONG_GRANT_MS, proposals=proposals)
     OUTCOMES["restore"] = prove_restore(pub, pub3, c, d, all_nodes, kit)
     OUTCOMES["own_stream"] = prove_own_stream(pub, pub2, a, all_nodes + (pub3, d), kit, relay)
+    OUTCOMES["restart"] = prove_restart(pub, b, pub3, c, d, all_nodes + (pub3, d), kit, relay)
+    OUTCOMES["self_restarts"] = self_restarts(all_nodes + (pub3, d))
+    print(f"self restarts: {OUTCOMES['self_restarts']}", flush=True)
     OUTCOMES["cleanup"] = prove_cleaned(relay, pub, (pub, a, b, d), {"circles": pub.db, "keyed": keyed}, cli)
 
 

@@ -126,7 +126,8 @@ Rules for the re-launch:
 
 - It runs the exact program file the process was started from, so it never picks up a newer
   version by accident.
-- It does not happen while `lastdb upgrade` holds writes for a stop.
+- It does not happen while `lastdb upgrade` holds writes for a stop (`prepare-stop`). The mark
+  stays, and the program restarts once the hold ends.
 
 Why not close and reopen everything inside the running program: too much state outlives the
 stores (author bindings, turn locks, sweep counters, the cloud work guard), and one leftover
@@ -147,8 +148,11 @@ Startup must not loop.
   unsent entries) is ordinary receive work: the next sync turn does it, and the database sends
   nothing until it is done.
 - The running program does not soft-restart again for that mark until a minimum wait has passed
-  and the cause can have changed: the relay is reachable again, a newer snapshot exists, or disk
-  was freed.
+  (10 minutes) and the cause can have changed. The program learns that from a sync turn: a turn
+  that reaches the relay and reads behind again shows the relay is reachable, and the restart
+  that follows tries the download and the disk again.
+- A start writes "not finished" and the time into the mark before it tries, and the real cause
+  when it fails. So a start that is killed half way also leaves a cause, and cannot loop.
 - The mark is the only state. There is no separate counter file.
 - A device that starts with no network opens promptly on the old data. The first sync turn that
   reaches the relay and reads behind then follows section 4.
@@ -234,7 +238,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 | Step | Change | Proof | Status |
 |---|---|---|---|
 | 1 | A restored store keeps the device's own stream. The startup step for owned and received shared stores. Delete the in-process swap (`replace_store`, `replace_replica`, the swap in `shared_restore.rs`) and the refusal | `shared_database_proof`: a member that proposed, and a second owner device that wrote, each stopped and behind at restart. Same home and device ID, records equal the owner's, the unsent change arrives and is decided, the numbering continues | Done (#2007) |
-| 2 | The running device: mark, soft restart at once, the guard of section 5 | The re-launch itself: same process, sockets back, apps reconnect, arguments and environment carried. For shared databases end to end: a running member and a running second owner device fall behind, re-launch themselves and catch up. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Not started |
+| 2 | The running device: mark, soft restart at once (`lastdb_node/src/soft_restart.rs`), the guard of section 5 | The re-launch itself: same process, sockets back, apps reconnect, arguments and environment carried. For shared databases end to end: a running member and a running second owner device fall behind, re-launch themselves and catch up. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Not started |
 | 3 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: a second personal device, stopped and behind, and running and behind | Not started |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 
