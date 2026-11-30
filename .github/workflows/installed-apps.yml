@@ -15,6 +15,11 @@ on:
         type: string
         required: false
         default: ''
+      strict:
+        description: "A known failure fails the run."
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       lastdb_ref:
@@ -22,6 +27,11 @@ on:
         type: string
         required: false
         default: ''
+      strict:
+        description: "A known failure fails the run (ignore installed_apps_known_failures.json)."
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -86,11 +96,14 @@ jobs:
         env:
           APP_PRIVATE_INDEX: ${{ secrets.APP_REGISTRY_PRIVATE_INDEX_PROD }}
           APP_SOURCE_TOKEN: ${{ secrets.GH_PAT }}
+          STRICT: ${{ inputs.strict }}
         run: |
           set -euo pipefail
+          strict=()
+          if [ "$STRICT" = "true" ]; then strict=(--strict); fi
           python3 scripts/operations/installed_apps_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --revision "$BUILT_SHA" --output "$RUNNER_TEMP/installed-apps"
+            --revision "$BUILT_SHA" --output "$RUNNER_TEMP/installed-apps" "${strict[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

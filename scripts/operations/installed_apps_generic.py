@@ -4,9 +4,15 @@ No app has code here. For each schema in `lastdb-app.json` the check uses
 the app socket with the app's own id, so the node applies the app's grant:
 
 - a schema the app may write: create one record, read it by its primary key,
-  read it through EACH alternate key the manifest declares (`via`), delete it;
+  read it through EACH alternate key (`via`), delete it;
 - a schema the app may only read: one read by key and one `via` read per
   alternate key. An empty page is success.
+
+The alternate keys of a schema are the names its manifest declares and the
+names declared on this device with the `alternate-keys` extension, which an
+app declares in its own setup or commands. So the app's commands run first.
+A device key is computed from the record's fields, so the read through it
+uses the hash its definition gives for the record this check wrote.
 
 A refusal is a failure that names the app, the schema and the key. The
 incident this exists for: a build refused every `via` read with `alternate key
@@ -14,6 +20,7 @@ is not declared` while every app was reported healthy (2026-11-30).
 """
 import json
 from pathlib import Path
+from urllib.parse import quote
 
 from harness import send_unix_request
 
@@ -89,16 +96,42 @@ class AppSocket:
         return reply["revisions"][0], None
 
 
-def via_item(schema, name):
-    return {"schema": schema, "via": name, "range": {"hash": f"{MARK}-{name}"}, "limit": 5,
-            "keys_only": True}
+def device_keys(owner_socket, schema):
+    """The keys this device declares for one schema: {name: definition}. None on a build without them."""
+    headers = {"X-LastDB-Client": "installed-apps-proof"}
+    status, raw, _, _, _ = send_unix_request(
+        owner_socket, "GET", "/v1/x/alternate-keys?schema=" + quote(schema, safe=""), None, headers, timeout=30)
+    try:
+        reply = json.loads(raw)
+    except ValueError:
+        return {}
+    if status != 200 or not isinstance(reply.get("keys"), list):
+        return {}
+    return {key["name"]: key.get("definition") or {} for key in reply["keys"]}
 
 
-def check_schema(socket, schema, entry, writable, scratch):
+def via_hash(name, definition, record):
+    """The hash to read through one key, and whether the written record must be under it."""
+    if definition is None:
+        # A schema address: the write supplied it.
+        return f"{MARK}-{name}", True
+    source = definition.get("hash") or {}
+    value = source.get("literal") if "literal" in source else record.get(source.get("field"))
+    parts = [record.get(part.get("field")) for part in definition.get("range") or []]
+    if isinstance(value, str) and all(isinstance(part, str) for part in parts):
+        return value, True
+    return f"{MARK}-{name}", False
+
+
+def via_item(schema, name, hash_value):
+    return {"schema": schema, "via": name, "range": {"hash": hash_value}, "limit": 50, "keys_only": True}
+
+
+def check_schema(socket, schema, entry, writable, scratch, device):
     """Every check of one schema. Returns (checks done, failures)."""
     keys = entry.get("record_keys") or {}
     primary, alternates = keys.get("primary") or {"kind": "hash"}, keys.get("alternates") or {}
-    key, done, failures = address(primary, MARK), [], []
+    key, done, failures, record = address(primary, MARK), [], [], {}
 
     def note(what, error):
         done.append(what)
@@ -121,9 +154,11 @@ def check_schema(socket, schema, entry, writable, scratch):
     if not error and revision is not None and len(page.get("records", [])) != 1:
         error = "the record just written was not returned by its primary key"
     note("read by primary key", error)
-    for name in sorted(alternates):
-        page, error = socket.read(via_item(schema, name))
-        if not error and revision is not None and key["hash"] not in [row.get("hash") for row in page.get("keys", [])]:
+    for name in sorted(set(alternates) | set(device)):
+        hash_value, held = via_hash(name, device.get(name), record)
+        page, error = socket.read(via_item(schema, name, hash_value))
+        if (not error and held and revision is not None
+                and key["hash"] not in [row.get("hash") for row in page.get("keys", [])]):
             error = "the record just written was not returned through this key"
         note(f"via {name}", error)
     if revision is not None:
@@ -142,7 +177,8 @@ def check_app(owner_socket, app_id, manifest, access, scratch):
         if not allowed(read, schema):
             result["skipped"].append(schema)
             continue
-        done, failures = check_schema(socket, schema, entry, allowed(write, schema), scratch)
+        done, failures = check_schema(socket, schema, entry, allowed(write, schema), scratch,
+                                      device_keys(owner_socket, schema))
         result["schemas"] += 1
         result["alternate_keys"] += sum(1 for what in done if what.startswith("via "))
         result["checks"] += len(done)

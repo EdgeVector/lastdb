@@ -9,7 +9,6 @@ for every app in the PROD registry lists of one channel.
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -31,15 +30,14 @@ def main():
     validate_bundle(args.bundles, TARGET, plan)
     manifest = document(args.bundles / f"lastdb-{TARGET}.manifest.json")
     args.output.mkdir(parents=True)
-    # The baseline names the apps of the `next` lists. Another channel has no baseline.
-    baseline = json.loads(proof.BASELINE.read_text())["covered"] if args.channel == "next" else {}
+    policy = proof.reporting.load_policy(args.channel)
     node = OwnedNode(Path(tempfile.mkdtemp(prefix="ldb-rel-", dir="/tmp")), args.output, plan["version"])
     try:
         unpack(args.bundles / f"lastdb-{TARGET}.tar.gz", manifest, node.binaries, plan["version"], plan["source"])
         node.start()
         home = proof.Home(node, node.binaries / "lastdb", args.output)
         try:
-            failures = proof.run(home, args.channel, baseline)
+            failures = proof.run(home, args.channel, policy)
         finally:
             home.scrub_output()
     finally:

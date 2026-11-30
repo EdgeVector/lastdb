@@ -8,6 +8,8 @@ An app with no row here is covered by the generic manifest check alone.
 
 `{home}` is the LastDB home of the node under test.
 """
+import os
+import signal
 import subprocess
 
 BODY = "Installed apps proof record\n"
@@ -69,20 +71,30 @@ COMMANDS = {
 }
 
 
-def run_app(app, links, home, environment, output, timeout=120):
+def run_one(argv, environment, output, stdin, timeout):
+    """One command in its own process group, stopped with its children at the bound."""
+    try:
+        process = subprocess.Popen(argv, env=environment, cwd=str(output), text=True, start_new_session=True,
+                                   stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as error:
+        return None, "", f"could not start: {error}"
+    try:
+        out, err = process.communicate(stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        return None, "", f"no result within {timeout} seconds"
+    return process.returncode, out, err
+
+
+def run_app(app, links, home, environment, output, timeout=60):
     """Run the rows of one app. Returns (rows run, failures)."""
     done, failures = [], []
     for row in COMMANDS.get(app, []):
         argv = [str(links / row["argv"][0]), *(part.replace("{home}", str(home)) for part in row["argv"][1:])]
         label = f"{app}-cmd-{row['name'].replace(' ', '-')}"
-        try:
-            result = subprocess.run(argv, env=environment, cwd=str(output), input=row["stdin"], text=True,
-                                    capture_output=True, timeout=timeout)
-            code, out, err = result.returncode, result.stdout, result.stderr
-        except subprocess.TimeoutExpired:
-            code, out, err = None, "", f"no result within {timeout} seconds"
-        except OSError as error:
-            code, out, err = None, "", f"could not start: {error}"
+        code, out, err = run_one(argv, environment, output, row["stdin"], timeout)
         (output / (label + ".log")).write_text(("" if row["quiet"] else out) + "\n--- stderr\n" + err)
         shown = " ".join(row["argv"])
         done.append(shown)

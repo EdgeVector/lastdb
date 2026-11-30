@@ -10,6 +10,7 @@ commands (installed_apps_commands.py), and last `lastdb app status --check`.
 Any refusal fails the run and names the app, the schema and the key. An app
 that cannot be covered is listed with its reason, never skipped silently, and
 an app named in installed_apps_covered.json that is not covered fails the run.
+installed_apps_report.py holds those rules and the known failures.
 
 Synthetic data only. The home, the apps root and the OS home are generated and
 removed. Environment: APP_PRIVATE_INDEX is the address of a private list
@@ -20,17 +21,18 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from benchmarks.node import Node  # noqa: E402
-from harness import append_step_summary, save_json  # noqa: E402
+from harness import save_json  # noqa: E402
 import installed_apps_commands as commands  # noqa: E402
 import installed_apps_generic as generic  # noqa: E402
+import installed_apps_report as reporting  # noqa: E402
 
-BASELINE = Path(__file__).with_name("installed_apps_covered.json")
 RECEIPT = "lastdb-app-install.json"
 # Installed with --inactive: the registry runs no probe and no post_install step.
 INACTIVE = {
@@ -40,7 +42,7 @@ INACTIVE = {
 }
 # Installed before the others: other apps read their schemas.
 FIRST = ("brain",)
-INSTALL_SECONDS = 420
+INSTALL_SECONDS = 300
 # What `lastdb app list` answers for a channel that has no list (NO_LIST_PREFIX).
 NO_LIST = "the registry has no "
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_RUNTIME_TOKEN",
@@ -68,6 +70,7 @@ class Home:
                             "LASTDB_HOME": str(node.home), "LASTDB_APPS_ROOT": str(self.apps),
                             "TMPDIR": str(node.root / "tmp"), "ENVIRONMENT": "dev", "EXEMEM_ENV": "dev",
                             "EXEMEM_API_URL": "http://127.0.0.1:9", "LASTDB_ISOLATED_COPY": "1",
+                            "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1",
                             "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1"}
         self._toolchains()
         self._source_access()
@@ -86,27 +89,34 @@ class Home:
             return
         config = self.os_home / ".gitconfig"
         config.touch(mode=0o600)
-        config.write_text(f'[url "https://x-access-token:{token}@github.com/"]\n\tinsteadOf = https://github.com/\n')
+        # An empty helper clears the runner's keychain helper, which waits for a person.
+        config.write_text(f'[credential]\n\thelper =\n[url "https://x-access-token:{token}@github.com/"]\n'
+                          "\tinsteadOf = https://github.com/\n")
         hosts = self.os_home / ".config" / "gh" / "hosts.yml"
         hosts.parent.mkdir(parents=True, mode=0o700)
         hosts.touch(mode=0o600)
         hosts.write_text(f"github.com:\n    oauth_token: {token}\n    git_protocol: https\n    user: x-access-token\n")
 
-    def lastdb(self, name, arguments, private=False, timeout=120):
+    def lastdb(self, name, arguments, private=False, timeout=120, keep=True):
         """One `lastdb app ...` command. Returns (exit code, stdout); stderr goes to a log."""
         environment = dict(self.environment)
         if private:
             environment["LASTDB_REGISTRY_INDEX"] = self.private
         argv = [str(self.cli), "--data-dir", str(self.node.home), "app", *arguments]
         with (self.output / (name + ".log")).open("w") as log:
+            # Its own process group: a step that outlives the bound is stopped with its children.
+            process = subprocess.Popen(argv, env=environment, stdin=subprocess.DEVNULL, text=True,
+                                       stdout=subprocess.PIPE, stderr=log, start_new_session=True)
             try:
-                result = subprocess.run(argv, env=environment, stdin=subprocess.DEVNULL, text=True,
-                                        stdout=subprocess.PIPE, stderr=log, timeout=timeout)
+                out, _ = process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
                 log.write(f"\nno result within {timeout} seconds\n")
                 return None, ""
-            log.write("\n--- stdout\n" + result.stdout)
-        return result.returncode, result.stdout
+            if keep:
+                log.write("\n--- stdout\n" + out)
+        return process.returncode, out
 
     def tail(self, name, lines=6):
         text = (self.output / (name + ".log")).read_text(errors="replace").split("\n--- stdout")[0]
@@ -132,8 +142,9 @@ def listed(home, channel):
     for source in ("public", "private"):
         if source == "private" and not home.private:
             continue
+        # The list itself stays out of the log: a private list is not public.
         code, out = home.lastdb(f"list-{source}", ["list", "--env", "prod", "--channel", channel, "--json"],
-                                private=source == "private")
+                                private=source == "private", keep=False)
         if code != 0:
             # A channel with no list has no apps. The baseline still names the apps it expects.
             if NO_LIST not in home.tail("list-" + source):
@@ -160,20 +171,21 @@ def install(home, app, source, channel):
 
 
 def exercise(home, app, row):
-    """The generic manifest check and the app's own commands for one installed app."""
+    """The app's own commands, then the generic manifest check, for one installed app."""
     current = home.apps / app / "current"
     receipt = json.loads((current / RECEIPT).read_text())
     manifest = json.loads((current / "source" / "lastdb-app.json").read_text())
     row.update(sha=receipt["sha"], version=receipt["version"])
+    # Commands first: an app declares its device keys in its own setup and commands.
+    done, failures = commands.run_app(app, home.links, home.node.home, home.environment, home.output)
+    row["commands"] = done
+    for failure in failures:
+        row["failures"].append([f"`{failure['command']}`", home.scrub(failure["error"])])
     found = generic.check_app(home.node.socket, app, manifest, receipt["listing"].get("access"),
                               home.node.root / "tmp" / f"{app}-file.txt")
     row["generic"] = {name: found[name] for name in ("schemas", "alternate_keys", "checks", "skipped")}
     for failure in found["failures"]:
-        row["failures"].append(f"{failure['schema']} {failure['check']}: {failure['error']}")
-    done, failures = commands.run_app(app, home.links, home.node.home, home.environment, home.output)
-    row["commands"] = done
-    for failure in failures:
-        row["failures"].append(f"`{failure['command']}`: {home.scrub(failure['error'])}")
+        row["failures"].append([f"{failure['schema']} {failure['check']}", failure["error"]])
     row["covered"] = bool(found["checks"] or done) or not manifest.get("schemas")
 
 
@@ -191,62 +203,20 @@ def probes(home, rows):
         row["status"] = state.get("state")
         problem = state.get("probe") or state.get("error")
         if problem:
-            row["failures"].append(f"lastdb app status --check: {home.scrub(str(problem))[:600]}")
+            row["failures"].append(["lastdb app status --check", home.scrub(str(problem))[:600]])
     return []
 
 
-def coverage(rows, home, baseline):
-    """Apps the baseline names that this run did not cover, each with its reason."""
-    missing = {}
-    for app, source in sorted(baseline.items()):
-        row = rows.get(app)
-        if row is not None and row.get("covered"):
-            continue
-        if row is not None:
-            missing[app] = row.get("install_error") or "it was installed and no check ran"
-        elif source == "private" and not home.private:
-            missing[app] = "it is on a private list and this run has no private list address (APP_PRIVATE_INDEX)"
-        else:
-            missing[app] = f"it is no longer in the PROD {source} list"
-    return missing
-
-
-def report(rows, problems, missing, baseline, channel, seconds):
-    lines = [f"## Installed apps on this build (PROD `{channel}` lists)", "",
-             "| App | List | Version | Install | Schemas | Alternate keys read | Commands | Result |",
-             "|---|---|---|---|---|---|---|---|"]
-    for app, row in sorted(rows.items()):
-        made = row.get("generic", {})
-        mode = "not installed" if row.get("install_error") else "inactive" if app in INACTIVE else "active"
-        result = "FAIL" if row["failures"] or row.get("install_error") else "pass"
-        lines.append(f"| {app} | {row['list']} | {row.get('version', '-')} `{row.get('sha', '')[:9]}` | "
-                     f"{mode}, {row['install_seconds']}s | {made.get('schemas', 0)} | "
-                     f"{made.get('alternate_keys', 0)} | {len(row.get('commands', []))} | {result} |")
-    failures = [f"{app}: {text}" for app, row in sorted(rows.items())
-                for text in ([row["install_error"]] if row.get("install_error") else []) + row["failures"]]
-    failures += problems + [f"{app}: covered before, not covered now: {why}" for app, why in missing.items()]
-    lines += ["", f"{len(rows)} apps, {seconds:.0f} seconds."]
-    notes = [f"- {app}: installed inactive, so the registry ran no probe and no post_install step: {why}."
-             for app, why in sorted(INACTIVE.items()) if app in rows]
-    notes += [f"- {app}: new in the list and not in the baseline. Add it to `{BASELINE.name}`."
-              for app, row in sorted(rows.items()) if app not in baseline and row.get("covered")]
-    if notes:
-        lines += ["", "### Notes", *notes]
-    if failures:
-        lines += ["", "### Failures", *(f"- {text}" for text in failures)]
-    append_step_summary("\n".join(lines) + "\n")
-    for text in failures:
-        print("FAIL " + text, flush=True)
-    return failures
-
-
-def run(home, channel, baseline):
+def run(home, channel, policy):
     started = time.monotonic()
     found, problems = listed(home, channel)
     rows = {app: {"list": source, "failures": []} for app, (source, _) in found.items()}
 
     def one(app):
         rows[app]["install_seconds"], rows[app]["install_error"] = install(home, app, found[app][0], channel)
+        print(f"{app}: install took {rows[app]['install_seconds']}s: {rows[app]['install_error'] or 'ok'}", flush=True)
+
+    print(f"{len(found)} listed apps: {', '.join(sorted(found))}", flush=True)
 
     order = [app for app in FIRST if app in found]
     for app in order:
@@ -260,9 +230,9 @@ def run(home, channel, baseline):
                   f"{row['generic']['alternate_keys']} alternate keys, {len(row['commands'])} commands, "
                   f"{len(row['failures'])} failures", flush=True)
     problems += probes(home, rows)
-    missing = coverage(rows, home, baseline)
+    missing = reporting.coverage(rows, home.private, policy["covered"])
     seconds = time.monotonic() - started
-    failures = report(rows, problems, missing, baseline, channel, seconds)
+    failures = reporting.report(rows, problems, missing, policy, channel, seconds, INACTIVE)
     save_json(home.output / "installed-apps.json", {
         "schema": "lastdb.installed.apps.proof.v1", "channel": channel, "seconds": round(seconds, 1),
         "apps": rows, "not_covered": missing, "failures": failures, "passed": not failures})
@@ -276,13 +246,13 @@ def main():
     parser.add_argument("--revision", required=True, help="the build under test reports bench-<revision>")
     parser.add_argument("--version", help="the exact version a published build reports")
     parser.add_argument("--channel", default="next")
-    parser.add_argument("--baseline", type=Path, default=BASELINE)
+    parser.add_argument("--strict", action="store_true", help="a known failure fails the run")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("run this product exercise in CI")
     output = args.output.resolve()
     output.mkdir(mode=0o700, parents=True)
-    baseline = json.loads(args.baseline.read_text())["covered"]
+    policy = reporting.load_policy(args.channel, args.strict)
     node = Node(args.daemon.resolve(strict=True), args.revision, output, temporary_directory="/tmp",
                 environment={"EXEMEM_API_URL": "http://127.0.0.1:9", "ENVIRONMENT": "dev", "EXEMEM_ENV": "dev"})
     if args.version:
@@ -292,7 +262,7 @@ def main():
     home = Home(node, args.cli.resolve(strict=True), output)
     try:
         node.start()
-        failures = run(home, args.channel, baseline)
+        failures = run(home, args.channel, policy)
     finally:
         home.scrub_output()
         node.close()

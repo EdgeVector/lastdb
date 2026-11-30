@@ -1,0 +1,5 @@
+{
+  "_comment": "Failures of the installed apps proof that were accepted for one exact listed commit of an app. scripts/operations/installed_apps_report.py reports them and does not fail the run. An entry holds for that commit only.",
+  "reason": "",
+  "apps": {}
+}
