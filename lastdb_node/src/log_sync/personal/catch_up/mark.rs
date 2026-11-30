@@ -131,7 +131,7 @@ pub(super) fn write_mark(home: &Path, database_id: &str, mark: &Mark) -> Result<
 
 /// Say on standard output where the catch-up of a database stands, as the restart in place is
 /// said: one line for each change of the mark. The log of the node carries no message text.
-fn say(database_id: &str, phase: &str) {
+pub(super) fn say(database_id: &str, phase: &str) {
     use std::io::Write as _;
     let _ = writeln!(
         std::io::stdout().lock(),

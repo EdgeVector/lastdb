@@ -228,6 +228,23 @@ impl FoldDB {
         Ok(self.alt_keys.status(&schema.name))
     }
 
+    /// Wait, for at most two seconds, until every alternate key this device declares is built
+    /// and holds every change of the store. `Ok(true)` at once when it declares none. A node
+    /// calls it after a snapshot took the place of the store, before it serves: the sidecar
+    /// was derived from the old store, and LastDB builds it again from the new one.
+    pub async fn alternate_keys_caught_up(&self) -> Result<bool, SchemaError> {
+        if self.alt_keys.declares_none() {
+            return Ok(true);
+        }
+        let head = self.db_ops.changes_after(0, 0, &[]).await?;
+        let reached = self
+            .alt_keys
+            .wait_caught_up(&head.id, head.head)
+            .await
+            .is_ok();
+        Ok(reached && !self.alt_keys.building())
+    }
+
     async fn sidecar_schema(&self, name: &str) -> Result<Schema, SchemaError> {
         self.schema_manager
             .resolve_schema(name)

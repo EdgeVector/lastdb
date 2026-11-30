@@ -107,7 +107,13 @@ The steps:
    deletes only what the snapshot covers. They are read through the normal receive path, like
    any other device's stream, and applied with the normal rule (the newest stamp wins for each
    part of a record). The unsent entries are applied the same way.
-7. **Finish.** Wait until alternate-key lookups are ready. Remove the mark. Accept requests.
+7. **Finish.** Remove the mark. Wait until alternate-key lookups are ready. Accept requests.
+   The lookups a device declares (`PUT /v1/x/alternate-keys`) are kept on that device only and
+   were derived from the old store. The new store has a new change-list ID, so LastDB builds
+   every declared key again from the new store. The start waits until every key is built and
+   holds every change (`FoldDB::alternate_keys_caught_up`), for at most 10 minutes; after that
+   the node serves, and a read through a key waits as it does on any day. A store with no
+   declared key is ready at once. The node prints `lastdbd: catch-up of <database>: lookups`.
 
 The normal sender then sends the unsent entries. Nothing about them is special.
 
@@ -145,7 +151,8 @@ move). A running device re-launches twice: once when it reads behind, once for t
 device that joins a database after a sweep is a running device with nothing of its own to
 keep: twice. The numbers are the same for every kind of database, and the proofs print them
 side by side and fail when they differ (`scripts/operations/proof_catch_up_trail.py`). The node
-prints one line for each change of the mark (`lastdbd: catch-up of <database>: <phase>`).
+prints one line for each change of the mark (`lastdbd: catch-up of <database>: <phase>`), and
+one when the lookups are ready.
 
 **What apps see.** Every database on the device and both sockets go away for the clean stop, the
 start, the download and the catch-up. Apps reconnect. The length is dominated by the download,
@@ -241,8 +248,7 @@ Each is settled by reading the code or by the CI proof of the step that depends 
 - Settled: the receive code runs for the personal store before the node serves. The start runs
   it right after `Host` is built and before the sockets bind (`personal_database_proof`, steps
   16b and 16c).
-- Whether making startup wait for alternate-key lookups is a small change. If it is large it
-  becomes a step of its own.
+- Settled: making startup wait for alternate-key lookups is a small change (step 3c).
 
 ## 9. Plan
 
@@ -256,6 +262,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 | 2 | The running device: mark, soft restart at once (`lastdb_node/src/soft_restart.rs`), the guard of section 5 | The re-launch itself: same process, sockets back, apps reconnect, arguments and environment carried. For shared databases end to end: a running member and a running second owner device fall behind, re-launch themselves and catch up. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Done (#2007) |
 | 3 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: a second personal device, stopped and behind, and running and behind | Done (#2009) |
 | 3b | One mechanism for every kind: the snapshot moves in only before a store opens (`snapshot_move.rs`), the start hands over with a re-launch for every kind, and the in-host close, move and reopen (`install_store`, `install_replica`) is deleted | Both proofs print the phases of the mark and the re-launches of a stopped and a running device of each kind side by side and fail when they differ | Done (this change) |
+| 3c | Startup waits for the alternate-key lookups of a store that a snapshot replaced | Both proofs require the `lookups` line before the node serves, for every kind. `personal_database_proof` 16b: a declared key is `ready` in the first call after the start, and the first read through it returns every record | Done (this change) |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 
 Rules that bind the work: every database runs the personal database's code; no second path; no
