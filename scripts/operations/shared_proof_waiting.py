@@ -11,15 +11,20 @@ import time
 
 from proof_catch_up_trail import RESTARTING
 from record_runs import require
-import shared_proof_table as table
 
 GRANT = "waiting for a grant"
 RELAY = "waiting for the relay"
 
 
+def table():
+    """`shared_proof_table`, which reads the status and a record. It imports this module's users."""
+    import shared_proof_table
+    return shared_proof_table
+
+
 def waiting(member):
     """The databases of `member` that wait: id -> cause."""
-    databases, _ = table.status_of(member)
+    databases, _ = table().status_of(member)
     return {row["id"]: row["error"] for row in databases["waiting"]}
 
 
@@ -27,10 +32,10 @@ def waits(member, database, cause, wait):
     """`database` waits on `member` with `cause`: the status names it, and a request to it is refused."""
     wait(f"{member.name} to say that {database[:8]} waits ({cause})",
          lambda: waiting(member).get(database, "").startswith(cause))
-    _, shown = table.status_of(member)
+    _, shown = table().status_of(member)
     require(f"Database {database} is not open yet: {cause}" in shown,
             f"lastdb status of {member.name} does not name the waiting database: {shown!r}")
-    status, text = table.read(member, database)
+    status, text = table().read(member, database)
     require(status == 503 and cause in text,
             f"a read of a waiting database on {member.name} answered HTTP {status} {text[:300]}")
     return waiting(member)[database]
@@ -56,7 +61,7 @@ def join_without_the_relay(pub, member, gate, wait):
     finally:
         gate.open = True
     wait(f"{member.name} to open {created[:8]} once the relay is back", lambda: created not in waiting(member))
-    require(table.read(member, created)[0] != 503, f"{member.name} still refuses requests to {created[:8]}")
+    require(table().read(member, created)[0] != 503, f"{member.name} still refuses requests to {created[:8]}")
     require(restarts(member) == before and member.node.process.pid == pid,
             f"{member.name} restarted to join a database it accepted without its relay")
     print(f"8f2. {member.name} accepted a link while its relay could not be reached: the database waited "
