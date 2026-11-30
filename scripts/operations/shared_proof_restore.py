@@ -96,6 +96,16 @@ def restarts_itself(device, kit, booted, pid, caught_up=True):
         require(mark_of(device) is None, f"{device.name}: the mark is still there: {mark_of(device)!r}")
 
 
+def joins_in_place(device, booted, pid):
+    """A node that joined a database the owner swept took the snapshot before the store opened: the join
+    answered with the database caught up, and the node is the process it was and did not start again."""
+    process = device.node.process
+    require(process.poll() is None and process.pid == pid, f"{device.name} is not the process it was ({pid})")
+    require(boots(device) == booted, f"{device.name} started {boots(device) - booted} times to join")
+    require(mark_of(device) is None, f"{device.name}: the mark is still there: {mark_of(device)!r}")
+    require(answers(device), f"{device.name} does not hold the seed record after the join")
+
+
 def installed(device, kit, snapshot_seq):
     """Wait until `device` installed the owner's snapshot `snapshot_seq`."""
     def probe():
@@ -151,7 +161,7 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     booted, pid, joined = boots(pub3), pub3.node.process.pid, {}
     at = position(pub3.out / "node.log")
     pub3.act(action="create", name="circles", sharingMode="whole_database", databaseId=pub.db)
-    restarts_itself(pub3, kit, booted, pid)
+    joins_in_place(pub3, booted, pid)
     kit.converge((pub3,), "s1", "before-sweep", pub.key, pub.key)
     installed(pub3, kit, seq)
     joined["owned (a third publisher device)"] = trail(pub3.out / "node.log", at, str(pub.db))
@@ -168,7 +178,7 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
             until_ms=int(time.time() * 1000) + kit.long_grant_ms)
     # Written after the grant on the same device stream: D holds s4 only once it read the grant.
     write(pub, kit.schema, "s4", "after-grant")
-    restarts_itself(d, kit, booted, pid)
+    joins_in_place(d, booted, pid)
     kit.converge((d,), "s3", "from-pub3", pub.key, pub.key)
     installed(d, kit, seq)
     joined["received (member D)"] = trail(d.out / "node.log", at, str(pub.db))

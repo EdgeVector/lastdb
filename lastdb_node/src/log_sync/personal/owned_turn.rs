@@ -65,7 +65,7 @@ pub(in crate::log_sync) async fn owned_turn(
 /// before the node serves. Nothing runs while this device does not hold the birth: a device
 /// that joined the database learns it in its first turn.
 pub(super) async fn owned_start(
-    host: &Arc<Host>,
+    host: &Host,
     client: &RelayClient,
     database_id: &str,
     ask: &mut bool,

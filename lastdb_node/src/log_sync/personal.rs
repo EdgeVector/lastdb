@@ -72,6 +72,7 @@ mod snapshot_upload;
 mod startup;
 mod verify;
 
+pub(super) use catch_up::{abandon_join, prepare_join};
 pub(super) use owned_turn::owned_turn;
 pub(crate) use reclaim_state::last as last_reclaim;
 pub(crate) use snapshot_known::known as known_snapshot;
@@ -80,7 +81,7 @@ pub use snapshot_restore::{install_newest_snapshot, SnapshotBase};
 pub(crate) use snapshot_state::{
     reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
 };
-pub(super) use startup::catch_up_at_start;
+pub(super) use startup::{catch_up_at_start, start_joined};
 
 use std::sync::Arc;
 

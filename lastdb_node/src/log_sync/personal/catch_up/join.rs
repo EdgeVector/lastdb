@@ -1,0 +1,104 @@
+//! A database this node joins catches up before its store opens for the first time.
+//!
+//! A device that joins a database after the owner swept the relay cannot read the entries
+//! the newest snapshot covers. With no store yet there is nothing to keep and nothing that
+//! serves, so the snapshot is installed before the one open runs, and the node does not
+//! restart: [`prepare`] learns the birth from the relay, installs the newest snapshot
+//! beside the place of the store, writes the mark `replacing` and marks the move as begun.
+//! The one open then moves the files in, and the startup step of the database adopts them
+//! (`super::start`), as it does after any move. It is the same for an owner device that
+//! joins by id and for a member that accepts a link: the caller gives the owner and the
+//! folder.
+//!
+//! When the relay cannot be reached, holds no birth or holds no snapshot, nothing is
+//! written: the store opens empty and reads the streams from their first entries.
+
+use std::path::Path;
+
+use fold_db::storage::disk_pack::NODE_MARKER;
+use mutation_log::{entry_hash, DatabaseId};
+
+use super::super::snapshot_entry::SnapshotStream;
+use super::super::snapshot_manifest as manifest;
+use super::super::snapshot_restore::install_database_snapshot;
+use super::super::snapshot_state::file_of;
+use super::super::{engine, is_unborn_403, member_birth};
+use super::mark::{read_mark, write_mark, Mark, MARK};
+use crate::host::Host;
+use crate::log_sync::relay::RelayClient;
+
+/// Install the newest snapshot of `database_id`, whose owner is `owner` (hex), beside
+/// `store`, where no store is yet. `Ok(true)`: the open of the store moves it in, and the
+/// startup step of the database adopts it. `Ok(false)`: there is nothing to install.
+pub(in crate::log_sync) async fn prepare(
+    host: &Host,
+    client: &RelayClient,
+    database_id: &str,
+    owner: &str,
+    store: &Path,
+) -> Result<bool, String> {
+    let lock = engine::turn_lock(&host.home, database_id);
+    let _turn = lock.lock().await;
+    let fresh = !store.join(NODE_MARKER).exists() && read_mark(&host.home, database_id)?.is_none();
+    if !fresh {
+        return Ok(false);
+    }
+    let streams = match client.streams(database_id, owner).await {
+        // The relay holds no birth of this database yet.
+        Err(error) if is_unborn_403(&error) => return Ok(false),
+        streams => streams?,
+    };
+    let Some((_, birth)) = member_birth::fetch(client, database_id, owner, &streams, &[]).await?
+    else {
+        return Ok(false);
+    };
+    let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
+    let device =
+        crate::database_birth::shared_snapshot_device(birth.header().device_id, database_id);
+    let device_hex = device.to_hex();
+    let stream = SnapshotStream {
+        database_id,
+        database,
+        node_hex: owner,
+        node_key: birth.header().node_key,
+        device,
+        device_hex: &device_hex,
+        birth_hash: entry_hash(&birth).map_err(|error| error.to_string())?,
+    };
+    let staged = crate::snapshot_move::staging_of(store);
+    let folders = |error: std::io::Error| format!("prepare the folders of this database: {error}");
+    manifest::remove_tree(&staged).map_err(folders)?;
+    if let Some(parent) = staged.parent() {
+        std::fs::create_dir_all(parent).map_err(folders)?;
+    }
+    if let Some(parent) = file_of(&host.home, database_id, MARK).parent() {
+        std::fs::create_dir_all(parent).map_err(folders)?;
+    }
+    let Some(base) = install_database_snapshot(&staged, &stream, client, &streams).await? else {
+        return Ok(false);
+    };
+    // The move is marked first: a stop before the mark leaves installed files that no mark
+    // names, and the next join removes them.
+    let marked = crate::snapshot_move::begin_before_first_open(store)
+        .map_err(|error| format!("the move of the snapshot could not begin: {error}"))
+        .and_then(|()| {
+            let mark = Mark::Replacing {
+                own: None,
+                base: Some(Box::new(base)),
+            };
+            write_mark(host, database_id, &mark)
+        });
+    if let Err(error) = marked {
+        abandon(host, database_id, store);
+        return Err(error);
+    }
+    Ok(true)
+}
+
+/// The join did not go on after [`prepare`]: remove the installed files and the mark, so a
+/// later join starts from nothing.
+pub(in crate::log_sync) fn abandon(host: &Host, database_id: &str, store: &Path) {
+    let _ = manifest::remove_tree(&crate::snapshot_move::staging_of(store));
+    let _ = std::fs::remove_file(file_of(&host.home, database_id, MARK));
+    host.cloud_sync.record_catch_up(database_id, None);
+}

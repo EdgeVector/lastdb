@@ -14,7 +14,7 @@ use crate::log_sync::relay::not_reached;
 use crate::profile::private_fs as disk;
 
 /// The mark of a database that is behind, beside its sync state.
-const MARK: &str = "restore-pending";
+pub(super) const MARK: &str = "restore-pending";
 /// The folder of the unsent entries of this device's own stream, kept while the store is replaced.
 pub(super) const KEPT: &str = "restore-own";
 /// The mark holds a member's rows of its own proposals, so it is not small.
