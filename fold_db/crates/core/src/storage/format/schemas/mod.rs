@@ -49,6 +49,7 @@ use crate::schema::types::catalog_types::SchemaState;
 use crate::schema::types::{Schema, SchemaError};
 use crate::storage::disk_pack::{transaction, PackKvStore, PackRuntime};
 use crate::storage::{error::StorageResult, KvMutation, StorageError};
+use lastdb_model::field_key_id::{alternate_field_key_id, ALTERNATE_ENTRY_PREFIX};
 use lastdb_model::record_space::{record_space_uuid, RECORD_PREFIX};
 use serde::Serialize;
 use std::sync::Arc;
@@ -60,6 +61,7 @@ pub(crate) const CATALOG_STATE_SCAN_START: &[u8] = &[0x01];
 #[derive(Clone, Copy)]
 pub(crate) enum ReleaseKind {
     Records,
+    Alternates,
     AppliedDeletes,
     InlineFiles,
 }
@@ -83,7 +85,7 @@ pub(crate) fn release_families(schema: &Schema) -> Result<Vec<ReleaseFamily>, Sc
     let base = format!("{RECORD_PREFIX}{}:", record_space_uuid(&schema.name));
     let applied_delete = format!("{}:{base}", applied_deletes::APPLIED_DELETE_FAMILY);
     let inline_file = format!("{INLINE_FILE_FAMILY}:{base}");
-    let out = vec![
+    let mut out = vec![
         ReleaseFamily {
             prefix: base,
             kind: ReleaseKind::Records,
@@ -97,6 +99,13 @@ pub(crate) fn release_families(schema: &Schema) -> Result<Vec<ReleaseFamily>, Sc
             kind: ReleaseKind::InlineFiles,
         },
     ];
+    for name in schema.require_record_keys()?.alternates.keys() {
+        let field_key = alternate_field_key_id(schema, name);
+        out.push(ReleaseFamily {
+            prefix: format!("{ALTERNATE_ENTRY_PREFIX}{field_key}:"),
+            kind: ReleaseKind::Alternates,
+        });
+    }
     Ok(out)
 }
 
