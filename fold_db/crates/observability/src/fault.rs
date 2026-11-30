@@ -52,19 +52,23 @@ fn active_environment() -> &'static str {
 }
 
 /// Build a private event from a `tracing` ERROR event.
+///
+/// Allowlisted fields are copied onto tags. `finalize` keeps that same set.
 pub fn event_from_tracing(event: &TracingEvent<'_>) -> Event<'static> {
     let meta = event.metadata();
     let mut vis = FaultVisitor::default();
     event.record(&mut vis);
     let fault_code = vis.fault_code.unwrap_or_else(|| derive_fault_code(meta));
     let location = callsite_location(meta);
-    private_event(
+    let mut out = private_event(
         Level::Error,
         &fault_code,
         &location,
         code_stacktrace(),
         None,
-    )
+    );
+    vis.tags.apply(&mut out);
+    out
 }
 
 /// Report a panic: location always; message only for a `&'static str` payload.
@@ -125,6 +129,7 @@ pub fn finalize(src: Event<'static>) -> Event<'static> {
         .map(|mut st| filter_code_frames(&mut st))
         .or_else(code_stacktrace);
     let mut out = private_event(src.level, &fault_code, &location, stack, None);
+    crate::event_tags::retain(&src, &mut out);
     if let Some(msg) = static_msg {
         out.message = Some(msg.to_owned());
     }
@@ -318,6 +323,7 @@ fn is_static_panic_message(m: &str) -> bool {
 #[derive(Default)]
 struct FaultVisitor {
     fault_code: Option<String>,
+    tags: crate::event_tags::Fields,
 }
 
 impl Visit for FaultVisitor {
@@ -327,18 +333,23 @@ impl Visit for FaultVisitor {
                 self.fault_code = Some(code);
             }
         }
+        self.tags.record_str(f.name(), value);
     }
     fn record_debug(&mut self, f: &Field, value: &dyn std::fmt::Debug) {
+        let rendered = format!("{value:?}");
         if matches!(f.name(), "fault_code" | "error_code") {
-            let s = format!("{value:?}");
-            let s = s.trim_matches('"');
-            if let Some(code) = sanitize_fault_ident(s) {
+            if let Some(code) = sanitize_fault_ident(rendered.trim_matches('"')) {
                 self.fault_code = Some(code);
             }
         }
+        self.tags.record_str(f.name(), &rendered);
     }
-    fn record_i64(&mut self, _: &Field, _: i64) {}
-    fn record_u64(&mut self, _: &Field, _: u64) {}
+    fn record_i64(&mut self, f: &Field, value: i64) {
+        self.tags.record_i64(f.name(), value);
+    }
+    fn record_u64(&mut self, f: &Field, value: u64) {
+        self.tags.record_u64(f.name(), value);
+    }
     fn record_bool(&mut self, _: &Field, _: bool) {}
     fn record_f64(&mut self, _: &Field, _: f64) {}
 }
