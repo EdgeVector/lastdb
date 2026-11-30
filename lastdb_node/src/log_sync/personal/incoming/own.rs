@@ -1,6 +1,8 @@
 //! This device's own stream in the receive path: whether a store is behind what the relay kept,
 //! and the apply of the entries its spool holds (`catch_up`).
 
+use std::time::Duration;
+
 use mutation_log::SignedEntry;
 
 use super::super::database::GrantSource;
@@ -12,17 +14,50 @@ use crate::log_sync::stream_reader::StreamReader;
 /// The spool is read this many entries at a time.
 const SPOOL_PAGE: u32 = 90;
 
-/// True when a stream that a turn of this database reads stands below what the relay kept after
+/// Whether a stream that a turn of this database reads stands below what the relay kept after
 /// a snapshot: the read of its next entry answers 410. Nothing is applied. It asks for the
-/// stream heads, and for one entry of each stream this store is behind on.
+/// stream heads, and for one entry of each stream this store is behind on. The owner's streams
+/// come first, because a sweep drops their entries with every snapshot; then the streams of
+/// the members that propose.
+///
+/// `each` is how long the relay has for one answer. `Ok(None)` when one answer did not come in
+/// that time. The time is for one answer and not for all of them: the relay lists the streams
+/// of one writer in one call, so a database with many members takes many calls, and a relay
+/// that answers each of them is asked to the end.
 pub(in crate::log_sync::personal) async fn reads_behind(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-) -> Result<bool, String> {
-    let streams = match ctx.grants {
-        GrantSource::StoreRows => member_streams::list(ctx, client).await?.streams,
-        GrantSource::OwnerOnly => client.streams(&ctx.database_id, &ctx.node_hex).await?,
+    each: Duration,
+) -> Result<Option<bool>, String> {
+    let members = match ctx.grants {
+        GrantSource::StoreRows => member_streams::members(ctx).await?,
+        GrantSource::OwnerOnly => Vec::new(),
     };
+    let owner = std::slice::from_ref(&ctx.publisher_hex);
+    for writers in [owner, members.as_slice()] {
+        let mut streams = Vec::new();
+        for writer in writers {
+            let listing = client.streams(&ctx.database_id, writer);
+            let Ok(listed) = tokio::time::timeout(each, listing).await else {
+                return Ok(None);
+            };
+            streams.extend(listed?);
+        }
+        match behind_on(ctx, client, &streams, each).await? {
+            Some(false) => {}
+            answer => return Ok(answer),
+        }
+    }
+    Ok(Some(false))
+}
+
+/// [`reads_behind`] for the listed streams of some writers.
+async fn behind_on(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    streams: &[RelayStream],
+    each: Duration,
+) -> Result<Option<bool>, String> {
     let read: Vec<&RelayStream> = streams
         .iter()
         .filter(|stream| {
@@ -31,6 +66,9 @@ pub(in crate::log_sync::personal) async fn reads_behind(
                 || stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex))
         })
         .collect();
+    if read.is_empty() {
+        return Ok(Some(false));
+    }
     let names: Vec<String> = read.iter().map(|stream| stream.row()).collect();
     let heads = ctx
         .store
@@ -46,23 +84,22 @@ pub(in crate::log_sync::personal) async fn reads_behind(
         if stream.head_seq <= held {
             continue;
         }
-        let next = client
-            .read(
-                &ctx.database_id,
-                &stream.writer,
-                Some(&stream.device_id),
-                held + 1,
-                None,
-                1,
-            )
-            .await;
-        match next {
-            Err(error) if error.contains(BEHIND_THE_TRIM) => return Ok(true),
-            Err(error) => return Err(error),
-            Ok(_) => {}
+        let next = client.read(
+            &ctx.database_id,
+            &stream.writer,
+            Some(&stream.device_id),
+            held + 1,
+            None,
+            1,
+        );
+        match tokio::time::timeout(each, next).await {
+            Err(_) => return Ok(None),
+            Ok(Err(error)) if error.contains(BEHIND_THE_TRIM) => return Ok(Some(true)),
+            Ok(Err(error)) => return Err(error),
+            Ok(Ok(_)) => {}
         }
     }
-    Ok(false)
+    Ok(Some(false))
 }
 
 /// Apply the entries of this device's own stream that its spool holds after the own head row,

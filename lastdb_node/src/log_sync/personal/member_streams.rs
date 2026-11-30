@@ -11,15 +11,25 @@ pub(super) struct Listed {
     pub(super) writers: usize,
 }
 
-/// List the streams to read.
-pub(super) async fn list(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Listed, String> {
+/// The members whose streams a turn reads beside the owner's: every member a grant let propose.
+pub(super) async fn members(ctx: &Ctx<'_>) -> Result<Vec<String>, String> {
     let proposers = cited::proposers(&ctx.store).await?;
+    Ok(proposers
+        .into_iter()
+        .filter(|key| *key != ctx.publisher_hex)
+        .collect())
+}
+
+/// List the streams to read: the owner's first. The relay lists the streams of one writer in
+/// one call, so a listing is one call for the owner and one for each member.
+pub(super) async fn list(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Listed, String> {
+    let members = members(ctx).await?;
     let mut streams = client.streams(&ctx.database_id, &ctx.publisher_hex).await?;
-    for writer in proposers.iter().filter(|key| **key != ctx.publisher_hex) {
+    for writer in &members {
         streams.extend(client.streams(&ctx.database_id, writer).await?);
     }
     Ok(Listed {
         streams,
-        writers: proposers.len(),
+        writers: members.len(),
     })
 }

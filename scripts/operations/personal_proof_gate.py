@@ -1,6 +1,7 @@
 """A relay address that the proofs can shut, to cut one node off from its relay while it runs."""
 import http.server
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -13,11 +14,16 @@ class Gate:
     A plain-HTTP relay (the reference relay) names its own address in the URLs it hands out for files. The gate
     puts its own address there, so those requests pass through it too: a node takes a plain-HTTP file URL only
     from the address it syncs with.
+
+    It can also answer late: the next `late` listings of streams (`log/streams`) each wait `delay` seconds
+    before they pass. That is a relay that answers every call, slowly, as a distant relay does for a
+    database with many members.
     """
 
     def __init__(self, upstream):
         gate = self
         self.upstream, self.open = upstream.rstrip("/"), True
+        self.late, self.delay = 0, 0.0
         self.own_urls = self.upstream.startswith("http://")
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -30,6 +36,9 @@ class Gate:
                 body = self.body()
                 if not gate.open:
                     return self.answer(503, {}, b'{"code":"unavailable"}')
+                if gate.late > 0 and "/log/streams" in self.path:
+                    gate.late -= 1
+                    time.sleep(gate.delay)
                 headers = {name: value for name, value in self.headers.items() if name.lower() not in DROPPED}
                 request = urllib.request.Request(gate.upstream + self.path, data=body, headers=headers,
                                                  method=self.command)
@@ -63,9 +72,13 @@ class Gate:
                     if name.lower() not in DROPPED:
                         self.send_header(name, value)
                 self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                if self.command != "HEAD":
-                    self.wfile.write(body)
+                try:
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        self.wfile.write(body)
+                except OSError:
+                    # The node gave up on this answer and closed the connection.
+                    self.close_connection = True
 
             do_GET = do_POST = do_PUT = do_HEAD = do_DELETE = pass_on
 

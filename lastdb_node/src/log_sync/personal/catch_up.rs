@@ -67,7 +67,8 @@ use keep::keep;
 use mark::{clear, now_ms, read_mark, write_mark, Mark};
 use replace::{adopt_and_apply, apply_own, hand_over, lookups_ready};
 
-/// How long a start waits for the relay to say whether a database is behind.
+/// How long a start waits for one answer of the relay while it asks whether a database is
+/// behind. A database with many members takes many answers (`incoming::reads_behind`).
 const ASK: Duration = Duration::from_secs(5);
 /// How long a running node waits before it restarts again for a database that a start could
 /// not catch up.
@@ -219,11 +220,16 @@ pub(super) async fn start(
             if !*ask {
                 return Ok(());
             }
-            match tokio::time::timeout(ASK, incoming::reads_behind(&ctx, client)).await {
-                Ok(Ok(true)) => {}
-                Ok(_) => return Ok(()),
-                Err(_) => {
+            match incoming::reads_behind(&ctx, client, ASK).await {
+                Ok(Some(true)) => {}
+                Ok(Some(false)) => return Ok(()),
+                Ok(None) => {
+                    tracing::warn!(target: "lastdbd::log_sync", database = %id, "the relay did not answer in time whether a database is behind; the start asks for no other database");
                     *ask = false;
+                    return Ok(());
+                }
+                Err(error) => {
+                    tracing::warn!(target: "lastdbd::log_sync", database = %id, %error, "the relay did not say whether a database is behind");
                     return Ok(());
                 }
             }

@@ -77,9 +77,21 @@ One function replaces the bare open at the three places a store is opened:
 The steps:
 
 1. **Decide.** A mark on disk beside the sync state means "catch up". With no mark, startup asks
-   the relay on a short timeout (5 seconds): the stream heads, and one entry of each stream the
-   store is behind on. The database is behind when the relay answers 410 for one of them, which
-   is the same answer a sync turn gets. Not behind, or no answer in time: open as today.
+   the relay: the stream heads, and one entry of each stream the store is behind on. The
+   database is behind when the relay answers 410 for one of them, which is the same answer a
+   sync turn gets. Not behind: open as today. The relay has 5 seconds for each answer. When
+   one does not come in that time, the start opens the store as it is and asks for no other
+   database; a sync turn finds a database that is behind later (section 4).
+
+   The 5 seconds are for one answer, not for all of them. The relay lists the streams of one
+   writer in one call, so the question takes one call for the owner and one for each member
+   that proposes. Until 2026-11-30 one limit of 5 seconds covered all of them: a member of a
+   database with 26 members that propose, on a relay that answered every call, was not
+   found behind at its start, served, and then restarted in place. The owner's streams are
+   asked first, because a sweep drops their entries with every snapshot, so a database that
+   is behind is found after two answers in the usual case. A start of a database that is not
+   behind still makes every call: its length grows with the number of members that propose
+   (section 8).
 2. **Download.** Fetch the snapshot's files into a staging folder beside the store, each checked
    against the signed snapshot entry and its manifest. Free disk space is checked against the
    manifest's size first.
@@ -241,6 +253,11 @@ Considered and dropped on the way:
 Each is settled by reading the code or by the CI proof of the step that depends on it.
 
 - How long startup and catch-up take on a large home.
+- How long a start takes for a database with many members that propose. The start, and every
+  sync turn, lists the streams of each of them in a call of its own (`member_streams.rs`). On
+  the Exemem DEV relay one listing for a database with 26 such members did not end within 5
+  seconds at a start; its length was not measured. One call that lists every writer exists
+  for the owner's sweep only.
 - Whether the Mac's service entry stays healthy after a re-launch in place. CI runs on Linux
   and shows only that the process ID does not change. The socket files do come back: the
   shared database proof reads and writes through them after each re-launch.
