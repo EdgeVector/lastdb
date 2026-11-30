@@ -330,12 +330,28 @@
           "end": {"type": "string"}
         }
       },
+      "OrderValue": {
+        "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.",
+        "type": ["string", "integer", "boolean"]
+      },
+      "RangeThroughField": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A range of a read whose via names a field marked as an alternate key or as sorted. hash is the field's value as text; a sorted field takes no hash. prefix, start and end are lists of typed values, one for each order_by part from the left: a leading run of whole parts. prefix reads the records whose first parts equal the values. start is included and end is not, both in the key's own order, and either may be left out. prefix does not go with start or end. With none of the three the read returns every record under the hash.",
+        "properties": {
+          "hash": {"type": "string"},
+          "prefix": {"type": "array", "items": {"$ref": "#/components/schemas/OrderValue"}},
+          "start": {"type": "array", "items": {"$ref": "#/components/schemas/OrderValue"}},
+          "end": {"type": "array", "items": {"$ref": "#/components/schemas/OrderValue"}}
+        }
+      },
       "Range": {
-        "description": "One of the three range forms. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms.",
+        "description": "One of the range forms. The first three take text and serve the primary key and a named alternate key. The fourth serves a field marked as an alternate key or as sorted. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms.",
         "oneOf": [
           {"$ref": "#/components/schemas/RangeAll"},
           {"$ref": "#/components/schemas/RangePrefix"},
-          {"$ref": "#/components/schemas/RangeBounds"}
+          {"$ref": "#/components/schemas/RangeBounds"},
+          {"$ref": "#/components/schemas/RangeThroughField"}
         ]
       },
       "ReadByKey": {
@@ -349,7 +365,7 @@
           "key": {"$ref": "#/components/schemas/KeyInput"},
           "via": {
             "type": "string",
-            "description": "Alternate key name. Omit it to use the primary key."
+            "description": "The name of a named alternate key, or the name of a field marked as an alternate key or as sorted. Omit it to use the primary key."
           },
           "limit": {
             "type": "integer",
@@ -385,7 +401,7 @@
           "range": {"$ref": "#/components/schemas/Range"},
           "via": {
             "type": "string",
-            "description": "Alternate key name. Omit it to use the primary key."
+            "description": "The name of a named alternate key, or the name of a field marked as an alternate key or as sorted. Omit it to use the primary key."
           },
           "limit": {
             "type": "integer",
@@ -678,7 +694,7 @@
       "Alternates": {
         "type": "object",
         "additionalProperties": {"$ref": "#/components/schemas/AlternateValue"},
-        "description": "Alternate key name to a key. Names come from the schema, so they are not listed here. A delete must send an empty object or omit the field; the node loads the stored alternates."
+        "description": "Named alternate key to its address. Names come from record_keys.alternates of the schema, so they are not listed here. A field marked as an alternate key or as sorted has no entry here: LastDB computes it from the record, and a write that names one is invalid_request. A delete must send an empty object or omit the field; the node loads the stored alternates."
       },
       "WriteCreate": {
         "type": "object",

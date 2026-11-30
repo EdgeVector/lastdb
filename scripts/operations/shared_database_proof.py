@@ -243,7 +243,9 @@ def prove_keyed_create(pub, schema):
 def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     members, all_nodes = (pub, a, b, c), (pub, pub2, a, b, c)
     pub.db = pub.act(action="create", name="circles", sharingMode="whole_database")["database"]["id"]
-    schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ")
+    # `note` is marked as an alternate key: LastDB computes its entries on every node (step 2).
+    schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ",
+                        field_keys={"note": {"alternate_key": True}})
     schema.pop("source", None)
     pub.act(action="declare_schema", database=pub.db, schema=schema)
     keyed = prove_keyed_create(pub, schema)

@@ -22,6 +22,7 @@ from personal_proof_nodes import (
     relay_holds_none, replace, wait)
 from personal_proof_segments import stored_entries
 from personal_proof_status import prove_installed, prove_taken, swept
+import personal_proof_marked
 from personal_proof_steps import gamma_body, gamma_replace, gamma_seen, gamma_view
 from record_runs import require
 import v1_records as v1
@@ -181,11 +182,12 @@ def snapshot_restore_equals_replay(relay, relay2, devices, phrase, state):
     wait("F, E and A to read the same", lambda: views((a, b, e, f), state, folders, expected))
     for schema in (ALPHA, BETA):
         require(e.records(schema) == f.records(schema) == a.records(schema), f"{schema} differs")
+    marked = personal_proof_marked.marked_same((a, b, f, e), wait, "11a")
     print(f"11. F restored from the snapshot and replayed {tail} of {total} entries (read {reads} from the "
           "relay); E restored by full replay; A, B, E and F read the same records, alternate keys and file", flush=True)
     report = {"history_entries": total, "tail_entries": tail, "relay_entries_read": reads,
               "snapshot": snapshot, "restore_f": {k: restored[k] for k in ("replayed", "devices", "peak_memory_bytes")},
-              "first_snapshot": first}
+              "first_snapshot": first, "marked_fields": marked}
     return report, folders, expected
 
 

@@ -68,11 +68,15 @@ function keyBody(key: Api.KeyInput): Record<string, string | null> {
   return body;
 }
 
-function rangeBody(range: Api.Range): Record<string, string> {
-  const body: Record<string, string> = { hash: range.hash };
-  if (typeof range.prefix === 'string') body.prefix = range.prefix;
-  if (typeof range.start === 'string') body.start = range.start;
-  if (typeof range.end === 'string') body.end = range.end;
+/** Text bounds for the primary key and a named key; lists of typed values for a marked field. */
+function rangeBody(range: Api.Range): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (typeof range.hash === 'string') body.hash = range.hash;
+  const bounds: { prefix?: unknown; start?: unknown; end?: unknown } = range;
+  for (const bound of ['prefix', 'start', 'end'] as const) {
+    const value = bounds[bound];
+    if (typeof value === 'string' || Array.isArray(value)) body[bound] = value;
+  }
   return body;
 }
 

@@ -14,6 +14,8 @@ use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
 const BREAKING_CHANGE: &str = "this declaration changes an existing field, the key, or an existing alternate key of an installed schema, or adds alternate keys without every installed field; declare a new schema name and copy the records explicitly";
+/// LastDB does not yet fill the key of a field marked on an installed schema.
+const MARKS_FIXED: &str = "this declaration marks or unmarks a field of an installed schema as an alternate key or as sorted; LastDB cannot yet fill a key from the records a schema holds, so the marks of an installed schema stay as they are";
 
 fn annotate<T: Serialize>(schemas: impl IntoIterator<Item = T>) -> Option<Vec<Value>> {
     schemas
@@ -85,6 +87,8 @@ fn attach_wire(target: &str, host: &Host, mut rows: Vec<Value>) -> Option<Vec<Va
         if ids {
             let id = schema.and_then(|schema| crate::log_sync::schema_id(schema).ok());
             row["definition_id"] = json!(id);
+            // The marks are not part of the id: an installer compares them beside it.
+            row["field_keys"] = json!(schema.map(|schema| &schema.field_keys));
         }
         if defs {
             row["definition"] = schema.map_or(Value::Null, |schema| {
@@ -355,6 +359,9 @@ pub(super) fn check_owned_local(
             || inst.is_some()
         {
             return Err(BREAKING_CHANGE.into());
+        }
+        if s.field_keys != p.field_keys {
+            return Err(MARKS_FIXED.into());
         }
         s.check_record_keys_update(p)?;
         let keys_added = s.record_keys != p.record_keys;

@@ -8,6 +8,7 @@ import time
 from personal_proof_nodes import (
     ALPHA, BETA, ENVELOPE_OVERHEAD, FIELDS, FILE_MARK, GAMMA, GAMMA_KEYS, GROUPS, MARK, NAME_MARK, SCHEMAS,
     converged, create, delete, expect, relay_files, relay_holds_none, replace, wait)
+import personal_proof_marked
 from record_runs import RANGED, definition, held, require, system_seed
 import v1_records as v1
 
@@ -221,7 +222,8 @@ def alternates_and_files(relay, a, b, c, d, phrase, out):
     content = FILE_MARK.encode() + os.urandom(200_000)
     path = source / "attachment.bin"
     path.write_bytes(content)
-    system_seed(a.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
+    system_seed(a.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Personal proof ",
+                                   field_keys=personal_proof_marked.MARKS))
     a.write([gamma_create("g1", "grp-x", "g1-one")])
     a.write([gamma_create("g2", "grp-x", "g2-one"), gamma_create("g3", "grp-y", "g3-one")])
     attached = {"path": str(path), "name": f"{NAME_MARK}.bin", "media_type": "application/x-proof"}
@@ -252,6 +254,7 @@ def alternates_and_files(relay, a, b, c, d, phrase, out):
     for device in (a, b, c, d):
         found = gamma_view(device, folders[device.name])
         require(found == expected, f"{device.name} reads {found!r} with the relay stopped, expected {expected!r}")
+    marked = personal_proof_marked.marked_same((a, b, c, d), wait, "6a")
     relay.start()
     # The relay saw neither the names, nor the alternate addresses, nor the file.
     relay_holds_none(relay, [GAMMA, NAME_MARK, FILE_MARK, "grp-x", "grp-y", "grp-f", "g1-two", "f1-two"])
@@ -259,7 +262,8 @@ def alternates_and_files(relay, a, b, c, d, phrase, out):
     require(len(sealed) == 1, f"the relay holds {len(sealed)} blobs of the file's sealed size, expected one")
     print("6. B, C and the restored home D read the records by their alternate key and read the file "
           "with the relay stopped; the relay holds one sealed blob and no name or marker", flush=True)
-    return {"restore_d": restored, "file_bytes": len(content), "sealed_blob_bytes": sealed[0].stat().st_size}
+    return {"restore_d": restored, "file_bytes": len(content), "sealed_blob_bytes": sealed[0].stat().st_size,
+            "marked_fields": marked}
 
 
 # 7. Restart --------------------------------------------------------------------------------

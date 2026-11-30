@@ -36,11 +36,19 @@ pub(super) fn place(
         return Ok(());
     }
     let socket = lastdb_node::lastdb_uds::socket_path(&home.join("data"));
-    let held = node_definitions(&socket)?;
+    let (held, marks) = node_definitions(&socket)?;
     let mut loaded = None;
     let mut pending = Vec::new();
     for (name, signed_id) in &wanted {
         if held.get(name).and_then(Option::as_deref) == Some(signed_id.as_str()) {
+            pending.extend(remarked(
+                &mut loaded,
+                source,
+                app_id,
+                name,
+                signed_id,
+                &marks,
+            ));
             continue;
         }
         let node = node_state(&held, name);
@@ -54,12 +62,39 @@ pub(super) fn place(
         )?);
     }
     if wide {
-        own_schemas(&mut loaded, source, app_id, &held, &wanted, &mut pending)?;
+        let node = (&held, &marks);
+        own_schemas(&mut loaded, source, app_id, node, &wanted, &mut pending)?;
     }
     for item in pending {
         post_one(&socket, item)?;
     }
     Ok(())
+}
+
+/// A field marked as an alternate key or as sorted is not part of the
+/// definition id. So a schema the node holds at the right id is posted again
+/// when its marks differ from the manifest's, and only then. A node that
+/// reports no marks is left as it is.
+fn marks_differ(schema: &DeclarativeSchemaDefinition, held: Option<&Value>) -> bool {
+    let wanted = serde_json::to_value(&schema.field_keys).unwrap_or(Value::Null);
+    held.is_some_and(|held| !held.is_null() && *held != wanted)
+}
+
+/// The manifest entry of a schema the node holds at the signed id, when its marks differ.
+fn remarked(
+    loaded: &mut Option<manifest::Catalog>,
+    source: &Path,
+    app_id: &str,
+    name: &str,
+    signed_id: &str,
+    marks: &BTreeMap<String, Value>,
+) -> Option<Pending> {
+    let catalog = cached_manifest(loaded, source, app_id).ok()?;
+    let item = catalog.definition(name, signed_id).ok()?;
+    marks_differ(&item.schema, marks.get(name)).then_some(Pending {
+        schema: item.schema,
+        retention: item.retention,
+    })
 }
 
 fn side_is_all(side: &SchemaSet) -> bool {
@@ -81,7 +116,7 @@ fn own_schemas(
     loaded: &mut Option<manifest::Catalog>,
     source: &Path,
     app_id: &str,
-    held: &BTreeMap<String, Option<String>>,
+    (held, marks): (&BTreeMap<String, Option<String>>, &BTreeMap<String, Value>),
     named: &BTreeMap<String, String>,
     pending: &mut Vec<Pending>,
 ) -> Result<(), String> {
@@ -91,7 +126,9 @@ fn own_schemas(
         let id = definition_id::portable_id(&item.schema).map_err(|error| {
             format!("schema '{name}': definition id could not be computed: {error}")
         })?;
-        if held.get(&name).and_then(Option::as_deref) == Some(id.as_str()) {
+        if held.get(&name).and_then(Option::as_deref) == Some(id.as_str())
+            && !marks_differ(&item.schema, marks.get(&name))
+        {
             continue;
         }
         pending.push(Pending {
@@ -168,7 +205,10 @@ fn not_placed(name: &str, signed_id: &str, node: &str, manifest: &str) -> String
     )
 }
 
-fn node_definitions(socket: &Path) -> Result<BTreeMap<String, Option<String>>, String> {
+type Held = (BTreeMap<String, Option<String>>, BTreeMap<String, Value>);
+
+/// The definition id and the field marks of each schema the node holds, by name.
+fn node_definitions(socket: &Path) -> Result<Held, String> {
     let path = "/api/schemas?include_definition_ids=true";
     let raw = crate::uds_client::get_path_retry(socket, path, Duration::from_secs(30))
         .map_err(|error| format!("cannot read schemas from the node: {error}"))?;
@@ -182,18 +222,21 @@ fn node_definitions(socket: &Path) -> Result<BTreeMap<String, Option<String>>, S
     else {
         return Err("cannot read schemas from the node: response has no schemas".into());
     };
-    let mut out = BTreeMap::new();
+    let (mut out, mut marks) = (BTreeMap::new(), BTreeMap::new());
     for row in rows {
         let Some(name) = row.get("name").and_then(Value::as_str) else {
             continue;
         };
+        if let Some(held) = row.get("field_keys") {
+            marks.insert(name.to_owned(), held.clone());
+        }
         let id = row
             .get("definition_id")
             .and_then(Value::as_str)
             .map(str::to_owned);
         out.insert(name.to_owned(), id);
     }
-    Ok(out)
+    Ok((out, marks))
 }
 
 fn post_one(socket: &Path, item: Pending) -> Result<(), String> {

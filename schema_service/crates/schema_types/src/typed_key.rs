@@ -1,4 +1,5 @@
-//! Alternate keys that LastDB computes from a record's typed fields.
+//! Alternate keys that LastDB computes from a record's typed fields (see
+//! `field_keys` for how a schema marks a field).
 //!
 //! The range of such a key is its parts in order, joined with no separator.
 //! Each part is in the order-preserving form the primary typed range keys use
@@ -15,11 +16,17 @@
 //! Ranges therefore compare part by part, left to right, as plain text. A
 //! leading run of whole parts is a text prefix of every range that starts with
 //! those values. A part ordered largest first writes the complement of each
-//! digit; that is offered for the fixed-width types only.
+//! digit; that is offered for the fixed-width types only. After the parts
+//! every range holds the record's primary key (its hash as a text part, then
+//! its typed range when it has one). The limit of [`MAX_VALUE_BYTES`] is on
+//! the hash and on the parts; the primary key is not counted, and the stored
+//! key stays far inside the 64 KiB key bound of the store.
 
-use crate::alternate_key_recipe::{text_of, AlternateKeyRecipe, RangePart, MAX_VALUE_BYTES};
+use crate::alternate_key_recipe::{text_of, MAX_VALUE_BYTES};
+use crate::field_keys::FieldOrder;
 use crate::field_range_profile::{FieldRangeProfile, RangeStorageProfile};
 use crate::{DeclarativeSchemaDefinition, FieldValueType};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -32,8 +39,40 @@ const TEXT: FieldRangeProfile = FieldRangeProfile::TypedV1 {
     scalar: RangeStorageProfile::StringUtf8V1,
 };
 
-/// The hash and, when the key has a range, the range of one record under one key.
-pub type TypedAddress = (String, Option<String>);
+/// The hash of every entry of a sorted field: one list of all records.
+pub const ALL_RECORDS: &str = "all";
+
+/// The hash and the range of one record under one key.
+pub type TypedAddress = (String, String);
+
+/// One part of a key's range: a field and its order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct KeyPart {
+    pub field: String,
+    pub largest_first: bool,
+}
+
+impl KeyPart {
+    #[must_use]
+    pub fn new(field: &str, order: FieldOrder) -> Self {
+        Self {
+            field: field.to_owned(),
+            largest_first: order == FieldOrder::LargestFirst,
+        }
+    }
+}
+
+/// A key LastDB computes from a record: the field whose value is the hash
+/// (`None` for a sorted field, which lists all records) and the parts of the
+/// range. The record's primary key follows the parts in every range, so
+/// records that tie on every part come in the order of their primary key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ComputedKey {
+    pub hash: Option<String>,
+    pub parts: Vec<KeyPart>,
+}
+
+const KEY_TYPES: &str = "a key or an order part is an Integer, Date, DateTime, Boolean or String field; a Float or Number field cannot be one";
 
 fn profile(field_type: &FieldValueType) -> Result<FieldRangeProfile, String> {
     FieldRangeProfile::for_field_type(Some(field_type))
@@ -55,7 +94,7 @@ pub fn encode_part(
     }
 }
 
-const LARGEST_FIRST_TYPES: &str = "newest_first needs an Integer, Date, DateTime or Boolean field";
+const LARGEST_FIRST_TYPES: &str = "largest_first needs an Integer, Date, DateTime or Boolean field";
 
 fn end_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 1);
@@ -87,109 +126,101 @@ pub fn hash_text(field_type: &FieldValueType, text: &str) -> Result<String, Stri
     profile.decode_value(&profile.encode_value(text)?)
 }
 
-impl AlternateKeyRecipe {
-    fn part_type<'a>(
-        part: &RangePart,
-        schema: &'a DeclarativeSchemaDefinition,
-    ) -> Result<&'a FieldValueType, String> {
-        match &part.field {
-            Some(field) => field_type(schema, field),
-            None => schema
-                .record_keys
-                .as_ref()
-                .and_then(|keys| keys.primary.range_type.as_ref())
-                .ok_or_else(|| "primary_range needs a schema with a hash_range key".into()),
-        }
-    }
-
+impl ComputedKey {
     /// Check the key against the schema: every field it names is a declared
-    /// field with a declared scalar type that has a typed order.
-    pub fn check_typed(&self, schema: &DeclarativeSchemaDefinition) -> Result<(), String> {
-        let ranged = schema.schema_type == crate::DeclarativeSchemaType::HashRange;
-        self.validate(schema.fields.as_deref(), ranged)?;
-        if let Some(field) = &self.hash.field {
-            profile(field_type(schema, field)?).map_err(|e| format!("field {field}: {e}"))?;
+    /// field with a declared type that has a typed order.
+    pub fn check(&self, schema: &DeclarativeSchemaDefinition) -> Result<(), String> {
+        let typed = |field: &str| -> Result<FieldRangeProfile, String> {
+            let listed = schema.fields.as_deref();
+            if listed.is_some_and(|list| !list.iter().any(|f| f == field)) {
+                return Err(format!("the schema has no field {field}"));
+            }
+            profile(field_type(schema, field)?).map_err(|_| format!("field {field}: {KEY_TYPES}"))
+        };
+        if let Some(field) = &self.hash {
+            typed(field)?;
         }
-        for part in &self.range {
-            let name = part.field.as_deref().unwrap_or("primary_range");
-            let ty = Self::part_type(part, schema)?;
-            let profile = profile(ty).map_err(|e| format!("field {name}: {e}"))?;
-            if part.order.is_some() && profile == TEXT {
-                return Err(format!("field {name}: {LARGEST_FIRST_TYPES}"));
+        for part in &self.parts {
+            if typed(&part.field)? == TEXT && part.largest_first {
+                return Err(format!("field {}: {LARGEST_FIRST_TYPES}", part.field));
             }
         }
         Ok(())
     }
 
     /// The address of one record under this key, from its fields and its
-    /// primary range. `None` when the hash or a part has no value: the field
-    /// is absent, null or empty text, or the hash or the whole range is over
+    /// primary key. `None` when the hash field or a part has no value: the
+    /// field is absent, null or empty text, or the hash or the parts are over
     /// [`MAX_VALUE_BYTES`]. Such a record has no entry under the key.
     #[must_use]
-    pub fn typed_address(
+    pub fn address(
         &self,
         schema: &DeclarativeSchemaDefinition,
         fields: &BTreeMap<String, Value>,
-        primary_range: Option<&str>,
+        primary: (&str, Option<&str>),
     ) -> Option<TypedAddress> {
-        let hash = match (&self.hash.literal, &self.hash.field) {
-            (Some(text), _) => text.clone(),
-            (None, Some(field)) => {
+        let hash = match &self.hash {
+            Some(field) => {
                 let text = fields.get(field).and_then(text_of)?;
                 hash_text(field_type(schema, field).ok()?, &text).ok()?
             }
-            (None, None) => return None,
+            None => ALL_RECORDS.to_owned(),
         };
-        if hash.is_empty() || hash.len() > MAX_VALUE_BYTES {
+        let mut range = String::new();
+        for part in &self.parts {
+            let text = fields.get(&part.field).and_then(text_of)?;
+            let ty = field_type(schema, &part.field).ok()?;
+            range.push_str(&encode_part(ty, &text, part.largest_first).ok()?);
+        }
+        if hash.is_empty() || hash.len() > MAX_VALUE_BYTES || range.len() > MAX_VALUE_BYTES {
             return None;
         }
-        if self.range.is_empty() {
-            return Some((hash, None));
+        // The primary key ends every range: ties have one order on every device.
+        range.push_str(&end_text(primary.0));
+        let keys = schema.record_keys.as_ref()?;
+        if let Some(ty) = &keys.primary.range_type {
+            range.push_str(&encode_part(ty, primary.1?, false).ok()?);
         }
-        let mut range = String::new();
-        for part in &self.range {
-            let text = match &part.field {
-                Some(field) => fields.get(field).and_then(text_of)?,
-                None => primary_range?.to_owned(),
-            };
-            let ty = Self::part_type(part, schema).ok()?;
-            range.push_str(&encode_part(ty, &text, part.order.is_some()).ok()?);
-        }
-        (range.len() <= MAX_VALUE_BYTES).then_some((hash, Some(range)))
+        Some((hash, range))
     }
 
-    /// The hash a read names, in the one text of its type.
-    pub fn typed_hash(
+    /// The hash a read names, in the one text of its type. A sorted field takes none.
+    pub fn read_hash(
         &self,
         schema: &DeclarativeSchemaDefinition,
-        hash: &str,
+        hash: Option<&Value>,
     ) -> Result<String, String> {
-        match &self.hash.field {
-            Some(field) => hash_text(field_type(schema, field)?, hash),
-            None => Ok(hash.to_owned()),
+        match (&self.hash, hash) {
+            (None, None) => Ok(ALL_RECORDS.to_owned()),
+            (None, Some(_)) => Err("a read through a sorted field names no hash".into()),
+            (Some(field), None) => Err(format!("the read names a value of {field} as its hash")),
+            (Some(field), Some(value)) => {
+                let text = text_of(value).ok_or("the hash is text, a number or a boolean")?;
+                hash_text(field_type(schema, field)?, &text).map_err(|e| format!("hash: {e}"))
+            }
         }
     }
 
-    /// The text of a leading run of whole parts, for an exact range, a prefix
-    /// or a bound of a read. `values` holds one typed value for each part.
-    pub fn typed_parts(
+    /// The text of a leading run of whole parts, for a prefix or a bound of a
+    /// read. `values` holds one typed value for each part, in order.
+    pub fn read_parts(
         &self,
         schema: &DeclarativeSchemaDefinition,
         values: &[Value],
     ) -> Result<String, String> {
-        if values.len() > self.range.len() {
+        if values.len() > self.parts.len() {
             return Err(format!(
-                "the key has {} range parts; the read names {}",
-                self.range.len(),
+                "the key has {} ordered parts; the read names {}",
+                self.parts.len(),
                 values.len()
             ));
         }
         let mut out = String::new();
-        for (part, value) in self.range.iter().zip(values) {
-            let name = part.field.as_deref().unwrap_or("primary_range");
+        for (part, value) in self.parts.iter().zip(values) {
+            let name = &part.field;
             let text = text_of(value).ok_or_else(|| format!("part {name} needs a value"))?;
-            let ty = Self::part_type(part, schema)?;
-            let encoded = encode_part(ty, &text, part.order.is_some())
+            let ty = field_type(schema, name)?;
+            let encoded = encode_part(ty, &text, part.largest_first)
                 .map_err(|e| format!("part {name}: {e}"))?;
             out.push_str(&encoded);
         }

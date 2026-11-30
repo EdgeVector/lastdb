@@ -58,6 +58,8 @@ impl PortableSchemaId {
             return Err("schema catalog identity does not match its declaration".into());
         }
         def.ensure_field_hashes();
+        // A mark on a field is not part of the definition id.
+        def.field_keys.clear();
         let val =
             serde_json::to_value(&def).map_err(|_| "cannot encode portable schema definition")?;
         let bytes = json_canon::to_vec(&val)

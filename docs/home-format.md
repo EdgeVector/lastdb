@@ -165,7 +165,14 @@ in a snapshot.
 | `dellog` | The delete audit ledger. | Who erased what, by key fingerprint. |
 | `layout:keys` | `typed-ranges` | The key encoding of this home. |
 
-One record value holds the key, the alternate key values, the fields, a
+An `ak:` entry of a named key holds the address the app sent, and the record
+keeps that address. An `ak:` entry of a field marked as an alternate key or as
+sorted is computed from the record's fields and its primary key
+(`designs/native-alternate-keys.md`, section 3): its range is the typed parts
+joined in order, then the primary key, and the record keeps no copy of it.
+Both kinds are the same rows of the same format; this adds no format version.
+
+One record value holds the key, the values of its named alternate keys, the fields, a
 stamp, optional metadata (`created_by`, `updated_by`), and the markers of its
 external file and its inline file. Those two slots are independent: a record
 may hold a full file and a small inline file (a thumbnail) together.

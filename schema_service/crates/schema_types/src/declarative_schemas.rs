@@ -8,7 +8,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self")]
@@ -33,6 +33,10 @@ pub struct DeclarativeSchemaDefinition {
     pub field_interest_categories: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub field_types: HashMap<String, FieldValueType>,
+    /// The fields marked as an alternate key or as sorted (see `field_keys`).
+    /// Not part of the identity hash or of the definition id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub field_keys: BTreeMap<String, crate::field_keys::FieldKey>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub field_hashes: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -95,13 +99,6 @@ impl DeclarativeSchemaDefinition {
             return Err("owned schemas require explicit record_keys".into());
         };
         keys.validate()?;
-        for (name, key) in &keys.alternates {
-            if let Some(fields) = &key.fields {
-                fields
-                    .check_typed(self)
-                    .map_err(|e| format!("alternate key {name}: {e}"))?;
-            }
-        }
         if self.schema_type != keys.primary.kind.schema_type() {
             let msg =
                 "record_keys require one owned Hash/HashRange layout without field-derived keys";
@@ -121,14 +118,15 @@ impl DeclarativeSchemaDefinition {
         }
     }
 
-    /// Part of the address of every entry of an app-sent alternate key. It
-    /// hashes the primary key and every app-sent key, so a schema with
-    /// app-sent alternate keys cannot add another one.
+    /// Part of the address of every entry of a named alternate key. It
+    /// hashes the primary key and every named key, so a schema with named
+    /// alternate keys cannot add another one. The key of a marked field is
+    /// not in it (`record_keys` is written without those).
     #[must_use]
     pub fn alternate_key_revision(&self) -> String {
         let bytes = self.record_keys.as_ref().map_or_else(
             || b"[true,{}]".to_vec(),
-            |k| serde_json::to_vec(&k.app_sent()).expect("record key declarations serialize"),
+            |k| serde_json::to_vec(k).expect("record key declarations serialize"),
         );
         format!("{:x}", Sha256::digest(bytes))
     }
@@ -282,6 +280,7 @@ impl PartialEq for DeclarativeSchemaDefinition {
             && self.field_descriptions == o.field_descriptions
             && self.field_interest_categories == o.field_interest_categories
             && self.field_types == o.field_types
+            && self.field_keys == o.field_keys
             && self.field_hashes == o.field_hashes
             && self.field_declarations == o.field_declarations
             && self.field_versions == o.field_versions
@@ -349,6 +348,7 @@ fn decode_definition(mut map: Map<String, Value>) -> Result<DeclarativeSchemaDef
             .as_ref()
             .map_or(single, |k| k.primary.kind.schema_type());
     }
+    s.apply_field_keys()?;
     s.validate_definition()?;
     if s.identity_hash.is_none() && (s.owner_app_id.is_some() || s.file_required) {
         s.compute_identity_hash();

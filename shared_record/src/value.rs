@@ -97,7 +97,7 @@ pub(crate) fn resolve_schema_alternates(
         if def.fields.is_some() {
             if supplied.contains_key(name) {
                 return Err(format!(
-                    "alternate key {name} is computed by LastDB from the record's fields; a write sends no value for it"
+                    "{name} is a field marked as an alternate key; LastDB computes its entries from the record, and a write sends no value for it"
                 ));
             }
             continue;

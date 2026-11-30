@@ -75,8 +75,10 @@ def refused(call, words):
     raise RuntimeError("the call did not fail: " + repr(words))
 
 
-def definition(name, schema_type, fields, alternates=None, description_prefix="Record home example "):
-    return {
+def definition(name, schema_type, fields, alternates=None, description_prefix="Record home example ",
+               field_keys=None):
+    """A schema of String fields. `field_keys` marks fields as alternate keys or as sorted."""
+    return ({"field_keys": field_keys} if field_keys else {}) | {
         "source": "system_seed", "name": name, "descriptive_name": name, "schema_type": schema_type,
         "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"} if schema_type == "HashRange" else {"kind": "hash"},
                         "alternates": alternates or {}},

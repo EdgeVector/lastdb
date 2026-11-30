@@ -41,6 +41,9 @@ POST /v1/read
   The key is one the schema declares, or one this device declares with
   [`alternate-keys`](#alternate-keys). A name declared in both places is read
   from the device's declaration.
+- `via` also names a field the schema marks as an alternate key or as sorted
+  (see [A field marked as an alternate key](#a-field-marked-as-an-alternate-key)).
+  LastDB computes those entries; the read gives typed values.
 - `limit` bounds a page. `next_cursor` is an opaque string; send it back as `cursor`.
 - `keys_only` returns keys without records. An app can list the keys of a schema
   a page at a time. There is no filter on a field value.
@@ -79,7 +82,8 @@ Every write carries a condition, so two writers cannot overwrite each other with
 - A mutation whose condition does not hold refuses the whole list with `409 conflict`. The reply names that mutation and why. The caller reads again and decides.
 - `index` is the zero-based position of the first mutation whose condition failed. `reason` is `exists` when a `create` finds a record at the key, `absent` when a `replace` or a `delete` finds no record, or `revision` when the record is at another revision.
 - `{ "error": { "code": "conflict", "message": "mutation 1: the record is at another revision", "index": 1, "reason": "revision" } }`
-- A schema that declares alternate keys takes their addresses in `alternates` on a `create` and a `replace`.
+- A schema that declares named alternate keys (`record_keys.alternates`) takes their addresses in `alternates` on a `create` and a `replace`.
+- A field marked as an alternate key or as sorted takes nothing: LastDB computes its entries from the record, in the transaction of the write. A write that names a marked field in `alternates` is refused with HTTP 400 (`<field> is a field marked as an alternate key; LastDB computes its entries from the record, and a write sends no value for it`). A delete needs only the primary key.
 - A schema without alternate keys can add them in a later declaration (Tom, 2026-11-28). The primary key stays the same. A schema that already has alternate keys cannot add, change, or remove one: declare a new schema and copy the records. LastDB does not fill an added key. A record gets an entry under it when the app next writes the record, and until then a `delete` of that record is refused, so rewrite every record first. Do not read through the new key until the app has rewritten every record and its keys match the primary keys.
 - The list is all or nothing. Every mutation in one list names the same database. Omit `database` to use the personal database.
 - The write call is the same for every database. The node asks what the grants of the database let its own key do, and takes the first that applies. A key that may write directly commits the list: HTTP 200, `{ "status": "applied", "written", "revisions" }`. That is every database this node made, the personal one included. A key that may only propose (a member with `submit` or `write`) signs the write as a proposal and writes no record: HTTP 202, `{ "status": "pending", "mutation_id", "submission_sequence" }`. A node that may decide the proposal publishes it or signs that it is not accepted, and a read on the member's device shows the change only after that. The `write_status` action says what became of it. A write that waits is one mutation with no file: a list of two or more is HTTP 400, and so is a file. Both are limits of what a key that may only propose holds, on every database. A list is one commit, and a proposal is decided one record at a time, so a list could be half accepted. The signed proposal names no file, so a write with a file needs a key that may write directly. The device runs the record rule first, so a change the owner would not accept is refused at once (`not_record_creator`, `expected_state_mismatch`) and nothing is signed. An `Idempotency-Key` header (a lowercase hyphenated UUID) names the proposal, so a retry signs once; without it the node makes the id. A key that may do neither (a member with `read`) is refused: HTTP 403, code `permission_denied`, message `this node holds no permission to write in this database`.
@@ -533,6 +537,76 @@ A node serves two sockets in its data directory.
   node owns is `POST /api/databases/{id}/apps/declare-schema`. The app socket
   does not serve that path. An app places a schema with `declare_schema` on
   `POST /v1/x/databases`.
+
+## A field marked as an alternate key
+
+A schema marks a field, and a read names the field. There are no key names,
+and an app sends no key value: LastDB computes each record's entry from the
+record, on every write, on every device, in the transaction of the write.
+
+In the field-object form of a manifest the mark is a property of the field. In
+the stored form it is the field's entry in the map `field_keys`.
+
+```
+"fields": {
+  "state":      { "type": "String", "alternate_key": { "order_by": [ "severity",
+                    { "field": "updated_at", "order": "largest_first" }, "slug" ] } },
+  "symptom":    { "type": "String", "alternate_key": true },
+  "updated_at": { "type": "DateTime", "sorted": "largest_first" },
+  "severity":   { "type": "Integer" },
+  "slug":       { "type": "String" } }
+```
+
+- `"alternate_key": true` finds records by the field's value.
+- `"alternate_key": { "order_by": [...] }` does the same and orders the records
+  under one value by other fields, part by part, left to right. A part is a
+  field name, or `{ "field": f, "order": "largest_first" }`. At most 8 parts.
+- `"sorted": "ascending"` or `"largest_first"` lists every record in the
+  field's order. A field is an alternate key or sorted, not both.
+- Each part is ordered by its field's type: an Integer as a number, a DateTime
+  by the instant, a Date by the day, a Boolean false before true, a String as
+  text. Largest first is for Integer, Date, DateTime and Boolean. Records that
+  tie on every part come in the order of their primary key.
+- A mark names declared fields with a declared type. A Float or a Number field
+  cannot be a key or an order part; the declaration is refused with that
+  reason. A marked field cannot have the name of a key in
+  `record_keys.alternates`. A schema has at most 16 keys, both kinds together.
+- A record with no value for the marked field or for a part (absent, null or
+  empty text) has no entry under that key. The write is not refused. A hash, or
+  the parts together, over 1024 bytes also get no entry.
+- The mark is not part of the schema's identity. `identity_hash` covers the
+  name, the field names, `record_keys` and the file requirement.
+  `definition_id` covers those and each field's type, description and version.
+  Neither covers `field_keys`, so marking a field does not make a new schema
+  definition. `GET /api/schemas?include_definition_ids=true` reports each
+  schema's `field_keys` beside its `definition_id`; an install posts a schema
+  again when its marks differ from the manifest's.
+- Until LastDB fills a key from the records a schema already holds, the marks
+  of an installed schema cannot change: such a declaration is refused.
+
+A read through a marked field:
+
+```
+{ "schema": "papercuts/Defect", "via": "symptom", "key": { "hash": "abc" } }
+{ "schema": "papercuts/Defect", "via": "state", "range": { "hash": "open" } }
+{ "schema": "papercuts/Defect", "via": "state", "range": { "hash": "open", "prefix": [2] } }
+{ "schema": "papercuts/Defect", "via": "state",
+  "range": { "hash": "open", "start": [2], "end": [10] } }
+{ "schema": "papercuts/Defect", "via": "updated_at",
+  "range": { "start": ["2026-11-30T00:00:00Z"] }, "limit": 20 }
+```
+
+- `hash` is the marked field's value, as text (`"7"`, `"true"`, a time in RFC
+  3339). A sorted field takes no `hash`.
+- `prefix`, `start` and `end` are lists of typed values, one for each
+  `order_by` part from the left: a leading run of whole parts. A sorted field
+  has one part, the field itself.
+- `prefix` reads the records whose first parts equal the values. `start` is
+  included and `end` is not, both in the key's own order (after a
+  `largest_first` part, `start` is the larger value). Either may be left out.
+- `key` names the hash alone; the parts go in `range`.
+- `limit`, `cursor` and `keys_only` work as in every read. The reply holds
+  primary keys and records; it does not show the stored entry.
 
 ## Place a schema in an owned database
 

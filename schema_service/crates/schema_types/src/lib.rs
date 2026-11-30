@@ -265,10 +265,11 @@ pub mod record_keys {
         pub allow_absent: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub range_type: Option<FieldValueType>,
-        /// The fields LastDB computes this alternate key from. `None` for a
-        /// key whose address the app sends on each write.
+        /// The key of a marked field, which LastDB computes from the record
+        /// (see `field_keys`). `None` for a named key whose address the app
+        /// sends on each write. It is never read from or written to JSON.
         #[serde(skip)]
-        pub fields: Option<crate::alternate_key_recipe::AlternateKeyRecipe>,
+        pub fields: Option<crate::typed_key::ComputedKey>,
     }
 
     impl RecordKeyDefinition {
@@ -308,15 +309,25 @@ pub mod record_keys {
     #[serde(deny_unknown_fields)]
     pub struct RecordKeys {
         pub primary: RecordKeyDefinition,
+        /// The named keys, and in memory also the key of each marked field
+        /// under the field's name. Only the named keys are written out.
+        #[serde(serialize_with = "named_only")]
         pub alternates: BTreeMap<String, RecordKeyDefinition>,
     }
 
+    fn named_only<S: serde::Serializer>(
+        alternates: &BTreeMap<String, RecordKeyDefinition>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(alternates.iter().filter(|(_, key)| key.fields.is_none()))
+    }
+
     impl RecordKeys {
-        /// These declarations without the keys LastDB computes from fields.
-        /// The address of an app-sent key's entries hashes this, so adding,
-        /// changing or removing a computed key moves no app-sent entry.
+        /// These declarations without the keys of marked fields: what is
+        /// written out, hashed into the schema's identity, and held fixed
+        /// across an update. Marking a field changes none of that.
         #[must_use]
-        pub fn app_sent(&self) -> Self {
+        pub fn named(&self) -> Self {
             let mut keys = self.clone();
             keys.alternates.retain(|_, key| key.fields.is_none());
             keys
@@ -349,7 +360,9 @@ pub mod record_keys {
         /// `alternate_key_revision`), so an addition beside existing alternate
         /// keys would move their stored entries; that stays refused.
         pub fn check_update(&self, next: &Self) -> Result<(), &'static str> {
-            if self.primary != next.primary
+            let (this, next) = (self.named(), next.named());
+            let (this, next) = (&this, &next);
+            if this.primary != next.primary
                 || self
                     .alternates
                     .iter()
@@ -357,7 +370,7 @@ pub mod record_keys {
             {
                 return Err(KEYS_IMMUTABLE);
             }
-            if !self.alternates.is_empty() && next.alternates.len() != self.alternates.len() {
+            if !this.alternates.is_empty() && next.alternates.len() != this.alternates.len() {
                 return Err("only a schema without alternate keys may add alternate keys; existing alternate entries are addressed by the whole key declaration; declare a new schema and copy explicitly");
             }
             Ok(())

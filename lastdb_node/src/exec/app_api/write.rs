@@ -165,6 +165,10 @@ async fn run_timed(
     }
     let database = items.first().and_then(|item| item.database.clone());
     let (target, path) = super::propose::write_path(host, database.as_deref()).await?;
+    // A marked field takes no value from a caller, whether the write applies or proposes.
+    let sent = async { computed_keys::refuse_sent_values(host, &items) };
+    host.with_records(std::sync::Arc::clone(&target.store), sent)
+        .await?;
     match path {
         WritePath::Direct => apply(host, items, &target, times)
             .await
@@ -196,7 +200,6 @@ async fn apply(
                 item.schema = canonical;
             }
         }
-        computed_keys::refuse_sent_values(host, &items)?;
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
         prepare_mutations(host, &mut mutations).await?;

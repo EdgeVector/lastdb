@@ -193,10 +193,9 @@ impl StoredRecord {
         }
     }
 
-    /// The address of this record under one alternate key of `schema`. For a
-    /// key the schema defines by fields it is computed from the record, and
-    /// nothing stored is read. For any other key it is the address the app
-    /// sent. `None` is a record with no entry under the key.
+    /// The address of this record under one alternate key of `schema`. For
+    /// the key of a marked field it is computed from the record, and nothing
+    /// stored is read. For a named key it is the address the app sent. `None` is a record with no entry under the key.
     #[must_use]
     pub fn alternate_address(
         &self,
@@ -205,9 +204,11 @@ impl StoredRecord {
     ) -> Option<KeyValue> {
         let keys = schema.record_keys.as_ref()?;
         match &keys.alternates.get(name)?.fields {
-            Some(fields) => fields
-                .typed_address(schema, &self.fields, self.key.range.as_deref())
-                .map(|(hash, range)| KeyValue::new(Some(hash), range)),
+            Some(fields) => {
+                let primary = (self.key.hash.as_deref()?, self.key.range.as_deref());
+                let (hash, range) = fields.address(schema, &self.fields, primary)?;
+                Some(KeyValue::new(Some(hash), Some(range)))
+            }
             None => self.alternates.get(name)?.clone(),
         }
     }
