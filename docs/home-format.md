@@ -47,11 +47,14 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
   databases/
     registry.json            the owned databases on this node: id, name, kind, spec
     <id>/data/               each owned sibling database's store (same run/cas layout, no sockets)
-    <id>/data.restore/       a shared database that is behind installs the owner's snapshot here when the
+    <id>/data.restore/       a shared database that is behind installs the newest snapshot here when the
     <id>/data.old/           node starts, moves the store aside to data.old/ and the snapshot in; both go after it
   received-databases/
     <id>/                    a received database registration, snapshot-absent, and replica/ store
                              (replica.restore/ and replica.old/ while a catch-up runs, as above)
+  data.restore/              the personal store that is behind installs the newest snapshot here when the
+                             node starts; `moving` in it says the move into data/ began. The next start
+                             moves the marker, disk-run/ and disk-cas/ in before the store opens
   data/
     laststore-pack-node-v1   [S] 37 bytes: format=15, home=disk-run, cas=disk-cas
     disk-run/                    the record store, one laststore run home (opened logged)
