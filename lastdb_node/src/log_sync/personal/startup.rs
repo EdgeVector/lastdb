@@ -60,7 +60,7 @@ pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &Re
             tracing::warn!(target: "lastdbd::log_sync", %error, "the personal database did not catch up at start");
         }
         if let Ok(owner) = host.owned.owner() {
-            catch_up::settle(&host.home, &owner.id);
+            catch_up::settle(host, &owner.id);
         }
     }
     let owned = crate::host::owned::registered_databases(&host.home)
@@ -71,7 +71,7 @@ pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &Re
         if let Err(error) = owned_start(host, client, &database.id, &mut ask).await {
             tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "an owned shared database did not catch up at start");
         }
-        catch_up::settle(&host.home, &database.id);
+        catch_up::settle(host, &database.id);
     }
     let shares = crate::registered_share::list(&host.home).unwrap_or_default();
     for share in shares {
@@ -81,6 +81,6 @@ pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &Re
         if let Err(error) = member_start(host, client, &share, &mut ask).await {
             tracing::warn!(target: "lastdbd::log_sync", id = %share.id.as_str(), %error, "a received database did not catch up at start");
         }
-        catch_up::settle(&host.home, share.id.as_str());
+        catch_up::settle(host, share.id.as_str());
     }
 }

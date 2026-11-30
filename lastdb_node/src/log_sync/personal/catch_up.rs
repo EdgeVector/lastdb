@@ -41,6 +41,9 @@
 //! 5. Read this device's own entries after the snapshot's position from the relay, as the
 //!    entries of any stream, and apply the unsent entries from the spool the same way. Then the
 //!    mark goes. The normal sender sends the spool in the next turn.
+//!    The start does not serve the database before this ends while the relay answers. When
+//!    the relay cannot be reached the node serves the store as it is, `/api/status` says so,
+//!    and a turn reads on (`replace::finish`).
 //! 6. Wait until the alternate-key lookups of the store are ready. The node serves after it.
 //!
 //! A stop at any point leaves the mark, and the next start goes on: from `behind` it starts
@@ -49,7 +52,7 @@
 //! `applying` it reads on. An unsent entry is in the old store or beside the mark until the
 //! restored store holds it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -64,8 +67,8 @@ mod keep;
 mod mark;
 mod replace;
 use keep::keep;
-use mark::{clear, now_ms, read_mark, write_mark, Mark};
-use replace::{adopt_and_apply, apply_own, hand_over, lookups_ready};
+use mark::{now_ms, read_mark, show, write_mark, Mark};
+use replace::{adopt_and_apply, finish, hand_over, lookups_ready};
 
 /// How long a start waits for one answer of the relay while it asks whether a database is
 /// behind. A database with many members takes many answers (`incoming::reads_behind`).
@@ -99,14 +102,14 @@ pub(super) fn behind(error: &str) -> bool {
 /// soft restart: the start catches the database up. A mark that a start left with a cause asks
 /// again only once [`RETRY`] passed; the turn that calls this reached the relay, so the cause
 /// can have changed.
-pub(super) fn note_behind(home: &Path, database_id: &str) {
-    let restart = match read_mark(home, database_id) {
+pub(super) fn note_behind(host: &Host, database_id: &str) {
+    let restart = match read_mark(&host.home, database_id) {
         Ok(None) => {
             let mark = Mark::Behind {
                 cause: None,
                 at_ms: now_ms(),
             };
-            write_mark(home, database_id, &mark).is_ok()
+            write_mark(host, database_id, &mark).is_ok()
         }
         Ok(Some(Mark::Behind { cause, at_ms })) => {
             cause.is_none() || now_ms().saturating_sub(at_ms) >= retry_ms()
@@ -124,13 +127,13 @@ fn retry_ms() -> u64 {
 
 /// A start ended for this database. A mark that still says `behind` with no cause gets one, so
 /// a running node does not restart for it again at once.
-pub(super) fn settle(home: &Path, database_id: &str) {
-    if let Ok(Some(Mark::Behind { cause: None, .. })) = read_mark(home, database_id) {
+pub(super) fn settle(host: &Host, database_id: &str) {
+    if let Ok(Some(Mark::Behind { cause: None, .. })) = read_mark(&host.home, database_id) {
         let mark = Mark::Behind {
             cause: Some(UNFINISHED.to_owned()),
             at_ms: now_ms(),
         };
-        let _ = write_mark(home, database_id, &mark);
+        let _ = write_mark(host, database_id, &mark);
     }
 }
 
@@ -138,13 +141,17 @@ pub(super) fn settle(home: &Path, database_id: &str) {
 /// none, and the turn runs. `Ok(false)`: the restored store read on and applied its own
 /// entries, which was this turn. `Err`: the database waits for the next start.
 pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool, String> {
-    let (home, id) = (&ctx.host.home, ctx.database_id.as_str());
-    match read_mark(home, id)? {
+    let (host, id) = (ctx.host, ctx.database_id.as_str());
+    match read_mark(&host.home, id)? {
+        None => Ok(true),
         // With `behind` the turn runs: it reads behind again, sends nothing, and `note_behind`
         // decides whether the node restarts for it.
-        None | Some(Mark::Behind { .. }) => Ok(true),
-        Some(Mark::Applying { through }) => match apply_own(ctx, client, through).await {
-            Ok(()) => clear(home, id).map(|()| false),
+        Some(mark @ Mark::Behind { .. }) => {
+            show(host, id, &mark);
+            Ok(true)
+        }
+        Some(Mark::Applying { through }) => match finish(ctx, client, through).await {
+            Ok(()) => Ok(false),
             Err(error) if behind(&error) => {
                 // A newer snapshot passed this store too. Its own stream is whole in it, so
                 // the next start keeps it again.
@@ -152,15 +159,16 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
                     cause: None,
                     at_ms: now_ms(),
                 };
-                write_mark(home, id, &mark)?;
+                write_mark(host, id, &mark)?;
                 crate::soft_restart::request();
                 Err(error)
             }
             Err(error) => Err(error),
         },
-        Some(Mark::Replacing { .. }) => {
+        Some(mark @ Mark::Replacing { .. }) => {
             // A start stopped while it replaced the store. The next start goes on.
-            if mark::age(home, id).is_some_and(|age| age >= RETRY) {
+            show(host, id, &mark);
+            if mark::age(&host.home, id).is_some_and(|age| age >= RETRY) {
                 crate::soft_restart::request();
             }
             Err(format!(
@@ -184,6 +192,7 @@ pub(super) async fn start(
     let home = &host.home;
     let id = target.database_id.clone();
     let ctx = Ctx { host, target };
+    let host: &Host = host;
     // A mark that says `replacing` while the installed files still wait beside the store: the
     // move did not begin, so the store is the old one. It is the truth, and the catch-up
     // starts again from it.
@@ -196,14 +205,17 @@ pub(super) async fn start(
         }
         found => found,
     };
+    // A mark that an earlier run of the node left is in `/api/status` from here on.
+    if let Some(mark) = &found {
+        show(host, &id, mark);
+    }
     match found {
-        Some(Mark::Applying { through }) => match apply_own(&ctx, client, through).await {
+        Some(Mark::Applying { through }) => match finish(&ctx, client, through).await {
             // A newer snapshot passed this store too. Its own stream is whole in it.
             Err(error) if behind(&error) => {}
             done => {
-                let cleared = done.and_then(|()| clear(home, &id));
                 lookups_ready(&ctx).await;
-                return cleared;
+                return done;
             }
         },
         // The open of the store moved the installed files in: the store holds the snapshot.
@@ -241,23 +253,23 @@ pub(super) async fn start(
         cause: Some(UNFINISHED.to_owned()),
         at_ms: now_ms(),
     };
-    write_mark(home, &id, &unfinished)?;
+    write_mark(host, &id, &unfinished)?;
     if let Err(cause) = prepare(&ctx, client, place).await {
         // The store is the one the node had. It serves it, and the mark says why.
         let mark = Mark::Behind {
             cause: Some(cause.clone()),
             at_ms: now_ms(),
         };
-        write_mark(home, &id, &mark)?;
+        write_mark(host, &id, &mark)?;
         return Err(cause);
     }
-    hand_over(home, &id, place)
+    hand_over(host, &id, place)
 }
 
 /// Steps 1 and 2: install the newest snapshot beside the store, and keep the own stream. Then
 /// the mark says `replacing`.
 async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(), String> {
-    let (home, id) = (&ctx.host.home, ctx.database_id.as_str());
+    let id = ctx.database_id.as_str();
     let staged = place.staging();
     manifest::remove_tree(&staged)
         .map_err(|error| format!("remove an earlier restore of this database: {error}"))?;
@@ -291,5 +303,5 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
         own,
         base: Some(Box::new(base)),
     };
-    write_mark(home, id, &mark)
+    write_mark(ctx.host, id, &mark)
 }

@@ -47,7 +47,10 @@ as its own stream and applies the other streams through the store's last-writer 
     no entry at or before its positions, on any stream, and keeps the birth and what follows. A device that
     stopped before those positions, with one unsent write, catches up in place when it starts (16b), and a
     running device that a later snapshot leaves behind restarts itself in place and catches up (16c):
-    the same home and device id, and the unsent write arrives (`personal_proof_catch_up.py`). A restore from the phrase installs
+    the same home and device id, the unsent write arrives, and the entry it sent after the snapshot's
+    position is read back before it serves (`personal_proof_catch_up.py`). When the relay goes away after the
+    snapshot is installed, it serves without its own writes and says so in the status, until the relay is
+    back (16d, `personal_proof_cut_off.py`). A restore from the phrase installs
     the newest snapshot, replays only the entries after it, and equals A key by key, also after the relay
     restarts. A late repeat of an append at and below the floor is answered as a duplicate, not stored, and a
     read there is 410. A third snapshot drops the second snapshot entry, its manifest and the files only it
@@ -102,6 +105,7 @@ from personal_proof_nodes import DELTA, DeployedRelay, Relay, converged, prove_h
 from personal_proof_reclaim import prove_cloud  # noqa: E402
 from personal_proof_reconcile import reconcile_reference  # noqa: E402
 from personal_proof_catch_up import running_and_behind  # noqa: E402
+from personal_proof_cut_off import cut_off_while_applying  # noqa: E402
 from personal_proof_trim import trimmed_relay_restores  # noqa: E402
 from personal_proof_usage import AccountedDevice as Device  # noqa: E402
 from personal_proof_status import prove_none_yet, refused_snapshot, RELAY_LIMIT_BYTES  # noqa: E402
@@ -171,6 +175,7 @@ def prove(relay, relay2, relay3, relay4, a, b, c, d, e, f, g, h, j, k, m, n, p, 
     exchange_writes(relay, a, f, state, folders, expected)
     report["trim"] = trimmed_relay_restores(relay, a, b, c, f, g, phrase, state, folders, expected, kept)
     report["running_behind"] = running_and_behind(relay, a, b, state)
+    report["cut_off_while_applying"] = cut_off_while_applying(relay, a, b, state)
     on_relay = [a, b, c, d, f, g, h, j]
     report["reconcile_after_trim"] = reconcile_reference(relay, a, on_relay, "21. after the trim")
     # The relay that refuses a large blob, with a home of its own.

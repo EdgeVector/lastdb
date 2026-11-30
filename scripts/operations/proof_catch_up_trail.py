@@ -32,6 +32,9 @@ EXPECTED = {
     # A device that joined a database after a sweep is a running device that signed nothing, so
     # there is nothing to apply.
     "joined": (["behind", "replacing", "done", "lookups"], 1),
+    # A running device that loses the relay after it installed the snapshot: it serves the snapshot with
+    # its own stream once the relay does not answer, and a turn applies its own entries when the relay is back.
+    "cut_off": (["behind", "replacing", "applying", "lookups", "done"], 1),
 }
 
 
@@ -52,6 +55,18 @@ def trail(log, start, database):
     return {"phases": phases, "relaunches": text.count(RESTARTING),
             "lookups_before_serving": 0 <= ready < text.rfind(SERVING),
             "reopens": text.count(REOPENED), "held": sum(text.count(line) for line in HELD)}
+
+
+def said(log, start, line):
+    """True when the log of a node holds `line` after `start`."""
+    with log.open("rb") as file:
+        file.seek(start)
+        return line.encode() in file.read()
+
+
+def replacing(database):
+    """The line a node prints once the snapshot is installed beside the store and its own stream is kept."""
+    return f"lastdbd: catch-up of {database}: replacing"
 
 
 def side_by_side(case, rows):

@@ -203,8 +203,30 @@ pub(crate) struct DatabaseSyncStatus {
     /// What this device put on the relay and the relay accepted (see `log_sync::usage`). None
     /// until it put anything.
     pub(crate) usage: Option<CloudUsage>,
+    /// Where the catch-up of this database stands while it is behind what the relay kept, or
+    /// while its store holds a snapshot and not yet all of this device's own entries. None
+    /// when the database is caught up.
+    pub(crate) catch_up: Option<CatchUpStatus>,
     #[serde(skip)]
     pub(super) owned: bool,
+}
+
+/// The catch-up of one database (`log_sync::personal::catch_up`), as its mark says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct CatchUpStatus {
+    /// `behind`: the next start takes the newest snapshot. `replacing`: a start is putting the
+    /// snapshot in place of the store. `applying`: the store is the snapshot with this device's
+    /// own stream, and the entries this device signed after the snapshot's position are not all
+    /// applied yet, so a read can miss a write this device made.
+    pub(crate) phase: &'static str,
+    /// With `applying`: the newest entry this device signed. The store holds what its entries
+    /// wrote only once the catch-up ended.
+    pub(crate) own_through: Option<u64>,
+    /// Why the catch-up waits: what the last start, or the last try to read on, ended with.
+    pub(crate) cause: Option<String>,
+    /// False when the last try did not reach the relay: the node serves the store it has until
+    /// a sync turn reaches it. True when the relay answered. None before a try.
+    pub(crate) relay_reached: Option<bool>,
 }
 
 /// Positions in this device's durable upload queue.

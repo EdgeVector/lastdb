@@ -121,7 +121,8 @@ The steps:
 6. **Read back.** The device's own entries after `P` are still on the relay, because cleanup
    deletes only what the snapshot covers. They are read through the normal receive path, like
    any other device's stream, and applied with the normal rule (the newest stamp wins for each
-   part of a record). The unsent entries are applied the same way.
+   part of a record). The unsent entries are applied the same way. The start does not go on
+   before this ends while the relay answers (section 3b).
 7. **Finish.** Remove the mark. Wait until alternate-key lookups are ready. Accept requests.
    The lookups a device declares (`PUT /v1/x/alternate-keys`) are kept on that device only and
    were derived from the old store. The new store has a new change-list ID, so LastDB builds
@@ -161,6 +162,48 @@ equal (`shared_database_proof` step 8e, `personal_database_proof` step 16c).
 
 Not proven: the case in which a store stays held. No CI case holds a store past its close;
 the wait and the restart in place that follows it are read, not run.
+
+## 3b. The read-back holds the open
+
+Between step 5 and the end of step 6 the store is the owner's snapshot with the device's own
+stream put back. It does not hold yet what the device's own entries after `P` wrote: the
+entries the relay holds (`P+1` to the confirmed position) and the unsent ones. A request served
+then would not find a write that this device made and LastDB acknowledged.
+
+The rule (Tom, 2026-11-30): requests are accepted once the database is caught up. An
+acknowledged write is not missing from a read while the relay can be reached.
+
+- The start reads back and applies until the store holds every own entry
+  (`catch_up/replace.rs`, `finish`). One pass reads everything the relay holds. An own entry
+  that cites an entry of another stream waits for a later pass, so the start runs another pass
+  while each pass applies more of the own stream.
+- The start gives up the read-back, and the node serves the store as it is, in three cases:
+  the relay cannot be reached (no answer, or a 5xx answer after the client's own retries); the
+  relay refuses the read (any other answer: a refusal does not change by asking again); a pass
+  applies nothing more of the own stream.
+- The mark stays `applying`. The database sends nothing. Each sync turn tries again, and the
+  first one that reaches the relay reads back, applies, and removes the mark.
+
+**What apps see while a database is `applying`.** The database answers. A read returns the
+snapshot: everything every device wrote through the snapshot, without what this device wrote
+after the position the snapshot has of its stream, sent or unsent. For a member, the status of
+its own proposals is kept; the records they made appear when the entries are read. A write is
+accepted, is read back at once, and is sent after the catch-up ends, under the next number of
+the stream. `GET /api/status` says so, in `cloud_sync.databases.<id>.catch_up`:
+
+| Field | Meaning |
+|---|---|
+| `phase` | `behind`: the next start takes the newest snapshot. `replacing`: a start is putting it in place. `applying`: the store is the snapshot, and the own entries are not all applied |
+| `own_through` | With `applying`: the newest entry this device signed. The store holds what its entries wrote once the object is gone |
+| `cause` | Why the catch-up waits: what the last start, or the last try to read on, ended with |
+| `relay_reached` | `false`: the last try got no answer from the relay. `true`: the relay answered. Absent before a try |
+
+The object is absent when the database is caught up. It is the mark, shown: there is no
+second state.
+
+Not proven: the two other reasons to give up (a refusal, and a pass that applies nothing).
+No CI case makes the relay refuse a read of a device's own stream or leaves an own entry
+waiting; that code is read, not run.
 
 ## 4. A running device: soft restart
 
@@ -212,9 +255,10 @@ Startup must not loop.
 - If the download, the check, the disk space or the copy of the own stream fails, startup records
   the cause and the time in the mark, **opens on the old data and serves**.
 - If a later step fails, the old store is already replaced. The restored store holds the
-  device's own stream, and the node serves it. What is left (the read-back and the apply of the
-  unsent entries) is ordinary receive work: the next sync turn does it, and the database sends
-  nothing until it is done.
+  device's own stream. The read-back and the apply of the unsent entries hold the open while
+  the relay answers; when the relay cannot be reached the node serves the restored store, says
+  so in the status, and the next sync turn that reaches the relay does what is left
+  (section 3b). The database sends nothing until it is done.
 - The running program does not soft-restart again for that mark until a minimum wait has passed
   (10 minutes) and the cause can have changed. The program learns that from a sync turn: a turn
   that reaches the relay and reads behind again shows the relay is reachable, and the restart
@@ -233,7 +277,7 @@ Startup must not loop.
 | Mark `replacing` (the own stream is copied), the move not begun | Old store, staging, the copy | Starts again from the old store: downloads, copies the own stream again (the old store is the truth) |
 | The move begun (`moving` in staging), some pieces moved | Mixed pieces, staging, the copy | The open of the store finishes the move before anything reads it, then as the row below |
 | Moved, not yet adopted | New store, the copy, the mark, no staging | Adopts with the copy. Nothing is downloaded again |
-| Mark `applying` (adopted, not yet read back) | New store with the own stream | Reads back and applies; a running node does the same in its next turn |
+| Mark `applying` (adopted, not yet read back) | New store with the own stream | Reads back and applies before it serves, while the relay answers; a running node does the same in its next turn |
 | Mark removed | New store | Deletes the old files and the copy |
 
 An unsent entry is always in the old store or in the copy until the new store holds it and the
@@ -317,6 +361,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 | 3d | The start opens the stores again in the same process to move a snapshot in, in place of a second re-launch: a stopped device re-launches never, a running one once | The side-by-side trail of both proofs: 0 re-launches stopped, 1 running, 1 joined, for every kind | Done (this change) |
 | 3e | The second open in one process waits until nothing holds a closed store, and restarts in place when one stays held (section 3a) | Both proofs: every kind opens its stores again exactly once and reports none held; a node that did so writes, sends, takes a snapshot and sweeps without a restart | Done (this change) |
 | 3c | Startup waits for the alternate-key lookups of a store that a snapshot replaced | Both proofs require the `lookups` line before the node serves, for every kind. `personal_database_proof` 16b: a declared key is `ready` in the first call after the start, and the first read through it returns every record | Done (this change) |
+| 3f | The read-back of the device's own entries holds the open while the relay answers; without the relay the node serves and says so in `cloud_sync.databases.<id>.catch_up` of `/api/status` (section 3b) | Both proofs, every kind. Running and behind with one entry on the relay after the snapshot's position and one unsent: the first read after the start holds both (`shared_database_proof` 8f, `personal_database_proof` 16c). The same with the relay shut the moment the snapshot is installed: the node serves the snapshot without them, the status says `applying` and `relay_reached: false`, it takes a write, and a turn catches it up when the relay is back (8i, 16d) | Done (this change) |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 
 Rules that bind the work: every database runs the personal database's code; no second path; no

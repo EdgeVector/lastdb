@@ -6,7 +6,8 @@
 pub(crate) mod types;
 
 pub(crate) use types::{
-    BlockedUploadStatus, CloudSyncStatus, CloudUsage, ReclaimStatus, SnapshotState, SnapshotStatus,
+    BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, ReclaimStatus, SnapshotState,
+    SnapshotStatus,
 };
 use types::{DatabaseSyncStatus, RelayStatus};
 
@@ -219,6 +220,15 @@ impl CloudSyncTracker {
         }
         entry.download.last_error = error;
         guard.refresh_payment_hold();
+    }
+
+    /// Where the catch-up of one database stands, or `None` once it ended.
+    pub(crate) fn record_catch_up(&self, database_id: &str, catch_up: Option<CatchUpStatus>) {
+        let mut guard = self.lock();
+        if catch_up.is_some() || guard.databases.contains_key(database_id) {
+            let entry = guard.databases.entry(database_id.to_owned()).or_default();
+            entry.catch_up = catch_up;
+        }
     }
 
     /// The snapshot this node just published or installed.
