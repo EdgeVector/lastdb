@@ -172,14 +172,7 @@ pub async fn prove(
     let mut short = Member::new("short_submit", short, submit);
     let mut unioned = Member::new("unioned", unioned, write);
 
-    for tried in [Tried::Read, Tried::Proposal] {
-        stage.check("before_end", &mut short, tried, true).await?;
-    }
-    for tried in [Tried::Read, Tried::Proposal, Tried::BlobPut] {
-        stage.check("before_end", &mut unioned, tried, true).await?;
-    }
-    let two_devices = stage.second_device(&root, &unioned).await?;
-    stage.member_entries_refused(&unioned).await?;
+    let two_devices = stage.before_end(&root, &mut short, &mut unioned).await?;
 
     let wait = short_end.saturating_sub(now_ms()) + CLOCK_MARGIN_MS;
     tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
@@ -237,6 +230,25 @@ impl Stage<'_> {
         if let SignedEntry::Grant { body, .. } = entry {
             self.grants.apply_grant(body);
         }
+    }
+
+    /// Before the short end both members read and propose, and `unioned` puts a blob. Returns
+    /// how many entries of `unioned` the owner read from its two devices.
+    async fn before_end(
+        &mut self,
+        root: &RelayClient,
+        short: &mut Member,
+        unioned: &mut Member,
+    ) -> Result<usize, String> {
+        for tried in [Tried::Read, Tried::Proposal] {
+            self.check("before_end", short, tried, true).await?;
+        }
+        for tried in [Tried::Read, Tried::Proposal, Tried::BlobPut] {
+            self.check("before_end", unioned, tried, true).await?;
+        }
+        let two_devices = self.second_device(root, unioned).await?;
+        self.member_entries_refused(unioned).await?;
+        Ok(two_devices)
     }
 
     /// After the short end: `short` holds nothing, and `unioned` holds its long `read` grant.
