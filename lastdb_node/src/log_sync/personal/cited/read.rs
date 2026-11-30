@@ -126,6 +126,28 @@ pub(in crate::log_sync) async fn mine(
         .transpose()
 }
 
+/// Every row of a proposal this member signed, by idempotency key: key and value. A store
+/// restored from the owner's snapshot takes them over; no other store holds them.
+pub(in crate::log_sync::personal) async fn mine_rows(
+    store: &FoldDB,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let manager = store.mutation_manager();
+    let mut rows = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let page = manager
+            .signed_log_rows(MINE, after.as_deref(), PAGE)
+            .await
+            .map_err(|error| failed(&error))?;
+        let full = page.len() == PAGE;
+        after = page.last().map(|(key, _)| key.clone()).or(after);
+        rows.extend(page);
+        if !full {
+            return Ok(rows);
+        }
+    }
+}
+
 /// The owner's latest relay list.
 pub(in crate::log_sync) async fn relays(store: &FoldDB) -> Result<Vec<RelayUrl>, String> {
     row(store, RELAYS).await?.map_or(Ok(Vec::new()), |bytes| {

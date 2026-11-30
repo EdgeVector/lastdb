@@ -19,6 +19,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use app_identity_crypto::SigningKey;
+use fold_db::storage::disk_backup::accepted::OwnStream;
 use mutation_log::{DatabaseId, DeviceId, NodeKey, SnapshotThrough};
 
 use super::snapshot_entry::{read_verified_head, SnapshotStream};
@@ -54,6 +55,16 @@ impl SnapshotBase {
     #[must_use]
     pub fn streams(&self) -> usize {
         self.through.len()
+    }
+
+    /// The sequence number the snapshot holds the stream `name` through
+    /// (`<node key hex>:<device id hex>`). `None` when it holds no entry of it.
+    pub(super) fn through_of(&self, name: &str) -> Option<u64> {
+        self.through.iter().find_map(|position| {
+            let stream = position.stream_id(self.publisher);
+            let held = format!("{}:{}", stream.node_key.to_hex(), stream.device_id.to_hex());
+            (held == name).then_some(position.writer_seq)
+        })
     }
 }
 
@@ -122,6 +133,16 @@ pub(super) async fn install_database_snapshot(
         verified.body.manifest_bytes,
     )
     .await?;
+    // A snapshot that does not fit is refused before anything is written.
+    if let Some(folder) = data.parent() {
+        let free = rustix::fs::statvfs(folder).map(|vfs| vfs.f_bavail.saturating_mul(vfs.f_frsize));
+        if free.is_ok_and(|free| free < list.bytes()) {
+            return Err(format!(
+                "not enough free disk space for the snapshot of this database: it holds {} bytes",
+                list.bytes()
+            ));
+        }
+    }
     // Reserve the destination before installing files. Cleanup is confined to a directory
     // created by this attempt, even when another restore selected the same destination.
     manifest::reserve_destination(data)
@@ -181,10 +202,16 @@ async fn install_files(
 }
 
 /// Give the restored store its own author stream and check that it holds exactly
-/// the stream positions that the snapshot entry names.
-pub(super) async fn adopt(ctx: &Ctx<'_>, base: &SnapshotBase) -> Result<(), String> {
+/// the stream positions that the snapshot entry names. `own` is the stream this device signed
+/// in the store that the snapshot replaced: the restored store signs on from it and holds its
+/// unsent entries again. A new device has none.
+pub(super) async fn adopt(
+    ctx: &Ctx<'_>,
+    base: &SnapshotBase,
+    own: Option<OwnStream>,
+) -> Result<(), String> {
     ctx.runtime
-        .adopt_restored_snapshot()
+        .adopt_restored_snapshot(own)
         .await
         .map_err(|error| {
             format!("the restored store cannot start its own author stream: {error}")

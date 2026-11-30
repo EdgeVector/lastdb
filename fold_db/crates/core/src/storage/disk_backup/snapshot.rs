@@ -46,7 +46,16 @@ pub struct DatabaseSnapshot {
 impl PackRuntime {
     /// Start a separate author stream on a newly restored device. The installed
     /// files carry the author stream of the device that took the snapshot.
-    pub async fn adopt_restored_snapshot(self: &Arc<Self>) -> StorageResult<()> {
+    ///
+    /// `own` is the stream this device signed in the store that the installed files replace.
+    /// The spool then holds its confirmed position and its unsent entries again, and the chain
+    /// row names its newest entry, so the next captured write follows that entry. The chain row
+    /// is written after the spool: until it is, a captured write finds a spool that does not end
+    /// where the head rows say, and is refused.
+    pub async fn adopt_restored_snapshot(
+        self: &Arc<Self>,
+        own: Option<accepted::OwnStream>,
+    ) -> StorageResult<()> {
         let runtime = Arc::clone(self);
         self.replay_accepted(async {
             crate::storage::disk_pack::transaction::scope(
@@ -58,9 +67,24 @@ impl PackRuntime {
         .await?;
         self.flush_native().await?;
         let frontier = self.physical.current_root().frontier();
-        self.reset_accepted(frontier)
+        let head = own.as_ref().map(|own| own.head.clone());
+        self.reset_accepted(frontier, own)
             .await
-            .map_err(|e| StorageError::invalid(format!("restore spool reset: {e:?}")))
+            .map_err(|e| StorageError::invalid(format!("restore spool reset: {e:?}")))?;
+        let Some(head) = head else {
+            return Ok(());
+        };
+        let runtime = Arc::clone(self);
+        self.replay_accepted(async {
+            crate::storage::disk_pack::transaction::scope(
+                runtime,
+                Metadata::continue_restored_stream(self, &head),
+            )
+            .await
+        })
+        .await?;
+        self.flush_native().await?;
+        Ok(())
     }
 
     /// Preserve a home that held data before it began to capture writes, as the cut of its

@@ -30,8 +30,8 @@
 //! key of the invitation. Only the owner's entries count. The replica's spool
 //! holds the proposals this member signs. Both keep, as rows beside the head rows,
 //! what verifying later entries and deciding proposals needs (`cited`). A store of a
-//! shared database that reads behind what the relay kept after a snapshot restores from
-//! the owner's snapshot ([`shared_restore`]).
+//! shared database that reads behind what the relay kept after a snapshot takes the
+//! owner's snapshot when the node starts, and keeps its own stream ([`catch_up`]).
 //!
 //! A new device and a restore are the same operation as an ordinary turn: the
 //! recovery phrase gives the node key, the personal database id and the read
@@ -42,6 +42,7 @@
 
 mod apply;
 mod apply_schema;
+mod catch_up;
 use crate::accepted_body as body;
 pub(super) mod cited;
 mod database;
@@ -58,7 +59,6 @@ mod reclaim;
 mod reclaim_count;
 mod reclaim_state;
 mod reclaim_view;
-mod shared_restore;
 mod shared_send;
 mod snapshot;
 mod snapshot_entry;
@@ -70,6 +70,7 @@ mod snapshot_state;
 mod snapshot_upload;
 mod verify;
 
+use owned_turn::owned_start;
 pub(super) use owned_turn::owned_turn;
 pub(crate) use reclaim_state::last as last_reclaim;
 pub(crate) use snapshot_known::known as known_snapshot;
@@ -224,18 +225,79 @@ pub(super) async fn member_turn(
         return Ok(false);
     };
     let target = Arc::new(SyncDatabase::member(host, share, store, birth)?);
-    let place = shared_restore::Place::Member(share);
-    if shared_restore::pending(&host.home, share.id.as_str()) {
-        shared_restore::restore(host, client, target, place).await?;
+    let ctx = Ctx {
+        host,
+        target: Arc::clone(&target),
+    };
+    if !catch_up::in_turn(&ctx, client).await? {
         return Ok(true);
     }
-    match Box::pin(engine::turn_of(host, client, Arc::clone(&target))).await {
+    drop(ctx);
+    match Box::pin(engine::turn_of(host, client, target)).await {
         Ok(()) => Ok(true),
-        Err(error) if shared_restore::behind(&error) => {
-            shared_restore::restore(host, client, target, place).await?;
-            Ok(true)
+        Err(error) => {
+            if catch_up::behind(&error) {
+                catch_up::note_behind(&host.home, share.id.as_str());
+            }
+            Err(error)
         }
-        Err(error) => Err(error),
+    }
+}
+
+/// The startup step of a shared database this node received (`catch_up::start`), before the
+/// node serves. Nothing runs before the replica holds the birth: its first turn learns it.
+async fn member_start(
+    host: &Arc<Host>,
+    client: &RelayClient,
+    share: &RegisteredShare,
+    ask: &mut bool,
+) -> Result<(), String> {
+    let lock = engine::turn_lock(&host.home, share.id.as_str());
+    let _turn = lock.lock().await;
+    crate::registered_share::resume_install(&host.home, &share.id)
+        .map_err(|error| error.to_string())?;
+    let Ok(store) = crate::registered_share::receiver_store(host, &share.id).await else {
+        return Ok(());
+    };
+    let Some(birth) = cited::birth(&store).await? else {
+        return Ok(());
+    };
+    let target = Arc::new(SyncDatabase::member(host, share, store, birth)?);
+    Box::pin(catch_up::start(
+        host,
+        client,
+        target,
+        catch_up::Place::Member(share),
+        ask,
+    ))
+    .await
+}
+
+/// Catch up every shared database of this node that is behind what the relay kept: the ones
+/// with a mark, and the ones the relay says are behind. The node calls it when it starts,
+/// before it serves, so no request sees a store being replaced. A database that cannot catch
+/// up now keeps its store and its mark, and the node serves it as it is.
+pub(super) async fn catch_up_at_start(host: &Arc<Host>, client: &RelayClient) {
+    let mut ask = true;
+    let owned = crate::host::owned::registered_databases(&host.home)
+        .into_iter()
+        .filter(|database| database.kind == "shareable")
+        .filter(|database| mutation_log::DatabaseId::from_hex(&database.id).is_ok());
+    for database in owned {
+        if let Err(error) = owned_start(host, client, &database.id, &mut ask).await {
+            tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "an owned shared database did not catch up at start");
+        }
+        catch_up::settle(&host.home, &database.id);
+    }
+    let shares = crate::registered_share::list(&host.home).unwrap_or_default();
+    for share in shares {
+        if !share.signed_log || mutation_log::DatabaseId::from_hex(share.id.as_str()).is_err() {
+            continue;
+        }
+        if let Err(error) = member_start(host, client, &share, &mut ask).await {
+            tracing::warn!(target: "lastdbd::log_sync", id = %share.id.as_str(), %error, "a received database did not catch up at start");
+        }
+        catch_up::settle(&host.home, share.id.as_str());
     }
 }
 
@@ -292,13 +354,13 @@ pub async fn restore_personal_database(
 ) -> Result<RestoreReport, String> {
     let ctx = Ctx::personal(host)?;
     if let Some(base) = base {
-        snapshot_restore::adopt(&ctx, base).await?;
+        snapshot_restore::adopt(&ctx, base, None).await?;
     }
     let client = RelayClient::for_host(host, relay_url)?;
     let streams = list_streams(&ctx, &client)
         .await?
         .ok_or("the relay holds no personal database for this recovery phrase")?;
-    let applied = incoming::run(&ctx, &client, &streams).await?;
+    let applied = incoming::run(&ctx, &client, &streams, false).await?;
     Ok(RestoreReport {
         database_id: ctx.database_id.clone(),
         replayed: applied.entries,

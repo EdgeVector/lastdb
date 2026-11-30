@@ -103,6 +103,8 @@ impl Inner {
             released: 0,
             remove: Vec::new(),
             clears: false,
+            through: 0,
+            added: 0,
         })
     }
 

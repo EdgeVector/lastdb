@@ -76,10 +76,10 @@ One function replaces the bare open at the three places a store is opened:
 
 The steps:
 
-1. **Decide.** A mark on disk beside the sync state means "catch up". With no mark, startup may
-   ask the relay (two small calls: the stream heads and the one snapshot entry) on a short
-   timeout. The database is behind when a local head is below the snapshot's position for that
-   stream. Not behind: open as today.
+1. **Decide.** A mark on disk beside the sync state means "catch up". With no mark, startup asks
+   the relay on a short timeout (5 seconds): the stream heads, and one entry of each stream the
+   store is behind on. The database is behind when the relay answers 410 for one of them, which
+   is the same answer a sync turn gets. Not behind, or no answer in time: open as today.
 2. **Download.** Fetch the snapshot's files into a staging folder beside the store, each checked
    against the signed snapshot entry and its manifest. Free disk space is checked against the
    manifest's size first.
@@ -89,8 +89,10 @@ The steps:
    - the position the relay has confirmed;
    - every unsent entry, with its sealed file;
    - for a member, its own-proposal rows, so it keeps the status of its proposals.
-4. **Move the snapshot in.** Three moves: the marker, `disk-run` and `disk-cas`. The mark
-   records which are done. Everything else in the folder stays where it is (section 6).
+4. **Move the snapshot in.** For a shared store, two moves of the whole store folder: the store
+   aside, the staged files in. A stop between them leaves no store folder, and the next start
+   moves the staged files in. For the personal store, three moves: the marker, `disk-run` and
+   `disk-cas`; everything else in its folder stays where it is (section 6).
 5. **Adopt.** Open the new store. Put the own stream back: the spool starts at the device's
    confirmed position with the unsent entries queued again, the same bytes and the same numbers,
    never re-signed. Signing continues from the device's own newest entry, never from `P`.
@@ -124,7 +126,8 @@ Rules for the re-launch:
 
 - It runs the exact program file the process was started from, so it never picks up a newer
   version by accident.
-- It does not happen while `lastdb upgrade` holds writes for a stop.
+- It does not happen while `lastdb upgrade` holds writes for a stop (`prepare-stop`). The mark
+  stays, and the program restarts once the hold ends.
 
 Why not close and reopen everything inside the running program: too much state outlives the
 stores (author bindings, turn locks, sweep counters, the cloud work guard), and one leftover
@@ -138,11 +141,18 @@ which is one full snapshot, the same as a new device. It is not measured yet.
 
 Startup must not loop.
 
-- If the download, the check, the read-back or the disk space fails, startup records the cause
-  and the time in the mark, **opens on the old data and serves**.
+- If the download, the check, the disk space or the copy of the own stream fails, startup records
+  the cause and the time in the mark, **opens on the old data and serves**.
+- If a later step fails, the old store is already replaced. The restored store holds the
+  device's own stream, and the node serves it. What is left (the read-back and the apply of the
+  unsent entries) is ordinary receive work: the next sync turn does it, and the database sends
+  nothing until it is done.
 - The running program does not soft-restart again for that mark until a minimum wait has passed
-  and the cause can have changed: the relay is reachable again, a newer snapshot exists, or disk
-  was freed.
+  (10 minutes) and the cause can have changed. The program learns that from a sync turn: a turn
+  that reaches the relay and reads behind again shows the relay is reachable, and the restart
+  that follows tries the download and the disk again.
+- A start writes "not finished" and the time into the mark before it tries, and the real cause
+  when it fails. So a start that is killed half way also leaves a cause, and cannot loop.
 - The mark is the only state. There is no separate counter file.
 - A device that starts with no network opens promptly on the old data. The first sync turn that
   reaches the relay and reads behind then follows section 4.
@@ -151,11 +161,11 @@ Startup must not loop.
 
 | Stopped at | On disk | Next startup |
 |---|---|---|
-| Mark written, download incomplete | Old store, partial staging | Downloads again |
-| Download complete | Old store, full staging | Continues from step 3 |
-| Own stream copied, before the moves | Old store, staging, the copy | Copies again from the old store (the old store is the truth) |
-| Between the three moves | A mix; the mark says which are done | Finishes the moves before opening anything |
-| Moved, not yet adopted or read back | New store, the copy, the mark | Adopts again from the copy. The step can be repeated |
+| Mark `behind`, download incomplete or complete | Old store, staging | Downloads again, then copies the own stream out of the old store (the old store is the truth) |
+| Mark `replacing` (the own stream is copied), before the moves | Old store, staging, the copy | Downloads again and moves it in; adopts with the copy |
+| Between the moves | No store folder, staging, the copy | Moves the staged files in before opening anything, then as the row below |
+| Moved, not yet adopted | New store, the copy, the mark | Downloads again, moves it in, adopts with the copy. The step can be repeated |
+| Mark `applying` (adopted, not yet read back) | New store with the own stream | Reads back and applies; a running node does the same in its next turn |
 | Mark removed | New store | Deletes the old files and the copy |
 
 An unsent entry is always in the old store or in the copy until the new store holds it and the
@@ -208,8 +218,9 @@ Considered and dropped on the way:
 Each is settled by reading the code or by the CI proof of the step that depends on it.
 
 - How long startup and catch-up take on a large home.
-- Whether the Mac's service entry stays healthy after a re-launch in place, and whether the
-  socket files come back cleanly.
+- Whether the Mac's service entry stays healthy after a re-launch in place. CI runs on Linux
+  and shows only that the process ID does not change. The socket files do come back: the
+  shared database proof reads and writes through them after each re-launch.
 - Whether records that point at a file by its path (`local-file-refs.json`) stay valid.
 - What an app that follows the list of changes sees after the catch-up. The new store has a new
   change-list ID, which is the documented restart signal.
@@ -221,14 +232,15 @@ Each is settled by reading the code or by the CI proof of the step that depends 
 
 ## 9. Plan
 
-Four changes, in order. Each is proven in CI on real nodes with synthetic data, each job under
+Four changes, in order. The order changed on 2026-11-30: the soft restart comes second, so the
+least known part is proven early. Each is proven in CI on real nodes with synthetic data, each job under
 ten minutes, and every device in a proof holds one unsent change when it falls behind.
 
 | Step | Change | Proof | Status |
 |---|---|---|---|
-| 1 | A restored store keeps the device's own stream. The startup step for owned and received shared stores. Delete the in-process swap (`replace_store`, `replace_replica`, the swap in `shared_restore.rs`) and the refusal | `shared_database_proof`: a member that proposed, and a second owner device that wrote, each stopped and behind at restart. Same home and device ID, records equal the owner's, the unsent change arrives and is decided, the numbering continues | In progress |
-| 2 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: the same case for a second personal device | Not started |
-| 3 | The running device: mark, soft restart at once, the guard of section 5 | For all three kinds: the program is left running, falls behind, re-launches itself as the same process, and catches up; apps reconnect. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Not started |
+| 1 | A restored store keeps the device's own stream. The startup step for owned and received shared stores. Delete the in-process swap (`replace_store`, `replace_replica`, the swap in `shared_restore.rs`) and the refusal | `shared_database_proof`: a member that proposed, and a second owner device that wrote, each stopped and behind at restart. Same home and device ID, records equal the owner's, the unsent change arrives and is decided, the numbering continues | Done (#2007) |
+| 2 | The running device: mark, soft restart at once (`lastdb_node/src/soft_restart.rs`), the guard of section 5 | The re-launch itself: same process, sockets back, apps reconnect, arguments and environment carried. For shared databases end to end: a running member and a running second owner device fall behind, re-launch themselves and catch up. A second case makes the catch-up fail and shows the program opens on the old data and does not restart again. The proof reports how many connected devices were pushed behind | Done (#2007) |
+| 3 | The same step for the personal store. New text for a device that is behind | `personal_database_proof`: a second personal device, stopped and behind, and running and behind | Not started |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 
 Rules that bind the work: every database runs the personal database's code; no second path; no

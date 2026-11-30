@@ -1,24 +1,36 @@
-"""Step 8 of shared_database_proof.py: the owner's one snapshot, the sweep, and the restores it serves.
+"""Step 8 of shared_database_proof.py: the owner's one snapshot, the sweep, and the catch-ups it serves.
 
 The publisher takes a snapshot of the shared database and sweeps the relay
 (`lastdb backup snapshot --database` and `lastdb backup reclaim --database`, the
-personal commands). The relay then drops every entry the snapshot covers. Three
-devices that need those entries restore from the snapshot and read on:
+personal commands). The relay then drops every entry the snapshot covers. A device
+that needs those entries is behind (HTTP 410). It catches up when its node starts,
+before it serves: it takes the snapshot in place of its store, in the same home.
 
-- member C, stopped before the sweep, reads behind what the relay kept (HTTP 410);
-- a third publisher device that joins by `databaseId` after the sweep;
-- a new member D that accepts the link after the sweep, then proposes.
+- member C, stopped before the sweep, catches up when it starts;
+- a third publisher device that joins by `databaseId` after the sweep, and a new member D that
+  accepts the link after it, find out in their first turn, leave the mark, restart themselves in
+  place and catch up in that start;
+- member A, which proposed before, and the second publisher device, which wrote before, go
+  offline, each sign one more entry that stays unsent, and are stopped. The publisher writes,
+  snapshots and sweeps. Each then starts behind and keeps its own stream: the same device id,
+  the unsent entry reaches the relay under the next number of its stream and is decided or
+  converges, and the entry after it takes the number after that (`prove_own_stream`).
 
 Each one reports the snapshot it installed in `log-sync/<db>/snapshot-known.json`
 and converges with every other node.
 """
+import http.client
 import json
 import os
 import subprocess
 import time
 
-from record_runs import require
+from record_runs import held, require
+from shared_proof_relay import stream_head
 import v1_records as v1
+
+# A relay address nothing listens on: a device that starts with it is offline.
+NO_RELAY = "http://127.0.0.1:9"
 
 
 def cli(device, *arguments):
@@ -42,6 +54,39 @@ def write(device, schema, key, note):
     item = v1.create_item(schema, {"hash": key}, {"id": key, "note": note}, database=device.db)
     status, reply = device.post("/v1/write", {"mutations": [item]})
     require(status == 200, f"{device.name} write {key}: HTTP {status} {reply!r}")
+
+
+def mark_of(device):
+    """The catch-up mark of the device's shared database, or None."""
+    path = device.node.home / "log-sync" / str(device.db) / "restore-pending"
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+SERVING = "lastdbd serving the owner socket"
+
+
+def boots(device):
+    """How often the node of `device` started to serve, in its log."""
+    return (device.out / "node.log").read_text(errors="replace").count(SERVING)
+
+
+def answers(device):
+    """True when the app socket of `device` answers a read."""
+    try:
+        return device.row("seed") is not None
+    except (OSError, http.client.HTTPException):
+        return False
+
+
+def restarts_itself(device, kit, booted, pid, caught_up=True):
+    """A running node found the database behind: it restarts in place, as the same process, and serves again."""
+    kit.wait(f"{device.name} to restart itself in place", lambda: boots(device) > booted)
+    process = device.node.process
+    require(process.poll() is None and process.pid == pid, f"{device.name} is not the process it was ({pid})")
+    kit.wait(f"{device.name} to answer on its socket again", lambda: answers(device))
+    require(boots(device) == booted + 1, f"{device.name} started {boots(device) - booted} times")
+    if caught_up:
+        require(mark_of(device) is None, f"{device.name}: the mark is still there: {mark_of(device)!r}")
 
 
 def installed(device, kit, snapshot_seq):
@@ -79,7 +124,9 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     # A third publisher device joins after the sweep: the snapshot is its start.
     kit.write_credentials(pub3)
     pub3.db = pub.db
+    booted, pid = boots(pub3), pub3.node.process.pid
     pub3.act(action="create", name="circles", sharingMode="whole_database", databaseId=pub.db)
+    restarts_itself(pub3, kit, booted, pid)
     kit.converge((pub3,), "s1", "before-sweep", pub.key, pub.key)
     installed(pub3, kit, seq)
     kit.converge((pub3,), "k1", "a2", kit.a_key, kit.a_key)
@@ -89,11 +136,13 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
 
     # A new member accepts after the sweep, restores, and then proposes.
     d.db = pub.db
+    booted, pid = boots(d), d.node.process.pid
     d.act(action="accept", link=pub.act(action="share_link", database=pub.db)["link"])
     pub.act(action="grant", database=pub.db, grantee=d.key, role="submit",
             until_ms=int(time.time() * 1000) + kit.long_grant_ms)
     # Written after the grant on the same device stream: D holds s4 only once it read the grant.
     write(pub, kit.schema, "s4", "after-grant")
+    restarts_itself(d, kit, booted, pid)
     kit.converge((d,), "s3", "from-pub3", pub.key, pub.key)
     installed(d, kit, seq)
     kit.converge((d,), "s4", "after-grant", pub.key, pub.key)
@@ -102,3 +151,69 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     kit.converge(nodes + (pub3, d), "k4", "d4", d.key, d.key)
     print("8d. a new member restored from the snapshot, proposed, and every node holds its record", flush=True)
     return {"snapshot_seq": seq, "streams": taken["streams"], "snapshot": snapshot, "reclaim": reclaim}
+
+
+def device_id(device):
+    return (device.node.home / "log-sync" / "device-id").read_text().strip()
+
+
+def prove_own_stream(pub, pub2, a, nodes, kit, relay):
+    """8e. A member that proposed and an owner device that wrote start behind, each with one unsent entry."""
+    away = (a, pub2)
+    others = tuple(node for node in nodes if node not in away)
+    devices = {device.name: device_id(device) for device in away}
+    decided = kit.proposals["a-create-k3"]
+    # Offline: the node runs, its relay does not answer. One more entry each, and it stays unsent.
+    for device in away:
+        device.node.stop()
+        device.node.environment["LASTDB_RELAY_URL"] = NO_RELAY
+    before = {device.name: stream_head(relay, device, pub.db) for device in away}
+    require(all(before.values()), f"a device signed nothing before it went offline: {before!r}")
+    for device in away:
+        device.node.start()
+    unsent = a.propose("create", "k5", {"id": "k5", "note": "a5"}, {"type": "absent"})
+    write(pub2, kit.schema, "w5", "pub2-offline")
+    require(a.status(unsent) == "submitted", f"A's offline proposal is {a.status(unsent)!r}")
+    require(held(pub2.row("w5")["record"]).get("note") == "pub2-offline", "pub2 does not hold its offline write")
+    for device in away:
+        device.node.stop()
+    # The publisher writes, snapshots and sweeps: both devices are now behind what the relay kept.
+    write(pub, kit.schema, "s5", "while-away")
+    kit.converge(others, "s5", "while-away", pub.key, pub.key)
+    cli(pub, "backup", "snapshot", "--database", pub.db, "--wait")
+    seq = known(pub)["snapshot_seq"]
+    cli(pub, "backup", "reclaim", "--database", pub.db, "--wait")
+    held_now = {device.name: stream_head(relay, device, pub.db) for device in away}
+    require(held_now == before, f"an unsent entry reached the relay early: {before!r} then {held_now!r}")
+    # Each starts behind and catches up before it serves, in the same home.
+    for device in away:
+        device.node.environment["LASTDB_RELAY_URL"] = relay.url
+        device.node.start()
+        installed(device, kit, seq)
+        require(mark_of(device) is None, f"{device.name}: the mark is still there: {mark_of(device)!r}")
+        require(device_id(device) == devices[device.name], f"{device.name} has another device id")
+    kit.converge(away, "s5", "while-away", pub.key, pub.key)
+    # The unsent entries arrive under the next number of each stream.
+    kit.proposals["a-create-k5"] = (a, unsent)
+    kit.settle({"a-create-k5": kit.proposals["a-create-k5"]}, {"a-create-k5": "published"})
+    kit.converge(nodes, "k5", "a5", a.key, a.key)
+    kit.converge(nodes, "w5", "pub2-offline", pub.key, pub.key)
+    require(a.status(decided[1]) == "published", f"A lost a decision it held: {a.status(decided[1])!r}")
+    arrived = {device.name: stream_head(relay, device, pub.db) for device in away}
+    require(arrived[a.name] == before[a.name] + 1, f"A's stream is at {arrived[a.name]}, expected {before[a.name] + 1}")
+    require(arrived[pub2.name] > before[pub2.name], f"pub2's stream did not move: {arrived[pub2.name]}")
+    # The next entry of each continues the stream.
+    kit.proposals["a-create-k6"] = (a, a.propose("create", "k6", {"id": "k6", "note": "a6"}, {"type": "absent"}))
+    kit.settle({"a-create-k6": kit.proposals["a-create-k6"]}, {"a-create-k6": "published"})
+    write(pub2, kit.schema, "w6", "pub2-back")
+    kit.converge(nodes, "k6", "a6", a.key, a.key)
+    kit.converge(nodes, "w6", "pub2-back", pub.key, pub.key)
+    after = {device.name: stream_head(relay, device, pub.db) for device in away}
+    require(after[a.name] == before[a.name] + 2, f"A's stream is at {after[a.name]}, expected {before[a.name] + 2}")
+    require(after[pub2.name] > arrived[pub2.name], f"pub2's stream did not continue: {after[pub2.name]}")
+    require({device.name: device_id(device) for device in away} == devices, "a device id changed")
+    print(f"8e. member A and the second publisher device started behind, each with one unsent entry, and kept "
+          f"their own streams: on the relay before {before}, after the unsent entry {arrived}, after the next {after}",
+          flush=True)
+    return {"snapshot_seq": seq, "stream_before": before, "stream_after_unsent": arrived,
+            "stream_after_next": after, "device_ids": devices}

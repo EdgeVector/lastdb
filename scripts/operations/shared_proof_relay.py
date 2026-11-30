@@ -42,6 +42,16 @@ def held_entries(relay, member, database):
     return entries, segments
 
 
+def stream_head(relay, member, database):
+    """The sequence number the relay holds this device's own stream of the database through. 0 for none."""
+    device, node = signer(member, database), node_hex(member)
+    status, answer = relay_post(relay, device, database, node, "/relay/v1/log/streams",
+                                {"database_id": database, "writer_key": node})
+    require(status == 200, f"{member.name}: log/streams of {database[:12]}: {status} {answer!r}")
+    own = device.device_id()
+    return next((item["head_seq"] for item in answer["streams"] if item["device_id"] == own), 0)
+
+
 def relay_bytes(relay, pub, writers, database):
     """(label, bytes) of every entry the writers hold on the relay and of every file it stores for the database."""
     found = []

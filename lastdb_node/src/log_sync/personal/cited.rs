@@ -40,8 +40,8 @@ use serde::{Deserialize, Serialize};
 use super::Ctx;
 
 mod read;
-pub(super) use read::proposers;
 pub(in crate::log_sync) use read::{birth, decided, grant_book, heads, inbox, mine, relays};
+pub(super) use read::{mine_rows, proposers};
 
 /// The row of the signed birth.
 pub(super) const BIRTH: &str = "share/cited/birth";

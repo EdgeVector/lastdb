@@ -1,9 +1,9 @@
 //! Changes of the spool that its own commit writes, and the start of a spool.
 
-use super::super::{Error, Frontiers};
-use super::types::{State, STATE_VERSION};
+use super::super::{Error, Frontiers, OwnStream};
+use super::types::{Meta, State, STATE_VERSION};
 use super::upload::{Checkpoint, UploadIdentity, UploadPosition};
-use super::{files, inner::fresh, store, Change, Log, CLEAR_PART};
+use super::{files, inner::fresh, store, Change, Log, CLEAR_PART, CLEAR_PART_BYTES};
 use crate::storage::disk_pack::physical::V2Home;
 use crate::storage::error::StorageResult;
 use laststore::disk_run::home::HomeMutation;
@@ -108,16 +108,54 @@ impl Log {
     }
 
     /// The change that empties the spool of a restored home: the installed files carry the
-    /// spool of the device that took the snapshot.
+    /// spool of the device that took the snapshot. With `own`, the spool then holds what this
+    /// device's spool held before the restore: the position the relay confirmed and the
+    /// unsent entries after it, with the bytes and the numbers they were signed with.
     pub(in crate::storage) fn reset(
         &self,
         physical: &V2Home,
         frontier: u64,
+        own: Option<&OwnStream>,
     ) -> Result<Change, Error> {
         let inner = self.lock()?;
-        let ops = store::clear_ops(physical)?;
-        let mut change = inner.change(fresh(frontier, false), ops)?;
+        let mut ops = store::clear_ops(physical)?;
+        let mut state = fresh(frontier, false);
+        let (mut through, mut added) = (0u64, 0u64);
+        if let Some(own) = own {
+            state.acked = own.sent;
+            through = own.sent;
+            let mut puts = Vec::with_capacity(own.unsent.len());
+            for entry in &own.unsent {
+                through = through.checked_add(1).ok_or(Error::Unavailable)?;
+                if entry.sequence != through {
+                    return Err(Error::Gap);
+                }
+                let meta = Meta {
+                    sequence: through,
+                    file_sha256: entry.file.as_ref().map(|file| file.sha256.clone()),
+                    file_bytes: entry.file.as_ref().map_or(0, |file| file.bytes),
+                };
+                if let Some(file) = &entry.file {
+                    files::copy(&self.files, through, &file.path, file.bytes)?;
+                }
+                added = added.saturating_add(meta.weight(entry.signed.len()));
+                puts.push(store::entry_op(&meta, &entry.signed)?);
+            }
+            if through != own.head.seq {
+                return Err(Error::Gap);
+            }
+            // A key that is put again is not deleted first.
+            ops.retain(|op| {
+                !puts
+                    .iter()
+                    .any(|put| put.collection == op.collection && put.key == op.key)
+            });
+            ops.extend(puts);
+        }
+        let mut change = inner.change(state, ops)?;
         change.clears = true;
+        change.through = through;
+        change.added = added;
         Ok(change)
     }
 
@@ -198,11 +236,15 @@ impl Log {
     ) -> StorageResult<()> {
         let mut ops = change.ops;
         // A reset deletes every spool record, more than one commit may hold. Its deletes go
-        // first, in parts; the state row goes last. A crash between parts leaves the old state
-        // row, and the restore runs the reset again.
+        // first, in parts, then the entries it puts back; the state row goes last. A crash
+        // between parts leaves the old state row, and the restore runs the reset again.
         if change.clears {
-            while ops.len() > CLEAR_PART {
-                let rest = ops.split_off(CLEAR_PART);
+            loop {
+                let cut = part_end(&ops);
+                if cut >= ops.len() {
+                    break;
+                }
+                let rest = ops.split_off(cut);
                 commit(std::mem::replace(&mut ops, rest))?;
             }
         }
@@ -220,10 +262,12 @@ impl Log {
         inner.state = Some(change.state);
         inner.history = false;
         if change.clears {
-            inner.head = 0;
+            inner.head = change
+                .through
+                .max(inner.state.as_ref().map_or(0, |s| s.acked));
             // The numbers start again, so an earlier flush covers none of them.
             self.flushed.store(0, std::sync::atomic::Ordering::Release);
-            inner.retained = 0;
+            inner.retained = change.added;
             inner.blocked = false;
         } else {
             inner.retained = inner.retained.saturating_sub(change.released);
@@ -240,4 +284,17 @@ impl Log {
         }
         Ok(())
     }
+}
+
+/// Where the first part of `ops` ends: at most `CLEAR_PART` operations and `CLEAR_PART_BYTES`
+/// of bodies. `ops.len()` when one commit holds them all.
+fn part_end(ops: &[HomeMutation]) -> usize {
+    let mut bytes = 0usize;
+    for (index, op) in ops.iter().enumerate() {
+        bytes = bytes.saturating_add(op.body.as_ref().map_or(0, Vec::len));
+        if index >= CLEAR_PART || (index > 0 && bytes > CLEAR_PART_BYTES) {
+            return index;
+        }
+    }
+    ops.len()
 }

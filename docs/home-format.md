@@ -47,11 +47,11 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
   databases/
     registry.json            the owned databases on this node: id, name, kind, spec
     <id>/data/               each owned sibling database's store (same run/cas layout, no sockets)
-    <id>/data.restore/       a shared database's restore installs the owner's snapshot here, then
-    <id>/data.old/           moves the store aside to data.old/ and the snapshot in; both go after it
+    <id>/data.restore/       a shared database that is behind installs the owner's snapshot here when the
+    <id>/data.old/           node starts, moves the store aside to data.old/ and the snapshot in; both go after it
   received-databases/
     <id>/                    a received database registration, snapshot-absent, and replica/ store
-                             (replica.restore/ and replica.old/ while a restore runs, as above)
+                             (replica.restore/ and replica.old/ while a catch-up runs, as above)
   data/
     laststore-pack-node-v1   [S] 37 bytes: format=15, home=disk-run, cas=disk-cas
     disk-run/                    the record store, one laststore run home (opened logged)
@@ -82,7 +82,11 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
       reclaim-last.json        what the relay held after the last sweep
       reclaim-named.json       `named` digest-to-length map plus multi-turn sweep `files` and `bytes` totals (legacy bare digest maps still accepted); retained while a multi-turn sweep continues and deleted when the sweep completes or stops with no unsettled digest
       reclaim-request, -result, -error
-      restore-pending          a shared database's store is being replaced by the owner's snapshot
+      restore-pending          the catch-up mark: the database is behind what the relay kept, and where the
+                               catch-up of the next start stands (`behind` with the cause of a start that
+                               could not, `replacing` with this device's own stream, `applying`)
+      restore-own/             the unsent entries of this device's own stream and their sealed files, kept
+                               while the snapshot replaces the store
 ```
 
 `commit-log/` and `accepted-files/` sit inside `disk-run/` beside `runs/` and

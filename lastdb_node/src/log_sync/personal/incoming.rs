@@ -22,6 +22,7 @@
 //! read in one pass names the member streams of the next.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use crate::log_sync::stream_reader::StreamReader;
 
@@ -34,6 +35,9 @@ use super::verify::{self, Verdict};
 use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
+
+mod own;
+pub(super) use own::{apply_spooled, reads_behind};
 
 /// What one run applied.
 #[derive(Default)]
@@ -58,13 +62,20 @@ struct Cursor {
     reader: StreamReader,
     name: String,
     head: Option<ReplayStreamHead>,
+    /// The sealed file of the entry being applied, when this device's spool holds it
+    /// ([`apply_spooled`]). An entry read from the relay has none: its file is fetched.
+    spooled: Option<PathBuf>,
 }
 
 /// Apply what the relay holds of the other devices that this node does not.
+///
+/// With `own`, this device's own stream is read as any other: a store restored from another
+/// device's snapshot holds it only through the snapshot's position (`catch_up`).
 pub(super) async fn run(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     streams: &[RelayStream],
+    own: bool,
 ) -> Result<Applied, String> {
     clear_orphaned_incoming(ctx);
     // This device's own entries are in its store already, with their rows: a
@@ -72,7 +83,7 @@ pub(super) async fn run(
     let others: Vec<&RelayStream> = streams
         .iter()
         .filter(|stream| {
-            let skipped = stream.is(&ctx.node_hex, &ctx.device_hex)
+            let skipped = (!own && stream.is(&ctx.node_hex, &ctx.device_hex))
                 || stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
                 || stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex);
             !skipped
@@ -114,6 +125,7 @@ pub(super) async fn run(
                 ),
                 name,
                 head,
+                spooled: None,
             });
         }
     }
@@ -126,13 +138,14 @@ pub(super) async fn run(
 pub(super) async fn run_shared(
     ctx: &Ctx<'_>,
     client: &RelayClient,
+    own: bool,
 ) -> Result<(Applied, Vec<RelayStream>), String> {
     let mut total = Applied::default();
     let mut writers = None;
     let mut streams = Vec::new();
     for _ in 0..PASSES {
         let listed = member_streams::list(ctx, client).await?;
-        let pass = Box::pin(run(ctx, client, &listed.streams)).await?;
+        let pass = Box::pin(run(ctx, client, &listed.streams, own)).await?;
         streams = listed.streams;
         total.entries += pass.entries;
         total.through = total.through.max(pass.through);
@@ -251,7 +264,7 @@ async fn apply_data(
         apply::at_head(ctx, &cursor.name, next, header, rows).await?;
         return Ok(true);
     }
-    let blob = fetch_file(ctx, client, data, &change).await?;
+    let blob = fetch_file(ctx, client, data, &change, cursor.spooled.as_deref()).await?;
     let outcome = apply::remote(
         ctx,
         &cursor.name,
@@ -311,7 +324,8 @@ async fn fetch_file(
     client: &RelayClient,
     data: &DataBody,
     change: &Change,
-) -> Result<Option<std::path::PathBuf>, String> {
+    spooled: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
     let Change::Record(record) = change else {
         return Ok(None);
     };
@@ -330,6 +344,14 @@ async fn fetch_file(
         .join(&ctx.database_id)
         .join("incoming")
         .join(&sha256);
+    if let Some(held) = spooled {
+        // The spool keeps its file for the sender. The apply takes a copy, which it removes.
+        let sealed = std::fs::read(held)
+            .map_err(|error| format!("cannot read the file of a spool entry: {error}"))?;
+        disk::write_private(&dest, &sealed)
+            .map_err(|error| format!("cannot copy the file of a spool entry: {error}"))?;
+        return Ok(Some(dest));
+    }
     client
         .blob_get(
             &ctx.database_id,

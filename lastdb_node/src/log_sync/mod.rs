@@ -74,6 +74,20 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
     let client = relay::RelayClient::for_host(host, &base)?;
     personal::send_spool(host, &client).await
 }
+/// The startup step of every shared database: one that is behind what the relay kept takes the
+/// newest snapshot and keeps its own stream (`personal::catch_up`). The daemon calls it after
+/// the host boots and before it serves. Nothing runs without a relay.
+pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
+    let Some(base) = relay_base_url(&host.home) else {
+        return;
+    };
+    match relay::RelayClient::for_host(host, &base) {
+        Ok(client) => personal::catch_up_at_start(host, &client).await,
+        Err(error) => {
+            tracing::warn!(target: "lastdbd::log_sync", %error, "the catch-up at start has no relay client");
+        }
+    }
+}
 pub use spawn::spawn;
 pub use wake::request_wake;
 pub(crate) use wake::wake_loop;

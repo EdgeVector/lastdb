@@ -46,6 +46,11 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
                     }
                     Some(base) => run_turn_and_pause(&host, &base).await,
                 }
+                // A turn found a database behind what the relay kept: the node stops cleanly
+                // and starts again, and the start catches it up (`personal::catch_up`).
+                if crate::soft_restart::requested() {
+                    shutdown.store(true, Ordering::Release);
+                }
             }
             // A snapshot that is still uploading stops here, and the next start takes it again.
             super::personal::stop_snapshot_lane().await;
