@@ -53,10 +53,22 @@ pub(crate) fn replica_staging(home: &Path, id: &Id) -> Result<PathBuf> {
     Ok(store_dirs(home, id)?.with_file_name(format!("{REPLICA}.restore")))
 }
 
-/// Replace the replica of `id` with the store files installed in `staged`: close the open
-/// store, move its files aside, move the staged files in, and open the replica again. The old
-/// files are removed once the new store is open. A failed move opens the old replica again.
-pub(crate) async fn replace_replica(host: &Host, id: &Id, staged: &Path) -> Result<Arc<FoldDB>> {
+/// Finish a move that a stop cut between its two steps: the replica was moved aside and the
+/// installed files were not moved in. Nothing happens in any other state.
+pub(crate) fn resume_install(home: &Path, id: &Id) -> Result<()> {
+    let data = store_dirs(home, id)?;
+    let staged = data.with_file_name(format!("{REPLICA}.restore"));
+    if !regular_file(&staged.join(NODE_MARKER))? || regular_file(&data.join(NODE_MARKER))? {
+        return Ok(());
+    }
+    fs::rename(&staged, &data).map_err(|_| ShareCacheError::Io)
+}
+
+/// Put the store files installed in `staged` in the place of the replica of `id`: close the
+/// store, move its files aside, move the staged files in, and open the replica. The old files
+/// are removed once the new store is open. A failed move opens the old replica again. Startup
+/// calls it before the node serves (`log_sync` catch-up), so no request holds the store it closes.
+pub(crate) async fn install_replica(host: &Host, id: &Id, staged: &Path) -> Result<Arc<FoldDB>> {
     let data = store_dirs(&host.home, id)?;
     let old = data.with_file_name(format!("{REPLICA}.old"));
     let mut open = host.received.lock().await;

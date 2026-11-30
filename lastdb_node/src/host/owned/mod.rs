@@ -206,11 +206,12 @@ impl Tables {
         home.join("databases").join(id).join("data")
     }
 
-    /// Replace the store of the shared database `id` with the store files installed in `staged`:
-    /// close the open store, move its files aside, move the staged files in, and open the store
-    /// again. The old files are removed once the new store is open. A failed move opens the old
-    /// store again.
-    pub(crate) async fn replace_store(
+    /// Put the store files installed in `staged` in the place of the store of the shared
+    /// database `id`: close the store, move its files aside, move the staged files in, and open
+    /// the store. The old files are removed once the new store is open. A failed move opens the
+    /// old store again. Startup calls it before the node serves (`log_sync` catch-up), so no
+    /// request ever holds the store it closes.
+    pub(crate) async fn install_store(
         &self,
         home: &Path,
         signer: &Ed25519KeyPair,

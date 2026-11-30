@@ -114,6 +114,19 @@ pub struct EntryFile {
     pub bytes: u64,
 }
 
+/// The stream this device signed in a store that a snapshot of another device replaces: where
+/// the stream stands, and the entries the relay has not confirmed. The restored store takes it
+/// (`adopt_restored_snapshot`), so the device signs on from its own position and the sender
+/// sends the same bytes.
+pub struct OwnStream {
+    /// The newest entry this device signed.
+    pub head: LocalEntry,
+    /// The spool position the relay confirmed. The entries after it are `unsent`.
+    pub sent: u64,
+    /// The signed entries after `sent`, through `head`, in order, as the spool held them.
+    pub unsent: Vec<Entry>,
+}
+
 /// One exclusive page of the sealed stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
@@ -263,15 +276,17 @@ impl PackRuntime {
     }
 
     /// Empty the spool of a restored home. Its files carry the spool of the device that took the
-    /// snapshot.
+    /// snapshot. With `own`, the spool then holds this device's own stream again: its confirmed
+    /// position and its unsent entries.
     pub(in crate::storage) async fn reset_accepted(
         self: &Arc<Self>,
         frontier: u64,
+        own: Option<OwnStream>,
     ) -> Result<(), Error> {
         if self.accepted.is_none() {
             return Ok(());
         }
-        self.change_spool(move |log, physical| log.reset(physical, frontier))
+        self.change_spool(move |log, physical| log.reset(physical, frontier, own.as_ref()))
             .await
     }
 

@@ -23,7 +23,7 @@ use fold_db::storage::disk_pack::PackRuntime;
 
 use super::database::{GrantSource, Role};
 use super::{
-    incoming, is_unborn_403, normalize_error, outgoing, reclaim, shared_send, snapshot,
+    catch_up, incoming, is_unborn_403, normalize_error, outgoing, reclaim, shared_send, snapshot,
     snapshot_lane, snapshot_state, Ctx, SyncDatabase,
 };
 use crate::host::Host;
@@ -69,7 +69,7 @@ pub(super) async fn turn_of(
                 }
             };
             first_snapshot(&ctx, client).await?;
-            let read = incoming::run(&ctx, client, &streams).await;
+            let read = incoming::run(&ctx, client, &streams, false).await;
             (streams, read)
         }
         GrantSource::StoreRows => {
@@ -101,6 +101,14 @@ pub(super) async fn turn_of(
                 Some(normalize_error(err)),
                 outgoing::owned(&ctx),
             );
+        }
+    }
+    // A shared database that reads behind what the relay kept sends nothing more: the next
+    // start replaces its store (`catch_up`), and the restored store holds this device's spool
+    // and sends it.
+    if let (GrantSource::StoreRows, Err(error)) = (ctx.grants, &read) {
+        if catch_up::behind(error) {
+            return Err(error.clone());
         }
     }
     // An owner device decides the proposals it holds and renews the grants that are due, so
@@ -162,7 +170,7 @@ async fn shared_read(
     ctx: &Ctx<'_>,
     client: &RelayClient,
 ) -> Result<(Vec<RelayStream>, Result<incoming::Applied, String>), String> {
-    match incoming::run_shared(ctx, client).await {
+    match incoming::run_shared(ctx, client, false).await {
         Ok((applied, streams)) => Ok((streams, Ok(applied))),
         Err(error) if ctx.role == Role::Owner && is_unborn_403(&error) => {
             Ok((Vec::new(), Ok(incoming::Applied::default())))

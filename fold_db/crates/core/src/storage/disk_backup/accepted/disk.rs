@@ -34,6 +34,8 @@ pub(in crate::storage) const OLD_DIR: &str = "accepted-v1";
 pub(super) const MAX_PAGE: u32 = 90;
 /// Deletes in one commit of a reset, below the operation limit of a commit.
 const CLEAR_PART: usize = 8_192;
+/// Bytes of entries in one commit of a reset that puts a device's own entries back.
+const CLEAR_PART_BYTES: usize = 32 << 20;
 
 const OLD_SPOOL: &str = "this home holds the spool of an older build (data/disk-run/accepted-v1); \
 start that build until `lastdb status` shows every write acknowledged, stop it, move \
@@ -69,6 +71,9 @@ pub(in crate::storage) struct Change {
     released: u64,
     remove: Vec<PathBuf>,
     clears: bool,
+    /// The last entry a reset puts back, and the bytes of the entries it puts back.
+    through: u64,
+    added: u64,
 }
 
 pub(in crate::storage) struct Log {

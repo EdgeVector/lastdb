@@ -60,6 +60,17 @@ impl MutationManager {
         .await
     }
 
+    /// The newest entry this store signed on its device stream: the entry the next captured
+    /// write follows. `None` when the device has signed none.
+    pub async fn local_stream_head(&self) -> Result<Option<LocalEntry>, SchemaError> {
+        let metadata = self.db_ops.metadata();
+        transaction::scope(
+            self.db_ops.native_runtime(),
+            metadata.local_replay_head(&self.writer_id),
+        )
+        .await
+    }
+
     /// The value of one signed-log row. Inside an open transaction (such as the apply of
     /// [`Self::write_replay_at_head`]) it reads what that transaction staged.
     pub async fn signed_log_row(&self, key: &str) -> Result<Option<Vec<u8>>, SchemaError> {

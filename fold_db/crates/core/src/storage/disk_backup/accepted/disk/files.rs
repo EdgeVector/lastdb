@@ -34,6 +34,15 @@ pub(super) fn write(dir: &Path, sequence: u64, bytes: &[u8]) -> Result<PathBuf, 
     Ok(target)
 }
 
+/// Put the sealed file of entry `sequence`, held at `from` with `bytes` bytes, in the folder.
+pub(super) fn copy(dir: &Path, sequence: u64, from: &Path, bytes: u64) -> Result<PathBuf, Error> {
+    let held = std::fs::read(from).map_err(|_| Error::Unavailable)?;
+    if held.len() as u64 != bytes {
+        return Err(Error::Gap);
+    }
+    write(dir, sequence, &held)
+}
+
 pub(super) fn remove(target: &Path) -> Result<(), Error> {
     match std::fs::remove_file(target) {
         Ok(()) => Ok(()),

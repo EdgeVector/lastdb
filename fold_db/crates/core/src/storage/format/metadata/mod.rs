@@ -113,6 +113,25 @@ impl Metadata {
             .await
     }
 
+    /// Name the newest entry this device signed in a restored store. The installed files hold
+    /// no chain row of this device, or an older one. The next captured write follows `head`.
+    pub(in crate::storage) async fn continue_restored_stream(
+        runtime: &Arc<PackRuntime>,
+        head: &crate::storage::disk_backup::accepted::LocalEntry,
+    ) -> StorageResult<()> {
+        let device = runtime
+            .capture_author()
+            .ok_or_else(|| StorageError::invalid("captured writes have no author"))?
+            .device()
+            .to_owned();
+        let value = serde_json::to_vec(head)
+            .map_err(|error| StorageError::invalid(format!("device stream head: {error}")))?;
+        let store = runtime.open_store(METADATA_NAMESPACE);
+        Self::new(store, Arc::clone(runtime))
+            .stage(vec![(chain_key(&device), Some(value))])
+            .await
+    }
+
     pub(crate) async fn author_clock(
         &self,
         writer: &str,

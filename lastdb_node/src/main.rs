@@ -158,6 +158,8 @@ fn serve_node(
 ) -> Result<(), String> {
     let data_dir = home.join("data");
     let host = Arc::new(rt.block_on(Host::boot(home))?);
+    // A shared database that is behind what the relay kept catches up before anything is served.
+    rt.block_on(log_sync::catch_up_at_start(&host));
     let stop = Arc::new(AtomicBool::new(false));
     let target_sock = sock_path.unwrap_or_else(|| data_dir.join(lastdb_uds::SOCKET_FILE_NAME));
     let app_sock = target_sock.with_file_name(lastdb_uds::APP_SOCKET_FILE_NAME);

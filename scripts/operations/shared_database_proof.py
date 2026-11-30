@@ -21,8 +21,10 @@ proof follows the People "direct" recipe:
 7. Data and schema entries on disk and on the relay are sealed. The relay is read through its
    routes (every entry the writers hold, every stored file), and with --relay-data also on disk.
 8. The publisher takes the one snapshot of the database and sweeps the relay. Member C, stopped
-   before the sweep, a third publisher device and a new member D restore from the snapshot,
-   read on, and converge; D then proposes (`shared_proof_restore.py`).
+   before the sweep, a third publisher device and a new member D catch up from the snapshot when
+   their nodes start, read on, and converge; D then proposes. Member A and the second publisher
+   device then start behind with one unsent entry each and keep their own streams
+   (`shared_proof_restore.py`).
 9. Cleanup, as the personal proof leaves a relay: the publisher snapshots and sweeps both databases
    of the run, and the relay then holds exactly the newest snapshot of each, the entries after it and
    the files they name (`shared_proof_relay.py`).
@@ -51,7 +53,7 @@ from harness import send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 from shared_proof_steps import iter_entries, prove_concurrent_create, prove_sealed  # noqa: E402
-from shared_proof_restore import cli, prove_restore  # noqa: E402
+from shared_proof_restore import cli, prove_own_stream, prove_restore  # noqa: E402
 from shared_proof_relay import prove_cleaned, relay_bytes  # noqa: E402
 
 APP = "relayproof"
@@ -337,6 +339,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     kit = types.SimpleNamespace(wait=wait, converge=converge, settle=settle, write_credentials=write_credentials,
                                 schema=SCHEMA, a_key=a.key, long_grant_ms=LONG_GRANT_MS, proposals=proposals)
     OUTCOMES["restore"] = prove_restore(pub, pub3, c, d, all_nodes, kit)
+    OUTCOMES["own_stream"] = prove_own_stream(pub, pub2, a, all_nodes + (pub3, d), kit, relay)
     OUTCOMES["cleanup"] = prove_cleaned(relay, pub, (pub, a, b, d), {"circles": pub.db, "keyed": keyed}, cli)
 
 
