@@ -13,6 +13,7 @@ on:
     paths:
       - '.github/workflows/stable-release.yml'
       - 'scripts/release/stable_*.py'
+      - 'scripts/operations/installed_apps_*'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
       - 'scripts/release/entitlements.plist'
@@ -226,11 +227,67 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The proof that ci-required runs on every pull request (scripts/operations/installed_apps_proof.py),
+  # here on the shipped bundle: every app of the PROD registry lists of each channel is installed
+  # with `lastdb app install` and exercised, including a read through every declared alternate key.
+  listed-apps:
+    needs: [plan, build, source-gates]
+    name: listed ${{ matrix.channel }} apps on the packaged candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [next, stable]
+    runs-on: macos-15
+    # A safety cap. One channel takes a few minutes.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.2'
+      - uses: actions/download-artifact@v8
+        with:
+          name: stable-plan-${{ github.run_id }}
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: stable-bundles-${{ github.run_id }}-aarch64-apple-darwin
+          path: ${{ runner.temp }}/stable-bundles
+      - name: Install every listed app on the packaged candidate and exercise it
+        env:
+          APP_PRIVATE_INDEX: ${{ secrets.APP_REGISTRY_PRIVATE_INDEX_PROD }}
+          APP_SOURCE_TOKEN: ${{ secrets.GH_PAT }}
+          CHANNEL: ${{ matrix.channel }}
+        run: >-
+          python3 scripts/release/stable_listed.py --plan "$RUNNER_TEMP/stable-plan.json"
+          --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/listed-apps" --channel "$CHANNEL"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: stable-listed-apps-${{ matrix.channel }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/listed-apps/installed-apps.json
+            ${{ runner.temp }}/listed-apps/*.log
+          if-no-files-found: warn
+          retention-days: 14
+
   smoke:
-    needs: [plan, build, source-gates, app-compatibility]
+    needs: [plan, build, source-gates, app-compatibility, listed-apps]
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success'
       && needs.source-gates.result == 'success' && needs.app-compatibility.result == 'success'
+      && needs.listed-apps.result == 'success'
     # The smoke test runs the shipped Apple silicon bundle, signed and notarized on main.
     runs-on: macos-15
     # A safety cap only. The smoke test waits for no time to pass; it takes a minute or two.

@@ -1,0 +1,18 @@
+{
+  "_comment": "Apps the installed apps proof covered on its last accepted run, and the PROD list each is on. scripts/operations/installed_apps_proof.py fails when one of them is not covered. Add an app when the proof reports it as new. Remove one only with the reason in the PR.",
+  "covered": {
+    "brain": "public",
+    "configurations": "private",
+    "lastcorp": "public",
+    "lastdb-browser": "public",
+    "lastsecrets": "public",
+    "lastseek": "public",
+    "loom": "private",
+    "papercuts": "public",
+    "people": "public",
+    "reconciler": "private",
+    "remote": "private",
+    "routines": "public",
+    "state-machine": "private"
+  }
+}
