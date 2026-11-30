@@ -21,7 +21,9 @@ grant_end_ok=true, ended_http_status=403, nongrantee_http_status=403, the grant 
 (tampered_grant_refused, grant_without_end_refused, renew_until_ms_accepted),
 forged_entry_refused=true, the admission table (every caller of ADMISSION_CALLERS tried every
 operation of ADMISSION_OPERATIONS, and the relay answered HTTP 403 exactly where
-`mutation_log::admit` refuses), upload_seconds / restore_seconds both under the limit, one download
+`mutation_log::admit` refuses), the union of grants (every case of UNION_CASES admitted or refused
+as the grants in force give, a renewal that continues the member's stream, a member's schema and
+bundle entries and the retired kinds refused), upload_seconds / restore_seconds both under the limit, one download
 report per blob (`blob_gets`), and a `Range` request on a presigned GET answered with HTTP 206 and
 exactly the bytes asked for (`range_get`).
 The limit is the `limit_seconds` the bin reports (its LASTDB_RELAY_PROBE_LIMIT_SECONDS),
@@ -65,10 +67,12 @@ def cleanup_problems(report: dict) -> list[str]:
     if cleanup.get("ok") is not True:
         return [f"cleanup failed: {cleanup.get('error')}"]
     found: list[str] = []
-    # The admitted `blob.put` calls of the admission table store blobs too.
-    admission = report.get("admission") if isinstance(report.get("admission"), dict) else {}
-    blobs = (report.get("blobs") or 0) + (admission.get("blobs") or 0)
-    uploaded = (report.get("bytes_uploaded") or 0) + (admission.get("bytes") or 0)
+    # The admitted `blob.put` calls of the admission table and of the grant union store blobs too.
+    blobs, uploaded = report.get("blobs") or 0, report.get("bytes_uploaded") or 0
+    for step in ("admission", "grant_union"):
+        own = report.get(step) if isinstance(report.get(step), dict) else {}
+        blobs += own.get("blobs") or 0
+        uploaded += own.get("bytes") or 0
     if cleanup.get("blobs_dropped") != blobs:
         found.append(f"cleanup dropped {cleanup.get('blobs_dropped')!r} blobs, the run uploaded {blobs!r}")
     if cleanup.get("released_bytes") != uploaded:
@@ -246,6 +250,52 @@ def admission_lines(report: dict) -> list[str]:
     return lines
 
 
+# The union of grants: (when, caller, operation) and whether the grants in force then admit it.
+UNION_CASES = {
+    ("before_end", "short_submit", "read"): True,
+    ("before_end", "short_submit", "deposit_proposal"): True,
+    ("before_end", "unioned", "read"): True,
+    ("before_end", "unioned", "deposit_proposal"): True,
+    ("before_end", "unioned", "blob_put"): True,
+    ("after_end", "short_submit", "read"): False,
+    ("after_end", "short_submit", "deposit_proposal"): False,
+    ("after_end", "short_submit", "blob_put"): False,
+    ("after_end", "unioned", "read"): True,
+    ("after_end", "unioned", "deposit_proposal"): False,
+    ("after_end", "unioned", "blob_put"): False,
+    ("renewed", "short_submit", "read"): True,
+    ("renewed", "short_submit", "deposit_proposal"): True,
+}
+UNION_TRUE = ("duplicate_batch_stored_once", "member_schema_refused", "member_bundle_refused", "retired_kinds_refused")
+
+
+def union_problems(report: dict) -> list[str]:
+    """Grants add up, end and are renewed, and the relay answered each call as `admit` said."""
+    union = report.get("grant_union") if isinstance(report.get("grant_union"), dict) else {}
+    cases = {(c.get("when"), c.get("caller"), c.get("operation")): c
+             for c in union.get("cases") or [] if isinstance(c, dict)}
+    found = [f"grant_union: {name}={union.get(name)!r} (expected true)" for name in UNION_TRUE if union.get(name) is not True]
+    for key, admitted in UNION_CASES.items():
+        case = cases.get(key)
+        if case is None:
+            found.append(f"grant_union: no case for {' '.join(key)}")
+        elif case.get("admitted") is not admitted or (case.get("http_status") == 200) is not admitted:
+            found.append(f"grant_union: {' '.join(key)}: expected admitted={admitted}: {case!r}")
+    if union.get("renewed_stream_seq") != 2 or (union.get("two_device_entries") or 0) < 2:
+        found.append(f"grant_union: renewed_stream_seq={union.get('renewed_stream_seq')!r} "
+                     f"two_device_entries={union.get('two_device_entries')!r}")
+    return found
+
+
+def union_line(report: dict) -> str:
+    union = report.get("grant_union") if isinstance(report.get("grant_union"), dict) else {}
+    cases = [c for c in union.get("cases") or [] if isinstance(c, dict)]
+    said = "; ".join(f"{when}: " + ", ".join(
+        f"{c.get('caller')} {c.get('operation')} HTTP {c.get('http_status')}" for c in cases if c.get("when") == when)
+        for when in ("before_end", "after_end", "renewed"))
+    return f"grant_union: {len(cases)} cases answered as admit says. {said}"
+
+
 TRUE_FIELDS = (
     "grant_end_ok",
     "tampered_grant_refused",
@@ -312,6 +362,7 @@ def main() -> int:
     found = problems(report, expect_streams, blob_file_bytes, expect_trim)
     found += download_problems(report)
     found += admission_problems(report)
+    found += union_problems(report)
     if expect_slow_download:
         found += slow_download_problems(report)
     if expect_cleanup:
@@ -329,7 +380,7 @@ def main() -> int:
         f"blob_file_stream={report.get('blob_file_stream')}"
     )
     print(line)
-    for blob in blob_lines(report) + download_lines(report) + admission_lines(report):
+    for blob in blob_lines(report) + download_lines(report) + admission_lines(report) + [union_line(report)]:
         print(blob)
     if expect_cleanup or report.get("cleanup") is not None:
         print(cleanup_line(report))
