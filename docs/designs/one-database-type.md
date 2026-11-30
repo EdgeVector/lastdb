@@ -1,7 +1,7 @@
 # Design and plan: one database type, one grant contract
 
 Date: 2026-11-30. Author: Claude, for Tom. Status: approved by Tom on 2026-11-30, with the
-answers of section 7. Nothing here is built yet; section 8 holds the status of each step.
+answers of section 7. Section 8 holds the status of each step.
 
 Related: `unified-sharing.md` (every database runs the personal database's code),
 `catch-up-at-startup.md`, `shared-databases.md`, `relay-protocol.md`, `cloud-api.md`,
@@ -216,7 +216,7 @@ node owns with grants, and one it received, and compares them side by side.
 
 | Step | Change | Size | Proof | Status |
 |---|---|---|---|---|
-| 1 | **Permissions.** `owner` and `role`, derived from the birth row and the grant book, replace `Role`, `snapshots` and the author's `shared` flag | Small to medium | The personal and shared proofs pass unchanged; no `Role::` is left in `log_sync` | Not started |
+| 1 | **Permissions.** `owner` and `role`, derived from the birth row and the grant book, replace `Role`, `snapshots` and the author's `shared` flag | Small to medium | The personal and shared proofs pass unchanged; no `Role::` is left in `log_sync` | Done (#2025). `SyncDatabase::owner()` and `admits` (a call of `mutation_log::admit`) and `role_in` (`GrantBook::role_of`) are in `log_sync/personal/permission.rs`. The node's status still shows one database, picked by the default id (`Ctx::is_default`), until step 6. `GrantSource` still picks the receive path, until step 2 |
 | 2 | **The personal database on the grant rules.** It keeps its birth row and runs with an empty grant book. `verify::check`, `GrantSource::OwnerOnly` and the personal stream listing are deleted | Small to medium | The personal proofs; an entry from a key that is not the owner is refused by the grant rules | Not started |
 | 3 | **One author.** It signs directly only for the owner. `MemberAuthor` is deleted. Every author is in the table. Every write records its writer | Small to medium | A member still cannot write a record directly and can propose; personal records carry their writer | Not started |
 | 4 | **One table in the node.** The personal database is an entry. One open, at startup, for every database; one shutdown loop | Medium (about 60 call sites) | Every proof; a request that names the personal database's id answers the same as one that names none; startup time with 32 received databases is reported | Not started |
