@@ -25,17 +25,17 @@ def call(node, method, target, body=None):
     return status, json.loads(raw)
 
 
-def declare(node, keys):
-    status, reply = call(node, "PUT", PATH, {"schema": BY_ID, "keys": keys})
+def declare(node, keys, schema=BY_ID):
+    status, reply = call(node, "PUT", PATH, {"schema": schema, "keys": keys})
     require(status == 200 and sorted(key["name"] for key in reply["keys"]) == sorted(keys),
-            f"PUT {PATH} did not declare {sorted(keys)}: {status} {reply!r}")
+            f"PUT {PATH} did not declare {sorted(keys)} for {schema}: {status} {reply!r}")
     return reply
 
 
-def ready(node, timeout=60):
+def ready(node, schema=BY_ID, timeout=60):
     deadline = time.monotonic() + timeout
     while True:
-        status, reply = call(node, "GET", f"{PATH}?schema={quote(BY_ID)}")
+        status, reply = call(node, "GET", f"{PATH}?schema={quote(schema)}")
         require(status == 200, f"GET {PATH} failed: {status} {reply!r}")
         if all(key["state"] == "ready" for key in reply["keys"]):
             return {key["name"]: key for key in reply["keys"]}
