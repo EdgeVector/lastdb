@@ -9,6 +9,11 @@ This binary sends them. It builds raw signed entries with `mutation_log`, the no
 code, and calls the relay at `RELAY_URL`. It keeps no model of a database and no rule of which entries
 count: the one copy of those rules is the one the node runs.
 
+Its blobs move through `relay_transfer`, the one uploader and the one downloader that real nodes run
+(`put_presigned`, `get_presigned_file`). The probe has no transfer code of its own for them, so the times,
+the tries and the replaced connections it reports are those of the product. The only transfers of the
+probe's own are the wrong uploads that the store must refuse and one ranged GET (see `Range` below).
+
 It is the executable behind `LASTDB_RELAY_PROBE_BIN` in `EdgeVector/exemem-infra`
 (`scripts/deploy/prove_dev_relay.py`) and behind the jobs `relay_probe` and `blob_stream` of
 `.github/workflows/log-sync-proofs.yml`. It needs no secrets: every run makes fresh keys and databases.
@@ -28,14 +33,17 @@ CI builds only (this repo's rule); do not build it on a developer machine.
 | Step | What the relay or the node's rule must do |
 |---|---|
 | Append and read-back | Birth, grants, a member proposal, direct entries that name files and a `heads` entry go up on two publisher streams. A node with a `read` grant lists the streams, reads each from sequence 1, and checks every signature, each chain (`prev_hash`) and the listed head. |
-| Blobs | About 300 MiB in 7 blobs go up through `relay_transfer` (the node's uploader) and come back with the length and SHA-256 their entries name. Each phase must finish under the limit (60 s). |
+| Blobs | About 300 MiB in 7 blobs go up through `relay_transfer` (the node's uploader) and come back to files through `relay_transfer` (the node's downloader), which lets a file stand only with the length and SHA-256 its entry names. Each phase must finish under the limit (60 s). The report has the time and every try of each upload (`blob_puts`) and the time and every connection of each download (`blob_gets`). |
+| Range | One `Range` request on the presigned GET of a blob, the request the downloader sends to continue a download. The report has the answer (`range_get`); CI requires HTTP 206 with exactly the bytes asked for. |
 | Member roles | A proposal from a `read` member, and a bundle entry and a `blob.put` from a `submit` member: HTTP 403. |
 | A grant that ends | After the `write` grant's `until_ms` (plus 5 s for the clock difference) the member's `log.append` and `blob.put`: HTTP 403. |
 | Never granted | A proposal, a direct entry and a `log.read` from a key with no grant: HTTP 403. |
 | Publisher grants | A grant with a changed signature: HTTP 400. A grant with no `until_ms`: HTTP 400. A grant with `renew_until_ms`: stored, and its member reads. |
 | Forged entries | A relay stores a data entry without checking its signature, so the probe hands entries to `mutation_log::evaluate`, the function the node calls for every entry it reads. The publisher's entry is accepted; a changed signature, a made-up signature, another key's direct entry and a proposal that cites no grant are refused. |
 | `log.streams` (opt-in) | `streams_empty_writer`, `streams_two_devices`, `streams_granted_callers_list`, `streams_head_advances`, `streams_contiguous_head`, `streams_nongrantee_refused`, `streams_ended_refused`. |
-| Large file (opt-in) | A generated file goes up from disk and comes back to disk through the blob routes; a wrong upload (no checksum header, other bytes, another checksum) is refused. CI reads the relay's peak memory. |
+| Large file (opt-in) | A generated file goes up from disk and comes back to disk through the blob routes (the download through the node's downloader); a wrong upload (no checksum header, other bytes, another checksum) is refused. CI reads the relay's peak memory. |
+| Slow download (opt-in, reference relay) | On three `reference_relay` processes of the probe's own that slow their downloads, with the floor and window the node ships with (under 2 MiB/s over 5 s). `replaced`: the first connection trickles, is replaced after one window, and the second continues at the offset the first reached (`Range`, HTTP 206) and delivers exactly the rest. `range_ignored`: the same on a store that answers a `Range` request with HTTP 200; the download starts over on that answer. `slow_link`: every connection is under the floor; one is replaced, the fresh one is no faster, so it is kept to the end. Each file read back from disk has the SHA-256 of the blob. |
+| Slow upload (opt-in, reference relay) | On two `reference_relay` processes of the probe's own that read uploads slowly. `replaced`: the first upload connection is read at a trickle, is replaced after its first window, the blob is sent again on a second connection and answered 200, and the blob that comes back has its SHA-256. `slow_link`: every upload is read at a trickle; one connection is replaced, the fresh one is no faster, so it is kept to its answer. `slow_link_remembered`: the next blob goes up on one connection, because the verdict of a slow uplink is kept for ten minutes. |
 | Shared trim (opt-in, reference relay) | On a `reference_relay` of the probe's own: one owner snapshot names the owner's and a member's streams, `log/trim` drops the grant, the write, the heads and the proposals and keeps the birth, a read from 1 is 410, the member is admitted after a restart although its grant entry is gone, and `blob/drop` drops a file. |
 
 ## Contract
@@ -51,7 +59,7 @@ Environment (flags exist for each):
 | `LASTDB_RELAY_PROBE_WORK_DIR` | temp dir | Scratch directory; removed on exit |
 | `LASTDB_RELAY_PROBE_STREAMS` | off | `true` also proves `log.streams` |
 | `LASTDB_RELAY_PROBE_BLOB_FILE_BYTES` | 0 (off) | Also puts and gets one generated file of this size, from and to disk |
-| `LASTDB_RELAY_PROBE_RELAY_BIN` | unset | A `reference_relay` binary: also proves the shared trim on a relay of the probe's own |
+| `LASTDB_RELAY_PROBE_RELAY_BIN` | unset | A `reference_relay` binary: also proves the shared trim and the slow download and slow upload steps on relays of the probe's own |
 | `LASTDB_RELAY_PROBE_CLEANUP` | true | Delete the blobs the run uploaded at the end; `false` keeps them |
 
 stdout ends with exactly one JSON object; progress goes to stderr. Exit 0 only when every step passed and
@@ -63,14 +71,21 @@ both phases are under the limit. A failure prints `{"ok": false, "error": "..."}
  "grant_end_ok": true, "ended_http_status": 403, "nongrantee_http_status": 403,
  "tampered_grant_refused": true, "grant_without_end_refused": true, "renew_until_ms_accepted": true,
  "forged_entry_refused": true, "streams_read": 2, "database_id": "<64 hex>",
- "streams_steps": null, "blobs_seconds": 0.0, "blob_puts": [], "blob_file_stream": null,
+ "streams_steps": null, "blobs_seconds": 0.0, "blob_puts": [], "blob_gets_seconds": 0.0,
+ "blob_gets": [{"index": 0, "bytes": 47185920, "get_seconds": 0.0, "download_seconds": 0.0,
+   "attempts": [{"seconds": 0.0, "offset": 0, "received_bytes": 47185920, "outcome": "HTTP 200", "replaced": null}]}],
+ "range_get": {"status": 206, "start": 47184896, "bytes": 1024, "expected_bytes": 1024,
+   "content_range": "bytes 47184896-47185919/47185920", "expected_content_range": "bytes 47184896-47185919/47185920"},
+ "slow_download": null, "slow_upload": null, "blob_file_stream": null,
  "shared_trim": null, "cleanup": {"ok": true, "error": null, "blobs_dropped": 7, "released_bytes": 314572800,
  "databases": []}}
 ```
 
 `upload_seconds` covers the keys, the birth and the grants, the member's proposal, `blob.put` of every blob
 and `log.append` of the entries. `restore_seconds` covers `log.streams`, `log.read`, the signature and chain
-checks, and `blob.get` with the digest check of every blob. `scripts/relay_proofs/check_relay_probe.py`
+checks, and `blob.get` with the download of every blob to a file and its digest check. An attempt of a
+download is one connection: `offset` is the first byte it asked for, `replaced` says why a connection that
+had not failed was replaced (it was slow). `scripts/relay_proofs/check_relay_probe.py`
 reads the report in CI.
 
 ## Cleanup

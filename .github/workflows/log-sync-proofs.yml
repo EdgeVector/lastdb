@@ -12,8 +12,15 @@ name: Log sync proofs
 # `until_ms` (400), a grant with `renew_until_ms` (stored), forged entries handed to the node's `evaluate`,
 # ~300 MiB of blobs up and down (each phase under 60 s), `log/streams`, and the shared trim on a relay of the
 # probe's own that it restarts (the birth stays, a member is admitted after its grant entry is gone).
-# The presigned uploads go through `relay_transfer`, the node's own uploader, and the
-# report lists each blob's begin, PUT (every try) and commit time (`blob_puts`, in the job summary).
+# The presigned uploads and downloads go through `relay_transfer`, the node's own uploader and downloader, and the
+# report lists each blob's begin, PUT (every try) and commit time (`blob_puts`) and each blob's `blob.get` and
+# download time with every connection (`blob_gets`), in the job summary. Every run asks the store for a byte range of
+# one blob on its presigned GET and requires HTTP 206 (`range_get`): the request a download sends to continue.
+# On reference relays of the probe's own that slow their downloads it proves the downloader's slow rule
+# (`slow_download`): a connection under the floor is replaced and the download continues at its offset, a store that
+# ignores `Range` still yields the right file, and a link that is slow on every connection pays one replacement only.
+# The same for uploads (`slow_upload`): a connection that is slow from its start is replaced and the blob is sent
+# again, and a relay that reads every upload slowly costs one replacement, after which the verdict is remembered.
 # Job `log_sync_relay_timeout` proves the node RelayClient's ~30s
 # request timeout against a hung TCP peer. Job `relay_probe` then runs the same binary against the Exemem DEV relay,
 # with the same scope and the same relay URL as job `deployed_relay` (below): output `deployed` of job `scope`, and
@@ -177,12 +184,13 @@ jobs:
           export RELAY_URL="http://${ADDR}"
           export LASTDB_RELAY_PROBE_STREAMS=true
           export LASTDB_RELAY_PROBE_CLEANUP=false
-          # The shared trim step runs on a reference_relay of the probe's own, which it restarts.
+          # The shared trim step runs on a reference_relay of the probe's own, which it restarts. The slow
+          # download and slow upload steps run on five more, which slow their transfers.
           export LASTDB_RELAY_PROBE_RELAY_BIN="$PWD/target/release/reference_relay"
           export LASTDB_RELAY_PROBE_WORK_DIR="$OUT/work"
           ./target/release/relay_probe | tee "$OUT/reference.stdout"
           python3 scripts/relay_proofs/check_relay_probe.py "$OUT/reference.stdout" reference_relay \
-            --expect-streams --expect-trim
+            --expect-streams --expect-trim --expect-slow-download
           python3 scripts/relay_proofs/check_relay_process.py --stderr "$OUT/relay.stderr" \
             --expect-line 'route=log/streams status=200$' \
             --expect-line 'route=log/streams status=403$' \
@@ -222,7 +230,7 @@ jobs:
           {
             echo "## Relay probe"
             echo "Source: $GITHUB_SHA"
-            echo "Binary: relay_probe (LASTDB_RELAY_PROBE_BIN). Raw signed entries built with the node's wire code; no model of a database. Steps: signed append and read-back, a grant that ends (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no until_ms (400), a grant with renew_until_ms (stored), forged entries refused by the node's evaluate, ~300 MiB of blobs up and down, log/streams (steps streams_*), and on the reference relay the shared trim. No credentials."
+            echo "Binary: relay_probe (LASTDB_RELAY_PROBE_BIN). Raw signed entries built with the node's wire code; no model of a database. Steps: signed append and read-back, a grant that ends (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no until_ms (400), a grant with renew_until_ms (stored), forged entries refused by the node's evaluate, ~300 MiB of blobs up and down through relay_transfer (the node's uploader and downloader), a Range request on a presigned GET (206), log/streams (steps streams_*), and on the reference relay the shared trim and the slow download and slow upload steps (a slow connection is replaced; a download continues at its offset, an upload is sent again). No credentials."
             if [[ "${DEPLOYED}" != true ]]; then
               echo "Exemem relay: not run (this pull request changes no file of the personal sync or the relays; job scope, output deployed)."
             else
@@ -237,7 +245,7 @@ jobs:
             for f in reference exemem; do
               if [[ -f "${RUNNER_TEMP}/relay-probe/$f.stdout" ]]; then
                 echo
-                echo "### $f upload per blob"
+                echo "### $f upload and download per blob"
                 python3 scripts/relay_proofs/check_relay_probe.py "${RUNNER_TEMP}/relay-probe/$f.stdout" "$f" \
                   | sed -n 's/^blob: /- /p' || true
               fi

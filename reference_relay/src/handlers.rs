@@ -38,12 +38,26 @@ pub(crate) struct AppState {
     pub(crate) max_blob_bytes: Option<u64>,
     /// Proof only: read an upload body at most this many bytes a second.
     pub(crate) upload_bytes_per_second: Option<u64>,
+    /// Proof only: `upload_bytes_per_second` applies to this many large uploads, the first ones;
+    /// later ones are not slowed. `None` slows every one.
+    pub(crate) upload_slow_connections: Option<u64>,
+    /// Proof only: the large uploads counted against `upload_slow_connections`.
+    pub(crate) uploads_seen: std::sync::atomic::AtomicU64,
     /// Proof only: after this many bytes of an upload body, stop reading it.
     pub(crate) upload_stall_after: Option<u64>,
     /// Proof only: `close-once` drops the connection of the first large upload after part of its
     /// body; `400` answers every large upload with HTTP 400.
     pub(crate) upload_fault: Option<String>,
     pub(crate) upload_fault_done: std::sync::atomic::AtomicBool,
+    /// Proof only: send a large download at most this many bytes a second.
+    pub(crate) download_bytes_per_second: Option<u64>,
+    /// Proof only: `download_bytes_per_second` applies to this many large downloads, the first
+    /// ones; later ones are not slowed. `None` slows every one.
+    pub(crate) download_slow_connections: Option<u64>,
+    /// Proof only: the large downloads counted against `download_slow_connections`.
+    pub(crate) downloads_seen: std::sync::atomic::AtomicU64,
+    /// Proof only: answer a `Range` request with HTTP 200 and the whole file.
+    pub(crate) download_ignore_range: bool,
 }
 
 impl AppState {

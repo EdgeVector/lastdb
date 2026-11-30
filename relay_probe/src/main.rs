@@ -6,15 +6,19 @@
 //! builds raw signed entries with `mutation_log`, the node's own wire and signing code, and calls
 //! the relay at `RELAY_URL`. It keeps no model of a database and no rule of which entries count.
 //!
+//! The blobs go up and come back through `relay_transfer`, the uploader and the downloader that
+//! real nodes run, so the times and the tries it reports are those of the product.
+//!
 //! Steps: signed append and read-back with ~300 MiB of blobs (each phase under the time limit), a
 //! grant that ends at its `until_ms` (403 after), member roles (403), never-granted calls (403), a
 //! grant with a changed signature or no `until_ms` (400), a grant with `renew_until_ms` (stored),
 //! and forged entries handed to the node's `evaluate`. It prints one JSON object as the last
 //! stdout line. Progress goes to stderr. Exit 0 only when every step passed.
 //!
-//! Three further steps are opt-in: `LASTDB_RELAY_PROBE_STREAMS=true` proves `log.streams`,
+//! Further steps are opt-in: `LASTDB_RELAY_PROBE_STREAMS=true` proves `log.streams`,
 //! `LASTDB_RELAY_PROBE_BLOB_FILE_BYTES=<n>` proves a large file through the blob routes, and
-//! `LASTDB_RELAY_PROBE_RELAY_BIN=<reference_relay>` proves the shared trim on a relay of its own.
+//! `LASTDB_RELAY_PROBE_RELAY_BIN=<reference_relay>` proves the shared trim and the replacement of
+//! a slow download connection and of a slow upload connection, each on a relay of its own.
 //!
 //! Afterwards the run deletes the blobs it uploaded (`cleanup.rs`), also when a step failed, and
 //! reports it under `cleanup`. A failed cleanup fails the run without replacing the first error.
@@ -30,6 +34,8 @@ mod identity;
 mod ledger;
 mod readback;
 mod relay;
+mod slow_download;
+mod slow_upload;
 mod spawn;
 mod streams;
 mod transfer;
@@ -77,8 +83,9 @@ struct Cli {
     /// Delete the blobs this run uploaded once the steps end (`cleanup.rs`). `false` keeps them.
     #[arg(long, env = "LASTDB_RELAY_PROBE_CLEANUP", default_value_t = true, action = clap::ArgAction::Set)]
     cleanup: bool,
-    /// A `reference_relay` binary. With it the run also proves the shared trim (`trim.rs`) on a
-    /// relay process of its own, which it restarts.
+    /// A `reference_relay` binary. With it the run also proves the shared trim (`trim.rs`) and the
+    /// replacement of a slow download or upload connection (`slow_download.rs`,
+    /// `slow_upload.rs`) on relay processes of its own.
     #[arg(long, env = "LASTDB_RELAY_PROBE_RELAY_BIN")]
     relay_bin: Option<PathBuf>,
 }
@@ -187,7 +194,7 @@ async fn prove(
 
     let started = Instant::now();
     let client = RelayClient::new(relay_url, http, &reader, up.database_id, new_device_id());
-    let back = readback::read_back(&client, &up, concurrency).await?;
+    let back = readback::read_back(&client, &up, concurrency, work).await?;
     let restore_seconds = started.elapsed().as_secs_f64();
     eprintln!(
         "read back {} streams and {} blobs in {restore_seconds:.3}s",
@@ -206,11 +213,8 @@ async fn prove(
     forge::prove(birth, first)?;
 
     let (streams_steps, blob_file) = opt_in_steps(cli, http, relay_url, work, ledger).await?;
-    let mut shared_trim = None;
-    if let Some(relay_bin) = cli.relay_bin.as_deref() {
-        trim::prove(http, relay_bin, work).await?;
-        shared_trim = Some(true);
-    }
+    let range_get = readback::range_get(&client, &up).await?;
+    let (shared_trim, slow_download, slow_upload) = own_relay_steps(cli, http, work).await?;
 
     let limit = cli.limit_seconds;
     let (ok, error) = verdict(
@@ -242,6 +246,11 @@ async fn prove(
             "streams_steps": streams_steps,
             "blobs_seconds": up.blobs_seconds,
             "blob_puts": up.blob_puts,
+            "blob_gets_seconds": back.blobs_seconds,
+            "blob_gets": back.blob_gets,
+            "range_get": range_get,
+            "slow_download": slow_download,
+            "slow_upload": slow_upload,
             "blob_file_stream": blob_file,
             "shared_trim": shared_trim,
         }),
@@ -263,6 +272,23 @@ fn verdict(limit: f64, upload: f64, restore: f64, nongrantee: u16) -> (bool, Opt
     } else {
         (false, Some(format!("a phase took {limit}s or longer")))
     }
+}
+
+/// The steps on `reference_relay` processes of the probe's own (`--relay-bin`): the shared trim,
+/// and the reports of the slow download and the slow upload step. All `None` without the option.
+async fn own_relay_steps(
+    cli: &Cli,
+    http: &reqwest::Client,
+    work: &Path,
+) -> Result<(Option<bool>, Option<Value>, Option<Value>), String> {
+    let Some(relay_bin) = cli.relay_bin.as_deref() else {
+        return Ok((None, None, None));
+    };
+    trim::prove(http, relay_bin, work).await?;
+    let slow_download = slow_download::prove(http, relay_bin, work).await?;
+    // Last: it leaves this process with the verdict that its uplink is slow.
+    let slow_upload = slow_upload::prove(http, relay_bin, work).await?;
+    Ok((Some(true), Some(slow_download), Some(slow_upload)))
 }
 
 /// The opt-in steps: the step names of `log.streams`, and the large-file report.

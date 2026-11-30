@@ -463,7 +463,8 @@ the entry is appended).
   built against a `mutation_log` that has `SignedEntry::Snapshot`.
 - **Blob size.** One native file is one blob. The protocol sets no cap. Run files
   grow as the store compacts, and the node moves each file in one `blob.put` and
-  one `blob.get`, streamed, with no resume: a failed transfer restarts that file.
+  one `blob.get`, streamed. A failed upload restarts that file. A failed download
+  continues from the bytes it has (see "Continuing a download" below).
 
 ### No `lease` kind
 
@@ -493,6 +494,22 @@ URL and streams the GET response to disk, hashing as the bytes pass; the
 reference relay does the same on its side (it hashes the upload as it writes
 the staging file, and `blob.put` commit is a rename). Timeouts for such
 transfers must scale with the size, not use the 30-second request timeout.
+
+**Continuing a download.** A presigned GET may carry a `Range: bytes=<start>-` header that the
+relay did not name: the client sends it to continue a download on a new connection from the
+bytes it already holds, after a failed try or after it replaced a connection that was slow. A
+store that serves ranges answers 206 with a `Content-Range` that starts at `<start>`. A store
+that does not answers 200 with the whole blob, and the client starts the file over on that
+answer. So a relay must not sign a presigned GET in a way that forbids a `Range` header, and it
+loses nothing when its store ignores one. The client checks the SHA-256 of the whole file either
+way. Exemem's presigned GET signs `host` only, and the reference relay serves this one form of
+range. The relay probe asks for a range on every run and reports the answer (`range_get`). The
+rule that replaces a slow connection is the client's (`relay_transfer`,
+`SLOW_FLOOR_BYTES_PER_SECOND`): under 2 MiB a second over 5 seconds, at most twice in a download,
+and not again once a fresh connection was no faster. An upload cannot continue, so the client
+replaces an upload connection only when it is that slow in its first 5 seconds, and sends the
+blob again to the same presigned PUT; a relay's store must take a second PUT to an upload URL
+whose first PUT was abandoned, as it must after a connection that closed.
 
 **Who verifies the upload.** The relay does not read a large upload to check it. The
 `blob.put` begin answer names the presigned PUT in `upload` with `headers` that include
@@ -685,7 +702,7 @@ platform set that number. Once brain text moved into ~44 KB entries, every full
 | 410 | `trimmed` | `log.read` starts at an entry that `log.trim` dropped |
 | 426 | `upgrade_required` | `request.protocol` |
 | 429 | `rate_limited` | quota / rate limits (publisher-billed) |
-| 500 | `unavailable` | unknown or service Dynamo errors; retry (same as 429) |
+| 500 | `unavailable` | unknown or service Dynamo errors, or the relay could not reach its object store; retry (same as 429) |
 
 Relay grant refusals use **403** `forbidden` (spam/cost gate), not AcceptEntry. A 500
 `unavailable` is not a chain conflict and is not final.

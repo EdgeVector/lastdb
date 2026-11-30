@@ -10,25 +10,38 @@ pub struct SpawnedRelay {
     child: Option<Child>,
     data_dir: PathBuf,
     relay_bin: PathBuf,
+    /// Further options of the relay (its proof faults), kept across a restart.
+    options: Vec<String>,
 }
 
 impl SpawnedRelay {
     /// Spawn `reference_relay --listen 127.0.0.1:0 --data-dir DIR`.
     pub fn spawn(relay_bin: &Path, data_dir: PathBuf) -> Result<Self, String> {
+        Self::spawn_with(relay_bin, data_dir, &[])
+    }
+
+    /// [`Self::spawn`] with further options, for example `--download-bytes-per-second 262144`.
+    pub fn spawn_with(
+        relay_bin: &Path,
+        data_dir: PathBuf,
+        options: &[&str],
+    ) -> Result<Self, String> {
         std::fs::create_dir_all(&data_dir).map_err(|e| format!("relay data-dir: {e}"))?;
-        let (child, addr) = start(relay_bin, &data_dir)?;
+        let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+        let (child, addr) = start(relay_bin, &data_dir, &options)?;
         Ok(Self {
             base_url: format!("http://{addr}"),
             child: Some(child),
             data_dir,
             relay_bin: relay_bin.to_owned(),
+            options,
         })
     }
 
     /// Stop the relay and start it again on the same data directory.
     pub fn restart(&mut self) -> Result<(), String> {
         self.stop();
-        let (child, addr) = start(&self.relay_bin, &self.data_dir)?;
+        let (child, addr) = start(&self.relay_bin, &self.data_dir, &self.options)?;
         self.child = Some(child);
         self.base_url = format!("http://{addr}");
         Ok(())
@@ -49,12 +62,13 @@ impl Drop for SpawnedRelay {
     }
 }
 
-fn start(relay_bin: &Path, data_dir: &Path) -> Result<(Child, String), String> {
+fn start(relay_bin: &Path, data_dir: &Path, options: &[String]) -> Result<(Child, String), String> {
     let mut child = Command::new(relay_bin)
         .arg("--listen")
         .arg("127.0.0.1:0")
         .arg("--data-dir")
         .arg(data_dir)
+        .args(options)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

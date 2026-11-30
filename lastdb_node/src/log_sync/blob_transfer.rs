@@ -6,18 +6,17 @@
 //! bytes pass, and renames it into place only when the size and SHA-256 match.
 //! Memory use does not depend on the size of the blob.
 //!
-//! A transfer fails when the connection stalls, not when it is slow (see [`relay_transfer`],
-//! the one uploader of the node and the relay probe).
+//! A transfer fails when the connection stalls, not when it is slow. A download also replaces a
+//! connection that trickles and continues at the same byte (see [`relay_transfer`], the one
+//! uploader and the one downloader of the node and the relay probe).
 
 mod download;
 mod reclaim;
 mod url_guard;
 
 pub(super) use reclaim::{Dropped, HeadAt, DROP_BATCH, DROP_HEADS};
+pub(super) use relay_transfer::describe;
 use relay_transfer::UploadSource;
-pub(super) use relay_transfer::{
-    describe, is_retryable_store_status, upload_backoff, UPLOAD_TRIES,
-};
 
 use std::path::Path;
 use std::sync::Arc;
@@ -170,8 +169,9 @@ impl RelayClient {
                 outcome = %attempt.outcome,
                 seconds = attempt.seconds,
                 sent_bytes = attempt.sent_bytes,
+                replaced = attempt.replaced.as_deref().unwrap_or("no"),
                 tried,
-                "blob upload got a transient store status or no answer; sending the blob again"
+                "blob upload got a transient store status or no answer, or its connection was slow from the start; sending the blob again"
             );
         };
         let uploaded =

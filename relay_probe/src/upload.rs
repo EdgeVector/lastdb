@@ -72,11 +72,7 @@ impl PutBlob {
             "begin_seconds": self.timing.begin_seconds,
             "put_seconds": self.timing.put_seconds,
             "commit_seconds": self.timing.commit_seconds,
-            "attempts": self.timing.attempts.iter().map(|attempt| json!({
-                "seconds": attempt.seconds,
-                "sent_bytes": attempt.sent_bytes,
-                "outcome": attempt.outcome,
-            })).collect::<Vec<_>>(),
+            "attempts": crate::transfer::put_attempts_json(&self.timing.attempts),
         })
     }
 }

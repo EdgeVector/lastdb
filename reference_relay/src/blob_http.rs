@@ -11,7 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
 use serde::Deserialize;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::error::ApiResult;
 use crate::handlers::AppState;
@@ -21,7 +21,8 @@ use crate::store::now_ms;
 /// Bytes read from disk per chunk of a download.
 const CHUNK_BYTES: usize = 64 * 1024;
 
-/// The smallest upload that `--upload-bytes-per-second` and `--upload-stall-after` apply to.
+/// The smallest upload that `--upload-bytes-per-second` and `--upload-stall-after` apply to, and
+/// the smallest download that `--download-bytes-per-second` applies to.
 const PROOF_MIN_BYTES: u64 = 256 * 1024;
 
 #[derive(Deserialize)]
@@ -49,7 +50,14 @@ pub(crate) async fn blob_upload(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
         .is_some_and(|length| length >= PROOF_MIN_BYTES);
-    let rate = state.upload_bytes_per_second.filter(|_| large);
+    // The first `upload_slow_connections` large uploads (every one when it is not set) are read
+    // at `upload_bytes_per_second`.
+    let rate = state.upload_bytes_per_second.filter(|_| {
+        large
+            && state
+                .upload_slow_connections
+                .is_none_or(|slow| state.uploads_seen.fetch_add(1, Ordering::SeqCst) < slow)
+    });
     let stall_after = state.upload_stall_after.filter(|_| large);
     let mut close_after = None;
     match state.upload_fault.as_deref() {
@@ -101,27 +109,97 @@ async fn pace_chunk(
     chunk
 }
 
-/// `GET {BLOB_BYTES_PATH}/{database_id}/{sha256}`: the file is streamed from disk.
+/// `GET {BLOB_BYTES_PATH}/{database_id}/{sha256}`: the file is streamed from disk. A
+/// `Range: bytes=<start>-` header is honoured the way an object store does: HTTP 206 with the
+/// bytes from `start` on and a `Content-Range`, or 416 when `start` is at or past the end.
 pub(crate) async fn blob_bytes(
     State(state): State<Arc<AppState>>,
     Path((database_id, sha256)): Path<(String, String)>,
     Query(q): Query<SignedQuery>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
     presign::check_get(&state.secret, &database_id, &sha256, q.e, &q.s, now_ms())?;
-    let (file, len) = {
+    let (mut file, len) = {
         let _blob_guard = state.blob_lock.lock().await;
         state.store.open_blob(&database_id, &sha256).await?
     };
-    let chunks = futures::stream::unfold(file, read_chunk);
-    Ok((
-        StatusCode::OK,
+    let asked = range_start(&headers).filter(|_| !state.download_ignore_range);
+    let large = len >= PROOF_MIN_BYTES;
+    // Proof only: the first `download_slow_connections` large downloads (every one when it is not
+    // set) are sent at `download_bytes_per_second`.
+    let rate = state.download_bytes_per_second.filter(|_| {
+        large
+            && state
+                .download_slow_connections
+                .is_none_or(|slow| state.downloads_seen.fetch_add(1, Ordering::SeqCst) < slow)
+    });
+    let start = match asked {
+        Some(start) if start >= len => {
+            return Ok((
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(header::CONTENT_RANGE, format!("bytes */{len}"))],
+            )
+                .into_response());
+        }
+        Some(start) => {
+            file.seek(std::io::SeekFrom::Start(start))
+                .await
+                .map_err(|_| crate::error::ApiError::not_found("blob.sha256"))?;
+            start
+        }
+        None => 0,
+    };
+    let status = if asked.is_some() {
+        StatusCode::PARTIAL_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    eprintln!(
+        "relay download_status={} download_start={start} download_bytes={}",
+        status.as_u16(),
+        len - start
+    );
+    let chunks =
+        futures::stream::unfold(file, read_chunk).then(move |chunk| pace_download(chunk, rate));
+    let mut response = (
+        status,
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
-            (header::CONTENT_LENGTH, len.to_string()),
+            (header::CONTENT_LENGTH, (len - start).to_string()),
+            (header::ACCEPT_RANGES, "bytes".to_owned()),
         ],
         Body::from_stream(chunks),
     )
-        .into_response())
+        .into_response();
+    if asked.is_some() {
+        if let Ok(value) = format!("bytes {start}-{}/{len}", len - 1).parse() {
+            response.headers_mut().insert(header::CONTENT_RANGE, value);
+        }
+    }
+    Ok(response)
+}
+
+/// The `<start>` of a `Range: bytes=<start>-` header. Any other form is not a range this
+/// stand-in serves, so the whole file is sent, as HTTP permits.
+fn range_start(headers: &HeaderMap) -> Option<u64> {
+    let value = headers.get(header::RANGE)?.to_str().ok()?;
+    value
+        .trim()
+        .strip_prefix("bytes=")?
+        .strip_suffix('-')?
+        .parse()
+        .ok()
+}
+
+async fn pace_download(
+    chunk: Result<Bytes, std::io::Error>,
+    rate: Option<u64>,
+) -> Result<Bytes, std::io::Error> {
+    if let (Ok(bytes), Some(rate)) = (&chunk, rate.filter(|rate| *rate > 0)) {
+        let millis = bytes.len() as u64 * 1000 / rate;
+        tokio::time::sleep(std::time::Duration::from_millis(millis)).await;
+    }
+    chunk
 }
 
 async fn read_chunk(

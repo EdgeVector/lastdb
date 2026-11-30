@@ -1,6 +1,8 @@
 //! Relay client: OpenAPI `nodeSignature` over `log.*` and `blob.*`. The presigned transfers go
-//! through [`relay_transfer`], the node's own uploader, so this probe measures what users run.
+//! through [`relay_transfer`], the node's own uploader and downloader, so this probe measures
+//! what users run.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,15 +12,16 @@ use base64::Engine as _;
 use bytes::Bytes;
 use mutation_log::{DatabaseId, DeviceId, SignedEntry};
 use relay_protocol::{
-    headers, BlobGet, BlobGetRequest, BlobPut, BlobPutRequest, BlobPutStage, Endpoint, LogAppend,
-    LogAppendRequest, LogRead, LogReadRequest, LogStreams, LogStreamsRequest, LogTrim,
-    LogTrimAnswer, LogTrimRequest, ReadItem,
+    headers, BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutRequest, BlobPutStage,
+    Endpoint, LogAppend, LogAppendRequest, LogRead, LogReadRequest, LogStreams, LogStreamsRequest,
+    LogTrim, LogTrimAnswer, LogTrimRequest, ReadItem,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::identity::{nonce_hex, now_ms, Actor};
-pub use crate::transfer::BlobPutTiming;
+use crate::transfer;
+pub use crate::transfer::{BlobGetTiming, BlobPutTiming};
 
 const ATTEMPTS: u32 = 4;
 const APPEND_BATCH: usize = 90;
@@ -219,7 +222,12 @@ impl RelayClient {
         let upload = begin.upload.ok_or("blob.put begin has no upload.url")?;
         let put_started = Instant::now();
         let attempts = self
-            .upload(&upload.url, &upload.headers, body, size)
+            .upload(
+                &upload.url,
+                &upload.headers,
+                &relay_transfer::UploadSource::Bytes(body),
+                size,
+            )
             .await?;
         let put_seconds = put_started.elapsed().as_secs_f64();
         let commit_started = Instant::now();
@@ -233,19 +241,40 @@ impl RelayClient {
         })
     }
 
-    /// `blob.get` then presigned download.
-    pub async fn blob_get(&self, sha256: &str, expect_size: u64) -> Result<Bytes, String> {
-        let request = BlobGetRequest {
-            database_id: self.database_hex.clone(),
-            sha256: sha256.to_owned(),
-        };
-        let meta = self.call::<BlobGet>(&request).await?;
+    /// `blob.get`, then the presigned download into the file `dest` through the node's downloader
+    /// ([`transfer::download_file`]). `dest` holds the blob, checked against `expect_size` and
+    /// `sha256`, when this returns `Ok`.
+    pub async fn blob_get(
+        &self,
+        sha256: &str,
+        expect_size: u64,
+        dest: &Path,
+    ) -> Result<BlobGetTiming, String> {
+        let started = Instant::now();
+        let meta = self.blob_get_meta(sha256).await?;
+        let get_seconds = started.elapsed().as_secs_f64();
         if meta.bytes != expect_size {
             return Err(format!(
                 "blob.get size differs from the uploaded blob for {sha256}"
             ));
         }
-        self.download(&meta.url, &meta.headers).await
+        let download_started = Instant::now();
+        let attempts =
+            transfer::download_file(&meta.url, &meta.headers, sha256, expect_size, dest).await?;
+        Ok(BlobGetTiming {
+            get_seconds,
+            download_seconds: download_started.elapsed().as_secs_f64(),
+            attempts,
+        })
+    }
+
+    /// The answer of `blob.get`: the presigned URL of the blob, its headers and its length.
+    pub(crate) async fn blob_get_meta(&self, sha256: &str) -> Result<BlobGetAnswer, String> {
+        let request = BlobGetRequest {
+            database_id: self.database_hex.clone(),
+            sha256: sha256.to_owned(),
+        };
+        self.call::<BlobGet>(&request).await
     }
 
     /// Send `request` to the route of `E` and parse its 200 answer, retrying a transport failure,
