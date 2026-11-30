@@ -47,17 +47,6 @@ pub(crate) fn receiver_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
         .ok_or(ShareCacheError::Unavailable)
 }
 
-/// The directory of the replica store of `id`. Nothing is created.
-pub(crate) fn replica_dir(home: &Path, id: &Id) -> Result<PathBuf> {
-    let home = home
-        .canonicalize()
-        .map_err(|_| ShareCacheError::Unavailable)?;
-    Ok(home
-        .join(MANAGED_SHARE_DIRECTORY)
-        .join(id.as_str())
-        .join(REPLICA))
-}
-
 /// What the one open needs of the received database `share`: the folder of its replica,
 /// the read key of its link and the owner the link names. `None` for a registration that
 /// is not on the signed log, and for one whose replica may not open yet: an open must not
@@ -105,7 +94,7 @@ pub(crate) fn entries(home: &Path) -> Result<Vec<Listed>> {
 }
 
 /// Content key for a received open-link registration.
-pub(crate) fn content_material(home: &Path, id: &Id) -> Result<Zeroizing<[u8; 32]>> {
+fn content_material(home: &Path, id: &Id) -> Result<Zeroizing<[u8; 32]>> {
     let cache = ShareCache::open_managed(home, false)?.ok_or(ShareCacheError::Unavailable)?;
     let entry = cache.entry(id, false)?;
     let _pointer = entry.lock(Lock::PointerRead)?;

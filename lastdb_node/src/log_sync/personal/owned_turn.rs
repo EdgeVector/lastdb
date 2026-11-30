@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use mutation_log::{entry_hash, NodeKey};
+use mutation_log::NodeKey;
 
 use super::{catch_up, cited, engine, is_unborn_403, member_birth, Ctx, SyncDatabase};
 use crate::host::Host;
@@ -22,8 +22,11 @@ pub(in crate::log_sync) async fn owned_turn(
 ) -> Result<(), String> {
     let lock = engine::turn_lock(&host.home, database_id);
     let _turn = lock.lock().await;
-    let store = crate::log_sync::sync_store(host, database_id)
+    let database = host
+        .databases
+        .get(database_id)
         .ok_or("this shared database is not open on this node")?;
+    let store = Arc::clone(&database.store);
     let author = crate::database_author::of(&host.home, database_id)
         .ok_or("this shared database does not sign its writes on this node")?;
     // The store keeps the birth this device minted as a replica keeps it: its row
@@ -40,10 +43,7 @@ pub(in crate::log_sync) async fn owned_turn(
             Err(error) => return Err(error),
         }
     };
-    // A device that joined the database signs once it holds the birth.
-    let hash = entry_hash(&birth).map_err(|error| error.to_string())?;
-    author.bind_birth(hash, birth.header().lamport);
-    let target = Arc::new(SyncDatabase::owned(host, database_id, store, birth)?);
+    let target = Arc::new(SyncDatabase::of(host, &database, birth)?);
     // A database with a catch-up mark runs no turn, but for the last step of the catch-up.
     let ctx = Ctx {
         host,
@@ -59,35 +59,4 @@ pub(in crate::log_sync) async fn owned_turn(
         catch_up::note_behind(host, database_id);
     }
     turned
-}
-
-/// The startup step of the shared database `database_id` this node owns (`catch_up::start`),
-/// before the node serves. Nothing runs while this device does not hold the birth: a device
-/// that joined the database learns it in its first turn.
-pub(super) async fn owned_start(
-    host: &Host,
-    client: &RelayClient,
-    database_id: &str,
-    ask: &mut bool,
-) -> Result<(), String> {
-    let lock = engine::turn_lock(&host.home, database_id);
-    let _turn = lock.lock().await;
-    let store = crate::log_sync::sync_store(host, database_id)
-        .ok_or("this shared database is not open on this node")?;
-    let author = crate::database_author::of(&host.home, database_id)
-        .ok_or("this shared database does not sign its writes on this node")?;
-    let held = match author.birth_entry() {
-        Some(minted) => Some(minted.clone()),
-        None => cited::birth(&store).await?,
-    };
-    let Some(birth) = held else {
-        return Ok(());
-    };
-    let hash = entry_hash(&birth).map_err(|error| error.to_string())?;
-    author.bind_birth(hash, birth.header().lamport);
-    let target = Arc::new(SyncDatabase::owned(host, database_id, store, birth)?);
-    let place = catch_up::Place {
-        store: crate::host::owned::Tables::data_dir(&host.home, database_id),
-    };
-    Box::pin(catch_up::start(host, client, target, &place, ask)).await
 }

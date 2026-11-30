@@ -3,43 +3,32 @@
 
 use std::sync::Arc;
 
-use super::owned_turn::owned_start;
-use super::{catch_up, cited, engine, SyncDatabase};
+use super::database::held_birth;
+use super::{catch_up, engine, SyncDatabase};
+use crate::host::databases::Database;
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
-use crate::registered_share::RegisteredShare;
 
-/// The startup step of the personal database (`catch_up::start`), before the node serves.
-async fn personal_start(host: &Host, client: &RelayClient, ask: &mut bool) -> Result<(), String> {
-    let target = Arc::new(SyncDatabase::personal(host)?);
-    let lock = engine::turn_lock(&host.home, &target.database_id);
-    let _turn = lock.lock().await;
-    let place = catch_up::Place {
-        store: host.home.join("data"),
-    };
-    Box::pin(catch_up::start(host, client, target, &place, ask)).await
-}
-
-/// The startup step of a shared database this node received (`catch_up::start`), before the
-/// node serves. Nothing runs before the replica holds the birth: its first turn learns it.
-async fn member_start(
+/// The startup step of one database of the table (`catch_up::start`), before the node serves
+/// it. Nothing runs while this node does not hold the birth of the database: its first turn
+/// learns it. Nothing runs for a store that does not capture its writes: it has no stream.
+async fn start(
     host: &Host,
     client: &RelayClient,
-    share: &RegisteredShare,
+    database: &Database,
     ask: &mut bool,
 ) -> Result<(), String> {
-    let lock = engine::turn_lock(&host.home, share.id.as_str());
+    let lock = engine::turn_lock(&host.home, &database.id);
     let _turn = lock.lock().await;
-    let Ok(store) = crate::registered_share::receiver_store(host, &share.id) else {
+    if !database.store.db_ops().native_runtime().captures_accepted() {
+        return Ok(());
+    }
+    let Some(birth) = held_birth(host, database).await? else {
         return Ok(());
     };
-    let Some(birth) = cited::birth(&store).await? else {
-        return Ok(());
-    };
-    let target = Arc::new(SyncDatabase::member(host, share, store, birth)?);
+    let target = Arc::new(SyncDatabase::of(host, database, birth)?);
     let place = catch_up::Place {
-        store: crate::registered_share::replica_dir(&host.home, &share.id)
-            .map_err(|error| error.to_string())?,
+        store: database.folder.clone(),
     };
     Box::pin(catch_up::start(host, client, target, &place, ask)).await
 }
@@ -54,13 +43,9 @@ pub(in crate::log_sync) async fn start_joined(
 ) {
     // Only the mark starts the catch-up here: the relay is not asked again.
     let mut ask = false;
-    let received = crate::registered_share::resolve(&host.home, database_id)
-        .ok()
-        .flatten()
-        .filter(|share| share.signed_log);
-    let started = match &received {
-        Some(share) => member_start(host, client, share, &mut ask).await,
-        None => owned_start(host, client, database_id, &mut ask).await,
+    let started = match host.databases.get(database_id) {
+        Some(database) => start(host, client, &database, &mut ask).await,
+        None => Err("its store is not open on this node".to_owned()),
     };
     if let Err(error) = started {
         tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "a database this node joined did not adopt its snapshot");
@@ -72,36 +57,20 @@ pub(in crate::log_sync) async fn start_joined(
 /// with a mark, and the ones the relay says are behind. The node calls it when it starts,
 /// before it serves, so no request sees a store being replaced. A database that cannot catch
 /// up now keeps its store and its mark, and the node serves it as it is. Every database that is
-/// behind is prepared in this one pass, so one restart in place moves all of them in.
+/// behind is prepared in this one pass over the table, so one restart in place moves all of
+/// them in. The pass starts with the default database, so a relay that stops answering is
+/// asked about that one first.
 pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &RelayClient) {
     let mut ask = true;
-    let captures = host
-        .default_store()
-        .is_ok_and(|store| store.db_ops().native_runtime().captures_accepted());
-    if captures {
-        if let Err(error) = personal_start(host, client, &mut ask).await {
-            tracing::warn!(target: "lastdbd::log_sync", %error, "the personal database did not catch up at start");
-        }
-        catch_up::settle(host, host.owned.default_id());
-    }
-    let owned = crate::host::owned::registered_databases(&host.home)
-        .into_iter()
-        .filter(|database| !database.default)
-        .filter(|database| mutation_log::DatabaseId::from_hex(&database.id).is_ok());
-    for database in owned {
-        if let Err(error) = owned_start(host, client, &database.id, &mut ask).await {
-            tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "an owned shared database did not catch up at start");
-        }
-        catch_up::settle(host, &database.id);
-    }
-    let shares = crate::registered_share::list(&host.home).unwrap_or_default();
-    for share in shares {
-        if !share.signed_log || mutation_log::DatabaseId::from_hex(share.id.as_str()).is_err() {
+    let mut databases = host.databases.all();
+    databases.sort_by_key(|database| database.id != host.owned.default_id());
+    for database in databases {
+        if mutation_log::DatabaseId::from_hex(&database.id).is_err() {
             continue;
         }
-        if let Err(error) = member_start(host, client, &share, &mut ask).await {
-            tracing::warn!(target: "lastdbd::log_sync", id = %share.id.as_str(), %error, "a received database did not catch up at start");
+        if let Err(error) = start(host, client, &database, &mut ask).await {
+            tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "a database did not catch up at start");
         }
-        catch_up::settle(host, share.id.as_str());
+        catch_up::settle(host, &database.id);
     }
 }

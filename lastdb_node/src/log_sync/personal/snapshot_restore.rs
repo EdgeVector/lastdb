@@ -25,7 +25,7 @@ use mutation_log::{DatabaseId, DeviceId, NodeKey, SnapshotThrough};
 use super::snapshot_entry::{read_verified_head, SnapshotStream};
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::{self as manifest, Manifest, MANIFEST_LIMIT};
-use super::{birth_of, Ctx};
+use super::Ctx;
 use crate::host::cloud_sync::SnapshotState;
 use crate::log_sync::chain_author::AuthorIdentity;
 use crate::log_sync::device;
@@ -94,7 +94,7 @@ pub async fn install_newest_snapshot(
         node_key,
         device_id,
     };
-    let (_, _, birth_hash) = birth_of(seed, &identity)?;
+    let (_, _, birth_hash) = crate::database_birth::personal(seed, &identity)?;
     let snapshot_device = DeviceId::from_bytes(personal_identity::snapshot_device(seed));
     let snapshot_device_hex = snapshot_device.to_hex();
     let stream = SnapshotStream {

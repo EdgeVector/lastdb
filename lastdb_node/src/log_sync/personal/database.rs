@@ -1,16 +1,17 @@
 //! The store and identities selected for a sync turn and its background work.
-use super::birth_of;
+use crate::host::databases::{Database, KeySource};
 use crate::host::owned;
 use crate::host::Host;
 use crate::log_sync::chain_author::{self, AuthorIdentity};
 use crate::personal_identity;
 use crate::personal_seal::Sealer;
-use crate::registered_share::RegisteredShare;
 use cloud_backup_protocol::{AccountId, CloudScope, DecimalU64};
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::UploadIdentity;
 use fold_db::storage::disk_pack::PackRuntime;
-use mutation_log::{entry_hash, AcceptedMeta, DatabaseId, DeviceId, EntryHash, SignedEntry};
+use mutation_log::{
+    entry_hash, AcceptedMeta, DatabaseId, DeviceId, EntryHash, NodeKey, SignedEntry,
+};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -31,7 +32,7 @@ pub(in crate::log_sync) struct SyncDatabase {
     pub(in crate::log_sync) own_stream: String,
     pub(in crate::log_sync) sealer: Sealer,
     /// The birth entry. It is the same on every device. A device uploads it
-    /// when the relay lacks it, and every personal entry cites it.
+    /// when the relay lacks it, and every entry cites it.
     pub(in crate::log_sync) birth_entry: SignedEntry,
     pub(in crate::log_sync) birth: AcceptedMeta,
     pub(in crate::log_sync) birth_hash: EntryHash,
@@ -61,84 +62,89 @@ fn upload_identity(
     }))
 }
 
+/// What the key source of a database gives its sync: the key that must have signed the
+/// birth, the key that seals its entries, and the stream of its `snapshot` entries. These are
+/// data of the database. Every step of the sync is the same for every key source.
+struct Keys {
+    owner: NodeKey,
+    sealer: Sealer,
+    snapshot_device: DeviceId,
+}
+
+fn keys_of(
+    database: &Database,
+    id: DatabaseId,
+    seed: &[u8; 32],
+    node: NodeKey,
+    birth_device: DeviceId,
+) -> Result<Keys, String> {
+    let shared = || crate::database_birth::shared_snapshot_device(birth_device, &database.id);
+    Ok(match &database.keys {
+        KeySource::NodeSeed => {
+            if personal_identity::database_id(seed) != database.id {
+                return Err("this database id is not the one of the recovery phrase".into());
+            }
+            Keys {
+                owner: node,
+                sealer: Sealer::for_node_seed(seed)?,
+                snapshot_device: DeviceId::from_bytes(personal_identity::snapshot_device(seed)),
+            }
+        }
+        KeySource::SeedAndId => Keys {
+            owner: node,
+            sealer: Sealer::for_read_key(id, owned::content_encryption_key(seed, &database.id)?),
+            // The snapshot stream is another stream of the owner, named from the birth
+            // device.
+            snapshot_device: shared(),
+        },
+        KeySource::Link { key, owner } => Keys {
+            owner: *owner,
+            sealer: Sealer::for_read_key(id, key.clone()),
+            snapshot_device: shared(),
+        },
+    })
+}
+
 impl SyncDatabase {
-    pub(in crate::log_sync) fn personal(host: &Host) -> Result<Self, String> {
-        let seed = Zeroizing::new(host.keypair.secret_key_bytes());
-        let database_id = personal_identity::database_id(&seed);
-        let store = host.default_store()?;
-        if host.owned.default_id() != database_id {
-            return Err("the personal database id is not the one of the recovery phrase".into());
-        }
-        let database = DatabaseId::from_hex(&database_id).map_err(|_| "database id is not hex")?;
-        let identity =
-            chain_author::identity_of(host).map_err(|error| error.reply().message.to_owned())?;
-        let birth_device = DeviceId::from_bytes(personal_identity::birth_device(&seed));
-        let (birth_entry, birth, birth_hash) = birth_of(&seed, &identity)?;
-        let snapshot_device = DeviceId::from_bytes(personal_identity::snapshot_device(&seed));
-        let node_hex = identity.node_key.to_hex();
-        let device_hex = identity.device_id.to_hex();
-        let upload = upload_identity(&database_id, &node_hex, &device_hex)?;
-        Ok(Self {
-            runtime: store.db_ops().native_runtime(),
-            store,
-            sealer: Sealer::for_node_seed(&seed)?,
-            publisher_hex: birth_entry.header().node_key.to_hex(),
-            birth_device_hex: birth_device.to_hex(),
-            snapshot_device,
-            snapshot_device_hex: snapshot_device.to_hex(),
-            own_stream: format!("{node_hex}:{device_hex}"),
-            database_id,
-            database,
-            identity,
-            node_hex,
-            device_hex,
-            birth_entry,
-            birth,
-            birth_hash,
-            upload,
-        })
-    }
-
-    /// A shared database this node owns, in `store`. Its store signs every write, grant
-    /// and decision on this device's stream, and `birth_entry` is on a stream of its own:
-    /// the one this device minted, or the one a device that joined it learned.
-    pub(in crate::log_sync) fn owned(
+    /// The database `database` of the table of the node, with the birth `birth_entry` its
+    /// store or its author holds. Every database is built here. The birth must be signed by
+    /// the owner that the key source names: this node's key, or the key a link named.
+    pub(in crate::log_sync) fn of(
         host: &Host,
-        database_id: &str,
-        store: Arc<FoldDB>,
+        database: &Database,
         birth_entry: SignedEntry,
     ) -> Result<Self, String> {
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
-        let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
+        let id = DatabaseId::from_hex(&database.id).map_err(|_| "database id is not hex")?;
         let identity =
             chain_author::identity_of(host).map_err(|error| error.reply().message.to_owned())?;
-        if birth_entry.header().node_key != identity.node_key {
-            return Err("this node is not the publisher of this database".into());
+        let birth_device = birth_entry.header().device_id;
+        let keys = keys_of(database, id, &seed, identity.node_key, birth_device)?;
+        if birth_entry.header().node_key != keys.owner {
+            return Err("the birth of this database does not name its owner".into());
         }
         let birth_hash = entry_hash(&birth_entry).map_err(|error| error.to_string())?;
+        // The author of the store cites the birth in every entry it signs. A device that
+        // joined the database signs once it holds the birth.
+        if let Some(author) = crate::database_author::of(&host.home, &database.id) {
+            author.bind_birth(birth_hash, birth_entry.header().lamport);
+        }
         let birth = AcceptedMeta::of(birth_entry.clone(), true);
-        // The birth device names the stream that holds only the birth. The snapshot
-        // stream is another stream of the owner, named from it.
-        let birth_device = birth_entry.header().device_id;
-        let snapshot_device =
-            crate::database_birth::shared_snapshot_device(birth_device, database_id);
         let node_hex = identity.node_key.to_hex();
         let device_hex = identity.device_id.to_hex();
-        let upload = upload_identity(database_id, &node_hex, &device_hex)?;
+        let upload = upload_identity(&database.id, &node_hex, &device_hex)?;
+        let store = Arc::clone(&database.store);
         Ok(Self {
-            sealer: Sealer::for_read_key(
-                database,
-                owned::content_encryption_key(&seed, database_id)?,
-            ),
-            publisher_hex: node_hex.clone(),
+            sealer: keys.sealer,
+            publisher_hex: keys.owner.to_hex(),
             birth_device_hex: birth_device.to_hex(),
-            snapshot_device,
-            snapshot_device_hex: snapshot_device.to_hex(),
+            snapshot_device: keys.snapshot_device,
+            snapshot_device_hex: keys.snapshot_device.to_hex(),
             own_stream: format!("{node_hex}:{device_hex}"),
             runtime: store.db_ops().native_runtime(),
             store,
-            database_id: database_id.to_owned(),
-            database,
+            database_id: database.id.clone(),
+            database: id,
             identity,
             node_hex,
             device_hex,
@@ -148,54 +154,26 @@ impl SyncDatabase {
             upload,
         })
     }
+}
 
-    /// A shared database this node received, in its replica store. The birth is
-    /// the one the replica learned (`member_birth`); it must name the owner the
-    /// invitation named. Entries open with the read key of the invitation.
-    pub(in crate::log_sync) fn member(
-        host: &Host,
-        share: &RegisteredShare,
-        store: Arc<FoldDB>,
-        birth_entry: SignedEntry,
-    ) -> Result<Self, String> {
-        let database_id = share.id.as_str();
-        let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
-        let publisher_hex = share.publisher.as_str().to_owned();
-        if birth_entry.header().node_key.to_hex() != publisher_hex {
-            return Err("the birth of this database does not name its publisher".into());
-        }
+/// The birth of `database` that this node holds: the one the author of its store minted,
+/// the one the node seed gives when the keys of the store come from the seed alone, or the
+/// row its store keeps. `None` while this node did not learn it from the relay yet.
+pub(in crate::log_sync) async fn held_birth(
+    host: &Host,
+    database: &Database,
+) -> Result<Option<SignedEntry>, String> {
+    let minted = crate::database_author::of(&host.home, &database.id)
+        .and_then(|author| author.birth_entry().cloned());
+    if minted.is_some() {
+        return Ok(minted);
+    }
+    if matches!(database.keys, KeySource::NodeSeed) {
+        let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         let identity =
             chain_author::identity_of(host).map_err(|error| error.reply().message.to_owned())?;
-        let read_key = crate::registered_share::content_material(&host.home, &share.id)
-            .map_err(|_| "the read key of this shared database is not on this node".to_owned())?;
-        let birth_hash = entry_hash(&birth_entry).map_err(|error| error.to_string())?;
-        let birth = AcceptedMeta::of(birth_entry.clone(), true);
-        let birth_device = birth_entry.header().device_id;
-        // The member reads the owner's snapshot from this stream when it restores, and
-        // does not read it as an ordinary stream.
-        let snapshot_device =
-            crate::database_birth::shared_snapshot_device(birth_device, database_id);
-        let node_hex = identity.node_key.to_hex();
-        let device_hex = identity.device_id.to_hex();
-        let upload = upload_identity(database_id, &node_hex, &device_hex)?;
-        Ok(Self {
-            sealer: Sealer::for_read_key(database, read_key),
-            publisher_hex,
-            birth_device_hex: birth_device.to_hex(),
-            snapshot_device,
-            snapshot_device_hex: snapshot_device.to_hex(),
-            own_stream: format!("{node_hex}:{device_hex}"),
-            runtime: store.db_ops().native_runtime(),
-            store,
-            database_id: database_id.to_owned(),
-            database,
-            identity,
-            node_hex,
-            device_hex,
-            birth_entry,
-            birth,
-            birth_hash,
-            upload,
-        })
+        let (birth, _, _) = crate::database_birth::personal(&seed, &identity)?;
+        return Ok(Some(birth));
     }
+    super::cited::birth(&database.store).await
 }

@@ -87,7 +87,6 @@ use std::sync::Arc;
 
 use super::record_files as files;
 use super::relay::RelayClient;
-pub(super) use crate::database_birth::personal as birth_of;
 use crate::host::cloud_sync::is_payment_refusal;
 use crate::host::Host;
 use crate::registered_share::RegisteredShare;
@@ -108,11 +107,11 @@ impl std::ops::Deref for Ctx<'_> {
 }
 
 impl<'a> Ctx<'a> {
-    /// The personal database of `host`.
-    pub(super) fn personal(host: &'a Host) -> Result<Self, String> {
+    /// The default database of `host`: the one the recovery phrase names.
+    pub(super) async fn default_database(host: &'a Host) -> Result<Self, String> {
         Ok(Self {
             host,
-            target: Arc::new(SyncDatabase::personal(host)?),
+            target: default_target(host).await?,
         })
     }
 
@@ -127,6 +126,15 @@ impl<'a> Ctx<'a> {
             .map_err(|error| format!("the own stream head could not be read: {error}"))?;
         Ok(rows.pop().flatten())
     }
+}
+
+/// The default database of `host`, with the birth this node holds of it.
+async fn default_target(host: &Host) -> Result<Arc<SyncDatabase>, String> {
+    let database = host.databases.default()?;
+    let birth = database::held_birth(host, &database)
+        .await?
+        .ok_or("the default database does not sign its writes on this node")?;
+    Ok(Arc::new(SyncDatabase::of(host, &database, birth)?))
 }
 
 /// The head row as the chain check reads it.
@@ -160,7 +168,7 @@ pub(super) async fn turn(host: &Arc<Host>, client: &RelayClient) -> Option<Strin
 }
 
 async fn run_turn(host: &Arc<Host>, client: &RelayClient) -> Result<(), String> {
-    let target = Arc::new(SyncDatabase::personal(host)?);
+    let target = default_target(host).await?;
     let lock = engine::turn_lock(&host.home, &target.database_id);
     let _turn = lock.lock().await;
     // The store keeps its birth as every store does: its row and the head row of the birth
@@ -187,7 +195,7 @@ async fn run_turn(host: &Arc<Host>, client: &RelayClient) -> Result<(), String> 
 /// read the other devices' streams, sweep the relay or freeze a snapshot. A drain before a stop
 /// calls it, and it waits for a turn that is running.
 pub(super) async fn send_spool(host: &Host, client: &RelayClient) -> Result<(), String> {
-    let target = Arc::new(SyncDatabase::personal(host)?);
+    let target = default_target(host).await?;
     let lock = engine::turn_lock(&host.home, &target.database_id);
     let _turn = lock.lock().await;
     engine::send_spool_of(host, client, target).await
@@ -236,14 +244,17 @@ pub(super) async fn member_turn(
 ) -> Result<bool, String> {
     let lock = engine::turn_lock(&host.home, share.id.as_str());
     let _turn = lock.lock().await;
-    let store = crate::registered_share::receiver_store(host, &share.id)
-        .map_err(|error| error.to_string())?;
+    let database = host
+        .databases
+        .get(share.id.as_str())
+        .ok_or("this database is not open on this node")?;
     let publisher = share.publisher.as_str();
-    let Some(birth) = member_birth::learn(&store, client, share.id.as_str(), publisher).await?
-    else {
+    let learned =
+        member_birth::learn(&database.store, client, share.id.as_str(), publisher).await?;
+    let Some(birth) = learned else {
         return Ok(false);
     };
-    let target = Arc::new(SyncDatabase::member(host, share, store, birth)?);
+    let target = Arc::new(SyncDatabase::of(host, &database, birth)?);
     let ctx = Ctx {
         host,
         target: Arc::clone(&target),
@@ -311,7 +322,7 @@ pub async fn restore_personal_database(
     relay_url: &str,
     base: Option<&SnapshotBase>,
 ) -> Result<RestoreReport, String> {
-    let ctx = Ctx::personal(host)?;
+    let ctx = Ctx::default_database(host).await?;
     if let Some(base) = base {
         snapshot_restore::adopt(&ctx, base, None).await?;
     }
