@@ -97,7 +97,7 @@ impl QueryExecutor {
     /// record moved inside the requested range during the read.
     async fn read_alternate_entries(
         &self,
-        mut query: Query,
+        query: Query,
         limit: usize,
         cursor: Option<QueryCursor>,
     ) -> Result<Option<CheckedEntries>, SchemaError> {

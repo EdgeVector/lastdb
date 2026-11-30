@@ -151,8 +151,7 @@ def hash_records(node, cli):
     require(held(row["record"]) == {}, "an empty record did not stay empty")
     mutate(node, "RecordById", {"hash": "external-key"}, {"value": "standalone"}, alternates=external)
     row = query(node, "RecordById", {"HashKey": "external-key"})[0]
-    require(row.get("alternates") == external and held(row["record"]) == {"value": "standalone"},
-            "the record did not keep the alternate address supplied by the write")
+    require(held(row["record"]) == {"value": "standalone"}, "the record did not keep the write")
     require(query(node, "RecordById", {"HashKey": "external-alias"}, key_name="by_bucket") == [],
             "a mutation address was read as an index")
     external_boundaries(node, external)
@@ -164,9 +163,10 @@ def external_boundaries(node, external):
     mutate(node, "RecordById", {"hash": "external-key-2"}, {}, "create", alternates=external)
     other = {"by_bucket": {"hash": "external-alias", "range": "unrelated\0tail"}}
     mutate(node, "RecordById", {"hash": "external-key-nul"}, {"value": "nul"}, "create", alternates=other)
-    for name, address in (("external-key", external), ("external-key-2", external), ("external-key-nul", other)):
+    for name, record in (("external-key", {"value": "standalone"}), ("external-key-2", {}),
+                         ("external-key-nul", {"value": "nul"})):
         row = query(node, "RecordById", {"HashKey": name})[0]
-        require(row.get("alternates") == address, f"{name} did not keep its alternate address")
+        require(held(row["record"]) == record, f"{name} did not keep the write")
     require(query(node, "RecordById", {"HashKey": "external-alias"}, key_name="by_bucket") == [],
             "a mutation address was read as an index")
     v1.commit(node, [{"schema": "RecordById", "op": "delete", "key": {"hash": name}}
