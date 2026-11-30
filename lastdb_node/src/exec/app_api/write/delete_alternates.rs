@@ -45,7 +45,11 @@ fn absent_addresses(host: &Host, item: &WriteItem) -> Result<Alternates, HostErr
     let Some(name) = resolve_schema_name(host, &item.schema)? else {
         return Ok(Alternates::new());
     };
-    let Some(schema) = host.records().schema_manager().get_schema_metadata(&name)? else {
+    let Some(schema) = host
+        .records()?
+        .schema_manager()
+        .get_schema_metadata(&name)?
+    else {
         return Ok(Alternates::new());
     };
     let Some(keys) = schema.record_keys.as_ref() else {

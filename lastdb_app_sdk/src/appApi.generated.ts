@@ -463,8 +463,8 @@ export interface DatabasesListRequest {
 export interface DatabasesCreateRequest {
   action: 'create';
   name: string;
-  /** Omit it for shareable. */
-  kind?: 'shareable' | 'personal';
+  /** The one kind a create makes. Omit it. */
+  kind?: 'shareable';
   sharingMode?: 'whole_database';
   /** A 64-character lowercase hex database id. Join a whole_database database another device of this owner created. Requires sharingMode whole_database and no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After. */
   databaseId?: string;

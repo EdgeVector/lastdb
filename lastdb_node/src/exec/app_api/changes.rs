@@ -75,7 +75,7 @@ async fn changes(host: &Host, body: &[u8]) -> Result<Value, HostError> {
             schemas.push(resolve_schema_name(host, name)?.unwrap_or_else(|| name.clone()));
         }
         let page = host
-            .records()
+            .records()?
             .db_ops()
             .changes_after(request.after, limit, &schemas)
             .await?;

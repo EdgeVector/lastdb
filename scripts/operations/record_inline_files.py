@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -135,23 +136,33 @@ def _expect_refusal(node, directory, label, refusal, prepare_home, expected_mark
                 DEADLINE_SECONDS,
                 lambda: "exited" if process.poll() is not None else ("opened" if _serving(socket) else None),
                 interval=0.05, timeout_error=f"the {label} home neither exited nor opened")
-            code = process.returncode
+            code, named, answer = process.returncode, [], (0, "")
+            if outcome == "opened":
+                status = json.loads(send_unix_request(socket, "GET", "/api/status", timeout=10)[1])
+                named = status["status"]["databases"]["unavailable"]
+                reply = send_unix_request(socket, "GET", "/api/db/native-status", timeout=10)
+                answer = (reply[0], reply[1].decode("utf-8", "replace"))
         finally:
             stop_process(process, timeout=10, crash=True)
             socket.unlink(missing_ok=True)
     log_text = log_path.read_text(errors="replace")
-    require(outcome != "opened", f"the {label} home opened")
     require(PANIC_MARKER not in log_text, f"the {label} home panicked instead of refusing the format")
-    require(outcome == "exited" and code is not None and code > 0,
-            f"the {label} home did not exit with a format refusal")
+    # A database that does not open does not stop the node. The default database is held to the rule of
+    # every database: the node serves, the database is unavailable with the refusal, and its store is as it was.
+    require(outcome == "opened", f"the {label} home did not start (exit {code}): {log_text[-500:]}")
     boot = error_file.read_text(errors="replace") if error_file.is_file() else ""
-    require(refusal in boot, f"the {label} home failed without {refusal!r}: {boot[-500:]}")
-    require("lastdbd: daemon_failed" in log_text, f"the {label} daemon did not report a controlled failure")
+    require(refusal in boot, f"the {label} home started without {refusal!r} in its boot error: {boot[-500:]}")
+    require(len(named) == 1 and refusal in named[0]["error"], f"/api/status of the {label} home names {named!r}")
+    require(f"lastdbd: database {named[0]['id']} is unavailable" in log_text,
+            f"the {label} daemon did not print the database it could not open")
+    require(answer[0] == 503 and refusal in answer[1],
+            f"a request to the default database of the {label} home answered HTTP {answer[0]} {answer[1][:300]}")
     if expected_marker is not None:
         observed = marker_path.read_bytes() if marker_path.is_file() else b""
         require(observed == expected_marker, f"startup rewrote the {label} node marker")
     shutil.rmtree(directory)
-    print(f"Format refusal: {label} exited with {refusal}", flush=True)
+    print(f"Format refusal: the {label} home started, and its default database is unavailable with {refusal}",
+          flush=True)
 
 
 def exercise_format_refusal(node):
@@ -175,5 +186,6 @@ def exercise_format_refusal(node):
         _expect_refusal(node, root / name, label, refusal, lambda _h, p, b=bad: p.write_bytes(b), bad)
     _expect_refusal(node, root / "retired-directory", "disk-private directory", RETIRED,
                     lambda h, _p: (h / "data" / RETIRED_DIR).mkdir(mode=0o700))
-    print("Format refusal: altered bytes and an older format failed open as unsupported; "
-          "the retired shared marker and disk-private directory failed open as retired", flush=True)
+    print("Format refusal: altered bytes and an older format left the default database unavailable as "
+          "unsupported; the retired shared marker and disk-private directory left it unavailable as retired",
+          flush=True)

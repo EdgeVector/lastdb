@@ -196,8 +196,6 @@ pub(super) enum DatabaseCommand {
     Create {
         name: String,
         #[arg(long)]
-        private: bool,
-        #[arg(long)]
         json: bool,
     },
     List {

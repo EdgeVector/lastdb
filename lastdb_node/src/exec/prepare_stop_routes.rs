@@ -34,20 +34,24 @@ const fn default_hold_ms() -> u64 {
 /// The state a prepare-stop answer reports: the spool head and the acknowledged position of the
 /// personal database, and what the cloud holds.
 fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
-    let status = host
-        .default_store()
-        .db_ops()
-        .native_runtime()
-        .accepted_status();
+    // A default database that is not open accepts no write: its spool holds nothing to send.
+    let (head, acked, unavailable) = match host.default_store() {
+        Ok(store) => {
+            let status = store.db_ops().native_runtime().accepted_status();
+            (status.head, status.acked, None)
+        }
+        Err(unavailable) => (0, 0, Some(unavailable.to_string())),
+    };
     let cloud = if crate::cloud::relay_base_url(&host.home).is_none() {
         "off"
-    } else if status.acked >= status.head {
+    } else if acked >= head {
         "current"
     } else {
         "behind"
     };
     json_ok(&json!({
-        "head": status.head, "acked": status.acked, "cloud": cloud, "detail": detail,
+        "head": head, "acked": acked, "cloud": cloud, "detail": detail,
+        "unavailable": unavailable,
     }))
 }
 

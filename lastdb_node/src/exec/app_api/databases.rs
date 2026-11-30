@@ -295,11 +295,7 @@ pub(super) fn database_id(body: &Map<String, Value>, host: &Host) -> Result<Stri
     match optional_string(body, "database")? {
         Some(selector) if valid_selector(selector) => Ok(selector.to_owned()),
         Some(_) => Err(bad("invalid database identifier")),
-        None => host
-            .owned
-            .owner()
-            .map(|entry| entry.id)
-            .map_err(HostError::from),
+        None => Ok(host.owned.default_id().to_owned()),
     }
 }
 

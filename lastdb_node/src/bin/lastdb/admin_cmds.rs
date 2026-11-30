@@ -101,17 +101,13 @@ pub(super) fn list_databases(data_dir: Option<PathBuf>, json_only: bool) -> Resu
 pub(super) fn create_database(
     data_dir: Option<PathBuf>,
     name: &str,
-    private: bool,
     json: bool,
 ) -> Result<(), String> {
     if !lastdb_node::profile::valid_database_name(name) {
         return Err("invalid database name".into());
     }
     let target = DatabaseTarget::open(data_dir, None)?;
-    let mut body = json!({ "name": name });
-    if private {
-        body["kind"] = Value::String("personal".into());
-    }
+    let body = json!({ "name": name });
     let raw = post_json_with_timeout(
         &target.socket,
         DATABASES_PATH,
@@ -181,6 +177,7 @@ pub(super) fn status(
             "running": running, "daemon_status": daemon_status, "daemon_pid_alive": running,
             "health_error": health.as_ref().err(), "daemon_build": daemon_build, "cli_build": cli_build,
             "build_agreement": agree, "cloud_sync": cloud_sync, "warm_set": warm, "notes": [note],
+            "databases": status_val.as_ref().and_then(|s| s.get("databases")),
             "upgrade": super::upgrade::status_line(&home),
         }));
     } else {
@@ -206,9 +203,7 @@ pub(super) fn status(
         {
             println!("{line}");
         }
-        if let Some(line) = warm.as_ref().and_then(super::status_lines::warm_set_line) {
-            println!("{line}");
-        }
+        super::status_lines::print_local(warm.as_ref(), status_val.as_ref());
         if let Some(line) = cloud_sync.as_ref().and_then(format_cloud_sync_line) {
             println!("{line}");
         }

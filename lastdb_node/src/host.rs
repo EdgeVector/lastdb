@@ -22,6 +22,8 @@ mod recovery;
 pub use logging::init_daemon_logging;
 
 const SHUTDOWN_FLUSH_READY_FILE: &str = ".shutdown_flush_ready";
+/// What a store says when another process holds its folder (`laststore`, the run home).
+const HELD_BY_ANOTHER: &str = "another owner holds the home";
 
 pub fn write_shutdown_flush_receipt(home: &Path, pid: u32, start_ts: u64) -> std::io::Result<()> {
     if pid == 0 || start_ts == 0 {
@@ -123,29 +125,40 @@ impl Host {
         let sent = signed_restore || crate::cloud::relay_base_url(home).is_some();
         let owned = owned::Tables::open(home, &seed)?;
         // Every database the registries name opens here, with the one open, before anything
-        // is served.
-        let mut opened = Vec::new();
-        for entry in databases::entries(home, &owned, sent)? {
-            let database = databases::open(home, &keypair, entry, signed_restore)
-                .await
-                .map_err(|error| match error {
-                    databases::OpenError::Before(cause) => cause,
-                    databases::OpenError::Store { existing, cause } => {
-                        recovery::map_and_record_boot_error(home, existing, cause)
-                    }
-                })?;
-            opened.push(database);
+        // is served. One that does not open stays in the table with its cause: the node
+        // starts and serves the others.
+        let (listed, listing_error) = databases::entries(home, &owned, sent);
+        if let Some(error) = &listing_error {
+            tracing::warn!(target: "lastdbd::boot", %error, "a registry of this home could not be listed");
         }
-        let default_id = owned
-            .owner()
-            .map_err(|_| "the database registry is unavailable".to_owned())?
-            .id;
-        let databases = databases::Table::new(&default_id, opened)?;
+        let databases = databases::Table::new(owned.default_id(), listing_error);
+        for (id, entry) in listed {
+            let opened = match entry {
+                Ok(entry) => databases::open(home, &keypair, entry, signed_restore)
+                    .await
+                    .map_err(|error| error.at_start(home)),
+                Err(cause) => Err(cause),
+            };
+            match opened {
+                Ok(database) => databases.insert(database),
+                // Another process holds the store, so another node runs on this home.
+                Err(cause) if cause.contains(HELD_BY_ANOTHER) => return Err(cause),
+                Err(cause) => {
+                    tracing::warn!(target: "lastdbd::boot", %id, error = %cause, "a database did not open; the node starts without it");
+                    databases.fail(&id, cause);
+                }
+            }
+        }
         let user_hash = user_hash_from_pubkey(&keypair.public_key_base64())?;
-        let captures = databases.default().store.db_ops().native_runtime();
+        let captures = databases.default().is_ok_and(|database| {
+            let runtime = database.store.db_ops().native_runtime();
+            runtime.captures_accepted()
+        });
         let cloud_sync =
-            cloud_sync::CloudSyncTracker::from_boot(home, captures.captures_accepted());
-        let _ = std::fs::remove_file(home.join(recovery::LAST_BOOT_ERROR_FILE));
+            cloud_sync::CloudSyncTracker::from_boot(home, owned.default_id(), captures);
+        if databases.unavailable().is_empty() {
+            let _ = std::fs::remove_file(home.join(recovery::LAST_BOOT_ERROR_FILE));
+        }
         tracing::info!(target: "lastdbd::boot", "minimal host booted");
         Ok(Self {
             home: home.to_path_buf(),
@@ -166,26 +179,29 @@ impl Host {
         self.keypair.public_key_base64()
     }
 
-    /// The store of the database a request reaches when it names none.
-    pub fn default_store(&self) -> &Arc<FoldDB> {
-        &self.databases.default().store
+    /// The store of the database a request reaches when it names none. `Err` when that
+    /// database is not open on this node.
+    pub fn default_store(&self) -> Result<Arc<FoldDB>, databases::Unavailable> {
+        self.databases
+            .default()
+            .map(|database| Arc::clone(&database.store))
     }
 
     /// The store of the database `selector` names, by id or by name, among the databases of
     /// this node's registry: the default database and each one this node made or joined as
-    /// an owner. `None` for any other selector.
+    /// an owner. `None` for any other selector. `Err` when the database is not open.
     pub(crate) fn registry_store(
         &self,
         selector: &str,
     ) -> Result<Option<Arc<FoldDB>>, owned::OwnedError> {
-        let Some(id) = self.owned.id_of(selector)? else {
+        let Some(id) = self.owned.id_of(selector) else {
             return Ok(None);
         };
-        let database = self
-            .databases
-            .get(&id)
-            .ok_or(owned::OwnedError::Unavailable)?;
-        Ok(Some(Arc::clone(&database.store)))
+        match self.databases.find(&id) {
+            Some(Ok(database)) => Ok(Some(Arc::clone(&database.store))),
+            Some(Err(unavailable)) => Err(owned::OwnedError::Closed(unavailable)),
+            None => Err(owned::OwnedError::Unavailable),
+        }
     }
 
     /// Open the database of `entry` with the one open, and add it to the table. A request
@@ -199,6 +215,11 @@ impl Host {
             .map_err(databases::OpenError::text)?;
         self.databases.insert(database);
         Ok(())
+    }
+
+    /// How many databases are open, and each one whose store did not open.
+    pub fn database_counts(&self) -> (usize, Vec<databases::Unavailable>) {
+        (self.databases.all().len(), self.databases.unavailable())
     }
 
     /// The folder of every store this host holds open.

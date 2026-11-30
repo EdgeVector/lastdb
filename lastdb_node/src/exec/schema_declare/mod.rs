@@ -196,7 +196,7 @@ async fn load_owned(
     s.ensure_field_hashes();
     s.validate().map_err(|e| e.to_string())?;
     s.validate_owned_schema()?;
-    host.records()
+    host.records()?
         .schema_manager()
         .load_schema_internal(s)
         .await

@@ -3,7 +3,7 @@
 //! Read a received database, append a proposal, and read that proposal's status.
 
 use super::*;
-use crate::registered_share::{self, RegisteredShare};
+use crate::registered_share::RegisteredShare;
 
 pub(super) async fn submit_signed(
     req: &UdsRequest,
@@ -106,8 +106,10 @@ pub(super) async fn read_signed(
     host: &Host,
     share: &RegisteredShare,
 ) -> UdsResponse {
-    let Ok(store) = registered_share::receiver_store(host, &share.id) else {
-        return error_response(503, "database store is unavailable", ctx);
+    let store = match host.databases.find(share.id.as_str()) {
+        Some(Ok(database)) => std::sync::Arc::clone(&database.store),
+        Some(Err(unavailable)) => return render(Err(unavailable.into()), ctx),
+        None => return error_response(503, "database store is unavailable", ctx),
     };
     crate::log_sync::note_receiver(share.id.as_str(), &store);
     host.with_records(

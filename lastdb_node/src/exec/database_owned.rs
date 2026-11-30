@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 
 use super::*;
-use crate::host::owned::{self, Entry, Kind, OwnedError};
+use crate::host::owned::{self, Entry, OwnedError};
 use crate::profile::PublicationSpec;
 use crate::registered_share::{self, RegisteredShare};
 
@@ -15,18 +15,17 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     let Some(body) = decode::<CreateBody>(req, BODY_LIMIT) else {
         return error_response(400, create_decode_message(req), ctx);
     };
-    let kind = match body.kind.as_deref() {
-        None | Some("shareable") => Kind::Shareable,
-        Some("personal") => Kind::Personal,
-        Some(_) => return error_response(400, "invalid database access policy", ctx),
-    };
+    // A create makes one kind of database. The local-only kind is removed.
+    if !matches!(body.kind.as_deref(), None | Some("shareable")) {
+        return error_response(400, "invalid database access policy", ctx);
+    }
     // Shareable databases are whole-database only. A filtered or app catalog
     // `spec` on create is refused.
     if body.spec.is_some() {
         return error_response(400, "invalid database sharing mode", ctx);
     }
     let spec = match body.sharing_mode.as_deref() {
-        Some("whole_database") if kind == Kind::Shareable => {
+        Some("whole_database") => {
             let binding = database_policy::SpecBinding::whole_database();
             Some(PublicationSpec {
                 name: binding.name().to_owned(),
@@ -62,7 +61,6 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
             host,
             owned::CreateArgs {
                 name: &body.name,
-                kind,
                 spec,
                 source,
                 reserved_ids: &reserved_ids,
@@ -75,9 +73,7 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         .await
     {
         Ok(entry) => {
-            if entry.kind == Kind::Shareable {
-                crate::log_sync::wake_loop();
-            }
+            crate::log_sync::wake_loop();
             json_ok(&envelope(&json!({ "database": row(&entry) }), &ctx.user_id))
         }
         Err(error) => fail(error, ctx),
@@ -132,12 +128,9 @@ pub(super) async fn list(ctx: &AccessContext, host: &Host) -> UdsResponse {
 }
 
 async fn listed(host: &Host) -> Result<Value, HostError> {
-    let owner = host.owned.owner()?;
-    let owned = host.owned.owned_entries()?;
     let shares = registered_share::list(&host.home)
         .map_err(|_| HostError::new(503, "database registry is unavailable"))?;
-    let mut databases = vec![row(&owner)];
-    databases.extend(owned.iter().map(row));
+    let mut databases: Vec<Value> = host.owned.rows().iter().map(row).collect();
     for share in &shares {
         databases.push(shared_database(host, share).await);
     }

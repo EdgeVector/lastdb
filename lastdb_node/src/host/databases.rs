@@ -12,9 +12,8 @@
 //! A request that names no database reaches the table's default id. That id is the one the
 //! recovery phrase names. It is data: the table holds that database as it holds any other.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::factory::{create_fold_db_with_options, FoldDbOptions};
@@ -28,6 +27,10 @@ use zeroize::Zeroizing;
 
 use super::owned;
 use crate::database_author::DatabaseAuthor;
+
+mod table;
+pub(crate) use table::Table;
+pub use table::Unavailable;
 
 /// Where the keys of a store come from.
 pub(crate) enum KeySource {
@@ -46,7 +49,6 @@ pub(crate) enum KeySource {
 /// author.
 pub(crate) enum Captures {
     Always,
-    Never,
     /// The store captures when something sends its spool (`sent`), or when it already has
     /// a spool: a capture that began cannot stop without a gap. A store with neither
     /// captures nothing, so no spool fills that no code drains.
@@ -73,11 +75,7 @@ impl Entry {
             id: row.id.clone(),
             folder: owned::Tables::data_dir(home, &row.id),
             keys: KeySource::SeedAndId,
-            // A local-only database is not on the signed log.
-            captures: match row.kind {
-                owned::Kind::Shareable => Captures::Always,
-                owned::Kind::Personal => Captures::Never,
-            },
+            captures: Captures::Always,
             may_be_new,
         }
     }
@@ -102,6 +100,17 @@ impl OpenError {
     pub(crate) fn text(self) -> String {
         match self {
             Self::Before(cause) | Self::Store { cause, .. } => cause,
+        }
+    }
+
+    /// The cause of an open at the start of the node, as text. A store that did not open is
+    /// written to the boot error file of `home`.
+    pub(crate) fn at_start(self, home: &Path) -> String {
+        match self {
+            Self::Before(cause) => cause,
+            Self::Store { existing, cause } => {
+                super::recovery::map_and_record_boot_error(home, existing, cause)
+            }
         }
     }
 }
@@ -160,7 +169,16 @@ pub(crate) async fn open(
         may_be_new,
     } = entry;
     crate::snapshot_move::move_in(&folder).map_err(OpenError::Before)?;
-    let existing = folder.join(NODE_MARKER).is_file();
+    // A store that cannot be looked at is not taken for a missing one, or for a new one.
+    let marker = folder.join(NODE_MARKER);
+    let existing = match marker.try_exists() {
+        Ok(found) => found && marker.is_file(),
+        Err(error) => {
+            return Err(OpenError::Before(format!(
+                "the store of database {id} cannot be read: {error}"
+            )))
+        }
+    };
     if !may_be_new && !existing {
         return Err(OpenError::Before(format!(
             "the store of database {id} is missing"
@@ -170,7 +188,6 @@ pub(crate) async fn open(
     let content_keys = keys.content_keys(&seed, &id).map_err(OpenError::Before)?;
     let capture = match captures {
         Captures::Always => true,
-        Captures::Never => false,
         Captures::WhenSent { sent } => {
             sent || accepted::has_spool(&folder).map_err(|error| OpenError::Store {
                 existing,
@@ -219,108 +236,41 @@ pub(crate) async fn open(
     Ok(Arc::new(Database { id, store }))
 }
 
-/// The entry of each database the registries of `home` name, the default one first.
-/// `default_sent`: something sends the spool of the default database.
+/// One database the registries name: its id, and its entry or why it has none.
+pub(crate) type Listed = (String, Result<Entry, String>);
+
+/// Each database the registries of `home` name, the default one first, and why the received
+/// databases could not be listed, when they could not. `default_sent`: something sends the
+/// spool of the default database.
 pub(crate) fn entries(
     home: &Path,
     registry: &owned::Tables,
     default_sent: bool,
-) -> Result<Vec<Entry>, String> {
-    let unavailable = |_| "the database registry is unavailable".to_owned();
-    let default = registry.owner().map_err(unavailable)?;
-    let mut entries = vec![Entry {
-        id: default.id,
-        folder: home.join("data"),
-        keys: KeySource::NodeSeed,
-        captures: Captures::WhenSent { sent: default_sent },
-        may_be_new: true,
-    }];
-    for row in registry.owned_entries().map_err(unavailable)? {
-        entries.push(Entry::of_registry(home, &row, false));
-    }
-    let received = crate::registered_share::entries(home)
-        .map_err(|error| format!("the received databases cannot be listed: {error}"))?;
-    entries.extend(received);
-    Ok(entries)
-}
-
-/// The open databases of the node, by id.
-pub(crate) struct Table {
-    default: Arc<Database>,
-    rows: RwLock<HashMap<String, Arc<Database>>>,
-}
-
-impl Table {
-    /// The table of `opened`. `default_id` names the database a request reaches when it
-    /// names none.
-    pub(crate) fn new(default_id: &str, opened: Vec<Arc<Database>>) -> Result<Self, String> {
-        let rows: HashMap<String, Arc<Database>> = opened
-            .into_iter()
-            .map(|database| (database.id.clone(), database))
-            .collect();
-        let default = rows
-            .get(default_id)
-            .cloned()
-            .ok_or("the default database of this home is not open")?;
-        Ok(Self {
-            default,
-            rows: RwLock::new(rows),
-        })
-    }
-
-    /// The database a request reaches when it names none.
-    pub(crate) fn default(&self) -> &Arc<Database> {
-        &self.default
-    }
-
-    /// The open database `id`.
-    pub(crate) fn get(&self, id: &str) -> Option<Arc<Database>> {
-        self.read().get(id).cloned()
-    }
-
-    /// Add a database that [`open`] opened. One that is already open under the id stays.
-    pub(crate) fn insert(&self, database: Arc<Database>) {
-        let mut rows = match self.rows.write() {
-            Ok(rows) => rows,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        rows.entry(database.id.clone()).or_insert(database);
-    }
-
-    /// Every open database, ordered by id, the default one last.
-    pub(crate) fn all(&self) -> Vec<Arc<Database>> {
-        let mut all: Vec<Arc<Database>> = self
-            .read()
-            .values()
-            .filter(|database| database.id != self.default.id)
-            .cloned()
-            .collect();
-        all.sort_by(|a, b| a.id.cmp(&b.id));
-        all.push(Arc::clone(&self.default));
-        all
-    }
-
-    /// Close every database: each store flushes. Every store is tried, and the errors are
-    /// joined. The default database closes last, because the files of the node are in its
-    /// folder.
-    pub(crate) async fn shutdown(&self) -> Result<(), String> {
-        let mut errors = Vec::new();
-        for database in self.all() {
-            if let Err(error) = database.store.shutdown().await {
-                errors.push(format!("database {}: {error}", database.id));
+) -> (Vec<Listed>, Option<String>) {
+    let default_id = registry.default_id();
+    let mut listed = Vec::new();
+    for row in registry.rows() {
+        let entry = if row.id == default_id {
+            Entry {
+                id: row.id.clone(),
+                folder: home.join("data"),
+                keys: KeySource::NodeSeed,
+                captures: Captures::WhenSent { sent: default_sent },
+                may_be_new: true,
             }
-        }
-        if errors.is_empty() {
-            Ok(())
         } else {
-            Err(errors.join("; "))
-        }
+            Entry::of_registry(home, &row, false)
+        };
+        listed.push((row.id, Ok(entry)));
     }
-
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<String, Arc<Database>>> {
-        match self.rows.read() {
-            Ok(rows) => rows,
-            Err(poisoned) => poisoned.into_inner(),
+    match crate::registered_share::entries(home) {
+        Ok(received) => {
+            listed.extend(received);
+            (listed, None)
         }
+        Err(error) => (
+            listed,
+            Some(format!("the received databases cannot be listed: {error}")),
+        ),
     }
 }

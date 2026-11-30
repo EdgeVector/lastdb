@@ -99,11 +99,10 @@ pub(crate) struct CloudSyncTracker {
 }
 
 impl CloudSyncTracker {
-    pub(crate) fn from_boot(home: &Path, captures_accepted: bool) -> Self {
+    /// `default_id`: the database whose snapshot and cleanup the status shows at its top.
+    pub(crate) fn from_boot(home: &Path, default_id: &str, captures_accepted: bool) -> Self {
         let (connected, environment, boot_error) = read_home_connection(home);
-        let personal_database_id = crate::host::owned::registered_databases(home)
-            .into_iter()
-            .find_map(|db| (db.kind == "personal").then_some(db.id));
+        let personal_database_id = Some(default_id.to_owned());
         let payment_hold = boot_error.as_deref().is_some_and(is_payment_refusal);
         Self {
             state: Mutex::new(TrackerState {

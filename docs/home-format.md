@@ -46,6 +46,9 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
     ops-<unix_secs>.jsonl    local request history lines written once a minute. Not in a snapshot.
   databases/
     registry.json            the owned databases on this node: id, name, kind, spec
+                             (`kind` is `personal` on the row of the default database
+                             and `shareable` on every other row; a row of the removed
+                             local-only kind is refused)
     <id>/data/               each owned sibling database's store (same run/cas layout, no sockets)
     <id>/data.restore/       the snapshot of a shared database that is behind (as data.restore/ below)
   received-databases/
@@ -208,8 +211,15 @@ its sequence number is the one after the `signed-replay-chain` row, which is
 also its number in the spool. The commit seals the body with the database read
 key, signs the entry, writes the stamp rows and moves the chain row. Nothing
 about a write changes when it is sent. A home whose spool holds writes that an
-older build left unsigned does not open: the node refuses to start and names
-the remedy, which is to run the older build until it has sent them. An
+older build left unsigned does not open: its database is unavailable and names
+the remedy, which is to run the older build until it has sent them. A store
+that does not open never stops the node. The rule is the same for every
+database, the default one included: the node starts and serves the others, a
+request to that database gets HTTP 503 with the cause, `/api/status`
+(`databases.unavailable`) and `lastdb status` name it, and the next start opens
+it again. The start fails only when the home itself cannot be used: no identity
+key, no readable `databases/registry.json`, or another process that holds a
+store of this home. An
 entry of another device is compared with the stamp rows when it arrives, part
 by part: the fields, the file and the inline file each take the value of their
 newest write, so the result does not depend on the order of arrival. A write
@@ -321,7 +331,7 @@ The schema definitions the database uses, and their retention (TTL) state.
   and stream sequence. The author clock gives each entry a millisecond above
   the one before it, so two schema entries never share an id.
 - A build from before this layout kept the spool in `disk-run/accepted-v1/`.
-  This build refuses a home that still has that folder. The one manual step:
+  This build does not open a store that still has that folder. The one manual step:
   run the older build until `lastdb status` shows every write acknowledged,
   stop it, check that `accepted-v1/state.json` has head equal to acked and that
   there is no `pending.json`, move `accepted-v1/` to the Trash, start this

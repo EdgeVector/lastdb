@@ -32,7 +32,7 @@ pub(super) async fn link_file(
             "the file is {length} bytes; a record file holds at most {limit} bytes"
         )));
     }
-    let records = host.records();
+    let records = host.records()?;
     let write = records
         .db_ops()
         .records()

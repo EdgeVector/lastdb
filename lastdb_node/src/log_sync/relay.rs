@@ -137,12 +137,11 @@ impl RelayClient {
             mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex();
         let device_id = super::device::device_id(&host.home)?;
         let mut client = Self::new(base, signing_key, node_key_hex, &device_id)?;
-        let spool_acked = host
-            .default_store()
-            .db_ops()
-            .native_runtime()
-            .accepted_status()
-            .acked;
+        // The usage ledger counts from the spool of the default database. A node whose default
+        // database is not open still syncs the others.
+        let spool_acked = host.default_store().map_or(0, |store| {
+            store.db_ops().native_runtime().accepted_status().acked
+        });
         client.usage = Some(super::usage::Ledger::new(&host.home, spool_acked));
         Ok(client)
     }

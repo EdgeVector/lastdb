@@ -240,17 +240,11 @@ fn resolve_database(
 ) -> Result<Selection, UdsResponse> {
     match host.registry_store(selector) {
         Ok(Some(store)) => {
-            let entries = host
+            // Every database of the registry but the default one is on a shared signed log.
+            let shareable = host
                 .owned
-                .owned_entries()
-                .map_err(|error| render(Err(error.into()), ctx))?;
-            let shareable = entries
-                .iter()
-                .find(|entry| {
-                    entry.kind == crate::host::owned::Kind::Shareable
-                        && (entry.id == selector || entry.name.as_deref() == Some(selector))
-                })
-                .map(|entry| entry.id.clone());
+                .id_of(selector)
+                .filter(|id| id != host.owned.default_id());
             Ok(Selection::Owned { store, shareable })
         }
         Ok(None) => resolve_share(selector, ctx, host),

@@ -54,8 +54,11 @@ pub mod ttl_sweep {
 
     async fn sweep_ttl(host: &Host, shutdown: &AtomicBool) {
         let started = Instant::now();
-        let policies = match host
-            .default_store()
+        // The sweep acts on the default database. It rests while that one is not open.
+        let Ok(store) = host.default_store() else {
+            return;
+        };
+        let policies = match store
             .db_ops()
             .schemas()
             .list_schema_retention_policies()
@@ -141,7 +144,7 @@ pub mod ttl_sweep {
         now: u64,
     ) -> Result<Option<Backlog>, String> {
         let Some(schema) = host
-            .default_store()
+            .default_store()?
             .schema_manager()
             .get_schema_metadata(schema_name)
             .map_err(|e| e.to_string())?
@@ -156,7 +159,7 @@ pub mod ttl_sweep {
                 } else {
                     let mut h = policy.hash_partitions;
                     h.extend(
-                        host.default_store()
+                        host.default_store()?
                             .db_ops()
                             .schemas()
                             .schema_retention_hash_partitions(schema_name)
@@ -200,7 +203,7 @@ pub mod ttl_sweep {
             Source::Done => return Ok(()),
             Source::Ages(after) => {
                 let (keys, next) = host
-                    .default_store()
+                    .default_store()?
                     .db_ops()
                     .schemas()
                     .expired_schema_retention_page(
@@ -228,7 +231,8 @@ pub mod ttl_sweep {
                     backlog.source = Source::Done;
                     return Ok(());
                 };
-                let floors = host.default_store().db_ops().schemas().retention_floors();
+                let store = host.default_store()?;
+                let floors = store.db_ops().schemas().retention_floors();
                 if after.is_none() {
                     *after = floors.start(&backlog.schema_name, hash);
                     *leading = true;
@@ -244,7 +248,7 @@ pub mod ttl_sweep {
                 );
                 let q = Query::new_with_filter(backlog.schema_name.clone(), Some(filter));
                 let (rows, end) = with_query_page_tally(
-                    host.default_store()
+                    host.default_store()?
                         .query_executor()
                         .query_window(q, window),
                 )

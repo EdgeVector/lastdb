@@ -162,11 +162,18 @@ fn close_stores(rt: &tokio::runtime::Runtime, host: &Host) -> Result<Vec<PathBuf
 fn boot(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Arc<Host>, String> {
     let started = std::time::Instant::now();
     let host = Arc::new(rt.block_on(Host::boot(home))?);
+    let (open, unavailable) = host.database_counts();
     println!(
-        "lastdbd: opened {} databases in {} ms",
-        host.store_folders().len(),
+        "lastdbd: opened {open} databases in {} ms",
         started.elapsed().as_millis()
     );
+    // A database that did not open does not stop the node: it serves the others.
+    for database in unavailable {
+        println!(
+            "lastdbd: database {} is unavailable: {}",
+            database.id, database.error
+        );
+    }
     Ok(host)
 }
 

@@ -18,7 +18,7 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_pack::NODE_MARKER;
 use zeroize::Zeroizing;
 
-use crate::host::databases::{Captures, Entry, KeySource};
+use crate::host::databases::{Captures, Entry, KeySource, Listed};
 use crate::host::Host;
 use crate::share_cache::{
     private_directory, Lock, Result, ShareCache, ShareCacheError, MANAGED_SHARE_DIRECTORY,
@@ -74,11 +74,22 @@ pub(crate) fn entry_of(home: &Path, share: &RegisteredShare) -> Result<Option<En
     }))
 }
 
-/// The entry of every received database of `home` whose store may open.
-pub(crate) fn entries(home: &Path) -> Result<Vec<Entry>> {
+/// Every received database of `home` whose store may open: its id, and its entry or why it
+/// has none. `Err` when the registry itself cannot be listed.
+pub(crate) fn entries(home: &Path) -> Result<Vec<Listed>> {
     let mut entries = Vec::new();
     for share in super::list(home)? {
-        entries.extend(entry_of(home, &share)?);
+        let id = share.id.as_str().to_owned();
+        match entry_of(home, &share) {
+            Ok(Some(entry)) => entries.push((id, Ok(entry))),
+            Ok(None) => {}
+            Err(error) => entries.push((
+                id,
+                Err(format!(
+                    "its registration or its store cannot be read: {error}"
+                )),
+            )),
+        }
     }
     Ok(entries)
 }

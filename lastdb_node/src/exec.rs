@@ -128,6 +128,51 @@ pub(in crate::exec) fn block_on_data_route(
     handle.block_on(execute_data_route_with_timeout(route, req, ctx, host))
 }
 
+/// `GET /api/status`: the build, the sockets, cloud sync, the spool and the commit log of the
+/// default database, and the databases of the node.
+fn status_route(ctx: &AccessContext, host: &Host) -> UdsResponse {
+    let up = fold_db::clock::unix_secs().saturating_sub(host.process_start_ts);
+    let uds = host
+        .uds_workers
+        .get()
+        .map(crate::lastdb_uds::UdsWorkerPool::snapshot);
+    let app_socket = host
+        .app_uds_workers
+        .get()
+        .map(crate::lastdb_uds::UdsWorkerPool::snapshot);
+    // The spool and the commit log are the default database's. They are absent
+    // while it is not open, and `databases` says why.
+    let default = host.default_store().ok();
+    let runtime = default
+        .as_ref()
+        .map(|store| store.db_ops().native_runtime());
+    let mut cloud_sync = host.cloud_sync.snapshot();
+    crate::log_sync::usage::fill(
+        &host.home,
+        runtime
+            .as_ref()
+            .map_or(0, |runtime| runtime.accepted_status().acked),
+        &mut cloud_sync,
+    );
+    let (open, unavailable) = host.database_counts();
+    host.cloud_sync.attach_personal_maintenance(&mut cloud_sync);
+    let st = json!({
+        "build": { "version": crate::version::build_version() },
+        "process_start_ts": host.process_start_ts, "uptime_secs": up,
+        "uds": uds,
+        "app_socket": app_socket,
+        "cloud_sync": cloud_sync,
+        "spool": runtime.as_ref().map(|runtime| runtime.accepted_report()),
+        "commit_log": runtime.as_ref().and_then(|runtime| runtime.commit_log_stats()),
+        "databases": {
+            "open": open,
+            "unavailable": unavailable,
+            "registry_error": host.databases.listing_error(),
+        },
+    });
+    json_ok(&envelope(&json!({ "status": st }), &ctx.user_id))
+}
+
 pub(in crate::exec) async fn execute_data_route_with_timeout(
     route: DataRoute,
     req: &UdsRequest,
@@ -138,35 +183,7 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
         let fut: ErasedRoute<'_> = match route {
             DataRoute::ListSchemas => return schema_routes::list_schemas(req, ctx, host),
             DataRoute::GetSchema => return schema_routes::get_schema(req, ctx, host),
-            DataRoute::Status => {
-                let up = fold_db::clock::unix_secs().saturating_sub(host.process_start_ts);
-                let uds = host
-                    .uds_workers
-                    .get()
-                    .map(crate::lastdb_uds::UdsWorkerPool::snapshot);
-                let app_socket = host
-                    .app_uds_workers
-                    .get()
-                    .map(crate::lastdb_uds::UdsWorkerPool::snapshot);
-                let runtime = host.default_store().db_ops().native_runtime();
-                let mut cloud_sync = host.cloud_sync.snapshot();
-                crate::log_sync::usage::fill(
-                    &host.home,
-                    runtime.accepted_status().acked,
-                    &mut cloud_sync,
-                );
-                host.cloud_sync.attach_personal_maintenance(&mut cloud_sync);
-                let st = json!({
-                    "build": { "version": crate::version::build_version() },
-                    "process_start_ts": host.process_start_ts, "uptime_secs": up,
-                    "uds": uds,
-                    "app_socket": app_socket,
-                    "cloud_sync": cloud_sync,
-                    "spool": runtime.accepted_report(),
-                    "commit_log": runtime.commit_log_stats(),
-                });
-                return json_ok(&envelope(&json!({ "status": st }), &ctx.user_id));
-            }
+            DataRoute::Status => return status_route(ctx, host),
             DataRoute::Ops => {
                 let up = fold_db::clock::unix_secs().saturating_sub(host.process_start_ts);
                 return json_ok(&envelope(&host.ops.snapshot(up), &ctx.user_id));

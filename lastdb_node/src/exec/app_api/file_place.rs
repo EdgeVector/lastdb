@@ -64,7 +64,7 @@ async fn place_one(
 ) -> Result<(), HostError> {
     let key: KeyValue = serde_json::from_value(record["key"].clone())
         .map_err(|_| HostError::internal("read returned an invalid key"))?;
-    match host.records().record_file_local_path(schema, &key).await? {
+    match host.records()?.record_file_local_path(schema, &key).await? {
         Some(file) if file.intact => {
             set_here(&mut record["file"], &file.path, folders.with_paths);
             Ok(())
@@ -103,7 +103,7 @@ async fn place_owned(
     if !folders.with_paths {
         return Ok(());
     }
-    let Some((marker, bytes)) = host.records().record_file_owned_bytes(schema, key).await? else {
+    let Some((marker, bytes)) = host.records()?.record_file_owned_bytes(schema, key).await? else {
         record["file"]["path"] = Value::Null;
         return Ok(());
     };

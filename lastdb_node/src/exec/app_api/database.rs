@@ -92,7 +92,7 @@ async fn dispatch<T>(
 fn place(selector: Option<&str>, host: &Host) -> Result<Place, HostError> {
     // A request that names no database reaches the default one, as one that names its id.
     let Some(selector) = selector else {
-        return Ok(Place::Open(Arc::clone(host.default_store())));
+        return Ok(Place::Open(host.default_store()?));
     };
     if !valid_selector(selector) {
         return Err(bad("invalid database identifier"));
@@ -117,8 +117,11 @@ async fn read_received<T>(
     share: &RegisteredShare,
     future: impl Future<Output = Result<T, HostError>>,
 ) -> Result<T, HostError> {
-    let store = registered_share::receiver_store(host, &share.id)
-        .map_err(|_| HostError::new(503, STORE_UNAVAILABLE))?;
+    let store = match host.databases.find(share.id.as_str()) {
+        Some(Ok(database)) => Arc::clone(&database.store),
+        Some(Err(unavailable)) => return Err(unavailable.into()),
+        None => return Err(HostError::new(503, STORE_UNAVAILABLE)),
+    };
     crate::log_sync::note_receiver(share.id.as_str(), &store);
     host.with_records(store, future).await
 }

@@ -201,12 +201,11 @@ impl UdsServer {
             return Ok(());
         }
         let resp = match routed {
+            // The node answers while a database is not open: `/api/status` names it.
             ControlRoute::Health => uds_router::health_response(
                 self.host
                     .default_store()
-                    .db_ops()
-                    .native_runtime()
-                    .requires_recovery(),
+                    .is_ok_and(|store| store.db_ops().native_runtime().requires_recovery()),
             ),
             ControlRoute::Version => uds_router::version_response(),
             ControlRoute::Database => block_on_route(

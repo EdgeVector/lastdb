@@ -125,10 +125,10 @@ export interface ListedDatabase {
   snapshot?: string | null;
 }
 
-/** Body of `POST /api/databases`. Omit `kind` for a shareable database. */
+/** Body of `POST /api/databases`. A create makes one kind of database: omit `kind`. */
 export interface CreateDatabaseRequest {
   name: string;
-  kind?: 'personal' | 'shareable';
+  kind?: 'shareable';
   /** Whole-database sharing only. Filtered or app catalog specs are refused. */
   sharingMode?: 'whole_database';
   /** Join a whole database another device of this owner created (64-hex id). Its birth comes from the relay. */
@@ -195,18 +195,12 @@ function buildCreateBody(request: CreateDatabaseRequest): CreateDatabaseRequest 
     throw new RequestRejectedError('invalid_request', 'invalid database name');
   }
   const kind = request.kind;
-  if (kind !== undefined && kind !== 'personal' && kind !== 'shareable') {
+  if (kind !== undefined && kind !== 'shareable') {
     throw new RequestRejectedError('invalid_request', 'invalid database access policy');
   }
   const sharingMode = request.sharingMode;
   if (sharingMode !== undefined && sharingMode !== 'whole_database') {
     throw new RequestRejectedError('invalid_request', 'invalid database sharing mode');
-  }
-  if (kind === 'personal' && sharingMode !== undefined) {
-    throw new RequestRejectedError(
-      'invalid_request',
-      'private databases cannot use whole-database sharing',
-    );
   }
   const body: CreateDatabaseRequest = kind === undefined ? { name } : { name, kind };
   if (sharingMode !== undefined) {

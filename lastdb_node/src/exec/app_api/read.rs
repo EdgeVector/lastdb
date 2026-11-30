@@ -162,7 +162,7 @@ async fn list_keys(host: &Host, item: ReadItem) -> Result<Value, HostError> {
         let canonical = resolve_schema_name(host, &schema)?
             .ok_or_else(|| HostError::new(404, format!("no schema is named {schema}")))?;
         let report = host
-            .records()
+            .records()?
             .list_schema_record_keys(&schema, &canonical, limit, cursor.as_deref(), None)
             .await
             .map_err(|error| map_host_err("key list failed", error))?;

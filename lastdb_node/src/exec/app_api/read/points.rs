@@ -97,7 +97,7 @@ async fn read_group(
         let Some(canonical) = resolve_schema_name(host, schema)? else {
             return Ok(None);
         };
-        let records = host.records();
+        let records = host.records()?;
         let points = records
             .query_executor()
             .point_records(&canonical, filters)

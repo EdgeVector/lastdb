@@ -99,9 +99,8 @@ fn sample_line(host: &Host, marks: &mut Marks) -> (u64, Vec<u8>) {
     let ops = host.ops.sample();
     let commit_log = host
         .default_store()
-        .db_ops()
-        .native_runtime()
-        .commit_log_stats()
+        .ok()
+        .and_then(|store| store.db_ops().native_runtime().commit_log_stats())
         .map_or(Value::Null, |stats| {
             // A log opened again counts from zero.
             if stats.flushes < marks.flushes {
