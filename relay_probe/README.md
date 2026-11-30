@@ -39,6 +39,7 @@ CI builds only (this repo's rule); do not build it on a developer machine.
 | A grant that ends | After the `write` grant's `until_ms` (plus 5 s for the clock difference) the member's `log.append` and `blob.put`: HTTP 403. |
 | Never granted | A proposal, a direct entry and a `log.read` from a key with no grant: HTTP 403. |
 | Admission table | `mutation_log::admit` is the one rule of who may do what in a database, given its birth and its grants; both relays call it. Seven callers (the owner, a `read`, a `submit` and a `write` member, a member whose `write` grant ended, a key with no grant, and a key with no grant in a database with the `any` read grant) each try six operations (read, deposit a proposal, deposit a direct entry, `blob.put`, `log.trim`, `blob.drop`). For each case the probe asks `admit` with the grants it signed and makes the call; the relay must answer HTTP 403 exactly where `admit` refuses. The report has every case (`admission.cases`). |
+| Grants add up | One database, two members (`grant_union.rs`). `short_submit` holds one `submit` grant with a short end; `unioned` holds `read` with a long end, `write` with the short end and a later `read` with an earlier end. Before the short end both read and propose and `unioned` puts a blob. After it `short_submit` is refused its read, its proposal and a `blob.put`, and `unioned` still reads but no longer proposes or puts a blob. A new `submit` grant with a later end and `renew_until_ms` gives `short_submit` back its read and its next proposal, at sequence 2 of the same stream. Each call is compared with `admit` asked with the grants the probe signed, and with what the union must give. Also: the same batch of grants appended twice is stored once; a `write` member's proposals on two devices come back from one read by writer, and from two pages of one entry; its `schema` and `bundle` entries are refused (HTTP 403); an entry of the retired kind `lease`, from the owner and from a member, and a grant with the retired role `revoked` are refused (HTTP 400). The report has every case (`grant_union.cases`). |
 | Publisher grants | A grant with a changed signature: HTTP 400. A grant with no `until_ms`: HTTP 400. A grant with `renew_until_ms`: stored, and its member reads. |
 | Forged entries | A relay stores a data entry without checking its signature, so the probe hands entries to `mutation_log::evaluate`, the function the node calls for every entry it reads. The publisher's entry is accepted; a changed signature, a made-up signature, another key's direct entry and a proposal that cites no grant are refused. |
 | `log.streams` (opt-in) | `streams_empty_writer`, `streams_two_devices`, `streams_granted_callers_list`, `streams_head_advances`, `streams_contiguous_head`, `streams_nongrantee_refused`, `streams_ended_refused`. |
@@ -74,6 +75,10 @@ both phases are under the limit. A failure prints `{"ok": false, "error": "..."}
  "forged_entry_refused": true,
  "admission": {"cases": [{"caller": "read", "operation": "blob_put", "admitted": false, "http_status": 403}],
    "blobs": 2, "bytes": 64},
+ "grant_union": {"cases": [{"when": "after_end", "caller": "unioned", "operation": "read", "admitted": true,
+   "http_status": 200}], "blobs": 1, "bytes": 32, "duplicate_batch_stored_once": true, "two_device_entries": 3,
+   "member_schema_refused": true, "member_bundle_refused": true, "retired_kinds_refused": true,
+   "renewed_stream_seq": 2},
  "streams_read": 2, "database_id": "<64 hex>",
  "streams_steps": null, "blobs_seconds": 0.0, "blob_puts": [], "blob_gets_seconds": 0.0,
  "blob_gets": [{"index": 0, "bytes": 47185920, "get_seconds": 0.0, "download_seconds": 0.0,

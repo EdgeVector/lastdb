@@ -14,7 +14,8 @@
 //! grant with a changed signature or no `until_ms` (400), a grant with `renew_until_ms` (stored),
 //! forged entries handed to the node's `evaluate`, and the admission table (`admission.rs`): every
 //! kind of caller tries every operation and the relay must answer as `mutation_log::admit` does,
-//! the one rule both relays call. It prints one JSON object as the last
+//! the one rule both relays call, and the union of grants (`grant_union.rs`): grants that add
+//! up, end and are renewed, and the entries a member may not deposit. It prints one JSON object as the last
 //! stdout line. Progress goes to stderr. Exit 0 only when every step passed.
 //!
 //! Further steps are opt-in: `LASTDB_RELAY_PROBE_STREAMS=true` proves `log.streams`,
@@ -32,6 +33,7 @@ mod blob_stream;
 mod chain;
 mod cleanup;
 mod forge;
+mod grant_union;
 mod grants;
 mod identity;
 mod ledger;
@@ -215,6 +217,7 @@ async fn prove(
         .ok_or("the reader got no second publisher stream")?;
     forge::prove(birth, first)?;
     let admission = admission::prove(http, relay_url, ledger).await?;
+    let grant_union = grant_union::prove(http, relay_url, ledger).await?;
 
     let (streams_steps, blob_file) = opt_in_steps(cli, http, relay_url, work, ledger).await?;
     let range_get = readback::range_get(&client, &up).await?;
@@ -246,6 +249,7 @@ async fn prove(
             "renew_until_ms_accepted": true,
             "forged_entry_refused": true,
             "admission": admission,
+            "grant_union": grant_union,
             "streams_read": back.streams.len(),
             "database_id": up.database_id.to_hex(),
             "streams_steps": streams_steps,
