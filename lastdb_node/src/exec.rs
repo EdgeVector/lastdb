@@ -36,6 +36,7 @@ macro_rules! heap_route {
 }
 
 mod admin_routes;
+mod alternate_index_route;
 mod app_api;
 mod app_data;
 mod calling_app;
@@ -218,7 +219,7 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
             }
             DataRoute::DbSchemaRetention => heap_route!(admin_routes::db_retention, req, ctx, host),
             DataRoute::DbAlternateIndex => {
-                heap_route!(admin_routes::db_alternate_index, req, ctx, host)
+                heap_route!(alternate_index_route::db_alternate_index, req, ctx, host)
             }
             DataRoute::BackupSnapshot => heap_route!(admin_routes::backup_snapshot, req, ctx, host),
             DataRoute::CloudWake => return admin_routes::cloud_wake(req, ctx, host),

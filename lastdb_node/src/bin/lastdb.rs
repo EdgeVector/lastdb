@@ -2,6 +2,8 @@
 
 #[path = "lastdb/admin_cmds.rs"]
 mod admin_cmds;
+#[path = "lastdb/alternate_index_cmd.rs"]
+mod alternate_index_cmd;
 #[path = "lastdb/app_cmds.rs"]
 mod app_cmds;
 #[path = "lastdb/app_registry_index/mod.rs"]
@@ -35,6 +37,7 @@ mod v1_records;
 
 pub(crate) use admin_cmds::DatabaseTarget;
 use admin_cmds::*;
+use alternate_index_cmd::alternate_index;
 use app_cmds::*;
 use clap::Parser;
 use cli_defs::*;
