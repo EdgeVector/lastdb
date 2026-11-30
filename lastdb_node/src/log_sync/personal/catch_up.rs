@@ -9,8 +9,8 @@
 //! a new member. The design is `docs/designs/catch-up-at-startup.md`.
 //!
 //! Every database takes these steps, with this code: the personal database, a shared database
-//! this node owns and one it received. A kind gives only the folder of its store ([`Place`])
-//! and how its `SyncDatabase` is built.
+//! this node owns and one it received. The entry of the database in the table of the node
+//! gives the folder of its store ([`Place`]) and its key source (`SyncDatabase::of`).
 //!
 //! The store is replaced only while no store is open on it. [`start`] runs for each database
 //! before the sockets open: it installs the snapshot beside the store, keeps the own stream,
@@ -81,8 +81,7 @@ const RETRY: Duration = Duration::from_secs(600);
 /// What the mark says when a start ended without a cause of its own.
 const UNFINISHED: &str = "the start did not finish the catch-up of this database";
 
-/// Where the store of a database lives on this node. It is the one thing the catch-up takes
-/// from the kind of the database.
+/// Where the store of a database lives on this node: the folder of its entry in the table.
 pub(super) struct Place {
     /// The folder of the store.
     pub(super) store: PathBuf,

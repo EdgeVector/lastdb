@@ -85,6 +85,10 @@ impl Entry {
 pub(crate) struct Database {
     pub(crate) id: String,
     pub(crate) store: Arc<FoldDB>,
+    /// The folder of the store.
+    pub(crate) folder: PathBuf,
+    /// Where the keys of the store come from.
+    pub(crate) keys: KeySource,
 }
 
 /// Why a database did not open.
@@ -206,7 +210,7 @@ pub(crate) async fn open(
         ))
     })?;
     let store = create_fold_db_with_options(
-        &DatabaseConfig::local(folder),
+        &DatabaseConfig::local(folder.clone()),
         &content_keys,
         signer,
         FoldDbOptions {
@@ -233,7 +237,12 @@ pub(crate) async fn open(
                 ))
             })?;
     }
-    Ok(Arc::new(Database { id, store }))
+    Ok(Arc::new(Database {
+        id,
+        store,
+        folder,
+        keys,
+    }))
 }
 
 /// One database the registries name: its id, and its entry or why it has none.

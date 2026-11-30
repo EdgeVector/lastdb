@@ -216,13 +216,6 @@ pub(crate) fn publish_row(database_id: &str, signed_log: bool) -> serde_json::Va
     publish_state::row(database_id, signed_log)
 }
 
-/// The open store of the database `database_id` for its sync, whether it answers requests
-/// yet or not.
-pub(crate) fn sync_store(host: &crate::host::Host, database_id: &str) -> Option<Arc<FoldDB>> {
-    let database = host.databases.get(database_id)?;
-    Some(Arc::clone(&database.store))
-}
-
 /// The store of `database_id` as a request sees it, when it is a database of this node's
 /// registry: one this node made or joined as an owner.
 pub(crate) fn store_for(host: &crate::host::Host, database_id: &str) -> Option<Arc<FoldDB>> {

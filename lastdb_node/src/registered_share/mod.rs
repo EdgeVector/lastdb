@@ -13,9 +13,7 @@ use std::path::Path;
 mod store;
 
 pub(crate) use crate::share_cache::MANAGED_SHARE_DIRECTORY;
-pub(crate) use store::{
-    content_material, entries, entry_of, receiver_store, replica_dir, request_store,
-};
+pub(crate) use store::{entries, entry_of, receiver_store, request_store};
 
 pub(crate) const REGISTRY_LOCK: &str = "registry.lock";
 /// Sync writes this when the publisher has no snapshot, so replay may open an empty store.
