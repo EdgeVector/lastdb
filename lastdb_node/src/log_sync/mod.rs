@@ -54,7 +54,6 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
-use crate::host::owned::ResolvedStore;
 pub use personal::{
     install_newest_snapshot, restore_personal_database, RestoreReport, SnapshotBase,
 };
@@ -160,13 +159,10 @@ pub(crate) fn publish_row(database_id: &str, signed_log: bool) -> serde_json::Va
     publish_state::row(database_id, signed_log)
 }
 
-/// The store of `database_id`: the personal store or a database this node owns.
+/// The store of `database_id`, when it is a database of this node's registry: one this
+/// node made or joined as an owner.
 pub(crate) fn store_for(host: &crate::host::Host, database_id: &str) -> Option<Arc<FoldDB>> {
-    match host.owned.resolve(database_id) {
-        Ok(ResolvedStore::Owner) => Some(Arc::clone(&host.db)),
-        Ok(ResolvedStore::Owned(store)) => Some(store),
-        Ok(ResolvedStore::Absent) | Err(_) => None,
-    }
+    host.registry_store(database_id).ok().flatten()
 }
 
 /// True when this node signs the record writes of the database `database_id`: its author

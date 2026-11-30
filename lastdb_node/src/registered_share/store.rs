@@ -1,11 +1,12 @@
-//! Open the replica of a received database.
+//! The store of a received database: where it is, and what the one open needs of it.
 //!
 //! Open-link registrations store the content key locally. The replica lives in
 //! `replica/` beside the registration. Its store captures, as the owner's does,
 //! so its head rows and signed-log rows commit the same way, and it has the
 //! author every capturing store has (`database_author`). That author signs a
 //! record write only for the owner, so this store changes only by the owner's
-//! entries.
+//! entries. The store is opened by the one open and held in the one table of the
+//! host (`crate::host::databases`), as every store is.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -13,45 +14,27 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cloud_backup_protocol::Id;
-use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::FoldDB;
-use fold_db::storage::config::DatabaseConfig;
-use fold_db::storage::disk_backup::accepted::CaptureAuthor;
 use fold_db::storage::disk_pack::NODE_MARKER;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
+use crate::host::databases::{Captures, Entry, KeySource};
 use crate::host::Host;
 use crate::share_cache::{
     private_directory, Lock, Result, ShareCache, ShareCacheError, MANAGED_SHARE_DIRECTORY,
 };
 
-use super::SNAPSHOT_ABSENT;
+use super::{RegisteredShare, SNAPSHOT_ABSENT};
 
 /// The directory of the replica store, beside the registration.
 const REPLICA: &str = "replica";
 
-/// Open the signed-log store for `id`. The same handle is reused.
-pub(crate) async fn receiver_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
-    let share = super::resolve(&host.home, id.as_str())?.ok_or(ShareCacheError::Unavailable)?;
-    if !share.signed_log || share.id.as_str() != id.as_str() {
-        return Err(ShareCacheError::Invalid("database id"));
-    }
-    let mut open = host.received.lock().await;
-    if let Some(store) = open.get(id.as_str()) {
-        return Ok(Arc::clone(store));
-    }
-    // A snapshot installed for this replica moves in before the replica opens.
-    crate::snapshot_move::move_in(&replica_dir(&host.home, id)?).map_err(|error| {
-        tracing::warn!(target: "lastdbd::log_sync", %error, "a replica could not take its snapshot");
-        ShareCacheError::Io
-    })?;
-    // A read must not create the node marker before sync installs the snapshot.
-    if !store_ready(&host.home, id)? {
-        return Err(ShareCacheError::Unavailable);
-    }
-    let store = open_receiver(host, id, share.publisher.as_str()).await?;
-    open.insert(id.as_str().to_owned(), Arc::clone(&store));
-    Ok(store)
+/// The open store of the received database `id`, from the table of the host.
+pub(crate) fn receiver_store(host: &Host, id: &Id) -> Result<Arc<FoldDB>> {
+    host.databases
+        .get(id.as_str())
+        .map(|database| Arc::clone(&database.store))
+        .ok_or(ShareCacheError::Unavailable)
 }
 
 /// The directory of the replica store of `id`. Nothing is created.
@@ -65,31 +48,39 @@ pub(crate) fn replica_dir(home: &Path, id: &Id) -> Result<PathBuf> {
         .join(REPLICA))
 }
 
-async fn open_receiver(host: &Host, id: &Id, publisher: &str) -> Result<Arc<FoldDB>> {
-    let keys = content_keys(&host.home, id)?;
-    let data = store_dirs(&host.home, id)?;
-    let owner = mutation_log::NodeKey::from_hex(publisher)
+/// What the one open needs of the received database `share`: the folder of its replica,
+/// the read key of its link and the owner the link names. `None` for a registration that
+/// is not on the signed log, and for one whose replica may not open yet: an open must not
+/// make the node marker before the registration says the store may start empty.
+pub(crate) fn entry_of(home: &Path, share: &RegisteredShare) -> Result<Option<Entry>> {
+    let id = &share.id;
+    if !share.signed_log
+        || mutation_log::DatabaseId::from_hex(id.as_str()).is_err()
+        || !store_ready(home, id)?
+    {
+        return Ok(None);
+    }
+    let owner = mutation_log::NodeKey::from_hex(share.publisher.as_str())
         .map_err(|_| ShareCacheError::Invalid("publisher"))?;
-    let seed = Zeroizing::new(host.keypair.secret_key_bytes());
-    let author: Arc<dyn CaptureAuthor> = crate::database_author::DatabaseAuthor::of_received(
-        &host.home,
-        &seed,
-        id.as_str(),
-        content_material(&host.home, id)?,
-        owner,
-    )
-    .map_err(|_| ShareCacheError::Unavailable)?;
-    fold_db::fold_db_core::factory::create_fold_db_with_options(
-        &DatabaseConfig::local(data),
-        &keys,
-        &host.keypair,
-        fold_db::fold_db_core::factory::FoldDbOptions {
-            capture_accepted: true,
-            capture_author: Some(author),
+    Ok(Some(Entry {
+        id: id.as_str().to_owned(),
+        folder: store_dirs(home, id)?,
+        keys: KeySource::Link {
+            key: content_material(home, id)?,
+            owner,
         },
-    )
-    .await
-    .map_err(|_| ShareCacheError::Unavailable)
+        captures: Captures::Always,
+        may_be_new: true,
+    }))
+}
+
+/// The entry of every received database of `home` whose store may open.
+pub(crate) fn entries(home: &Path) -> Result<Vec<Entry>> {
+    let mut entries = Vec::new();
+    for share in super::list(home)? {
+        entries.extend(entry_of(home, &share)?);
+    }
+    Ok(entries)
 }
 
 /// Content key for a received open-link registration.
@@ -101,13 +92,6 @@ pub(crate) fn content_material(home: &Path, id: &Id) -> Result<Zeroizing<[u8; 32
     let registration = registration.ok_or(ShareCacheError::Unavailable)?;
     cache.require_management(&registration)?;
     registration.link_key()
-}
-
-fn content_keys(home: &Path, id: &Id) -> Result<E2eKeys> {
-    let mut key = content_material(home, id)?;
-    let keys = E2eKeys::from_content_key(*key).map_err(|_| ShareCacheError::Unavailable)?;
-    key.zeroize();
-    Ok(keys)
 }
 
 fn store_ready(home: &Path, id: &Id) -> Result<bool> {

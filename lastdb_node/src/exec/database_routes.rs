@@ -5,14 +5,12 @@ use std::sync::Arc;
 use fold_db::fold_db_core::FoldDB;
 
 use super::*;
-use crate::host::owned::ResolvedStore;
 use crate::lastdb_uds::uds_router::{self, ControlRoute};
 use crate::lastdb_uds::{split_database_path, DATABASES_PATH};
 use crate::registered_share::{self, RegisteredShare};
 
 enum Selection {
-    Owner,
-    /// `shareable` holds the id of a shared database.
+    /// A database of this node's registry. `shareable` holds the id of a shared database.
     Owned {
         store: Arc<FoldDB>,
         shareable: Option<String>,
@@ -112,7 +110,6 @@ async fn dispatch(
     selection: Selection,
 ) -> UdsResponse {
     match selection {
-        Selection::Owner => super::execute_data_route_with_timeout(route, req, ctx, host).await,
         Selection::Owned { store, .. } => {
             host.with_records(
                 store,
@@ -241,9 +238,8 @@ fn resolve_database(
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<Selection, UdsResponse> {
-    match host.owned.resolve(selector) {
-        Ok(ResolvedStore::Owner) => Ok(Selection::Owner),
-        Ok(ResolvedStore::Owned(store)) => {
+    match host.registry_store(selector) {
+        Ok(Some(store)) => {
             let entries = host
                 .owned
                 .owned_entries()
@@ -257,7 +253,7 @@ fn resolve_database(
                 .map(|entry| entry.id.clone());
             Ok(Selection::Owned { store, shareable })
         }
-        Ok(ResolvedStore::Absent) => resolve_share(selector, ctx, host),
+        Ok(None) => resolve_share(selector, ctx, host),
         Err(error) => Err(render(Err(error.into()), ctx)),
     }
 }

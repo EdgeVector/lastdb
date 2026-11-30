@@ -123,7 +123,8 @@ from personal_proof_upload_retry import prove_upload_retry  # noqa: E402
 from personal_proof_snapshot import (  # noqa: E402
     exchange_writes, kill_the_restore, scale_snapshot, second_snapshot, snapshot_restore_equals_replay)
 from personal_proof_steps import (  # noqa: E402
-    alternates_and_files, order_by_edit_time, records_show_their_writer, restart_a, single_and_batched_writes)
+    alternates_and_files, default_database_by_id, order_by_edit_time, records_show_their_writer, restart_a,
+    single_and_batched_writes)
 
 
 # Run ---------------------------------------------------------------------------------------
@@ -157,6 +158,7 @@ def prove_devices(relay, relay2, relay3, a, b, c, d, e, f, g, h, j, k, out):
     print("2. B restored from the phrase alone, replayed every entry of A, and holds every record", flush=True)
 
     report["writer"] = records_show_their_writer(relay, a, b)
+    default_database_by_id(a, b, state)
 
     report["order"] = order_by_edit_time(relay, a, b, state)
 

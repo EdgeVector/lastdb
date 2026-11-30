@@ -34,7 +34,7 @@ async fn member_start(
 ) -> Result<(), String> {
     let lock = engine::turn_lock(&host.home, share.id.as_str());
     let _turn = lock.lock().await;
-    let Ok(store) = crate::registered_share::receiver_store(host, &share.id).await else {
+    let Ok(store) = crate::registered_share::receiver_store(host, &share.id) else {
         return Ok(());
     };
     let Some(birth) = cited::birth(&store).await? else {
@@ -55,7 +55,12 @@ async fn member_start(
 /// behind is prepared in this one pass, so one restart in place moves all of them in.
 pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &RelayClient) {
     let mut ask = true;
-    if host.db.db_ops().native_runtime().captures_accepted() {
+    if host
+        .default_store()
+        .db_ops()
+        .native_runtime()
+        .captures_accepted()
+    {
         if let Err(error) = personal_start(host, client, &mut ask).await {
             tracing::warn!(target: "lastdbd::log_sync", %error, "the personal database did not catch up at start");
         }

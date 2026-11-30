@@ -215,7 +215,7 @@ pub(super) fn pending(host: &Host) -> bool {
     let Ok(database_id) = host.owned.owner().map(|owner| owner.id) else {
         return false;
     };
-    let runtime = host.db.db_ops().native_runtime();
+    let runtime = host.default_store().db_ops().native_runtime();
     engine::pending_of(&host.home, &runtime, &database_id)
 }
 
@@ -236,7 +236,6 @@ pub(super) async fn member_turn(
     let lock = engine::turn_lock(&host.home, share.id.as_str());
     let _turn = lock.lock().await;
     let store = crate::registered_share::receiver_store(host, &share.id)
-        .await
         .map_err(|error| error.to_string())?;
     let publisher = share.publisher.as_str();
     let Some(birth) = member_birth::learn(&store, client, share.id.as_str(), publisher).await?
@@ -272,7 +271,7 @@ pub(crate) struct MemberState {
 
 /// The state of the replica of `share`, from its rows.
 pub(crate) async fn member_state(host: &Host, share: &RegisteredShare) -> MemberState {
-    let Ok(store) = crate::registered_share::receiver_store(host, &share.id).await else {
+    let Ok(store) = crate::registered_share::receiver_store(host, &share.id) else {
         return MemberState {
             ready: false,
             role: None,

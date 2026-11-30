@@ -287,20 +287,23 @@ class Device:
     def change(self, mutations):
         v1.commit(self.node, mutations)
 
-    def keys(self, schema):
-        """Every key of one schema, from its key listing."""
+    def keys(self, schema, database=None):
+        """Every key of one schema, from its key listing. `database` names the database by id."""
         keys, cursor = [], None
         while True:
-            page = v1.read_items(self.node, [v1.key_list(schema, limit=200, cursor=cursor)])[0]
+            listing = v1.key_list(schema, limit=200, cursor=cursor, database=database)
+            page = v1.read_items(self.node, [listing])[0]
             keys.extend(item["hash"] for item in page["keys"])
             cursor = page.get("next_cursor")
             if cursor is None:
                 return keys
 
-    def records(self, schema):
+    def records(self, schema, database=None):
         """Every live record of one schema: key -> fields. Raises while the schema is missing."""
-        keys = self.keys(schema)
-        rows = v1.flat_records(v1.read_all(self.node, [v1.point(schema, {"hash": key}) for key in keys]))
+        keys = self.keys(schema, database)
+        named = {} if database is None else {"database": database}
+        points = [v1.point(schema, {"hash": key}, **named) for key in keys]
+        rows = v1.flat_records(v1.read_all(self.node, points))
         return {row["key"]["hash"]: held(row["record"]) for row in rows}
 
     def snapshot(self):

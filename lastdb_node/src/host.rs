@@ -1,22 +1,20 @@
 //! Minimal-host boot, shutdown flush proof, identity keyfile, E2E keys, and `FoldDB` construction.
 
-use std::collections::HashMap;
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::security::Ed25519KeyPair;
-use fold_db::storage::config::DatabaseConfig;
 use zeroize::Zeroizing;
 
 pub use crate::profile::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 
 pub(crate) mod app_grants;
 pub(crate) mod cloud_sync;
+pub(crate) mod databases;
 mod logging;
 pub(crate) mod ops;
 pub(crate) mod owned;
@@ -62,7 +60,7 @@ fn clear_prior_shutdown_proof(home: &Path) -> Result<(), String> {
 pub struct Host {
     pub home: PathBuf,
     pub process_start_ts: u64,
-    pub db: Arc<FoldDB>,
+    pub(crate) databases: databases::Table,
     pub keypair: Arc<Ed25519KeyPair>,
     pub user_hash: String,
     pub uds_workers: OnceLock<crate::lastdb_uds::UdsWorkerPool>,
@@ -70,7 +68,6 @@ pub struct Host {
     pub app_uds_workers: OnceLock<crate::lastdb_uds::UdsWorkerPool>,
     pub(crate) cloud_sync: cloud_sync::CloudSyncTracker,
     pub(crate) owned: owned::Tables,
-    pub(crate) received: tokio::sync::Mutex<HashMap<String, Arc<FoldDB>>>,
     pub(crate) app_grants: app_grants::AppGrants,
     pub(crate) ops: ops::Ops,
 }
@@ -108,14 +105,6 @@ impl Host {
         recovery::ensure_node_home(home)
             .map_err(|e| format!("failed to create node home {}: {e}", home.display()))?;
         clear_prior_shutdown_proof(home)?;
-        let data_dir = home.join("data");
-        std::fs::create_dir_all(&data_dir)
-            .map_err(|e| format!("failed to create data dir {}: {e}", data_dir.display()))?;
-        // A snapshot installed for this store moves in before the store opens.
-        crate::snapshot_move::move_in(&data_dir)?;
-        let existing = data_dir
-            .join(fold_db::storage::disk_pack::NODE_MARKER)
-            .is_file();
         let (seed, fresh) = load_or_generate_seed_with_meta(home)?;
         if fresh {
             match bip39::Mnemonic::from_entropy(seed.as_ref()) {
@@ -127,68 +116,47 @@ impl Host {
             Ed25519KeyPair::from_secret_key(seed.as_ref())
                 .map_err(|e| format!("identity keyfile is not a valid Ed25519 seed: {e}"))?,
         );
-        let e2e_keys = E2eKeys::from_ed25519_seed(&seed)
-            .map_err(|e| format!("E2E key derivation failed: {e}"))?;
-        let has_spool = !signed_restore
-            && fold_db::storage::disk_backup::accepted::has_spool(&data_dir)
-                .map_err(|e| recovery::map_and_record_boot_error(home, existing, e))?;
-        // The spool of accepted writes is the upload queue of the personal
-        // database. A home captures every write exactly when something sends the
-        // spool: it has a relay to sync with, it already has a spool (a capture
-        // that began cannot stop without a gap), or it is a restore, which syncs
-        // from its first turn. A home with none of these captures nothing, so no
-        // spool fills that no code drains.
-        let syncs = !signed_restore && crate::cloud::relay_base_url(home).is_some();
-        let capture_accepted = signed_restore || has_spool || syncs;
-        // Each captured write is signed, when it commits, as the next entry of this device's
-        // stream of the personal database. The store gets the author that seals and signs it.
-        let capture_author = if capture_accepted {
-            let author = crate::database_author::DatabaseAuthor::of_home(home, &seed)?;
-            Some(author as Arc<dyn fold_db::storage::disk_backup::accepted::CaptureAuthor>)
-        } else {
-            None
-        };
-        let opts = fold_db::fold_db_core::factory::FoldDbOptions {
-            capture_accepted,
-            capture_author,
-        };
-        let db = fold_db::fold_db_core::factory::create_fold_db_with_options(
-            &DatabaseConfig::local(data_dir),
-            &e2e_keys,
-            &keypair,
-            opts,
-        )
-        .await
-        .map_err(|e| recovery::map_and_record_boot_error(home, existing, e))?;
-        // A home that held data before it began to capture writes keeps the files as they are
-        // now, as the cut of its first snapshot, before any write is accepted. It does nothing
-        // for any other home. The node refuses to start when it cannot keep the cut, because a
-        // capture that began without it would leave that data out of the signed log.
-        if existing && !signed_restore {
-            db.db_ops()
-                .begin_first_snapshot()
+        // The spool of accepted writes is the upload queue of a database. The default
+        // database captures every write exactly when something sends the spool: the home has
+        // a relay to sync with, the store already has a spool (the open looks), or the home
+        // is a restore, which syncs from its first turn.
+        let sent = signed_restore || crate::cloud::relay_base_url(home).is_some();
+        let owned = owned::Tables::open(home, &seed)?;
+        // Every database the registries name opens here, with the one open, before anything
+        // is served.
+        let mut opened = Vec::new();
+        for entry in databases::entries(home, &owned, sent)? {
+            let database = databases::open(home, &keypair, entry, signed_restore)
                 .await
-                .map_err(|e| format!("cannot keep the first snapshot of this home: {e}"))?;
+                .map_err(|error| match error {
+                    databases::OpenError::Before(cause) => cause,
+                    databases::OpenError::Store { existing, cause } => {
+                        recovery::map_and_record_boot_error(home, existing, cause)
+                    }
+                })?;
+            opened.push(database);
         }
-        let owned = owned::Tables::open(home, Arc::clone(&keypair)).await?;
+        let default_id = owned
+            .owner()
+            .map_err(|_| "the database registry is unavailable".to_owned())?
+            .id;
+        let databases = databases::Table::new(&default_id, opened)?;
         let user_hash = user_hash_from_pubkey(&keypair.public_key_base64())?;
-        let cloud_sync = cloud_sync::CloudSyncTracker::from_boot(
-            home,
-            db.db_ops().native_runtime().captures_accepted(),
-        );
+        let captures = databases.default().store.db_ops().native_runtime();
+        let cloud_sync =
+            cloud_sync::CloudSyncTracker::from_boot(home, captures.captures_accepted());
         let _ = std::fs::remove_file(home.join(recovery::LAST_BOOT_ERROR_FILE));
         tracing::info!(target: "lastdbd::boot", "minimal host booted");
         Ok(Self {
             home: home.to_path_buf(),
             process_start_ts: crate::soft_restart::process_start_ts(fold_db::clock::unix_secs()),
-            db,
+            databases,
             keypair,
             user_hash,
             uds_workers: OnceLock::new(),
             app_uds_workers: OnceLock::new(),
             cloud_sync,
             owned,
-            received: tokio::sync::Mutex::new(HashMap::new()),
             app_grants: app_grants::AppGrants::open(&home.join("data")),
             ops: ops::Ops::default(),
         })
@@ -198,32 +166,52 @@ impl Host {
         self.keypair.public_key_base64()
     }
 
-    /// The folder of every store this host holds open: the personal store, each owned store
-    /// and each received store that was opened.
-    pub async fn store_folders(&self) -> Vec<PathBuf> {
-        let mut stores = vec![Arc::clone(&self.db)];
-        stores.extend(self.owned.open_stores());
-        stores.extend(self.received.lock().await.values().cloned());
-        stores.iter().filter_map(|store| store.folder()).collect()
+    /// The store of the database a request reaches when it names none.
+    pub fn default_store(&self) -> &Arc<FoldDB> {
+        &self.databases.default().store
     }
 
-    /// Flush signed-log receiver stores before the owned sibling stores.
-    pub async fn shutdown_received_databases(&self) -> Result<(), String> {
-        let stores: Vec<Arc<FoldDB>> = {
-            let mut open = self.received.lock().await;
-            open.drain().map(|(_, store)| store).collect()
+    /// The store of the database `selector` names, by id or by name, among the databases of
+    /// this node's registry: the default database and each one this node made or joined as
+    /// an owner. `None` for any other selector.
+    pub(crate) fn registry_store(
+        &self,
+        selector: &str,
+    ) -> Result<Option<Arc<FoldDB>>, owned::OwnedError> {
+        let Some(id) = self.owned.id_of(selector)? else {
+            return Ok(None);
         };
-        let mut failed = false;
-        for store in stores {
-            if store.shutdown().await.is_err() {
-                failed = true;
-            }
+        let database = self
+            .databases
+            .get(&id)
+            .ok_or(owned::OwnedError::Unavailable)?;
+        Ok(Some(Arc::clone(&database.store)))
+    }
+
+    /// Open the database of `entry` with the one open, and add it to the table. A request
+    /// that makes or accepts a database calls it. One that is already open stays.
+    pub(crate) async fn install(&self, entry: databases::Entry) -> Result<(), String> {
+        if self.databases.get(&entry.id).is_some() {
+            return Ok(());
         }
-        if failed {
-            Err("received database shutdown flush failed".into())
-        } else {
-            Ok(())
-        }
+        let database = databases::open(&self.home, &self.keypair, entry, false)
+            .await
+            .map_err(databases::OpenError::text)?;
+        self.databases.insert(database);
+        Ok(())
+    }
+
+    /// The folder of every store this host holds open.
+    pub fn store_folders(&self) -> Vec<PathBuf> {
+        let open = self.databases.all();
+        open.iter()
+            .filter_map(|database| database.store.folder())
+            .collect()
+    }
+
+    /// Close every database of the host: each store flushes.
+    pub async fn shutdown_databases(&self) -> Result<(), String> {
+        self.databases.shutdown().await
     }
 }
 

@@ -1,15 +1,15 @@
-//! Owned databases beside the booted owner store.
+//! The registry of the databases this node made or joined as an owner.
 //!
-//! The registry file is `<home>/databases/registry.json`. Each sibling store is
-//! `<home>/databases/<id>/data`. The owner store stays `<home>/data`. Cloud
-//! backup is not enrolled here.
+//! The registry file is `<home>/databases/registry.json`. It names the default database
+//! of the home, whose store is `<home>/data`, and each other database, whose store is
+//! `<home>/databases/<id>/data`. The registry holds no store: every store is opened by
+//! the one open and held in the one table (`super::databases`).
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
+use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::FoldDB;
-use fold_db::security::Ed25519KeyPair;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -31,6 +31,11 @@ pub(crate) fn content_encryption_key(
     id: &str,
 ) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
     store::content_encryption_key(node_seed, id)
+}
+
+/// The keys of the store of the database `id` of this node's registry.
+pub(crate) fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {
+    store::content_keys(node_seed, id)
 }
 
 tokio::task_local! {
@@ -64,13 +69,6 @@ pub(crate) struct Entry {
     pub spec: Option<PublicationSpec>,
 }
 
-#[derive(Clone)]
-pub(crate) enum ResolvedStore {
-    Owner,
-    Owned(Arc<FoldDB>),
-    Absent,
-}
-
 pub(crate) enum OwnedError {
     InvalidName,
     InvalidSpec,
@@ -94,7 +92,6 @@ impl OwnedError {
 struct State {
     registry_owner: Entry,
     owned: Vec<Entry>,
-    stores: HashMap<String, Arc<FoldDB>>,
 }
 
 pub(crate) struct Tables {
@@ -117,10 +114,9 @@ impl CommitError {
 }
 
 impl Tables {
-    pub(crate) async fn open(home: &Path, signer: Arc<Ed25519KeyPair>) -> Result<Self, String> {
-        let seed = Zeroizing::new(signer.secret_key_bytes());
-        let file = registry::load(home, &seed)?;
-        let stores = store::open_all(home, &file.owned, &signer).await?;
+    /// Read the registry of `home`, and write it when the home has none.
+    pub(crate) fn open(home: &Path, node_seed: &[u8; 32]) -> Result<Self, String> {
+        let file = registry::load(home, node_seed)?;
         if registry::read(home)?.is_none() {
             registry::write(home, &file).map_err(|error| error.to_string())?;
         }
@@ -128,50 +124,29 @@ impl Tables {
             state: RwLock::new(State {
                 registry_owner: file.owner,
                 owned: file.owned,
-                stores,
             }),
             creating: tokio::sync::Mutex::new(()),
         })
     }
 
+    /// The row of the default database of the home.
     pub(crate) fn owner(&self) -> Result<Entry, OwnedError> {
         Ok(self.read()?.registry_owner.clone())
-    }
-
-    /// Every owned store that is open.
-    pub(crate) fn open_stores(&self) -> Vec<Arc<FoldDB>> {
-        self.read()
-            .map(|state| state.stores.values().cloned().collect())
-            .unwrap_or_default()
     }
 
     pub(crate) fn owned_entries(&self) -> Result<Vec<Entry>, OwnedError> {
         Ok(self.read()?.owned.clone())
     }
 
-    pub(crate) fn resolve(&self, selector: &str) -> Result<ResolvedStore, OwnedError> {
+    /// The id of the database of this registry that `selector` names, by id or by name.
+    pub(crate) fn id_of(&self, selector: &str) -> Result<Option<String>, OwnedError> {
         let state = self.read()?;
-        if selector == state.registry_owner.id
-            || state.registry_owner.name.as_deref() == Some(selector)
-        {
-            return Ok(ResolvedStore::Owner);
-        }
-        if let Some(store) = state.stores.get(selector) {
-            return Ok(ResolvedStore::Owned(Arc::clone(store)));
-        }
-        let Some(entry) = state
-            .owned
-            .iter()
-            .find(|entry| entry.name.as_deref() == Some(selector))
-        else {
-            return Ok(ResolvedStore::Absent);
-        };
-        let store = state
-            .stores
-            .get(&entry.id)
-            .cloned()
-            .ok_or(OwnedError::Unavailable)?;
-        Ok(ResolvedStore::Owned(store))
+        let named =
+            |entry: &&Entry| entry.id == selector || entry.name.as_deref() == Some(selector);
+        Ok(std::iter::once(&state.registry_owner)
+            .chain(state.owned.iter())
+            .find(named)
+            .map(|entry| entry.id.clone()))
     }
 
     pub(crate) fn bind_spec(
@@ -213,43 +188,13 @@ impl Tables {
         home.join("databases").join(id).join("data")
     }
 
-    pub(crate) async fn shutdown(&self) -> Result<(), String> {
-        let stores = {
-            let mut state = match self.state.write() {
-                Ok(state) => state,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            state
-                .stores
-                .drain()
-                .map(|(_, store)| store)
-                .collect::<Vec<_>>()
-        };
-        let mut errors = Vec::new();
-        for store in stores {
-            if let Err(error) = store.shutdown().await {
-                errors.push(error.to_string());
-            }
-        }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.join("; "))
-        }
-    }
-
     fn allocate(&self, name: &str) -> Result<(String, Zeroizing<[u8; 32]>), OwnedError> {
         let state = self.read()?;
         ensure_free(&state, name)?;
         registry::fresh_db_key(&registry::used_ids(&state.registry_owner, &state.owned))
     }
 
-    fn commit_create(
-        &self,
-        home: &Path,
-        entry: Entry,
-        store: Arc<FoldDB>,
-    ) -> Result<(), CommitError> {
+    fn commit_create(&self, home: &Path, entry: Entry) -> Result<(), CommitError> {
         let mut state = self
             .write()
             .map_err(|_| CommitError::plain(OwnedError::Unavailable))?;
@@ -259,17 +204,12 @@ impl Tables {
             .ok_or(OwnedError::Unavailable)
             .map_err(CommitError::plain)?;
         ensure_free(&state, name).map_err(CommitError::plain)?;
-        if state.stores.contains_key(&entry.id)
-            || registry::used_ids(&state.registry_owner, &state.owned).contains(&entry.id)
-        {
+        if registry::used_ids(&state.registry_owner, &state.owned).contains(&entry.id) {
             return Err(CommitError::plain(OwnedError::AlreadyRegistered));
         }
-        let id = entry.id.clone();
         state.owned.push(entry);
         if let Err(error) = registry::write(home, &snapshot(&state)) {
-            if error.renamed {
-                state.stores.insert(id, store);
-            } else {
+            if !error.renamed {
                 state.owned.pop();
             }
             tracing::warn!(error = %error, "owned database registry write failed");
@@ -278,7 +218,6 @@ impl Tables {
                 kind: OwnedError::Unavailable,
             });
         }
-        state.stores.insert(id, store);
         Ok(())
     }
 
@@ -295,7 +234,7 @@ impl Host {
     pub(crate) fn records(&self) -> Arc<FoldDB> {
         ACTIVE_STORE
             .try_with(Arc::clone)
-            .unwrap_or_else(|_| Arc::clone(&self.db))
+            .unwrap_or_else(|_| Arc::clone(self.default_store()))
     }
 
     pub(crate) async fn with_records<T>(
@@ -304,11 +243,6 @@ impl Host {
         future: impl std::future::Future<Output = T>,
     ) -> T {
         ACTIVE_STORE.scope(store, future).await
-    }
-
-    /// Flush sibling stores. The daemon binary calls this before the owner store.
-    pub async fn shutdown_owned_databases(&self) -> Result<(), String> {
-        self.owned.shutdown().await
     }
 }
 

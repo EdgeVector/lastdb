@@ -97,25 +97,25 @@ fn sample_line(host: &Host, marks: &mut Marks) -> (u64, Vec<u8>) {
     marks.elapsed_secs = elapsed_secs;
     let uptime_secs = now.saturating_sub(host.process_start_ts);
     let ops = host.ops.sample();
-    let commit_log =
-        host.db
-            .db_ops()
-            .native_runtime()
-            .commit_log_stats()
-            .map_or(Value::Null, |stats| {
-                // A log opened again counts from zero.
-                if stats.flushes < marks.flushes {
-                    (marks.flushes, marks.flush_micros) = (0, 0);
-                }
-                let value = json!({
-                    "flushes": stats.flushes - marks.flushes,
-                    "flush_micros": stats.total_flush_micros.saturating_sub(marks.flush_micros),
-                    "memory_commits": stats.memory_commits,
-                    "memory_bytes": stats.memory_bytes,
-                });
-                (marks.flushes, marks.flush_micros) = (stats.flushes, stats.total_flush_micros);
-                value
+    let commit_log = host
+        .default_store()
+        .db_ops()
+        .native_runtime()
+        .commit_log_stats()
+        .map_or(Value::Null, |stats| {
+            // A log opened again counts from zero.
+            if stats.flushes < marks.flushes {
+                (marks.flushes, marks.flush_micros) = (0, 0);
+            }
+            let value = json!({
+                "flushes": stats.flushes - marks.flushes,
+                "flush_micros": stats.total_flush_micros.saturating_sub(marks.flush_micros),
+                "memory_commits": stats.memory_commits,
+                "memory_bytes": stats.memory_bytes,
             });
+            (marks.flushes, marks.flush_micros) = (stats.flushes, stats.total_flush_micros);
+            value
+        });
     let value = json!({
         "ts": now,
         "pid": std::process::id(),

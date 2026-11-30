@@ -61,7 +61,12 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
 
 async fn run_turn_and_pause(host: &Arc<Host>, base: &str) {
     let personal_was_pending = super::personal::pending(host);
-    let pre_acked = host.db.db_ops().native_runtime().accepted_status().acked;
+    let pre_acked = host
+        .default_store()
+        .db_ops()
+        .native_runtime()
+        .accepted_status()
+        .acked;
     let _ = wake::consume_wake(&host.home);
     let report = one_turn(host, base).await;
     if let Some(err) = report.turn_error {
@@ -80,7 +85,11 @@ async fn run_turn_and_pause(host: &Arc<Host>, base: &str) {
     // errors remain active until their own upload or pull succeeds.
     host.cloud_sync.clear_turn_error();
     let shareable_ready = shareable_uploads_pending(host);
-    let post_accepted = host.db.db_ops().native_runtime().accepted_status();
+    let post_accepted = host
+        .default_store()
+        .db_ops()
+        .native_runtime()
+        .accepted_status();
     let personal_ready = report.personal_ok
         && super::personal::pending(host)
         && (!personal_was_pending

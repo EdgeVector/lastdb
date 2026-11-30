@@ -56,6 +56,7 @@ from shared_proof_steps import iter_entries, prove_concurrent_create, prove_seal
 from shared_proof_restore import cli, prove_own_stream, prove_restore  # noqa: E402
 from shared_proof_restart import prove_restart, self_restarts  # noqa: E402
 from shared_proof_relay import prove_cleaned, relay_bytes  # noqa: E402
+from shared_proof_many import prove_many_received  # noqa: E402
 
 APP = "relayproof"
 SCHEMA = "relayproof/Note"
@@ -237,8 +238,7 @@ def prove_keyed_create(pub, schema):
 
 
 def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
-    members = (pub, a, b, c)
-    all_nodes = (pub, pub2, a, b, c)
+    members, all_nodes = (pub, a, b, c), (pub, pub2, a, b, c)
     pub.db = pub.act(action="create", name="circles", sharingMode="whole_database")["database"]["id"]
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ")
     schema.pop("source", None)
@@ -354,6 +354,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     OUTCOMES["self_restarts"] = self_restarts(all_nodes + (pub3, d))
     print(f"self restarts: {OUTCOMES['self_restarts']}", flush=True)
     OUTCOMES["cleanup"] = prove_cleaned(relay, pub, (pub, a, b, d), {"circles": pub.db, "keyed": keyed}, cli)
+    OUTCOMES["many_received"] = prove_many_received(pub, a, wait, relay)
 
 
 def main():

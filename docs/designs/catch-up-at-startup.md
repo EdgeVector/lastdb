@@ -77,6 +77,10 @@ One function replaces the bare open at the three places a store is opened:
 | Shared, owned | `Tables::open` → `store::open`, `lastdb_node/src/host/owned/` |
 | Shared, received | `open_receiver`, `lastdb_node/src/registered_share/store.rs`, on first use. Startup adds one pass over the databases that have a mark |
 
+Since `one-database-type.md` step 4 the three are one place: `databases::open`
+(`lastdb_node/src/host/databases.rs`) opens every database when the node starts, a received one
+included, and when a request makes or accepts one.
+
 The steps:
 
 1. **Decide.** A mark on disk beside the sync state means "catch up". With no mark, startup asks
@@ -111,7 +115,7 @@ The steps:
    the move as begun (the file `moving` in the staging folder). It then closes every store and
    opens them again, in the same process: nothing is served yet, so nothing else holds a store
    (`serve_node` in `lastdb_node/src/main.rs`). Every place that opens a store calls the move
-   first (`Host::boot_inner`, `store::open`, `receiver_store`), so that open moves the pieces
+   first (the one open, `databases::open`), so that open moves the pieces
    in, and a second pass of the startup step adopts. A stop in between is finished the same
    way by the next start. The mark holds what the adopt checks the store against, so nothing
    is downloaded twice. No store is closed and opened again under a program that serves. Every

@@ -148,7 +148,7 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
                     .app_uds_workers
                     .get()
                     .map(crate::lastdb_uds::UdsWorkerPool::snapshot);
-                let runtime = host.db.db_ops().native_runtime();
+                let runtime = host.default_store().db_ops().native_runtime();
                 let mut cloud_sync = host.cloud_sync.snapshot();
                 crate::log_sync::usage::fill(
                     &host.home,
