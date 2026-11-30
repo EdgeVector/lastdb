@@ -136,7 +136,17 @@ pub(super) fn status_apps(home: &Path, app_id: Option<&str>, check: bool) -> Res
         let root = host::app_root(&app)?;
         match host::receipt(&root.join("current")) {
             Ok(r) => {
-                let probe = host::verify(&root, check.then_some(home), &r).err();
+                // With --check: the app's probe, then one read through every alternate
+                // key its manifest declares. A probe can pass while the node refuses those.
+                let probe = host::verify(&root, check.then_some(home), &r)
+                    .and_then(|()| {
+                        if check && !r.inactive {
+                            registry::key_reads::check(&root, home, &r)
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .err();
                 failed |= probe.is_some();
                 let state = match (probe.is_some(), r.inactive) {
                     (true, _) => "red",

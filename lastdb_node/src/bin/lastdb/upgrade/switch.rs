@@ -86,6 +86,8 @@ pub(super) struct Progress {
     pub(super) rewrote: bool,
     /// The new build was started, so a failure from here on is the new build's.
     pub(super) started_new: bool,
+    /// What the installed apps could do on the old build, read before the drain.
+    pub(super) apps: super::apps::AppsBefore,
 }
 
 pub(super) fn poll<T>(
@@ -186,6 +188,11 @@ impl Switch<'_> {
             Err(e) => return self.roll_back(&progress, &format!("verify failed: {e}"), "verify"),
         };
         note(&format!("verified: pid {new_pid} runs {}", self.to));
+
+        // Step 7b: the installed apps. What worked on the old build still works.
+        if let Err(e) = super::apps::still_work(&self.paths.home, &progress.apps) {
+            return self.roll_back(&progress, &format!("apps: {e}"), "apps");
+        }
 
         // Step 8: soak.
         if let Err(e) = self.soak(&progress, new_pid) {

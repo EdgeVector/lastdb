@@ -9,6 +9,7 @@ use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
 mod command_names;
 mod fetch_cache;
 mod install_poll;
+pub mod key_reads;
 pub mod launch;
 pub mod managed;
 mod managed_manifest;
