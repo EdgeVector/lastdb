@@ -10,8 +10,9 @@ name: Log sync proofs
 # database. Steps: signed append and a read-back that checks every signature and chain, a grant that ends
 # (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no
 # `until_ms` (400), a grant with `renew_until_ms` (stored), forged entries handed to the node's `evaluate`,
-# ~300 MiB of blobs up and down (each phase under 60 s), `log/streams`, and the shared trim on a relay of the
-# probe's own that it restarts (the birth stays, a member is admitted after its grant entry is gone).
+# ~300 MiB of blobs up and down (each phase under 60 s on reference_relay, the perf SLO), `log/streams`, and the
+# shared trim on a relay of the probe's own that it restarts (the birth stays, a member is admitted after its
+# grant entry is gone).
 # The presigned uploads and downloads go through `relay_transfer`, the node's own uploader and downloader, and the
 # report lists each blob's begin, PUT (every try) and commit time (`blob_puts`) and each blob's `blob.get` and
 # download time with every connection (`blob_gets`), in the job summary. Every run asks the store for a byte range of
@@ -25,6 +26,8 @@ name: Log sync proofs
 # request timeout against a hung TCP peer. Job `relay_probe` then runs the same binary against the Exemem DEV relay,
 # with the same scope and the same relay URL as job `deployed_relay` (below): output `deployed` of job `scope`, and
 # the `exemem_relay_url` input, else the variable EXEMEM_RELAY_URL, else environments.dev.exemem_api. No credentials.
+# The Exemem run sets LASTDB_RELAY_PROBE_LIMIT_SECONDS=240, a hang limit. The 60 s default stays the
+# reference_relay perf SLO: shared DEV congestion must not fail a probe whose functional checks passed.
 # Both runs set LASTDB_RELAY_PROBE_STREAMS=true (proves log/streams). The Exemem run then deletes the blobs it uploaded
 # (300 MiB) with blob/drop, also after a failed step, and reads back that they are gone (blob/list empty,
 # blob/get 404, presigned object GET refused); the job summary prints the result, and a failed cleanup fails the step. Its log entries
@@ -220,6 +223,8 @@ jobs:
           echo "EXEMEM_RELAY_URL=${url%/}" >> "$GITHUB_ENV"
           export RELAY_URL="${url%/}"
           export LASTDB_RELAY_PROBE_STREAMS=true
+          # Hang limit. The 60s default is the reference_relay perf SLO and stays on that step.
+          export LASTDB_RELAY_PROBE_LIMIT_SECONDS=240
           ./target/release/relay_probe | tee "$OUT/exemem.stdout"
           python3 scripts/relay_proofs/check_relay_probe.py "$OUT/exemem.stdout" exemem --expect-streams \
             --expect-cleanup
