@@ -13,6 +13,7 @@ import subprocess
 
 from harness import send_unix_request
 from record_runs import require
+from shared_proof_admin import prove_admin
 from shared_proof_many import prove_many_received
 from shared_proof_status import prove_status
 import v1_records as v1
@@ -122,8 +123,10 @@ def prove_unavailable(pub2, member, wait):
 
 
 def prove_table(pub, pub2, member, wait, relay):
-    """Steps 10 to 12: the start with 32 received databases, a database that does not open, and the status
-    and the drain before a stop of every database."""
+    """Steps 10 to 13: the start with 32 received databases, a database that does not open, the status and
+    the drain before a stop of every database, and the admin calls and the TTL job of every database."""
     many = prove_many_received(pub, member, wait, relay)
     unavailable = prove_unavailable(pub2, member, wait)
-    return {"many_received": many, "unavailable": unavailable, "status": prove_status(pub, member, wait)}
+    status = prove_status(pub, member, wait)
+    admin = prove_admin(pub, member, wait, default_id(pub))
+    return {"many_received": many, "unavailable": unavailable, "status": status, "admin": admin}

@@ -5,8 +5,9 @@
 //! A line holds `ts` (unix seconds), `pid`, `start_ts` (the daemon's start), `uptime_secs`,
 //! `interval_secs` (the time since the previous line, or since the start for the first line
 //! of a daemon), `build`, and the changes: `calls`, `schemas`, `write_phases` (null when no
-//! write committed) and `commit_log` (null when the store has no commit log). Only rows with
-//! a new request appear. `slowest_ns` is the slowest single value in that interval.
+//! write committed), `commit_log` (of the default database; null when its store has no commit
+//! log or is not open) and `databases` (the `commit_log` of every open database, by id). Only
+//! rows with a new request appear. `slowest_ns` is the slowest single value in that interval.
 //!
 //! The files are diagnostic, not data. They are written without a flush to the drive, so a
 //! power cut may lose the last minutes, and the requests of the last minute before a crash
@@ -17,10 +18,12 @@
 mod store;
 mod window;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use fold_db::fold_db_core::FoldDB;
 use serde_json::{json, Value};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
@@ -71,12 +74,12 @@ async fn wait(shutdown: &AtomicBool) -> bool {
     shutdown.load(Ordering::Acquire)
 }
 
-/// Monotonic elapsed seconds and commit log totals at the previous line.
+/// Monotonic elapsed seconds at the previous line, and the commit log totals of each
+/// database at the previous line, by id.
 struct Marks {
     started: Instant,
     elapsed_secs: u64,
-    flushes: u64,
-    flush_micros: u64,
+    commit_logs: HashMap<String, (u64, u64)>,
 }
 
 impl Marks {
@@ -84,9 +87,29 @@ impl Marks {
         Self {
             started: Instant::now(),
             elapsed_secs: 0,
-            flushes: 0,
-            flush_micros: 0,
+            commit_logs: HashMap::new(),
         }
+    }
+
+    /// What the commit log of the database `id` did since the previous line. `Null` when
+    /// its store has no commit log.
+    fn commit_log_since(&mut self, id: &str, store: &FoldDB) -> Value {
+        let Some(stats) = store.db_ops().native_runtime().commit_log_stats() else {
+            return Value::Null;
+        };
+        let (mut flushes, mut flush_micros) = self.commit_logs.get(id).copied().unwrap_or_default();
+        // A log opened again counts from zero.
+        if stats.flushes < flushes {
+            (flushes, flush_micros) = (0, 0);
+        }
+        self.commit_logs
+            .insert(id.to_owned(), (stats.flushes, stats.total_flush_micros));
+        json!({
+            "flushes": stats.flushes - flushes,
+            "flush_micros": stats.total_flush_micros.saturating_sub(flush_micros),
+            "memory_commits": stats.memory_commits,
+            "memory_bytes": stats.memory_bytes,
+        })
     }
 }
 
@@ -97,24 +120,17 @@ fn sample_line(host: &Host, marks: &mut Marks) -> (u64, Vec<u8>) {
     marks.elapsed_secs = elapsed_secs;
     let uptime_secs = now.saturating_sub(host.process_start_ts);
     let ops = host.ops.sample();
-    let commit_log = host
-        .default_store()
-        .ok()
-        .and_then(|store| store.db_ops().native_runtime().commit_log_stats())
-        .map_or(Value::Null, |stats| {
-            // A log opened again counts from zero.
-            if stats.flushes < marks.flushes {
-                (marks.flushes, marks.flush_micros) = (0, 0);
-            }
-            let value = json!({
-                "flushes": stats.flushes - marks.flushes,
-                "flush_micros": stats.total_flush_micros.saturating_sub(marks.flush_micros),
-                "memory_commits": stats.memory_commits,
-                "memory_bytes": stats.memory_bytes,
-            });
-            (marks.flushes, marks.flush_micros) = (stats.flushes, stats.total_flush_micros);
-            value
-        });
+    // `commit_log` is of the default database, as before. `databases` has every open one.
+    let default_id = host.owned.default_id();
+    let mut commit_log = Value::Null;
+    let mut databases = serde_json::Map::new();
+    for database in host.databases.all() {
+        let value = marks.commit_log_since(&database.id, &database.store);
+        if database.id == default_id {
+            commit_log = value.clone();
+        }
+        databases.insert(database.id.clone(), json!({ "commit_log": value }));
+    }
     let value = json!({
         "ts": now,
         "pid": std::process::id(),
@@ -126,6 +142,7 @@ fn sample_line(host: &Host, marks: &mut Marks) -> (u64, Vec<u8>) {
         "schemas": ops.get("schemas"),
         "write_phases": ops.get("write_phases"),
         "commit_log": commit_log,
+        "databases": databases,
     });
     let mut bytes = serde_json::to_vec(&value).unwrap_or_default();
     bytes.push(b'\n');

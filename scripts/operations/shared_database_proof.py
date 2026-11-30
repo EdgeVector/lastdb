@@ -86,7 +86,7 @@ class Member:
         out.mkdir(parents=True)
         self.out = out
         self.node = Node(Path(args.daemon), args.revision, out,
-                         environment={"LASTDB_RELAY_URL": args.relay_url})
+                         environment={"LASTDB_RELAY_URL": args.relay_url, "LASTDB_TTL_SWEEP_INTERVAL_SECS": "2"})
         self.sock = Path(self.node.socket).with_name("apps.sock")
 
     def start(self):

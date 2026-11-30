@@ -39,7 +39,7 @@ pub mod ttl_sweep {
                 while !shutdown.load(Ordering::Acquire) {
                     // The sweep writes erasures: it waits while a prepare-stop hold is set.
                     if enabled() && !crate::prepare_stop::holding() {
-                        sweep_ttl(&host, &shutdown).await;
+                        sweep_every_database(&host, &shutdown).await;
                     }
                     let until = Instant::now() + interval;
                     while !shutdown.load(Ordering::Acquire) && Instant::now() < until {
@@ -52,10 +52,28 @@ pub mod ttl_sweep {
         )
     }
 
+    /// One pass of the sweep over every open database, one after the other. The sweep writes
+    /// erasures, so it runs where this node may write records directly: the author of the
+    /// database asks the one admission function. Where it may not, the node that may runs the
+    /// sweep, and its erasures arrive with the log.
+    async fn sweep_every_database(host: &Host, shutdown: &AtomicBool) {
+        for database in host.databases.all() {
+            if shutdown.load(Ordering::Acquire) {
+                return;
+            }
+            let author = crate::database_author::of(&host.home, &database.id);
+            if author.is_some_and(|author| !author.writes_directly()) {
+                continue;
+            }
+            let store = Arc::clone(&database.store);
+            host.with_records(store, sweep_ttl(host, shutdown)).await;
+        }
+    }
+
+    /// The sweep of the database this task runs in (`Host::records`).
     async fn sweep_ttl(host: &Host, shutdown: &AtomicBool) {
         let started = Instant::now();
-        // The sweep acts on the default database. It rests while that one is not open.
-        let Ok(store) = host.default_store() else {
+        let Ok(store) = host.records() else {
             return;
         };
         let policies = match store
@@ -144,7 +162,7 @@ pub mod ttl_sweep {
         now: u64,
     ) -> Result<Option<Backlog>, String> {
         let Some(schema) = host
-            .default_store()?
+            .records()?
             .schema_manager()
             .get_schema_metadata(schema_name)
             .map_err(|e| e.to_string())?
@@ -159,7 +177,7 @@ pub mod ttl_sweep {
                 } else {
                     let mut h = policy.hash_partitions;
                     h.extend(
-                        host.default_store()?
+                        host.records()?
                             .db_ops()
                             .schemas()
                             .schema_retention_hash_partitions(schema_name)
@@ -203,7 +221,7 @@ pub mod ttl_sweep {
             Source::Done => return Ok(()),
             Source::Ages(after) => {
                 let (keys, next) = host
-                    .default_store()?
+                    .records()?
                     .db_ops()
                     .schemas()
                     .expired_schema_retention_page(
@@ -231,7 +249,7 @@ pub mod ttl_sweep {
                     backlog.source = Source::Done;
                     return Ok(());
                 };
-                let store = host.default_store()?;
+                let store = host.records()?;
                 let floors = store.db_ops().schemas().retention_floors();
                 if after.is_none() {
                     *after = floors.start(&backlog.schema_name, hash);
@@ -247,12 +265,9 @@ pub mod ttl_sweep {
                     |c| KeyWindow::after(c, limit),
                 );
                 let q = Query::new_with_filter(backlog.schema_name.clone(), Some(filter));
-                let (rows, end) = with_query_page_tally(
-                    host.default_store()?
-                        .query_executor()
-                        .query_window(q, window),
-                )
-                .await;
+                let (rows, end) =
+                    with_query_page_tally(host.records()?.query_executor().query_window(q, window))
+                        .await;
                 let page: Vec<KeyValue> = rows.map_err(|e| e.to_string())?.into_keys().collect();
                 let resume = end.resume;
                 *leading &= page.is_empty();

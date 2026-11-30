@@ -140,20 +140,14 @@ fn status_route(ctx: &AccessContext, host: &Host) -> UdsResponse {
         .app_uds_workers
         .get()
         .map(crate::lastdb_uds::UdsWorkerPool::snapshot);
-    // The spool and the commit log are the default database's. They are absent
-    // while it is not open, and `databases` says why.
+    // `spool` and `commit_log` are the default database's. They are absent while it is
+    // not open, and `databases` says why. `databases.all` has them for every open database.
     let default = host.default_store().ok();
     let runtime = default
         .as_ref()
         .map(|store| store.db_ops().native_runtime());
     let mut cloud_sync = host.cloud_sync.snapshot();
-    crate::log_sync::usage::fill(
-        &host.home,
-        runtime
-            .as_ref()
-            .map_or(0, |runtime| runtime.accepted_status().acked),
-        &mut cloud_sync,
-    );
+    crate::log_sync::usage::fill(&host.home, &host.spool_acked(), &mut cloud_sync);
     let (open, unavailable) = host.database_counts();
     host.cloud_sync.attach_maintenance(&mut cloud_sync);
     let st = json!({
