@@ -26,9 +26,16 @@ struct TrackerState {
     turn_error: Option<String>,
     personal_database_id: Option<String>,
     databases: BTreeMap<String, DatabaseSyncStatus>,
+    /// The snapshot and the sweep of each database, by id.
+    maintenance: BTreeMap<String, Maintenance>,
+    relay: RelayStatus,
+}
+
+/// The snapshot and the sweep of one database.
+#[derive(Clone, Default)]
+struct Maintenance {
     snapshot: SnapshotStatus,
     reclaim: ReclaimStatus,
-    relay: RelayStatus,
 }
 
 impl TrackerState {
@@ -45,7 +52,24 @@ impl TrackerState {
                         .last_error
                         .as_deref()
                         .is_some_and(is_payment_refusal)
+                    || db
+                        .last_turn_error
+                        .as_deref()
+                        .is_some_and(is_payment_refusal)
             })
+    }
+
+    fn maintenance(&mut self, database_id: &str) -> &mut Maintenance {
+        self.maintenance.entry(database_id.to_owned()).or_default()
+    }
+
+    fn attach(&self, databases: &mut BTreeMap<String, DatabaseSyncStatus>) {
+        for (id, kept) in &self.maintenance {
+            if let Some(db) = databases.get_mut(id) {
+                db.snapshot = Some(kept.snapshot.clone());
+                db.cleanup = Some(kept.reclaim.clone());
+            }
+        }
     }
 
     fn refresh_payment_hold(&mut self) {
@@ -114,8 +138,7 @@ impl CloudSyncTracker {
                 turn_error: None,
                 personal_database_id,
                 databases: BTreeMap::new(),
-                snapshot: SnapshotStatus::default(),
-                reclaim: ReclaimStatus::default(),
+                maintenance: BTreeMap::new(),
                 relay: RelayStatus::default(),
             }),
             wake_notify: Arc::new(Notify::new()),
@@ -230,27 +253,46 @@ impl CloudSyncTracker {
         }
     }
 
-    /// The snapshot this node just published or installed.
-    pub(crate) fn record_snapshot(&self, snapshot: SnapshotStatus) {
-        self.lock().snapshot = snapshot;
-    }
-
-    /// Mark the snapshot as `state` (in progress or blocked), keeping the facts of the newest one.
-    pub(crate) fn mark_snapshot(&self, state: SnapshotState, message: Option<String>) {
+    /// How the last turn of one database ended: `None` for a clean turn. A clean turn makes
+    /// no entry for a database that has none.
+    pub(crate) fn record_turn(&self, database_id: &str, error: Option<String>) {
         let mut guard = self.lock();
-        guard.snapshot.state = state;
-        guard.snapshot.message = message;
+        if error.is_some() || guard.databases.contains_key(database_id) {
+            let entry = guard.databases.entry(database_id.to_owned()).or_default();
+            entry.last_turn_error = error;
+            guard.refresh_payment_hold();
+        }
     }
 
-    /// What the relay held after the sweep that just finished, or that the node kept on disk.
-    pub(crate) fn record_reclaim(&self, reclaim: ReclaimStatus) {
-        self.lock().reclaim = reclaim;
+    /// The snapshot of the database `database_id` that this node just published or installed.
+    pub(crate) fn record_snapshot(&self, database_id: &str, snapshot: SnapshotStatus) {
+        self.lock().maintenance(database_id).snapshot = snapshot;
     }
 
-    /// Say why the sweep that is due waits, or that it waits no longer, keeping the facts of the
-    /// last sweep that finished.
-    pub(crate) fn mark_reclaim(&self, message: Option<String>) {
-        self.lock().reclaim.message = message;
+    /// Mark the snapshot of the database as `state` (in progress or blocked), keeping the facts
+    /// of the newest one.
+    pub(crate) fn mark_snapshot(
+        &self,
+        database_id: &str,
+        state: SnapshotState,
+        message: Option<String>,
+    ) {
+        let mut guard = self.lock();
+        let snapshot = &mut guard.maintenance(database_id).snapshot;
+        snapshot.state = state;
+        snapshot.message = message;
+    }
+
+    /// What the relay held of the database after the sweep that just finished, or that the node
+    /// kept on disk.
+    pub(crate) fn record_reclaim(&self, database_id: &str, reclaim: ReclaimStatus) {
+        self.lock().maintenance(database_id).reclaim = reclaim;
+    }
+
+    /// Say why the sweep of the database that is due waits, or that it waits no longer, keeping
+    /// the facts of the last sweep that finished.
+    pub(crate) fn mark_reclaim(&self, database_id: &str, message: Option<String>) {
+        self.lock().maintenance(database_id).reclaim.message = message;
     }
 
     /// The contract revision the relay named on its last answer of a sync turn.
@@ -261,26 +303,24 @@ impl CloudSyncTracker {
         }
     }
 
-    /// Attach per-database snapshot and cleanup status once the personal database entry exists.
-    pub(crate) fn attach_personal_maintenance(&self, status: &mut CloudSyncStatus) {
-        let guard = self.lock();
-        if let Some(personal_id) = &guard.personal_database_id {
-            if let Some(db) = status.databases.get_mut(personal_id) {
-                db.snapshot = Some(guard.snapshot.clone());
-                db.cleanup = Some(guard.reclaim.clone());
-            }
-        }
+    /// Attach the snapshot and cleanup status of each database to its entry, once the entry
+    /// exists. A database that ran no turn has no entry, and gets none here.
+    pub(crate) fn attach_maintenance(&self, status: &mut CloudSyncStatus) {
+        self.lock().attach(&mut status.databases);
     }
 
+    /// The status of the node. The snapshot and the sweep at its top are the ones of the
+    /// default database; every database has its own in its entry.
     pub(crate) fn snapshot(&self) -> CloudSyncStatus {
         let guard = self.lock();
         let mut databases = guard.databases.clone();
-        if let Some(personal_id) = &guard.personal_database_id {
-            if let Some(db) = databases.get_mut(personal_id) {
-                db.snapshot = Some(guard.snapshot.clone());
-                db.cleanup = Some(guard.reclaim.clone());
-            }
-        }
+        guard.attach(&mut databases);
+        let default = guard
+            .personal_database_id
+            .as_ref()
+            .and_then(|id| guard.maintenance.get(id))
+            .cloned()
+            .unwrap_or_default();
         CloudSyncStatus {
             connected: guard.connected,
             environment: guard.environment.clone(),
@@ -288,8 +328,8 @@ impl CloudSyncTracker {
             payment_hold: guard.payment_hold,
             last_error: guard.effective_last_error(),
             databases,
-            snapshot: guard.snapshot.clone(),
-            reclaim: guard.reclaim.clone(),
+            snapshot: default.snapshot,
+            reclaim: default.reclaim,
             relay: guard.relay.clone(),
         }
     }

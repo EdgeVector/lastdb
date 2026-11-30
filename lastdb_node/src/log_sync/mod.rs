@@ -9,12 +9,12 @@
 //!
 //! - The personal database has none. Every device of the owner signs its own
 //!   stream with the one node key, and only that key counts.
-//! - A shared database this node owns (`personal::owned_turn`) counts the
+//! - A shared database this node owns (`personal::turn`) counts the
 //!   grants and decisions its owner devices signed, which its store keeps as
 //!   signed-log rows. An owner device also reads the proposal streams of the
 //!   members a grant let propose, keeps each undecided proposal as an inbox row,
 //!   and decides it (`incorporate`).
-//! - A shared database this node received is a replica (`personal::member_turn`)
+//! - A shared database this node received is a replica (`personal::turn`)
 //!   of the owner's streams. A member signs only proposals, sealed to the owner,
 //!   which go up from the replica's spool.
 //!
@@ -67,12 +67,27 @@ pub(crate) use proposal::{
 };
 pub use relay::hung_relay_must_timeout;
 
-/// Send the spool of the personal database to the relay, and do nothing else of a sync turn.
-/// `Err` when cloud sync is not connected, or when the send did not finish.
+/// Send the spool of every open database to the relay, and do nothing else of a sync turn.
+/// `Err` when cloud sync is not connected, or when a send did not finish: the error of the
+/// default database as it is, and the error of any other database after its id.
 pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
     let base = relay_base_url(&host.home).ok_or("cloud sync is not connected")?;
     let client = relay::RelayClient::for_host(host, &base)?;
-    personal::send_spool(host, &client).await
+    let mut errors = Vec::new();
+    for database in host.databases.all() {
+        if let Err(error) = personal::send_spool(host, &client, &database).await {
+            if database.id == host.owned.default_id() {
+                errors.insert(0, error);
+            } else {
+                errors.push(format!("database {}: {error}", database.id));
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 /// The startup step of every database: one that is behind what the relay kept takes the
 /// newest snapshot and keeps its own stream (`personal::catch_up`). The daemon calls it after

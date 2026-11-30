@@ -155,7 +155,7 @@ fn status_route(ctx: &AccessContext, host: &Host) -> UdsResponse {
         &mut cloud_sync,
     );
     let (open, unavailable) = host.database_counts();
-    host.cloud_sync.attach_personal_maintenance(&mut cloud_sync);
+    host.cloud_sync.attach_maintenance(&mut cloud_sync);
     let st = json!({
         "build": { "version": crate::version::build_version() },
         "process_start_ts": host.process_start_ts, "uptime_secs": up,
@@ -168,6 +168,7 @@ fn status_route(ctx: &AccessContext, host: &Host) -> UdsResponse {
             "open": open,
             "unavailable": unavailable,
             "waiting": host.waiting_databases(),
+            "all": host.database_rows(),
             "registry_error": host.databases.listing_error(),
         },
     });

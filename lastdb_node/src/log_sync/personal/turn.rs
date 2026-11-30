@@ -1,0 +1,125 @@
+//! One sync turn of one database of the node, whichever database it is.
+//!
+//! Every database of the table runs [`turn`]: the database the recovery phrase names, a
+//! database this node made or joined as an owner, and one a link gave. The steps are the
+//! same. What this node may do in the turn comes from the birth and the grants of the
+//! database (`permission`): an owner device decides proposals, sweeps and publishes the
+//! snapshot; any other device sends its proposals.
+
+use std::sync::Arc;
+
+use mutation_log::NodeKey;
+
+use super::database::held_birth;
+use super::{catch_up, cited, engine, is_unborn_403, member_birth, normalize_error};
+use super::{Ctx, SyncDatabase};
+use crate::host::databases::Database;
+use crate::host::Host;
+use crate::log_sync::relay::RelayClient;
+
+/// The birth of `database`: the one this node holds, or the one the relay gives the first
+/// time. `None` while the relay holds no birth this node may read.
+async fn birth_of(
+    host: &Host,
+    client: &RelayClient,
+    database: &Database,
+) -> Result<Option<mutation_log::SignedEntry>, String> {
+    if let Some(held) = held_birth(host, database).await? {
+        return Ok(Some(held));
+    }
+    let node = NodeKey::from_bytes(host.keypair.public_key_bytes());
+    let owner = match &database.keys {
+        crate::host::databases::KeySource::Link { owner, .. } => owner.to_hex(),
+        _ => node.to_hex(),
+    };
+    match member_birth::learn(&database.store, client, &database.id, &owner).await {
+        Err(error) if is_unborn_403(&error) => Ok(None),
+        learned => learned,
+    }
+}
+
+/// The database `database` with the birth this node holds, for a step that does not ask
+/// the relay for it. `None` while this node did not learn the birth.
+async fn target_of(host: &Host, database: &Database) -> Result<Option<Arc<SyncDatabase>>, String> {
+    match held_birth(host, database).await? {
+        Some(birth) => Ok(Some(Arc::new(SyncDatabase::of(host, database, birth)?))),
+        None => Ok(None),
+    }
+}
+
+/// One sync turn of `database`: learn its birth when this node does not hold it, keep the
+/// birth in the store, then run the engine's turn (`engine::turn_of`): read the other
+/// streams, decide and renew on an owner device, send the spool, sweep, and publish a
+/// snapshot when one is due. Nothing runs, and nothing fails, while the relay holds no birth
+/// this node may read. A device behind what the relay kept leaves a mark, and its store
+/// catches up when the node starts (`catch_up`).
+pub(in crate::log_sync) async fn turn(
+    host: &Arc<Host>,
+    client: &RelayClient,
+    database: &Database,
+) -> Result<(), String> {
+    let lock = engine::turn_lock(&host.home, &database.id);
+    let _turn = lock.lock().await;
+    let birth = match birth_of(host, client, database).await {
+        Ok(Some(birth)) => birth,
+        Ok(None) => {
+            host.cloud_sync
+                .record_download(&database.id, None, None, false);
+            return Ok(());
+        }
+        Err(error) => {
+            let shown = Some(normalize_error(&error));
+            host.cloud_sync
+                .record_download(&database.id, None, shown, false);
+            return Err(error);
+        }
+    };
+    // Every store keeps its birth: its row and the head row of the birth stream.
+    cited::keep_birth(&database.store, &birth).await?;
+    let target = Arc::new(SyncDatabase::of(host, database, birth)?);
+    // A database with a catch-up mark runs no turn, but for the last step of the catch-up.
+    let ctx = Ctx {
+        host,
+        target: Arc::clone(&target),
+    };
+    if !catch_up::in_turn(&ctx, client).await? {
+        return Ok(());
+    }
+    // A device that reads behind what the relay kept leaves the mark and the node restarts in
+    // place: its start takes the newest snapshot and keeps this device's own stream.
+    let turned = Box::pin(engine::turn_of(host, client, target)).await;
+    if turned.as_ref().is_err_and(|error| catch_up::behind(error)) {
+        catch_up::note_behind(host, &database.id);
+    }
+    turned
+}
+
+/// Only the send step of a turn of `database`: list the streams and send what the spool
+/// holds. It does not read the other streams, sweep the relay or freeze a snapshot. A drain
+/// before a stop calls it, and it waits for a turn that is running. A database whose birth
+/// this node does not hold has nothing to send.
+pub(in crate::log_sync) async fn send_spool(
+    host: &Host,
+    client: &RelayClient,
+    database: &Database,
+) -> Result<(), String> {
+    let lock = engine::turn_lock(&host.home, &database.id);
+    let _turn = lock.lock().await;
+    match target_of(host, database).await? {
+        Some(target) => engine::send_spool_of(host, client, target).await,
+        None => Ok(()),
+    }
+}
+
+/// True while the spool of `database`, a snapshot request, or a sweep holds work for the
+/// sync loop.
+pub(in crate::log_sync) fn pending(host: &Host, database: &Database) -> bool {
+    let runtime = database.store.db_ops().native_runtime();
+    engine::pending_of(&host.home, &runtime, &database.id)
+}
+
+/// True when `error`, of a turn, repeats each turn while the first snapshot of a home waits:
+/// the refusal was logged when the relay gave it.
+pub(in crate::log_sync) fn waits_for_first_snapshot(error: &str) -> bool {
+    error.starts_with(super::snapshot_upload::TOO_LARGE)
+}

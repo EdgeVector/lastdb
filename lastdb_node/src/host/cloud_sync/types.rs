@@ -196,9 +196,9 @@ pub(crate) struct BlockedUploadStatus {
 pub(crate) struct DatabaseSyncStatus {
     pub(crate) upload: UploadSyncStatus,
     pub(crate) download: DownloadSyncStatus,
-    /// Snapshot progress for this database when snapshots apply (personal database).
+    /// The snapshot of this database that this node published, installed or works on.
     pub(crate) snapshot: Option<SnapshotStatus>,
-    /// Cloud reclaim / cleanup progress for this database when sweeps apply (personal database).
+    /// The last sweep of the relay for this database, and why one that is due waits.
     pub(crate) cleanup: Option<ReclaimStatus>,
     /// What this device put on the relay and the relay accepted (see `log_sync::usage`). None
     /// until it put anything.
@@ -207,6 +207,10 @@ pub(crate) struct DatabaseSyncStatus {
     /// while its store holds a snapshot and not yet all of this device's own entries. None
     /// when the database is caught up.
     pub(crate) catch_up: Option<CatchUpStatus>,
+    /// Why the last sync turn of this database failed. None after a clean turn. A failed turn
+    /// of one database does not stop the turns of the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_turn_error: Option<String>,
     #[serde(skip)]
     pub(super) owned: bool,
 }

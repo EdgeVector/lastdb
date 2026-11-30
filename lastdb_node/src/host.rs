@@ -228,6 +228,37 @@ impl Host {
         (self.databases.all().len(), self.databases.unavailable())
     }
 
+    /// Every database of the table, the default one first: its id, whether a request that
+    /// names no database reaches it, its state (`open`, `waiting` or `unavailable`), and the
+    /// head and the acknowledged position of its spool when it is open.
+    pub fn database_rows(&self) -> Vec<serde_json::Value> {
+        let default_id = self.owned.default_id();
+        let mut rows: Vec<(String, serde_json::Value)> = Vec::new();
+        for database in self.databases.all() {
+            let status = database.store.db_ops().native_runtime().accepted_status();
+            let row = serde_json::json!({
+                "state": "open", "spool_head": status.head, "spool_acked": status.acked,
+            });
+            rows.push((database.id.clone(), row));
+        }
+        for (state, list) in [
+            ("waiting", self.databases.waiting()),
+            ("unavailable", self.databases.unavailable()),
+        ] {
+            for database in list {
+                rows.push((database.id, serde_json::json!({ "state": state })));
+            }
+        }
+        rows.sort_by_key(|(id, _)| (id != default_id, id.clone()));
+        rows.into_iter()
+            .map(|(id, mut row)| {
+                row["default"] = serde_json::json!(id == default_id);
+                row["id"] = serde_json::json!(id);
+                row
+            })
+            .collect()
+    }
+
     /// Each database that waits for its birth, with the cause: its store is not open yet.
     pub fn waiting_databases(&self) -> Vec<databases::Unavailable> {
         self.databases.waiting()

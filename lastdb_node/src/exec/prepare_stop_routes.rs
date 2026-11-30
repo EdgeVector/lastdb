@@ -32,7 +32,7 @@ const fn default_hold_ms() -> u64 {
 }
 
 /// The state a prepare-stop answer reports: the spool head and the acknowledged position of the
-/// personal database, and what the cloud holds.
+/// default database, what the cloud holds of it, and the spool of every database.
 fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
     // A default database that is not open accepts no write: its spool holds nothing to send.
     let (head, acked, unavailable) = match host.default_store() {
@@ -49,9 +49,11 @@ fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
     } else {
         "behind"
     };
+    // `head`, `acked` and `cloud` are of the default database. `databases` has every one.
     json_ok(&json!({
         "head": head, "acked": acked, "cloud": cloud, "detail": detail,
         "unavailable": unavailable,
+        "databases": host.database_rows(),
     }))
 }
 

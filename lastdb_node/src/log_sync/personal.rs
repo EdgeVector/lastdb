@@ -16,22 +16,17 @@
 //!   record. The head rows live in the store, so a snapshot carries them, and a
 //!   restart replays nothing.
 //!
-//! These steps make up the engine ([`engine`]), which runs for the store, database id and
-//! grant source that a `SyncDatabase` names, so one instance runs for each database.
-//!
-//! A shared database this node owns runs the same turn ([`owned_turn`]): its store signs
-//! each write in the commit, the receiver reads the other owner devices and the proposal
-//! streams of the members, and the inbox decides each proposal (`incorporate`). Its owner
-//! devices publish the one snapshot of the database and sweep, as the personal database's
-//! devices do; the snapshot covers every stream, the members' too.
-//!
-//! A shared database this node received is a replica ([`member_turn`]): the
-//! same reader applies the owner's entries to the replica store, with the read
-//! key of the invitation. Only the owner's entries count. The replica's spool
-//! holds the proposals this member signs. Both keep, as rows beside the head rows,
-//! what verifying later entries and deciding proposals needs (`cited`). A store of a
-//! shared database that reads behind what the relay kept after a snapshot takes the
-//! owner's snapshot when the node starts, and keeps its own stream ([`catch_up`]).
+//! These steps make up the engine ([`engine`]), which runs for the store and database id that
+//! a `SyncDatabase` names. Every database of the node runs the one turn ([`turn`]), built
+//! from its entry in the table of the node: the database the recovery phrase names, a
+//! database this node made or joined as an owner, and one a link gave. What the turn does
+//! comes from the birth and the grants. An owner device reads the other owner devices and
+//! the proposal streams of the members, decides each proposal (`incorporate`), publishes the
+//! one snapshot of the database and sweeps. Any other device applies the owner's entries and
+//! sends the proposals in its spool. Every store keeps, as rows beside the head rows, what
+//! verifying later entries and deciding proposals needs (`cited`). A store that reads behind
+//! what the relay kept after a snapshot takes the newest snapshot when the node starts, and
+//! keeps its own stream ([`catch_up`]).
 //!
 //! A new device and a restore are the same operation as an ordinary turn: the
 //! recovery phrase gives the node key, the personal database id and the read
@@ -54,7 +49,6 @@ mod incoming_kinds;
 mod member_birth;
 mod member_streams;
 mod outgoing;
-mod owned_turn;
 mod permission;
 mod reclaim;
 mod reclaim_count;
@@ -70,10 +64,10 @@ mod snapshot_restore;
 mod snapshot_state;
 mod snapshot_upload;
 mod startup;
+mod turn;
 mod verify;
 
 pub(super) use catch_up::{abandon_join, prepare_join, Asked};
-pub(super) use owned_turn::owned_turn;
 pub(crate) use reclaim_state::last as last_reclaim;
 pub(crate) use snapshot_known::known as known_snapshot;
 pub(super) use snapshot_lane::stop as stop_snapshot_lane;
@@ -82,6 +76,7 @@ pub(crate) use snapshot_state::{
     reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
 };
 pub(super) use startup::{catch_up_at_start, start_joined};
+pub(super) use turn::{pending, send_spool, turn, waits_for_first_snapshot};
 
 use std::sync::Arc;
 
@@ -147,60 +142,6 @@ pub(super) fn chain_head(head: &ReplayStreamHead) -> Result<StreamHead, String> 
     })
 }
 
-/// One sync turn of the personal database: list the streams, send what is in
-/// the spool, apply what the other devices wrote. The result is the error of
-/// the turn, if any. The turn is the engine's turn (`engine::turn_of`) over the
-/// personal store.
-pub(super) async fn turn(host: &Arc<Host>, client: &RelayClient) -> Option<String> {
-    match run_turn(host, client).await {
-        Ok(()) => None,
-        Err(error) if error.starts_with(snapshot_upload::TOO_LARGE) => {
-            // The refusal was logged when the relay gave it. The first snapshot of a home
-            // repeats it each turn while the spool waits, which is not logged again.
-            tracing::debug!(target: "lastdbd::log_sync", %error, "personal database sync is waiting for its first snapshot");
-            Some(error)
-        }
-        Err(error) => {
-            tracing::warn!(target: "lastdbd::log_sync", %error, "personal database sync failed");
-            Some(error)
-        }
-    }
-}
-
-async fn run_turn(host: &Arc<Host>, client: &RelayClient) -> Result<(), String> {
-    let target = default_target(host).await?;
-    let lock = engine::turn_lock(&host.home, &target.database_id);
-    let _turn = lock.lock().await;
-    // The store keeps its birth as every store does: its row and the head row of the birth
-    // stream.
-    cited::keep_birth(&target.store, &target.birth_entry).await?;
-    // A database with a catch-up mark runs no turn, but for the last step of the catch-up.
-    let ctx = Ctx {
-        host,
-        target: Arc::clone(&target),
-    };
-    if !catch_up::in_turn(&ctx, client).await? {
-        return Ok(());
-    }
-    // A device that reads behind what the relay kept leaves the mark and the node restarts in
-    // place: its start takes the newest snapshot and keeps this device's own stream.
-    let turned = Box::pin(engine::turn_of(host, client, target)).await;
-    if turned.as_ref().is_err_and(|error| catch_up::behind(error)) {
-        catch_up::note_behind(host, &ctx.database_id);
-    }
-    turned
-}
-
-/// Only the send step of a turn: list the streams and send what the spool holds. It does not
-/// read the other devices' streams, sweep the relay or freeze a snapshot. A drain before a stop
-/// calls it, and it waits for a turn that is running.
-pub(super) async fn send_spool(host: &Host, client: &RelayClient) -> Result<(), String> {
-    let target = default_target(host).await?;
-    let lock = engine::turn_lock(&host.home, &target.database_id);
-    let _turn = lock.lock().await;
-    engine::send_spool_of(host, client, target).await
-}
-
 pub(in crate::log_sync) fn is_unborn_403(error: &str) -> bool {
     if !error.contains("HTTP 403") || is_payment_refusal(error) {
         return false;
@@ -216,61 +157,6 @@ pub(super) fn normalize_error(error: &str) -> String {
         crate::cloud::PAYMENT_REQUIRED_MESSAGE.to_owned()
     } else {
         error.to_owned()
-    }
-}
-
-/// True while the spool, a snapshot request, or a sweep holds work for the sync loop.
-pub(super) fn pending(host: &Host) -> bool {
-    let Ok(store) = host.default_store() else {
-        return false;
-    };
-    let runtime = store.db_ops().native_runtime();
-    engine::pending_of(&host.home, &runtime, host.owned.default_id())
-}
-
-/// True while a snapshot request or a sweep of the shared database `database_id` this node
-/// owns waits for the sync loop.
-pub(super) fn owned_requests_pending(host: &Host, database_id: &str) -> bool {
-    engine::requests_pending(&host.home, database_id)
-}
-
-/// One turn of a shared database this node received: learn its birth once, then run the
-/// engine's turn over the replica: apply what the owner's streams hold that the replica does
-/// not, and send the proposals in its spool. `Ok(false)` before the birth is on the relay.
-pub(super) async fn member_turn(
-    host: &Arc<Host>,
-    client: &RelayClient,
-    share: &RegisteredShare,
-) -> Result<bool, String> {
-    let lock = engine::turn_lock(&host.home, share.id.as_str());
-    let _turn = lock.lock().await;
-    let database = host
-        .databases
-        .get(share.id.as_str())
-        .ok_or("this database is not open on this node")?;
-    let publisher = share.publisher.as_str();
-    let learned =
-        member_birth::learn(&database.store, client, share.id.as_str(), publisher).await?;
-    let Some(birth) = learned else {
-        return Ok(false);
-    };
-    let target = Arc::new(SyncDatabase::of(host, &database, birth)?);
-    let ctx = Ctx {
-        host,
-        target: Arc::clone(&target),
-    };
-    if !catch_up::in_turn(&ctx, client).await? {
-        return Ok(true);
-    }
-    drop(ctx);
-    match Box::pin(engine::turn_of(host, client, target)).await {
-        Ok(()) => Ok(true),
-        Err(error) => {
-            if catch_up::behind(&error) {
-                catch_up::note_behind(host, share.id.as_str());
-            }
-            Err(error)
-        }
     }
 }
 
