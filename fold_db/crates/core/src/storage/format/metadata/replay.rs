@@ -232,8 +232,15 @@ impl Metadata {
         }
     }
 
-    /// Refuse a home whose spool holds writes that an older build left unsigned.
+    /// Refuse a home whose spool holds writes that an older build left unsigned. A spool with
+    /// nothing unsent holds none: that is also the store of another device's snapshot before it
+    /// is adopted, which names this device's stream in a head row and has no chain row for it.
+    /// It opens, and it signs nothing until the adopt gives it its stream.
     pub(crate) async fn require_signed_spool(&self, writer: &str) -> Result<(), String> {
+        let spool = self.runtime.accepted_status();
+        if spool.acked == spool.head {
+            return Ok(());
+        }
         let head = transaction::scope(Arc::clone(&self.runtime), self.local_replay_head(writer));
         match head.await {
             Ok(_) => Ok(()),
