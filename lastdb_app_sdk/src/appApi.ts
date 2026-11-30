@@ -71,11 +71,10 @@ function keyBody(key: Api.KeyInput): Record<string, string | null> {
 /** Text bounds for the primary key and a named key; lists of typed values for a marked field. */
 function rangeBody(range: Api.Range): Record<string, unknown> {
   const body: Record<string, unknown> = {};
-  if (typeof range.hash === 'string') body.hash = range.hash;
-  const bounds: { prefix?: unknown; start?: unknown; end?: unknown } = range;
-  for (const bound of ['prefix', 'start', 'end'] as const) {
-    const value = bounds[bound];
-    if (typeof value === 'string' || Array.isArray(value)) body[bound] = value;
+  const parts: { hash?: unknown; prefix?: unknown; start?: unknown; end?: unknown } = range;
+  for (const name of ['hash', 'prefix', 'start', 'end'] as const) {
+    const value = parts[name];
+    if (typeof value === 'string' || (name !== 'hash' && Array.isArray(value))) body[name] = value;
   }
   return body;
 }

@@ -375,6 +375,14 @@ jobs:
           set -euo pipefail
           cargo build --locked -p reference_relay --bin reference_relay
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+      - name: Fields marked as alternate keys are computed by LastDB and read in typed order
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/marked-fields"
+          mkdir -p "$OUT"
+          python3 scripts/operations/marked_field_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - name: Publisher, two writers and a reader on real nodes
         run: |
           set -euo pipefail
@@ -395,14 +403,6 @@ jobs:
             --relay-url "http://${ADDR}" --revision "$GITHUB_SHA" \
             --relay-data "$OUT/relay-data" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - name: Fields marked as alternate keys are computed by LastDB and read in typed order
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/marked-fields"
-          mkdir -p "$OUT"
-          python3 scripts/operations/marked_field_proof.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

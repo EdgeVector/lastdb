@@ -334,24 +334,53 @@
         "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.",
         "type": ["string", "integer", "boolean"]
       },
-      "RangeThroughField": {
+      "RangeSorted": {
         "type": "object",
         "additionalProperties": false,
-        "description": "A range of a read whose via names a field marked as an alternate key or as sorted. hash is the field's value as text; a sorted field takes no hash. prefix, start and end are lists of typed values, one for each order_by part from the left: a leading run of whole parts. prefix reads the records whose first parts equal the values. start is included and end is not, both in the key's own order, and either may be left out. prefix does not go with start or end. With none of the three the read returns every record under the hash.",
+        "description": "Every record, in the order of a field marked as sorted. An empty object: a sorted field takes no hash.",
+        "properties": {}
+      },
+      "RangeFieldPrefix": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prefix"],
+        "description": "A read through a field marked as an alternate key or as sorted: the records whose first order_by parts equal these typed values, one value for each part from the left. hash is the marked field's value as text; a sorted field takes no hash.",
         "properties": {
           "hash": {"type": "string"},
-          "prefix": {"type": "array", "items": {"$ref": "#/components/schemas/OrderValue"}},
+          "prefix": {"type": "array", "items": {"$ref": "#/components/schemas/OrderValue"}}
+        }
+      },
+      "RangeFieldFrom": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["start"],
+        "description": "A read through a field marked as an alternate key or as sorted, from start up to end. Each is a list of typed values, one for each order_by part from the left. start is included and end is not, both in the key's own order: after a largest_first part, start is the larger value. Without end the read runs to the last record.",
+        "properties": {
+          "hash": {"type": "string"},
           "start": {"type": "array", "items": {"$ref": "#/components/schemas/OrderValue"}},
           "end": {"type": "array", "items": {"$ref": "#/components/schemas/OrderValue"}}
         }
       },
+      "RangeFieldUntil": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["end"],
+        "description": "A read through a field marked as an alternate key or as sorted, from the first record up to end, which is not included.",
+        "properties": {
+          "hash": {"type": "string"},
+          "end": {"type": "array", "items": {"$ref": "#/components/schemas/OrderValue"}}
+        }
+      },
       "Range": {
-        "description": "One of the range forms. The first three take text and serve the primary key and a named alternate key. The fourth serves a field marked as an alternate key or as sorted. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms.",
+        "description": "One of the range forms. The first three take text and serve the primary key and a named alternate key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms.",
         "oneOf": [
           {"$ref": "#/components/schemas/RangeAll"},
           {"$ref": "#/components/schemas/RangePrefix"},
           {"$ref": "#/components/schemas/RangeBounds"},
-          {"$ref": "#/components/schemas/RangeThroughField"}
+          {"$ref": "#/components/schemas/RangeSorted"},
+          {"$ref": "#/components/schemas/RangeFieldPrefix"},
+          {"$ref": "#/components/schemas/RangeFieldFrom"},
+          {"$ref": "#/components/schemas/RangeFieldUntil"}
         ]
       },
       "ReadByKey": {

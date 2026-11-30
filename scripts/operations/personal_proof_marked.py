@@ -21,7 +21,10 @@ def marked_view(device):
     """What this device reads through the marked fields, checked against its own records."""
     reads = [v1.range_read(GAMMA, {"hash": group}, via="group", limit=100) for group in GROUPS]
     reads.append(v1.range_read(GAMMA, {}, via="note", limit=100))
-    pages = v1.read_items(device.node, reads)
+    try:
+        pages = v1.read_items(device.node, reads)
+    except RuntimeError as error:
+        raise RuntimeError(f"{device.name}: a read through a marked field of {GAMMA} failed: {error}") from error
     for page, label in zip(pages, (*GROUPS, "sorted by note")):
         rows = [(row["record"]["note"], row["key"]["hash"]) for row in page["records"]]
         require(rows == sorted(rows), f"{device.name}: {label} is not in the order of the note and the key: {rows!r}")

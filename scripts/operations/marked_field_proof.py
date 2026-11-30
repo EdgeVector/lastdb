@@ -222,6 +222,9 @@ def main():
         node.start()
         refused_count = refusals(node)
         declare(node, schema())
+        listed = v1.reply_body(node.call("/api/schemas?include_definition_ids=true"))["schemas"]
+        marks = {row["name"]: row.get("field_keys") for row in listed}.get(SCHEMA)
+        require(marks == MARKS, f"the node does not report the marks of {SCHEMA}: {marks!r}")
         rows = records()
         items = [v1.create_item(SCHEMA, {"hash": key}, row) for key, row in rows.items()]
         for start in range(0, len(items), 25):
