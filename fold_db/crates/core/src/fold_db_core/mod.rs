@@ -74,12 +74,18 @@ pub mod factory {
                 .native_runtime()
                 .name_capture_author(author)
                 .map_err(|e| FoldDbError::Config(e.to_string()))?;
-            // Writes that an older build left unsigned in the spool stop the open.
-            db_ops
-                .metadata()
-                .require_signed_spool(&writer_id)
-                .await
-                .map_err(FoldDbError::Config)?;
+            // Writes that an older build left unsigned in the spool stop the open. A spool with
+            // nothing unsent holds none: that is also the store of another device's snapshot
+            // before it is adopted, which names this device's stream in a head row and has no
+            // chain row for it. It opens, and it signs nothing until the adopt gives it its stream.
+            let spool = db_ops.native_runtime().accepted_status();
+            if spool.head > spool.acked {
+                db_ops
+                    .metadata()
+                    .require_signed_spool(&writer_id)
+                    .await
+                    .map_err(FoldDbError::Config)?;
+            }
         }
         let fold_db = FoldDB::initialize(Arc::new(db_ops), writer_id)
             .await
