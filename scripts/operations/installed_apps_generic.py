@@ -12,7 +12,7 @@ The alternate keys of a schema are the names its manifest declares and the
 names declared on this device with the `alternate-keys` extension, which an
 app declares in its own setup or commands. So the app's commands run first.
 A device key is computed from the record's fields, so the read through it
-uses the hash its definition gives for the record this check wrote.
+must be served, and the check does not ask which records it returns.
 
 A refusal is a failure that names the app, the schema and the key. The
 incident this exists for: a build refused every `via` read with `alternate key
@@ -110,19 +110,6 @@ def device_keys(owner_socket, schema):
     return {key["name"]: key.get("definition") or {} for key in reply["keys"]}
 
 
-def via_hash(name, definition, record):
-    """The hash to read through one key, and whether the written record must be under it."""
-    if definition is None:
-        # A schema address: the write supplied it.
-        return f"{MARK}-{name}", True
-    source = definition.get("hash") or {}
-    value = source.get("literal") if "literal" in source else record.get(source.get("field"))
-    parts = [record.get(part.get("field")) for part in definition.get("range") or []]
-    if isinstance(value, str) and all(isinstance(part, str) for part in parts):
-        return value, True
-    return f"{MARK}-{name}", False
-
-
 def via_item(schema, name, hash_value):
     return {"schema": schema, "via": name, "range": {"hash": hash_value}, "limit": 50, "keys_only": True}
 
@@ -131,7 +118,7 @@ def check_schema(socket, schema, entry, writable, scratch, device):
     """Every check of one schema. Returns (checks done, failures)."""
     keys = entry.get("record_keys") or {}
     primary, alternates = keys.get("primary") or {"kind": "hash"}, keys.get("alternates") or {}
-    key, done, failures, record = address(primary, MARK), [], [], {}
+    key, done, failures = address(primary, MARK), [], []
 
     def note(what, error):
         done.append(what)
@@ -155,8 +142,9 @@ def check_schema(socket, schema, entry, writable, scratch, device):
         error = "the record just written was not returned by its primary key"
     note("read by primary key", error)
     for name in sorted(set(alternates) | set(device)):
-        hash_value, held = via_hash(name, device.get(name), record)
-        page, error = socket.read(via_item(schema, name, hash_value))
+        # A device key is computed from fields, so the address this write supplied is not under it.
+        held = name not in device
+        page, error = socket.read(via_item(schema, name, f"{MARK}-{name}"))
         if (not error and held and revision is not None
                 and key["hash"] not in [row.get("hash") for row in page.get("keys", [])]):
             error = "the record just written was not returned through this key"

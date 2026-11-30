@@ -30,14 +30,14 @@ def main():
     validate_bundle(args.bundles, TARGET, plan)
     manifest = document(args.bundles / f"lastdb-{TARGET}.manifest.json")
     args.output.mkdir(parents=True)
-    policy = proof.reporting.load_policy(args.channel)
+    baseline = proof.reporting.load_baseline(args.channel)
     node = OwnedNode(Path(tempfile.mkdtemp(prefix="ldb-rel-", dir="/tmp")), args.output, plan["version"])
     try:
         unpack(args.bundles / f"lastdb-{TARGET}.tar.gz", manifest, node.binaries, plan["version"], plan["source"])
         node.start()
         home = proof.Home(node, node.binaries / "lastdb", args.output)
         try:
-            failures = proof.run(home, args.channel, policy)
+            failures = proof.run(home, args.channel, baseline)
         finally:
             home.scrub_output()
     finally:

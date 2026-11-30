@@ -10,7 +10,7 @@ commands (installed_apps_commands.py), and last `lastdb app status --check`.
 Any refusal fails the run and names the app, the schema and the key. An app
 that cannot be covered is listed with its reason, never skipped silently, and
 an app named in installed_apps_covered.json that is not covered fails the run.
-installed_apps_report.py holds those rules and the known failures.
+installed_apps_report.py holds that rule and the report.
 
 Synthetic data only. The home, the apps root and the OS home are generated and
 removed. Environment: APP_PRIVATE_INDEX is the address of a private list
@@ -207,7 +207,7 @@ def probes(home, rows):
     return []
 
 
-def run(home, channel, policy):
+def run(home, channel, baseline):
     started = time.monotonic()
     found, problems = listed(home, channel)
     rows = {app: {"list": source, "failures": []} for app, (source, _) in found.items()}
@@ -230,9 +230,9 @@ def run(home, channel, policy):
                   f"{row['generic']['alternate_keys']} alternate keys, {len(row['commands'])} commands, "
                   f"{len(row['failures'])} failures", flush=True)
     problems += probes(home, rows)
-    missing = reporting.coverage(rows, home.private, policy["covered"])
+    missing = reporting.coverage(rows, home.private, baseline)
     seconds = time.monotonic() - started
-    failures = reporting.report(rows, problems, missing, policy, channel, seconds, INACTIVE)
+    failures = reporting.report(rows, problems, missing, baseline, channel, seconds, INACTIVE)
     save_json(home.output / "installed-apps.json", {
         "schema": "lastdb.installed.apps.proof.v1", "channel": channel, "seconds": round(seconds, 1),
         "apps": rows, "not_covered": missing, "failures": failures, "passed": not failures})
@@ -246,15 +246,12 @@ def main():
     parser.add_argument("--revision", required=True, help="the build under test reports bench-<revision>")
     parser.add_argument("--version", help="the exact version a published build reports")
     parser.add_argument("--channel", default="next")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--strict", action="store_true", help="a known failure fails the run")
-    mode.add_argument("--known", action="store_true", help="a known failure is reported (the default)")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("run this product exercise in CI")
     output = args.output.resolve()
     output.mkdir(mode=0o700, parents=True)
-    policy = reporting.load_policy(args.channel, args.strict)
+    baseline = reporting.load_baseline(args.channel)
     node = Node(args.daemon.resolve(strict=True), args.revision, output, temporary_directory="/tmp",
                 environment={"EXEMEM_API_URL": "http://127.0.0.1:9", "ENVIRONMENT": "dev", "EXEMEM_ENV": "dev"})
     if args.version:
@@ -264,7 +261,7 @@ def main():
     home = Home(node, args.cli.resolve(strict=True), output)
     try:
         node.start()
-        failures = run(home, args.channel, policy)
+        failures = run(home, args.channel, baseline)
     finally:
         home.scrub_output()
         node.close()
