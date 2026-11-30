@@ -12,7 +12,10 @@ A start that installed a snapshot closes every store and opens them again in the
 store of the first open was still held: the trail of every device must hold none.
 
 A device that joins a database has no store of it yet. The snapshot is installed before the store opens for
-the first time, so the node neither re-launches nor opens a store again, and it serves the whole time.
+the first time, so the node neither re-launches nor opens a store again, and it serves the whole time. The
+joined database itself answers no request before its lookups are ready: the node holds it back and prints
+`OPENS` when it lets requests in. So "lookups ready before it served" is asked of every case: of the node
+for a start, of the database for a join.
 """
 import re
 
@@ -21,6 +24,7 @@ from record_runs import require
 RESTARTING = "lastdbd: restarting in place"
 PHASE = re.compile(r"lastdbd: catch-up of ([0-9a-f]+): ([a-z]+)")
 SERVING = "lastdbd serving the owner socket"
+OPENS = "lastdbd: database {} opens to requests"
 REOPENED = "lastdbd: every store closed; the start opens them again"
 HELD = ("lastdbd: a closed store is still held", "another owner holds the home",
         "the alternate-key sidecar did not open", "a store that is still open")
@@ -55,8 +59,11 @@ def trail(log, start, database):
             phases.append(phase)
     # `lookups` says the alternate-key lookups of the new store are ready. The node serves after it.
     ready = text.rfind(f"lastdbd: catch-up of {database}: lookups")
+    # What lets requests reach the database after the catch-up: the node begins to serve, or, on a node that
+    # serves already, the database that joined opens to requests.
+    served = max(text.rfind(SERVING), text.rfind(OPENS.format(database)))
     return {"phases": phases, "relaunches": text.count(RESTARTING),
-            "lookups_before_serving": 0 <= ready < text.rfind(SERVING),
+            "lookups_before_serving": 0 <= ready < served,
             "reopens": text.count(REOPENED), "held": sum(text.count(line) for line in HELD)}
 
 
@@ -82,8 +89,7 @@ def side_by_side(case, rows):
               f"before it served: {row['lookups_before_serving']}, stores opened again {row['reopens']}, "
               f"held {row['held']}", flush=True)
     for label, row in rows.items():
-        # A node that opens its stores again serves after the lookups are ready. One that joined serves already.
-        require(row == {"phases": phases, "relaunches": relaunches, "lookups_before_serving": reopens == 1,
+        require(row == {"phases": phases, "relaunches": relaunches, "lookups_before_serving": True,
                         "reopens": reopens, "held": 0},
                 f"{label} did not catch up as every database does ({case}): {row!r}")
     return rows

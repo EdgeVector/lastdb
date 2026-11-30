@@ -53,7 +53,7 @@ fn store_of(host: &Host, selector: &str) -> Result<(String, Arc<FoldDB>), ChainE
         Err(ChainError::NotFound(_)) => {
             let share = received(host, selector)?;
             require_enrolled(host, share.id.as_str())?;
-            let store = crate::registered_share::receiver_store(host, &share.id)
+            let store = crate::registered_share::request_store(host, &share.id)
                 .map_err(|_| ChainError::NotFound("no signed chain is held for this database"))?;
             Ok((share.id.as_str().to_owned(), store))
         }

@@ -124,7 +124,7 @@ impl Tables {
     ) -> Result<Entry, OwnedError> {
         let home = &host.home;
         let id = &entry.id;
-        if host.databases.find(id).is_some() {
+        if host.databases.get(id).is_some() {
             return Err(OwnedError::AlreadyRegistered);
         }
         let opening = databases::Entry::of_registry(home, &entry, true);

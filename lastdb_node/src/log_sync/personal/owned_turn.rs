@@ -22,7 +22,7 @@ pub(in crate::log_sync) async fn owned_turn(
 ) -> Result<(), String> {
     let lock = engine::turn_lock(&host.home, database_id);
     let _turn = lock.lock().await;
-    let store = crate::log_sync::store_for(host, database_id)
+    let store = crate::log_sync::sync_store(host, database_id)
         .ok_or("this shared database is not open on this node")?;
     let author = crate::database_author::of(&host.home, database_id)
         .ok_or("this shared database does not sign its writes on this node")?;
@@ -72,7 +72,7 @@ pub(super) async fn owned_start(
 ) -> Result<(), String> {
     let lock = engine::turn_lock(&host.home, database_id);
     let _turn = lock.lock().await;
-    let store = crate::log_sync::store_for(host, database_id)
+    let store = crate::log_sync::sync_store(host, database_id)
         .ok_or("this shared database is not open on this node")?;
     let author = crate::database_author::of(&host.home, database_id)
         .ok_or("this shared database does not sign its writes on this node")?;
