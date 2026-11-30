@@ -162,6 +162,9 @@ async fn run_turn(host: &Arc<Host>, client: &RelayClient) -> Result<(), String> 
     let target = Arc::new(SyncDatabase::personal(host)?);
     let lock = engine::turn_lock(&host.home, &target.database_id);
     let _turn = lock.lock().await;
+    // The store keeps its birth as every store does: its row and the head row of the birth
+    // stream.
+    cited::keep_birth(&target.store, &target.birth_entry).await?;
     // A database with a catch-up mark runs no turn, but for the last step of the catch-up.
     let ctx = Ctx {
         host,
@@ -313,10 +316,16 @@ pub async fn restore_personal_database(
         snapshot_restore::adopt(&ctx, base, None).await?;
     }
     let client = RelayClient::for_host(host, relay_url)?;
-    let streams = list_streams(&ctx, &client)
-        .await?
-        .ok_or("the relay holds no personal database for this recovery phrase")?;
-    let applied = incoming::run(&ctx, &client, &streams, false).await?;
+    let (_, applied) = incoming::receive(&ctx, &client, false)
+        .await
+        .map_err(|error| {
+            if is_unborn_403(&error) {
+                "the relay holds no personal database for this recovery phrase".to_owned()
+            } else {
+                error
+            }
+        })?;
+    let applied = applied?;
     Ok(RestoreReport {
         database_id: ctx.database_id.clone(),
         replayed: applied.entries,

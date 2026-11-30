@@ -25,11 +25,11 @@ impl MutationManager {
         .await
     }
 
-    /// True when the store holds at least one stream head row.
-    pub async fn has_any_replay_stream_head(&self) -> Result<bool, SchemaError> {
+    /// True when the store holds a stream head row other than the row of `stream`.
+    pub async fn has_replay_stream_head_beside(&self, stream: &str) -> Result<bool, SchemaError> {
         let metadata = self.db_ops.metadata();
         transaction::scope(self.db_ops.native_runtime(), async {
-            metadata.has_any_replay_stream_head().await
+            metadata.has_replay_stream_head_beside(stream).await
         })
         .await
     }

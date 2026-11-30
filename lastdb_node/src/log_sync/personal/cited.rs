@@ -1,6 +1,6 @@
-//! The rows a shared database's store keeps about its signed entries.
+//! The rows a database's store keeps about its signed entries.
 //!
-//! No node keeps the entries of a shared database. Its store keeps, as signed-log
+//! No node keeps the entries of a database. Its store keeps, as signed-log
 //! rows under `share/`, what verifying later entries, deciding proposals and
 //! answering the grant routes needs. A row about an entry another stream signed
 //! commits in the transaction that writes the head row of that entry
@@ -12,7 +12,8 @@
 //! rows only for its own proposals.
 //!
 //! - `share/cited/birth`: the signed birth, which names the owner. It commits with
-//!   the head row of the birth stream ([`keep_owned_birth`], `member_birth`).
+//!   the head row of the birth stream ([`keep_birth`], `member_birth`). Every store
+//!   keeps it, the personal database's too.
 //! - `share/cited/<hash>`: the header stub of an owner grant or of a member
 //!   proposal: its position, the grant body, the proposal identity. Owner entries
 //!   cite the birth, grants and proposals, and no other entry.
@@ -286,10 +287,10 @@ fn decision_rows(proposal: &SignedEntry, outcome: &str) -> Result<Vec<LogRow>, S
     ])
 }
 
-/// Keep the birth of a shared database this node owns in its store, as a member
-/// replica keeps it: the birth row and the head row of the birth stream commit in
-/// one transaction. Writing it again changes nothing.
-pub(in crate::log_sync) async fn keep_owned_birth(
+/// Keep the birth of a database this node owns in its store, as a member replica
+/// keeps it: the birth row and the head row of the birth stream commit in one
+/// transaction. Writing it again changes nothing.
+pub(in crate::log_sync) async fn keep_birth(
     store: &FoldDB,
     birth: &SignedEntry,
 ) -> Result<(), String> {
@@ -315,7 +316,7 @@ pub(in crate::log_sync) async fn keep_owned_birth(
     manager
         .write_replay_at_head(&stream, &next, manager.stage_signed_log_rows(&rows))
         .await
-        .map_err(|error| format!("the birth of a shared database could not be kept: {error}"))?;
+        .map_err(|error| format!("the birth of a database could not be kept: {error}"))?;
     Ok(())
 }
 
