@@ -329,10 +329,10 @@ pub mod record_keys {
 
         /// Check that `next` may replace these declarations on an installed
         /// schema. The primary key and every existing alternate key stay
-        /// identical. A schema without alternate keys may add them. Each
-        /// mutation supplies every declared alternate address, and LastDB
-        /// does not fill one that a record does not already carry, so an
-        /// addition beside existing alternate keys stays refused.
+        /// identical. A schema without alternate keys may add them. The
+        /// address of an alternate entry hashes the whole declaration (see
+        /// `alternate_key_revision`), so an addition beside existing alternate
+        /// keys would move their stored entries; that stays refused.
         pub fn check_update(&self, next: &Self) -> Result<(), &'static str> {
             if self.primary != next.primary
                 || self
@@ -343,7 +343,7 @@ pub mod record_keys {
                 return Err(KEYS_IMMUTABLE);
             }
             if !self.alternates.is_empty() && next.alternates.len() != self.alternates.len() {
-                return Err("only a schema without alternate keys may add alternate keys; each mutation must supply every declared alternate address; declare a new schema and copy explicitly");
+                return Err("only a schema without alternate keys may add alternate keys; existing alternate entries are addressed by the whole key declaration; declare a new schema and copy explicitly");
             }
             Ok(())
         }

@@ -9,7 +9,8 @@ pub use record_store::{RecordDeleteLedgerEntry, RecordStore};
 pub use schema_store::{RetentionFloors, SchemaStore};
 
 pub mod alternate_keys {
-    pub use crate::storage::format::records::AlternateEntry;
+    pub use crate::storage::format::records::{AlternateEntry, MAX_ALTERNATE_ENTRIES};
+    pub use lastdb_model::field_key_id::alternate_field_key_id as field_key;
 
     pub(crate) fn invalid(message: &str) -> crate::schema::SchemaError {
         crate::schema::SchemaError::InvalidData(message.into())

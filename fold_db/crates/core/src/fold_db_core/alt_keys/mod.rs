@@ -8,9 +8,9 @@
 //! wait for the follower to reach the change list head, then check each entry
 //! against its record.
 //!
-//! A named alternate key is read only from this sidecar. A schema may still
-//! name alternate addresses that a mutation supplies. Those values travel on
-//! the record and are not an index.
+//! The older path, alternate keys inside the schema with values sent in each
+//! mutation, keeps working beside this one. A key name declared in both places
+//! is read from the sidecar.
 
 mod build;
 mod follower;
@@ -74,7 +74,7 @@ pub struct AltKeys {
 
 impl AltKeys {
     /// Open the sidecar of the store `db` serves. A sidecar that cannot open
-    /// is logged, and declared keys are then unavailable.
+    /// is logged; the store then serves the old path only.
     pub(crate) async fn open(db: &DbOperations) -> Arc<Self> {
         let runtime = db.native_runtime();
         let wake = Arc::clone(&runtime.alt_keys_wake);

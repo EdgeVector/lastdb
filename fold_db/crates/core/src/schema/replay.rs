@@ -88,6 +88,7 @@ impl SchemaCore {
                 target: "fold_node::database",
                 schema = schema_name,
                 records = r.records,
+                alternates = r.alternates,
                 "schema drop released the stored rows of the schema"
             );
         }
@@ -122,6 +123,7 @@ impl SchemaCore {
                     target: "fold_node::database",
                     schema = schema_name,
                     records = r.records,
+                    alternates = r.alternates,
                     "recovered interrupted schema drop"
                 );
             }

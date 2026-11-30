@@ -1,28 +1,79 @@
-//! Record batch, inline-file, and tombstone encoding.
-//!
-//! Alternate addresses travel inside the record value. They are not written
-//! as index rows in the main database.
+//! Record batch, inline-file, tombstone, and alternate-key KV encoding.
 
 use super::{inv, RecordChange};
-use crate::schema::types::{MutationType, SchemaError};
+use crate::schema::types::{MutationType, Schema, SchemaError};
 use crate::storage::disk_pack::record_warm::WrittenRecord;
 use crate::storage::format::inline_files;
 use crate::storage::format::metadata::{record_value_error, FileChange};
 use crate::storage::format::schemas::applied_deletes;
+use crate::storage::format::{AlternateAddress, AlternateEntry, MAX_ALTERNATE_ENTRIES};
 use crate::storage::KvMutation;
+use lastdb_model::field_key_codec::FieldKeyCodec;
+use lastdb_model::field_key_id::alternate_field_key_id;
 use lastdb_model::record_value::InlineWrite;
 use std::collections::HashSet;
 use std::sync::Arc;
 
 pub(super) type EncodedBatch = (Vec<KvMutation>, Vec<FileChange>, Vec<WrittenRecord>);
 
+fn encode_alternates(
+    schema: &Schema,
+    changes: &[RecordChange],
+    node_key: &[u8; 32],
+) -> Result<Vec<KvMutation>, SchemaError> {
+    let defs = schema.require_record_keys()?;
+    if defs.alternates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut pointers = Vec::new();
+    for change in changes {
+        let before = change.before.as_ref().filter(|record| record.is_live());
+        let after = change.after.is_live().then_some(&change.after);
+        for (name, def) in &defs.alternates {
+            let old = before.and_then(|record| record.alternates.get(name)?.as_ref());
+            let new = after.and_then(|record| record.alternates.get(name)?.as_ref());
+            if old == new {
+                continue;
+            }
+            let field_key = alternate_field_key_id(schema, name);
+            let codec = FieldKeyCodec::from_node_key(
+                node_key,
+                &field_key,
+                def.range_profile().map_err(inv)?,
+            );
+            let address = |value| {
+                AlternateAddress::new(&codec, &field_key, value, &change.key).map(|a| a.encoded)
+            };
+            if let Some(old) = old {
+                pointers.push(KvMutation::delete(address(old)?));
+            }
+            if let Some(new) = new {
+                let entry = AlternateEntry {
+                    primary: change.key.key.clone(),
+                    matched: new.clone(),
+                };
+                let bytes =
+                    serde_json::to_vec(&entry).map_err(|_| inv("encode alternate entry"))?;
+                pointers.push(KvMutation::put(address(new)?, bytes));
+            }
+            if pointers.len() > MAX_ALTERNATE_ENTRIES {
+                return Err(inv("alternate change batch exceeds 4096 entries"));
+            }
+        }
+    }
+    Ok(pointers)
+}
+
 pub(super) fn encode_batch(
+    schema: &Schema,
     changes: Vec<RecordChange>,
     mutation_types: &[MutationType],
+    node_key: &[u8; 32],
 ) -> Result<EncodedBatch, SchemaError> {
     if changes.len() != mutation_types.len() {
         return Err(inv("record batch mutation types do not match changes"));
     }
+    let alternates = encode_alternates(schema, &changes, node_key)?;
     let count = changes.len();
     let mut seen = HashSet::with_capacity(count);
     if !changes
@@ -31,7 +82,7 @@ pub(super) fn encode_batch(
     {
         return Err(inv("a record batch repeats a record address"));
     }
-    let mut main = Vec::with_capacity(count * 2);
+    let mut main = Vec::with_capacity(count * 2 + alternates.len());
     let (mut files, mut written) = (Vec::with_capacity(count), Vec::with_capacity(count));
     for (change, &mutation_type) in changes.into_iter().zip(mutation_types) {
         if change.after.is_live() && change.after.key != change.key.key {
@@ -83,5 +134,6 @@ pub(super) fn encode_batch(
             ]);
         }
     }
+    main.extend(alternates);
     Ok((main, files, written))
 }

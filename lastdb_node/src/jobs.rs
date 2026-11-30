@@ -125,6 +125,7 @@ pub mod ttl_sweep {
         pub(super) schema_name: String,
         pub(super) schema_type: DeclarativeSchemaType,
         pub(super) fields: usize,
+        pub(super) alternates: usize,
         pub(super) batch_cap: usize,
         pub(super) cutoff: u64,
         pub(super) source: Source,
@@ -199,6 +200,10 @@ pub mod ttl_sweep {
             schema_name: schema_name.to_string(),
             schema_type: schema.schema_type.clone(),
             fields: schema.fields.as_ref().map_or(1, |f| f.len().max(1)),
+            alternates: schema
+                .record_keys
+                .as_ref()
+                .map_or(0, |k| k.alternates.len()),
             batch_cap: usize::MAX,
             cutoff: now.saturating_sub(policy.ttl_seconds),
             source,
