@@ -83,7 +83,7 @@
             }
           },
           "202": {
-            "description": "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The submission_status action of /v1/x/databases says what became of it.",
+            "description": "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /v1/x/databases says what became of it.",
             "content": {
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/WritePending"}
@@ -275,7 +275,7 @@
     "schemas": {
       "DatabaseName": {
         "type": "string",
-        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is \"database is not registered on this node\". A received database can be read. /v1/write to one does what the grants let this node do: pending (202) for a member that may propose, permission_denied for one that may not. /v1/x/changes does not serve a received database."
+        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is \"database is not registered on this node\". A received database can be read. /v1/write to one does what the grants let this node do: pending (202) for a member that may propose, permission_denied for one that may not. /v1/x/changes and /v1/x/alternate-keys serve every database of the node."
       },
       "SchemaName": {
         "type": "string",
@@ -1142,6 +1142,17 @@
           "mutationId": {"type": "string"}
         }
       },
+      "DatabasesWriteStatusRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action", "mutation_id"],
+        "description": "POST /api/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the personal database.",
+        "properties": {
+          "action": {"const": "write_status"},
+          "database": {"$ref": "#/components/schemas/DatabaseSelector"},
+          "mutation_id": {"type": "string", "description": "The mutation_id of the pending answer: a non-nil lowercase UUID."}
+        }
+      },
       "DatabasesRequest": {
         "description": "One action. A field from another action is invalid_request.",
         "oneOf": [
@@ -1159,7 +1170,8 @@
           {"$ref": "#/components/schemas/DatabasesShareLinkRequest"},
           {"$ref": "#/components/schemas/DatabasesSubmitRequest"},
           {"$ref": "#/components/schemas/DatabasesChangeRequest"},
-          {"$ref": "#/components/schemas/DatabasesStatusRequest"}
+          {"$ref": "#/components/schemas/DatabasesStatusRequest"},
+          {"$ref": "#/components/schemas/DatabasesWriteStatusRequest"}
         ]
       },
       "DatabasesSelfAccess": {

@@ -92,7 +92,7 @@ async fn read_group(
         .iter()
         .map(|&at| items[at].key.as_ref().and_then(|key| key_filter(key).ok()))
         .collect::<Option<Vec<_>>>()?;
-    let answers = database::read_in(database, host, async {
+    let answers = database::run_in(database, host, async {
         require_exact_name(host, schema)?;
         let Some(canonical) = resolve_schema_name(host, schema)? else {
             return Ok(None);

@@ -29,7 +29,7 @@ import time
 from personal_proof_gate import Gate
 from proof_catch_up_trail import position, side_by_side, trail
 from record_runs import held, require
-from shared_proof_lookups import declare, ready_at_once, refused
+from shared_proof_lookups import declare, ready_at_once
 from shared_proof_relay import stream_head
 from shared_proof_waiting import GRANT, waits
 import v1_records as v1
@@ -223,9 +223,10 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
     write(pub2, kit.schema, "w5", "pub2-offline")
     require(a.status(unsent) == "submitted", f"A's offline proposal is {a.status(unsent)!r}")
     require(held(pub2.row("w5")["record"]).get("note") == "pub2-offline", "pub2 does not hold its offline write")
-    # The owned store takes a declared alternate key; a received one answers 404 and has none to build.
-    declare(pub2, kit.schema)
-    lookups = {"received (member A)": {"refused": refused(a, kit.schema)}}
+    # Every store takes a declared alternate key: the one this node owns and the one it received.
+    for device in away:
+        declare(device, kit.schema)
+    lookups = {}
     for device in away:
         device.node.stop()
     # The publisher writes, snapshots and sweeps: both devices are now behind what the relay kept.
@@ -249,8 +250,7 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
         at = position(device.out / "node.log")
         device.node.start()
         require(slow.late < LATE_LISTINGS, f"{device.name} did not ask the relay through the gate")
-        if device is pub2:
-            lookups[kind] = ready_at_once(pub2, kit.schema)
+        lookups[kind] = ready_at_once(device, kit.schema)
         installed(device, kit, seq)
         require(mark_of(device) is None, f"{device.name}: the mark is still there: {mark_of(device)!r}")
         stopped[kind] = trail(device.out / "node.log", at, str(pub.db))

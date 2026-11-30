@@ -90,7 +90,7 @@ pub(super) async fn read_signed(
         Some(Err(unavailable)) => return render(Err(unavailable.into()), ctx),
         None => return error_response(503, "database store is unavailable", ctx),
     };
-    crate::log_sync::note_receiver(share.id.as_str(), &store);
+    crate::log_sync::note_pending(share.id.as_str(), &store);
     host.with_records(
         store,
         super::execute_data_route_with_timeout(route, req, ctx, host),
@@ -98,30 +98,42 @@ pub(super) async fn read_signed(
     .await
 }
 
-pub(super) async fn submission_status(
+/// `POST /api/databases/{id}/write/status`: what became of a write that waits for a node
+/// that may decide it, on any database of this node. `pending`: not decided, or the
+/// decision has not arrived. `published` and `not_accepted` are final. `unknown`: this node
+/// signed no pending write under that id (a write it applied itself does not wait, and has
+/// no status). `waits` is the word for `pending` the route answers with.
+pub(super) async fn write_status(
     req: &UdsRequest,
     ctx: &AccessContext,
     host: &Host,
-    share: &RegisteredShare,
+    selector: &str,
+    waits: &'static str,
 ) -> UdsResponse {
     #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    #[serde(deny_unknown_fields)]
     struct StatusRequest {
+        #[serde(alias = "mutationId")]
         mutation_id: String,
     }
     if req.body.len() > 256 {
-        return error_response(400, "invalid submission status request", ctx);
+        return error_response(400, "invalid write status request", ctx);
     }
     let Ok(body) = serde_json::from_slice::<StatusRequest>(&req.body) else {
-        return error_response(400, "invalid submission status request", ctx);
+        return error_response(400, "invalid write status request", ctx);
     };
     let Some(id) = mutation_id(&body.mutation_id) else {
-        return error_response(400, "invalid submission status request", ctx);
+        return error_response(400, "invalid write status request", ctx);
     };
-    match crate::log_sync::share_write_status(host, share.id.as_str(), &id).await {
+    let target = match super::app_api::target(Some(selector), host) {
+        Ok(target) => target,
+        Err(error) => return render(Err(error), ctx),
+    };
+    match crate::log_sync::write_status(host, &target.id, &id).await {
         Ok(status) => {
+            let status = if status == "pending" { waits } else { status };
             json_ok(&json!({"ok": true, "mutation_id": body.mutation_id, "status": status}))
         }
-        Err(_) => error_response(503, "submission status is unavailable", ctx),
+        Err(_) => error_response(503, "write status is unavailable", ctx),
     }
 }

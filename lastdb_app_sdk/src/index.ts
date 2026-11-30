@@ -162,6 +162,7 @@ export type {
   RowFields,
   ShareSubmissionResult,
   ShareSubmissionStatus,
+  WriteStatus,
 } from './types.js';
 
 export {

@@ -53,7 +53,7 @@ async fn declare(host: &Host, body: &[u8]) -> Result<Value, HostError> {
     require_extension("databases")?;
     let request: DeclareBody = serde_json::from_slice(body)
         .map_err(|error| bad(format!("invalid /v1/x/alternate-keys body: {error}")))?;
-    database::alternate_keys_in(request.database.as_deref(), host, async {
+    database::run_in(request.database.as_deref(), host, async {
         let schema = schema_name(host, &request.schema, require_write)?;
         let set = AlternateKeySet {
             schema: schema.clone(),
@@ -70,7 +70,7 @@ async fn status(host: &Host, target: &str) -> Result<Value, HostError> {
     let requested = query_value(target, "schema")
         .ok_or_else(|| bad("the schema query parameter is required"))?;
     let selector = query_value(target, "database");
-    database::alternate_keys_in(selector.as_deref(), host, async {
+    database::run_in(selector.as_deref(), host, async {
         let schema = schema_name(host, &requested, require_read)?;
         let keys = host.records()?.alternate_key_status(&schema).await?;
         Ok(reply(&schema, &keys))

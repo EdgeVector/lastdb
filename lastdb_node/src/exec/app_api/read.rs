@@ -157,7 +157,7 @@ async fn list_keys(host: &Host, item: ReadItem) -> Result<Value, HostError> {
         None => KEY_LIST_DEFAULT,
     };
     let (schema, cursor) = (item.schema, item.cursor);
-    database::read_in(item.database.as_deref(), host, async {
+    database::run_in(item.database.as_deref(), host, async {
         require_exact_name(host, &schema)?;
         let canonical = resolve_schema_name(host, &schema)?
             .ok_or_else(|| HostError::new(404, format!("no schema is named {schema}")))?;
@@ -205,7 +205,7 @@ async fn read_one(host: &Host, item: ReadItem) -> Result<Value, HostError> {
         response_format,
     };
     let (keys_only, with_paths) = (item.keys_only, item.file);
-    database::read_in(item.database.as_deref(), host, async {
+    database::run_in(item.database.as_deref(), host, async {
         require_exact_name(host, &schema)?;
         let mut page = execute_query(host, request).await?;
         let mut out = shape(&mut page, keys_only)?;

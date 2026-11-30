@@ -116,6 +116,7 @@ fn build(
         "submit" => submit_request(body, host, "submissions"),
         "change" => submit_request(body, host, "change"),
         "submission_status" => status_request(body, host),
+        "write_status" => write_status_request(body, host),
         _ => Err(bad(format!("unknown action {action}"))),
     }
 }
@@ -219,6 +220,18 @@ fn status_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, H
     OwnerCall::json(
         "POST",
         scoped(&database_id(body, host)?, "submissions/status"),
+        &Value::Object(owner),
+    )
+}
+
+/// The status of a write that waits, on any database.
+fn write_status_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, HostError> {
+    allow(body, &["database", "mutation_id"])?;
+    let mut owner = Map::new();
+    copy_string(body, &mut owner, "mutation_id")?;
+    OwnerCall::json(
+        "POST",
+        scoped(&database_id(body, host)?, "write/status"),
         &Value::Object(owner),
     )
 }

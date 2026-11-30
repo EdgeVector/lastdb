@@ -46,7 +46,7 @@ import {
 } from './schemaOps.js';
 import { executeChangeRecord } from './recordChange.js';
 import { executeSubmitProposal } from './shareProposal.js';
-import { executeShareSubmissionStatus } from './shareStatus.js';
+import { executeShareSubmissionStatus, executeWriteStatus } from './shareStatus.js';
 import { openDiscoveredSocket, udsTransport, type Transport } from './transport.js';
 import type * as Types from './types.js';
 
@@ -150,6 +150,14 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
     options?: Types.MutationOptions,
   ): Promise<Types.ChangeResult> {
     return executeChangeRecord(this.context, schemaName, op, options);
+  }
+
+  /**
+   * The `write_status` action: what became of a write that answered `pending`, on the
+   * selected database (the personal one when none is selected).
+   */
+  getWriteStatus(mutationId: string): Promise<Types.WriteStatus> {
+    return executeWriteStatus(this.context, mutationId);
   }
 
   /** Read the outcome of one submission made by this receiving LastDB node. */

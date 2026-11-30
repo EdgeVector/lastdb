@@ -49,6 +49,12 @@ export interface ShareSubmissionStatus {
   status: 'submitted' | 'published' | 'not_accepted' | 'unknown';
 }
 
+/** What became of a write that waits for a node that may decide it. */
+export interface WriteStatus {
+  mutationId: string;
+  status: 'pending' | 'published' | 'not_accepted' | 'unknown';
+}
+
 /** The field values of a proposal record, keyed by field name. */
 export type RowFields = Record<string, JsonValue>;
 
