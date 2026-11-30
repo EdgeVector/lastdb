@@ -38,6 +38,7 @@ CI builds only (this repo's rule); do not build it on a developer machine.
 | Member roles | A proposal from a `read` member, and a bundle entry and a `blob.put` from a `submit` member: HTTP 403. |
 | A grant that ends | After the `write` grant's `until_ms` (plus 5 s for the clock difference) the member's `log.append` and `blob.put`: HTTP 403. |
 | Never granted | A proposal, a direct entry and a `log.read` from a key with no grant: HTTP 403. |
+| Admission table | `mutation_log::admit` is the one rule of who may do what in a database, given its birth and its grants; both relays call it. Seven callers (the owner, a `read`, a `submit` and a `write` member, a member whose `write` grant ended, a key with no grant, and a key with no grant in a database with the `any` read grant) each try six operations (read, deposit a proposal, deposit a direct entry, `blob.put`, `log.trim`, `blob.drop`). For each case the probe asks `admit` with the grants it signed and makes the call; the relay must answer HTTP 403 exactly where `admit` refuses. The report has every case (`admission.cases`). |
 | Publisher grants | A grant with a changed signature: HTTP 400. A grant with no `until_ms`: HTTP 400. A grant with `renew_until_ms`: stored, and its member reads. |
 | Forged entries | A relay stores a data entry without checking its signature, so the probe hands entries to `mutation_log::evaluate`, the function the node calls for every entry it reads. The publisher's entry is accepted; a changed signature, a made-up signature, another key's direct entry and a proposal that cites no grant are refused. |
 | `log.streams` (opt-in) | `streams_empty_writer`, `streams_two_devices`, `streams_granted_callers_list`, `streams_head_advances`, `streams_contiguous_head`, `streams_nongrantee_refused`, `streams_ended_refused`. |
@@ -70,7 +71,10 @@ both phases are under the limit. A failure prints `{"ok": false, "error": "..."}
  "bytes_uploaded": 314572800, "blobs": 7, "roles": ["read", "write", "submit"],
  "grant_end_ok": true, "ended_http_status": 403, "nongrantee_http_status": 403,
  "tampered_grant_refused": true, "grant_without_end_refused": true, "renew_until_ms_accepted": true,
- "forged_entry_refused": true, "streams_read": 2, "database_id": "<64 hex>",
+ "forged_entry_refused": true,
+ "admission": {"cases": [{"caller": "read", "operation": "blob_put", "admitted": false, "http_status": 403}],
+   "blobs": 2, "bytes": 64},
+ "streams_read": 2, "database_id": "<64 hex>",
  "streams_steps": null, "blobs_seconds": 0.0, "blob_puts": [], "blob_gets_seconds": 0.0,
  "blob_gets": [{"index": 0, "bytes": 47185920, "get_seconds": 0.0, "download_seconds": 0.0,
    "attempts": [{"seconds": 0.0, "offset": 0, "received_bytes": 47185920, "outcome": "HTTP 200", "replaced": null}]}],

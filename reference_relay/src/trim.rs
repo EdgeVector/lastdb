@@ -14,12 +14,11 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::Json;
-use mutation_log::{verify_named_snapshot, DatabaseId, NodeKey, SignedEntry, SnapshotBody};
+use mutation_log::{verify_named_snapshot, NodeKey, Operation, SignedEntry, SnapshotBody};
 use relay_protocol::{trim_permits, LogTrim, LogTrimAnswer, TrimItem};
 
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
-use crate::grant_index::GrantIndex;
 use crate::handlers::{authenticate, AppState};
 use crate::store::{read_json, require_hex64, Store};
 use crate::trim_plan::{apply, plan, TrimScope};
@@ -38,7 +37,7 @@ pub(crate) async fn log_trim(
     }
     let _trim_guard = state.trim_lock.lock().await;
     let grants = state.grants.lock().await;
-    require_publisher(&grants, &db, &verified.node_key)?;
+    gate::admit(&grants, &db, &verified.node_key, Operation::Trim)?;
     let publisher = verified.node_key;
     let writer = publisher.to_hex();
     let scope = TrimScope {
@@ -109,21 +108,6 @@ pub(crate) async fn log_trim(
         entries_deleted: dropped.0,
         released_bytes: dropped.1,
     }))
-}
-
-/// Only the verified birth publisher may retire stored entries or blobs.
-pub(crate) fn require_publisher(
-    grants: &GrantIndex,
-    db: &DatabaseId,
-    caller: &NodeKey,
-) -> ApiResult<()> {
-    let birth = grants
-        .birth(db)
-        .ok_or_else(|| ApiError::forbidden("publisher"))?;
-    if birth.owner != *caller {
-        return Err(ApiError::forbidden("publisher"));
-    }
-    Ok(())
 }
 
 async fn verify_manifest_blob(

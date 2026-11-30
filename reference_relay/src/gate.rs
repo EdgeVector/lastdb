@@ -1,12 +1,14 @@
 //! Relay-side access gating from the grant index (see `docs/designs/relay-protocol.md`).
 
 use mutation_log::{
-    verify_birth, verify_publisher_grant, DatabaseId, Hex32, NodeKey, Role, SignedEntry, StreamKind,
+    verify_birth, verify_publisher_grant, DatabaseId, GrantState, Hex32, NodeKey, Operation,
+    Refused, SignedEntry,
 };
 use serde_json::Value;
 
 use crate::error::{ApiError, ApiResult};
 use crate::grant_index::{Birth, GrantIndex};
+use crate::store::now_ms;
 
 /// Verified side effects to fold into the index once the batch is stored.
 pub(crate) struct AppendPlan {
@@ -38,7 +40,39 @@ pub(crate) fn parse_entries(entries: &[Value]) -> ApiResult<Vec<SignedEntry>> {
         .collect()
 }
 
-/// Gate `log.append`: publisher always; members by current role and entry kind.
+/// Ask the one admission rule (`mutation_log::admit`) with this relay's birth and grants, at
+/// this relay's clock. This relay keeps no admission rule of its own.
+pub(crate) fn admit(
+    index: &GrantIndex,
+    db: &DatabaseId,
+    caller: &NodeKey,
+    operation: Operation<'_>,
+) -> ApiResult<()> {
+    let owner = index.birth(db).map(|birth| birth.owner);
+    admit_with(index, db, caller, owner.as_ref(), operation)
+}
+
+fn admit_with(
+    index: &GrantIndex,
+    db: &DatabaseId,
+    caller: &NodeKey,
+    owner: Option<&NodeKey>,
+    operation: Operation<'_>,
+) -> ApiResult<()> {
+    let none = GrantState::empty();
+    let grants = index.grants(db).unwrap_or(&none);
+    mutation_log::admit(caller, owner, grants, now_ms(), operation).map_err(|refused| {
+        ApiError::forbidden(match refused {
+            Refused::NoOwner | Refused::OwnerOnly => "publisher",
+            Refused::Signer => "entries.node_key",
+            Refused::Role => "role",
+        })
+    })
+}
+
+/// Gate `log.append` of entries: each entry is admitted by the one rule. The birth a batch
+/// brings for a database with none yet is the birth its other entries are admitted under. The
+/// owner's grants are verified here and folded into the index once the batch is stored.
 pub(crate) fn authorize_append(
     index: &GrantIndex,
     db: &DatabaseId,
@@ -49,97 +83,29 @@ pub(crate) fn authorize_append(
         return Err(ApiError::invalid("entries"));
     }
     let birth_in_batch = batch_birth(db, entries)?;
-    let publisher = resolve_publisher(index, db, caller, birth_in_batch)?;
-    let is_publisher = *caller == publisher;
+    let known = index.birth(db);
+    if let (Some(known), Some(batch)) = (known, birth_in_batch) {
+        if known != batch {
+            return Err(ApiError::forbidden("entries.birth"));
+        }
+    }
+    let known_owner = known.map(|birth| birth.owner);
+    let batch_owner = known_owner.or(birth_in_batch.map(|birth| birth.owner));
     let mut grants = Vec::new();
     for entry in entries {
-        if is_publisher {
-            if matches!(entry, SignedEntry::Grant { .. }) {
-                verify_publisher_grant(db, &publisher, entry).map_err(field_error)?;
-                grants.push(entry.clone());
-            }
+        let owner = if matches!(entry, SignedEntry::Birth { .. }) {
+            known_owner
         } else {
-            authorize_member_entry(index, db, caller, entry)?;
+            batch_owner
+        };
+        admit_with(index, db, caller, owner.as_ref(), Operation::Deposit(entry))?;
+        if let (SignedEntry::Grant { .. }, Some(owner)) = (entry, owner) {
+            verify_publisher_grant(db, &owner, entry).map_err(field_error)?;
+            grants.push(entry.clone());
         }
     }
-    let birth = index
-        .birth(db)
-        .is_none()
-        .then_some(birth_in_batch)
-        .flatten();
+    let birth = known.is_none().then_some(birth_in_batch).flatten();
     Ok(AppendPlan { birth, grants })
-}
-
-/// Gate `blob.put`: publisher or a current `write` grant.
-pub(crate) fn authorize_blob_put(
-    index: &GrantIndex,
-    db: &DatabaseId,
-    caller: &NodeKey,
-) -> ApiResult<()> {
-    let birth = index
-        .birth(db)
-        .ok_or_else(|| ApiError::forbidden("publisher"))?;
-    if birth.owner == *caller || index.role_of(db, caller) == Some(Role::Write) {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden("role"))
-    }
-}
-
-/// Gate every relay read: the owner, a member grant in force, or public read in force.
-pub(crate) fn authorize_read(
-    index: &GrantIndex,
-    db: &DatabaseId,
-    caller: &NodeKey,
-) -> ApiResult<()> {
-    let birth = index
-        .birth(db)
-        .ok_or_else(|| ApiError::forbidden("publisher"))?;
-    if birth.owner == *caller || index.may_read(db, caller) {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden("role"))
-    }
-}
-
-fn authorize_member_entry(
-    index: &GrantIndex,
-    db: &DatabaseId,
-    caller: &NodeKey,
-    entry: &SignedEntry,
-) -> ApiResult<()> {
-    if entry.header().node_key != *caller {
-        return Err(ApiError::forbidden("entries.node_key"));
-    }
-    let role = index.role_of(db, caller);
-    // The relay is a mailbox, and only the publisher signs entries that count.
-    // A member holding submit or write deposits proposals on its own stream.
-    // Every other kind, and a member's direct entry, is the publisher's alone.
-    let allowed = match entry {
-        SignedEntry::Data { body, .. } => {
-            body.stream == StreamKind::Proposal && matches!(role, Some(Role::Write | Role::Submit))
-        }
-        _ => false,
-    };
-    if allowed {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden("role"))
-    }
-}
-
-fn resolve_publisher(
-    index: &GrantIndex,
-    db: &DatabaseId,
-    caller: &NodeKey,
-    batch_birth: Option<Birth>,
-) -> ApiResult<NodeKey> {
-    match (index.birth(db), batch_birth) {
-        (Some(known), Some(batch)) if known != batch => Err(ApiError::forbidden("entries.birth")),
-        (Some(known), _) => Ok(known.owner),
-        (None, Some(batch)) if batch.owner == *caller => Ok(batch.owner),
-        (None, _) => Err(ApiError::forbidden("publisher")),
-    }
 }
 
 fn batch_birth(db: &DatabaseId, entries: &[SignedEntry]) -> ApiResult<Option<Birth>> {

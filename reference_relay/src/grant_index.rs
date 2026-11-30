@@ -1,13 +1,12 @@
 //! Per-database publisher and folded grant state, derived from signed birth/grant entries.
 //! Grants only add: the fold is a union, and a grant ends only when its `until_ms` passes.
+//! What the birth and the grants admit is `mutation_log::admit`, asked in `gate.rs`.
 
 use std::collections::HashMap;
 
-use mutation_log::{DatabaseId, GrantState, NodeKey, Role, SignedEntry};
+use mutation_log::{DatabaseId, GrantState, SignedEntry};
 
 pub(crate) use mutation_log::VerifiedBirth as Birth;
-
-use crate::store::now_ms;
 
 struct DbGrants {
     birth: Birth,
@@ -25,18 +24,9 @@ impl GrantIndex {
         self.dbs.get(db).map(|d| d.birth)
     }
 
-    /// Strongest member role of `key` in force by this relay's clock: `None` once every
-    /// grant's `until_ms` has passed.
-    pub(crate) fn role_of(&self, db: &DatabaseId, key: &NodeKey) -> Option<Role> {
-        self.dbs.get(db)?.state.role_at(key, now_ms())
-    }
-
-    /// A member grant or the public read grant in force by this relay's clock. A grant whose
-    /// `until_ms` has passed gives no read.
-    pub(crate) fn may_read(&self, db: &DatabaseId, key: &NodeKey) -> bool {
-        self.dbs
-            .get(db)
-            .is_some_and(|db| db.state.may_read_at(key, now_ms()))
+    /// The folded grants of `db`. `None`: no verified birth yet, so no grants.
+    pub(crate) fn grants(&self, db: &DatabaseId) -> Option<&GrantState> {
+        self.dbs.get(db).map(|d| &d.state)
     }
 
     /// Record a verified birth. The first verified birth for a database wins.
