@@ -21,8 +21,8 @@ use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
 use mutation_log::{
-    author_data, data_record, entry_hash, AuthorCtx, DatabaseId, EntryHash, Grantee, NodeKey,
-    SignedEntry, StreamKind,
+    admit, author_data, data_record, entry_hash, AuthorCtx, DatabaseId, EntryHash, Grantee,
+    NodeKey, Operation, SignedEntry, StreamKind,
 };
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -147,10 +147,17 @@ pub(crate) async fn submit(
     let book = cited::grant_book(&store)
         .await
         .map_err(|_| ContributionError::Unavailable)?;
-    let role = book
-        .state()
-        .role_at(&identity.node_key, super::chain_grant::now_ms());
-    if !mutation_log::may_propose(role) {
+    let owner = birth.header().node_key;
+    let now = super::chain_grant::now_ms();
+    if admit(
+        &identity.node_key,
+        Some(&owner),
+        book.state(),
+        now,
+        Operation::Propose,
+    )
+    .is_err()
+    {
         return Err(ContributionError::Forbidden);
     }
     let grant = book
