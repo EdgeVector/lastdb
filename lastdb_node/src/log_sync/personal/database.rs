@@ -83,14 +83,14 @@ impl SyncDatabase {
         let device_hex = identity.device_id.to_hex();
         let upload = upload_identity(&database_id, &node_hex, &device_hex)?;
         Ok(Self {
-            store: Arc::clone(&host.db),
+            store: Arc::clone(host.default_store()),
             sealer: Sealer::for_node_seed(&seed)?,
             publisher_hex: birth_entry.header().node_key.to_hex(),
             birth_device_hex: birth_device.to_hex(),
             snapshot_device,
             snapshot_device_hex: snapshot_device.to_hex(),
             own_stream: format!("{node_hex}:{device_hex}"),
-            runtime: host.db.db_ops().native_runtime(),
+            runtime: host.default_store().db_ops().native_runtime(),
             database_id,
             database,
             identity,

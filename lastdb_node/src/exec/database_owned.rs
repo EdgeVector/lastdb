@@ -1,7 +1,5 @@
 //! Owned database creation, spec binding, catalog listing, and open-link accept.
 
-use std::sync::Arc;
-
 use serde_json::{json, Value};
 
 use super::*;
@@ -61,8 +59,7 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         .owned
         .create(
             &creating,
-            &host.home,
-            Arc::clone(&host.keypair),
+            host,
             owned::CreateArgs {
                 name: &body.name,
                 kind,
@@ -168,6 +165,11 @@ pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         Ok(false) => crate::share_link::register(&host.home, &opened, body.name.as_deref()),
         Err(_) => Err(crate::share_cache::ShareCacheError::Io),
     };
+    // The store of the database opens now, with the one open, and joins the table.
+    let registered = match registered {
+        Ok(share) => install_received(host, share).await,
+        Err(error) => Err(error),
+    };
     if registered.is_ok() {
         crate::log_sync::wake_loop();
     }
@@ -209,6 +211,21 @@ async fn shared_database(host: &Host, share: &RegisteredShare) -> Value {
     }
     value["publish"] = crate::log_sync::publish_row(share.id.as_str(), share.signed_log);
     value
+}
+
+/// Open the store of a received database that was registered, with the one open, and add
+/// it to the table of the host.
+async fn install_received(
+    host: &Host,
+    share: RegisteredShare,
+) -> Result<RegisteredShare, crate::share_cache::ShareCacheError> {
+    if let Some(entry) = registered_share::entry_of(&host.home, &share)? {
+        host.install(entry).await.map_err(|error| {
+            tracing::warn!(target: "lastdbd::boot", id = %share.id.as_str(), %error, "a received database did not open");
+            crate::share_cache::ShareCacheError::Io
+        })?;
+    }
+    Ok(share)
 }
 
 async fn registration_reply(

@@ -14,7 +14,6 @@ use fold_db::fold_db_core::FoldDB;
 
 use super::bad;
 use crate::exec::reply::HostError;
-use crate::host::owned::ResolvedStore;
 use crate::host::Host;
 use crate::lastdb_uds::uds_router::valid_selector;
 use crate::registered_share::{self, RegisteredShare};
@@ -27,8 +26,8 @@ const ALTERNATE_KEYS_UNSERVED: &str = "a received database is not served by /v1/
 const STORE_UNAVAILABLE: &str = "database store is unavailable";
 const REGISTRY_UNAVAILABLE: &str = "database registry is unavailable";
 enum Place {
-    Personal,
-    Owned(Arc<FoldDB>),
+    /// A database of this node's registry, or the default one when the request names none.
+    Open(Arc<FoldDB>),
     Received(RegisteredShare),
 }
 
@@ -80,8 +79,7 @@ async fn dispatch<T>(
     future: impl Future<Output = Result<T, HostError>>,
 ) -> Result<T, HostError> {
     match place(selector, host)? {
-        Place::Personal => future.await,
-        Place::Owned(store) => host.with_records(store, future).await,
+        Place::Open(store) => host.with_records(store, future).await,
         Place::Received(share) => match received {
             OnReceived::Read => read_received(host, &share, future).await,
             OnReceived::Write => Err(HostError::new(403, READ_ONLY)),
@@ -92,17 +90,17 @@ async fn dispatch<T>(
 }
 
 fn place(selector: Option<&str>, host: &Host) -> Result<Place, HostError> {
+    // A request that names no database reaches the default one, as one that names its id.
     let Some(selector) = selector else {
-        return Ok(Place::Personal);
+        return Ok(Place::Open(Arc::clone(host.default_store())));
     };
     if !valid_selector(selector) {
         return Err(bad("invalid database identifier"));
     }
-    match host.owned.resolve(selector)? {
-        ResolvedStore::Owner => Ok(Place::Personal),
-        ResolvedStore::Owned(store) => Ok(Place::Owned(store)),
-        ResolvedStore::Absent => received(host, selector),
+    if let Some(store) = host.registry_store(selector)? {
+        return Ok(Place::Open(store));
     }
+    received(host, selector)
 }
 
 fn received(host: &Host, selector: &str) -> Result<Place, HostError> {
@@ -120,7 +118,6 @@ async fn read_received<T>(
     future: impl Future<Output = Result<T, HostError>>,
 ) -> Result<T, HostError> {
     let store = registered_share::receiver_store(host, &share.id)
-        .await
         .map_err(|_| HostError::new(503, STORE_UNAVAILABLE))?;
     crate::log_sync::note_receiver(share.id.as_str(), &store);
     host.with_records(store, future).await

@@ -103,12 +103,10 @@ async fn restore_into_staged(plan: SignedRestorePlan<'_>) -> Result<Restored, St
     let report =
         lastdb_node::log_sync::restore_personal_database(&host, plan.relay_url, base.as_ref())
             .await;
-    let owned_closed = host.shutdown_owned_databases().await;
-    let owner_closed = host.db.shutdown().await;
+    let closed = host.shutdown_databases().await;
     drop(host);
     let report = report?;
-    owned_closed?;
-    owner_closed.map_err(|e| e.to_string())?;
+    closed?;
     let out = Restored {
         database_id: report.database_id,
         devices: report.devices,

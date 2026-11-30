@@ -72,12 +72,10 @@ fn submit_lock(home: &Path, database_id: &str) -> Arc<tokio::sync::Mutex<()>> {
     )
 }
 
-async fn replica(host: &Host, share: &RegisteredShare) -> Result<Arc<FoldDB>, ContributionError> {
+fn replica(host: &Host, share: &RegisteredShare) -> Result<Arc<FoldDB>, ContributionError> {
     let id =
         Id::try_from(share.id.as_str().to_owned()).map_err(|_| ContributionError::Unavailable)?;
-    registered_share::receiver_store(host, &id)
-        .await
-        .map_err(|_| ContributionError::Unavailable)
+    registered_share::receiver_store(host, &id).map_err(|_| ContributionError::Unavailable)
 }
 
 /// Name the expected record state by the stamp of the write that won the record
@@ -127,7 +125,7 @@ pub(crate) async fn submit(
     let digest = hex_digest(body);
     let lock = submit_lock(&host.home, database_id);
     let _guard = lock.lock().await;
-    let store = replica(host, share).await?;
+    let store = replica(host, share)?;
     let key = mutation_id.to_string();
     if let Some(done) = cited::mine(&store, &key)
         .await
@@ -292,7 +290,7 @@ pub(crate) async fn status(
     share: &RegisteredShare,
     mutation_id: &uuid::Uuid,
 ) -> Result<&'static str, ContributionError> {
-    let store = replica(host, share).await?;
+    let store = replica(host, share)?;
     let Some(done) = cited::mine(&store, &mutation_id.to_string())
         .await
         .map_err(|_| ContributionError::Unavailable)?

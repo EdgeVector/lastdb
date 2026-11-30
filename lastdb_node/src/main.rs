@@ -93,27 +93,15 @@ fn finish_shutdown(
         Ok(Err(e)) => Some(e),
         Err(_) => Some("background writers did not drain within 180 seconds".to_string()),
     };
-    let recv_err = rt.block_on(host.shutdown_received_databases()).err();
-    let own_err = rt
-        .block_on(host.shutdown_owned_databases())
-        .err()
-        .map(|e| format!("owned database shutdown flush failed: {e}"));
+    // One loop closes every database of the node.
     let db_err = rt
-        .block_on(host.db.shutdown())
+        .block_on(host.shutdown_databases())
         .err()
-        .map(|e| format!("FoldDB shutdown flush failed: {e}"));
-    let errs: Vec<String> = [
-        accept_err.err(),
-        pool_err,
-        app_pool_err,
-        bg_err,
-        recv_err,
-        own_err,
-        db_err,
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+        .map(|e| format!("database shutdown flush failed: {e}"));
+    let errs: Vec<String> = [accept_err.err(), pool_err, app_pool_err, bg_err, db_err]
+        .into_iter()
+        .flatten()
+        .collect();
     let res = if errs.is_empty() {
         host::write_shutdown_flush_receipt(home, std::process::id(), host.process_start_ts)
             .map_err(|e| format!("could not write shutdown flush proof: {e}"))
@@ -163,12 +151,23 @@ fn catch_up_at_start(rt: &tokio::runtime::Runtime, host: &Arc<Host>) -> Result<(
 
 /// Close every store of a host that serves nothing. It gives the folder of each one.
 fn close_stores(rt: &tokio::runtime::Runtime, host: &Host) -> Result<Vec<PathBuf>, String> {
-    let folders = rt.block_on(host.store_folders());
-    let _ = rt.block_on(host.shutdown_received_databases());
-    let _ = rt.block_on(host.shutdown_owned_databases());
-    rt.block_on(host.db.shutdown())
-        .map_err(|error| format!("the store did not close: {error}"))?;
+    let folders = host.store_folders();
+    rt.block_on(host.shutdown_databases())
+        .map_err(|error| format!("a store did not close: {error}"))?;
     Ok(folders)
+}
+
+/// Boot the host: every database of the home opens, with the one open. The line says how
+/// many opened and how long it took.
+fn boot(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Arc<Host>, String> {
+    let started = std::time::Instant::now();
+    let host = Arc::new(rt.block_on(Host::boot(home))?);
+    println!(
+        "lastdbd: opened {} databases in {} ms",
+        host.store_folders().len(),
+        started.elapsed().as_millis()
+    );
+    Ok(host)
 }
 
 fn serve_node(
@@ -177,7 +176,7 @@ fn serve_node(
     sock_path: Option<PathBuf>,
 ) -> Result<(), String> {
     let data_dir = home.join("data");
-    let mut host = Arc::new(rt.block_on(Host::boot(home))?);
+    let mut host = boot(&rt, home)?;
     catch_up_at_start(&rt, &host)?;
     // A snapshot installed beside a store moves in before that store opens. Nothing is served
     // yet, so nothing else holds a store: close every store, open them again, and adopt.
@@ -196,7 +195,7 @@ fn serve_node(
             };
         }
         println!("lastdbd: every store closed; the start opens them again");
-        host = Arc::new(rt.block_on(Host::boot(home))?);
+        host = boot(&rt, home)?;
         catch_up_at_start(&rt, &host)?;
     }
     if lastdb_node::soft_restart::requested() {

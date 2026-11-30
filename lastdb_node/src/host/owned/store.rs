@@ -1,19 +1,16 @@
-//! Open, create, and remove owned sibling stores. The owner store is not handled here.
+//! Create and remove the databases of this node's registry, and derive their keys. The
+//! one open (`crate::host::databases`) opens their stores.
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 
 use fold_db::crypto::E2eKeys;
-use fold_db::fold_db_core::FoldDB;
 use fold_db::security::Ed25519KeyPair;
-use fold_db::storage::config::DatabaseConfig;
-use fold_db::storage::disk_pack::NODE_MARKER;
 use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use super::{ensure_free, validate_create, Entry, Kind, OwnedError, Tables};
+use crate::host::databases;
 use crate::profile::PublicationSpec;
 
 /// Domain for owned-database content keys. Personal uses the node seed through
@@ -62,8 +59,7 @@ impl Tables {
     pub(crate) async fn create(
         &self,
         _creating: &tokio::sync::MutexGuard<'_, ()>,
-        home: &Path,
-        signer: Arc<Ed25519KeyPair>,
+        host: &crate::host::Host,
         args: CreateArgs<'_>,
         mint_birth: impl FnOnce(&str, &[u8; 32], Option<[u8; 32]>) -> Result<(), String>,
     ) -> Result<Entry, OwnedError> {
@@ -71,7 +67,7 @@ impl Tables {
             return Err(OwnedError::InvalidSpec);
         }
         validate_create(args.name, args.spec.as_ref())?;
-        let (id, birth) = self.resolve_source(&args, &signer)?;
+        let (id, birth) = self.resolve_source(&args, &host.keypair)?;
         let entry = Entry {
             id,
             name: Some(args.name.to_owned()),
@@ -98,7 +94,7 @@ impl Tables {
         if let (Kind::Shareable, Some((seed, salt))) = (entry.kind, &birth) {
             mint_birth(&entry.id, seed, *salt).map_err(|_| OwnedError::Unavailable)?;
         }
-        self.create_registered(home, signer, entry).await
+        self.create_registered(host, entry).await
     }
 
     fn resolve_source(
@@ -126,86 +122,38 @@ impl Tables {
         }
     }
 
+    /// Open the store of the new database with the one open, write its row, and add it to
+    /// the table of the host.
     async fn create_registered(
         &self,
-        home: &Path,
-        signer: Arc<Ed25519KeyPair>,
+        host: &crate::host::Host,
         entry: Entry,
     ) -> Result<Entry, OwnedError> {
+        let home = &host.home;
         let id = &entry.id;
-        let Ok(store) = open(home, &entry, &signer, true).await else {
+        if host.databases.get(id).is_some() {
+            return Err(OwnedError::AlreadyRegistered);
+        }
+        let opening = databases::Entry::of_registry(home, &entry, true);
+        let Ok(database) = databases::open(home, &host.keypair, opening, false).await else {
             let _ = remove(home, id);
             return Err(OwnedError::Unavailable);
         };
-        if let Err(error) = self.commit_create(home, entry.clone(), Arc::clone(&store)) {
-            if !error.renamed {
-                let _ = store.shutdown().await;
+        if let Err(error) = self.commit_create(home, entry.clone()) {
+            if error.renamed {
+                host.databases.insert(database);
+            } else {
+                let _ = database.store.shutdown().await;
                 let _ = remove(home, id);
             }
             return Err(error.kind);
         }
+        host.databases.insert(database);
         Ok(entry)
     }
 }
 
-pub(super) async fn open_all(
-    home: &Path,
-    owned: &[Entry],
-    signer: &Arc<Ed25519KeyPair>,
-) -> Result<HashMap<String, Arc<FoldDB>>, String> {
-    let mut stores = HashMap::new();
-    for entry in owned {
-        let store = open(home, entry, signer, false).await?;
-        stores.insert(entry.id.clone(), store);
-    }
-    Ok(stores)
-}
-
-pub(super) async fn open(
-    home: &Path,
-    entry: &Entry,
-    signer: &Ed25519KeyPair,
-    create: bool,
-) -> Result<Arc<FoldDB>, String> {
-    let id = &entry.id;
-    let root = home.join("databases").join(id);
-    let data = root.join("data");
-    // A snapshot installed for this store moves in before the store opens.
-    crate::snapshot_move::move_in(&data)?;
-    if !create && !data.join(NODE_MARKER).is_file() {
-        return Err(format!("owned database {id} store is missing"));
-    }
-    let node_seed = Zeroizing::new(signer.secret_key_bytes());
-    let keys = content_keys(&node_seed, id)?;
-    // A shared database captures every write: the commit seals it and signs it as
-    // the next entry of this device's stream, as the personal database does, and
-    // the sender sends the spool. A personal sibling is not on the signed log and
-    // captures nothing.
-    let capture_author = match entry.kind {
-        Kind::Shareable => {
-            let read_key = content_encryption_key(&node_seed, id)?;
-            let author =
-                crate::database_author::DatabaseAuthor::of_owned(home, &node_seed, id, read_key)?;
-            Some(author as Arc<dyn fold_db::storage::disk_backup::accepted::CaptureAuthor>)
-        }
-        Kind::Personal => None,
-    };
-    std::fs::create_dir_all(&data)
-        .map_err(|error| format!("create owned database dir: {error}"))?;
-    fold_db::fold_db_core::factory::create_fold_db_with_options(
-        &DatabaseConfig::local(data),
-        &keys,
-        signer,
-        fold_db::fold_db_core::factory::FoldDbOptions {
-            capture_accepted: capture_author.is_some(),
-            capture_author,
-        },
-    )
-    .await
-    .map_err(|error| format!("open owned database {id}: {error}"))
-}
-
-fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {
+pub(super) fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {
     let mut seed = Zeroizing::new([0u8; 32]);
     Hkdf::<Sha256>::new(Some(OWNED_CONTENT_DOMAIN), node_seed)
         .expand(id.as_bytes(), seed.as_mut())

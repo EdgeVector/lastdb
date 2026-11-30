@@ -41,7 +41,7 @@ pub(super) fn owned_database(host: &Host, selector: &str) -> Result<Entry, Chain
 }
 
 /// The id and store of an owned database, or the replica of a received one.
-async fn store_of(host: &Host, selector: &str) -> Result<(String, Arc<FoldDB>), ChainError> {
+fn store_of(host: &Host, selector: &str) -> Result<(String, Arc<FoldDB>), ChainError> {
     match owned_database(host, selector) {
         Ok(entry) => {
             require_enrolled(host, &entry.id)?;
@@ -54,7 +54,6 @@ async fn store_of(host: &Host, selector: &str) -> Result<(String, Arc<FoldDB>), 
             let share = received(host, selector)?;
             require_enrolled(host, share.id.as_str())?;
             let store = crate::registered_share::receiver_store(host, &share.id)
-                .await
                 .map_err(|_| ChainError::NotFound("no signed chain is held for this database"))?;
             Ok((share.id.as_str().to_owned(), store))
         }
@@ -76,7 +75,7 @@ fn received(
 
 /// The answer of `view` for the database `selector` names.
 pub(crate) async fn read(host: &Host, selector: &str, view: View) -> Result<Value, ChainError> {
-    let (id, store) = store_of(host, selector).await?;
+    let (id, store) = store_of(host, selector)?;
     match view {
         View::Grants => {
             let book = cited::grant_book(&store)

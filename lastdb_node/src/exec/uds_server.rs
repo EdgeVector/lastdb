@@ -202,7 +202,11 @@ impl UdsServer {
         }
         let resp = match routed {
             ControlRoute::Health => uds_router::health_response(
-                self.host.db.db_ops().native_runtime().requires_recovery(),
+                self.host
+                    .default_store()
+                    .db_ops()
+                    .native_runtime()
+                    .requires_recovery(),
             ),
             ControlRoute::Version => uds_router::version_response(),
             ControlRoute::Database => block_on_route(

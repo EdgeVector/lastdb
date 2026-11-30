@@ -106,7 +106,7 @@ pub(super) async fn read_signed(
     host: &Host,
     share: &RegisteredShare,
 ) -> UdsResponse {
-    let Ok(store) = registered_share::receiver_store(host, &share.id).await else {
+    let Ok(store) = registered_share::receiver_store(host, &share.id) else {
         return error_response(503, "database store is unavailable", ctx);
     };
     crate::log_sync::note_receiver(share.id.as_str(), &store);

@@ -51,7 +51,7 @@ pub(super) struct PassTotals {
 type PaceCfg = (bool, usize, u64, Duration);
 
 fn batch_size(host: &Host, b: &Backlog, pace_batch: usize, is_delete: bool) -> usize {
-    let limit = host.db.db_ops().batch_operation_limit();
+    let limit = host.default_store().db_ops().batch_operation_limit();
     let (op_f, rd_f) = if is_delete { (5, 13) } else { (4, 12) };
     (1..=pace_batch.min(b.batch_cap))
         .rev()
@@ -226,7 +226,7 @@ async fn erase_batch(
         DeclarativeSchemaType::Hash | DeclarativeSchemaType::Single
     );
     let mut keys = if hash_or_single {
-        host.db
+        host.default_store()
             .db_ops()
             .schemas()
             .retention_keys_still_expired(&b.schema_name, &chunk, cutoff)
@@ -325,7 +325,7 @@ async fn purge_keys(
             m
         })
         .collect();
-    host.db
+    host.default_store()
         .mutation_manager()
         .write_mutations(mutations)
         .await

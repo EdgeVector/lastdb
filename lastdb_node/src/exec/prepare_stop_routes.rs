@@ -34,7 +34,11 @@ const fn default_hold_ms() -> u64 {
 /// The state a prepare-stop answer reports: the spool head and the acknowledged position of the
 /// personal database, and what the cloud holds.
 fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
-    let status = host.db.db_ops().native_runtime().accepted_status();
+    let status = host
+        .default_store()
+        .db_ops()
+        .native_runtime()
+        .accepted_status();
     let cloud = if crate::cloud::relay_base_url(&host.home).is_none() {
         "off"
     } else if status.acked >= status.head {

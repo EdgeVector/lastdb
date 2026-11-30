@@ -34,6 +34,25 @@ def records_show_their_writer(relay, a, b):
     return {"writer": owner}
 
 
+def default_database_by_id(a, b, state):
+    """2c. A request that names the personal database by its id answers as one that names none.
+
+    The node holds the personal database as an entry of its one table of databases. A request that
+    names no database reaches the table's default id, so both requests reach the same store.
+    """
+    for schema in SCHEMAS:
+        named, unnamed = a.records(schema, database=a.database), a.records(schema)
+        require(named and named == unnamed,
+                f"{schema}: {len(named)} records by the id of the database, {len(unnamed)} with no id")
+    a.write([dict(create(ALPHA, "named-by-id", "written by id"), database=a.database)])
+    expect(state, ALPHA, "named-by-id", "written by id")
+    require(a.snapshot() == state, "a write that names the personal database's id is not read without it")
+    require(a.records(ALPHA, database=a.database) == a.records(ALPHA), "the two reads differ after the write")
+    wait("B to hold the record A wrote by the id of the database", lambda: b.snapshot() == state)
+    print("2c. the personal database named by its id answers as a request that names none: the same "
+          "records, and a write by id is read without it and reaches B", flush=True)
+
+
 # 1. Writes ---------------------------------------------------------------------------------
 
 def single_and_batched_writes(a, relay, state):
