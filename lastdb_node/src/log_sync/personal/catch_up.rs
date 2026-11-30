@@ -63,9 +63,11 @@ use super::{incoming, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, BEHIND_THE_TRIM};
 
+mod join;
 mod keep;
 mod mark;
 mod replace;
+pub(in crate::log_sync) use join::{abandon as abandon_join, prepare as prepare_join};
 use keep::keep;
 use mark::{now_ms, read_mark, show, write_mark, Mark};
 use replace::{adopt_and_apply, finish, hand_over, lookups_ready};
@@ -183,7 +185,7 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
 /// starts a catch-up. The caller holds the turn lock of the database, and the node does not
 /// serve yet. On `Err` the node serves the store it has.
 pub(super) async fn start(
-    host: &Arc<Host>,
+    host: &Host,
     client: &RelayClient,
     target: Arc<SyncDatabase>,
     place: &Place,
@@ -192,7 +194,6 @@ pub(super) async fn start(
     let home = &host.home;
     let id = target.database_id.clone();
     let ctx = Ctx { host, target };
-    let host: &Host = host;
     // A mark that says `replacing` while the installed files still wait beside the store: the
     // move did not begin, so the store is the old one. It is the truth, and the catch-up
     // starts again from it.

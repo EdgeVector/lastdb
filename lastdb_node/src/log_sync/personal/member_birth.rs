@@ -26,7 +26,6 @@ pub(super) async fn learn(
     if let Some(birth) = cited::birth(store).await? {
         return Ok(Some(birth));
     }
-    let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
     let streams = client.streams(database_id, publisher).await?;
     let names: Vec<String> = streams.iter().map(RelayStream::row).collect();
     let manager = store.mutation_manager();
@@ -34,8 +33,41 @@ pub(super) async fn learn(
         .replay_stream_heads(&names)
         .await
         .map_err(|error| format!("the stream heads could not be read: {error}"))?;
-    for ((stream, name), head) in streams.iter().zip(&names).zip(heads) {
-        if head.is_some() || stream.writer != publisher {
+    // A stream the store holds a head row for is not the birth stream.
+    let skip: Vec<bool> = heads.iter().map(Option::is_some).collect();
+    let Some((at, entry)) = fetch(client, database_id, publisher, &streams, &skip).await? else {
+        return Ok(None);
+    };
+    let name = names.get(at).ok_or("the birth stream has no name")?;
+    let hash = entry_hash(&entry).map_err(|error| error.to_string())?;
+    let next = ReplayStreamHead {
+        seq: 1,
+        hash: hash.to_hex(),
+        order: entry.header().lamport,
+        frozen: false,
+    };
+    let rows = [cited::birth_row(&entry)?];
+    manager
+        .write_replay_at_head(name, &next, manager.stage_signed_log_rows(&rows))
+        .await
+        .map_err(|error| format!("the birth of a shared database could not be kept: {error}"))?;
+    Ok(Some(entry))
+}
+
+/// The half of [`learn`] that needs no store: ask the relay for the first entry of each
+/// stream of `publisher` in `streams`, and give the first that is a valid birth of this
+/// database by that owner, with the place of its stream in `streams`. `skip[i]`: the stream
+/// `i` is not asked. `None` while the relay holds no such birth.
+pub(super) async fn fetch(
+    client: &RelayClient,
+    database_id: &str,
+    publisher: &str,
+    streams: &[RelayStream],
+    skip: &[bool],
+) -> Result<Option<(usize, SignedEntry)>, String> {
+    let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
+    for (at, stream) in streams.iter().enumerate() {
+        if skip.get(at).copied().unwrap_or(false) || stream.writer != publisher {
             continue;
         }
         let (entries, _) = match client
@@ -54,25 +86,10 @@ pub(super) async fn learn(
         if entry.header().device_id.to_hex() != stream.device_id {
             continue;
         }
-        if !matches!(verify_birth(&database, &entry), Ok(birth) if birth.owner.to_hex() == publisher)
+        if matches!(verify_birth(&database, &entry), Ok(birth) if birth.owner.to_hex() == publisher)
         {
-            continue;
+            return Ok(Some((at, entry)));
         }
-        let hash = entry_hash(&entry).map_err(|error| error.to_string())?;
-        let next = ReplayStreamHead {
-            seq: 1,
-            hash: hash.to_hex(),
-            order: entry.header().lamport,
-            frozen: false,
-        };
-        let rows = [cited::birth_row(&entry)?];
-        manager
-            .write_replay_at_head(name, &next, manager.stage_signed_log_rows(&rows))
-            .await
-            .map_err(|error| {
-                format!("the birth of a shared database could not be kept: {error}")
-            })?;
-        return Ok(Some(entry));
     }
     Ok(None)
 }

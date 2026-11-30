@@ -33,10 +33,11 @@ from shared_proof_restore import (
 
 RESTARTING = "lastdbd: restarting in place"
 # Re-launches the steps plan: a running node re-launches once when it reads behind, and a start
-# catches up with none. The third publisher device and D joining (8c, 8d) 1 each; B and the third
-# publisher device running (8f) 1 each; D failing (8g) 1; C held (8h) 1; B and the third publisher
-# device cut off after the snapshot is installed (8i) 1 each.
-PLANNED = 8
+# catches up with none. The third publisher device and D joining (8c, 8d) none: a join takes the
+# snapshot before its store opens; B and the third publisher device running (8f) 1 each; D failing
+# (8g) 1; C held (8h) 1; B and the third publisher device cut off after the snapshot is installed
+# (8i) 1 each.
+PLANNED = 6
 
 
 def freeze(device, frozen):

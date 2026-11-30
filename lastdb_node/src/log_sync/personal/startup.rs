@@ -10,11 +10,7 @@ use crate::log_sync::relay::RelayClient;
 use crate::registered_share::RegisteredShare;
 
 /// The startup step of the personal database (`catch_up::start`), before the node serves.
-async fn personal_start(
-    host: &Arc<Host>,
-    client: &RelayClient,
-    ask: &mut bool,
-) -> Result<(), String> {
+async fn personal_start(host: &Host, client: &RelayClient, ask: &mut bool) -> Result<(), String> {
     let target = Arc::new(SyncDatabase::personal(host)?);
     let lock = engine::turn_lock(&host.home, &target.database_id);
     let _turn = lock.lock().await;
@@ -27,7 +23,7 @@ async fn personal_start(
 /// The startup step of a shared database this node received (`catch_up::start`), before the
 /// node serves. Nothing runs before the replica holds the birth: its first turn learns it.
 async fn member_start(
-    host: &Arc<Host>,
+    host: &Host,
     client: &RelayClient,
     share: &RegisteredShare,
     ask: &mut bool,
@@ -46,6 +42,30 @@ async fn member_start(
             .map_err(|error| error.to_string())?,
     };
     Box::pin(catch_up::start(host, client, target, &place, ask)).await
+}
+
+/// The startup step of the one database `database_id`, right after its store opened for the
+/// first time on the snapshot that [`catch_up::prepare_join`] installed: adopt the snapshot,
+/// and wait for the lookups. The node serves, and nothing reached this store yet.
+pub(in crate::log_sync) async fn start_joined(
+    host: &Host,
+    client: &RelayClient,
+    database_id: &str,
+) {
+    // Only the mark starts the catch-up here: the relay is not asked again.
+    let mut ask = false;
+    let received = crate::registered_share::resolve(&host.home, database_id)
+        .ok()
+        .flatten()
+        .filter(|share| share.signed_log);
+    let started = match &received {
+        Some(share) => member_start(host, client, share, &mut ask).await,
+        None => owned_start(host, client, database_id, &mut ask).await,
+    };
+    if let Err(error) = started {
+        tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "a database this node joined did not adopt its snapshot");
+    }
+    catch_up::settle(host, database_id);
 }
 
 /// Catch up every database of this node that is behind what the relay kept: the ones

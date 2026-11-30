@@ -73,11 +73,17 @@ pub(crate) fn staging_of(store: &Path) -> PathBuf {
 /// Mark the move of the snapshot installed beside `store` as begun. The next open of the store
 /// moves it in.
 pub(crate) fn begin(store: &Path) -> std::io::Result<()> {
-    let staged = staging_of(store);
-    std::fs::write(staged.join(MOVING), b"1")?;
-    std::fs::File::open(&staged)?.sync_all()?;
+    begin_before_first_open(store)?;
     WAITING.store(true, Ordering::Release);
     Ok(())
+}
+
+/// Mark the move of the snapshot installed beside `store` as begun, for a database that has
+/// no store yet: its first open moves the snapshot in, so no store opens again for it.
+pub(crate) fn begin_before_first_open(store: &Path) -> std::io::Result<()> {
+    let staged = staging_of(store);
+    std::fs::write(staged.join(MOVING), b"1")?;
+    std::fs::File::open(&staged)?.sync_all()
 }
 
 /// Before the store at `store` opens: when a move was marked as begun, move the marker,
