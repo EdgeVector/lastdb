@@ -1,14 +1,17 @@
 # Design and plan: a device that fell behind catches up at startup
 
-Date: 2026-11-29. Author: Claude, for Tom. Status: approved by Tom on 2026-11-29; being built
-(section 9). Nothing in this document is on `main` yet unless section 9 says so.
+Date: 2026-11-29, updated 2026-11-30. Author: Claude, for Tom. Status: approved by Tom on
+2026-11-29; built and on `main` (section 9 names the pull request of each step). What is not
+proven is said where it applies (sections 3a, 3b and 8).
 
 Related: `unified-sharing.md` (section 3, "Cleanup is only a new snapshot", and the open item of
 stage 4, which this closes), `personal-database-signed-log.md`, `shared-databases.md`,
 `relay-protocol.md`, `../home-format.md`. Decision record:
 `decision-2026-11-29-lastdb-behind-device-catches-up-at-startup-soft-restart`.
 
-Code pointers are from `main` at `5ad4cc75f` and were read, not run.
+Sections 1 and 2 describe the state before this work (`main` at `5ad4cc75f`). The code is in
+`lastdb_node/src/log_sync/personal/catch_up.rs` and `catch_up/`, `startup.rs`,
+`lastdb_node/src/snapshot_move.rs` and `lastdb_node/src/soft_restart.rs`.
 
 ## 1. The problem
 
@@ -17,9 +20,9 @@ snapshot covers. It does this at once and keeps no margin. A device that had not
 entries is **behind**: what it needs is gone, so it must take the snapshot instead. The relay
 tells it so with HTTP 410 on `log.read`.
 
-Today:
+Before this work:
 
-| Device | What happens when it is behind |
+| Device | What happened when it was behind |
 |---|---|
 | A new device, or one that never wrote to the database | Shared: restores in place. Personal: `lastdb backup restore` into a new home |
 | A device that already signed anything on the database (an owner device that wrote, a member that ever proposed) | Refused. It is told to open the database in a new home |
