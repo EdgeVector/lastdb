@@ -306,26 +306,16 @@ pub(super) fn schema_field_key_profiles(
             .ok_or_else(|| SchemaError::InvalidData(msg.into()))
     };
     let defs = schema.require_record_keys()?;
-    let mut out = Vec::with_capacity(defs.alternates.len() + 1);
-    for (name, key) in &defs.alternates {
-        let id = lastdb_model::field_key_id::alternate_field_key_id(schema, name);
-        out.push((
-            check(id, "invalid alternate field key identity")?,
-            key.range_profile().map_err(SchemaError::InvalidData)?,
-        ));
-    }
-    out.push((
-        check(
-            record_space_uuid(&schema.name),
-            "invalid record space identity",
-        )?,
+    let id = check(
+        record_space_uuid(&schema.name),
+        "invalid record space identity",
+    )?;
+    Ok(vec![(
+        id,
         defs.primary
             .range_profile()
             .map_err(SchemaError::InvalidData)?,
-    ));
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out.dedup();
-    Ok(out)
+    )])
 }
 
 async fn read_catalog_range<T: DeserializeOwned>(

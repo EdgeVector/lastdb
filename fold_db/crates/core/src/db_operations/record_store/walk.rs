@@ -9,7 +9,6 @@ use lastdb_model::kind_partition::exact_prefix_bounds;
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct SchemaRelease {
     pub(crate) records: u64,
-    pub(crate) alternates: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -146,7 +145,6 @@ impl RecordStore {
             }
             match family.kind() {
                 ReleaseKind::Records => out.records += count,
-                ReleaseKind::Alternates => out.alternates += count,
                 ReleaseKind::AppliedDeletes | ReleaseKind::InlineFiles => {}
             }
         }

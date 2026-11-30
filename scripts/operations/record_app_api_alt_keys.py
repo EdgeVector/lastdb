@@ -3,8 +3,9 @@
 PUT /v1/x/alternate-keys declares the keys of one schema. The node builds the
 entries from the records, then keeps them current from the change list, so a
 write sends nothing for these keys. A read with `via` returns the records whose
-fields give that key now. A name the schema also declares is read from the
-device's keys until the declaration is removed.
+fields give that key now. A name is read only from this declaration. Removing
+it refuses the read. Addresses a schema still requires on each write are not
+an index.
 """
 import json
 import time
@@ -16,6 +17,7 @@ from record_runs import require
 
 PATH = "/v1/x/alternate-keys"
 BY_VALUE = {"hash": {"field": "bucket"}, "range": [{"field": "value"}]}
+FROM_FIELDS = {"hash": {"field": "bucket"}, "range": [{"field": "id"}]}
 EVERY_ID = {"hash": {"literal": "ak-all"}, "range": [{"field": "id"}], "missing": "omit"}
 
 
@@ -25,17 +27,17 @@ def call(node, method, target, body=None):
     return status, json.loads(raw)
 
 
-def declare(node, keys):
-    status, reply = call(node, "PUT", PATH, {"schema": BY_ID, "keys": keys})
+def declare(node, keys, schema=BY_ID):
+    status, reply = call(node, "PUT", PATH, {"schema": schema, "keys": keys})
     require(status == 200 and sorted(key["name"] for key in reply["keys"]) == sorted(keys),
-            f"PUT {PATH} did not declare {sorted(keys)}: {status} {reply!r}")
+            f"PUT {PATH} did not declare {sorted(keys)} for {schema}: {status} {reply!r}")
     return reply
 
 
-def ready(node, timeout=60):
+def ready(node, schema=BY_ID, timeout=60):
     deadline = time.monotonic() + timeout
     while True:
-        status, reply = call(node, "GET", f"{PATH}?schema={quote(BY_ID)}")
+        status, reply = call(node, "GET", f"{PATH}?schema={quote(schema)}")
         require(status == 200, f"GET {PATH} failed: {status} {reply!r}")
         if all(key["state"] == "ready" for key in reply["keys"]):
             return {key["name"]: key for key in reply["keys"]}
@@ -81,11 +83,11 @@ def exercise(node):
     status, reply = call(node, "GET", PATH)
     require(status == 400, f"GET {PATH} without a schema was not refused: {status} {reply!r}")
     declare(node, {})
-    require(via(node, "by_bucket", {"hash": "ak-b"}) == ["ak1"],
-            "removing the device's key did not return the name to the schema's key")
-    gone = read(node, {"schema": BY_ID, "via": "by_value", "range": {"hash": "ak-b"}})[0]
-    require(gone.get("error", {}).get("code") == "invalid_request",
-            "a read through a removed key was not refused: " + repr(gone))
+    for name in ("by_bucket", "by_value"):
+        gone = read(node, {"schema": BY_ID, "via": name, "range": {"hash": "ak-b"}})[0]
+        require(gone.get("error", {}).get("code") == "invalid_request",
+                f"a read through removed key {name} was not refused: " + repr(gone))
     write(node, delete(BY_ID, {"hash": "ak1"}, stored(node, "ak1")["revision"]))
     print("App API alternate-keys extension: build, read through the key, read after a write, "
-          "the same set again, a name shared with the schema, refusals, and removal passed", flush=True)
+          "the same set again, a device key in place of a schema address, refusals, and "
+          "removal passed", flush=True)

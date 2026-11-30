@@ -6,15 +6,9 @@ pub(crate) mod schemas;
 
 pub(crate) use current_keys::families::RECORD_FILE_PREFIX;
 
-use crate::schema::types::{
-    field::{FilterUtils, HashRangeFilter},
-    KeyValue, SchemaError,
-};
+use crate::schema::types::{KeyValue, SchemaError};
 use crate::storage::{error::StorageResult, StorageError};
 use lastdb_model::field_key_codec::FieldKeyCodec;
-use lastdb_model::field_key_id::ALTERNATE_ENTRY_PREFIX;
-use lastdb_model::hex::sha256_hex;
-use lastdb_model::kind_partition::exact_prefix_bounds;
 use lastdb_model::record_space::RECORD_PREFIX;
 use lastdb_model::record_value::MAX_RECORD_BYTES;
 use serde::{Deserialize, Serialize};
@@ -56,7 +50,6 @@ pub(crate) const RETENTION_AGE_LATEST_PREFIX: &str = "\0retention_age_latest\0";
 pub(crate) const CURRENT_KEY_FORMAT_KEY: &str = "layout:keys";
 pub(crate) const DELETE_AUDIT_FAMILY: &str = "dellog";
 pub(crate) const SCHEMA_RELEASE_ROWS: usize = 256;
-pub const MAX_ALTERNATE_ENTRIES: usize = 4096;
 pub(in crate::storage) use lastdb_model::field_key_codec::KEY_FORMAT as CURRENT_KEY_FORMAT_VALUE;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,82 +107,6 @@ impl RecordAddress {
 impl AsRef<str> for RecordAddress {
     fn as_ref(&self) -> &str {
         &self.encoded
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct AlternateAddress {
-    pub(in crate::storage::format) encoded: String,
-}
-
-impl AlternateAddress {
-    pub(crate) fn new(
-        codec: &FieldKeyCodec,
-        field_key: &str,
-        key: &KeyValue,
-        primary: &RecordAddress,
-    ) -> Result<Self, SchemaError> {
-        let prefix = alternate_range_key(codec, field_key, key)?;
-        Ok(Self {
-            encoded: format!("{prefix}\0{}", sha256_hex(&primary.encoded)),
-        })
-    }
-
-    pub(crate) fn into_string(self) -> String {
-        self.encoded
-    }
-}
-
-fn alternate_range_key(
-    codec: &FieldKeyCodec,
-    field_key: &str,
-    key: &KeyValue,
-) -> Result<String, SchemaError> {
-    let hash = key.hash.as_deref().unwrap_or_default();
-    let range = key.range.as_deref().unwrap_or_default();
-    codec
-        .api_hash_range_member_prefix(field_key, hash, range)
-        .map(|suffix| format!("{ALTERNATE_ENTRY_PREFIX}{suffix}"))
-        .map_err(|_| {
-            SchemaError::InvalidData("alternate key coordinate has an invalid type".into())
-        })
-}
-
-pub(crate) fn alternate_bounds(
-    codec: &FieldKeyCodec,
-    field_key: &str,
-    filter: &HashRangeFilter,
-) -> Result<(String, String), SchemaError> {
-    let invalid = |msg: &str| SchemaError::InvalidData(msg.into());
-    let encode = |hash: &str, range: &str| {
-        alternate_range_key(
-            codec,
-            field_key,
-            &KeyValue::new(Some(hash.into()), Some(range.into())),
-        )
-    };
-    match filter {
-        HashRangeFilter::HashRangeKey { hash, range } => {
-            Ok(exact_prefix_bounds(&format!("{}\0", encode(hash, range)?)))
-        }
-        HashRangeFilter::HashKey(hash) => codec
-            .api_hash_range_scan_prefix_for_hash(field_key, hash)
-            .map(|prefix| exact_prefix_bounds(&format!("{ALTERNATE_ENTRY_PREFIX}{prefix}")))
-            .map_err(|_| invalid("invalid alternate hash")),
-        HashRangeFilter::HashRangePrefix { hash, prefix } => {
-            codec
-                .require_text_range_prefix()
-                .map_err(|_| invalid("prefix needs text field"))?;
-            let start = encode(hash, prefix)?;
-            let end = FilterUtils::create_prefix_end(&start)?;
-            Ok((start, end))
-        }
-        HashRangeFilter::HashRangeRange { hash, start, end } => {
-            Ok((encode(hash, start)?, encode(hash, end)?))
-        }
-        HashRangeFilter::HashRangeKeys(_) => Err(invalid(
-            "alternate reads require an exact key or a range under one hash",
-        )),
     }
 }
 
@@ -270,7 +187,7 @@ pub(crate) mod content_key_proof {
 pub(crate) mod current_keys {
     use crate::storage::{error::StorageResult, StorageError};
     use lastdb_model::field_key_codec::decode_hash_range_suffix;
-    use lastdb_model::field_key_id::{is_canonical_field_key_id, ALTERNATE_ENTRY_PREFIX};
+    use lastdb_model::field_key_id::is_canonical_field_key_id;
     use lastdb_model::record_space::RECORD_PREFIX;
 
     pub(in crate::storage) const JOURNAL_RETIRED: &str = "a portable journal key is retired";
@@ -286,7 +203,7 @@ pub(crate) mod current_keys {
         "portable-last-applied-peer",
         "native-shared-schema-scope",
     ];
-    const FAMILIES: &[&str] = &["rk", "ak", "ad", "fi", "dellog"];
+    const FAMILIES: &[&str] = &["rk", "ad", "fi", "dellog"];
 
     pub(crate) mod families {
         use lastdb_model::{
@@ -337,8 +254,7 @@ pub(crate) mod current_keys {
                     .ok_or_else(|| unsupported("invalid ad/fi key"))?,
             )
         } else {
-            key.strip_prefix(ALTERNATE_ENTRY_PREFIX)
-                .or_else(|| key.strip_prefix(RECORD_PREFIX))
+            key.strip_prefix(RECORD_PREFIX)
         };
         if let Some(rest) = rest {
             let (field_key, suffix) = rest

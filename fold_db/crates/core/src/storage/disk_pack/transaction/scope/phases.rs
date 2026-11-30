@@ -27,7 +27,7 @@ pub struct WritePhases {
     pub stamps: Duration,
     /// Part of `read_and_stage`: encoding and signing the spool entry of each captured write.
     pub spool_entry: Duration,
-    /// Part of `read_and_stage`: staging the new records and their alternate entries.
+    /// Part of `read_and_stage`: staging the new records.
     pub stage: Duration,
     /// Queueing the batch, the commit log write and its ordered flush, until the commit that
     /// holds the batch completes.

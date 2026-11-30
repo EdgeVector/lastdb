@@ -38,9 +38,8 @@ POST /v1/read
 - `range` is the records under one `hash`: all of them, those with a `prefix`,
   or those from `start` up to `end`.
 - `via` reads through a named alternate key. The reply holds the primary keys.
-  The key is one the schema declares, or one this device declares with
-  [`alternate-keys`](#alternate-keys). A name declared in both places is read
-  from the device's declaration.
+  The key is one this device declares with
+  [`alternate-keys`](#alternate-keys).
 - `limit` bounds a page. `next_cursor` is an opaque string; send it back as `cursor`.
 - `keys_only` returns keys without records. An app can list the keys of a schema
   a page at a time. There is no filter on a field value.
@@ -50,7 +49,7 @@ POST /v1/read
   them. It takes no `via`, no `file`, and no `file_dir`. An app that keeps
   something derived from a schema uses it to build and to rebuild.
 - `database` selects a database. Omit it to use the personal database. The read still returns one result per item.
-- A received database uses the same request and the same reply as an owned database: a keyed read, a range, `keys_only`, paging, and `via`. The node reads the receiver store. `via` uses that store's alternate keys. An alternate the schema does not declare is the same error as on an owned database.
+- A received database uses the same request and the same reply as an owned database: a keyed read, a range, `keys_only`, paging, and `via`. The node reads the receiver store. `via` uses that store's sidecar. An alternate the store has not declared is the same error as on an owned database.
 - A received database is readable once its signed log has materialized into the receiver store. If the receiver store cannot be opened, the message is `database store is unavailable`.
 - An unknown identifier is `not_found`. Its message is `database is not registered on this node`. A registration that is not a signed log gets that same message. A bad identifier is `invalid_request` and its message is `invalid database identifier`.
 - On the app socket the usual grant check still applies. The schema must be in the app's `access.read`, or the app must have `"*"`.
@@ -79,8 +78,8 @@ Every write carries a condition, so two writers cannot overwrite each other with
 - A mutation whose condition does not hold refuses the whole list with `409 conflict`. The reply names that mutation and why. The caller reads again and decides.
 - `index` is the zero-based position of the first mutation whose condition failed. `reason` is `exists` when a `create` finds a record at the key, `absent` when a `replace` or a `delete` finds no record, or `revision` when the record is at another revision.
 - `{ "error": { "code": "conflict", "message": "mutation 1: the record is at another revision", "index": 1, "reason": "revision" } }`
-- A schema that declares alternate keys takes their addresses in `alternates` on a `create` and a `replace`.
-- A schema without alternate keys can add them in a later declaration (Tom, 2026-11-28). The primary key stays the same. A schema that already has alternate keys cannot add, change, or remove one: declare a new schema and copy the records. LastDB does not fill an added key. A record gets an entry under it when the app next writes the record, and until then a `delete` of that record is refused, so rewrite every record first. Do not read through the new key until the app has rewritten every record and its keys match the primary keys.
+- A schema that declares alternate keys takes their addresses in `alternates` on a `create` and a `replace`. Those addresses travel on the record. A read through a name uses a key this device declares with `alternate-keys`, not these addresses.
+- A schema without alternate keys can add them in a later declaration (Tom, 2026-11-28). The primary key stays the same. A schema that already has alternate keys cannot add, change, or remove one: declare a new schema and copy the records. LastDB does not fill an added address. A record gets the new address when the app next writes it, and until then a `delete` of that record is refused, so rewrite every record first.
 - The list is all or nothing. Every mutation in one list names the same database. Omit `database` to use the personal database.
 - The write call is the same for every database. The node asks what the grants of the database let its own key do, and takes the first that applies. A key that may write directly commits the list: HTTP 200, `{ "status": "applied", "written", "revisions" }`. That is every database this node made, the personal one included. A key that may only propose (a member with `submit` or `write`) signs the write as a proposal and writes no record: HTTP 202, `{ "status": "pending", "mutation_id", "submission_sequence" }`. A node that may decide the proposal publishes it or signs that it is not accepted, and a read on the member's device shows the change only after that. The `submission_status` action says what became of it. A proposal is one mutation: a list of two or more is HTTP 400, and so is a file. The device runs the record rule first, so a change the owner would not accept is refused at once (`not_record_creator`, `expected_state_mismatch`) and nothing is signed. An `Idempotency-Key` header (a lowercase hyphenated UUID) names the proposal, so a retry signs once; without it the node makes the id. A key that may do neither (a member with `read`) is refused: HTTP 403, code `permission_denied`, message `this node holds no permission to write in this database`.
 - The reply comes after the write is on disk. `revisions` holds the new revision of each record, in order.
@@ -212,9 +211,8 @@ GET /v1/x/alternate-keys?schema=notes/Note&database=work
   than 1024 bytes also has no text.
 - A schema declares at most 16 keys and a range at most 8 parts. A key name
   follows the field name rules and is not `primary`.
-- A read through the key is a `/v1/read` with `via`, as for a schema's own
-  alternate key, and `keys_only` still returns primary keys. The read first
-  waits, for at most 2 seconds, until the sidecar holds every write that the
+- A read through the key is a `/v1/read` with `via`, and `keys_only` still
+  returns primary keys. The read first waits, for at most 2 seconds, until the sidecar holds every write that the
   read can see; past that it is refused with `invalid_request` and the message
   `alternate key catching up`. A read through a key that is still building is
   refused with `alternate key building`. Each entry is checked against its
@@ -228,9 +226,9 @@ GET /v1/x/alternate-keys?schema=notes/Note&database=work
   refuses it with `alternate key catching up`. A count works the same way.
   Every record in one reply comes from one view. A record that is deleted, or
   moves out of the requested range, while the read runs can be left out.
-- A key name that the schema also declares is read from this declaration.
-  Writes still keep the schema's own entries for that name, through
-  `alternates` in each write.
+- A write that names a schema alternate address still sends it in
+  `alternates`. That value is the mutation's address for the record. It is
+  not this index, and a read through `via` uses only the keys declared here.
 - On the app socket the call takes the `databases` extension. `PUT` also takes
   the app's write grant for the schema, and `GET` its read grant, as `/v1/read`
   does. The schema name must be exact. The owner socket is not limited.
