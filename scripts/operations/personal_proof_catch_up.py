@@ -13,10 +13,10 @@ keeps its own stream: the same home, the same device id, and the write it had no
 """
 import time
 
+from personal_proof_gate import Gate
 from personal_proof_nodes import ALPHA, converged, create, expect, wait
 from personal_proof_status import swept
 from record_runs import require
-from shared_proof_restart import Gate
 
 # A relay address nothing listens on: a device that starts with it is offline.
 NO_RELAY = "http://127.0.0.1:9"
