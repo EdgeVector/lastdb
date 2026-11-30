@@ -248,7 +248,9 @@ start catches up and serves. A running device re-launches once, when it reads be
 device that joins a database after a sweep has no store of it yet, so nothing serves that
 store: the join installs the newest snapshot before the store opens for the first time
 (`catch_up/join.rs`, `one-database-type.md` step 4), and the node re-launches never and opens
-no store again. Until that change a join re-launched once. The numbers are the same for every kind of database, and the proofs print them
+no store again. Until that change a join re-launched once. A member that accepts a link
+before the owner granted it anything still does: the relay refuses its reads at the accept, so
+it opens an empty store and catches up as a running device once the grant arrives. The numbers are the same for every kind of database, and the proofs print them
 side by side and fail when they differ (`scripts/operations/proof_catch_up_trail.py`). The node
 prints one line for each change of the mark (`lastdbd: catch-up of <database>: <phase>`), and
 one when the lookups are ready.

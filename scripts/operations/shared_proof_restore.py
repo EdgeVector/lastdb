@@ -170,14 +170,18 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     kit.converge(nodes + (pub3,), "s3", "from-pub3", pub.key, pub.key)
     print("8c. a third publisher device restored from the snapshot, wrote, and every node converged", flush=True)
 
-    # A new member accepts after the sweep, restores, and then proposes.
+    # A new member accepts after the sweep, restores, and then proposes. The owner grants first: a node
+    # the relay lets read takes the snapshot before its store opens. (A member that accepts before its
+    # grant opens an empty store, and catches up as a running device does once the grant arrives.)
     d.db = pub.db
-    booted, pid, at = boots(d), d.node.process.pid, position(d.out / "node.log")
-    d.act(action="accept", link=pub.act(action="share_link", database=pub.db)["link"])
     pub.act(action="grant", database=pub.db, grantee=d.key, role="submit",
             until_ms=int(time.time() * 1000) + kit.long_grant_ms)
-    # Written after the grant on the same device stream: D holds s4 only once it read the grant.
+    # Written after the grant on the same device stream: a node that holds s4 read past the grant, so
+    # the relay holds the grant.
     write(pub, kit.schema, "s4", "after-grant")
+    kit.converge((pub3,), "s4", "after-grant", pub.key, pub.key)
+    booted, pid, at = boots(d), d.node.process.pid, position(d.out / "node.log")
+    d.act(action="accept", link=pub.act(action="share_link", database=pub.db)["link"])
     joins_in_place(d, booted, pid)
     kit.converge((d,), "s3", "from-pub3", pub.key, pub.key)
     installed(d, kit, seq)
