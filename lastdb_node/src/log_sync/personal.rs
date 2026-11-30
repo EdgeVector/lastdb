@@ -72,7 +72,7 @@ mod snapshot_upload;
 mod startup;
 mod verify;
 
-pub(super) use catch_up::{abandon_join, prepare_join};
+pub(super) use catch_up::{abandon_join, prepare_join, Asked};
 pub(super) use owned_turn::owned_turn;
 pub(crate) use reclaim_state::last as last_reclaim;
 pub(crate) use snapshot_known::known as known_snapshot;

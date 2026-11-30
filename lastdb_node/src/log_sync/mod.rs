@@ -44,6 +44,7 @@ mod send;
 mod spawn;
 mod stream_reader;
 pub(crate) mod usage;
+mod waiting;
 mod wake;
 
 use std::path::Path;
@@ -87,70 +88,8 @@ pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
         }
     }
 }
-/// Before the store of a database this node joins opens for the first time: when the relay
-/// holds a snapshot of it, install the snapshot beside the place of the store, so the one
-/// open moves it in and the node does not restart to catch up. `owner`: the node key of the
-/// owner of the database, in hex. `true`: a snapshot waits, and the caller calls
-/// [`finish_join`] after the open, or [`abandon_join`] when it does not open the store.
-/// `false`: nothing was written; the store opens empty and reads from the first entries.
-pub(crate) async fn prepare_join(
-    host: &crate::host::Host,
-    database_id: &str,
-    owner: &str,
-    store: &Path,
-) -> bool {
-    let Some(base) = relay_base_url(&host.home) else {
-        return false;
-    };
-    let prepared = match relay::RelayClient::for_host(host, &base) {
-        Ok(client) => personal::prepare_join(host, &client, database_id, owner, store).await,
-        Err(error) => Err(error),
-    };
-    let prepared = prepared.unwrap_or_else(|error| {
-        tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "the snapshot of a database this node joins was not installed before its store opened");
-        false
-    });
-    // The store opens on the snapshot before it is adopted. No request reaches it until the
-    // join ends: the node serves, so the table holds the database back.
-    if prepared {
-        host.databases.hold(database_id);
-    }
-    prepared
-}
-
-/// The join of `database_id` ended: it answers requests from here on.
-fn open_to_requests(host: &crate::host::Host, database_id: &str) {
-    use std::io::Write as _;
-    if host.databases.release(database_id) {
-        let _ = writeln!(
-            std::io::stdout().lock(),
-            "lastdbd: database {database_id} opens to requests"
-        );
-    }
-}
-
-/// After the store of a database that [`prepare_join`] prepared opened: adopt the snapshot.
-/// The database answers no request before this ends: the snapshot is adopted and the
-/// alternate-key lookups of the store are ready, as after any catch-up.
-pub(crate) async fn finish_join(host: &crate::host::Host, database_id: &str) {
-    let client = relay_base_url(&host.home)
-        .ok_or_else(|| "cloud sync is not connected".to_owned())
-        .and_then(|base| relay::RelayClient::for_host(host, &base));
-    match client {
-        Ok(client) => personal::start_joined(host, &client, database_id).await,
-        Err(error) => {
-            tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "a database this node joined has no relay client to adopt its snapshot");
-        }
-    }
-    open_to_requests(host, database_id);
-}
-
-/// The store of a database that [`prepare_join`] prepared does not open: remove what it wrote.
-pub(crate) fn abandon_join(host: &crate::host::Host, database_id: &str, store: &Path) {
-    personal::abandon_join(host, database_id, store);
-    host.databases.release(database_id);
-}
 pub use spawn::spawn;
+pub(crate) use waiting::{open_waiting, Waited};
 pub use wake::request_wake;
 pub(crate) use wake::wake_loop;
 

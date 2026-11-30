@@ -7,9 +7,10 @@ that needs those entries is behind (HTTP 410). It catches up when its node start
 before it serves: it takes the snapshot in place of its store, in the same home.
 
 - member C, stopped before the sweep, catches up when it starts;
-- a third publisher device that joins by `databaseId` after the sweep, and a new member D that
-  accepts the link after it, find out in their first turn, leave the mark, restart themselves in
-  place and catch up in that start;
+- a third publisher device that joins by `databaseId` after the sweep takes the snapshot before
+  its store opens. A new member D accepts the link after the sweep and before its grant: the
+  database waits, with its store closed, and the turn after the grant takes the snapshot and opens
+  the store. Neither node restarts;
 - member A, which proposed before, and the second publisher device, which wrote before, go
   offline, each sign one more entry that stays unsent, and are stopped. The publisher writes,
   snapshots and sweeps. Each then starts behind and keeps its own stream: the same device id,
@@ -30,6 +31,7 @@ from proof_catch_up_trail import position, side_by_side, trail
 from record_runs import held, require
 from shared_proof_lookups import declare, ready_at_once, refused
 from shared_proof_relay import stream_head
+from shared_proof_waiting import GRANT, waits
 import v1_records as v1
 
 # A relay address nothing listens on: a device that starts with it is offline.
@@ -170,18 +172,20 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     kit.converge(nodes + (pub3,), "s3", "from-pub3", pub.key, pub.key)
     print("8c. a third publisher device restored from the snapshot, wrote, and every node converged", flush=True)
 
-    # A new member accepts after the sweep, restores, and then proposes. The owner grants first: a node
-    # the relay lets read takes the snapshot before its store opens. (A member that accepts before its
-    # grant opens an empty store, and catches up as a running device does once the grant arrives.)
+    # A new member accepts after the sweep and before the owner granted it anything. The relay lets it
+    # read no birth, so the database waits and its store is not open. The turn after the grant learns
+    # the birth, installs the snapshot and opens the store: the node does not restart.
     d.db = pub.db
+    booted, pid, at = boots(d), d.node.process.pid, position(d.out / "node.log")
+    d.act(action="accept", link=pub.act(action="share_link", database=pub.db)["link"])
+    waited = waits(d, str(pub.db), GRANT, kit.wait)
     pub.act(action="grant", database=pub.db, grantee=d.key, role="submit",
             until_ms=int(time.time() * 1000) + kit.long_grant_ms)
     # Written after the grant on the same device stream: a node that holds s4 read past the grant, so
     # the relay holds the grant.
     write(pub, kit.schema, "s4", "after-grant")
     kit.converge((pub3,), "s4", "after-grant", pub.key, pub.key)
-    booted, pid, at = boots(d), d.node.process.pid, position(d.out / "node.log")
-    d.act(action="accept", link=pub.act(action="share_link", database=pub.db)["link"])
+    kit.wait(f"{d.name} to open the database after its grant", lambda: answers(d))
     joins_in_place(d, booted, pid)
     kit.converge((d,), "s3", "from-pub3", pub.key, pub.key)
     installed(d, kit, seq)
@@ -191,7 +195,8 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     kit.proposals["d-create-k4"] = (d, d.propose("create", "k4", {"id": "k4", "note": "d4"}, {"type": "absent"}))
     kit.settle({"d-create-k4": kit.proposals["d-create-k4"]}, {"d-create-k4": "published"})
     kit.converge(nodes + (pub3, d), "k4", "d4", d.key, d.key)
-    print("8d. a new member restored from the snapshot, proposed, and every node holds its record", flush=True)
+    print(f"8d. a new member accepted before its grant and waited ({waited[:60]}), restored from the snapshot "
+          f"once granted, proposed, and every node holds its record", flush=True)
     return {"snapshot_seq": seq, "streams": taken["streams"], "snapshot": snapshot, "reclaim": reclaim,
             "joined": joined}
 

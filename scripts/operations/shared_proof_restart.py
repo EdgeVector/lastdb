@@ -28,6 +28,7 @@ from proof_catch_up_trail import position, side_by_side, trail
 from record_runs import held, require
 from shared_proof_relay import stream_head
 from shared_proof_cut_off import prove_cut_off
+from shared_proof_waiting import join_without_the_relay
 from shared_proof_restore import (
     answers, boots, cli, device_id, installed, known, mark_of, restarts_itself, sent_past_the_snapshot, write)
 
@@ -182,8 +183,9 @@ def prove_restart(pub, b, pub3, c, d, nodes, kit, relay):
     failed = failed_catch_up(pub, d, kit, booted[d.name], pids[d.name], blocked, seq)
     held_mark = held_by_updater(pub, c, kit, booted[c.name], pids[c.name], seq)
     require({device.name: device_id(device) for device in (b, pub3, c, d)} == devices, "a device id changed")
+    joined_cut_off = join_without_the_relay(pub, b, gate, kit.wait)
     cut_off_applying = prove_cut_off(pub, b, pub3, nodes, kit, relay)
-    return {"snapshot_seq": seq, "snapshot_holds_own_through": floor, "stream_before": before,
+    return {"snapshot_seq": seq, "joined_without_the_relay": joined_cut_off, "snapshot_holds_own_through": floor, "stream_before": before,
             "cut_off_while_applying": cut_off_applying,
             "stream_after_unsent": arrived, "stream_after_next": after,
             "pids": pids, "failed_mark": failed, "held_mark": held_mark, "catch_up": running}

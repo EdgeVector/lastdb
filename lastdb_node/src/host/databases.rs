@@ -33,6 +33,7 @@ pub(crate) use table::Table;
 pub use table::Unavailable;
 
 /// Where the keys of a store come from.
+#[derive(Clone)]
 pub(crate) enum KeySource {
     /// The node seed alone.
     NodeSeed,
@@ -47,6 +48,7 @@ pub(crate) enum KeySource {
 
 /// Whether a store captures its writes for the signed log. A store that captures has an
 /// author.
+#[derive(Clone)]
 pub(crate) enum Captures {
     Always,
     /// The store captures when something sends its spool (`sent`), or when it already has
@@ -58,6 +60,7 @@ pub(crate) enum Captures {
 }
 
 /// What the registries know of one database before its store is open.
+#[derive(Clone)]
 pub(crate) struct Entry {
     pub(crate) id: String,
     /// The folder of the store.
@@ -77,6 +80,36 @@ impl Entry {
             keys: KeySource::SeedAndId,
             captures: Captures::Always,
             may_be_new,
+        }
+    }
+}
+
+/// Why a database waits before this node asked the relay for its birth.
+pub(crate) const NOT_ASKED: &str = "waiting for the relay: it was not asked for this database yet";
+
+impl Entry {
+    /// True when this node holds the birth of the database without the relay: the node seed
+    /// gives it, this device minted it, or the store was opened, which happens after the
+    /// birth is learned. A database whose birth is not held waits, and its store is not
+    /// opened ([`Table::wait`]).
+    pub(crate) fn holds_birth(&self, home: &Path) -> bool {
+        let made_here = match &self.keys {
+            KeySource::NodeSeed => true,
+            KeySource::SeedAndId => {
+                matches!(crate::database_birth::load(home, &self.id), Ok(Some(_)))
+            }
+            KeySource::Link { .. } => false,
+        };
+        // A folder that cannot be looked at is not taken for a missing store: the open says
+        // why it cannot be read.
+        made_here || !matches!(self.folder.join(NODE_MARKER).try_exists(), Ok(false))
+    }
+
+    /// The node key of the owner of the database, in hex. `node`: the key of this node.
+    pub(crate) fn owner_hex(&self, node: NodeKey) -> String {
+        match &self.keys {
+            KeySource::NodeSeed | KeySource::SeedAndId => node.to_hex(),
+            KeySource::Link { owner, .. } => owner.to_hex(),
         }
     }
 }
