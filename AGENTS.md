@@ -156,7 +156,7 @@ to choose which app commits to prove. It does not write listings.
 Listings already signed by the former CI publisher key stay valid. An owner
 can still publish over one of those listings with the owner key. That rule is
 `authorized_transition` in
-`lastdb_node/src/bin/lastdb/app_registry_index/mod.rs`, and the pinned CI
+`lastdb_node/src/bin/lastdb/app_registry_index/transition.rs`, and the pinned CI
 publisher keys stay in `lastdb_node/environments.json`.
 
 ### Scoped extension: signed snapshot round trip — RETIRED (cloud API v3)

@@ -5,7 +5,8 @@ Starts the LastDB build under test on a fresh generated home. For every app in
 the PROD registry list of a channel (read with `lastdb app list`, the way a
 machine reads it), installs the listed version with `lastdb app install`, then
 runs the generic manifest check (installed_apps_generic.py) and the app's own
-commands (installed_apps_commands.py), and last `lastdb app status --check`.
+commands (installed_apps_commands.py), then `lastdb app status --check`, and last
+the publisher key rule on one installed app (installed_apps_publisher.py).
 
 Any refusal fails the run and names the app, the schema and the key. An app
 that cannot be covered is listed with its reason, never skipped silently, and
@@ -31,6 +32,7 @@ from benchmarks.node import Node  # noqa: E402
 from harness import save_json  # noqa: E402
 import installed_apps_commands as commands  # noqa: E402
 import installed_apps_generic as generic  # noqa: E402
+import installed_apps_publisher as publisher  # noqa: E402
 import installed_apps_report as reporting  # noqa: E402
 
 RECEIPT = "lastdb-app-install.json"
@@ -230,6 +232,7 @@ def run(home, channel, baseline):
                   f"{row['generic']['alternate_keys']} alternate keys, {len(row['commands'])} commands, "
                   f"{len(row['failures'])} failures", flush=True)
     problems += probes(home, rows)
+    problems += publisher.check(home, rows, channel, INACTIVE, INSTALL_SECONDS)
     missing = reporting.coverage(rows, home.private, baseline)
     seconds = time.monotonic() - started
     failures = reporting.report(rows, problems, missing, baseline, channel, seconds, INACTIVE)

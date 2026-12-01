@@ -61,6 +61,7 @@ pub fn install(
     home: &Path,
     accept_install: bool,
     inactive: bool,
+    accept_publisher: Option<&str>,
 ) -> Result<ManagedReceipt, String> {
     let entry = &resolution.entry;
     let root = app_root(&entry.app_id)?;
@@ -81,6 +82,7 @@ pub fn install(
                 .into(),
         );
     }
+    super::check_publisher(prior.as_ref(), resolution, accept_publisher)?;
     if let Some(c) = prior.as_ref().filter(|r| {
         r.sha == entry.sha && r.inactive == inactive && r.publisher == entry.publisher_key
     }) {
@@ -166,11 +168,6 @@ fn stage_version(
     managed_manifest::clone_source(&source, entry)?;
     let plan = InstallPlan::load(&source, &entry.app_id)?;
     let hash = plan.consent_hash()?;
-    if prior.is_some_and(|r| {
-        r.publisher != entry.publisher_key && !super::authorized_transition(r, resolution)
-    }) {
-        return Err("publisher key changed; explicit owner rotation is required".into());
-    }
     if prior.is_none_or(|r| r.consent_hash != hash || r.inactive != inactive) && !accept_install {
         let pretty = serde_json::to_string_pretty(&plan).map_err(str_err)?;
         eprintln!(

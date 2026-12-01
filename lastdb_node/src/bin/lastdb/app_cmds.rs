@@ -115,21 +115,25 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             app_ids,
             source,
             accept_install,
+            accept_publisher,
             inactive,
             ..
         } => {
             pin_app_env(&home, source.env.as_deref())?;
-            install_apps(&home, accept_install, inactive, &app_ids, &source)
+            let accept = (accept_install, accept_publisher.as_deref());
+            install_apps(&home, accept, inactive, &app_ids, &source)
         }
         AppCommand::Upgrade {
             app_ids,
             all,
             accept_install,
+            accept_publisher,
             source,
             ..
         } => {
             pin_app_env(&home, source.env.as_deref())?;
-            lifecycle::upgrade_apps(&home, all, accept_install, &app_ids, &source)
+            let accept = (accept_install, accept_publisher.as_deref());
+            lifecycle::upgrade_apps(&home, all, accept, &app_ids, &source)
         }
         AppCommand::Remove {
             app_id,
@@ -282,11 +286,12 @@ pub(super) fn resolutions(
 
 fn install_apps(
     home: &Path,
-    accept_install: bool,
+    (accept_install, accept_publisher): (bool, Option<&str>),
     inactive: bool,
     app_ids: &[String],
     src: &CatalogSource,
 ) -> Result<(), String> {
+    lifecycle::one_app_for_publisher(accept_publisher, app_ids.len())?;
     let env_override = parse_catalog_env(src.env.as_deref())?;
     let ch = src.channel.as_deref().unwrap_or(registry::DEFAULT_CHANNEL);
     let explicit = registry::IndexLocation::has_explicit_source(src.index.as_deref());
@@ -334,7 +339,13 @@ fn install_apps(
             .iter()
             .find(|r| &r.entry.app_id == app)
             .ok_or_else(|| missing_app_error(app, range, explicit))?;
-        results.push(host::install(row, home, accept_install, inactive)?);
+        results.push(host::install(
+            row,
+            home,
+            accept_install,
+            inactive,
+            accept_publisher,
+        )?);
     }
     print_pretty_json(&results);
     host::install_poll()

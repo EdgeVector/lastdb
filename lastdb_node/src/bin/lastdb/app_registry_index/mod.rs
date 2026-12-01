@@ -25,7 +25,7 @@ pub use app_identity_crypto::{
     valid_app_id, valid_source, validate_channel, InterfaceList, ListEntry,
 };
 pub use fetch_cache::fetch_supported;
-pub(crate) use transition::authorized_transition;
+pub(crate) use transition::check_publisher;
 
 pub const RECEIPT_FILE: &str = "lastdb-app-install.json";
 pub const DEFAULT_CHANNEL: &str = "stable";
