@@ -1,5 +1,5 @@
 {
-  "api_version": 49,
+  "api_version": 50,
   "min_supported_api_version": 48,
   "app_api_version": 1,
   "min_supported_app_api_version": 1,
@@ -21,6 +21,7 @@
     "/api/databases",
     "/api/databases/accept",
     "/api/databases/spec",
+    "/api/db/alternate-index",
     "/api/db/cleanup",
     "/api/db/delete-ledger",
     "/api/db/flush",

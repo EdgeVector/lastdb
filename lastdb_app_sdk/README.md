@@ -185,7 +185,7 @@ addresses the default database.
 - `databases(body, timeoutMs?)` posts one action to `POST /v1/x/databases`.
   The reply type follows `body.action`. The body is the owner route's JSON.
 
-Version 0.21.0 follows node API 49: `submitProposal()`, `changeRecord()` and
+Version 0.21.0 follows node API 50: `submitProposal()`, `changeRecord()` and
 `getShareSubmissionStatus()` are removed (`write()` and `getWriteStatus()` do
 their work on every database), and a database row has `may`, `role` and
 `default` and no `kind`, `access` or `selfAccess`. Version 0.19.0 added `databases()` and takes the app API types from `lastdb_node/app-api.json`.
