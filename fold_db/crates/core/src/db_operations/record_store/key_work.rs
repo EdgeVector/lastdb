@@ -181,6 +181,12 @@ impl RecordStore {
         let (start, end) = record_bounds(schema);
         let keys = self.keys_after(&start, &end, work, PAGE_ROWS).await?;
         if keys.is_empty() {
+            tracing::info!(
+                target: "fold_node::database",
+                schema = %work.schema, alternate_key = %work.name,
+                records = work.done, counted = ?work.total,
+                "an alternate key is filled from the records"
+            );
             return self.replace_key_work(work, None).await;
         }
         let mut next = work.clone();
@@ -211,6 +217,11 @@ impl RecordStore {
             .keys_after(&start, &end, work, SCHEMA_RELEASE_ROWS)
             .await?;
         if keys.is_empty() {
+            tracing::info!(
+                target: "fold_node::database",
+                schema = %work.schema, alternate_key = %work.name, entries = work.done,
+                "the entries of a removed or changed alternate key are deleted"
+            );
             return self.replace_key_work(work, None).await;
         }
         let mut next = work.clone();
@@ -244,7 +255,7 @@ impl RecordStore {
                 Some(next) => {
                     format
                         .stage_key_work(std::slice::from_ref(next), &[])
-                        .await?
+                        .await?;
                 }
                 None => format.stage_key_work(&[], gone).await?,
             }

@@ -97,6 +97,12 @@ def key_state(node, name):
     return states.get(name)
 
 
+def found(node):
+    """What the store holds for the schema, for the message of a failed requirement."""
+    reply = v1.reply_body(node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA}))
+    return "the index check reports " + repr(reply["alternate_index"])
+
+
 def settle(node, cli, rows, keys, label):
     """The store has no work left, and the index check is clean with one row for each entry."""
     deadline = time.monotonic() + 120
@@ -166,7 +172,8 @@ def gain(node, rows):
     after = key_state(node, "state")
     filled_ms = (time.monotonic() - began) * 1000
     require(got == ordered(rows, "state", "open", by_severity),
-            f"the read sent during the fill left records out or out of order: {len(got)} keys")
+            f"the read sent during the fill left records out or out of order: {len(got)} keys; "
+            f"the key is now {after!r}; {found(node)}")
     require(after == {"state": "ready"}, f"the read answered while the key was still filling: {after!r}")
     exact(node, rows, "state", "state", STATES, by_severity, "after the gain")
     print(f"2. gain: `state` marked on {len(rows)} records. The report showed {before!r}; a read through "
@@ -268,6 +275,11 @@ def main():
         settle(node, cli, rows, 2, "after the loss")
         named_to_marked(node, rows)
         report = settle(node, cli, rows, 2, "after the named key became a mark")
+    except BaseException:
+        log = (args.output / "node" / "node.log").read_text(errors="replace").splitlines()
+        print("\n".join(line[:400] for line in log if "lternate" in line or "WARN" in line or "ERROR" in line)[-6000:],
+              flush=True)
+        raise
     finally:
         node.close()
     append_step_summary(

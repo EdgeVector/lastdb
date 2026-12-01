@@ -53,6 +53,11 @@ impl SchemaCore {
             if !blocked && stored.is_some_and(|schema| RecordStore::declares(&schema, work)) {
                 return Ok(KeyWorkStep::Wait);
             }
+            tracing::info!(
+                target: "fold_node::database",
+                schema = %work.schema, alternate_key = %work.name,
+                "the fill of an alternate key is dropped: the schema no longer declares the key"
+            );
             self.db_ops.records().replace_key_work(work, None).await?;
             Ok::<_, SchemaError>(KeyWorkStep::Worked)
         })
