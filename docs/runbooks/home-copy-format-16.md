@@ -98,7 +98,7 @@ the audit lists (`~/.claude/CLAUDE.md`, `config/unified-failure-review.toml:1403
 
 The proof is `home_copy_proof.py`, part C (the `upgrade` job): the owner's build backs up a home to the reference
 relay (a snapshot and a tail, old sealing), the data is copied to a new home with the same identity, and the build
-under test starts on it with the same relay and account. Observed (run 46759066691, log lines `C1` to `C6`):
+under test starts on it with the same relay and account. Observed (run 46760762903, log lines `C1` to `C6`):
 
 - The new node starts and serves at once (0.2 s) and its records equal the old node's.
 - It does not replay the old streams and it does not refuse to start. It marks the database behind
@@ -107,8 +107,8 @@ under test starts on it with the same relay and account. Observed (run 467590666
 - It never uploads. Its status error is: `cannot publish an initial snapshot: the relay already holds device
   streams for this personal database` (`snapshot_entry.rs`, `require_empty_for_first`). Spool head 0, acknowledged 0,
   `snapshot_required` true, after 60 s and again on every turn.
-- The old backup on the relay is left as it was (same streams). A restore from the phrase alone cannot rebuild
-  the new home, because nothing of it is on the relay.
+- The old backup on the relay is left as it was (same streams). A restore from the phrase alone fails with
+  `relay log/read HTTP 410 Gone trimmed`: the relay holds only the old-sealed backup, none of the new home.
 
 So with the old backup present, the new home cannot back itself up. The first-snapshot guard counts the old
 device and snapshot streams as data. No call a node or this repo offers removes them: `log.trim` leaves the stream
