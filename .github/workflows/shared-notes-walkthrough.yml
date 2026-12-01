@@ -1,7 +1,7 @@
 name: Shared notes developer walkthrough
 on:
-  push:
-    branches: [review/sharing-app-workflow-20261201]
+  pull_request:
+    branches: [review/sharing-app-baseline-20261201]
 permissions:
   contents: read
   actions: read
