@@ -14,7 +14,11 @@ records. What runs, on one real node with synthetic records:
    new order, and no entry of the old order is left.
 4. Lose: the mark is removed. A read through the field is refused as an undeclared key and its
    entries are deleted.
-5. A named key becomes a marked field in one update: `by_state` is removed and `state` is marked.
+5. Publish from a node that holds the old schema: the manifest has `by_state` removed and `state` marked.
+   `lastdb app publish --prepare` succeeds, prints a note that the node holds an older definition, and the
+   declaration's access block carries the new definition ids, equal to what a second node reports after it
+   declares the new schema. The first node is not changed.
+6. A named key becomes a marked field in one update: `by_state` is removed and `state` is marked.
    The entries of `by_bucket`, which stays, move to their new address and are filled again. A write
    that still sends a `by_state` value is refused; a record written before the update, which still
    stores one, is replaced and deleted without it.
@@ -26,7 +30,10 @@ Real processes only. No switch of the daemon is set for this proof.
 """
 import argparse
 from datetime import datetime, timedelta, timezone
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -50,15 +57,20 @@ NEWEST = {"state": {"alternate_key": {"order_by": [{"field": "updated", "order":
 START = datetime(2026, 11, 1, tzinfo=timezone.utc)
 
 
-def declare(node, named, marks):
-    """Declare by the app route, in the field-object form, as an app's manifest does."""
-    sys.path.insert(0, str(_OPS.parent / "release"))
-    from stable_place import expand_manifest_schema
+def schema_body(named, marks):
+    """The schema in the field-object form, as an app's manifest lists it."""
     fields = {name: {"type": kind, "description": "Key change proof " + name} for name, kind in TYPES.items()}
     for name, mark in marks.items():
         fields[name] = fields[name] | mark
-    body = {"name": "Item", "schema_type": "Hash", "fields": fields,
+    return {"name": "Item", "schema_type": "Hash", "fields": fields,
             "record_keys": {"primary": {"kind": "hash"}, "alternates": named}}
+
+
+def declare(node, named, marks):
+    """Declare by the app route, as the installer does."""
+    sys.path.insert(0, str(_OPS.parent / "release"))
+    from stable_place import expand_manifest_schema
+    body = schema_body(named, marks)
     return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": expand_manifest_schema(body)}))
 
 
@@ -231,8 +243,52 @@ def lose(node):
     print("4. lose: the mark is removed; a read through `state` is refused as an undeclared key", flush=True)
 
 
+NOTE = "the node holds an older definition; installing this version will update it"
+
+
+def definition_ids(node):
+    listed = v1.reply_body(node.call("/api/schemas?include_definition_ids=true"))["schemas"]
+    return {entry["name"]: entry["definition_id"] for entry in listed}
+
+
+def publish_from_old_node(node, cli, output, second_node):
+    """5. `lastdb app publish --prepare` on a node that holds the old schema."""
+    source = output / "app-source"
+    source.mkdir()
+    manifest = {"app_id": APP, "version": "1.0.0", "schemas": [schema_body({"by_bucket": RANGED}, BY_SEVERITY)],
+                "access": {"read": [SCHEMA], "write": [SCHEMA], "extensions": []}}
+    (source / "lastdb-app.json").write_text(json.dumps(manifest))
+    for git in (["init", "-q"], ["remote", "add", "origin", f"https://github.com/EdgeVector/{APP}.git"], ["add", "."],
+                ["-c", "user.name=proof", "-c", "user.email=proof@example.invalid", "-c", "commit.gpgsign=false",
+                 "commit", "-qm", "proof"]):
+        subprocess.run(["git", "-C", str(source), *git], check=True, env={"PATH": os.environ["PATH"], "HOME": str(output)})
+    old = definition_ids(node)[SCHEMA]
+    # The CLI reads the node at <home>/data/folddb.sock; the proof node listens on a shorter path.
+    link = node.home / "data" / "folddb.sock"
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(node.socket)
+    prepared = output / "declaration.json"
+    try:
+        run = subprocess.run([str(cli), "--data-dir", str(node.home), "app", "publish", "--manifest",
+                              str(source / "lastdb-app.json"), "--prepare", str(prepared)], capture_output=True,
+                             text=True, timeout=120, check=False, env={"PATH": os.environ["PATH"], "HOME": str(output)})
+    finally:
+        link.unlink()
+    require(run.returncode == 0, f"publish --prepare exited {run.returncode}: {run.stderr!r} {run.stdout!r}")
+    require(f"{SCHEMA}: {NOTE}" in run.stderr, f"publish did not print the note for {SCHEMA}: {run.stderr!r}")
+    declare(second_node, {"by_bucket": RANGED}, BY_SEVERITY)
+    new = definition_ids(second_node)[SCHEMA]
+    access = json.loads(prepared.read_text())["access"]
+    require(new != old and access["read"] == {SCHEMA: new} and access["write"] == {SCHEMA: new},
+            f"the declaration's access {access!r} is not the second node's new id {new!r} (old id {old!r})")
+    require(definition_ids(node)[SCHEMA] == old, "publish --prepare changed the schema on the node")
+    print(f"5. publish: a node holding the old schema ({old[:12]}) prepared a declaration for the manifest with "
+          f"`by_state` removed and `state` marked. The note was printed. The access block names {new[:12]}, "
+          "the id a second node reports after it declares the new schema", flush=True)
+
+
 def named_to_marked(node, rows):
-    """5. `by_state` is removed and `state` is marked in one update."""
+    """6. `by_state` is removed and `state` is marked in one update."""
     kept = {"by_bucket": RANGED}
     declare(node, kept, BY_SEVERITY)
     exact(node, rows, "state", "state", STATES, by_severity, "after the named key became a mark")
@@ -253,7 +309,7 @@ def named_to_marked(node, rows):
     del rows[second[0]]
     exact(node, rows, "state", "state", STATES, by_severity, "after writes on old records")
     exact(node, rows, "by_bucket", "bucket", [f"b{n}" for n in range(BUCKETS)], by_key, "after writes on old records")
-    print("5. named to marked: `by_state` removed and `state` marked in one update. Reads through `state` and "
+    print("6. named to marked: `by_state` removed and `state` marked in one update. Reads through `state` and "
           "through `by_bucket` (its entries moved and were filled again) are exact; a write that sends a "
           "`by_state` value is refused; a record that stored one was replaced, and another deleted", flush=True)
 
@@ -266,8 +322,11 @@ def main():
     args = parser.parse_args()
     (args.output / "node").mkdir(parents=True)
     node = Node(Path(args.daemon), args.revision, args.output / "node", environment={"EXEMEM_API_URL": "http://127.0.0.1:9"})
+    (args.output / "second").mkdir()
+    second = Node(Path(args.daemon), args.revision, args.output / "second", environment={"EXEMEM_API_URL": "http://127.0.0.1:9"})
     cli = Path(args.cli)
     try:
+        second.start()
         node.start()
         declare(node, BOTH, {})
         rows = dict(row(n) for n in range(COUNT))
@@ -284,6 +343,7 @@ def main():
         settle(node, None, rows, 3, "after the change")
         lose(node)
         settle(node, None, rows, 2, "after the loss")
+        publish_from_old_node(node, cli, args.output, second)
         named_to_marked(node, rows)
         report = settle(node, cli, rows, 2, "after the named key became a mark")
     except BaseException:
@@ -292,7 +352,10 @@ def main():
               flush=True)
         raise
     finally:
-        node.close()
+        try:
+            second.close()
+        finally:
+            node.close()
     append_step_summary(
         "## An alternate key added, changed and removed on a schema with records\n"
         f"Build under test: `{args.revision}`. {COUNT} records. **Fill time: {gained['fill_ms']} ms for {COUNT} "
@@ -300,7 +363,8 @@ def main():
         f"waited {gained['waited_ms']} ms and answered with every record in typed order; a read through another "
         f"key answered in {gained['other_ms']} ms meanwhile. After a change of `order_by` the node was killed "
         f"with the fill at {killed['killed_at']} of {killed['total']} records; it resumed and finished. A removed "
-        "mark is refused as an undeclared key. A named key became a marked field in one update, and the named key "
+        "mark is refused as an undeclared key. `lastdb app publish --prepare` on the node holding the old schema printed "
+        "the older-definition note and wrote a declaration with the new definition ids, equal to a second node's. A named key became a marked field in one update, and the named key "
         "that stayed was filled again at its new address. After every case the index check was clean and the "
         f"store had no key work left; at the end {report['rows']} rows for {report['records']} records.\n")
     print("Key change proof passed", flush=True)

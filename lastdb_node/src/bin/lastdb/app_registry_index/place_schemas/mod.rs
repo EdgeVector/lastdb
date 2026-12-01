@@ -17,6 +17,7 @@ use fold_db::schema::types::DeclarativeSchemaDefinition;
 use serde_json::Value;
 
 mod definition_id;
+pub(crate) use definition_id::portable_id as portable_definition_id;
 mod manifest;
 
 struct Pending {
