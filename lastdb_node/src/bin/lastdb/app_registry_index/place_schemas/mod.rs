@@ -36,7 +36,7 @@ pub(super) fn place(
     if wanted.is_empty() && !wide {
         return Ok(());
     }
-    let socket = lastdb_node::lastdb_uds::socket_path(&home.join("data"));
+    let socket = lastdb_node::lastdb_uds::socket_path(home);
     let (held, marks) = node_definitions(&socket)?;
     let mut loaded = None;
     let mut pending = Vec::new();

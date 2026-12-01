@@ -26,8 +26,8 @@ const MAX_SOCKET_PATH_LEN: usize = 103;
 const CAPABILITIES_JSON: &str = r#"{"owned_app_schemas_v1":true,"atomic_owned_mutations_v1":true,"compound_alternate_keys_v1":true,"independent_hash_range_v1":true,"named_schema_write_grants_v1":true,"whole_database_create_retry_v1":true}"#;
 const EXTENSIONS_JSON: &str = r#"["changes","databases"]"#;
 
-pub fn socket_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(SOCKET_FILE_NAME)
+pub fn socket_path(home: &Path) -> PathBuf {
+    home.join(SOCKET_FILE_NAME)
 }
 
 fn check_len(path: &Path) -> io::Result<()> {
@@ -48,15 +48,15 @@ fn tmp_socket_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{name}{SOCKET_TMP_SUFFIX}"))
 }
 
-pub fn preflight_data_dir(data_dir: &Path) -> io::Result<()> {
-    let worst = socket_path(data_dir);
+pub fn preflight_data_dir(home: &Path) -> io::Result<()> {
+    let worst = socket_path(home);
     if tmp_socket_path(&worst).as_os_str().len() <= MAX_SOCKET_PATH_LEN {
         return Ok(());
     }
     let max_dir = MAX_SOCKET_PATH_LEN - (SOCKET_FILE_NAME.len() + SOCKET_TMP_SUFFIX.len() + 1);
     let msg = format!(
-        "data dir {} is too deep to host a Unix control socket: its socket path {} is {} bytes, and binding needs {} more for the atomic temp sibling, over the {MAX_SOCKET_PATH_LEN}-byte sockaddr_un limit. Use a data dir at most {max_dir} bytes long.",
-        data_dir.display(), worst.display(), worst.as_os_str().len(), SOCKET_TMP_SUFFIX.len()
+        "home {} is too deep to host a Unix control socket: its socket path {} is {} bytes, and binding needs {} more for the atomic temp sibling, over the {MAX_SOCKET_PATH_LEN}-byte sockaddr_un limit. Use a home at most {max_dir} bytes long.",
+        home.display(), worst.display(), worst.as_os_str().len(), SOCKET_TMP_SUFFIX.len()
     );
     Err(io::Error::new(io::ErrorKind::InvalidInput, msg))
 }

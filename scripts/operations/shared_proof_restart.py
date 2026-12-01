@@ -62,7 +62,7 @@ def cut_off(pub, cut, c, d, rest, kit, relay, gate):
     b, pub3 = cut
     for device in (c, d):
         freeze(device, True)
-    blocked = d.node.home / "received-databases" / str(pub.db) / "replica.restore"
+    blocked = d.node.home / "databases" / str(pub.db) / "data.restore"
     blocked.mkdir()
     (blocked / "kept").write_text("this folder cannot be cleared")
     blocked.chmod(0o500)

@@ -38,7 +38,7 @@ class OwnedNode:
         self.root = directory.resolve()
         self.uid, self.inode = os.getuid(), self.root.stat().st_ino
         self.home, self.binaries = self.root / "home", self.root / "bin"
-        self.socket = self.home / "data" / "folddb.sock"
+        self.socket = self.home / "folddb.sock"
         self.output, self.version = output, version
         self.process, self.log = None, None
         try:
@@ -207,7 +207,8 @@ def operations(node):
                             env=node.environment, capture_output=True, text=True, check=True, timeout=35)
     if not isinstance(json.loads(status.stdout), dict):
         raise RuntimeError("The packaged CLI returned an invalid status response")
-    if (node.home / "data" / "laststore-pack-node-v1").read_bytes() != NODE_MARKER:
+    default_id = json.loads((node.home / "databases" / "registry.json").read_text())["default_id"]
+    if (node.home / "databases" / default_id / "data" / "laststore-pack-node-v1").read_bytes() != NODE_MARKER:
         raise RuntimeError("The packaged daemon did not initialize a home in the current format")
     node.call("/api/schemas/seed-system", {"isolated_copy": True, "schema": {
         "source": "system_seed", "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "HashRange",

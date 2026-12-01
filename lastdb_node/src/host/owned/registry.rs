@@ -39,8 +39,16 @@ struct FormatHeader {
     format: u32,
 }
 
-/// Read-only check that an existing `databases/registry.json` matches this build's format.
+/// Read-only check that an existing home matches this build's layout and registry format.
 pub(crate) fn preflight_home(home: &Path) -> Result<(), String> {
+    if home
+        .join("data")
+        .join(fold_db::storage::disk_pack::NODE_MARKER)
+        .exists()
+        || home.join("received-databases").exists()
+    {
+        return Err("unsupported home layout: start a fresh home and copy the data once".into());
+    }
     read(home).map(|_| ())
 }
 

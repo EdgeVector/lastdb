@@ -155,7 +155,7 @@ def render(output, manifest, comparison):
                   "|---|---:|---:|"])
     for case, item in comparison.items():
         lines.append(f"| {case} | {pair(item, 'other_home_bytes')} | {pair(item, 'whole_home_disk_bytes')} |")
-    lines.extend(["", "Database figures include data/. Other home files and the whole home stay in their own columns.",
+    lines.extend(["", "Database figures include each database's data/ folder. Other home files and the whole home stay in their own columns.",
                   "Every checkpoint records file lengths and allocated blocks for each category and the whole home.",
                   "Fixed-read and fixed-update keep the record count constant. Inserts add one seed-sized batch per round.",
                   "Each checkpoint requires a durable flush. A v2 home has no explicit compaction.",

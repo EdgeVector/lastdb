@@ -32,7 +32,7 @@ def measure(binary, revision, recipe, output, workers):
         save(output / "home-format.json", {"format": node.home_format()})
         if recipe.get("disk_budget"):
             DiskBudgetWorkload(node, recipe, output).run()
-            save(output / "disk-format.json", {"marker": (node.home / "data" / "laststore-pack-node-v1").read_text()})
+            save(output / "disk-format.json", {"marker": (node.store_dir() / "laststore-pack-node-v1").read_text()})
         elif recipe.get("growth"):
             GrowthWorkload(node, recipe, output).run()
         else:
@@ -96,7 +96,7 @@ def recipe_for(args):
             recipe["growth"] = {**recipe["growth"], "delete_target_bytes": 10 * 2**20}
             recipe.update(disk_budget=True, pairs=1,
                           writes="durable batches; flush at each checkpoint; default automatic run merges",
-                          disk="database data/ only for the 1.5x ratio; other home files and the whole home stay separate; three stable seconds",
+                          disk="database store folders only for the 1.5x ratio; other home files and the whole home stay separate; three stable seconds",
                           logical="GET /api/db/schemas total_logical_bytes; the stored record values of the home")
     if args.pairs is not None:
         recipe["pairs"] = args.pairs

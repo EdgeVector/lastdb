@@ -224,7 +224,7 @@ Steps 5 and 6: the move of an existing home (section 11), and the relay dropping
 
 ### The `snapshot` entry
 
-A new entry kind in `mutation_log`, signed by the owner. The kind string is `snapshot`, the domain `lastdb-snapshot-v1`. The body is `manifest_sha256`, `manifest_bytes` and `through`, a list of `{device_id, writer_seq, entry_hash, order}` for each stream the snapshot holds. The exact bytes are in `relay-protocol.md`. It sits on a stream of its own, whose device id is `HKDF-SHA256(node seed, info = "lastdb:personal-database:v1:snapshot-device")`, like the birth device. Devices skip that stream when they apply entries. The reference relay needed no change: it stores a publisher entry of any kind it can deserialize.
+A new entry kind in `mutation_log`, signed by the owner. The kind string is `snapshot`, the domain `lastdb-snapshot-v1`. The body is `manifest_sha256`, `manifest_bytes` and `through`, a list of `{device_id, writer_seq, entry_hash, order}` for each stream the snapshot holds. The exact bytes are in `relay-protocol.md`. It sits on a stream of its own, whose device id comes from the birth device and the database id (`lastdb:owned-database:v1:snapshot-device:`), the same for every database. Devices skip that stream when they apply entries. The reference relay needed no change: it stores a publisher entry of any kind it can deserialize.
 
 ### Publishing
 
@@ -303,7 +303,7 @@ Job `existing_home` of `log-sync-proofs.yml` (`scripts/operations/existing_home_
 
 ### A limit found on the way
 
-A record can hold a file by path (`data/local-file-refs.json`), and a snapshot seals each such file into its private copy of the files store as one value. A run holds a value of at most 32 MiB (`MAX_RUN_VALUE_BYTES`), so a home with a referenced file larger than that cannot be snapshotted. This is true of the snapshot of step 4 as much as of the first snapshot. The first snapshot makes it visible at boot, where it stops the node with a message, which is the safe answer: a capture that began without the copy could never cover the data. The product still lacks a way to snapshot such a file. Chunking the sealed value would change the files store, so it is not done here.
+A record can hold a file by path (`databases/<id>/data/local-file-refs.json`), and a snapshot seals each such file into its private copy of the files store as one value. A run holds a value of at most 32 MiB (`MAX_RUN_VALUE_BYTES`), so a home with a referenced file larger than that cannot be snapshotted. This is true of the snapshot of step 4 as much as of the first snapshot. The first snapshot makes it visible at boot, where it stops the node with a message, which is the safe answer: a capture that began without the copy could never cover the data. The product still lacks a way to snapshot such a file. Chunking the sealed value would change the files store, so it is not done here.
 
 ### What CI cannot cover
 

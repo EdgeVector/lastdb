@@ -160,6 +160,9 @@ pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     let Ok(opened) = crate::share_link::open(&body.link) else {
         return error_response(400, "invalid link", ctx);
     };
+    if opened.database_id() == host.owned.default_id() {
+        return error_response(403, crate::share_link::PERSONAL_NEVER_SHARED, ctx);
+    }
     let creating = host.owned.lock_creating().await;
     match host
         .owned

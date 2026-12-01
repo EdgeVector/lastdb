@@ -49,7 +49,6 @@ fn prepare(home: &Path, app: &str, command: &str) -> Result<Command, String> {
     }
     // Install registers this id, and the node echoes the id it was sent.
     let app_id = launch.receipt.app_id.clone();
-    let node_data = home.join("data");
     // The app's own folder for its files. It outlives an upgrade, because
     // versions sit beside it and not inside it.
     let app_data = crate::app_registry_index::managed::app_root(app)?.join("data");
@@ -72,7 +71,7 @@ fn prepare(home: &Path, app: &str, command: &str) -> Result<Command, String> {
     let temp = app_data.join("tmp");
     std::fs::create_dir_all(&temp)
         .map_err(|error| format!("could not create {}: {error}", temp.display()))?;
-    let app_socket = node_data.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME);
+    let app_socket = home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME);
     let mut child = Command::new(&launch.program);
     child
         .env("LASTDB_SOCKET_PATH", &app_socket)

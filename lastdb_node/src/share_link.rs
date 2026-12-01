@@ -21,6 +21,9 @@ use crate::host::Host;
 const PREFIX: &str = "lastdb-read-v1.";
 const MAX_TOKEN: usize = 2048;
 
+/// Product rule: personal (default) data never leaves this node in a share link.
+pub(crate) const PERSONAL_NEVER_SHARED: &str = "the personal database is never shared";
+
 pub(crate) struct OpenedLink {
     environment: ShareEnvironment,
     scope: CloudScope,
@@ -80,6 +83,14 @@ impl IssueError {
         }
     }
 
+    const fn forbidden(message: &'static str) -> Self {
+        Self {
+            status: 403,
+            message,
+            cloud_connection: false,
+        }
+    }
+
     const fn unavailable(message: &'static str) -> Self {
         Self {
             status: 503,
@@ -105,24 +116,24 @@ impl IssueError {
     }
 }
 
-/// What a link is refused with when the key that seals the content of the database comes
-/// from the node seed alone. A link carries that key, and a key of the node seed is never
-/// given to another node.
-pub(crate) const CONTENT_KEY_NOT_SHAREABLE: &str =
-    "this database's content key cannot be given to another node yet";
+/// Refuse when `database_id` is this node's personal (default) database.
+fn refuse_if_personal(host: &Host, database_id: &str) -> Result<(), IssueError> {
+    if database_id == host.owned.default_id() {
+        Err(IssueError::forbidden(PERSONAL_NEVER_SHARED))
+    } else {
+        Ok(())
+    }
+}
 
 /// The key that seals the content of `database`, as a link carries it. It is decided from
 /// where the keys of the database come from, which its table entry holds.
+/// The personal database's key never leaves through this handoff.
 fn content_key(
     host: &Host,
     database: &Database,
 ) -> Result<zeroize::Zeroizing<[u8; 32]>, IssueError> {
+    refuse_if_personal(host, &database.id)?;
     match &database.keys {
-        KeySource::NodeSeed => Err(IssueError {
-            status: 409,
-            message: CONTENT_KEY_NOT_SHAREABLE,
-            cloud_connection: false,
-        }),
         KeySource::SeedAndId => {
             let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
             owned::content_encryption_key(&seed, &database.id)
@@ -159,6 +170,7 @@ fn link_environment(host: &Host, account_id: &AccountId) -> Result<ShareEnvironm
 
 /// Mint the token from this publisher's database and identity.
 pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueError> {
+    refuse_if_personal(host, &database.id)?;
     let account_id = AccountId::try_from(host.user_hash.clone())
         .map_err(|_| IssueError::unavailable("node account id is unavailable"))?;
     let environment = link_environment(host, &account_id)?;

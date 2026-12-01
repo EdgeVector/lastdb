@@ -55,7 +55,7 @@ import { ownerClient, LASTDB_SDK_API_VERSION } from '@lastdb/app-sdk';
 
 const db = ownerClient({
   appId: 'my-app',
-  socketPath: '/Users/me/.lastdb/data/folddb.sock',
+  socketPath: '/Users/me/.lastdb/folddb.sock',
 });
 await db.requireApiVersion(LASTDB_SDK_API_VERSION);
 ```

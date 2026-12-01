@@ -86,27 +86,6 @@ impl DatabaseAuthor {
         author
     }
 
-    /// The author of the personal database of the home with this node seed. The first call
-    /// makes the device id. Its birth, and so its owner, come from the seed.
-    pub(crate) fn of_home(home: &Path, node_seed: &[u8; 32]) -> Result<Arc<Self>, String> {
-        let identity = AuthorIdentity::of_home(home, node_seed)?;
-        let database_id = crate::personal_identity::database_id(node_seed);
-        let (entry, birth, birth_hash) = crate::database_birth::personal(node_seed, &identity)?;
-        let known = OnceLock::new();
-        let _ = known.set((birth_hash, birth.position.lamport));
-        let author = Self {
-            database: DatabaseId::from_hex(&database_id)
-                .map_err(|_| "database id is not hex".to_owned())?,
-            device_hex: identity.device_id.to_hex(),
-            sealer: Sealer::for_node_seed(node_seed)?,
-            owner: entry.header().node_key,
-            birth: known,
-            birth_entry: None,
-            identity,
-        };
-        Ok(author.registered(home))
-    }
-
     /// The author of the database `database_id` that this node received, sealing with its
     /// read key. `owner` is the key the registration names as the signer of the birth. The
     /// author never signs a record write here, so it needs no birth.
@@ -132,11 +111,11 @@ impl DatabaseAuthor {
         Ok(author.registered(home))
     }
 
-    /// The author of a shared database this node owns, sealing with its read key,
-    /// and registered for the sync code. Its birth is the one of `birth.json`
-    /// when this device created the database (randomly or from a retry key); a
-    /// device that joined it by id has none until it binds the birth it pulled
-    /// (see [`Self::bind_birth`]).
+    /// The author of a database this node owns (the default database or another owned
+    /// database), sealing with its read key and registered for the sync code. The birth of
+    /// the default database comes from the node seed; the birth of any other owned database
+    /// is loaded from `birth.json` when this device created it, or bound once pulled from the
+    /// relay when this device joined by id (see [`Self::bind_birth`]).
     pub(crate) fn of_owned(
         home: &Path,
         node_seed: &[u8; 32],
@@ -147,22 +126,32 @@ impl DatabaseAuthor {
         let database =
             DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex".to_owned())?;
         let known = OnceLock::new();
-        let birth_entry = match crate::database_birth::load(home, database_id)? {
-            Some(material) => {
-                let (entry, hash) =
-                    crate::database_birth::owned(&material, node_seed, database_id, &identity)?;
-                let _ = known.set((hash, entry.header().lamport));
-                Some(entry)
-            }
-            None => None,
+        let (birth_entry, owner) = if database_id
+            == crate::personal_identity::database_id(node_seed)
+        {
+            let (entry, birth, birth_hash) = crate::database_birth::personal(node_seed, &identity)?;
+            let _ = known.set((birth_hash, birth.position.lamport));
+            let owner = entry.header().node_key;
+            (Some(entry), owner)
+        } else {
+            let birth_entry = match crate::database_birth::load(home, database_id)? {
+                Some(material) => {
+                    let (entry, hash) =
+                        crate::database_birth::owned(&material, node_seed, database_id, &identity)?;
+                    let _ = known.set((hash, entry.header().lamport));
+                    Some(entry)
+                }
+                None => None,
+            };
+            // The database is in this node's registry of databases it made or joined as an
+            // owner. The sync engine refuses a birth that another key signed.
+            (birth_entry, identity.node_key)
         };
         let author = Self {
             database,
             device_hex: identity.device_id.to_hex(),
             sealer: Sealer::for_read_key(database, read_key),
-            // The database is in this node's registry of databases it made or joined as an
-            // owner. The sync engine refuses a birth that another key signed.
-            owner: identity.node_key,
+            owner,
             birth: known,
             birth_entry,
             identity,

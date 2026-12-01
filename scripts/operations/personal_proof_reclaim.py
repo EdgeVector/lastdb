@@ -20,7 +20,7 @@ the same checks run against the reference relay and against a deployed one:
 2. Not above the local store. Stored files plus stored entries are at most the local store's data files
    plus an allowance: the manifest, the stored entries, 29 bytes for each sealed file (its envelope) and
    SLACK_BYTES. The data files are the native files of the writer's store on disk and the files that its
-   records hold by path (`data/local-file-refs.json`; a snapshot seals those into its own copy of the
+   records hold by path (`local-file-refs.json` inside the store folder; a snapshot seals those into its own copy of the
    file store, so the relay holds them and the store's directory does not). The native files are measured before the snapshot, when
    two listings a second apart are equal, and again after the sweep. The larger of the two is used,
    because the store may rewrite a file between a measurement and the cut.
@@ -131,7 +131,7 @@ def settle(devices, expected, what):
 
 def local_files(device):
     """The native files of the store on disk: path -> length. A snapshot takes these kinds of files."""
-    data = device.node.home / "data"
+    data = device.store_dir()
     paths = [data / "laststore-pack-node-v1"]
     for root in ("disk-run", "disk-cas"):
         paths += [data / root / "CURRENT", data / root / "laststore-run-home-v2", *(data / root / "runs").glob("*.ldrun")]
@@ -145,9 +145,9 @@ def local_files(device):
 
 
 def by_path_bytes(device):
-    """The length of the files that records of this home hold by path (`data/local-file-refs.json`)."""
+    """The length of the files that records of this home hold by path (`local-file-refs.json`)."""
     try:
-        catalog = json.loads((device.node.home / "data" / "local-file-refs.json").read_text())
+        catalog = json.loads((device.store_dir() / "local-file-refs.json").read_text())
     except (OSError, ValueError):
         return 0
     return sum(entry["size_bytes"] for entry in catalog["files"].values())

@@ -1,11 +1,9 @@
 //! Position-bound AES-256-GCM sealing and opening for signed-log payloads.
 //!
-//! Both the personal database (`Sealer::for_node_seed`) and shared databases
-//! (`Sealer::for_read_key`) use [`Sealer`] so
-//! the relay learns nothing about record contents or schema definitions. Every
-//! payload is sealed with the database read key before the entry is signed —
-//! the accepted body of a personal `data` entry, the namespace-packed body of a
-//! shared `data` or `schema` entry, and any record file blob — using LastDB's
+//! Every database (`Sealer::for_read_key`) uses [`Sealer`] so the relay learns
+//! nothing about record contents or schema definitions. Every payload is sealed
+//! with the database read key before the entry is signed — the accepted body of
+//! a `data` or `schema` entry and any record file blob — using LastDB's
 //! standard AES-256-GCM envelope `0x01 ‖ nonce(12) ‖ ciphertext ‖ tag(16)` with
 //! a fresh random nonce.
 //!
@@ -16,8 +14,6 @@
 use fold_db::crypto::envelope::{decrypt_envelope_with_aad, encrypt_envelope_with_aad};
 use mutation_log::{DatabaseId, DeviceId, EntryHeader, NodeKey, SealOpener};
 use zeroize::Zeroizing;
-
-use crate::personal_identity;
 
 /// The key and database that seal and open payloads.
 #[derive(Clone)]
@@ -30,15 +26,6 @@ impl Sealer {
     /// A sealer for a database that already has its shared read key.
     pub(crate) fn for_read_key(database: DatabaseId, key: Zeroizing<[u8; 32]>) -> Self {
         Self { key, database }
-    }
-
-    /// The sealer of the personal database of the node with this seed.
-    pub(crate) fn for_node_seed(node_seed: &[u8; 32]) -> Result<Self, String> {
-        let id = personal_identity::database_id(node_seed);
-        Ok(Self {
-            key: personal_identity::read_key(node_seed, &id),
-            database: DatabaseId::from_hex(&id).map_err(|_| "personal database id is not hex32")?,
-        })
     }
 
     /// Seal `plain` for the entry that this node will sign at this position.

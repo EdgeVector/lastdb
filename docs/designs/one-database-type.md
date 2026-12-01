@@ -201,8 +201,10 @@ its files are not sealed with its own read key.
   holds the read key: derived from this node's secret, or given (with the link it came by).
 - Every store is sealed with its database's read key.
 - There is one limit on how many databases a node holds, or none. No reason is recorded for 32.
-- Files that belong to the node and not to one database (`app-grants.json`, the sockets,
-  `local-file-refs.json`) move out of the default database's folder.
+- Files that belong to the node and not to one database (`app-grants.json`, the sockets) move out
+  of the default database's folder. `local-file-refs.json` is not one of them: it lists the files
+  that the records of one database hold by path, and a snapshot of that database seals them, so
+  it stays in the folder of each database and is the same for every database.
 - Restore names a database by id. A database whose read key this node can derive from its
   recovery phrase is restored from the phrase alone. One whose read key was given needs that key
   again; how a node gets it back after losing its home is not designed here (section 9).
@@ -263,7 +265,7 @@ Every layer names a node key as the subject; none uses a device key.
 - **`publisher` as a role** in one table of `cloud-api.openapi.json`. Nothing implemented it.
   #2014 removed it, and the duplicate grantee type with it.
 
-Different things that only share the name: `data/app-grants.json` (which local app may use which
+Different things that only share the name: `app-grants.json` (which local app may use which
 schema on this machine), and ExeMem's account, quota and billing rules (cost, not access).
 
 ### 5.4 The single contract
@@ -305,7 +307,8 @@ Step 8 changes the home format:
 - one registry holds every database, with a received database's link material in its entry;
 - the personal store is sealed with its read key, like every other store;
 - node-wide files that sit inside the personal store's folder today (`app-grants.json`, the
-  sockets, `local-file-refs.json`) move out of it.
+  sockets) move out of it to the home. `local-file-refs.json` stays in the folder of each
+  database.
 
 There is no conversion code. A home-format change is a one-time manual copy of each existing
 home into a fresh home (Tom, 2026-10-27). For the primary that is one planned copy, done once,
@@ -376,8 +379,8 @@ format number**, and existing homes move once, at the end.
 |---|---|---|
 | 8.0 | **A guard, before anything else.** Confirm, with a CI case, that `lastdb upgrade` does not move a home onto a build with a different home format: it refuses or rolls back, and the home keeps running the old build. The primary takes nightlies by itself, so this must hold before a new format reaches a nightly | Done. `owned::preflight_home` runs at the top of `Host::boot_inner` before `ensure_node_home` or `clear_prior_shutdown_proof`, refusing an incompatible `databases/registry.json` with zero home mutation; `check_home_format` scans both `data/` and `databases/*/data/`. `upgrade_format_proof.py` proves both the live `upgrade --pair` refusal (`download`, exit 2) and stopped-home zero-mutation refusal in `installed-apps.yml`; `upgrade_proof.py` (`upgrade_cross_format.py`) turns around automatically when the previous nightly and the build under test differ in `--accepted-home-format` |
 | 8.1 | **One registry.** Received databases become rows of `databases/registry.json`. A row holds the id, a name, the relay, and how this node holds the read key (derived from its secret, or given, with the link it came by). One limit for every database, or none | Done. `HOME_FORMAT = 16` (`RECORD_NODE_BYTES` updated, `RETIRED_SHARED_NODE_BYTES` kept at 15 for `record_inline_files.py`). `databases/registry.json` (`FORMAT = 2`, `REGISTRY_LIMIT = 1 MiB`) holds `default_id` and `databases` (`Entry` with `read_key: Derived | Given { key, owner, link }` and `relay`), removing `Kind`. `share_cache` and `registered_share` are deleted; `owned::Tables` registers links, `databases::entries` and `Host::database_id` read only `owned`, and the 32-database cap is gone (`shared_proof_many.py` registers 33 received databases and restarts). `alternate_index_proof.py` builds its damage daemon via `--omit-alternates` instead of a format-15 nightly |
-| 8.2 | **One folder shape.** Every database at `databases/<id>/data`, the default one included. Files that belong to the node (`app-grants.json`, the sockets, `local-file-refs.json`) move out of the default database's folder | Every proof on fresh homes; the catch-up proofs (the snapshot moves into the one folder shape) |
-| 8.3 | **One read key.** Every store is sealed with its database's read key, the default database included | Fresh homes; a second device of the default database restores and reads; a snapshot taken by one device opens on another |
+| 8.2 | **One folder shape.** Every database at `databases/<id>/data`, the default one included. Files that belong to the node (`app-grants.json`, the sockets) move out of the default database's folder. `local-file-refs.json` belongs to a database, not to the node, and stays in each database's folder | Done. Every database store (the default one, one this node made and one it received) is at `databases/<id>/data`, and a staged snapshot is at `databases/<id>/data.restore`. `<home>/data` and `received-databases/` no longer exist and no code opens them as a store. The node and `lastdb upgrade` only look for them to refuse such a home (`owned::preflight_home`, `check_home_format`). `folddb.sock`, `apps.sock` and `app-grants.json` sit in `<home>/`. The `lastdb` command, the app launcher, the SDK, the updater checks and every proof script look in the new places only. `HOME_FORMAT` stays 16: step 8 is one format and no home of format 16 exists outside CI. Proof: every proof on fresh homes, the restore from a phrase and the catch-up proofs |
+| 8.3 | **One read key.** Every store is sealed with its database's read key, the default database included | Done. One function, `owned::content_keys(seed, id)`, gives the store keys and the read key of every database this node derives, the default one included; `KeySource::NodeSeed` is deleted and the registry row says derived or given. The default database's store was sealed by `E2eKeys::from_ed25519_seed(seed)` and its log by `personal_identity::read_key` (`lastdb:database-read-key:v1:<id>`); both derivations are removed, with `Sealer::for_node_seed`, `DatabaseAuthor::of_home` and `personal_identity::snapshot_device` (the snapshot stream of the default database now comes from `database_birth::shared_snapshot_device` like every other). There is no reader of the old sealing: a format-16 home written by an earlier 8.x build is not a case (no format-16 home exists outside CI), so `HOME_FORMAT` stays 16. The 409 refusal about the key (`KeySource::NodeSeed`) is gone because the key is no longer special. The personal (default) database is never shared: `share/link` and `share_link::issue` / `content_key` refuse it with 403 `the personal database is never shared` (owner socket and app socket alike); a link of any other database still needs a sharing spec. Proof: `shared_database_proof` step 14 (that refusal on both sockets, links of made-here databases with a spec still served), the fresh-home proofs, and the personal database proof's restore from the phrase and snapshot catch-up |
 | 8.4 | **Restore by id.** One restore call names a database. One whose read key this node can derive is restored from the recovery phrase alone | A lost home is rebuilt from the phrase: the default database and a shared database this node owns both come back |
 | 8.5 | **Documents.** `home-format.md`, the home-copy runbook for the new format, this document | — |
 | 8.6 | **The primary moves, once.** Scheduled with Tom. A fresh home on the new build; the records are read from the old node and written to the new one through the normal calls; a restore check of the new home; then the old home is retired. The automatic upgrade is held for that window | The new home's record counts and a sample of reads match the old; the first snapshot of the new home is published; `lastdb status` is healthy; the old home is kept until Tom says to remove it |
@@ -400,6 +403,6 @@ format number**, and existing homes move once, at the end.
 - ~~Why removing a schema is refused only on shared databases.~~ It is not refused since 7.3a: a drop is a write of the node's own stream.
 - What opening every received database at startup costs, and why the limit is 32.
 - Who uses the local-only databases.
-- Whether the personal store can be sealed with its read key without the copy of step 8.
+- ~~Whether the personal store can be sealed with its read key without the copy of step 8.~~ It cannot: step 8.3 seals the default store with its read key, and a home sealed the old way is moved by the one copy of step 8.6.
 - How a node gets back the read key of a database it received after it loses its home. Today the
   key lives only in that home's registry.

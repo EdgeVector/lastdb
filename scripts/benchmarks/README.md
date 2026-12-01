@@ -299,7 +299,7 @@ It does not request explicit cleanup. Read and write speed measurements keep the
 
 The ratio is retained disk bytes divided by record bytes:
 
-- Database disk uses the greater of file lengths and allocated blocks under `data/`.
+- Database disk uses the greater of file lengths and allocated blocks under each database's `data/` folder (`databases/<id>/data`).
   Other home files and the whole home stay in their own columns. Each raw category retains both byte counts.
 - Logical size uses `GET /api/db/schemas`: the stored value bytes of the live records (`total_record_bytes`).
   Tombstones stay out. The report names this value `stored_record_bytes`.

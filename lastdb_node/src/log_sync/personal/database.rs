@@ -80,16 +80,6 @@ fn keys_of(
 ) -> Result<Keys, String> {
     let shared = || crate::database_birth::shared_snapshot_device(birth_device, &database.id);
     Ok(match &database.keys {
-        KeySource::NodeSeed => {
-            if personal_identity::database_id(seed) != database.id {
-                return Err("this database id is not the one of the recovery phrase".into());
-            }
-            Keys {
-                owner: node,
-                sealer: Sealer::for_node_seed(seed)?,
-                snapshot_device: DeviceId::from_bytes(personal_identity::snapshot_device(seed)),
-            }
-        }
         KeySource::SeedAndId => Keys {
             owner: node,
             sealer: Sealer::for_read_key(id, owned::content_encryption_key(seed, &database.id)?),
@@ -157,7 +147,7 @@ impl SyncDatabase {
 }
 
 /// The birth of `database` that this node holds: the one the author of its store minted,
-/// the one the node seed gives when the keys of the store come from the seed alone, or the
+/// the one the node seed gives for the default database when no author is registered, or the
 /// row its store keeps. `None` while this node did not learn it from the relay yet.
 pub(in crate::log_sync) async fn held_birth(
     host: &Host,
@@ -168,12 +158,14 @@ pub(in crate::log_sync) async fn held_birth(
     if minted.is_some() {
         return Ok(minted);
     }
-    if matches!(database.keys, KeySource::NodeSeed) {
+    if matches!(database.keys, KeySource::SeedAndId) {
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
-        let identity =
-            chain_author::identity_of(host).map_err(|error| error.reply().message.to_owned())?;
-        let (birth, _, _) = crate::database_birth::personal(&seed, &identity)?;
-        return Ok(Some(birth));
+        if personal_identity::database_id(&seed) == database.id {
+            let identity = chain_author::identity_of(host)
+                .map_err(|error| error.reply().message.to_owned())?;
+            let (birth, _, _) = crate::database_birth::personal(&seed, &identity)?;
+            return Ok(Some(birth));
+        }
     }
     super::cited::birth(&database.store).await
 }

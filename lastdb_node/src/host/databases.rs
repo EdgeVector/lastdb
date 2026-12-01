@@ -35,8 +35,6 @@ pub use table::Unavailable;
 /// Where the keys of a store come from.
 #[derive(Clone)]
 pub(crate) enum KeySource {
-    /// The node seed alone.
-    NodeSeed,
     /// The node seed and the id of the database.
     SeedAndId,
     /// The read key that a link gave, and the owner that the link names.
@@ -69,13 +67,17 @@ pub(crate) struct Entry {
     pub(crate) captures: Captures,
     /// The folder may hold no store yet: the open makes an empty one.
     pub(crate) may_be_new: bool,
+    /// The birth comes from the node seed itself, with no `birth.json` file on disk.
+    pub(crate) derived_birth: bool,
 }
 
 impl Entry {
-    /// The entry of the database of the registry row `row`, which is not the default one.
+    /// The entry of the database of the registry row `row`.
     pub(crate) fn of_registry(
         home: &Path,
         row: &owned::Entry,
+        is_default: bool,
+        default_sent: bool,
         may_be_new: bool,
     ) -> Result<Self, String> {
         match &row.read_key {
@@ -83,8 +85,13 @@ impl Entry {
                 id: row.id.clone(),
                 folder: owned::Tables::data_dir(home, &row.id),
                 keys: KeySource::SeedAndId,
-                captures: Captures::Always,
+                captures: if is_default {
+                    Captures::WhenSent { sent: default_sent }
+                } else {
+                    Captures::Always
+                },
                 may_be_new,
+                derived_birth: is_default,
             }),
             owned::ReadKey::Given { key, owner, .. } => {
                 let decoded_key = fold_db::hex::hex_decode_array::<32>(key)
@@ -93,16 +100,14 @@ impl Entry {
                     .map_err(|_| format!("database {} has an invalid owner", row.id))?;
                 Ok(Self {
                     id: row.id.clone(),
-                    folder: home
-                        .join("received-databases")
-                        .join(&row.id)
-                        .join("replica"),
+                    folder: owned::Tables::data_dir(home, &row.id),
                     keys: KeySource::Link {
                         key: Zeroizing::new(decoded_key),
                         owner: decoded_owner,
                     },
                     captures: Captures::Always,
                     may_be_new,
+                    derived_birth: false,
                 })
             }
         }
@@ -118,13 +123,9 @@ impl Entry {
     /// birth is learned. A database whose birth is not held waits, and its store is not
     /// opened ([`Table::wait`]).
     pub(crate) fn holds_birth(&self, home: &Path) -> bool {
-        let made_here = match &self.keys {
-            KeySource::NodeSeed => true,
-            KeySource::SeedAndId => {
-                matches!(crate::database_birth::load(home, &self.id), Ok(Some(_)))
-            }
-            KeySource::Link { .. } => false,
-        };
+        let made_here = self.derived_birth
+            || (matches!(self.keys, KeySource::SeedAndId)
+                && matches!(crate::database_birth::load(home, &self.id), Ok(Some(_))));
         // A folder that cannot be looked at is not taken for a missing store: the open says
         // why it cannot be read.
         made_here || !matches!(self.folder.join(NODE_MARKER).try_exists(), Ok(false))
@@ -133,7 +134,7 @@ impl Entry {
     /// The node key of the owner of the database, in hex. `node`: the key of this node.
     pub(crate) fn owner_hex(&self, node: NodeKey) -> String {
         match &self.keys {
-            KeySource::NodeSeed | KeySource::SeedAndId => node.to_hex(),
+            KeySource::SeedAndId => node.to_hex(),
             KeySource::Link { owner, .. } => owner.to_hex(),
         }
     }
@@ -180,8 +181,6 @@ impl OpenError {
 impl KeySource {
     fn content_keys(&self, node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {
         match self {
-            Self::NodeSeed => E2eKeys::from_ed25519_seed(node_seed)
-                .map_err(|error| format!("E2E key derivation failed: {error}")),
             Self::SeedAndId => owned::content_keys(node_seed, id),
             Self::Link { key, .. } => E2eKeys::from_content_key(**key)
                 .map_err(|_| "the read key of this database cannot be used".to_owned()),
@@ -197,7 +196,6 @@ impl KeySource {
         id: &str,
     ) -> Result<Arc<dyn CaptureAuthor>, String> {
         let author = match self {
-            Self::NodeSeed => DatabaseAuthor::of_home(home, node_seed)?,
             Self::SeedAndId => {
                 let read_key = owned::content_encryption_key(node_seed, id)?;
                 DatabaseAuthor::of_owned(home, node_seed, id, read_key)?
@@ -229,6 +227,7 @@ pub(crate) async fn open(
         keys,
         captures,
         may_be_new,
+        derived_birth: _,
     } = entry;
     crate::snapshot_move::move_in(&folder).map_err(OpenError::Before)?;
     // A store that cannot be looked at is not taken for a missing one, or for a new one.
@@ -312,18 +311,9 @@ pub(crate) fn entries(home: &Path, registry: &owned::Tables, default_sent: bool)
     let default_id = registry.default_id();
     let mut listed = Vec::new();
     for row in registry.rows() {
-        let entry = if row.id == default_id {
-            Ok(Entry {
-                id: row.id.clone(),
-                folder: home.join("data"),
-                keys: KeySource::NodeSeed,
-                captures: Captures::WhenSent { sent: default_sent },
-                may_be_new: true,
-            })
-        } else {
-            let may_be_new = matches!(row.read_key, owned::ReadKey::Given { .. });
-            Entry::of_registry(home, &row, may_be_new)
-        };
+        let is_default = row.id == default_id;
+        let may_be_new = is_default || matches!(row.read_key, owned::ReadKey::Given { .. });
+        let entry = Entry::of_registry(home, &row, is_default, default_sent, may_be_new);
         listed.push((row.id, entry));
     }
     listed

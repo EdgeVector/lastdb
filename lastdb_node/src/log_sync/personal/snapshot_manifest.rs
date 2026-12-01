@@ -130,8 +130,15 @@ fn native_path(path: &str) -> bool {
             .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id))
 }
 
-/// Reserve a fresh destination for this restore.
+/// Reserve a fresh destination for this restore. The folder of the database holds it, and a
+/// fresh home has no such folder yet.
 pub(super) fn reserve_destination(destination: &Path) -> std::io::Result<()> {
+    if let Some(folder) = destination.parent() {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)?;
+    }
     DirBuilder::new().mode(0o700).create(destination)
 }
 

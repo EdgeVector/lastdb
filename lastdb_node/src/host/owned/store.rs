@@ -14,8 +14,7 @@ use crate::host::databases;
 use crate::profile::PublicationSpec;
 use crate::share_link::OpenedLink;
 
-/// Domain for owned-database content keys. Personal uses the node seed through
-/// `E2eKeys::from_ed25519_seed`. Publication homes use a different salt.
+/// Domain for owned-database content keys (including the default database).
 const OWNED_CONTENT_DOMAIN: &[u8] = b"lastdb:owned-database:content:v1";
 
 /// Inputs for [`Tables::create`] besides the home, signer, and birth mint.
@@ -88,6 +87,9 @@ impl Tables {
         opened: &OpenedLink,
         name: Option<&str>,
     ) -> Result<Entry, OwnedError> {
+        if opened.database_id() == host.owned.default_id() {
+            return Err(OwnedError::PersonalNeverShared);
+        }
         if let Some(name) = name {
             if !crate::profile::valid_database_name(name) {
                 return Err(OwnedError::InvalidName);
@@ -95,7 +97,7 @@ impl Tables {
         }
         let entry = self.register_link(&host.home, raw_link, opened, name)?;
         if host.databases.get(&entry.id).is_none() {
-            let opening = databases::Entry::of_registry(&host.home, &entry, true)
+            let opening = databases::Entry::of_registry(&host.home, &entry, false, false, true)
                 .map_err(|_| OwnedError::Unavailable)?;
             host.databases.wait(opening, databases::NOT_ASKED);
         }
@@ -193,7 +195,7 @@ impl Tables {
         if host.databases.get(id).is_some() {
             return Err(OwnedError::AlreadyRegistered);
         }
-        let opening = databases::Entry::of_registry(home, &entry, true)
+        let opening = databases::Entry::of_registry(home, &entry, false, false, true)
             .map_err(|_| OwnedError::Unavailable)?;
         // This device joins a database another device made: it does not hold the birth. The
         // row is written, and the store opens once the relay gives the birth.

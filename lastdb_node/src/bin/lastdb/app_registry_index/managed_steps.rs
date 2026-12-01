@@ -90,8 +90,7 @@ fn command(
         PASS.split_whitespace()
             .filter_map(|k| Some((k, std::env::var_os(k)?))),
     );
-    let data = home.join("data");
-    cmd.env("LASTDB_HOME", home).env("LASTDB_DATA_DIR", &data);
+    cmd.env("LASTDB_HOME", home).env("LASTDB_DATA_DIR", home);
     if let Some(paths) = &paths {
         cmd.env("LASTDB_SOCKET_PATH", &paths.socket)
             .env("LASTDB_APP_DATA", &paths.data)
@@ -99,7 +98,7 @@ fn command(
             .env_remove("LASTDB_SOCKET")
             .env_remove("FOLDDB_SOCKET_PATH");
     } else {
-        let sock = lastdb_node::lastdb_uds::socket_path(&data);
+        let sock = lastdb_node::lastdb_uds::socket_path(home);
         cmd.env("LASTDB_SOCKET", &sock);
     }
     cmd.env("LASTDB_APP_ID", app)
@@ -116,9 +115,7 @@ struct AppPaths {
 
 /// The app data folder and its `tmp`, created the way the launcher creates them.
 fn app_paths(home: &Path, app: &str) -> Result<AppPaths, String> {
-    let socket = home
-        .join("data")
-        .join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME);
+    let socket = home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME);
     let data = super::managed::app_root(app)?.join("data");
     let tmp = data.join("tmp");
     std::fs::create_dir_all(&tmp)

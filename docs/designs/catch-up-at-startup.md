@@ -301,7 +301,8 @@ mark is gone.
 | The device's own stream and unsent entries | Set aside and put back (section 3, steps 3 and 5) |
 | A member's own-proposal rows | Copied with the own stream |
 | Unsent sealed files (`disk-run/accepted-files/`) | Replaced with `disk-run`; put back from the copy |
-| `app-grants.json`, `local-file-refs.json`, `local/`, the sockets | Stay in `data/`. Only the marker, `disk-run` and `disk-cas` move |
+| `local-file-refs.json` | Stays in the store's folder, `databases/<id>/data/`. Only the marker, `disk-run` and `disk-cas` move |
+| `app-grants.json`, the sockets | Not in a store's folder. They sit in the home |
 | `log-sync/<db>/*` (device ID, usage counters, snapshot and cleanup records), `registry.json`, `identity.key` | Untouched |
 | Schemas, records and file blobs | In the snapshot; later changes arrive as entries |
 

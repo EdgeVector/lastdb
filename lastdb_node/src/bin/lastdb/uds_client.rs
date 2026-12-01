@@ -212,7 +212,7 @@ pub(crate) fn resolve_client_home_and_socket(
     let sock = if let Some(p) = env_sock {
         lastdb_node::profile::paths::expand_tilde_path(p)?
     } else {
-        lastdb_node::lastdb_uds::socket_path(&home.join("data"))
+        lastdb_node::lastdb_uds::socket_path(&home)
     };
     Ok((home, sock))
 }
@@ -225,7 +225,7 @@ pub(crate) fn resolve_client_home_and_socket(
 /// It does not substitute the socket version. When no node answers, the app
 /// API versions are the constants compiled into this build.
 pub(crate) fn running_node(home: &Path) -> Result<(String, &'static str, u32, u32, u32), String> {
-    let sock = lastdb_node::lastdb_uds::socket_path(&home.join("data"));
+    let sock = lastdb_node::lastdb_uds::socket_path(home);
     if let Ok(v) = get_path(&sock, "/api/version", Duration::from_secs(2))
         .and_then(|raw| parse_json_response(&raw, "version"))
     {

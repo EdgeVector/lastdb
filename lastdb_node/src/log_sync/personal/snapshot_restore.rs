@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use app_identity_crypto::SigningKey;
 use fold_db::storage::disk_backup::accepted::OwnStream;
-use mutation_log::{DatabaseId, DeviceId, NodeKey, SnapshotThrough};
+use mutation_log::{DatabaseId, NodeKey, SnapshotThrough};
 
 use super::snapshot_entry::{read_verified_head, SnapshotStream};
 use super::snapshot_known::{self as known, Taken};
@@ -70,8 +70,9 @@ impl SnapshotBase {
 }
 
 /// Fetch the newest snapshot of the personal database of the node with `seed`
-/// and install its files into `home/data`. `None` when the relay holds none, and
-/// then nothing is written. `home` must not have a `data` directory.
+/// and install its files into `home/databases/<id>/data`. `None` when the relay
+/// holds none, and then nothing is written. `home` must not have a `databases`
+/// directory.
 pub async fn install_newest_snapshot(
     home: &Path,
     seed: &[u8; 32],
@@ -94,8 +95,9 @@ pub async fn install_newest_snapshot(
         node_key,
         device_id,
     };
-    let (_, _, birth_hash) = crate::database_birth::personal(seed, &identity)?;
-    let snapshot_device = DeviceId::from_bytes(personal_identity::snapshot_device(seed));
+    let (birth, _, birth_hash) = crate::database_birth::personal(seed, &identity)?;
+    let snapshot_device =
+        crate::database_birth::shared_snapshot_device(birth.header().device_id, &database_id);
     let snapshot_device_hex = snapshot_device.to_hex();
     let stream = SnapshotStream {
         database_id: &database_id,
@@ -110,7 +112,8 @@ pub async fn install_newest_snapshot(
         Err(error) if super::is_unborn_403(&error) => return Ok(None),
         result => result?,
     };
-    install_database_snapshot(&home.join("data"), &stream, &client, &streams).await
+    let data = crate::host::owned::Tables::data_dir(home, &database_id);
+    install_database_snapshot(&data, &stream, &client, &streams).await
 }
 
 /// Install a verified database snapshot into a fresh directory. The caller selects

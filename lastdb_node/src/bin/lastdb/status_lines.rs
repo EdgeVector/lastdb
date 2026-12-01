@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use fold_db::storage::disk_pack::{NODE_MARKER, RECORD_NODE_BYTES};
 use serde_json::{json, Value};
 
 use super::snapshot_line::size;
@@ -132,4 +133,14 @@ pub(super) fn held_words(database: &Value) -> String {
     } else {
         words.join(",")
     }
+}
+
+pub(super) fn has_record_store_marker(home: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(home.join("databases")) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path().join("data").join(NODE_MARKER);
+        std::fs::read(path).ok().as_deref() == Some(RECORD_NODE_BYTES)
+    })
 }

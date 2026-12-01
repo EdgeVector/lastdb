@@ -103,12 +103,14 @@ function resolveSocketPath(env: NodeJS.ProcessEnv): string | null {
         : null;
   if (home === null) return null;
   const socket = join(home, SOCKET_FILE_NAME);
-  return existsSync(socket) ? socket : join(home, 'data', SOCKET_FILE_NAME);
+  if (existsSync(socket)) return socket;
+  const legacy = join(home, 'data', SOCKET_FILE_NAME);
+  return existsSync(legacy) ? legacy : socket;
 }
 
 /**
  * Open the discovered data-plane socket (`LASTDB_SOCKET_PATH`, then
- * `FOLDDB_SOCKET_PATH`, then `<LASTDB_HOME or ~/.lastdb>/data/folddb.sock`).
+ * `FOLDDB_SOCKET_PATH`, then `<LASTDB_HOME or ~/.lastdb>/folddb.sock`).
  */
 export function openDiscoveredSocket(options: {
   defaultHeaders?: Record<string, string>;

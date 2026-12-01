@@ -98,14 +98,15 @@ Sections 3 to 8 are built. The code is in `lastdb_node/src/log_sync/personal/` a
 
 ### Keys
 
-All keys are HKDF-SHA256 outputs of the node seed (the 32 bytes behind the recovery phrase). The seed is uniformly random, so HKDF takes no salt, and each key has its own `info`.
+The identity keys are HKDF-SHA256 outputs of the node seed (the 32 bytes behind the recovery phrase). The seed is uniformly random, so HKDF takes no salt, and each key has its own `info`. The read key of a database is the exception, below the table.
 
 | Key | `info` |
 |---|---|
 | Personal database key. Its verifying key is the database id. | `lastdb:personal-database:v1:database-key` |
 | Birth salt | `lastdb:personal-database:v1:birth-salt` |
 | Device id of the birth stream | `lastdb:personal-database:v1:birth-device` |
-| Read key of one database | `lastdb:database-read-key:v1:` followed by the 64 hex characters of the database id |
+
+The read key of a database this node can derive, the default database included, is the content key of `HKDF-SHA256(salt = "lastdb:owned-database:content:v1", input = node seed, info = the 64 hex characters of the database id)`. It seals the store on disk, the payloads of the signed log and the file blobs. A database this node received has the read key its link gave.
 
 A home whose personal database is not the derived one is refused at boot. An old home is never converted.
 

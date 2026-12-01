@@ -152,10 +152,8 @@ class Member:
         return reply.get("status") if status == 200 else f"HTTP {status}"
 
     def spool_files_dir(self):
-        """The spool's sealed files in this node's store of the database (owner store or replica)."""
-        owned = self.node.home / "databases" / str(self.db) / "data"
-        data = owned if owned.is_dir() else self.node.home / "received-databases" / str(self.db) / "replica"
-        return data / "disk-run" / "accepted-files"
+        """The spool's sealed files in this node's store of the database."""
+        return self.node.home / "databases" / str(self.db) / "data" / "disk-run" / "accepted-files"
 
 
 def relay_entries(relay_data, database_id):

@@ -154,7 +154,7 @@ def files(node):
     require(stored(node, "dup")["file"] is None and with_path("dup")["records"][0]["file"] is None,
             "a record without a file reported one")
     for item in [{**by_id("nofile", "b8", "v"), "file": {"path": str(folder / "absent.bin")}},
-                 {**by_id("nofile", "b8", "v"), "file": {"path": str(node.home / "data" / "laststore-pack-node-v1")}},
+                 {**by_id("nofile", "b8", "v"), "file": {"path": str(node.store_dir() / "laststore-pack-node-v1")}},
                  {**by_id("nofile", "b8", "v"), "file": {"path": str(node.home / "identity.key")}},
                  {**by_id("nofile", "b8", "v"), "file": {"path": str(original), "bytes_b64": "QQ=="}},
                  {**delete(BY_ID, {"hash": "filed"}, second), "file": link}]:
@@ -354,7 +354,7 @@ def app_socket(node):
 
 def same_grant_leaves_the_file(node):
     """Registering the same grant does not rewrite app-grants.json. A different grant does."""
-    path = node.home / "data" / "app-grants.json"
+    path = node.home / "app-grants.json"
     access = {"read": [BY_ID], "write": [], "extensions": []}
     node.call("/api/apps/register", {"app": "grantfile", "access": access})
     before = (path.read_bytes(), path.stat().st_mtime_ns)
