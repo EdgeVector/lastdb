@@ -193,6 +193,26 @@ impl StoredRecord {
         }
     }
 
+    /// The address of this record under one alternate key of `schema`. For
+    /// the key of a marked field it is computed from the record, and nothing
+    /// stored is read. For a named key it is the address the app sent. `None` is a record with no entry under the key.
+    #[must_use]
+    pub fn alternate_address(
+        &self,
+        schema: &crate::schema::types::Schema,
+        name: &str,
+    ) -> Option<KeyValue> {
+        let keys = schema.record_keys.as_ref()?;
+        match &keys.alternates.get(name)?.fields {
+            Some(fields) => {
+                let primary = (self.key.hash.as_deref()?, self.key.range.as_deref());
+                let (hash, range) = fields.address(schema, &self.fields, primary)?;
+                Some(KeyValue::new(Some(hash), Some(range)))
+            }
+            None => self.alternates.get(name)?.clone(),
+        }
+    }
+
     #[must_use]
     pub fn is_live(&self) -> bool {
         !self.deleted

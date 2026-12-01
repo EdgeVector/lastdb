@@ -30,7 +30,10 @@ _KNOWN = (
     "version",
     "declaration",
     "hash",
+    "alternate_key",
+    "sorted",
 )
+_MARKS = ("alternate_key", "sorted")
 _MAPS = {
     "type": "field_types",
     "description": "field_descriptions",
@@ -91,6 +94,7 @@ def expand_manifest_schema(entry):
         )
     names = sorted(entry["fields"])
     maps = {dest: {} for dest in dict.fromkeys(_MAPS.values())}
+    maps["field_keys"] = {}
     for name in names:
         spec = entry["fields"][name]
         if not isinstance(spec, dict):
@@ -99,6 +103,9 @@ def expand_manifest_schema(entry):
         for prop, dest in _MAPS.items():
             if prop in spec:
                 maps[dest][name] = spec[prop]
+        mark = {prop: spec[prop] for prop in _MARKS if prop in spec}
+        if mark:
+            maps["field_keys"][name] = mark
     expanded = dict(entry)
     expanded["fields"] = names
     for dest, values in maps.items():

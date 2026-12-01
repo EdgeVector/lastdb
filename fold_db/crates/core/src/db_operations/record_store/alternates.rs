@@ -1,7 +1,8 @@
 //! Check and rebuild of the alternate-key index rows of one schema.
 //!
-//! The index is derived data: each live record carries its alternate
-//! addresses, and each address has one `ak:` row that points at the record.
+//! The index is derived data: each live record has its alternate addresses
+//! (sent by the app and stored in the record, or computed from its fields),
+//! and each address has one `ak:` row that points at the record.
 //! A check compares the two and changes nothing. A rebuild deletes each row
 //! that no live record owns and writes each row a live record lacks, so the
 //! index is again what `encode_alternates` gives for the stored records.
@@ -196,8 +197,8 @@ impl RecordStore {
                 deletes.push(key);
                 continue;
             };
-            let current = record.alternates.get(name).and_then(Option::as_ref);
-            let same = current == Some(&entry.matched)
+            let current = record.alternate_address(schema, name);
+            let same = current.as_ref() == Some(&entry.matched)
                 && self
                     .format
                     .alternate_row(schema, name, &address, &entry.matched)
@@ -242,8 +243,11 @@ impl RecordStore {
                 return Err(invalid("a stored record is not at the address of its key"));
             }
             for name in names {
-                if let Some(matched) = record.alternates.get(name).and_then(Option::as_ref) {
-                    expected.push(self.format.alternate_row(schema, name, &address, matched)?);
+                if let Some(matched) = record.alternate_address(schema, name) {
+                    expected.push(
+                        self.format
+                            .alternate_row(schema, name, &address, &matched)?,
+                    );
                 }
             }
         }

@@ -16,6 +16,7 @@ use crate::exec::wire::{decode_cursor_token, encode_cursor_token, QueryRequest};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
+mod marked_field;
 mod points;
 
 use points::Answer;
@@ -59,13 +60,16 @@ struct ReadItem {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RangeSelector {
-    hash: String,
+    /// Left out only in a read through a sorted field.
     #[serde(default)]
-    prefix: Option<String>,
+    hash: Option<String>,
+    /// Text for a named key. A list of typed values for a marked field.
     #[serde(default)]
-    start: Option<String>,
+    prefix: Option<Value>,
     #[serde(default)]
-    end: Option<String>,
+    start: Option<Value>,
+    #[serde(default)]
+    end: Option<Value>,
 }
 
 pub(in crate::exec) async fn read_route(
@@ -119,20 +123,22 @@ fn filter(item: &ReadItem) -> Result<HashRangeFilter, HostError> {
     match (&item.key, &item.range) {
         (Some(key), None) => key_filter(key),
         (None, Some(range)) => {
-            let hash = range.hash.clone();
-            match (&range.prefix, &range.start, &range.end) {
-                (None, None, None) => Ok(HashRangeFilter::HashKey(hash)),
-                (Some(prefix), None, None) => Ok(HashRangeFilter::HashRangePrefix {
-                    hash,
-                    prefix: prefix.clone(),
-                }),
-                (None, Some(start), Some(end)) => Ok(HashRangeFilter::HashRangeRange {
-                    hash,
-                    start: start.clone(),
-                    end: end.clone(),
-                }),
+            let hash = range
+                .hash
+                .clone()
+                .ok_or_else(|| bad("range.hash is required"))?;
+            let text = |value: &Value| value.as_str().map(str::to_owned);
+            let bounds = [&range.prefix, &range.start, &range.end].map(|v| v.as_ref().map(text));
+            match bounds {
+                [None, None, None] => Ok(HashRangeFilter::HashKey(hash)),
+                [Some(Some(prefix)), None, None] => {
+                    Ok(HashRangeFilter::HashRangePrefix { hash, prefix })
+                }
+                [None, Some(Some(start)), Some(Some(end))] => {
+                    Ok(HashRangeFilter::HashRangeRange { hash, start, end })
+                }
                 _ => Err(bad(
-                    "range takes hash alone, hash with prefix, or hash with start and end",
+                    "range takes hash alone, hash with prefix, or hash with start and end, each as text",
                 )),
             }
         }
@@ -185,8 +191,29 @@ async fn read_one(host: &Host, item: ReadItem) -> Result<Value, HostError> {
     if item.key.is_none() && item.range.is_none() {
         return list_keys(host, item).await;
     }
-    let filter = filter(&item)?;
     let cursor = decode_cursor_token(item.cursor.as_deref(), "", "invalid cursor")?;
+    let database = item.database.clone();
+    database::run_in(
+        database.as_deref(),
+        host,
+        read_in(host, item, cursor, owner_dir),
+    )
+    .await
+}
+
+/// One read of records or keys, in the store of its database.
+async fn read_in(
+    host: &Host,
+    item: ReadItem,
+    cursor: Option<fold_db::schema::types::QueryCursor>,
+    owner_dir: Option<std::path::PathBuf>,
+) -> Result<Value, HostError> {
+    require_exact_name(host, &item.schema)?;
+    // A marked field takes typed values; a named key and the primary key take text.
+    let filter = match marked_field::filter(host, &item)? {
+        Some(filter) => filter,
+        None => filter(&item)?,
+    };
     let schema = item.schema.clone();
     let mut query = Query::new_with_filter(item.schema, Some(filter));
     query.key_name = item.via;
@@ -205,24 +232,13 @@ async fn read_one(host: &Host, item: ReadItem) -> Result<Value, HostError> {
         response_format,
     };
     let (keys_only, with_paths) = (item.keys_only, item.file);
-    database::run_in(item.database.as_deref(), host, async {
-        require_exact_name(host, &schema)?;
-        let mut page = execute_query(host, request).await?;
-        let mut out = shape(&mut page, keys_only)?;
-        if !keys_only {
-            super::file_place::attach(
-                host,
-                &schema,
-                &page,
-                &mut out,
-                with_paths,
-                owner_dir.as_deref(),
-            )
-            .await?;
-        }
-        Ok(out)
-    })
-    .await
+    let mut page = execute_query(host, request).await?;
+    let mut out = shape(&mut page, keys_only)?;
+    if !keys_only {
+        let dir = owner_dir.as_deref();
+        super::file_place::attach(host, &schema, &page, &mut out, with_paths, dir).await?;
+    }
+    Ok(out)
 }
 
 /// `file_dir` is an owner-socket folder. An app's folder is its grant.

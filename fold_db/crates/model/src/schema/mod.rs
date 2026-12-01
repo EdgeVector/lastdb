@@ -317,6 +317,9 @@ pub mod types {
         impl From<schema_types::DeclarativeSchemaDefinition> for DeclarativeSchemaDefinition {
             fn from(mut wire: schema_types::DeclarativeSchemaDefinition) -> Self {
                 wire.normalize_wire();
+                // The key of each marked field. A mark that cannot be applied
+                // leaves none, and `validate` then reports why.
+                let _ = wire.apply_field_keys();
                 Self { wire }
             }
         }
@@ -329,7 +332,10 @@ pub mod types {
 
         impl<'de> serde::Deserialize<'de> for DeclarativeSchemaDefinition {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                schema_types::DeclarativeSchemaDefinition::deserialize(d).map(Self::from)
+                // The derived reader of the wire struct: it does not apply the marks.
+                let mut wire = schema_types::DeclarativeSchemaDefinition::deserialize(d)?;
+                wire.apply_field_keys().map_err(serde::de::Error::custom)?;
+                Ok(Self::from(wire))
             }
         }
     }

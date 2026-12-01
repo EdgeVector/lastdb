@@ -7,8 +7,10 @@ use std::{collections::BTreeMap, fmt};
 
 pub mod alternate_key_recipe;
 mod declarative_schemas;
+pub mod field_keys;
 mod manifest_schema;
 mod range_profile;
+pub mod typed_key;
 
 pub use declarative_schemas::DeclarativeSchemaDefinition;
 pub use manifest_schema::expand_manifest_schema;
@@ -264,6 +266,11 @@ pub mod record_keys {
         pub allow_absent: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub range_type: Option<FieldValueType>,
+        /// The key of a marked field, which LastDB computes from the record
+        /// (see `field_keys`). `None` for a named key whose address the app
+        /// sends on each write. It is never read from or written to JSON.
+        #[serde(skip)]
+        pub fields: Option<crate::typed_key::ComputedKey>,
     }
 
     impl RecordKeyDefinition {
@@ -303,12 +310,32 @@ pub mod record_keys {
     #[serde(deny_unknown_fields)]
     pub struct RecordKeys {
         pub primary: RecordKeyDefinition,
+        /// The named keys, and in memory also the key of each marked field
+        /// under the field's name. Only the named keys are written out.
+        #[serde(serialize_with = "named_only")]
         pub alternates: BTreeMap<String, RecordKeyDefinition>,
     }
 
+    fn named_only<S: serde::Serializer>(
+        alternates: &BTreeMap<String, RecordKeyDefinition>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(alternates.iter().filter(|(_, key)| key.fields.is_none()))
+    }
+
     impl RecordKeys {
+        /// These declarations without the keys of marked fields: what is
+        /// written out, hashed into the schema's identity, and held fixed
+        /// across an update. Marking a field changes none of that.
+        #[must_use]
+        pub fn named(&self) -> Self {
+            let mut keys = self.clone();
+            keys.alternates.retain(|_, key| key.fields.is_none());
+            keys
+        }
+
         pub fn validate(&self) -> Result<(), String> {
-            if self.primary.allow_absent {
+            if self.primary.allow_absent || self.primary.fields.is_some() {
                 return Err("a primary key cannot allow an absent address".into());
             }
             self.primary.range_profile()?;
@@ -329,20 +356,23 @@ pub mod record_keys {
 
         /// Check that `next` may replace these declarations on an installed
         /// schema. The primary key and every existing alternate key stay
-        /// identical. A schema without alternate keys may add them. The
+        /// identical. A schema without alternate keys may add them. The keys of
+        /// marked fields are not compared here: a mark is not a key declaration. The
         /// address of an alternate entry hashes the whole declaration (see
         /// `alternate_key_revision`), so an addition beside existing alternate
         /// keys would move their stored entries; that stays refused.
         pub fn check_update(&self, next: &Self) -> Result<(), &'static str> {
-            if self.primary != next.primary
-                || self
+            let (this, next) = (self.named(), next.named());
+            let (this, next) = (&this, &next);
+            if this.primary != next.primary
+                || this
                     .alternates
                     .iter()
                     .any(|(name, key)| next.alternates.get(name) != Some(key))
             {
                 return Err(KEYS_IMMUTABLE);
             }
-            if !self.alternates.is_empty() && next.alternates.len() != self.alternates.len() {
+            if !this.alternates.is_empty() && next.alternates.len() != this.alternates.len() {
                 return Err("only a schema without alternate keys may add alternate keys; existing alternate entries are addressed by the whole key declaration; declare a new schema and copy explicitly");
             }
             Ok(())

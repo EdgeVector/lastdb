@@ -1,8 +1,8 @@
 # Design and plan: native alternate keys, computed by LastDB from fields
 
 Date: 2026-11-30. Author: Claude, for Tom. Status: approved by Tom on 2026-11-30 ("Let's go with
-native, LastDB computing keys from fields"), with the answers of section 8. Step 0 of the plan is
-in progress; nothing else here is built.
+native, LastDB computing keys from fields"), with the answers of section 8. Steps 0 and 1 of the
+plan are built; section 9 holds the status of each step.
 
 Related: `../app-api.md` (the write call and the `alternate-keys` call), `../home-format.md`,
 `one-database-type.md`. Decision record:
@@ -19,8 +19,8 @@ records by status, goals by parent.
 
 - **The entries are native.** They live inside the database, are written in the same transaction
   as the record, and are part of the database's files and its snapshot.
-- **LastDB computes them.** The schema says which fields make up each key. The app sends no
-  finished key values.
+- **LastDB computes them.** The schema marks a field as an alternate key, or as sorted, and may
+  say which fields the records are ordered by. The app sends no finished key values.
 - **A key can change.** Because LastDB can compute a key for any record, a key can be added to,
   changed on, or removed from a schema that already holds records.
 
@@ -33,7 +33,7 @@ records by status, goals by parent.
 | After a restore or on a new device | Ready: it came with the snapshot | Every key is rebuilt; each app declares again | Ready: it came with the snapshot |
 | Is the key known before the app runs | Yes, in the schema | No | Yes, in the schema |
 | Adding or changing a key later | Refused | Any time | Any time, with a fill |
-| What the app must do | Compute and send every value on every write; the full set on a delete | Declare at run time; handle "building" and "catching up" | Name the fields once, in the schema |
+| What the app must do | Compute and send every value on every write; the full set on a delete | Declare at run time; handle "building" and "catching up" | Mark the fields once, in the schema |
 | Moving parts | The index | The index, a background worker, a change-list follower, rebuild rules | The index |
 | Storage and cloud | The entries | Nothing | The entries |
 
@@ -52,50 +52,85 @@ the value:
 
 With LastDB computing the key from fields, none of the four remains.
 
-## 3. Declaring a key
+## 3. Declaring a key: a mark on a field
 
-The schema states how each key is built. The vocabulary is the one that exists already for the
-sidecar (`schema_types::AlternateKeyRecipe`), so there is one definition of a recipe:
+There are no key names. A field is marked, and a read names the field (Tom, 2026-11-30: "we
+don't even need to name the alternate key name ... the alternate keys should just be kind of
+features on the schema's field, like this field is an alternate key").
+
+The mark sits where a field's type and its other properties sit. In the field-object form of an
+app manifest it is a property of the field:
 
 ```
-"record_keys": {
-  "primary": { "kind": "hash" },
-  "alternates": {
-    "by_state":   { "hash": { "field": "state" },
-                    "range": [ { "field": "severity" }, { "field": "slug" } ] },
-    "by_symptom": { "hash": { "field": "symptom_hash" } },
-    "by_goal":    { "hash": { "field": "goal_slug" }, "range": [ { "field": "slug" } ],
-                    "missing": "omit" },
-    "recent":     { "hash": { "literal": "all" },
-                    "range": [ { "field": "updated_at", "order": "newest_first" },
-                               { "field": "slug" } ] } } }
+"fields": {
+  "state":      { "type": "String",
+                  "alternate_key": { "order_by": [ "severity",
+                                                   { "field": "updated_at", "order": "largest_first" },
+                                                   "slug" ] } },
+  "symptom":    { "type": "String",   "alternate_key": true },
+  "goal_slug":  { "type": { "OneOf": ["String", "Null"] }, "alternate_key": { "order_by": ["slug"] } },
+  "updated_at": { "type": "DateTime", "sorted": "largest_first" },
+  "severity":   { "type": "Integer" },
+  "slug":       { "type": "String" } }
 ```
 
-- The hash is one field, or a literal.
-- The range is a list of parts: a field, a field ordered newest first (or largest first), or the
-  record's own primary range.
+In the stored form (the field list with `field_types` and the other `field_*` maps) the same
+marks are the map `field_keys`, one entry for each marked field:
+`"field_keys": { "symptom": { "alternate_key": true }, "updated_at": { "sorted": "largest_first" } }`.
+
+- `"alternate_key": true` finds records by the field's value. The value is the hash.
+- `"alternate_key": { "order_by": [ ... ] }` does the same and orders the records under one value
+  by other fields. A part is a field name, or `{ "field": f, "order": "largest_first" }`. For a
+  time, largest first is newest first. At most 8 parts.
+- `"sorted": "ascending" | "largest_first"` is "all records, in this field's order" (brain's
+  recent list). There is no value to match: a read names the field and gives no hash.
+- One key for each field. A field is an alternate key or sorted, not both. A schema has at most
+  16 keys, marked fields and old named keys together.
 - **Each part is ordered by its field's type** (Tom, 2026-11-30: "ordered by typed range, the
-  fields are already typed (or should be)"). A number part orders numerically, a time part by
-  time, a text part by text, a boolean false before true. Parts compare left to right. A range
-  bound or a prefix in a read names values of those types, one per part, and a prefix is a
-  leading run of whole parts. LastDB already orders primary range keys by type; the same
+  fields are already typed (or should be)"). A number orders numerically, a time by the instant
+  whatever offset it is written with, a date by the day, text by text, a boolean false before
+  true. Parts compare left to right. LastDB already orders primary range keys by type; the same
   encoding is used, part by part, so there is one definition of typed order.
-- Every field a key names must have a declared type. A schema that names an untyped field in a
-  key is refused.
-- A record that has no text for a part has no entry under that key. `"missing": "omit"` says
-  that is expected (today's `allow_absent`).
-- Limits as today: 16 keys per schema, 8 range parts, 1024 bytes for a hash or a range.
-- The key's kind (`hash` or `hash_range`) follows from the recipe: no range parts means `hash`.
+- **Ties come in the order of the primary key.** After the parts, every entry holds the record's
+  primary key (its hash as text, then its typed range when the schema has one). Records that tie
+  on every part, and all records under a key with no `order_by`, have one stable order on every
+  device.
+- Every field a mark names must be a declared field with a declared type. Integer, Date,
+  DateTime, Boolean and String are allowed (a `OneOf` of one of them with Null too). A Float or a
+  Number field cannot be a key or an order part for now; the declaration is refused with that
+  reason. Largest first is offered for Integer, Date, DateTime and Boolean, not for text.
+- **A record with no value for the marked field or for an `order_by` part has no entry under
+  that key.** No value means the field is absent, null or empty text. The write is never refused
+  for it, so there is no `missing` setting. A value whose hash, or whose parts together, pass
+  1024 bytes also gets no entry.
+- A marked field cannot have the name of a named key in `record_keys.alternates` of the same
+  schema. The declaration is refused with that reason.
+
+**The mark is not part of the schema's identity.** Two things identify a schema: the catalog
+`identity_hash` (the name, the field names, `record_keys`, the file requirement) and the
+definition id (those plus each field's type, description and version). Neither reads
+`field_keys`. Marking or unmarking a field leaves both as they are, so an app adds a key without
+publishing a new schema definition. Because the id does not change, an install compares the
+marks beside the id and posts the declaration again when they differ. The schema's entry in the
+database's log does carry the marks, so every device has them.
+
+**How a range is stored.** The parts are joined with no separator. An Integer is 16 hex digits,
+a Date 6, a DateTime 18, a Boolean one: fixed widths, so the next part starts at a known place.
+A text part is its text followed by the character U+0001; inside the text, U+0001 and U+0002
+are written with U+0002 before them, and no text holds a NUL. The end mark sorts below every
+character a text can continue with, so `a` sorts before `ab`, and no value of one part can read
+as the start of the next: a value may contain `#` or anything else. A part ordered largest first
+writes the complement of each digit. A prefix of a read is a leading run of whole parts, and
+that is a text prefix of every stored range that starts with those values. The 1024 byte limit
+is on the hash and on the parts; the primary key that follows is not counted, and the stored key
+stays far inside the store's 64 KiB key bound.
+
+**Each key's entries are addressed by that key alone**: the schema's name, the field's name and
+the field's own mark. Adding, changing or removing one key leaves the entries of every other key
+where they are. The old named keys keep their own address, which does not read the marks.
 
 A key is made of whole field values. A key that needs a derived value (a prefix, a bucket) gets
-that value as a field of the record. The papercuts keys fit as they are (checked on the primary:
-the sidecar built the same four keys from fields, 346 entries for 346 records). Brain's keys
-have not been checked (section 10).
-
-The sidecar's recipe joined the parts' text with `#` and ordered by that text. That rule does
-not carry over: with typed parts there is no separator a value could collide with, and a value
-may contain `#`. An app that reads a range today by a text prefix such as `p0#` reads the same
-range as "first part equals `p0`".
+that value as a field of the record.
 
 ## 4. Writing
 
@@ -114,19 +149,21 @@ range as "first part equals `p0`".
 
 ## 5. Reading
 
-Unchanged for the caller: a `/v1/read` with `via` and the key's name, an exact hash, an exact
-hash and range, a prefix under one hash, or a start and end under one hash; `keys_only`, counts,
-pages and cursors as today's native read.
+A `/v1/read` with `via` and the field's name. The hash is the field's value, as text; a sorted
+field takes no hash. `prefix`, `start` and `end` are lists of typed values, one for each
+`order_by` part from the left: a leading run of whole parts. `start` is included and `end` is
+not, both in the key's own order, and either may be left out. `keys_only`, pages and cursors as
+today's native read. A read through an old named key is unchanged.
 
 A read through a key never waits for a background worker and is never refused for "catching up":
 the entries were written with the record.
 
 ## 6. Adding, changing and removing a key
 
-A schema update may add a key, change a key's recipe, or remove a key, whatever the schema
+A schema update may mark a field, change a field's mark, or remove a mark, whatever the schema
 already holds.
 
-- **Remove:** the entries are deleted. Reads through the name are refused as an unknown key.
+- **Remove:** the entries are deleted. Reads through the field are refused as an unknown key.
 - **Add or change:** LastDB fills the key from the records. The fill is the same operation as the
   index rebuild of plan step 0: clear the key's entries, walk the schema's records, write the
   entries.
@@ -153,7 +190,10 @@ already holds.
 - On the primary, the four keys declared by hand in the sidecar for `papercuts/Defect` on
   2026-11-30 are removed in the same step.
 
-## 8. Decisions (Tom, 2026-11-30: "ordered by typed range, the fields are already typed (or should be). All else go with recommendation")
+## 8. Decisions (Tom, 2026-11-30)
+
+First round: "ordered by typed range, the fields are already typed (or should be). All else go
+with recommendation".
 
 | | Question | Decision |
 |---|---|---|
@@ -161,7 +201,19 @@ already holds.
 | B | A read through a key that is being filled | It waits, up to a limit, then is refused with a retryable answer. The limit is set from a measurement (section 10) |
 | C | Retire the sidecar completely, so there are no device-only keys | Yes |
 | D | While apps move one at a time, both forms exist | Yes, until plan step 4 removes the app-sent form |
-| E | A write that still sends `alternates` for a computed key | Refused |
+| E | A write that still sends `alternates` for a key LastDB computes | Refused |
+
+Second round, on how a key is declared: "we don't even need to name the alternate key name ...
+the alternate keys should just be kind of features on the schema's field, like this field is an
+alternate key." Tom then approved these five as put to him:
+
+| | Decision |
+|---|---|
+| 1 | **A mark on the field.** `"alternate_key": true`, or `"alternate_key": { "order_by": [...] }` with each part a field name or `{ "field": f, "order": "largest_first" }`. No key names: a read names the field. One key for each field |
+| 2 | **`"sorted": "ascending"` or `"largest_first"`** on a field is "all records, in this field's order". The read gives no hash. Ties are ordered by the record's primary key, which ends every entry |
+| 3 | **A record with no value** for the marked field or for an `order_by` part has no entry under that key. The write is never refused for it. There is no `missing` setting |
+| 4 | **The mark is outside the schema's identity.** Marking or unmarking a field does not make a new schema definition. Each key's index address depends only on that key, so adding or changing one key fills only that key |
+| 5 | **A Float or Number field cannot be a key or an order part** for now: refused at declaration with a clear reason. Integer, Date, DateTime, Boolean and text are allowed |
 
 ## 9. Plan
 
@@ -171,13 +223,13 @@ registry app on the build and reads through every key each app declares).
 
 | Step | Change | Proof | Status |
 |---|---|---|---|
-| 0 | **Restore the native index** that #2043 removed. Add `lastdb admin alternate-keys check` and `rebuild`: report, and repair, entries that do not match the records. Run them on the primary for the records written while it had no index | The three kinds of damage (a record with no entry, a stale entry, an entry with no record) are reported, reads are refused, the rebuild clears them, reads are exact. On the primary: the check before and after, then every app's list command | In progress |
-| 1 | **A recipe in the schema, computed on write, ordered by type.** A schema may give a key a recipe; LastDB computes that key on every write, replay and accepted proposal, in the transaction, and orders each range part by its field's type. Keys without a recipe work as today | A fresh schema with computed keys, including a number part, a time part, a newest-first part and a text part that contains `#`: writes send no values; reads, whole-part prefixes, typed bounds, counts and pages are exact and in typed order; a field change moves the entry; a delete removes it; two devices and a restored device hold the same entries; a proposal carries none | Not started |
+| 0 | **Restore the native index** that #2043 removed. Add `lastdb admin alternate-keys check` and `rebuild`: report, and repair, entries that do not match the records. Run them on the primary for the records written while it had no index | The three kinds of damage (a record with no entry, a stale entry, an entry with no record) are reported, reads are refused, the rebuild clears them, reads are exact. On the primary: the check before and after, then every app's list command | Merged (#2053, #2054). The run on the primary is not part of this document |
+| 1 | **A field marked as an alternate key or as sorted, computed on write, ordered by type.** LastDB computes the key of a marked field on every write, replay and accepted proposal, in the transaction, and orders each part by its field's type. The named keys of `record_keys.alternates` work as today | A fresh schema with marked fields, including a number part, a time part, a newest-first part and a text part that contains `#`: writes send no values; reads, whole-part prefixes, typed bounds, counts and pages are exact and in typed order; a field change moves the entry; a delete removes it; two devices and a restored device hold the same entries; a proposal carries none | Built. Until step 2, the marks of an installed schema cannot change |
 | 2 | **Change a key on a schema with records.** Add, change and remove; the fill; reads wait during a fill; the fill resumes after a stop; another device fills when it applies the update. A schema moves from app-sent keys to computed keys by the same path | A schema with thousands of records gains a key, changes one, loses one; reads are exact after each; a read during the fill waits and then answers; the time of a fill is printed | Not started |
-| 3 | **The apps move, one at a time:** papercuts first (its keys fit as they are), then brain, Loom, routines, last-corp, lastseek. Each names its fields in its schema, stops sending values, is published, and is installed on the primary | Each app's own checks; the installed-apps gate; on the primary, each app's list commands before and after | Not started |
+| 3 | **The apps move, one at a time:** papercuts first (its keys fit as they are), then brain, Loom, routines, last-corp, lastseek. Each marks its fields in its schema, stops sending values, is published, and is installed on the primary | Each app's own checks; the installed-apps gate; on the primary, each app's list commands before and after | Not started |
 | 4 | **Remove the app-sent form and the sidecar** (section 7). Documents | No route, field or folder of either is left; the catch-up proofs pass without the lookups wait | Not started |
 
-Rules that bind the work: one definition of a recipe; no branch on the kind of database; no
+Rules that bind the work: one definition of typed order; no branch on the kind of database; no
 migration code (the fill and the rebuild are a rebuild of derived data from the records, and
 change no record); tests stay retired, so proof is the CI proof jobs; no local builds; nothing
 is removed from the node while an installed app still uses it.
@@ -187,8 +239,8 @@ is removed from the node while an installed app still uses it.
 - Whether every installed app's keys can be written as whole typed fields. Papercuts: yes.
   An app whose key holds a time as text in its own format needs that field typed as a time. Brain's `recent`, `by_status` and `by_design`, Loom's, last-corp's, lastseek's and
   routines' keys are not checked.
-- Whether a schema that gains a recipe stays the same schema for the schema service and the app
-  registry, or becomes a new definition that apps must publish.
+- Decided, no longer open: a schema that marks a field stays the same schema for the schema
+  service and the app registry (section 3, and decision 4 of section 8).
 - How long a fill takes on the primary's largest schema, which sets the wait of question B.
 - The size of the entries on disk and in a snapshot for the primary. The old index held the same
   entries until 2026-11-30, so this is a return to that size, not a new cost.

@@ -77,17 +77,12 @@ export interface Key {
 /** Every record under one hash. */
 export interface RangeAll {
   hash: string;
-  prefix?: never;
-  start?: never;
-  end?: never;
 }
 
 /** Ranges under one hash that start with prefix. */
 export interface RangePrefix {
   hash: string;
   prefix: string;
-  start?: never;
-  end?: never;
 }
 
 /** Ranges under one hash from start through end. */
@@ -95,18 +90,44 @@ export interface RangeBounds {
   hash: string;
   start: string;
   end: string;
-  prefix?: never;
 }
 
-/** One of the three range forms. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms. */
-export type Range = RangeAll | RangePrefix | RangeBounds;
+/** One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form. */
+export type OrderValue = string | number | boolean;
+
+/** Every record, in the order of a field marked as sorted. An empty object: a sorted field takes no hash. */
+export interface RangeSorted {
+  [key: string]: never;
+}
+
+/** A read through a field marked as an alternate key or as sorted: the records whose first order_by parts equal these typed values, one value for each part from the left. hash is the marked field's value as text; a sorted field takes no hash. */
+export interface RangeFieldPrefix {
+  hash?: string;
+  prefix: OrderValue[];
+}
+
+/** A read through a field marked as an alternate key or as sorted, from start up to end. Each is a list of typed values, one for each order_by part from the left. start is included and end is not, both in the key's own order: after a largest_first part, start is the larger value. Without end the read runs to the last record. */
+export interface RangeFieldFrom {
+  hash?: string;
+  start: OrderValue[];
+  end?: OrderValue[];
+}
+
+/** A read through a field marked as an alternate key or as sorted, from the first record up to end, which is not included. */
+export interface RangeFieldUntil {
+  hash?: string;
+  end: OrderValue[];
+}
+
+/** One of the range forms. The first three take text and serve the primary key and a named alternate key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms. */
+export type Range = RangeAll | RangePrefix | RangeBounds | RangeSorted | RangeFieldPrefix | RangeFieldFrom | RangeFieldUntil;
 
 /** A read by one key. A keyed read accepts limit 0. The page default is 100. A limit above 1000 is capped at 1000 and is not rejected. The cursor is URL-safe base64 with no padding. */
 export interface ReadByKey {
   database?: DatabaseName;
   schema: SchemaName;
   key: KeyInput;
-  /** Alternate key name. Omit it to use the primary key. */
+  /** The name of a named alternate key, or the name of a field marked as an alternate key or as sorted. Omit it to use the primary key. */
   via?: string;
   /** Page size. Omit it for 100. Values above 1000 are capped at 1000. Integer. Minimum 0. */
   limit?: number;
@@ -126,7 +147,7 @@ export interface ReadByRange {
   database?: DatabaseName;
   schema: SchemaName;
   range: Range;
-  /** Alternate key name. Omit it to use the primary key. */
+  /** The name of a named alternate key, or the name of a field marked as an alternate key or as sorted. Omit it to use the primary key. */
   via?: string;
   /** Page size. Omit it for 100. Values above 1000 are capped at 1000. Integer. Minimum 0. */
   limit?: number;
@@ -270,7 +291,7 @@ export interface FileLink {
 /** An alternate address, or null to clear that alternate on create or replace. */
 export type AlternateValue = null | KeyInput;
 
-/** Alternate key name to a key. Names come from the schema, so they are not listed here. A delete must send an empty object or omit the field; the node loads the stored alternates. */
+/** Named alternate key to its address. Names come from record_keys.alternates of the schema, so they are not listed here. A field marked as an alternate key or as sorted has no entry here: LastDB computes it from the record, and a write that names one is invalid_request. A delete must send an empty object or omit the field; the node loads the stored alternates. */
 export interface Alternates {
   [key: string]: AlternateValue;
 }

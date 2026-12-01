@@ -32,8 +32,9 @@ fn encode_alternates(
         let before = change.before.as_ref().filter(|record| record.is_live());
         let after = change.after.is_live().then_some(&change.after);
         for (name, def) in &defs.alternates {
-            let old = before.and_then(|record| record.alternates.get(name)?.as_ref());
-            let new = after.and_then(|record| record.alternates.get(name)?.as_ref());
+            let old = before.and_then(|record| record.alternate_address(schema, name));
+            let new = after.and_then(|record| record.alternate_address(schema, name));
+            let (old, new) = (old.as_ref(), new.as_ref());
             if old == new {
                 continue;
             }

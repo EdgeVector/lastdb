@@ -17,11 +17,13 @@ use crate::FieldValueType;
 use serde_json::{Map, Value};
 
 const KNOWN: &[&str] = &[
+    "alternate_key",
     "classifications",
     "declaration",
     "description",
     "hash",
     "interest_category",
+    "sorted",
     "type",
     "version",
 ];
@@ -35,6 +37,7 @@ struct FieldMaps {
     versions: Map<String, Value>,
     declarations: Map<String, Value>,
     hashes: Map<String, Value>,
+    keys: Map<String, Value>,
 }
 
 struct Expanded {
@@ -52,6 +55,7 @@ impl FieldMaps {
             ("field_versions", self.versions),
             ("field_declarations", self.declarations),
             ("field_hashes", self.hashes),
+            ("field_keys", self.keys),
         ] {
             if !map.is_empty() {
                 object.insert(key.to_owned(), Value::Object(map));
@@ -140,6 +144,14 @@ fn read_field(
     copy_present(spec, "version", &mut maps.versions, field);
     copy_present(spec, "declaration", &mut maps.declarations, field);
     copy_present(spec, "hash", &mut maps.hashes, field);
+    // The mark of a field: `alternate_key` or `sorted` (see `field_keys`).
+    let mark: Map<String, Value> = ["alternate_key", "sorted"]
+        .into_iter()
+        .filter_map(|prop| Some((prop.to_owned(), spec.get(prop)?.clone())))
+        .collect();
+    if !mark.is_empty() {
+        maps.keys.insert(field.to_owned(), Value::Object(mark));
+    }
     Ok(())
 }
 

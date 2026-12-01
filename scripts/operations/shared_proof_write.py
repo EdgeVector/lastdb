@@ -62,6 +62,32 @@ def prove_status_call(pub, writer, pending, first):
           f"published on the node that signed it; submission_status answers the same", flush=True)
 
 
+def through_note(node, note, database):
+    """The keys a node reads through the marked field `note`, or None while it cannot."""
+    read = v1.range_read(SCHEMA, {"hash": note}, via="note", database=database)
+    status, reply = node.post("/v1/read", {"reads": [read]})
+    page = (reply.get("results") or [{}])[0] if status == 200 else {}
+    return [row["key"]["hash"] for row in page["records"]] if "records" in page else None
+
+
+def prove_marked_field(pub, writer, nodes, wait):
+    """2a. A proposal carries no key value; the owner's accept computes the entry; every node reads by it."""
+    database = pub.db
+    for node in nodes:
+        wait(f"{node.name} to read the published record through the marked field",
+             lambda n=node: through_note(n, "by the plain call", database) == ["direct"])
+        require(through_note(node, "applied", database) == ["owner-direct"],
+                f"{node.name} does not read the owner's record through the marked field")
+    for node in (pub, writer):
+        sent = v1.create_item(SCHEMA, {"hash": "sent"}, {"id": "sent", "note": "sent"}, database=database)
+        sent["alternates"] = {"note": {"hash": "sent", "range": "sent"}}
+        status, reply = node.post("/v1/write", {"mutations": [sent]})
+        message = (reply.get("error") or {}).get("message", "")
+        require(status == 400 and "marked as an alternate key" in message,
+                f"{node.name}: a write that sends a value for a marked field: HTTP {status} {reply!r}")
+    return len(nodes)
+
+
 def prove_write(pub, writer, reader, nodes, wait):
     """2. The plain write call applies, proposes or refuses by the grants; `change` answers the same."""
     database = pub.db
@@ -81,6 +107,7 @@ def prove_write(pub, writer, reader, nodes, wait):
     row = pub.row("direct")
     require(held(row["record"]).get("note") == "by the plain call", f"the published record differs: {row!r}")
     prove_status_call(pub, writer, pending, first)
+    marked = prove_marked_field(pub, writer, nodes, wait)
     # Two mutations cannot be one proposal: refused, with the reason, and nothing is signed.
     items = [v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": "two"}, database=database)
              for key in ("two-a", "two-b")]
@@ -102,4 +129,7 @@ def prove_write(pub, writer, reader, nodes, wait):
         wait(f"{node.name} to hold the record of the change call", lambda n=node: n.row("change"))
     print("2. the plain write call by permission: owner 200 applied; write member 202 pending, published "
           f"on {len(nodes)} nodes; two mutations 400; read member 403; change answers the same {shown}", flush=True)
+    print(f"2a. `note` is a field marked as an alternate key: the proposal carried no key value, the owner's accept "
+          f"computed the entry, and {marked} nodes read the record through the field; a write that sends a value "
+          "for it is refused with the reason on the owner and on the member", flush=True)
     return pending

@@ -53,8 +53,7 @@ impl QueryExecutor {
                 .collect::<Result<Vec<_>, _>>()?;
             for (e, r) in entries.iter().zip(store.read_records(&addrs).await?) {
                 if !r.is_some_and(|r| {
-                    r.is_live()
-                        && r.alternates.get(name).and_then(Option::as_ref) == Some(&e.matched)
+                    r.is_live() && r.alternate_address(&schema, name).as_ref() == Some(&e.matched)
                 }) {
                     return Err(alternate_keys::invalid(
                         "alternate count found an entry without its current primary record",
@@ -171,7 +170,7 @@ impl QueryExecutor {
         let has_more = entries.len() > limit;
         entries.truncate(limit);
         let records = self.primary_records(query, &entries).await?;
-        check_entries(&entries, &records, &name)?;
+        check_entries(&schema, &entries, &records, &name)?;
         let resume = entries.last().cloned();
         Ok(Some(CheckedEntries {
             entries,
@@ -254,6 +253,7 @@ pub(super) struct CheckedEntries {
 
 /// An alternate entry is a link; the primary record is the truth.
 fn check_entries(
+    schema: &Schema,
     entries: &[AlternateEntry],
     records: &HashMap<KeyValue, Arc<StoredRecord>>,
     name: &str,
@@ -266,7 +266,7 @@ fn check_entries(
                 records.len()
             ))
         })?;
-        if rec.alternates.get(name).and_then(Option::as_ref) != Some(&e.matched) {
+        if rec.alternate_address(schema, name).as_ref() != Some(&e.matched) {
             return Err(alternate_keys::invalid(
                 "alternate entry does not match its primary record",
             ));
