@@ -1,3 +1,4 @@
+# Built on a PR so that a macOS bundle of this tree exists for the DEV clear proof (not for merge).
 name: Nightly LastDB release
 
 on:
