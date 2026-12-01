@@ -1,0 +1,67 @@
+name: Shared notes developer walkthrough
+on:
+  push:
+    branches: [review/sharing-app-workflow-20261201]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  notes:
+    name: Develop a shared app on ephemeral macOS
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Get the verified package for LastDB 2071
+        uses: actions/download-artifact@v8
+        with:
+          name: stable-bundles-46746534721-aarch64-apple-darwin
+          path: ${{ runner.temp }}/package
+          run-id: 46746534721
+          github-token: ${{ github.token }}
+      - name: Choose the released pair if available, or the merged candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir stable candidate
+          curl -fsSL --retry 2 'https://github.com/EdgeVector/homebrew-lastdb/releases/download/v0.23.62/lastdb-aarch64-apple-darwin.tar.gz' -o stable.tar.gz
+          echo "e207e6d2c9c49d8e3170097a394bc2ce0133561bfaea72314d554158f8d65c7f  stable.tar.gz" | shasum -a 256 -c -
+          tar -xzf stable.tar.gz -C stable
+          if stable/lastdb dev --help >stable-help 2>&1 && grep -q 'up,status' stable-help; then
+            cli="$RUNNER_TEMP/stable/lastdb"
+            echo 'Formula v0.23.62 provides dev.' | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            head -4 stable-help
+            echo 'Formula v0.23.62 did not expose the dev session commands. Using the package from the accepted #2071 tree.' | tee -a "$GITHUB_STEP_SUMMARY"
+            tar -xzf package/lastdb-aarch64-apple-darwin.tar.gz -C candidate
+            cli="$RUNNER_TEMP/candidate/lastdb"
+          fi
+          echo "REVIEW_CLI=$cli" >> "$GITHUB_ENV"
+          "$cli" dev --help
+      - name: Install the app SDK into a fresh project
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd lastdb_app_sdk
+          npm ci --no-audit --no-fund
+          npm run build
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" >/dev/null
+          mkdir "$RUNNER_TEMP/notes-app"
+          cd "$RUNNER_TEMP/notes-app"
+          npm init --yes >/dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/lastdb-app-sdk-*.tgz
+          cp "$GITHUB_WORKSPACE/examples/shared-notes-review/notes.mjs" .
+      - name: Use the same app across four member nodes
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          export HOME
+          HOME=$(mktemp -d /tmp/snotes.XXXXXX)
+          export REVIEW_SCRIPTS="$GITHUB_WORKSPACE/scripts"
+          cd "$RUNNER_TEMP/notes-app"
+          python3 "$GITHUB_WORKSPACE/examples/shared-notes-review/walkthrough.py"
