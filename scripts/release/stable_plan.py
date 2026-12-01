@@ -88,8 +88,29 @@ def listed_apps(api_version):
 
 
 def app_sources():
-    listed = listed_apps(surface()["app_api_version"])
-    return {app: listed.get(app) or api(f"repos/EdgeVector/{app}/commits/main")["sha"] for app in APPS}
+    """Freeze each app at a listed commit that declares dependencies, else main tip.
+
+    `lastdb app publish --prepare` requires manifest `dependencies`. Older signed
+    listings omit that field, so they cannot be re-declared; use main until a
+    listing that carries `dependencies` is published.
+    """
+    api_version = surface()["app_api_version"]
+    listed = listed_apps(api_version)
+    try:
+        rows = catalog(api_version).get("apps", [])
+    except HTTPError as error:
+        if error.code not in (403, 404):
+            raise
+        rows = []
+    result = {}
+    for app in APPS:
+        sha = listed.get(app)
+        if sha is not None:
+            row = next((item for item in rows if item.get("app_id") == app and item.get("sha") == sha), None)
+            if not isinstance((row or {}).get("dependencies"), list):
+                sha = None
+        result[app] = sha or api(f"repos/EdgeVector/{app}/commits/main")["sha"]
+    return result
 
 
 def installed_app_sources(current):
