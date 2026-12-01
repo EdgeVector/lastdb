@@ -193,7 +193,7 @@ class Device:
     def start(self):
         self.node.start()
         registry = json.loads((self.node.home / "databases" / "registry.json").read_text())
-        self.database = registry["owner"]["id"]
+        self.database = registry.get("default_id") or registry["owner"]["id"]
 
     def stop(self):
         self.node.stop()

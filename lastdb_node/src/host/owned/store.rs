@@ -9,9 +9,10 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
-use super::{ensure_free, validate_create, Entry, Kind, OwnedError, Tables};
+use super::{ensure_free, validate_create, Entry, OwnedError, ReadKey, Tables};
 use crate::host::databases;
 use crate::profile::PublicationSpec;
+use crate::share_link::OpenedLink;
 
 /// Domain for owned-database content keys. Personal uses the node seed through
 /// `E2eKeys::from_ed25519_seed`. Publication homes use a different salt.
@@ -22,7 +23,6 @@ pub(crate) struct CreateArgs<'a> {
     pub name: &'a str,
     pub spec: Option<PublicationSpec>,
     pub source: Source,
-    pub reserved_ids: &'a [String],
 }
 
 /// Where the id of a new database comes from.
@@ -47,14 +47,6 @@ impl Tables {
         self.creating.lock().await
     }
 
-    pub(crate) fn claims(&self, id: &str, name: Option<&str>) -> Result<bool, OwnedError> {
-        let state = self.read()?;
-        let claimed = |entry: &Entry| {
-            entry.id == id || name.is_some_and(|wanted| entry.name.as_deref() == Some(wanted))
-        };
-        Ok(state.rows.iter().any(claimed))
-    }
-
     pub(crate) async fn create(
         &self,
         _creating: &tokio::sync::MutexGuard<'_, ()>,
@@ -67,8 +59,9 @@ impl Tables {
         let entry = Entry {
             id,
             name: Some(args.name.to_owned()),
-            kind: Kind::Shareable,
+            read_key: ReadKey::Derived,
             spec: args.spec,
+            relay: None,
         };
         if !matches!(args.source, Source::Fresh) {
             let state = self.read()?;
@@ -81,13 +74,91 @@ impl Tables {
             }
             ensure_free(&state, args.name)?;
         }
-        if args.reserved_ids.contains(&entry.id) {
-            return Err(OwnedError::AlreadyRegistered);
-        }
         if let Some((seed, salt)) = &birth {
             mint_birth(&entry.id, seed, *salt).map_err(|_| OwnedError::Unavailable)?;
         }
         self.create_registered(host, entry).await
+    }
+
+    pub(crate) async fn accept(
+        &self,
+        _creating: &tokio::sync::MutexGuard<'_, ()>,
+        host: &crate::host::Host,
+        raw_link: &str,
+        opened: &OpenedLink,
+        name: Option<&str>,
+    ) -> Result<Entry, OwnedError> {
+        if let Some(name) = name {
+            if !crate::profile::valid_database_name(name) {
+                return Err(OwnedError::InvalidName);
+            }
+        }
+        let entry = self.register_link(&host.home, raw_link, opened, name)?;
+        let opening = databases::Entry::of_registry(&host.home, &entry, true)
+            .map_err(|_| OwnedError::Unavailable)?;
+        host.databases.wait(opening, databases::NOT_ASKED);
+        if let crate::log_sync::Waited::Failed(error) =
+            crate::log_sync::open_waiting(host, &entry.id).await
+        {
+            tracing::warn!(target: "lastdbd::boot", id = %entry.id, %error, "a received database did not open");
+            return Err(OwnedError::Unavailable);
+        }
+        crate::log_sync::wake_loop();
+        Ok(entry)
+    }
+
+    fn register_link(
+        &self,
+        home: &Path,
+        raw_link: &str,
+        opened: &OpenedLink,
+        name: Option<&str>,
+    ) -> Result<Entry, OwnedError> {
+        let id = opened.database_id();
+        let owner = opened.publisher_hex();
+        let key_hex = fold_db::hex::hex_lower(opened.content_key());
+        let mut state = self.write()?;
+        if name.is_some_and(|wanted| {
+            state
+                .rows
+                .iter()
+                .any(|row| row.id != id && row.name.as_deref() == Some(wanted))
+        }) {
+            return Err(OwnedError::SelectorInUse);
+        }
+        if let Some(existing) = state.rows.iter().find(|row| row.id == id) {
+            return match &existing.read_key {
+                ReadKey::Given {
+                    key: existing_key,
+                    owner: existing_owner,
+                    ..
+                } if existing_key == &key_hex
+                    && existing_owner == owner
+                    && (name.is_none() || name == existing.name.as_deref()) =>
+                {
+                    Ok(existing.clone())
+                }
+                _ => Err(OwnedError::SelectorInUse),
+            };
+        }
+        let binding = database_policy::SpecBinding::whole_database();
+        let entry = Entry {
+            id: id.to_owned(),
+            name: name.map(str::to_owned),
+            read_key: ReadKey::Given {
+                key: key_hex,
+                owner: owner.to_owned(),
+                link: raw_link.to_owned(),
+            },
+            spec: Some(PublicationSpec {
+                name: binding.name().to_owned(),
+                version: binding.version(),
+            }),
+            relay: None,
+        };
+        self.commit_entry(home, &mut state, entry.clone())
+            .map_err(|error| error.kind)?;
+        Ok(entry)
     }
 
     fn resolve_source(
@@ -127,7 +198,8 @@ impl Tables {
         if host.databases.get(id).is_some() {
             return Err(OwnedError::AlreadyRegistered);
         }
-        let opening = databases::Entry::of_registry(home, &entry, true);
+        let opening = databases::Entry::of_registry(home, &entry, true)
+            .map_err(|_| OwnedError::Unavailable)?;
         // This device joins a database another device made: it does not hold the birth. The
         // row is written, and the store opens once the relay gives the birth.
         if !opening.holds_birth(home) {

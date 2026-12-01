@@ -86,7 +86,6 @@ use super::record_files as files;
 use super::relay::RelayClient;
 use crate::host::cloud_sync::is_payment_refusal;
 use crate::host::Host;
-use crate::registered_share::RegisteredShare;
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use mutation_log::{EntryHash, StreamHead};
 
@@ -162,11 +161,11 @@ pub(super) fn normalize_error(error: &str) -> String {
     }
 }
 
-/// Whether the store of the registered database `share` holds its birth.
-pub(crate) async fn holds_birth(host: &Host, share: &RegisteredShare) -> bool {
-    match crate::registered_share::receiver_store(host, &share.id) {
-        Ok(store) => matches!(cited::birth(&store).await, Ok(Some(_))),
-        Err(_) => false,
+/// Whether the store of the registered database `id` holds its birth.
+pub(crate) async fn holds_birth(host: &Host, id: &str) -> bool {
+    match host.databases.get(id) {
+        Some(database) => matches!(cited::birth(&database.store).await, Ok(Some(_))),
+        None => false,
     }
 }
 

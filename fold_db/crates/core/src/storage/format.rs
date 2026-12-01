@@ -1,4 +1,4 @@
-//! Product-owned definitions of the format 15 whole-record home.
+//! Product-owned definitions of the format 16 whole-record home.
 
 pub(crate) mod metadata;
 pub(crate) mod records;
@@ -19,8 +19,8 @@ use lastdb_model::record_space::RECORD_PREFIX;
 use lastdb_model::record_value::MAX_RECORD_BYTES;
 use serde::{Deserialize, Serialize};
 
-pub const HOME_FORMAT: u32 = 15;
-pub const RECORD_NODE_BYTES: &[u8] = b"format=15\nhome=disk-run\ncas=disk-cas\n";
+pub const HOME_FORMAT: u32 = 16;
+pub const RECORD_NODE_BYTES: &[u8] = b"format=16\nhome=disk-run\ncas=disk-cas\n";
 pub const RETIRED_SHARED_NODE_BYTES: &[u8] =
     b"format=15\nhome=disk-run\ncas=disk-cas\nscope=shared\n";
 pub const RETIRED_SHARED_DIR: &str = "disk-private";

@@ -93,7 +93,7 @@ def install_service(device, cli, relay_url):
     launchctl("bootout", f"gui/{os.getuid()}/{UPDATE_CHECK}")
     device.node.socket = device.node.home / "data" / "folddb.sock"
     registry = json.loads((device.node.home / "databases" / "registry.json").read_text())
-    device.database = registry["owner"]["id"]
+    device.database = registry.get("default_id") or registry["owner"]["id"]
 
 
 def remove_service(home):

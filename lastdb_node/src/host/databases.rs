@@ -73,13 +73,38 @@ pub(crate) struct Entry {
 
 impl Entry {
     /// The entry of the database of the registry row `row`, which is not the default one.
-    pub(crate) fn of_registry(home: &Path, row: &owned::Entry, may_be_new: bool) -> Self {
-        Self {
-            id: row.id.clone(),
-            folder: owned::Tables::data_dir(home, &row.id),
-            keys: KeySource::SeedAndId,
-            captures: Captures::Always,
-            may_be_new,
+    pub(crate) fn of_registry(
+        home: &Path,
+        row: &owned::Entry,
+        may_be_new: bool,
+    ) -> Result<Self, String> {
+        match &row.read_key {
+            owned::ReadKey::Derived => Ok(Self {
+                id: row.id.clone(),
+                folder: owned::Tables::data_dir(home, &row.id),
+                keys: KeySource::SeedAndId,
+                captures: Captures::Always,
+                may_be_new,
+            }),
+            owned::ReadKey::Given { key, owner, .. } => {
+                let decoded_key = fold_db::hex::hex_decode_array::<32>(key)
+                    .ok_or_else(|| format!("database {} has an invalid read key", row.id))?;
+                let decoded_owner = NodeKey::from_hex(owner)
+                    .map_err(|_| format!("database {} has an invalid owner", row.id))?;
+                Ok(Self {
+                    id: row.id.clone(),
+                    folder: home
+                        .join("received-databases")
+                        .join(&row.id)
+                        .join("replica"),
+                    keys: KeySource::Link {
+                        key: Zeroizing::new(decoded_key),
+                        owner: decoded_owner,
+                    },
+                    captures: Captures::Always,
+                    may_be_new,
+                })
+            }
         }
     }
 }
@@ -281,38 +306,25 @@ pub(crate) async fn open(
 /// One database the registries name: its id, and its entry or why it has none.
 pub(crate) type Listed = (String, Result<Entry, String>);
 
-/// Each database the registries of `home` name, the default one first, and why the received
-/// databases could not be listed, when they could not. `default_sent`: something sends the
-/// spool of the default database.
-pub(crate) fn entries(
-    home: &Path,
-    registry: &owned::Tables,
-    default_sent: bool,
-) -> (Vec<Listed>, Option<String>) {
+/// Each database the registry of `home` names, the default one first. `default_sent`:
+/// something sends the spool of the default database.
+pub(crate) fn entries(home: &Path, registry: &owned::Tables, default_sent: bool) -> Vec<Listed> {
     let default_id = registry.default_id();
     let mut listed = Vec::new();
     for row in registry.rows() {
         let entry = if row.id == default_id {
-            Entry {
+            Ok(Entry {
                 id: row.id.clone(),
                 folder: home.join("data"),
                 keys: KeySource::NodeSeed,
                 captures: Captures::WhenSent { sent: default_sent },
                 may_be_new: true,
-            }
+            })
         } else {
-            Entry::of_registry(home, &row, false)
+            let may_be_new = matches!(row.read_key, owned::ReadKey::Given { .. });
+            Entry::of_registry(home, &row, may_be_new)
         };
-        listed.push((row.id, Ok(entry)));
+        listed.push((row.id, entry));
     }
-    match crate::registered_share::entries(home) {
-        Ok(received) => {
-            listed.extend(received);
-            (listed, None)
-        }
-        Err(error) => (
-            listed,
-            Some(format!("the received databases cannot be listed: {error}")),
-        ),
-    }
+    listed
 }
