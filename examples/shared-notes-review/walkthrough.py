@@ -60,6 +60,21 @@ def walkthrough():
         raise RuntimeError(response.stderr[-1200:])
     before = json.loads(dev("status", "--json").stdout)
     record("Nodes", [(n["name"], n["role"], n["running"]) for n in before["nodes"]])
+    checkout = next(Path(before["directory"]).glob("people-*/client/index.mjs"))
+    code = """
+const {peopleClient} = await import(process.argv[1]);
+try {
+  const options = {dataDir: process.env.LASTDB_HOME};
+  if (process.argv[2]) options.peoplePath = process.argv[2];
+  const circles = await peopleClient(options).listCircles();
+  console.log('Listed circles: ' + circles.length);
+} catch(e) { console.log((e.code||e.name) + ': ' + e.message); }
+"""
+    js = ["node","--input-type=module","-e",code,checkout.as_uri()]
+    record("People client with its default command",dev("exec","owner","--",*js).stdout.strip())
+    people = str(checkout.parents[1] / "src/people")
+    proxy = 'export LASTDB_SOCKET_PATH="$(dirname "$LASTDB_SOCKET_PATH")/apps.sock" LASTDB_APP=people LASTDB_APP_DATA="$LASTDB_APPS_ROOT/people/data"; exec "$@"'
+    record("People client with explicit preset executable",dev("exec","owner","--","sh","-c",proxy,"people",*js,people).stdout.strip())
     identity = dev("exec", "writer", "--", "sh", "-c", 'basename "$LASTDB_SOCKET_PATH"; echo "${LASTDB_APP:-unset}"')
     record("Default exec socket and app identity", identity.stdout.strip().splitlines())
     record("Restricted app before registration", summarize(app("reader","show","offline",scoped=True)))
