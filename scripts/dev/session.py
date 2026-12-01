@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import hashlib
 import re
+import tempfile
 import sys
 
 
@@ -20,7 +21,7 @@ def node_environment(home, relay):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("LASTDB_", "FOLDDB_", "EXEMEM_", "LAST_STACK_", "BRAIN_", "FKANBAN_"))}
     env.update(LASTDB_HOME=str(home), LASTDB_DEV_ACTIVE="1", LASTDB_DEV_LOCAL_RELAY="1",
-               LASTDB_APPS_ROOT=str(home / "apps"), LASTDB_RELAY_URL=relay)
+               LASTDB_APPS_ROOT=str(home.parent / "apps" / home.name), LASTDB_RELAY_URL=relay)
     return env
 
 
@@ -29,6 +30,29 @@ def ready_node(home):
         return bool(socket_request(owner_socket(home), "/api/version"))
     except (OSError, ValueError, RuntimeError, http.client.HTTPException):
         return False
+
+
+PEOPLE_PRESET_REVISION = "c65f490099f64fb8ef42bd1bde0a035cb7088cd2"
+
+
+def people_source(directory, explicit):
+    """Prefer the developer's checkout or install. Fetch the SDK's pinned preset once."""
+    installed = Path(os.environ.get("LASTDB_APPS_ROOT", Path.home() / ".local/share/lastdb-apps")) / "people/current/source"
+    source = (explicit or installed).resolve()
+    if explicit or all((source / "client" / name).is_file() for name in ("dev-org.json", "dev_org.py")):
+        return source
+    cached = directory / ("people-" + PEOPLE_PRESET_REVISION)
+    if cached.exists():
+        return cached
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        checkout = Path(staging) / "source"
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        git = ["git", "-C", str(checkout)]
+        subprocess.run([*git, "fetch", "-q", "--depth=1", "https://github.com/EdgeVector/people.git",
+                        PEOPLE_PRESET_REVISION], check=True, timeout=120)
+        subprocess.run([*git, "checkout", "-q", "--detach", PEOPLE_PRESET_REVISION], check=True)
+        checkout.rename(cached)
+    return cached
 
 
 class Session:

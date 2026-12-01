@@ -132,8 +132,12 @@ fn content_key(
     }
 }
 
-/// Mint the token for one database from local credentials only.
-pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueError> {
+/// Local development uses the development environment on the existing wire format.
+/// Hosted links still verify the saved connection against this home's identity.
+fn link_environment(host: &Host, account_id: &AccountId) -> Result<ShareEnvironment, IssueError> {
+    if crate::cloud::local_development_relay() {
+        return Ok(ShareEnvironment::Dev);
+    }
     let creds = match load_verified_cloud_credentials(&host.home) {
         Ok(Some(creds)) => creds,
         Ok(None) => return Err(IssueError::cloud_connection()),
@@ -142,18 +146,22 @@ pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueErr
             return Err(IssueError::cloud_connection());
         }
     };
-    let account_id = AccountId::try_from(host.user_hash.clone())
-        .map_err(|_| IssueError::unavailable("node account id is unavailable"))?;
     if let Some(conn) = &creds.connection {
-        if conn.account_id != account_id {
+        if &conn.account_id != account_id {
             return Err(IssueError::unavailable(
                 "saved cloud connection account does not match this home's identity",
             ));
         }
     }
-    let environment = ShareEnvironment::parse(creds.env.as_str()).map_err(|_| {
-        IssueError::unavailable("saved cloud environment is not a share environment")
-    })?;
+    ShareEnvironment::parse(creds.env.as_str())
+        .map_err(|_| IssueError::unavailable("saved cloud environment is not a share environment"))
+}
+
+/// Mint the token from this publisher's database and identity.
+pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueError> {
+    let account_id = AccountId::try_from(host.user_hash.clone())
+        .map_err(|_| IssueError::unavailable("node account id is unavailable"))?;
+    let environment = link_environment(host, &account_id)?;
     let publisher = Digest::try_from(fold_db::hex::hex_lower(host.keypair.public_key_bytes()))
         .map_err(|_| IssueError::unavailable("node key is not a publisher key"))?;
     let device = crate::device_identity::device_id(&host.home)

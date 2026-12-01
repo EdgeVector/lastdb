@@ -24,8 +24,10 @@ def main():
         # Reload after taking the lock, since another command can have completed setup.
         session = Session(cli, args.session)
         if args.action == "up":
-            source = args.people_source or Path(os.environ.get("LASTDB_APPS_ROOT", Path.home() / ".local/share/lastdb-apps")) / "people/current/source"
-            session.configure(args.preset, source.resolve())
+            source = Path(session.state.get("people", session.root))
+            if args.preset == "org" and not session.state:
+                source = people_source(session.root, args.people_source)
+            session.configure(args.preset, source)
             session.start_relay()
             for name in session.state["nodes"]:
                 session.start_node(name)

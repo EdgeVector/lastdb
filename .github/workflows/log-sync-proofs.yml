@@ -379,7 +379,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: EdgeVector/people
-          ref: a0ab29c70de71ca79d47a1836e8cf77c10e57ee8
+          ref: c65f490099f64fb8ef42bd1bde0a035cb7088cd2
           path: people-preset
           persist-credentials: false
       - name: Run the developer Org, offline publication and resume
