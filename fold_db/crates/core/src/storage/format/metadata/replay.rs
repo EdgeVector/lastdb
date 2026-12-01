@@ -65,10 +65,8 @@ pub(crate) struct SchemaReplayDrop<'a> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SavedReplayFields {
     pub(crate) fields: BTreeMap<String, Value>,
-    /// Named-key values that an older build saved; read and dropped.
     #[serde(default, rename = "alternates", skip_serializing)]
-    #[allow(dead_code)]
-    pub(crate) old_alternates: lastdb_model::record_value::DroppedOnRead,
+    pub(crate) _old_alternates: lastdb_model::record_value::DroppedOnRead,
     pub(crate) writer: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) created_by: Option<String>,

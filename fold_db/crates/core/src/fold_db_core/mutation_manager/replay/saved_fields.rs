@@ -46,7 +46,7 @@ pub(super) fn saved_from_mutation(
         .or_else(|| Some(writer.clone()));
     Ok(SavedReplayFields {
         fields,
-        old_alternates: DroppedOnRead,
+        _old_alternates: DroppedOnRead,
         writer,
         created_by,
         meta: replacement_metadata(mutation),
@@ -61,7 +61,7 @@ pub(super) fn saved_from_live(live: &StoredRecord, fallback_writer: &str) -> Sav
         .unwrap_or_else(|| fallback_writer.to_owned());
     SavedReplayFields {
         fields: live.fields.clone(),
-        old_alternates: DroppedOnRead,
+        _old_alternates: DroppedOnRead,
         writer,
         created_by: live.created_by.clone(),
         meta: live
