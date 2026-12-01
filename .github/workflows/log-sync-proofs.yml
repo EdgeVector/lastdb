@@ -655,6 +655,7 @@ jobs:
           mkdir -p "$OUT"
           python3 scripts/operations/home_copy_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --relay-bin "$PWD/target/debug/reference_relay" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - uses: actions/upload-artifact@v7
         if: always()

@@ -20,6 +20,12 @@ _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "release")]
 from benchmarks.node import Node  # noqa: E402
 from harness import append_step_summary  # noqa: E402
+from personal_proof_cleanup import cleanup_owned  # noqa: E402
+from personal_proof_nodes import Device, Relay, wait  # noqa: E402
+from existing_home_proof import snapshots_on  # noqa: E402
+import argparse as _argparse  # noqa: E402
+import shutil
+import time
 from record_runs import require  # noqa: E402
 import upgrade_proof  # noqa: E402
 import v1_records as v1  # noqa: E402
@@ -47,33 +53,33 @@ def text(rng, size):
     return " ".join(out)
 
 
-def seed(node, files):
+def seed(node, files, small=SMALL, per_small=PER_SMALL, big=BIG, nfiles=20):
     rng = random.Random(8)
     marks = {"tag": {"alternate_key": True}}
     total = 0
-    for s in range(SMALL):
+    for s in range(small):
         app = f"copy{s:03d}"
         declare(node, app, "Item", ["id", "title", "tag"], marks, hash_range=(s % 5 == 0))
         items = []
-        for n in range(PER_SMALL):
+        for n in range(per_small):
             key = {"hash": f"k{n:04d}"} | ({"range": f"r{n % 7}"} if s % 5 == 0 else {})
             items.append(v1.create_item(f"{app}/Item", key, {"id": f"k{n}", "title": text(rng, 40), "tag": f"t{n % 9}"}))
         for i in range(0, len(items), 100):
             v1.write_items(node, items[i:i + 100])
         total += len(items)
     declare(node, "copybig", "Note", ["id", "body", "tag"], marks)
-    for i in range(0, BIG, 50):
+    for i in range(0, big, 50):
         v1.write_items(node, [v1.create_item("copybig/Note", {"hash": f"n{n:05d}"},
                                              {"id": f"n{n}", "body": text(rng, rng.randint(2_000, 20_000)), "tag": f"t{n % 20}"})
-                              for n in range(i, min(i + 50, BIG))])
+                              for n in range(i, min(i + 50, big))])
     declare(node, "copyfile", "Doc", ["id", "tag"])
-    for n in range(20):
+    for n in range(nfiles):
         path = files / f"source-{n}.bin"
         path.write_bytes(os.urandom(50_000 + n))
         v1.write_items(node, [v1.create_item("copyfile/Doc", {"hash": f"d{n}"}, {"id": f"d{n}", "tag": "f"},
                                              file={"path": str(path), "name": f"doc{n}.bin",
                                                    "media_type": "application/octet-stream"})])
-    return total + BIG + 20
+    return total + big + nfiles
 
 
 def copy(source, target, mode, files, report):
@@ -89,6 +95,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     for name in ("daemon", "cli", "revision"):
         parser.add_argument(f"--{name}", required=True)
+    parser.add_argument("--relay-bin", required=True)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix="home-copy-"))
@@ -128,7 +135,95 @@ def main():
             f"{first['seconds']} s ({first.get('records_per_second')} records/s). Verify equal, second copy wrote "
             f"nothing, equal after a restart ({check['seconds']} s to verify).\n")
     print(line, flush=True)
-    append_step_summary("## Home copy of step 8.6 on two real nodes\n" + line)
+    cloud = cloud_first_start(args, previous, work)
+    append_step_summary("## Home copy of step 8.6 on two real nodes\n" + line + cloud + "\n")
+
+
+PLACEHOLDER_KEY = "em_" + "ab" * 24
+
+
+def relay_streams(relay, database):
+    """Every stream the relay holds of one database: `author/device` -> its entries."""
+    found = {}
+    for directory in sorted((relay.data / "logs" / database).glob("*/*")):
+        if directory.is_dir():
+            found[f"{directory.parent.name[:8]}/{directory.name[:8]}"] = len(relay.stream_entries(
+                database, directory.name))
+    return found
+
+
+def cloud_first_start(args, previous, work):
+    """The owner's build backs up to a relay; the same identity continues on a new home of the build under test."""
+    relay = Relay(Path(args.relay_bin), args.output)
+    relay.start()
+    old_args = _argparse.Namespace(daemon=str(previous["daemon"]), cli=str(previous["cli"]),
+                                   revision=previous["source_git_oid"])
+    old = Device("old-owner", old_args, args.output, relay)
+    old.node.version_marker = previous["version"]
+    new = Device("new-owner", args, args.output, relay)
+    third = Device("third-from-phrase", args, args.output, relay)
+    try:
+        phrase = old.init()
+        old.run(["--data-dir", str(old.node.home), "backup", "connect", "--existing", "--env", "dev",
+                 "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY)
+        old.start()
+        media = work / "cloud-media"
+        media.mkdir(mode=0o700)
+        records = seed(old.node, media, small=20, per_small=50, big=300, nfiles=3)
+        wait("the old build to upload every write", old.synced_up, seconds=600)
+        old.snapshot_now()
+        require(snapshots_on(relay, old.database) == 1, "the old build's snapshot is not on the relay")
+        before = relay_streams(relay, old.database)
+        print(f"C1. the old build ({previous['version']}) holds {records} records, backed up to the relay under "
+              f"its own sealing: streams {before}, snapshots {snapshots_on(relay, old.database)}", flush=True)
+        # The same identity on a new home. No relay while the records are copied.
+        new.node.home.mkdir(mode=0o700)
+        shutil.copy2(old.node.home / "identity.key", new.node.home / "identity.key")
+        new.node.environment.pop("LASTDB_RELAY_URL")
+        new.start()
+        require(new.database == old.database, "the new home has another default database id")
+        files = work / "cloud-files"
+        copied = copy(old.node, new.node, "copy", files, work / "cloud-copy.json")
+        copy(old.node, new.node, "verify", files, work / "cloud-verify.json")
+        new.stop()
+        print(f"C2. copied {copied['records_copied']} records to a new home with the same identity, "
+              f"database {new.database[:12]}, no relay", flush=True)
+        new.run(["--data-dir", str(new.node.home), "backup", "connect", "--existing", "--env", "dev",
+                 "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY)
+        started = time.monotonic()
+        new.point_at(relay.url)
+        print(f"C3. the new build started on the new home with the relay and the same account "
+              f"({time.monotonic() - started:.1f} s to serve)", flush=True)
+        seen = {}
+        deadline = time.monotonic() + 240
+        while time.monotonic() < deadline:
+            sync = new.sync_status()
+            mark = new.log_dir() / "restore-pending"
+            seen = {"seconds": round(time.monotonic() - started, 1), "mark": mark.read_text()[:300] if mark.exists() else None,
+                    "spool": new.spool_state(), "snapshot_last": (new.log_dir() / "snapshot-last.json").exists(),
+                    "error": sync.get("last_error") if isinstance(sync, dict) else sync}
+            if seen["snapshot_last"] and new.synced_up():
+                break
+            time.sleep(2)
+        print(f"C4. observed on the new home: {json.dumps(seen, default=str)}", flush=True)
+        for line in new.warnings(all_lines=True)[:40]:
+            print("    node.log: " + line[:300], flush=True)
+        after = relay_streams(relay, new.database)
+        print(f"C5. the relay now holds streams {after}, snapshots {snapshots_on(relay, new.database)}; "
+              f"before it held {before}; old device {old.device_id()[:8]}, new device {new.device_id()[:8]}", flush=True)
+        for line in new.entries():
+            print("    " + line[:600], flush=True)
+        require(seen.get("snapshot_last") and new.synced_up(), "the new home did not publish its first snapshot "
+                "and upload its entries with the old streams on the relay")
+        third.restore(phrase)
+        third.start()
+        verified = copy(new.node, third.node, "verify", work / "third-files", work / "third-verify.json")
+        print(f"C6. a third home restored from the phrase alone equals the new home: {verified['records_total']} "
+              "records, every record read equal", flush=True)
+        return (f"Cloud first start: old streams {before}; after the new home's start {after}; first snapshot "
+                f"published after {seen['seconds']} s; a restore from the phrase equals the new home.")
+    finally:
+        cleanup_owned((third, new, old), (relay,))
 
 
 if __name__ == "__main__":

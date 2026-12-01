@@ -26,7 +26,7 @@ before the owner says so.
 | Installed apps and receipts | Stay where they are (`~/.local/share/lastdb-apps`, outside the home) |
 | `programs/`, `current`, `previous`, `upgrade/` | Inside the home. The new home gets its own from `lastdb service install` (below). Copy only `upgrade/config.toml` |
 | Sockets, `ops-history/`, `log-sync/`, `*.restore`, `local/alt-keys/` | Made again or dropped. The old alternate-key sidecar is not read by the new build |
-| Other databases (shared or received) | Not copied. The plan step lists them. If there are any: STOP, see "To decide" |
+| Other databases | None: the owner's home holds only the default database (registry: 0 owned, 0 received). The script copies only the default database and `plan` prints a warning if another exists |
 | Records with an inline file | Not copyable: a read gives only the checksum. The script stops at the first one. If there are any: STOP |
 | Schema retention (TTL) | Not copied. Written records get a new write time |
 
@@ -39,9 +39,18 @@ bytes), `FILES=$HOME/.local/share/lastdb-copied-files`, `BIN=<unpacked main-buil
 1. Before the day: obtain the main build (the nightly of a main commit that holds this runbook; verify
    its sums and signature as `lastdb upgrade` does). Do the socket fixes below. Restore the old home's cloud
    backup into a scratch folder on another machine with the old build (proves the fallback).
-2. Hold the updater: in `$OLD/upgrade/config.toml` set `auto = "off"`. No format-16 nightly may be
-   listed to the owner's channel before this is set (the old build has no format guard; the new build
-   refuses a format-15 home at boot and the updater rolls back, but do not rely on it).
+2. Pre-check, read-only, by the coordinator, any time before the day:
+   `home_copy.py precheck --source-socket $SRC`. It prints, for each schema that holds one, the records with a file
+   and the records with an inline file, then totals. Exit 1 if any record has an inline file (the copy cannot carry
+   it): STOP and decide. Files are carried (`FILES`).
+   Hold the updater only for the copy window (step 7 to step 10): in `$OLD/upgrade/config.toml` set `auto = "off"`
+   at the start of the window and put it back in step 10. The old build does not need the hold for the format:
+   `lastdb upgrade` of the owner's build (b2d0bf971, `upgrade/checks.rs` `check_home_format`) reads
+   `<home>/data/laststore-pack-node-v1` and refuses a candidate whose `lastdbd --accepted-home-format` prints other
+   bytes ("this build opens a different home format than this home holds. A release with a new home format is never
+   an upgrade"). A format-16 build prints `format=16...`, the home holds `format=15...`, so a format-16 nightly is
+   refused at the check and the old build keeps serving. The hold only keeps an update from restarting the node
+   during the window.
 3. (Reserved: the plan runs in step 6, when both nodes are up.)
 4. `mkdir -m 700 $NEW $FILES`; `cp -p $OLD/identity.key $NEW/`; copy `$OLD/upgrade/config.toml` later (step 10).
 5. Start the new node by hand, with no cloud credentials:
@@ -111,19 +120,17 @@ first snapshot is published and a restore of it matches (step 12).
 1. Cloud: if the swept case happens, what to do (a relay-side removal of the old streams of this database, or a
    code change so a home with a new key ignores them). Nothing in this repo removes them. Not determined.
 2. The day, and who stops the writers (step 7).
-3. Whether any other database exists (shared with others, or received). The script copies only the default
-   database; an owned shared database would need to be joined by its id from the relay, a received one needs its link.
-4. `FILES` stays forever (records name those paths); where it lives.
-5. Schema retention (TTL) and write times restart for copied records.
-6. Which job label the new service uses (the old one, as written above, or `com.edgevector.lastdbd`).
-7. When the old home `$OLD-f15` and the old relay backup are retired.
+3. `FILES` stays forever (records name those paths); where it lives.
+4. Schema retention (TTL) and write times restart for copied records.
+5. Which job label the new service uses (the old one, as written above, or `com.edgevector.lastdbd`).
+6. When the old home `$OLD-f15` and the old relay backup are retired.
 
 ## Checklist for the coordinator
 
 - [ ] Main build obtained and verified; socket fixes merged; old backup restored on a scratch machine
-- [ ] `auto = "off"` in `$OLD/upgrade/config.toml`; no format-16 nightly listed
+- [ ] `precheck` read-only: no inline files, file count known
 - [ ] `$NEW` made, `identity.key` copied, new node up on `$DST`, API 51
-- [ ] `plan`: no other databases, no inline files
+- [ ] `plan` counts match; `auto = "off"` set for the window
 - [ ] Writers stopped; `lastdb ops` write counts still
 - [ ] `copy` exit 0; `verify` exit 0; sample reads; alternate-keys check clean
 - [ ] Both nodes stopped; homes swapped; old plist aside

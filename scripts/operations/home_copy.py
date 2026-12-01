@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read one running node and write another, through the normal calls (step 8.6).
 
-`plan` counts. `copy` declares each schema of the source on the target, then copies every record
+`precheck` (source only) counts records with a file or an inline file. `plan` counts. `copy` declares each schema of the source on the target, then copies every record
 (keys listed, reads of 64, creates in batches) and every file. `verify` compares both nodes.
 Only the default database is copied. The source is never written. Both nodes are named by their
 owner sockets. Records that hold an inline file are refused: a read gives only its checksum.
@@ -98,7 +98,28 @@ def write_all(sock, schema, rows):
         call(sock, "/v1/write", {"mutations": batch})
 
 
+def precheck(src):
+    """Read-only: count the records that hold a file or an inline file, schema by schema."""
+    total = {"records": 0, "files": 0, "inline_files": 0}
+    for name in sorted(catalog(src)):
+        keys = keys_of(src, name)
+        found = {"files": 0, "inline_files": 0}
+        for start in range(0, len(keys), 640):
+            for _, info, inline in read_records(src, name, keys[start:start + 640]).values():
+                found["files"] += bool(info)
+                found["inline_files"] += bool(inline)
+        total["records"] += len(keys)
+        total["files"] += found["files"]
+        total["inline_files"] += found["inline_files"]
+        if found["files"] or found["inline_files"]:
+            print(f"{name}: {len(keys)} records, {found['files']} with a file, {found['inline_files']} with an inline file", flush=True)
+    print(json.dumps(total, sort_keys=True), flush=True)
+    return 1 if total["inline_files"] else 0
+
+
 def run(args):
+    if args.mode == "precheck":
+        return precheck(args.source_socket)
     started = time.monotonic()
     src, dst = args.source_socket, args.target_socket
     versions = [call(s, "/api/version") for s in (src, dst)]
@@ -160,15 +181,15 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("mode", choices=["plan", "copy", "verify"])
+    parser.add_argument("mode", choices=["precheck", "plan", "copy", "verify"])
     parser.add_argument("--source-socket", required=True)
-    parser.add_argument("--target-socket", required=True)
+    parser.add_argument("--target-socket", default="")
     parser.add_argument("--files-dir", help="where file bytes are placed; it must stay while records name them")
     parser.add_argument("--skip-inline", action="store_true")
     parser.add_argument("--report")
     args = parser.parse_args()
-    if os.path.realpath(args.source_socket) == os.path.realpath(args.target_socket):
-        sys.exit("source and target are the same socket")
+    if args.mode != "precheck" and (not args.target_socket or os.path.realpath(args.source_socket) == os.path.realpath(args.target_socket)):
+        sys.exit("name a target socket other than the source")
     sys.exit(run(args))
 
 
