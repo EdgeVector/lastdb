@@ -244,17 +244,21 @@ the records.
 [App SDK sharing guide](lastdb_app_sdk/README.md#set-up-sharing-with-people)
 
 Personal and shared databases sync through signed log (AcceptEntry) and a
-grant-gating relay. The personal database is sealed: the relay stores the
+grant-gating relay. Connect a home with `lastdb cloud connect --env prod`
+(`--dev` selects DEV). `lastdb cloud restore`, `lastdb cloud snapshot`, and
+`lastdb cloud reclaim` manage restore and relay checkpoints; the equivalent
+`lastdb backup` commands remain available for existing scripts and guidance.
+The personal database is sealed: the relay stores the
 streams of every device of the owner and cannot read them, and a new device
 or a restore needs only the recovery phrase
-(`lastdb backup restore --recovery-phrase-stdin`). Each write goes into the
+(`lastdb cloud restore --recovery-phrase-stdin`). Each write goes into the
 spool of accepted writes, is signed as the next entry of its device's stream,
 and is applied on the other devices by the store's last-writer stamp, so the
 later edit wins. A snapshot of the store's own files, named by a signed
 `snapshot` entry, is the checkpoint: a restore installs the newest one and
-reads only the entries after it (`lastdb backup snapshot` takes one now). The
+reads only the entries after it (`lastdb cloud snapshot` takes one now). The
 relay keeps one snapshot, the entries after it and the files they name: after
-each snapshot the node sweeps every other stored file (`lastdb backup reclaim`
+each snapshot the node sweeps every other stored file (`lastdb cloud reclaim`
 sweeps now). See the
 [home on disk](docs/home-format.md),
 [personal database design](docs/designs/personal-database-signed-log.md),

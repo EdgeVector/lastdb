@@ -3,10 +3,9 @@
 use serde_json::{json, Value};
 
 use super::*;
-use crate::host::owned::{self, Entry, OwnedError};
+use crate::host::owned::{self, Entry, OwnedError, ReadKey};
 use crate::log_sync::Waited;
 use crate::profile::PublicationSpec;
-use crate::registered_share::{self, RegisteredShare};
 
 pub(super) const SPEC_PATH: &str = "/api/databases/spec";
 pub(super) const ACCEPT_PATH: &str = "/api/databases/accept";
@@ -40,17 +39,6 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         Err(message) => return error_response(400, message, ctx),
     };
     let creating = host.owned.lock_creating().await;
-    let Ok(_share_registry) = crate::share_link::lock_existing_registry(&host.home) else {
-        return error_response(503, "database registry is unavailable", ctx);
-    };
-    let joined = match &source {
-        owned::Source::Join(id) => Some(id.as_str()),
-        _ => None,
-    };
-    let reserved_ids = match share_conflict(host, &body.name, joined, ctx) {
-        Ok(ids) => ids,
-        Err(response) => return response,
-    };
     let created = host
         .owned
         .create(
@@ -60,7 +48,6 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
                 name: &body.name,
                 spec,
                 source,
-                reserved_ids: &reserved_ids,
             },
             |id, seed, keyed_salt| {
                 let owner = host.keypair.public_key_bytes();
@@ -76,7 +63,7 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
                 return error_response(503, &format!("the database did not open: {error}"), ctx);
             }
             crate::log_sync::wake_loop();
-            let database = described(host, &entry.id, row(&entry)).await;
+            let database = describe_entry(host, &entry).await;
             json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
         }
         Err(error) => fail(error, ctx),
@@ -122,7 +109,7 @@ pub(super) async fn bind(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> 
     }
     match host.owned.bind_spec(&host.home, &body.id, body.spec) {
         Ok(entry) => {
-            let database = described(host, &entry.id, row(&entry)).await;
+            let database = describe_entry(host, &entry).await;
             json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
         }
         Err(error) => fail(error, ctx),
@@ -130,20 +117,19 @@ pub(super) async fn bind(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> 
 }
 
 pub(super) async fn list(ctx: &AccessContext, host: &Host) -> UdsResponse {
-    render(listed(host).await, ctx)
-}
-
-async fn listed(host: &Host) -> Result<Value, HostError> {
-    let shares = registered_share::list(&host.home)
-        .map_err(|_| HostError::new(503, "database registry is unavailable"))?;
     let mut databases = Vec::new();
     for entry in &host.owned.rows() {
-        databases.push(described(host, &entry.id, row(entry)).await);
+        databases.push(describe_entry(host, entry).await);
     }
-    for share in &shares {
-        databases.push(shared_database(host, share).await);
-    }
-    Ok(json!({ "databases": databases }))
+    json_ok(&envelope(&json!({ "databases": databases }), &ctx.user_id))
+}
+
+async fn describe_entry(host: &Host, entry: &Entry) -> Value {
+    let value = match &entry.read_key {
+        ReadKey::Derived => row(entry),
+        ReadKey::Given { owner, .. } => received_row(host, entry, owner).await,
+    };
+    described(host, &entry.id, value).await
 }
 
 /// Add to the row of a database what every database answers the same way: whether a call
@@ -174,26 +160,27 @@ pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     let Ok(opened) = crate::share_link::open(&body.link) else {
         return error_response(400, "invalid link", ctx);
     };
-    let _creating = host.owned.lock_creating().await;
-    let registered = match host
+    let creating = host.owned.lock_creating().await;
+    match host
         .owned
-        .claims(opened.database_id(), body.name.as_deref())
+        .accept(&creating, host, &body.link, &opened, body.name.as_deref())
     {
-        Ok(true) => Err(crate::share_cache::ShareCacheError::Invalid(
-            "database selector already in use",
-        )),
-        Ok(false) => crate::share_link::register(&host.home, &opened, body.name.as_deref()),
-        Err(_) => Err(crate::share_cache::ShareCacheError::Io),
-    };
-    // The store of the database opens now, with the one open, and joins the table.
-    let registered = match registered {
-        Ok(share) => install_received(host, share).await,
-        Err(error) => Err(error),
-    };
-    if registered.is_ok() {
-        crate::log_sync::wake_loop();
+        Ok(entry) => {
+            if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &entry.id).await {
+                tracing::warn!(
+                    target: "lastdbd::boot",
+                    id = %entry.id,
+                    %error,
+                    "a received database did not open"
+                );
+                return fail(OwnedError::Unavailable, ctx);
+            }
+            crate::log_sync::wake_loop();
+            let database = describe_entry(host, &entry).await;
+            json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
+        }
+        Err(error) => fail(error, ctx),
     }
-    registration_reply(registered, ctx, host).await
 }
 
 fn row(entry: &Entry) -> Value {
@@ -208,82 +195,24 @@ fn row(entry: &Entry) -> Value {
     })
 }
 
-async fn shared_database(host: &Host, share: &RegisteredShare) -> Value {
-    let mut value = json!(share);
-    // The store's rows answer: ready once it holds the birth.
-    let ready = share.signed_log && Box::pin(crate::log_sync::holds_birth(host, share)).await;
-    value["state"] = json!(if ready { "ready" } else { "restoring" });
-    if share.whole_database() {
+async fn received_row(host: &Host, entry: &Entry, owner: &str) -> Value {
+    let ready = Box::pin(crate::log_sync::holds_birth(host, &entry.id)).await;
+    let mut value = json!({
+        "id": entry.id,
+        "publisher": owner,
+        "name": entry.name,
+        "spec": entry.spec,
+        "state": if ready { "ready" } else { "restoring" },
+        "publish": crate::log_sync::publish_row(&entry.id, true),
+    });
+    if entry
+        .spec
+        .as_ref()
+        .is_some_and(PublicationSpec::whole_database)
+    {
         value["sharingMode"] = json!("whole_database");
     }
-    value["publish"] = crate::log_sync::publish_row(share.id.as_str(), share.signed_log);
-    described(host, share.id.as_str(), value).await
-}
-
-/// Open the store of a received database that was registered, with the one open, and add
-/// it to the table of the host.
-async fn install_received(
-    host: &Host,
-    share: RegisteredShare,
-) -> Result<RegisteredShare, crate::share_cache::ShareCacheError> {
-    if let Some(entry) = registered_share::entry_of(&host.home, &share)? {
-        // The store opens once this node learned the birth of the database: now, when the
-        // relay gives it, or in the turn that learns it. A database the owner swept takes
-        // the newest snapshot before its store opens.
-        let id = entry.id.clone();
-        host.databases
-            .wait(entry, crate::host::databases::NOT_ASKED);
-        if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &id).await {
-            tracing::warn!(target: "lastdbd::boot", %id, %error, "a received database did not open");
-            return Err(crate::share_cache::ShareCacheError::Io);
-        }
-    }
-    Ok(share)
-}
-
-async fn registration_reply(
-    result: Result<RegisteredShare, crate::share_cache::ShareCacheError>,
-    ctx: &AccessContext,
-    host: &Host,
-) -> UdsResponse {
-    use crate::share_cache::ShareCacheError;
-    match result {
-        Ok(share) => {
-            let database = shared_database(host, &share).await;
-            json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
-        }
-        Err(ShareCacheError::Invalid("database selector")) => {
-            error_response(400, "invalid database selector", ctx)
-        }
-        Err(error @ ShareCacheError::Invalid(_)) => error_response(400, &error.to_string(), ctx),
-        Err(ShareCacheError::Unavailable) => error_response(404, "database is not registered", ctx),
-        Err(_) => error_response(503, "database registration is unavailable", ctx),
-    }
-}
-
-fn share_conflict(
-    host: &Host,
-    name: &str,
-    id: Option<&str>,
-    ctx: &AccessContext,
-) -> Result<Vec<String>, UdsResponse> {
-    let Ok(shares) = registered_share::list(&host.home) else {
-        return Err(error_response(503, "database registry is unavailable", ctx));
-    };
-    if shares
-        .iter()
-        .any(|share| share.name.as_deref() == Some(name) || id == Some(share.id.as_str()))
-    {
-        return Err(error_response(
-            409,
-            "database name or ID is already registered",
-            ctx,
-        ));
-    }
-    Ok(shares
-        .into_iter()
-        .map(|share| share.id.as_str().to_owned())
-        .collect())
+    value
 }
 
 fn fail(error: OwnedError, ctx: &AccessContext) -> UdsResponse {

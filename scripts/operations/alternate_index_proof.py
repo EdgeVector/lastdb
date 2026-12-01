@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """A home damaged by a build without the alternate-key index is checked and rebuilt by the build under test.
 
-The nightly `nightly-20261130-ddcd09f14` (commit ddcd09f14, with #2043) wrote no `ak:` row. A home
-that ran it has three kinds of damage: a record created then has no row, a record whose alternate
-address changed then keeps its old row, and a record deleted then keeps its row. This proof makes
-that damage the way it was made, with real builds on one home:
+A build compiled with `--omit-alternates` writes no `ak:` row. A home that ran it has three
+kinds of damage: a record created then has no row, a record whose alternate address changed then
+keeps its old row, and a record deleted then keeps its row. This proof makes that damage the way
+it was made, with real builds on one home:
 
 1. The build under test makes the home and writes 302 records of a schema with one alternate key.
    `lastdb admin alternate-keys check` is clean.
-2. That nightly opens the same home, creates 150 records, changes the alternate address of one
-   record and deletes one record. Its binaries are downloaded from the release and checked
-   against `SHA256SUMS.txt` and the manifest, as `upgrade_proof.py` does.
+2. The damage build (`--damage-daemon`, compiled after `--omit-alternates`) opens the same home,
+   creates 150 records, changes the alternate address of one record and deletes one record.
 3. The build under test opens the home again. `check` exits 1 and reports 151 missing rows, 1 row
    without a record and 1 row not matching. A read through the key over a stale row is refused,
    and the records without rows are not returned.
@@ -19,8 +18,7 @@ that damage the way it was made, with real builds on one home:
 5. Each read through the key returns exactly its records, in order, 64 to a page, and a delete
    after the rebuild removes its row.
 
-Real processes only. The nightly ships Apple silicon only, so this runs on the macOS runner of the
-upgrade proof. The tag is fixed: a later nightly writes the rows and makes no damage.
+Real processes only.
 """
 import argparse
 import json
@@ -34,10 +32,11 @@ sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
 from harness import append_step_summary  # noqa: E402
 from record_runs import FIELDS, RANGED, definition, require, system_seed  # noqa: E402
-from upgrade_proof import fetch_release  # noqa: E402
 import v1_records as v1  # noqa: E402
 
-TAG = "nightly-20261130-ddcd09f14"
+ENCODE_SOURCE = Path("fold_db/crates/core/src/storage/format/records/encode.rs")
+OMIT_OLD = "    let alternates = encode_alternates(schema, &changes, node_key)?;"
+OMIT_NEW = "    let alternates = if false { encode_alternates(schema, &changes, node_key)? } else { Vec::new() };"
 SCHEMA = "AlternateIndexProof"
 STAY = [f"stay-{n:04d}" for n in range(300)]
 BORN = [f"born-{n:04d}" for n in range(150)]
@@ -152,21 +151,34 @@ def check_and_rebuild(node, cli):
     return rebuilt, millis
 
 
+def omit_alternates():
+    """Edit source so the next build writes no alternate-key index rows (`ak:`)."""
+    text = ENCODE_SOURCE.read_text()
+    require(text.count(OMIT_OLD) == 1, f"{ENCODE_SOURCE}: expected 1 encode_alternates call")
+    ENCODE_SOURCE.write_text(text.replace(OMIT_OLD, OMIT_NEW, 1))
+    print(f"{ENCODE_SOURCE}: omitted alternate-key index writes for the damage build", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    for name in ("daemon", "cli", "revision"):
-        parser.add_argument(f"--{name}", required=True)
-    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--omit-alternates", action="store_true",
+                        help="edit encode.rs so the next build omits ak: rows, then exit")
+    for name in ("daemon", "cli", "damage-daemon", "revision"):
+        parser.add_argument(f"--{name}")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    for name in ("build-under-test", "nightly"):
+    if args.omit_alternates:
+        omit_alternates()
+        return
+    missing = [name for name in ("daemon", "cli", "damage_daemon", "revision", "output")
+               if not getattr(args, name)]
+    if missing:
+        parser.error("missing required arguments: " + ", ".join(f"--{n.replace('_', '-')}" for n in missing))
+    for name in ("build-under-test", "damage"):
         (args.output / name).mkdir(parents=True)
-    previous = fetch_release(args.output / "previous-builds", TAG)
-    print(f"build without the index: {TAG}, commit {previous['source_git_oid']}, version {previous['version']}",
-          flush=True)
     environment = {"EXEMEM_API_URL": "http://127.0.0.1:9"}
     node = Node(Path(args.daemon), args.revision, args.output / "build-under-test", environment=environment)
-    old = Node(previous["daemon"], previous["source_git_oid"], args.output / "nightly", environment=environment)
-    old.version_marker = previous["version"]
+    old = Node(Path(args.damage_daemon), args.revision, args.output / "damage", environment=environment)
     old.home.rmdir()
     old.home = node.home
     cli = Path(args.cli)
@@ -178,19 +190,19 @@ def main():
         old.start()
         damage(old)
         old.stop()
-        print(f"2. {TAG} opened the home, created 150 records, changed the address of one and deleted one",
+        print("2. damage build opened the home, created 150 records, changed the address of one and deleted one",
               flush=True)
         node.start()
         rebuilt, millis = check_and_rebuild(node, cli)
     finally:
-        # The nightly node shares the home of the other one: its own root goes first, the home last.
+        # The damage node shares the home of the other one: its own root goes first, the home last.
         try:
             old.close()
         finally:
             node.close()
     append_step_summary(
         "## A home damaged by a build without the alternate-key index is checked and rebuilt\n"
-        f"Build without the index: `{TAG}`, source commit `{previous['source_git_oid']}`. "
+        f"Build without the index: `--omit-alternates` on `{args.revision}`. "
         f"Build under test: `{args.revision}`.\n"
         f"The check reported {DAMAGED['missing_rows']} missing rows, 1 row without a record and 1 row not matching. "
         f"The rebuild deleted {rebuilt['rows_deleted']} rows and wrote {rebuilt['rows_written']} in {millis} ms. "

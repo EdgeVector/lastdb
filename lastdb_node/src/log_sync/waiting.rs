@@ -23,6 +23,8 @@ pub(crate) enum Waited {
     Open,
     /// It still waits. The table holds the cause.
     Waits,
+    /// Its relay requires a newer protocol. The table holds the cause.
+    NeedsUpgrade,
     /// This node learned its birth, and its store did not open. The table holds the cause.
     Failed(String),
 }
@@ -43,9 +45,15 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
     };
     let owner = entry.owner_hex(NodeKey::from_bytes(host.keypair.public_key_bytes()));
     let asked = match client_of(host) {
-        Ok(client) => personal::prepare_join(host, &client, database_id, &owner, &entry.folder)
-            .await
-            .map(|asked| (client, asked)),
+        Ok(client) => {
+            let result =
+                personal::prepare_join(host, &client, database_id, &owner, &entry.folder).await;
+            if let Some(reason) = client.take_upgrade(database_id) {
+                host.databases.still_waits(database_id, reason);
+                return Waited::NeedsUpgrade;
+            }
+            result.map(|asked| (client, asked))
+        }
         Err(error) => Err(error),
     };
     let (client, snapshot) = match asked {
@@ -85,13 +93,6 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
         "lastdbd: database {database_id} opens to requests"
     );
     Waited::Open
-}
-
-/// Open every database of the node that waits and whose birth the relay gives now.
-pub(super) async fn open_all_waiting(host: &Host) {
-    for waiting in host.databases.waiting() {
-        Box::pin(open_waiting(host, &waiting.id)).await;
-    }
 }
 
 fn client_of(host: &Host) -> Result<RelayClient, String> {

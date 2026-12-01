@@ -128,14 +128,11 @@ impl Host {
         // is a restore, which syncs from its first turn.
         let sent = signed_restore || crate::cloud::relay_base_url(home).is_some();
         let owned = owned::Tables::open(home, &seed)?;
-        // Every database the registries name opens here, with the one open, before anything
+        // Every database the registry names opens here, with the one open, before anything
         // is served. One that does not open stays in the table with its cause: the node
         // starts and serves the others.
-        let (listed, listing_error) = databases::entries(home, &owned, sent);
-        if let Some(error) = &listing_error {
-            tracing::warn!(target: "lastdbd::boot", %error, "a registry of this home could not be listed");
-        }
-        let databases = databases::Table::new(owned.default_id(), listing_error);
+        let listed = databases::entries(home, &owned, sent);
+        let databases = databases::Table::new(owned.default_id(), None);
         for (id, entry) in listed {
             let opened = match entry {
                 // This node did not learn the birth of the database yet: its store opens in

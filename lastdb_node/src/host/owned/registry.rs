@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Entry, Kind, OwnedError};
+use super::{Entry, OwnedError, ReadKey};
 use crate::profile::PublicationSpec;
 
-pub(super) const FORMAT: u32 = 1;
+pub(super) const FORMAT: u32 = 2;
 const REGISTRY_DIR: &str = "databases";
 const REGISTRY_FILE: &str = "registry.json";
-const REGISTRY_LIMIT: usize = 65_536;
+const REGISTRY_LIMIT: usize = 1024 * 1024;
 
 /// One database of this node's registry. `default`: it is the one a request reaches when
 /// it names none.
@@ -30,9 +30,8 @@ pub(crate) struct RegisteredDatabase {
 #[serde(deny_unknown_fields)]
 pub(super) struct RegistryFile {
     pub format: u32,
-    pub owner: Entry,
-    #[serde(default)]
-    pub owned: Vec<Entry>,
+    pub default_id: String,
+    pub databases: Vec<Entry>,
 }
 
 #[derive(Deserialize)]
@@ -56,19 +55,27 @@ pub(super) fn load(home: &Path, node_seed: &[u8; 32]) -> Result<RegistryFile, St
     }
 }
 
-/// The row of the default database, then each other usable row.
+/// The row of the default database, then each other usable derived row.
 pub(crate) fn registered_databases(home: &Path) -> Vec<RegisteredDatabase> {
     let Some(file) = read(home).ok().flatten() else {
         return Vec::new();
     };
-    if file.format != FORMAT {
+    if file.format != FORMAT || require_id(&file.default_id).is_err() {
         return Vec::new();
     }
-    let Some(owner) = accept_registered(&file.owner, true) else {
+    let Some(default_row) = file
+        .databases
+        .iter()
+        .find(|entry| entry.id == file.default_id)
+        .and_then(|entry| accept_registered(entry, true))
+    else {
         return Vec::new();
     };
-    let mut rows = vec![owner];
-    for entry in &file.owned {
+    let mut rows = vec![default_row];
+    for entry in &file.databases {
+        if entry.id == file.default_id {
+            continue;
+        }
         let Some(row) = accept_registered(entry, false) else {
             continue;
         };
@@ -82,6 +89,9 @@ pub(crate) fn registered_databases(home: &Path) -> Vec<RegisteredDatabase> {
 
 fn accept_registered(row: &Entry, default: bool) -> Option<RegisteredDatabase> {
     require_id(&row.id).ok()?;
+    if !matches!(row.read_key, ReadKey::Derived) {
+        return None;
+    }
     let spec = match &row.spec {
         Some(spec) if validate_binding(Some(spec)).is_ok() => Some(spec.clone()),
         Some(_) if !default => return None,
@@ -93,17 +103,6 @@ fn accept_registered(row: &Entry, default: bool) -> Option<RegisteredDatabase> {
         spec,
         default,
     })
-}
-
-/// True when this id or name is already the owner or an owned sibling.
-pub(crate) fn registry_claims(home: &Path, id: &str, name: Option<&str>) -> Result<bool, ()> {
-    let Some(file) = read(home).map_err(|_| ())? else {
-        return Ok(false);
-    };
-    let claimed = |entry: &Entry| {
-        entry.id == id || name.is_some_and(|name| entry.name.as_deref() == Some(name))
-    };
-    Ok(claimed(&file.owner) || file.owned.iter().any(claimed))
 }
 
 pub(super) fn read(home: &Path) -> Result<Option<RegistryFile>, String> {
@@ -229,16 +228,17 @@ pub(super) fn default_row(id: String) -> Entry {
     Entry {
         id,
         name: Some("personal".to_owned()),
-        kind: Kind::Personal,
+        read_key: ReadKey::Derived,
         spec: None,
+        relay: None,
     }
 }
 
 fn fresh(owner_id: String) -> RegistryFile {
     RegistryFile {
         format: FORMAT,
-        owner: default_row(owner_id),
-        owned: Vec::new(),
+        default_id: owner_id.clone(),
+        databases: vec![default_row(owner_id)],
     }
 }
 
@@ -246,50 +246,85 @@ fn check(file: RegistryFile, owner_id: &str) -> Result<RegistryFile, String> {
     if file.format != FORMAT {
         return Err("unsupported database registry format".into());
     }
-    require_id(&file.owner.id)?;
-    if file.owner.id != owner_id {
+    require_id(&file.default_id)?;
+    if file.default_id != owner_id {
         return Err("the personal database of this home does not come from its identity key; start a fresh home and copy the data once".into());
     }
-    if file.owner.kind != Kind::Personal
-        || file.owner.name.as_deref() != Some("personal")
-        || file.owner.spec.is_some()
-    {
-        return Err("database registry owner is not the personal database".into());
+    let mut ids = HashSet::new();
+    let mut names = HashSet::new();
+    let mut saw_default = false;
+    for entry in &file.databases {
+        require_id(&entry.id)?;
+        if !ids.insert(entry.id.clone()) {
+            return Err(format!("database {} has a duplicate identity", entry.id));
+        }
+        if entry.id == file.default_id {
+            saw_default = true;
+            if entry.name.as_deref() != Some("personal")
+                || !matches!(entry.read_key, ReadKey::Derived)
+                || entry.spec.is_some()
+            {
+                return Err("database registry owner is not the personal database".into());
+            }
+            if !names.insert("personal".to_owned()) {
+                return Err(format!("database {} has a duplicate identity", entry.id));
+            }
+        } else {
+            accept_entry(entry, &mut names)?;
+        }
     }
-    let mut names = HashSet::from(["personal".to_owned()]);
-    let mut ids = HashSet::from([file.owner.id.clone()]);
-    for entry in &file.owned {
-        accept_sibling(entry, &mut ids, &mut names)?;
+    if !saw_default {
+        return Err("database registry has no default entry".into());
     }
     Ok(file)
 }
 
-fn accept_sibling(
-    entry: &Entry,
-    ids: &mut HashSet<String>,
-    names: &mut HashSet<String>,
-) -> Result<(), String> {
-    require_id(&entry.id)?;
-    let name = entry
-        .name
-        .clone()
-        .ok_or_else(|| format!("owned database {} has no name", entry.id))?;
-    // The local-only kind is removed: only the row of the default database says `personal`.
-    if entry.kind != Kind::Shareable {
-        return Err(format!(
-            "owned database {} is a local-only database, which this build does not hold; \
-             start a fresh home and copy the data once",
-            entry.id
-        ));
+fn accept_entry(entry: &Entry, names: &mut HashSet<String>) -> Result<(), String> {
+    if let Some(name) = &entry.name {
+        if !crate::profile::valid_database_name(name) {
+            return Err(format!("database {name} has an invalid name"));
+        }
+        if !names.insert(name.clone()) {
+            return Err(format!("database {} has a duplicate identity", entry.id));
+        }
     }
-    if !ids.insert(entry.id.clone()) || !names.insert(name.clone()) {
-        return Err(format!(
-            "owned database {} has a duplicate identity",
-            entry.id
-        ));
+    validate_binding(entry.spec.as_ref())
+        .map_err(|_| format!("database {} failed its spec binding check", entry.id))?;
+    match &entry.read_key {
+        ReadKey::Derived => {
+            if entry.name.is_none() {
+                return Err(format!("owned database {} has no name", entry.id));
+            }
+            Ok(())
+        }
+        ReadKey::Given { key, owner, link } => check_given(&entry.id, key, owner, link),
     }
-    validate_create(&name, entry.spec.as_ref())
-        .map_err(|_| format!("owned database {name} failed its name or spec binding check"))
+}
+
+fn check_given(id: &str, key: &str, owner: &str, link: &str) -> Result<(), String> {
+    let key_bytes =
+        decode_lower_hex_32(key).ok_or_else(|| format!("database {id} has an invalid read key"))?;
+    if key_bytes == [0u8; 32] {
+        return Err(format!("database {id} has a zero read key"));
+    }
+    mutation_log::NodeKey::from_hex(owner)
+        .map_err(|_| format!("database {id} has an invalid owner"))?;
+    let opened =
+        crate::share_link::open(link).map_err(|_| format!("database {id} has an invalid link"))?;
+    if opened.database_id() != id
+        || opened.publisher_hex() != owner
+        || opened.content_key() != &key_bytes
+    {
+        return Err(format!("database {id} link does not match its entry"));
+    }
+    Ok(())
+}
+
+fn decode_lower_hex_32(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    fold_db::hex::hex_decode_array::<32>(text)
 }
 
 fn require_id(id: &str) -> Result<(), String> {

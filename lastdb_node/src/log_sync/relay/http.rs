@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use app_identity_crypto::{hex_lower, sign, SigningKey};
 use base64::Engine as _;
-use relay_protocol::{headers, Endpoint, ErrorAnswer};
+use relay_protocol::{headers, Endpoint, ErrorAnswer, ErrorCode};
 use sha2::{Digest, Sha256};
 
 use super::RelayClient;
@@ -48,6 +48,14 @@ impl From<CallError> for String {
 }
 
 impl RelayClient {
+    /// A 426 with the protocol's upgrade code, even when a higher layer wrapped its error.
+    pub(in crate::log_sync) fn take_upgrade(&self, database_id: &str) -> Option<String> {
+        self.upgrades
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(database_id)
+    }
+
     /// Send `request` to the route of `E` and parse its 200 answer.
     pub(in crate::log_sync) async fn call<E: Endpoint>(
         &self,
@@ -135,12 +143,38 @@ impl RelayClient {
                 retried += 1;
                 continue;
             }
-            return Err(CallError {
-                message: format!("relay {path} HTTP {status}: {text}"),
-                status: Some(status.as_u16()),
-                answer,
-            });
+            return Err(self.refusal_error(database_id, path, status, &text, answer));
         }
+    }
+
+    fn refusal_error(
+        &self,
+        database_id: &str,
+        path: &str,
+        status: reqwest::StatusCode,
+        text: &str,
+        answer: Option<ErrorAnswer>,
+    ) -> CallError {
+        let mut refusal = CallError {
+            message: format!("relay {path} HTTP {status}: {text}"),
+            status: Some(status.as_u16()),
+            answer,
+        };
+        if let Some(upgrade) = refusal
+            .refusal(426)
+            .filter(|a| a.code == ErrorCode::UpgradeRequired)
+        {
+            let minimum = upgrade
+                .minimum_version
+                .map(|v| format!(" (minimum protocol {v})"))
+                .unwrap_or_default();
+            refusal.message = format!("Upgrade LastDB to resume sync. Relay {path} returned HTTP 426 upgrade_required{minimum}.");
+            self.upgrades
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(database_id.to_owned(), refusal.message.clone());
+        }
+        refusal
     }
 }
 

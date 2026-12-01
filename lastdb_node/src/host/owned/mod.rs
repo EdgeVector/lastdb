@@ -1,15 +1,11 @@
-//! The registry of the databases this node made or joined as an owner.
+//! The one registry of every database on this node.
 //!
-//! The registry file is `<home>/databases/registry.json`. In memory it is one list of rows
-//! and the id of the default database: the one a request reaches when it names none, which
-//! is the one the recovery phrase names. The file keeps the row of the default database in
-//! its `owner` field and the others in `owned`; that format does not change here. The store
-//! of the default database is `<home>/data`, and the store of each other one is
-//! `<home>/databases/<id>/data`. The registry holds no store: every store is opened by the
+//! The registry file is `<home>/databases/registry.json`. One list holds every database:
+//! the default database (the one a request reaches when it names none, which is the one the
+//! recovery phrase names), each database this node created or joined as an owner
+//! (`read_key.source = "derived"`), and each database accepted from an open read link
+//! (`read_key.source = "given"`). The registry holds no store: every store is opened by the
 //! one open and held in the one table (`super::databases`).
-//!
-//! The `kind` of a row is a word of the file format: `personal` on the row of the default
-//! database and `shareable` on every other row. Nothing reads it to choose a step.
 
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -25,7 +21,7 @@ use crate::profile::PublicationSpec;
 mod registry;
 mod store;
 
-pub(crate) use registry::{preflight_home, registered_databases, registry_claims, validate_create};
+pub(crate) use registry::{preflight_home, registered_databases, validate_create};
 pub(crate) use store::{CreateArgs, Source};
 
 /// AES content key for one owned sibling. Callers must not treat this as a
@@ -46,11 +42,15 @@ tokio::task_local! {
     static ACTIVE_STORE: Arc<FoldDB>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Kind {
-    Personal,
-    Shareable,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum ReadKey {
+    Derived,
+    Given {
+        key: String,
+        owner: String,
+        link: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,14 +59,17 @@ pub(crate) struct Entry {
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
-    pub kind: Kind,
+    pub read_key: ReadKey,
     #[serde(default)]
     pub spec: Option<PublicationSpec>,
+    #[serde(default)]
+    pub relay: Option<String>,
 }
 
 pub(crate) enum OwnedError {
     InvalidName,
     InvalidSpec,
+    SelectorInUse,
     AlreadyRegistered,
     NotOwned,
     Unavailable,
@@ -78,6 +81,7 @@ impl OwnedError {
         match self {
             Self::InvalidName => fixed(400, "invalid database name"),
             Self::InvalidSpec => fixed(400, "invalid spec binding"),
+            Self::SelectorInUse => fixed(400, "database selector already in use"),
             Self::AlreadyRegistered => fixed(409, "database name is already registered"),
             Self::NotOwned => fixed(404, "database is not registered"),
             Self::Unavailable => fixed(503, "database registry is unavailable"),
@@ -117,9 +121,9 @@ impl Tables {
         if registry::read(home)?.is_none() {
             registry::write(home, &file).map_err(|error| error.to_string())?;
         }
-        let default_id = file.owner.id.clone();
-        let mut rows = vec![file.owner];
-        rows.extend(file.owned);
+        let default_id = file.default_id;
+        let mut rows = file.databases;
+        rows.sort_by_key(|entry| entry.id != default_id);
         Ok(Self {
             default_id,
             state: RwLock::new(State { rows }),
@@ -159,11 +163,15 @@ impl Tables {
         spec: Option<PublicationSpec>,
     ) -> Result<Entry, OwnedError> {
         let mut state = self.write()?;
-        // The default database takes no binding: its row in the file holds none.
+        // The default database and received databases take no spec binding update here.
         let index = state
             .rows
             .iter()
-            .position(|entry| entry.id == id && entry.id != self.default_id)
+            .position(|entry| {
+                entry.id == id
+                    && entry.id != self.default_id
+                    && matches!(entry.read_key, ReadKey::Derived)
+            })
             .ok_or(OwnedError::NotOwned)?;
         if state.rows[index].spec.as_ref().is_some_and(|binding| {
             database_policy::SpecBinding::is_whole_database_name(&binding.name)
@@ -208,12 +216,21 @@ impl Tables {
         if used_ids(&state).contains(&entry.id) {
             return Err(CommitError::plain(OwnedError::AlreadyRegistered));
         }
+        self.commit_entry(home, &mut state, entry)
+    }
+
+    fn commit_entry(
+        &self,
+        home: &Path,
+        state: &mut State,
+        entry: Entry,
+    ) -> Result<(), CommitError> {
         state.rows.push(entry);
-        if let Err(error) = registry::write(home, &snapshot(&self.default_id, &state)) {
+        if let Err(error) = registry::write(home, &snapshot(&self.default_id, state)) {
             if !error.renamed {
                 state.rows.pop();
             }
-            tracing::warn!(error = %error, "owned database registry write failed");
+            tracing::warn!(error = %error, "database registry write failed");
             return Err(CommitError {
                 renamed: error.renamed,
                 kind: OwnedError::Unavailable,
@@ -267,20 +284,13 @@ fn used_ids(state: &State) -> std::collections::HashSet<String> {
     state.rows.iter().map(|entry| entry.id.clone()).collect()
 }
 
-/// The registry as its file holds it: the row of the default database in `owner`, the
-/// others in `owned`.
+/// The registry as its file holds it: the default database first, then every other database.
 fn snapshot(default_id: &str, state: &State) -> registry::RegistryFile {
-    let (default, owned): (Vec<Entry>, Vec<Entry>) = state
-        .rows
-        .iter()
-        .cloned()
-        .partition(|entry| entry.id == default_id);
+    let mut databases = state.rows.clone();
+    databases.sort_by_key(|entry| entry.id != default_id);
     registry::RegistryFile {
         format: registry::FORMAT,
-        owner: default
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| registry::default_row(default_id.to_owned())),
-        owned,
+        default_id: default_id.to_owned(),
+        databases,
     }
 }
