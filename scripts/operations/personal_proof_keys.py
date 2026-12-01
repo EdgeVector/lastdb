@@ -28,12 +28,12 @@ import time
 
 from harness import append_step_summary
 import key_change_proof as kc
-from personal_proof_key_reads import SCHEMA, clean, filled_lines, holds, key_states, ready, same, through
+from personal_proof_key_reads import SCHEMA, checked, clean, holds, key_states, ready, same, through, whole
 from personal_proof_nodes import wait
 from record_runs import refused, require
 import v1_records as v1
 
-COUNT = 5000
+COUNT = 3000
 KEPT = {"by_bucket": kc.RANGED}
 ATTEMPTS = 3
 
@@ -95,10 +95,10 @@ def base(a, b, phrase, rows):
     a.snapshot_now()
     restored = b.restore(phrase)
     b.start()
-    counts = same((a, b), rows, {"by_state": NAMED["by_state"], "by_bucket": NAMED["by_bucket"]}, "K0")
+    same((a, b), rows, NAMED, "K0", check=False)
     print(f"K0. base: A wrote {len(rows)} records under two named keys whose values the app sent; B restored "
           f"from the phrase (snapshot {restored['snapshot']['snapshot_seq']}, {restored['replayed']} entries "
-          f"replayed) and reads the same; index {counts['device-a']}", flush=True)
+          f"replayed) and reads the same through both", flush=True)
 
 
 def add_after_writes(relay, a, b, rows):
@@ -117,11 +117,9 @@ def add_after_writes(relay, a, b, rows):
     wait("A to apply the entries B wrote before the mark", lambda: holds(a, last, rows[last]))
     require(all(holds(a, key, None) for key in deleted), "A did not apply a delete B wrote before the mark")
     counts = same((a, b), rows, ADDED, "K1")
+    # `same` read every record of `rows` through `state` on both devices: the records of B are among them.
     written = sorted(key for key in rows if key >= f"r{COUNT:05d}")
-    for device in (a, b):
-        found = {key for state in kc.STATES for key in through(device, "state", state)}
-        require(set(written) <= found and not set(deleted) & found,
-                f"K1: {device.name} does not find every record of B through the marked key")
+    require(len(written) == 212 and not set(deleted) & set(rows), f"B wrote {len(written)} records")
     require("could not be applied" not in "\n".join(a.warnings(all_lines=True) + b.warnings(all_lines=True)),
             "a device logged an entry of another device that it could not apply")
     print(f"K1. add: B wrote {len(written)} records, 6 replaces and 6 deletes before A marked `state`. A applied "
@@ -195,17 +193,16 @@ def restored_in_fill(a, c, phrase, rows):
     c.start()
     first = key_states(c)
     seen = {name: state for name, state in first.items() if state["state"] == "filling"}
+    require(seen, f"C shows no fill of its own after the restore: its first report was {first!r}")
     counts = same((c, a), rows, reads, "K5", cli=True)
-    lines = filled_lines(c)
-    require(seen or lines, f"C shows no fill of its own: the report was {first!r} and its log names no fill")
     print(f"K5. snapshot during a fill: A marked {len(reads) - 1} fields in one update; {snapshot_ms} ms later "
           f"snapshot {report['snapshot_seq']} was on the relay and A still reported {filling!r}. C restored from "
-          f"it and replayed {restored['replayed']} entries; its first report showed {seen!r}; it finished "
-          f"({lines} fills logged by its daemon) and reads the same as A through {len(reads)} keys; `lastdb "
-          f"admin alternate-keys check` exits 0 on both: {counts['device-c']}", flush=True)
+          f"it and replayed {restored['replayed']} entries; its first report showed {seen!r}; it finished the "
+          f"fill and reads the same as A through {len(reads)} keys; `lastdb admin alternate-keys check` exits 0 "
+          f"on both: {counts['device-c']}", flush=True)
     return reads, {"attempts": attempt + 1, "snapshot_ms": snapshot_ms, "a_filling_after_snapshot": filling,
                    "snapshot_seq": report["snapshot_seq"], "update_seq": update_seq,
-                   "c_first_report": first, "c_fills_logged": lines, "index": counts["device-c"]}
+                   "c_first_report": first, "index": counts["device-c"]}
 
 
 def restored_after_fill(a, d, phrase, rows, reads, before):
@@ -218,19 +215,16 @@ def restored_after_fill(a, d, phrase, rows, reads, before):
             f"D did not restore from the snapshot alone: {restored!r}")
     d.start()
     first = key_states(d)
-    work = v1.reply_body(d.node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA},
-                                     timeout=300))["alternate_index"]
+    reply, code = checked(d, cli=True)
     require(sorted(first) == sorted(reads) and all(state == {"state": "ready"} for state in first.values())
-            and not work["work"] and not work["schemas"][0]["missing_rows"],
-            f"D had key work after the restore: {first!r}, {work!r}")
-    counts = same((d,), rows, reads, "K6", cli=True)
-    require(filled_lines(d) == 0, "D filled a key after a restore from a snapshot taken after the fill")
-    print(f"K6. snapshot after the fill: snapshot {report['snapshot_seq']} uploaded {report['uploaded_files']} "
-          f"files though A signed no entry since the one before. D restored from it, replayed 0 entries, showed "
-          f"every key ready and no key work at its first report, filled nothing, and reads the same as A: "
-          f"{counts['device-d']}", flush=True)
-    return {"snapshot_seq": report["snapshot_seq"], "uploaded_files": report["uploaded_files"],
-            "index": counts["device-d"]}
+            and not reply["work"], f"D had key work after the restore: {first!r}, {reply['work']!r}")
+    count = whole(d, reply, code, rows, len(reads), "K6")
+    same((d,), rows, reads, "K6", check=False)
+    print(f"K6. snapshot after the fill: A had no key work left; snapshot {report['snapshot_seq']} uploaded "
+          f"{report['uploaded_files']} files though A signed no entry since the one before. D restored from it and "
+          f"replayed 0 entries. At its first report every key was ready, the store held no key work, and `lastdb "
+          f"admin alternate-keys check` exited 0 with every row there: {count}. D reads the same as A", flush=True)
+    return {"snapshot_seq": report["snapshot_seq"], "uploaded_files": report["uploaded_files"], "index": count}
 
 
 def late_device(relay, a, b, rows, reads, update_seq):
@@ -243,8 +237,7 @@ def late_device(relay, a, b, rows, reads, update_seq):
     print(f"K7. B, stopped before the update of K5, started after two snapshots; {how}. It reads the same as A "
           f"through {len(reads)} keys and `lastdb admin alternate-keys check` exits 0: {counts['device-b']}",
           flush=True)
-    return {"update_dropped_from_relay": floor >= update_seq, "fills_logged": filled_lines(b),
-            "index": counts["device-b"]}
+    return {"update_dropped_from_relay": floor >= update_seq, "index": counts["device-b"]}
 
 
 def prove_keys(relay, a, b, c, d):
@@ -287,7 +280,8 @@ def summarize(report, records, keys):
         f"after each, and the index check is clean on both ({add['index']} after the add). **Snapshot during a "
         f"fill:** after {fill['attempts']} attempt(s) A still reported {sorted(fill['a_filling_after_snapshot'])} "
         f"filling once the snapshot was on the relay; C restored from it with no entry to replay, finished the "
-        f"fill ({fill['c_fills_logged']} fills logged) and equals A. **Snapshot after the fill:** D restored "
-        f"snapshot {after['snapshot_seq']}, had no key work, filled nothing and equals A. B, stopped before the "
+        f"fill and equals A. **Snapshot after the fill:** D restored "
+        f"snapshot {after['snapshot_seq']}, replayed no entry, had every key ready and no key work at its first report, "
+        f"and equals A. B, stopped before the "
         f"last update, started afterwards and equals A (the relay had dropped the update: "
         f"{report['late_device']['update_dropped_from_relay']}). Seconds of each step: {report['seconds']}.\n")

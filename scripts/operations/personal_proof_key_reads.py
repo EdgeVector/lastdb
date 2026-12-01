@@ -5,16 +5,16 @@ records: each part by its field's type, ties by the primary key. The index check
 schema report shows every key ready, because a check during a fill reports the rows still to come.
 """
 from datetime import datetime
+import json
+import subprocess
 import time
 
-from alternate_index_proof import admin
 import key_change_proof as kc
 from personal_proof_nodes import wait
 from record_runs import held, require
 import v1_records as v1
 
 SCHEMA = kc.SCHEMA
-FILLED = "an alternate key is filled from the records"
 
 
 def instant(record):
@@ -92,37 +92,50 @@ def ready(device, names):
             and all(state["state"] == "ready" for state in states.values()))
 
 
-def filled_lines(device):
-    """How many fills the daemon of this device logged that it finished."""
-    return (device.out / "node.log").read_text(errors="replace").count(FILLED)
+def checked(device, cli):
+    """One index check of the schema: the reply (`schemas`, `work`) and the exit code of the command.
+
+    With `cli` the check is `lastdb admin alternate-keys check --json`; otherwise the route it calls.
+    """
+    if not cli:
+        reply = v1.reply_body(device.node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA},
+                                               timeout=300))
+        return reply["alternate_index"], 0
+    environment = device.cli_env() | {"LASTDB_HOME": str(device.node.home), "LASTDB_SOCKET_PATH": str(device.node.socket)}
+    result = subprocess.run([str(device.cli), "admin", "alternate-keys", "check", "--json", "--schema", SCHEMA],
+                            capture_output=True, text=True, timeout=600, check=False, env=environment)
+    try:
+        return json.loads(result.stdout), result.returncode
+    except ValueError as error:
+        raise RuntimeError(f"{device.name}: the check printed no report: {result.stdout!r} {result.stderr!r}") from error
+
+
+def whole(device, reply, code, rows, keys, label):
+    """The reply of a check is clean: exit 0, no damage, and one row for each key of each record."""
+    report = reply["schemas"][0]
+    damage = {name: report.get(name) for name in ("missing_rows", "rows_without_record", "rows_not_matching")}
+    require(code == 0 and report.get("alternate_keys") == keys and report.get("records") == len(rows)
+            and report.get("rows") == keys * len(rows) and not any(damage.values()),
+            f"{label}: the check on {device.name} is not clean (exit {code}): {report!r}, expected {keys} keys of "
+            f"{len(rows)} records")
+    return {"records": report["records"], "rows": report["rows"], "check_ms": report.get("millis")}
 
 
 def clean(device, rows, keys, label, cli=False):
     """No key work is left, and the index holds one row for each key of each record.
 
-    With `cli` the last check is `lastdb admin alternate-keys check`, which must exit 0.
+    With `cli` the check is `lastdb admin alternate-keys check`, which must exit 0.
     """
     deadline = time.monotonic() + 180
     while True:
-        reply = v1.reply_body(device.node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA},
-                                               timeout=300))["alternate_index"]
+        reply, code = checked(device, cli)
         if not reply["work"]:
-            break
+            return whole(device, reply, code, rows, keys, label)
         require(time.monotonic() < deadline, f"{label}: {device.name} still has key work after 180 s: {reply['work']!r}")
         time.sleep(0.5)
-    report = reply["schemas"][0]
-    if cli:
-        code, reports = admin(device.node, device.cli, "check", schema=SCHEMA)
-        report = reports.get(SCHEMA) or {}
-        require(code == 0, f"{label}: lastdb admin alternate-keys check exited {code} on {device.name}")
-    damage = {name: report.get(name) for name in ("missing_rows", "rows_without_record", "rows_not_matching")}
-    require(report.get("alternate_keys") == keys and report.get("records") == len(rows)
-            and report.get("rows") == keys * len(rows) and not any(damage.values()),
-            f"{label}: the check on {device.name} is not clean: {report!r}, expected {keys} keys of {len(rows)} records")
-    return {"records": report["records"], "rows": report["rows"]}
 
 
-def same(devices, rows, reads, label, cli=False):
+def same(devices, rows, reads, label, cli=False, check=True):
     """Every device shows every key ready, reads `rows` through each key in typed order, and is clean."""
     for device in devices:
         wait(f"{label}: {device.name} to show the keys {sorted(reads)} ready",
@@ -130,7 +143,7 @@ def same(devices, rows, reads, label, cli=False):
     counts = {}
     for device in devices:
         exact(device, rows, reads, label)
-        counts[device.name] = clean(device, rows, len(reads), label, cli)
+        counts[device.name] = clean(device, rows, len(reads), label, cli) if check else None
     return counts
 
 
