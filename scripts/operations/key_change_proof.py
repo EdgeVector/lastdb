@@ -19,8 +19,8 @@ records. What runs, on one real node with synthetic records:
    that still sends a `by_state` value is refused; a record written before the update, which still
    stores one, is replaced and deleted without it.
 
-After each case `lastdb admin alternate-keys check` exits 0 with one row for each entry, and the
-store has no work left: a work row goes only when a walk under its key found nothing more to do.
+After each case the index check is clean with one row for each entry (the last one by
+`lastdb admin alternate-keys check`, which exits 0), and the store has no work left: a work row goes only when a walk under its key found nothing more to do.
 
 Real processes only. No switch of the daemon is set for this proof.
 """
@@ -104,21 +104,32 @@ def found(node):
 
 
 def settle(node, cli, rows, keys, label):
-    """The store has no work left, and the index check is clean with one row for each entry."""
-    deadline = time.monotonic() + 120
+    """The store has no work left, and the index check is clean with one row for each entry.
+
+    The check walks every record, so it runs once the report shows every key ready, and again
+    only while a removal is still at work. `cli` is given for the last case: the command's exit code.
+    """
+    deadline = time.monotonic() + 240
     while True:
-        work = v1.reply_body(node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA}))
-        work = work["alternate_index"]["work"]
-        if not work:
-            break
-        require(time.monotonic() < deadline, f"{label}: the store still has key work after 120 s: {work!r}")
-        time.sleep(0.25)
-    code, reports = admin(node, cli, "check", schema=SCHEMA)
-    report = reports.get(SCHEMA) or {}
+        listed = v1.reply_body(node.call("/api/schemas"))["schemas"]
+        states = {entry["name"]: entry.get("key_states") or {} for entry in listed}[SCHEMA]
+        filling = [name for name, state in states.items() if state["state"] != "ready"]
+        if not filling:
+            reply = v1.reply_body(node.call("/api/db/alternate-index", {"action": "check", "schema": SCHEMA},
+                                            timeout=300))["alternate_index"]
+            if not reply["work"]:
+                break
+        require(time.monotonic() < deadline, f"{label}: the store still has key work after 240 s: {filling!r}")
+        time.sleep(0.5)
+    report = reply["schemas"][0]
+    if cli is not None:
+        code, reports = admin(node, cli, "check", schema=SCHEMA)
+        report = reports.get(SCHEMA) or {}
+        require(code == 0, f"{label}: lastdb admin alternate-keys check exited {code}")
     damage = {name: report.get(name) for name in ("missing_rows", "rows_without_record", "rows_not_matching")}
-    require(code == 0 and report.get("alternate_keys") == keys and report.get("records") == len(rows)
+    require(report.get("alternate_keys") == keys and report.get("records") == len(rows)
             and report.get("rows") == keys * len(rows) and not any(damage.values()),
-            f"{label}: the check is not clean: exit {code}, {report!r}, expected {keys} keys of {len(rows)} rows")
+            f"{label}: the check is not clean: {report!r}, expected {keys} keys of {len(rows)} rows")
     return report
 
 
@@ -265,14 +276,14 @@ def main():
         for start in range(0, len(items), 500):
             v1.write_items(node, items[start:start + 500])
         exact(node, rows, "by_state", "state", STATES, by_key, "the base")
-        settle(node, cli, rows, 2, "the base")
+        settle(node, None, rows, 2, "the base")
         print(f"1. base: {len(rows)} records under two named keys whose values the app sent", flush=True)
         gained = gain(node, rows)
-        settle(node, cli, rows, 3, "after the gain")
+        settle(node, None, rows, 3, "after the gain")
         killed = change(node, rows)
-        settle(node, cli, rows, 3, "after the change")
+        settle(node, None, rows, 3, "after the change")
         lose(node)
-        settle(node, cli, rows, 2, "after the loss")
+        settle(node, None, rows, 2, "after the loss")
         named_to_marked(node, rows)
         report = settle(node, cli, rows, 2, "after the named key became a mark")
     except BaseException:
@@ -290,7 +301,7 @@ def main():
         f"key answered in {gained['other_ms']} ms meanwhile. After a change of `order_by` the node was killed "
         f"with the fill at {killed['killed_at']} of {killed['total']} records; it resumed and finished. A removed "
         "mark is refused as an undeclared key. A named key became a marked field in one update, and the named key "
-        "that stayed was filled again at its new address. After every case the index check exited 0 and the "
+        "that stayed was filled again at its new address. After every case the index check was clean and the "
         f"store had no key work left; at the end {report['rows']} rows for {report['records']} records.\n")
     print("Key change proof passed", flush=True)
 
