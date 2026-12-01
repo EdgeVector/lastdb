@@ -25,7 +25,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 /// Most index rows one page examines.
-const PAGE_ROWS: usize = 128;
+pub(super) const PAGE_ROWS: usize = 128;
 /// Most index rows one page of records writes.
 const PAGE_WRITES: usize = 1024;
 
@@ -145,7 +145,10 @@ impl RecordStore {
         Ok(out)
     }
 
-    async fn walk_keys(&self, walk: &mut RangeWalk) -> Result<Vec<Vec<u8>>, SchemaError> {
+    pub(super) async fn walk_keys(
+        &self,
+        walk: &mut RangeWalk,
+    ) -> Result<Vec<Vec<u8>>, SchemaError> {
         Ok(self
             .walk_step(walk)
             .await?
@@ -155,7 +158,7 @@ impl RecordStore {
     }
 
     /// One page of the rows of one alternate key, each against its record.
-    async fn alternate_rows_page(
+    pub(super) async fn alternate_rows_page(
         &self,
         schema: &Schema,
         name: &str,
@@ -218,7 +221,7 @@ impl RecordStore {
     }
 
     /// One page of records, each alternate address against its row.
-    async fn alternate_records_page(
+    pub(super) async fn alternate_records_page(
         &self,
         schema: &Schema,
         names: &[String],

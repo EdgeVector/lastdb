@@ -201,7 +201,6 @@ def identity(node, twin):
     same = {name: declared.get(name) for name in ("identity_hash", "definition_id")}
     require(all(same.values()) and same == {name: plain.get(name) for name in same},
             f"the marks changed the identity: {declared!r} against {plain!r}")
-    refused(lambda: declare(node, schema(marks=MARKS | {"note": {"alternate_key": True}})), "cannot yet fill")
     print(f"4. the schema with marks and the schema without have the same identity_hash and definition_id: {same}",
           flush=True)
     return same

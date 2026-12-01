@@ -11,7 +11,9 @@ use lastdb_model::record_value::StoredRecord;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Read views one sidecar page or count tries. The sidecar is never older
+/// Read views one page or count tries. A try whose view was taken while a
+/// fill of an alternate key began or ended is taken again (`fill_wait`). The
+/// sidecar is never older
 /// than a read's view of the records, but it can be newer. A record that
 /// moved inside the requested range after the view was taken has no entry
 /// that matches the view, so the page or count is taken again in a new view,
@@ -22,7 +24,9 @@ impl QueryExecutor {
     /// Count in a new read view each try (see [`READ_TRIES`]).
     pub async fn count_alternate_rows(&self, query: &Query) -> Result<usize, SchemaError> {
         for _ in 0..READ_TRIES {
-            if let Some(count) = self.in_read_scope(self.count_alternate_once(query)).await? {
+            let epoch = self.await_key_fill(query).await?;
+            let count = self.in_read_scope(self.count_alternate_once(query)).await?;
+            if let Some(count) = count.filter(|_| self.fill_epoch() == epoch) {
                 return Ok(count);
             }
         }
@@ -115,8 +119,10 @@ impl QueryExecutor {
         cursor: Option<QueryCursor>,
     ) -> Result<CheckedEntries, SchemaError> {
         for _ in 0..READ_TRIES {
+            let epoch = self.await_key_fill(&query).await?;
             let read = self.read_alternate_entries(query.clone(), limit, cursor.clone());
-            if let Some(checked) = self.in_read_scope(read).await? {
+            let checked = self.in_read_scope(read).await?;
+            if let Some(checked) = checked.filter(|_| self.fill_epoch() == epoch) {
                 return Ok(checked);
             }
         }

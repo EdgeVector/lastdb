@@ -172,6 +172,22 @@ sorted is computed from the record's fields and its primary key
 joined in order, then the primary key, and the record keeps no copy of it.
 Both kinds are the same rows of the same format; this adds no format version.
 
+The entries of one key are addressed by an id of that key: the schema's name,
+the key's name and, for a marked field, its own mark; for a named key, the
+whole named-key declaration. A schema update that adds, changes or removes a
+key therefore moves only the entries whose id changed. For each such id the
+update writes one work row, in its own transaction, under one fixed id of the
+same family that no key has (`ak:<work id>:<key id>\0`, the work id is
+`sha256("lastdb:alternate-key-work:v1")` in the form of a key id). The row is
+JSON: the key id, the schema, the key's name, the phase (`count`, `rows` and
+`records` of a fill, or `remove`), the last row or record done, and the
+counts. One worker per store fills or removes a page at a time and saves its
+place in the row in the write scope of the page; the row is deleted when the
+work is done. The rows are in a snapshot like any `ak:` row, so a device
+restored from a snapshot taken during a fill resumes it. A build older than
+the work rows never reads them: every reader of the family names the id of a
+declared key.
+
 One record value holds the key, the values of its named alternate keys, the fields, a
 stamp, optional metadata (`created_by`, `updated_by`), and the markers of its
 external file and its inline file. Those two slots are independent: a record
@@ -192,13 +208,17 @@ POST /api/databases/{id}/db/alternate-index     the database the path names
 { "alternate_index": { "action": "check", "schemas": [
     { "schema": "notes/Note", "alternate_keys": 2, "records": 4120, "rows": 8236,
       "missing_rows": 4, "rows_without_record": 1, "rows_not_matching": 2,
-      "rows_deleted": 0, "rows_written": 0, "millis": 310 } ] } }
+      "rows_deleted": 0, "rows_written": 0, "millis": 310 } ],
+    "work": [] } }
 
 lastdb admin alternate-keys check   [--database <id or name>] [--schema <name>] [--json]
 lastdb admin alternate-keys rebuild [--database <id or name>] [--schema <name>] [--json]
 ```
 
 - Without `schema` the call does every schema that declares alternate keys.
+- `work` lists the work rows the store still holds: the keys it is filling
+  after a schema update, and the keys whose entries it is removing. A check
+  during a fill reports the rows the fill has not written yet as missing.
 - `missing_rows` counts alternate addresses of live records that have no row.
   `rows_without_record` counts rows whose record is absent.
   `rows_not_matching` counts rows whose record now has another address under

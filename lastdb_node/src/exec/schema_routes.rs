@@ -13,9 +13,7 @@ use super::wire::{query_flag, schema_name_from_target};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
-const BREAKING_CHANGE: &str = "this declaration changes an existing field, the key, or an existing alternate key of an installed schema, or adds alternate keys without every installed field; declare a new schema name and copy the records explicitly";
-/// LastDB does not yet fill the key of a field marked on an installed schema.
-const MARKS_FIXED: &str = "this declaration marks or unmarks a field of an installed schema as an alternate key or as sorted; LastDB cannot yet fill a key from the records a schema holds, so the marks of an installed schema stay as they are";
+const BREAKING_CHANGE: &str = "this declaration changes an existing field, the key, or a named alternate key of an installed schema, or changes its keys without every installed field; declare a new schema name and copy the records explicitly";
 
 fn annotate<T: Serialize>(schemas: impl IntoIterator<Item = T>) -> Option<Vec<Value>> {
     schemas
@@ -60,6 +58,7 @@ pub(in crate::exec) fn list_schemas(
     let Some(rows) = attach_wire(&req.target, host, rows) else {
         return content_free(500, "Internal Server Error");
     };
+    let rows = super::key_states::attach(host, rows);
     let newer = mgr.schemas_with_newer_identity_algo().unwrap_or_default();
     json_ok(&envelope(
         &json!({
@@ -124,10 +123,11 @@ pub(in crate::exec) fn get_schema(
     let Some(name) = schema_name_from_target(&req.target) else {
         return content_free(400, "Bad Request");
     };
-    render(
-        get_schema_value(host, &name).map(|schema| json!({ "schema": schema })),
-        ctx,
-    )
+    let found = get_schema_value(host, &name).map(|schema| {
+        let key_states = super::key_states::of_schema(host, &schema);
+        json!({ "schema": schema, "key_states": key_states })
+    });
+    render(found, ctx)
 }
 
 pub(in crate::exec) async fn drop_schema(
@@ -360,11 +360,10 @@ pub(super) fn check_owned_local(
         {
             return Err(BREAKING_CHANGE.into());
         }
-        if s.field_keys != p.field_keys {
-            return Err(MARKS_FIXED.into());
-        }
+        // A mark may be added, changed or removed, and a named key removed:
+        // LastDB fills or removes the entries of each key that changed.
         s.check_record_keys_update(p)?;
-        let keys_added = s.record_keys != p.record_keys;
+        let keys_added = s.record_keys != p.record_keys || s.field_keys != p.field_keys;
         let (sf, pf) = (fset(s), fset(p));
         let ok = sf.intersection(&pf).all(|f| {
             let (st, pt) = (s.field_types.get(*f), p.field_types.get(*f));

@@ -355,25 +355,28 @@ pub mod record_keys {
         }
 
         /// Check that `next` may replace these declarations on an installed
-        /// schema. The primary key and every existing alternate key stay
-        /// identical. A schema without alternate keys may add them. The keys of
-        /// marked fields are not compared here: a mark is not a key declaration. The
-        /// address of an alternate entry hashes the whole declaration (see
-        /// `alternate_key_revision`), so an addition beside existing alternate
-        /// keys would move their stored entries; that stays refused.
+        /// schema. The primary key stays identical. A named alternate key may
+        /// be removed, and a schema without named keys may add them; a named
+        /// key is never changed, and none is added beside existing ones. The
+        /// keys of marked fields are not compared here: a mark is not a key
+        /// declaration. The address of a named key's entries hashes the whole
+        /// declaration (see `alternate_key_revision`), so a removal moves the
+        /// entries of the named keys that stay; LastDB fills them again from
+        /// the records.
         pub fn check_update(&self, next: &Self) -> Result<(), &'static str> {
             let (this, next) = (self.named(), next.named());
-            let (this, next) = (&this, &next);
-            if this.primary != next.primary
-                || this
-                    .alternates
-                    .iter()
-                    .any(|(name, key)| next.alternates.get(name) != Some(key))
-            {
+            if this.primary != next.primary {
                 return Err(KEYS_IMMUTABLE);
             }
-            if !this.alternates.is_empty() && next.alternates.len() != this.alternates.len() {
-                return Err("only a schema without alternate keys may add alternate keys; existing alternate entries are addressed by the whole key declaration; declare a new schema and copy explicitly");
+            if this.alternates.is_empty() {
+                return Ok(());
+            }
+            if next
+                .alternates
+                .iter()
+                .any(|(name, key)| this.alternates.get(name) != Some(key))
+            {
+                return Err("a schema with named alternate keys may remove one, not add or change one; mark a field as an alternate key instead");
             }
             Ok(())
         }

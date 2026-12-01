@@ -1,10 +1,13 @@
 //! Record domain store: codecs, warm-set reads, accepted staging, and file sealing.
 
 mod alternates;
+mod key_fills;
+mod key_work;
 mod reads;
 mod walk;
 
 pub use alternates::AlternateIndexReport;
+pub use key_fills::{KeyFillState, KeyFills};
 pub(crate) use reads::KeyedRecord;
 pub(crate) use walk::RangeWalk;
 
@@ -74,6 +77,8 @@ pub struct RecordStore {
     pub(crate) format: Arc<RecordFormat>,
     pub(super) runtime: Arc<PackRuntime>,
     pub(super) node_key: [u8; 32],
+    /// The alternate keys this store is filling from its records.
+    pub(super) fills: Arc<KeyFills>,
 }
 
 impl RecordStore {
@@ -83,6 +88,7 @@ impl RecordStore {
             runtime: format.runtime(),
             format: Arc::new(format),
             node_key,
+            fills: Arc::default(),
         }
     }
 

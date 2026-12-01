@@ -5,7 +5,9 @@ pub(crate) mod schema_store;
 
 pub use crate::storage::disk_pack::transaction::phases::WritePhases;
 pub use crate::storage::format::metadata::{Change, ChangePage, CHANGES_PAGE};
-pub use record_store::{AlternateIndexReport, RecordDeleteLedgerEntry, RecordStore};
+pub use record_store::{
+    AlternateIndexReport, KeyFillState, KeyFills, RecordDeleteLedgerEntry, RecordStore,
+};
 pub use schema_store::{RetentionFloors, SchemaStore};
 
 pub mod alternate_keys {

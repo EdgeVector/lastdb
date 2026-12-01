@@ -2,7 +2,8 @@
 
 Date: 2026-11-30. Author: Claude, for Tom. Status: approved by Tom on 2026-11-30 ("Let's go with
 native, LastDB computing keys from fields"), with the answers of section 8. Steps 0 and 1 of the
-plan are built; section 9 holds the status of each step.
+plan are built, and step 2 apart from its proofs on several devices; section 9 holds the status of
+each step.
 
 Related: `../app-api.md` (the write call and the `alternate-keys` call), `../home-format.md`,
 `one-database-type.md`. Decision record:
@@ -224,10 +225,39 @@ registry app on the build and reads through every key each app declares).
 | Step | Change | Proof | Status |
 |---|---|---|---|
 | 0 | **Restore the native index** that #2043 removed. Add `lastdb admin alternate-keys check` and `rebuild`: report, and repair, entries that do not match the records. Run them on the primary for the records written while it had no index | The three kinds of damage (a record with no entry, a stale entry, an entry with no record) are reported, reads are refused, the rebuild clears them, reads are exact. On the primary: the check before and after, then every app's list command | Merged (#2053, #2054). The run on the primary is not part of this document |
-| 1 | **A field marked as an alternate key or as sorted, computed on write, ordered by type.** LastDB computes the key of a marked field on every write, replay and accepted proposal, in the transaction, and orders each part by its field's type. The named keys of `record_keys.alternates` work as today | A fresh schema with marked fields, including a number part, a time part, a newest-first part and a text part that contains `#`: writes send no values; reads, whole-part prefixes, typed bounds, counts and pages are exact and in typed order; a field change moves the entry; a delete removes it; two devices and a restored device hold the same entries; a proposal carries none | Built. Until step 2, the marks of an installed schema cannot change |
-| 2 | **Change a key on a schema with records.** Add, change and remove; the fill; reads wait during a fill; the fill resumes after a stop; another device fills when it applies the update. A schema moves from app-sent keys to computed keys by the same path | A schema with thousands of records gains a key, changes one, loses one; reads are exact after each; a read during the fill waits and then answers; the time of a fill is printed | Not started |
+| 1 | **A field marked as an alternate key or as sorted, computed on write, ordered by type.** LastDB computes the key of a marked field on every write, replay and accepted proposal, in the transaction, and orders each part by its field's type. The named keys of `record_keys.alternates` work as today | A fresh schema with marked fields, including a number part, a time part, a newest-first part and a text part that contains `#`: writes send no values; reads, whole-part prefixes, typed bounds, counts and pages are exact and in typed order; a field change moves the entry; a delete removes it; two devices and a restored device hold the same entries; a proposal carries none | Built (#2057) |
+| 2 | **Change a key on a schema with records.** Add, change and remove; the fill; reads wait during a fill; the fill resumes after a stop; another device fills when it applies the update. A schema moves from app-sent keys to computed keys by the same path | A schema with thousands of records gains a key, changes one, loses one; reads are exact after each; a read during the fill waits and then answers; the time of a fill is printed | Built on one node, with the notes below. The proofs on a second device and on a device restored from a snapshot taken during a fill are not built yet |
 | 3 | **The apps move, one at a time:** papercuts first (its keys fit as they are), then brain, Loom, routines, last-corp, lastseek. Each marks its fields in its schema, stops sending values, is published, and is installed on the primary | Each app's own checks; the installed-apps gate; on the primary, each app's list commands before and after | Not started |
 | 4 | **Remove the app-sent form and the sidecar** (section 7). Documents | No route, field or folder of either is left; the catch-up proofs pass without the lookups wait | Not started |
+
+How step 2 is built:
+
+- **One id for each key.** The entries of a key are addressed by an id of that key alone (section
+  3). When a schema is stored, the id of each key before and after is compared, and each id that
+  came or went gets one work row in the same transaction: a fill, or a removal. A named key's id
+  covers the whole named-key declaration, so the removal of one named key moves the others, and
+  they are filled again from the values the records store.
+- **The work rows are rows of the store** (`../home-format.md`): `ak:<work id>:<key id>`. A
+  snapshot carries them, and a build without them never reads that id.
+- **One worker for each store** does a page of one row at a time and saves its place in the row
+  in the write scope of the page. A fill is the rebuild of step 0 for one key: count the records,
+  delete each entry no record owns, write the entry of each record that lacks it. It starts again
+  from the rows when the store opens. A page does nothing when its row was replaced by a later
+  update.
+- **Reads.** A schema update marks its new keys as filling in memory before its transaction
+  commits, and the mark goes after the commit that ends the fill. A read through a marked key
+  waits, at most 10 seconds, then is refused with `alternate key filling; ... read again`. A read
+  whose view was taken while any fill of the store began or ended is taken again.
+- **The limit of 10 seconds.** The CI proof prints the time of a fill of 8000 records on a debug
+  build. A fill commits about 128 entries at a time, so most schemas fill well inside the limit
+  and their readers see one slower read. The limit is far below the 30 seconds a client waits,
+  so a reader of a very large schema gets the refusal and reads again, not a timeout.
+- **A named key becomes a marked field in one update** (coordinator's decision, 2026-11-30): a
+  schema update may remove a named key, not add one beside others or change one. A value for a
+  name the schema does not declare, in a stored record or in another device's entry, is dropped
+  and never blocks the write or the replay. A local write that sends one is refused.
+- **The report.** `GET /api/schemas` and `GET /api/schema/<name>` show `key_states`; the reply of
+  `lastdb admin alternate-keys check --json` shows the work rows left.
 
 Rules that bind the work: one definition of typed order; no branch on the kind of database; no
 migration code (the fill and the rebuild are a rebuild of derived data from the records, and
@@ -241,7 +271,8 @@ is removed from the node while an installed app still uses it.
   routines' keys are not checked.
 - Decided, no longer open: a schema that marks a field stays the same schema for the schema
   service and the app registry (section 3, and decision 4 of section 8).
-- How long a fill takes on the primary's largest schema, which sets the wait of question B.
+- How long a fill takes on the primary's largest schema. The wait of question B is 10 seconds
+  (section 9); the CI proof prints the time for 8000 records.
 - The size of the entries on disk and in a snapshot for the primary. The old index held the same
   entries until 2026-11-30, so this is a return to that size, not a new cost.
 - Whether computing keys on replay closes the open papercut about entries that predate a key.

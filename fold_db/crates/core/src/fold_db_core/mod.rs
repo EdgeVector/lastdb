@@ -120,6 +120,7 @@ pub mod factory {
 
 pub mod alt_keys;
 pub mod file_paths;
+pub mod key_fill;
 pub mod mutation_manager;
 pub mod query;
 
@@ -147,6 +148,7 @@ impl FoldDB {
         db_ops.native_runtime().begin_serving();
         let alt_keys = alt_keys::AltKeys::open(&db_ops).await;
         alt_keys::spawn(&alt_keys, &db_ops, &schema_manager);
+        key_fill::spawn(&db_ops, &schema_manager).await;
         let query_executor = QueryExecutor::new(&db_ops, Arc::clone(&schema_manager), &alt_keys);
         info!("Created QueryExecutor for query operations");
         db_ops
@@ -260,6 +262,7 @@ impl FoldDB {
     pub async fn shutdown(&self) -> Result<(), StorageError> {
         info!(target: "fold_node::database", "Shutting down FoldDB: flushing storage");
         self.alt_keys.stop().await;
+        self.db_ops.records().key_fills().stop().await;
         self.flush().await?;
         // A stopped home holds no commit log: its logged commits are sealed into a run.
         self.db_ops.native_runtime().close_commit_log().await

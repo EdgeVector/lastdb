@@ -84,7 +84,8 @@ Every write carries a condition, so two writers cannot overwrite each other with
 - `{ "error": { "code": "conflict", "message": "mutation 1: the record is at another revision", "index": 1, "reason": "revision" } }`
 - A schema that declares named alternate keys (`record_keys.alternates`) takes their addresses in `alternates` on a `create` and a `replace`.
 - A field marked as an alternate key or as sorted takes nothing: LastDB computes its entries from the record, in the transaction of the write. A write that names a marked field in `alternates` is refused with HTTP 400 (`<field> is a field marked as an alternate key; LastDB computes its entries from the record, and a write sends no value for it`). A delete needs only the primary key.
-- A schema without alternate keys can add them in a later declaration (Tom, 2026-11-28). The primary key stays the same. A schema that already has alternate keys cannot add, change, or remove one: declare a new schema and copy the records. LastDB does not fill an added key. A record gets an entry under it when the app next writes the record, and until then a `delete` of that record is refused, so rewrite every record first. Do not read through the new key until the app has rewritten every record and its keys match the primary keys.
+- A write that names a key the schema does not declare in `alternates` is refused with HTTP 400 (`<name> is not an alternate key of the schema; ...`).
+- A later declaration may remove a named alternate key, and a schema without named keys may add them (Tom, 2026-11-28). The primary key stays the same, and a named key is never changed or added beside existing ones: mark a field instead (see [A field marked as an alternate key](#a-field-marked-as-an-alternate-key)), which a declaration may do at any time. A named key becomes a marked field in one declaration that removes the key and marks the field. After a removal a record written earlier still stores a value for the removed key: LastDB ignores it, drops it when the record is next written, and does the same for a value in another device's entry. LastDB fills the named keys that stay again from the values the records store, because their entries move. A named key added to a schema that had none gets no value for the records already there: a record gets an entry under it when the app next writes the record, and until then a `delete` of that record is refused.
 - The list is all or nothing. Every mutation in one list names the same database. Omit `database` to use the personal database.
 - The write call is the same for every database. The node asks what the grants of the database let its own key do, and takes the first that applies. A key that may write directly commits the list: HTTP 200, `{ "status": "applied", "written", "revisions" }`. That is every database this node made, the personal one included. A key that may only propose (a member with `submit` or `write`) signs the write as a proposal and writes no record: HTTP 202, `{ "status": "pending", "mutation_id", "submission_sequence" }`. A node that may decide the proposal publishes it or signs that it is not accepted, and a read on the member's device shows the change only after that. The `write_status` action says what became of it. A write that waits is one mutation with no file: a list of two or more is HTTP 400, and so is a file. Both are limits of what a key that may only propose holds, on every database. A list is one commit, and a proposal is decided one record at a time, so a list could be half accepted. The signed proposal names no file, so a write with a file needs a key that may write directly. The device runs the record rule first, so a change the owner would not accept is refused at once (`not_record_creator`, `expected_state_mismatch`) and nothing is signed. An `Idempotency-Key` header (a lowercase hyphenated UUID) names the proposal, so a retry signs once; without it the node makes the id. A key that may do neither (a member with `read`) is refused: HTTP 403, code `permission_denied`, message `this node holds no permission to write in this database`.
 - The reply comes after the write is on disk. `revisions` holds the new revision of each record, in order.
@@ -403,10 +404,12 @@ in the access block. The node already holding that name at the manifest's
 definition id is left as it is. The node holding a different definition is
 posted that manifest declaration, which is what install already does for a
 named schema once the manifest entry is the definition. The node accepts a
-compatible change: new fields, and alternate keys added to a schema that had
-none. It refuses a declaration that changes or removes an existing field, the
-key, or an alternate key, or adds an alternate key beside existing ones. That
-refusal fails the install, and the previous version stays active.
+compatible change: new fields, a field marked or unmarked as an alternate key
+or as sorted, a named alternate key removed, and named alternate keys added to
+a schema that had none. It refuses a declaration that changes or removes an
+existing field, changes the key or a named alternate key, or adds a named
+alternate key beside existing ones. That refusal fails the install, and the
+previous version stays active.
 
 The declaration is recorded with the install. The installer registers it when
 that version is activated, and again when a failed activation or a rollback
@@ -581,8 +584,27 @@ the stored form it is the field's entry in the map `field_keys`.
   definition. `GET /api/schemas?include_definition_ids=true` reports each
   schema's `field_keys` beside its `definition_id`; an install posts a schema
   again when its marks differ from the manifest's.
-- Until LastDB fills a key from the records a schema already holds, the marks
-  of an installed schema cannot change: such a declaration is refused.
+- The marks of an installed schema can change, whatever records it holds. A
+  declaration may mark a field, change a mark (its `order_by`, or the
+  direction of `sorted`), or remove one. LastDB fills an added or changed key
+  from the records, in the background, and deletes the entries of a removed
+  or changed one. Writes during a fill keep the entries of the records they
+  touch correct.
+- A read through a key that is being filled waits for the fill, for at most
+  10 seconds, and is then refused with HTTP 400 `alternate key filling;
+  LastDB is computing this key from the records, read again`. Read again:
+  the read answers once the fill ends. Reads through other keys and by
+  primary key do not wait. A read through a field whose mark was removed is
+  refused as an undeclared key.
+- `GET /api/schemas` and `GET /api/schema/<name>` report `key_states` for a
+  schema with alternate keys: for each name a read gives in `via`,
+  `{ "state": "ready" }`, or `{ "state": "filling", "records_done": 4096,
+  "records_total": 120000 }` (`records_total` is absent until the records are
+  counted). Nothing is pushed; an app that shows progress reads it again.
+- Every device fills on its own: the declaration travels in the database's
+  log, and a device fills when it applies it. A device restored from a
+  snapshot has the entries the snapshot held, and finishes a fill the
+  snapshot was taken in.
 
 A read through a marked field:
 

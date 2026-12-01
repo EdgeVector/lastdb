@@ -13,7 +13,8 @@ use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 /// compares the alternate-key index rows of a schema with its records, or makes
 /// them match. Without `schema` it does every schema that declares alternate keys.
 /// The rows are derived from the records, so a rebuild changes no record, signs
-/// nothing for the spool, and is safe to run again.
+/// nothing for the spool, and is safe to run again. `work` in the reply lists
+/// the keys the store is filling or removing after a schema update.
 pub(super) async fn db_alternate_index(
     req: &UdsRequest,
     ctx: &AccessContext,
@@ -59,7 +60,14 @@ pub(super) async fn db_alternate_index(
                     .map_err(|e| map_host_err("alternate-key index failed", e.into()))?,
             );
         }
-        Ok(json!({ "alternate_index": { "action": b.action, "schemas": reports } }))
+        // The keys the store is still filling or removing (`key_fill`). A
+        // check during a fill reports the rows the fill has not written yet.
+        let work = host
+            .records()?
+            .alternate_key_work()
+            .await
+            .map_err(|e| map_host_err("alternate-key index failed", e.into()))?;
+        Ok(json!({ "alternate_index": { "action": b.action, "schemas": reports, "work": work } }))
     }
     .await;
     render(res, ctx)
