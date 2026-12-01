@@ -130,7 +130,8 @@ notarized bundle on a macOS arm64 runner.
 
 This authorizes the release smoke test and app compatibility operations in
 `.github/workflows/stable-release.yml`, `.github/workflows/app-install-smoke.yml`,
-`scripts/release/stable_plan.py`, `scripts/release/stable_publish.py`,
+`scripts/release/stable_plan.py`, `scripts/release/stable_plan_apps.py`,
+`scripts/release/stable_publish.py`,
 `scripts/release/nightly_package.py`, and its packaged-program helper
 `scripts/release/nightly_probe.py`. They use only fresh generated CI homes and public packaged
 programs.
