@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import threading
@@ -20,6 +19,7 @@ _SCRIPTS = str(Path(__file__).resolve().parents[1])
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
+from dev.processes import launch_process  # noqa: E402
 from harness import (  # noqa: E402
     append_step_summary, file_sha256 as file_hash, marker_format,
     poll_until, read_shutdown_receipt, save_json as save, send_unix_request,
@@ -229,9 +229,9 @@ class Node:
             raise RuntimeError("The owned daemon is already active")
         environment = self.daemon_env()
         self.log = (self.output / "node.log").open("a")
-        self.process = subprocess.Popen(
+        self.process = launch_process(
             [str(self.binary), "--data-dir", str(self.home), "--socket-path", str(self.socket), *self.arguments],
-            env=environment, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log)
+            environment, self.log)
 
         def check_boot():
             if self.process.poll() is not None:

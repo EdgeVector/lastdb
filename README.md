@@ -101,6 +101,12 @@ escape hatch if a project needs to bypass the wrapper.
 
 ## Local development
 
+### Multi-node development
+
+`lastdb dev up --preset org` starts a local org. Use `lastdb dev exec writer -- <command>`
+to run your app on a particular node. The [developer SDK guide](lastdb_app_sdk/README.md#run-a-local-org)
+covers the People preset, offline edits, the shared database ID and resuming a session.
+
 ### LastDB Mini (`lastdb` / `lastdbd`)
 
 From the workspace root:

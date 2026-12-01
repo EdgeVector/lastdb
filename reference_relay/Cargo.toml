@@ -9,6 +9,11 @@ description = "In-repo grant-gating reference relay (publisher-signed birth/gran
 [lints]
 workspace = true
 
+[lib]
+test = false
+doctest = false
+bench = false
+
 [[bin]]
 bench = false
 test = false

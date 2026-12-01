@@ -14,6 +14,8 @@ mod app_run;
 mod cli_defs;
 #[path = "lastdb/cloud_cmds.rs"]
 mod cloud_cmds;
+#[path = "lastdb/dev.rs"]
+mod dev;
 #[path = "lastdb/mutate_cmds.rs"]
 mod mutate_cmds;
 #[path = "lastdb/ops_cmds.rs"]
@@ -138,6 +140,10 @@ fn run(cli: Cli) -> Result<(), String> {
                 std::process::exit(1);
             }
             Ok(())
+        }
+        Command::Dev { args } => dev::run(cli.data_dir, args),
+        Command::DevRelay { store, port } => {
+            block_on("local relay", reference_relay::serve_local(store, port))
         }
         Command::Backup(b) => backup_command(cli.data_dir, b),
         Command::Cloud(c) => cloud_account_command(cli.data_dir, c),

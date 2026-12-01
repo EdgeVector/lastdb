@@ -39,6 +39,18 @@ pub fn explicit_relay_url() -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+/// The SDK explicitly selects a literal loopback relay for isolated developer nodes.
+pub(crate) fn local_development_relay() -> bool {
+    std::env::var("LASTDB_DEV_LOCAL_RELAY").as_deref() == Ok("1")
+        && explicit_relay_url()
+            .and_then(|url| {
+                url.strip_prefix("http://")?
+                    .parse::<std::net::SocketAddr>()
+                    .ok()
+            })
+            .is_some_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
+}
+
 /// The relay this node syncs with, if any.
 ///
 /// `LASTDB_RELAY_URL` names a relay explicitly, for a reference relay or a

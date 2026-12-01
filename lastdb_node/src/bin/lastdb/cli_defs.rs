@@ -142,6 +142,19 @@ pub(super) struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub(super) enum Command {
+    /// Run isolated developer nodes and a local relay.
+    #[command(disable_help_flag = true)]
+    Dev {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    #[command(hide = true)]
+    DevRelay {
+        #[arg(long)]
+        store: std::path::PathBuf,
+        #[arg(long)]
+        port: u16,
+    },
     #[command(subcommand)]
     Backup(BackupCommand),
     #[command(subcommand)]

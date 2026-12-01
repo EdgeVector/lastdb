@@ -128,7 +128,7 @@ pub enum CloudState {
 }
 
 pub(crate) fn database_cloud_state(home: &Path, _database_id: &str) -> CloudState {
-    if !crate::host::has_cloud_credentials(home) {
+    if !crate::cloud::local_development_relay() && !crate::host::has_cloud_credentials(home) {
         return CloudState::NoAccount;
     }
     // Saved credentials count as enrolled; this check does not ask the

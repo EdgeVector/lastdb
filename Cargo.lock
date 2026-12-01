@@ -1358,6 +1358,7 @@ dependencies = [
  "mutation_log",
  "observability",
  "rand 0.8.8",
+ "reference_relay",
  "relay_protocol",
  "relay_transfer",
  "reqwest 0.12.28",

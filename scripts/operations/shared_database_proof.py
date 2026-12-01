@@ -90,7 +90,7 @@ class Member:
         out.mkdir(parents=True)
         self.out = out
         self.node = Node(Path(args.daemon), args.revision, out,
-                         environment={"LASTDB_RELAY_URL": args.relay_url, "LASTDB_TTL_SWEEP_INTERVAL_SECS": "2"})
+                         environment={"LASTDB_RELAY_URL": args.relay_url, "LASTDB_DEV_LOCAL_RELAY": "1", "LASTDB_TTL_SWEEP_INTERVAL_SECS": "2"})
         self.sock = Path(self.node.socket).with_name("apps.sock")
 
     def start(self):
@@ -194,13 +194,17 @@ def dump(members, proposals, relay_data=None):
         print("\n".join([line for line in log if "WARN" in line or "ERROR" in line][-25:]), file=sys.stderr)
 
 
-def write_credentials(publisher):
-    """Saved credentials make the grant and link routes available. No cloud call is made."""
-    environments = json.loads((_OPS.parents[1] / "lastdb_node" / "environments.json").read_text())
-    body = {"api_url": environments["environments"]["dev"]["exemem_api"], "api_key": "em_" + secrets.token_hex(24)}
-    fd = os.open(publisher.node.home / "cloud-credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        json.dump(body, handle)
+def enroll_publisher(publisher):
+    """The local relay needs no cloud credentials. The deployed workflow enrolls with DEV."""
+    from urllib.parse import urlsplit
+    relay = publisher.node.environment["LASTDB_RELAY_URL"]
+    if urlsplit(relay).hostname in ("127.0.0.1", "::1"):
+        return
+    environments = json.loads((_OPS.parents[1] / "lastdb_node/environments.json").read_text())
+    require(relay.rstrip("/") == environments["environments"]["dev"]["exemem_api"].rstrip("/"),
+            "publisher enrollment requires the DEV relay")
+    result = cli(publisher, "backup", "connect", "--dev", "--json")
+    require(result.get("credentials_saved") is True, "publisher DEV enrollment failed")
 
 
 def settle(proposals, want=None):
@@ -260,7 +264,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     seed = v1.create_item(SCHEMA, {"hash": "seed"}, {"id": "seed", "note": "seed"}, database=pub.db)
     status, reply = pub.post("/v1/write", {"mutations": [seed]})
     require(status == 200, f"seed write: HTTP {status} {reply!r}")
-    write_credentials(pub)
+    enroll_publisher(pub)
     link = pub.act(action="share_link", database=pub.db)["link"]
     for member in (a, b, c):
         member.db = pub.db
@@ -309,7 +313,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     # 6. A second publisher device (same publisher key, distinct device stream, no local birth.json)
     #    pulls the first device's chain, writes and replaces records, and neither publisher stalls.
     require(pub2.key == pub.key, "second publisher device must share the publisher node key")
-    write_credentials(pub2)
+    enroll_publisher(pub2)
     pub2.db = pub.db
     pub2.act(action="create", name="circles", sharingMode="whole_database", databaseId=pub.db)
     require(not (pub2.node.home / "log-sync" / pub.db / "birth.json").exists(),
@@ -340,7 +344,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     sealed = prove_sealed(all_nodes, relay_data, SCHEMA, relay_bytes(relay, pub, (pub, a, b), pub.db))
     print(f"7. sealed on disk and relay: {sealed}", flush=True)
     OUTCOMES["sealed"] = sealed
-    kit = types.SimpleNamespace(wait=wait, converge=converge, settle=settle, write_credentials=write_credentials,
+    kit = types.SimpleNamespace(wait=wait, converge=converge, settle=settle, enroll_publisher=enroll_publisher,
                                 schema=SCHEMA, a_key=a.key, long_grant_ms=LONG_GRANT_MS, proposals=proposals)
     OUTCOMES["restore"] = prove_restore(pub, pub3, c, d, all_nodes, kit)
     OUTCOMES["own_stream"] = prove_own_stream(pub, pub2, a, all_nodes + (pub3, d), kit, relay)
