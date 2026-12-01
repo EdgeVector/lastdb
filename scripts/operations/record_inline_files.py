@@ -120,9 +120,10 @@ def _expect_refusal(node, directory, label, refusal, prepare_home, expected_mark
     directory.mkdir(mode=0o700)
     home = directory / "home"
     shutil.copytree(node.home, home, symlinks=True)
-    marker_path = home / "data" / MARKER_FILE
+    store_path = home / node.store_dir().relative_to(node.home)
+    marker_path = store_path / MARKER_FILE
     require(marker_path.read_bytes() == PRIVATE_MARKER, "the copy changed the node marker")
-    prepare_home(home, marker_path)
+    prepare_home(store_path, marker_path)
     error_file = home / BOOT_ERROR
     error_file.unlink(missing_ok=True)
     log_path, socket = directory / "daemon.log", node.root / "r.sock"
@@ -167,7 +168,7 @@ def _expect_refusal(node, directory, label, refusal, prepare_home, expected_mark
 
 def exercise_format_refusal(node):
     require(node.process is None, "stop the daemon before copying its home")
-    marker = (node.home / "data" / MARKER_FILE).read_bytes()
+    marker = (node.store_dir() / MARKER_FILE).read_bytes()
     require(marker == PRIVATE_MARKER, "the generated home marker is not the current private marker")
     changed, previous = _wrong_bytes(marker), _older_format(marker)
     require(changed != previous, "the two refused markers are the same")
@@ -183,9 +184,9 @@ def exercise_format_refusal(node):
         ("retired-shared", RETIRED_MARKER, "retired shared marker", RETIRED),
     ):
         require(bad != PRIVATE_MARKER, f"{label} is still an admitted marker")
-        _expect_refusal(node, root / name, label, refusal, lambda _h, p, b=bad: p.write_bytes(b), bad)
+        _expect_refusal(node, root / name, label, refusal, lambda _s, p, b=bad: p.write_bytes(b), bad)
     _expect_refusal(node, root / "retired-directory", "disk-private directory", RETIRED,
-                    lambda h, _p: (h / "data" / RETIRED_DIR).mkdir(mode=0o700))
+                    lambda s, _p: (s / RETIRED_DIR).mkdir(mode=0o700))
     print("Format refusal: altered bytes and an older format left the default database unavailable as "
           "unsupported; the retired shared marker and disk-private directory left it unavailable as retired",
           flush=True)

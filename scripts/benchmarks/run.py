@@ -32,7 +32,7 @@ def measure(binary, revision, recipe, output, workers):
         save(output / "home-format.json", {"format": node.home_format()})
         if recipe.get("disk_budget"):
             DiskBudgetWorkload(node, recipe, output).run()
-            save(output / "disk-format.json", {"marker": (node.home / "data" / "laststore-pack-node-v1").read_text()})
+            save(output / "disk-format.json", {"marker": (node.store_dir() / "laststore-pack-node-v1").read_text()})
         elif recipe.get("growth"):
             GrowthWorkload(node, recipe, output).run()
         else:

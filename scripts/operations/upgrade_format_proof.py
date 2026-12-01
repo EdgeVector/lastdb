@@ -15,7 +15,6 @@ from node_updater_host import read_record, require, running_build, say  # noqa: 
 
 FORMAT_FILE = Path("fold_db/crates/core/src/storage/format.rs")
 REGISTRY_FILE = Path("lastdb_node/src/host/owned/registry.rs")
-NODE_MARKER = "laststore-pack-node-v1"
 IGNORED_TOP_DIRS = frozenset({"upgrade", "logs"})
 
 
@@ -115,8 +114,6 @@ def prove_format_guard(host, base: Path, next_format: Path, note: str, results: 
     stopped_home.mkdir(mode=0o700)
     shutil.copy2(host.home / "identity.key", stopped_home / "identity.key")
     shutil.copytree(host.home / "databases", stopped_home / "databases", symlinks=True)
-    (stopped_home / "data").mkdir(mode=0o700)
-    shutil.copy2(host.home / "data" / NODE_MARKER, stopped_home / "data" / NODE_MARKER)
     (stopped_home / ".shutdown_flush_ready").write_text('{"version":1,"pid":1,"start_ts":1,"flush_ok":true}\n')
     stopped_before = snapshot_tree(stopped_home)
     env = {

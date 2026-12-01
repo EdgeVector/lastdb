@@ -60,6 +60,7 @@ def prove_cross_format(_relay, previous, args, summary):
         say(f"1. install previous build ({prev_version}) as a service and write a known record")
         done = host.lastdb(prev_pair, "service", "install", "--json")
         require(done.returncode == 0, f"service install of {prev_version} exited {done.returncode}")
+        host.sock = host.home / "folddb.sock" if (host.home / "folddb.sock").exists() else host.home / "data" / "folddb.sock"
         host.set_soak(5)
         note = f"cross-format-{os.urandom(6).hex()}"
         seed_and_write(host.sock, note)

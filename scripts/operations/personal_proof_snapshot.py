@@ -200,7 +200,7 @@ def kill_the_restore(g, phrase, a, state, folders, expected):
         finished = g.restore_killed(phrase, delay)
         home = g.node.home
         if home.exists():
-            require((home / "data" / "laststore-pack-node-v1").is_file(),
+            require(any(p.is_file() for p in (home / "databases").glob("*/data/laststore-pack-node-v1")),
                     f"a restore killed after {delay}s left an incomplete home")
             if not finished:
                 # The home appears in one rename, when it is complete. This kill came after the

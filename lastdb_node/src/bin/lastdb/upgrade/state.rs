@@ -53,7 +53,7 @@ impl Paths {
     }
 
     pub(super) fn socket(&self) -> PathBuf {
-        lastdb_node::lastdb_uds::socket_path(&self.home.join("data"))
+        lastdb_node::lastdb_uds::socket_path(&self.home)
     }
 
     /// The program folder name a `current` or `previous` link names.

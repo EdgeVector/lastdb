@@ -132,7 +132,8 @@ def usage(home):
                         or not hasattr(info, "st_blocks")):
                     raise RuntimeError("A generated home contains an unsupported disk entry")
                 parts = path.relative_to(home).parts
-                category = "database" if parts[0] == "data" else "other_home"
+                is_db = parts[0] == "data" or (len(parts) >= 3 and parts[0] == "databases" and parts[2] == "data")
+                category = "database" if is_db else "other_home"
                 result[category]["logical_bytes"] += info.st_size
                 result[category]["allocated_bytes"] += info.st_blocks * 512
         except FileNotFoundError:
@@ -293,8 +294,17 @@ class Node:
         return next((int(line.split()[1]) * 1024 for line in status.read_text().splitlines()
                      if line.startswith("VmRSS:")), None)
 
+    def store_dir(self):
+        registry = self.home / "databases" / "registry.json"
+        if registry.is_file():
+            default_id = json.loads(registry.read_text()).get("default_id")
+            if default_id:
+                return self.home / "databases" / default_id / "data"
+        found = sorted((self.home / "databases").glob("*/data")) if (self.home / "databases").is_dir() else []
+        return found[0] if found else self.home / "data"
+
     def marker(self):
-        path = self.home / "data" / "laststore-pack-node-v1"
+        path = self.store_dir() / "laststore-pack-node-v1"
         return path.read_text() if path.exists() else None
 
     def home_format(self):

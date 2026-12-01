@@ -12,7 +12,7 @@ COUNT = 96
 
 
 def log_dir(node):
-    return node.home / "data" / "disk-run" / "commit-log"
+    return node.store_dir() / "disk-run" / "commit-log"
 
 
 def stats(node):

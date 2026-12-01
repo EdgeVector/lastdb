@@ -1,9 +1,7 @@
 //! Node status, database catalog, storage cleanup, and admin backup commands.
 
 use super::*;
-use fold_db::storage::disk_pack::{
-    NativeCleanupPhase, NativeCleanupStatus, HOME_FORMAT, NODE_MARKER, RECORD_NODE_BYTES,
-};
+use fold_db::storage::disk_pack::{NativeCleanupPhase, NativeCleanupStatus, HOME_FORMAT};
 use lastdb_node::lastdb_uds::{
     admin_handler_timeout_override, valid_selector, DATABASES_PATH, DATABASE_SCOPE_PREFIX,
     DEFAULT_CLI_UDS_TIMEOUT_SECS,
@@ -224,11 +222,7 @@ pub(super) fn status(
             println!("{line}");
         }
         println!("{}", super::upgrade::status_line(&home));
-        if std::fs::read(home.join("data").join(NODE_MARKER))
-            .ok()
-            .as_deref()
-            == Some(RECORD_NODE_BYTES)
-        {
+        if super::status_lines::has_record_store_marker(&home) {
             println!("Layout: format {HOME_FORMAT} record home (disk-run for records, disk-cas for file blobs, typed range keys)");
         }
     }

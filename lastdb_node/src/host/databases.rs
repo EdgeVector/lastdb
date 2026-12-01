@@ -93,10 +93,7 @@ impl Entry {
                     .map_err(|_| format!("database {} has an invalid owner", row.id))?;
                 Ok(Self {
                     id: row.id.clone(),
-                    folder: home
-                        .join("received-databases")
-                        .join(&row.id)
-                        .join("replica"),
+                    folder: owned::Tables::data_dir(home, &row.id),
                     keys: KeySource::Link {
                         key: Zeroizing::new(decoded_key),
                         owner: decoded_owner,
@@ -315,7 +312,7 @@ pub(crate) fn entries(home: &Path, registry: &owned::Tables, default_sent: bool)
         let entry = if row.id == default_id {
             Ok(Entry {
                 id: row.id.clone(),
-                folder: home.join("data"),
+                folder: owned::Tables::data_dir(home, &row.id),
                 keys: KeySource::NodeSeed,
                 captures: Captures::WhenSent { sent: default_sent },
                 may_be_new: true,

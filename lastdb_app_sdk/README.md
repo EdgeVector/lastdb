@@ -27,7 +27,7 @@ Build a tarball from this directory with `npm ci`, `npm run build`, and
 import { connect } from '@lastdb/app-sdk';
 
 // Uses explicit socketPath when passed, else discovers LASTDB_SOCKET_PATH ->
-// FOLDDB_SOCKET_PATH -> <LASTDB_HOME or ~/.lastdb>/data/folddb.sock.
+// FOLDDB_SOCKET_PATH -> <LASTDB_HOME or ~/.lastdb>/folddb.sock.
 const db = await connect({ appId: 'my-app' });
 
 await db.write([
@@ -55,7 +55,7 @@ import { ownerClient, LASTDB_SDK_API_VERSION } from '@lastdb/app-sdk';
 
 const db = ownerClient({
   appId: 'my-app',
-  socketPath: '/Users/me/.lastdb/data/folddb.sock',
+  socketPath: '/Users/me/.lastdb/folddb.sock',
 });
 await db.requireApiVersion(LASTDB_SDK_API_VERSION);
 ```

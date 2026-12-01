@@ -263,9 +263,8 @@ def publish_from_old_node(node, cli, output, second_node):
                  "commit", "-qm", "proof"]):
         subprocess.run(["git", "-C", str(source), *git], check=True, env={"PATH": os.environ["PATH"], "HOME": str(output)})
     old = definition_ids(node)[SCHEMA]
-    # The CLI reads the node at <home>/data/folddb.sock; the proof node listens on a shorter path.
-    link = node.home / "data" / "folddb.sock"
-    link.parent.mkdir(exist_ok=True)
+    # The CLI reads the node at <home>/folddb.sock; the proof node listens on a shorter path.
+    link = node.home / "folddb.sock"
     link.symlink_to(node.socket)
     prepared = output / "declaration.json"
     try:

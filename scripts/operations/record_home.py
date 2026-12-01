@@ -341,7 +341,7 @@ def main():
     node = Node(args.daemon.resolve(), args.revision, output, temporary_directory=root, environment=env)
     try:
         node.start()
-        marker = (node.home / "data" / "laststore-pack-node-v1").read_text()
+        marker = (node.store_dir() / "laststore-pack-node-v1").read_text()
         require(marker_format(marker) == HOME_FORMAT, f"the new home is not format {HOME_FORMAT}: " + repr(marker))
         install(node)
         hash_records(node, args.cli.resolve(strict=True))

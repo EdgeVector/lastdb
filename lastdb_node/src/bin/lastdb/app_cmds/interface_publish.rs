@@ -273,7 +273,7 @@ fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
     }
     let sha = git(&root, &["rev-parse", "HEAD"])?;
     let (build, _, api_version, outbox, _) = registry::running_node(home)?;
-    let sock = lastdb_node::lastdb_uds::socket_path(&home.join("data"));
+    let sock = lastdb_node::lastdb_uds::socket_path(home);
     for note in held_schema_notes(&sock, app_id, &listed)? {
         eprintln!("{note}");
     }

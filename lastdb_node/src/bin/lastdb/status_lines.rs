@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use fold_db::storage::disk_pack::{NODE_MARKER, RECORD_NODE_BYTES};
 use serde_json::{json, Value};
 
 use super::snapshot_line::size;
@@ -132,4 +133,30 @@ pub(super) fn held_words(database: &Value) -> String {
     } else {
         words.join(",")
     }
+}
+
+pub(super) fn has_record_store_marker(home: &Path) -> bool {
+    if let Some(default_id) = read_default_database_id(home) {
+        let path = home
+            .join("databases")
+            .join(default_id)
+            .join("data")
+            .join(NODE_MARKER);
+        if std::fs::read(path).ok().as_deref() == Some(RECORD_NODE_BYTES) {
+            return true;
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(home.join("databases")) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path().join("data").join(NODE_MARKER);
+        std::fs::read(path).ok().as_deref() == Some(RECORD_NODE_BYTES)
+    })
+}
+
+fn read_default_database_id(home: &Path) -> Option<String> {
+    let bytes = std::fs::read(home.join("databases").join("registry.json")).ok()?;
+    let registry: Value = serde_json::from_slice(&bytes).ok()?;
+    registry["default_id"].as_str().map(str::to_owned)
 }

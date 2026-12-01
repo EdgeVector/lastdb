@@ -182,7 +182,6 @@ fn serve_node(
     home: &Path,
     sock_path: Option<PathBuf>,
 ) -> Result<(), String> {
-    let data_dir = home.join("data");
     let mut host = boot(&rt, home)?;
     catch_up_at_start(&rt, &host)?;
     // A snapshot installed beside a store moves in before that store opens. Nothing is served
@@ -212,12 +211,12 @@ fn serve_node(
         return Ok(());
     }
     let stop = Arc::new(AtomicBool::new(false));
-    let target_sock = sock_path.unwrap_or_else(|| data_dir.join(lastdb_uds::SOCKET_FILE_NAME));
+    let target_sock = sock_path.unwrap_or_else(|| home.join(lastdb_uds::SOCKET_FILE_NAME));
     let app_sock = target_sock.with_file_name(lastdb_uds::APP_SOCKET_FILE_NAME);
     let socket = UdsSocket::bind_at(target_sock)
-        .map_err(|e| format!("failed to bind socket in {}: {e}", data_dir.display()))?;
+        .map_err(|e| format!("failed to bind socket in {}: {e}", home.display()))?;
     let app_socket = UdsSocket::bind_at(app_sock)
-        .map_err(|e| format!("failed to bind app socket in {}: {e}", data_dir.display()))?;
+        .map_err(|e| format!("failed to bind app socket in {}: {e}", home.display()))?;
     let signal_task = spawn_stop_signals(&rt, &stop)?;
     println!("lastdbd serving the owner socket");
     let pool = UdsWorkerPool::from_env();
@@ -284,7 +283,7 @@ fn run() -> Result<(), String> {
         );
     }
     if cli.socket_path.is_none() {
-        lastdb_uds::preflight_data_dir(&home.join("data"))
+        lastdb_uds::preflight_data_dir(&home)
             .map_err(|e| format!("cannot serve from {}: {e}", home.display()))?;
     }
     let stack = fold_db::env_flag::var_or("RUST_MIN_STACK", 0usize).max(64 * 1024 * 1024);
