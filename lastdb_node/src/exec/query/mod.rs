@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use fold_db::fold_db_core::query::fill_wait::FILLING;
 use fold_db::schema::types::field::KeyWindow;
 use fold_db::schema::types::key_comparison::KeyComparisonContext;
 use fold_db::schema::types::{KeyValue, Query, QueryCursor};
@@ -28,6 +29,9 @@ pub(in crate::exec) enum QueryResponseFormat {
     Keys,
 }
 
+/// Read views one request tries while fills of alternate keys begin and end.
+const FILL_TRIES: usize = 3;
+
 fn clamp_request_limit(limit: Option<usize>) -> usize {
     limit.unwrap_or(100).min(1000)
 }
@@ -36,6 +40,31 @@ pub(in crate::exec) async fn execute_query(
     host: &Host,
     req: QueryRequest,
 ) -> Result<Value, HostError> {
+    if req.query.key_name.is_none() {
+        return execute_in_view(host, req).await;
+    }
+    let records = host.records()?;
+    let executor = records.query_executor();
+    // The schema a read through an alternate key waits on, by its stored name.
+    let mut waited = req.query.clone();
+    if let Some(canonical) = resolve_schema_name(host, &waited.schema_name)? {
+        waited.schema_name = canonical;
+    }
+    for _ in 0..FILL_TRIES {
+        // The view of the request is taken after the key it reads through is
+        // filled. A fill that began or ended during the read moved the
+        // epoch: the entries of that view may be incomplete, so read again.
+        let epoch = executor.await_key_fill(&waited).await?;
+        let page = execute_in_view(host, req.clone()).await?;
+        if executor.fill_epoch() == epoch {
+            return Ok(page);
+        }
+    }
+    Err(HostError::new(400, FILLING))
+}
+
+/// Run one query in one read view of the store.
+async fn execute_in_view(host: &Host, req: QueryRequest) -> Result<Value, HostError> {
     host.records()?
         .db_ops()
         .read_scope()

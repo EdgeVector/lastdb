@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::query::QueryResponseFormat;
 use super::reply::HostError;
 
+#[derive(Clone)]
 pub(crate) struct QueryRequest {
     pub(in crate::exec) query: Query,
     pub(in crate::exec) limit: Option<usize>,

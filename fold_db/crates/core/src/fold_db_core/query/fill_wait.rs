@@ -6,6 +6,10 @@
 //! would leave records out. The read waits instead, at most [`FILL_WAIT`], and
 //! is then refused with [`FILLING`]: the caller reads again. Reads through
 //! other keys and by primary key do not wait.
+//!
+//! A caller that takes one read view for a whole request (the node does)
+//! waits before it takes the view and compares the epoch after the read: the
+//! waits inside this crate cannot move a view the caller already holds.
 
 use super::QueryExecutor;
 use crate::schema::types::{Query, SchemaError};
@@ -28,7 +32,8 @@ pub const FILLING: &str =
 
 impl QueryExecutor {
     /// The number that moves when a fill of this store begins or ends.
-    pub(super) fn fill_epoch(&self) -> u64 {
+    #[must_use]
+    pub fn fill_epoch(&self) -> u64 {
         self.db_ops.records().key_fills().epoch()
     }
 
@@ -36,7 +41,7 @@ impl QueryExecutor {
     /// [`Self::fill_epoch`] as it was when the key was seen ready: a read
     /// whose view was taken after that, with the number unchanged at its end,
     /// saw every entry of the key.
-    pub(super) async fn await_key_fill(&self, query: &Query) -> Result<u64, SchemaError> {
+    pub async fn await_key_fill(&self, query: &Query) -> Result<u64, SchemaError> {
         let fills = self.db_ops.records().key_fills();
         let started = Instant::now();
         loop {
