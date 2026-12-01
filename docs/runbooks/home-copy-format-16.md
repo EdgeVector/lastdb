@@ -134,4 +134,8 @@ first snapshot is published and a restore of it matches (step 12).
 
 ## Measured
 
-Rehearsal on CI (the `upgrade` job of `log-sync-proofs.yml`): see the run linked in the pull request.
+CI, macOS arm64 runner, `upgrade` job of `log-sync-proofs.yml` (run 46755365397): source the owner's build
+`0.1.0-nightly.20261201.gb2d0bf971` (API 50), target the build under test (API 51), 20,000 synthetic records in
+108 schemas (6,200 records of 2 to 20 KiB text in the largest, 20 files). Copy 15.3 s (about 1,310 records/s);
+verify 9.6 s; a second copy wrote nothing. The real home may be slower (real disk, apps running); plan the
+window at minutes, not seconds, and the app reinstalls and checks as the longer part.
