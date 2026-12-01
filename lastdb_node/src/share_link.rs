@@ -105,12 +105,6 @@ impl IssueError {
     }
 }
 
-/// What a link is refused with when the key that seals the content of the database comes
-/// from the node seed alone. A link carries that key, and a key of the node seed is never
-/// given to another node.
-pub(crate) const CONTENT_KEY_NOT_SHAREABLE: &str =
-    "this database's content key cannot be given to another node yet";
-
 /// The key that seals the content of `database`, as a link carries it. It is decided from
 /// where the keys of the database come from, which its table entry holds.
 fn content_key(
@@ -118,11 +112,6 @@ fn content_key(
     database: &Database,
 ) -> Result<zeroize::Zeroizing<[u8; 32]>, IssueError> {
     match &database.keys {
-        KeySource::NodeSeed => Err(IssueError {
-            status: 409,
-            message: CONTENT_KEY_NOT_SHAREABLE,
-            cloud_connection: false,
-        }),
         KeySource::SeedAndId => {
             let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
             owned::content_encryption_key(&seed, &database.id)

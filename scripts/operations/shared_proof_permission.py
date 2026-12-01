@@ -4,10 +4,11 @@ The list of databases names, for each database, whether a call that names no dat
 (`default`) and what `mutation_log::admit` lets this node's key do there now (`may`). A grant call, a
 link, a snapshot request and a schema change (`declare_schema`: a schema placed in the database, which
 the node signs on its own stream) are served on any database where the key may do them and refused
-where it may not, with a reason that names the key. One refusal is about data: a link
-carries the key that seals the content of the database, and a key that comes from the node seed alone
-is not given to another node. This step asks the same calls of a database with no grants (the
-default one), of a shared database the node owns and of one it received, and prints them side by side.
+where it may not, with a reason that names the key. One refusal is about data: a link needs a
+database bound to the whole-database spec, and the default database has none, so its link is refused
+with 403 on the owner socket and through the app socket's `databases` extension alike. Every
+database is sealed with its own read key; no refusal is about the key. This step asks the same calls
+of a database with no grants (the default one), of a shared database the node owns and of one it received, and prints them side by side.
 """
 import json
 import time
@@ -17,7 +18,7 @@ from shared_proof_admin import call
 
 ALL = ("read", "write", "propose", "attach_files", "grant", "snapshot", "cleanup")
 MAY_NOT_SHARE = "this node's key may not share this database"
-KEY_NOT_SHAREABLE = "this database's content key cannot be given to another node yet"
+NO_SPEC = "share creation requires a spec binding"
 MAY_NOT_SIGN = "this node's key may not sign that entry in this database"
 MAY_NOT_SNAPSHOT = "this node's key may not publish a snapshot or sweep the relay storage of this database"
 MAY_NOT_CHANGE_SCHEMAS = "this node's key may not change the schemas of this database"
@@ -61,8 +62,11 @@ def one_case(node, database, label, grantee, schema):
     if not may["grant"]:
         require(status == 403 and MAY_NOT_SHARE in shown, f"{label}: a link answered HTTP {status} {shown[:300]}")
     elif row["default"]:
-        # The key that seals the default database comes from the node seed alone.
-        require(status == 409 and KEY_NOT_SHAREABLE in shown, f"{label}: a link answered HTTP {status} {shown[:300]}")
+        # The default database holds no sharing spec. The owner socket answers the same.
+        require(status == 403 and NO_SPEC in shown, f"{label}: a link answered HTTP {status} {shown[:300]}")
+        owner_status, owner_reply = call(node, "POST", "/api/share/link", database)
+        require(owner_status == 403 and NO_SPEC in json.dumps(owner_reply),
+                f"{label}: a link on the owner socket answered HTTP {owner_status} {owner_reply!r}")
     else:
         require(status == 200 and reply.get("link"), f"{label}: a link answered HTTP {status} {shown[:300]}")
     linked = status
@@ -104,8 +108,8 @@ def prove_permission(pub, reader, default):
     status, reply = call(pub, "POST", "/api/backup/snapshot", None, {"database": "0" * 64})
     require(status == 404, f"a snapshot request for a database the node does not hold: HTTP {status} {reply!r}")
     print("14. the list and the sharing calls by permission (expected: each call is served where the list says "
-          "this key may and refused with HTTP 403 where it may not; a link of the default database is HTTP 409, "
-          "because its content key comes from the node seed alone):", flush=True)
+          "this key may and refused with HTTP 403 where it may not; a link of the default database is HTTP 403 "
+          "on both sockets, because it holds no sharing spec):", flush=True)
     for label, row in rows.items():
         held = ",".join(name for name in ALL if row["may"][name])
         print(f"  {label:<14} on {row['node']:<12} default {row['default']!s:<5} role {row['role']!s:<5} may [{held}]; "

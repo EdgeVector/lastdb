@@ -71,8 +71,8 @@ const MAY_NOT_SHARE: &str = "this node's key may not share this database";
 
 /// Make a link for `database`. The node asks what its key may do there: a link is of use
 /// with a grant, and the node that makes grants is the one that makes the link. Then the
-/// data of the database decides: the key that seals its content must be one that can be
-/// given to another node, and the database must be bound to the whole-database spec.
+/// data of the database decides: it must be bound to the whole-database spec. Every database
+/// is sealed with its own read key, so no refusal is about the key.
 fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database) -> UdsResponse {
     if !req.body.is_empty() {
         return error_response(400, "invalid sharing request", ctx);
@@ -82,9 +82,6 @@ fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database)
         crate::database_author::of(&host.home, id).is_some_and(|author| !author.writes_directly());
     if refused {
         return error_response(403, MAY_NOT_SHARE, ctx);
-    }
-    if matches!(database.keys, crate::host::databases::KeySource::NodeSeed) {
-        return error_response(409, crate::share_link::CONTENT_KEY_NOT_SHAREABLE, ctx);
     }
     if host.owned.row_of(id).and_then(|row| row.spec).is_none() {
         return error_response(403, "share creation requires a spec binding", ctx);

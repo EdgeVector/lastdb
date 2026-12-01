@@ -431,9 +431,9 @@ the entry is appended).
 - **Kind string:** `snapshot` (JSON `"kind":"snapshot"`, `"namespace":"snapshot"`).
 - **Who may sign it:** the publisher only (`is_publisher_kind`), like `heads` and
   `relays`. The personal database puts its snapshot entries on a stream of their
-  own, whose `device_id` is derived from the node seed
-  (HKDF-SHA256, `info` = `lastdb:personal-database:v1:snapshot-device`), so every
-  device of the owner signs snapshots on the one stream and no data entry shares it.
+  own, whose `device_id` is derived from the birth device and the database id
+  (HKDF-SHA256, `info` = `lastdb:owned-database:v1:snapshot-device:` and the database id, as for every
+  database), so every device of the owner signs snapshots on the one stream and no data entry shares it.
 - **JSON body fields** (beside the common header: `database_id`, `node_key`,
   `device_id`, `writer_seq`, `prev_hash`, `authored_at_ms`, `lamport`,
   `seen_heads`, `signature`): `manifest_sha256` (64 hex, the SHA-256 of the
