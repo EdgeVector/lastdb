@@ -87,6 +87,9 @@ impl Tables {
         opened: &OpenedLink,
         name: Option<&str>,
     ) -> Result<Entry, OwnedError> {
+        if opened.database_id() == host.owned.default_id() {
+            return Err(OwnedError::PersonalNeverShared);
+        }
         if let Some(name) = name {
             if !crate::profile::valid_database_name(name) {
                 return Err(OwnedError::InvalidName);
