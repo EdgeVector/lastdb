@@ -195,7 +195,7 @@ def cloud_first_start(args, previous, work):
         print(f"C3. the new build started on the new home with the relay and the same account "
               f"({time.monotonic() - started:.1f} s to serve)", flush=True)
         seen = {}
-        deadline = time.monotonic() + 240
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             sync = new.sync_status()
             mark = new.log_dir() / "restore-pending"
@@ -203,6 +203,8 @@ def cloud_first_start(args, previous, work):
                     "spool": new.spool_state(), "snapshot_last": (new.log_dir() / "snapshot-last.json").exists(),
                     "error": sync.get("last_error") if isinstance(sync, dict) else sync}
             if seen["snapshot_last"] and new.synced_up():
+                break
+            if "cannot publish an initial snapshot" in str(seen["error"]) and time.monotonic() - started > 30:
                 break
             time.sleep(2)
         print(f"C4. observed on the new home: {json.dumps(seen, default=str)}", flush=True)
@@ -213,15 +215,24 @@ def cloud_first_start(args, previous, work):
               f"before it held {before}; old device {old.device_id()[:8]}, new device {new.device_id()[:8]}", flush=True)
         for line in new.entries():
             print("    " + line[:600], flush=True)
-        require(seen.get("snapshot_last") and new.synced_up(), "the new home did not publish its first snapshot "
-                "and upload its entries with the old streams on the relay")
-        third.restore(phrase)
-        third.start()
-        verified = copy(new.node, third.node, "verify", work / "third-files", work / "third-verify.json")
-        print(f"C6. a third home restored from the phrase alone equals the new home: {verified['records_total']} "
-              "records, every record read equal", flush=True)
-        return (f"Cloud first start: old streams {before}; after the new home's start {after}; first snapshot "
-                f"published after {seen['seconds']} s; a restore from the phrase equals the new home.")
+        published = bool(seen.get("snapshot_last")) and new.synced_up()
+        refused = "cannot publish an initial snapshot: the relay already holds device streams" in str(seen["error"])
+        require(published or refused, f"the new home neither published nor was refused as expected: {seen!r}")
+        require(after == before or published, f"the old streams on the relay changed: {before} -> {after}")
+        copy(old.node, new.node, "verify", work / "cloud-files", work / "cloud-verify2.json")
+        try:
+            third.restore(phrase)
+            restored = "restored"
+        except RuntimeError as error:
+            restored = f"refused: {str(error)[-400:]}"
+        print(f"C6. new home publishes: {published}; refused as an initial snapshot over existing device streams: "
+              f"{refused}; its local records still equal the old node's; a restore from the phrase alone: {restored}",
+              flush=True)
+        if published:
+            third.start()
+            copy(new.node, third.node, "verify", work / "third-files", work / "third-verify.json")
+        return (f"Cloud first start: old streams {before}; after {seen['seconds']} s on the new home {after}; "
+                f"published: {published}; refused with existing streams: {refused}; restore from the phrase: {restored}.")
     finally:
         cleanup_owned((third, new, old), (relay,))
 

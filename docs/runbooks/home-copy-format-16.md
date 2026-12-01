@@ -94,31 +94,38 @@ guard and load-collector (host-ops), ops-terminal (`server.ts:407`), `lastdb-dev
 situations, lastdb-disk, lastgit, safe-upgrade script) stay broken. Also update the docs and instructions
 the audit lists (`~/.claude/CLAUDE.md`, `config/unified-failure-review.toml:1403`).
 
-## Cloud: what the new home does on first start (read from the code, not run)
+## Cloud: what the new home does on first start (PROVEN on CI, and it is a blocker)
 
-The old home's streams for the default database are on the PROD relay under the old sealing: step 8.3
-changed the default database's read key and its snapshot stream id. The new home has the same node key and
-database id, a new device id, and no spool. Connected, its first turn lists the owner's streams:
+The proof is `home_copy_proof.py`, part C (the `upgrade` job): the owner's build backs up a home to the reference
+relay (a snapshot and a tail, old sealing), the data is copied to a new home with the same identity, and the build
+under test starts on it with the same relay and account. Observed (run 46759066691, log lines `C1` to `C6`):
 
-- an old device stream whose entries are still on the relay is read from entry 1; the signature verifies,
-  the payload does not open with the new key, and the stream is frozen (`incoming.rs`, "a payload does not open").
-  Harmless;
-- an old stream whose entries a snapshot swept answers 410 from entry 1: the new store is "behind", leaves
-  the catch-up mark and the node restarts in place. The start looks for a snapshot on the new snapshot
-  stream, finds none, and records "the relay holds no snapshot of this database" in the mark; the node serves
-  its own store and retries at most every 10 minutes (`catch_up.rs`). I could not determine from the code
-  whether the new home still uploads and publishes its first snapshot in that state.
+- The new node starts and serves at once (0.2 s) and its records equal the old node's.
+- It does not replay the old streams and it does not refuse to start. It marks the database behind
+  (`catch_up` phase `behind`: "the relay holds no snapshot of this database", because the old snapshot is on the
+  old snapshot stream) and keeps that mark.
+- It never uploads. Its status error is: `cannot publish an initial snapshot: the relay already holds device
+  streams for this personal database` (`snapshot_entry.rs`, `require_empty_for_first`). Spool head 0, acknowledged 0,
+  `snapshot_required` true, after 60 s and again on every turn.
+- The old backup on the relay is left as it was (same streams). A restore from the phrase alone cannot rebuild
+  the new home, because nothing of it is on the relay.
 
-Nothing refuses at connect time and nothing replays the old streams into the new store. When the new home
-publishes its first snapshot, the sweep drops every relay file that snapshot and later entries do not name
-(`reclaim.rs`): the old backup is then gone from the relay. The fallback is therefore the old home folder
-(`$OLD-f15`) and the scratch restore of step 1, not the relay. Do not delete `$OLD-f15` before the new home's
-first snapshot is published and a restore of it matches (step 12).
+So with the old backup present, the new home cannot back itself up. The first-snapshot guard counts the old
+device and snapshot streams as data. No call a node or this repo offers removes them: `log.trim` leaves the stream
+heads, `lastdb backup reclaim` drops files, and ExeMem `manage/delete` erases the logs but tombstones the database
+id, which is derived from the same identity. What is missing is one of: (a) an ExeMem/relay operation that erases
+the old streams of this database and lets the same id be used again, or (b) a product change that lets the first
+snapshot go over streams this node cannot open. Neither exists. The runbook cannot be run to the end until the
+owner picks one; steps 1 to 11 are not affected (the new home works with no relay).
+
+When a way exists and the new home publishes, the sweep drops every relay file the new snapshot and later
+entries do not name: the old backup is then gone from the relay. The fallback is the old home folder
+(`$OLD-f15`) and the scratch restore of step 1. Do not delete `$OLD-f15` before the new home's first snapshot is
+published and a restore of it matches (step 12).
 
 ## To decide (owner), before the day
 
-1. Cloud: if the swept case happens, what to do (a relay-side removal of the old streams of this database, or a
-   code change so a home with a new key ignores them). Nothing in this repo removes them. Not determined.
+1. Cloud (blocker, proven above): how the old streams of the default database leave the relay, or the first-snapshot guard changes.
 2. The day, and who stops the writers (step 7).
 3. `FILES` stays forever (records name those paths); where it lives.
 4. Schema retention (TTL) and write times restart for copied records.
