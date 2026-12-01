@@ -159,6 +159,23 @@ can still publish over one of those listings with the owner key. That rule is
 `lastdb_node/src/bin/lastdb/app_registry_index/transition.rs`, and the pinned CI
 publisher keys stay in `lastdb_node/environments.json`.
 
+### Scoped extension: app dependencies rank proof (Tom, 2026-12-01)
+
+Tom approved ranking from signed app manifests only and required: no unit
+tests; proof is an operations proof script run against Exemem DEV with
+synthetic data, under the existing proof scripts, that publishes a throwaway
+app with dependencies to DEV next and verifies the signed rank file.
+
+This authorizes only:
+
+- `scripts/operations/app_dependencies_rank_proof.py`
+- `scripts/operations/app_dependencies_rank_http.py`
+
+Fresh generated homes and synthetic DEV listings only. No primary data.
+No unit tests. Keep every other test target retired. This does not add a
+recurring CI workflow; run the script with the standing DEV node identity
+seed on stdin when a proof of the publish/rank path is needed.
+
 ### Scoped extension: signed snapshot round trip — RETIRED (cloud API v3)
 
 Snapshot roundtrip DEV CI and `snapshot_gate*.py` were removed with the

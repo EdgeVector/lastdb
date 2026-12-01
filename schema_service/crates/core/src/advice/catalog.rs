@@ -69,7 +69,7 @@ impl SchemaAdviceResponse {
             let shared = shared_names.len();
             if shared >= 2 && shared * 2 >= fields.len() {
                 let overlap = shared * 1024 / (fields.len() + candidate.len() - shared);
-                let rank_score = row.rank.map(|rank| rank.score).unwrap_or(0);
+                let rank_score = row.rank.map_or(0, |rank| rank.score);
                 matches.push((rank_score, overlap, shared, shared_names, id, row));
             }
         }

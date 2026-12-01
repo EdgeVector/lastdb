@@ -21,7 +21,6 @@ withdraws both apps, revokes the developer key, and removes the home.
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -32,115 +31,27 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
-ACCOUNT = "c31273ae73b0eae74ba336e0559d106d"
-PUBLISHER_KEY = "xvVDMFJBvn9FwmVR0VvoCUK+Hsdqk0MrM2mxfbi+A50="
-DEV_API = "https://kn2b53tt1c.execute-api.us-east-1.amazonaws.com"
-DEV_INDEX = "https://lastdb-app-registry-dev-152335099025.s3.us-east-1.amazonaws.com/v1/lists"
-DEV_RANK = "https://lastdb-app-registry-dev-152335099025.s3.us-east-1.amazonaws.com/v1/rank"
-LIST_KEY = "3xySKyIR6nD2GjBXq15Jp6UtkasK2+OAhCUEvBd60sw="
-SOURCE = "https://github.com/EdgeVector/lastdb.git"
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-class DevHTTPError(RuntimeError):
-    def __init__(self, code):
-        self.code = code
-        super().__init__(f"DEV HTTP {code}")
-
-
-def request(url, payload=None, bearer=None, method=None):
-    headers = {"Content-Type": "application/json", "User-Agent": "lastdb-app-rank-proof"}
-    if bearer is not None:
-        headers["Authorization"] = "Bearer " + bearer
-    req = urllib.request.Request(
-        url,
-        data=None if payload is None else json.dumps(payload).encode(),
-        headers=headers,
-        method=method,
-    )
-    try:
-        with urllib.request.build_opener(NoRedirect).open(req, timeout=45) as response:
-            raw = response.read(3 * 1024 * 1024 + 1)
-            if len(raw) > 3 * 1024 * 1024:
-                raise RuntimeError("DEV response exceeded its bound")
-            if not raw:
-                return None
-            return json.loads(raw)
-    except urllib.error.HTTPError as exc:
-        raise DevHTTPError(exc.code) from None
-
-
-def signed_object(base_url):
-    http = urllib.request.build_opener(NoRedirect)
-    with http.open(base_url, timeout=30) as response:
-        data = response.read(2 * 1024 * 1024 + 1)
-    envelope = request(base_url + ".sig")
-    public = base64.b64decode(LIST_KEY)
-    digest = hashlib.sha256(data).hexdigest()
-    if (
-        len(data) > 2 * 1024 * 1024
-        or envelope.get("alg") != "ed25519"
-        or envelope.get("key_id") != hashlib.sha256(public).hexdigest()
-        or envelope.get("payload_sha256") != digest
-    ):
-        raise RuntimeError("DEV signed envelope differs")
-    Ed25519PublicKey.from_public_bytes(public).verify(
-        base64.b64decode(envelope["sig"]), digest.encode()
-    )
-    return json.loads(data), digest
-
-
-def write_app(root: Path, app_id: str, dependencies: list[str]) -> Path:
-    source = root / app_id
-    source.mkdir(mode=0o700)
-    manifest = {
-        "app_id": app_id,
-        "version": "0.0.1",
-        "audience": "public",
-        "metadata": {
-            "display_name": f"Rank proof {app_id}",
-            "description": "Synthetic DEV listing used only to prove dependencies and rank.",
-        },
-        "dependencies": dependencies,
-        "access": {"read": [], "write": [], "extensions": []},
-        "schemas": [],
-    }
-    (source / "lastdb-app.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    subprocess.run(["git", "init", "-q"], cwd=source, check=True)
-    subprocess.run(["git", "remote", "add", "origin", SOURCE], cwd=source, check=True)
-    subprocess.run(["git", "add", "lastdb-app.json"], cwd=source, check=True)
-    subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.email=rank-proof@example.invalid",
-            "-c",
-            "user.name=rank-proof",
-            "commit",
-            "-q",
-            "-m",
-            f"rank proof {app_id}",
-        ],
-        cwd=source,
-        check=True,
-    )
-    return source
+from app_dependencies_rank_http import (
+    ACCOUNT,
+    PUBLISHER_KEY,
+    DevHTTPError,
+    registry_endpoints,
+    request,
+    signed_object,
+    write_app,
+)
 
 
 class Proof:
-    def __init__(self, bin_dir: Path, output: Path):
+    def __init__(self, bin_dir: Path, output: Path, api: str, index: str, rank: str, list_key: str):
         self.lastdb = bin_dir / "lastdb"
         self.daemon = bin_dir / "lastdbd"
         self.output = output
+        self.api = api
+        self.index = index
+        self.rank = rank
+        self.list_key = list_key
         self.root = Path(tempfile.mkdtemp(prefix="ldb-rank-", dir="/tmp")).resolve()
         self.inode = self.root.stat().st_ino
         self.home = self.root / "home"
@@ -168,6 +79,7 @@ class Proof:
         self.base_id = None
         self.dep_id = None
         self.published = []
+        self.cleanup_errors = []
 
     def cli(self, *args, stdin=None, timeout=180):
         done = subprocess.run(
@@ -302,7 +214,9 @@ class Proof:
         if listed.get("status") != "listed":
             raise RuntimeError(f"DEV did not list {source.name}")
         self.published.append(payload["app_id"])
-        apps = signed_object(f"{DEV_INDEX}/next/api/{self.api_version}.json")[0]["apps"]
+        apps = signed_object(f"{self.index}/next/api/{self.api_version}.json", self.list_key)[0][
+            "apps"
+        ]
         match = next((row for row in apps if row["app_id"] == payload["app_id"]), None)
         if not match:
             raise RuntimeError(f"{payload['app_id']} missing from the signed DEV list")
@@ -316,7 +230,7 @@ class Proof:
         return match
 
     def verify_rank(self):
-        document, digest = signed_object(f"{DEV_RANK}/next/api/1.json")
+        document, digest = signed_object(f"{self.rank}/next/api/1.json", self.list_key)
         if (
             document.get("rank_version") != 1
             or document.get("channel") != "next"
@@ -344,7 +258,7 @@ class Proof:
         for app_id in list(self.published):
             try:
                 reply = request(
-                    f"{DEV_API}/v1/apps/{app_id}/withdraw",
+                    f"{self.api}/v1/apps/{app_id}/withdraw",
                     {"channel": "next", "api_version": self.api_version},
                     bearer=self.bearer,
                 )
@@ -353,7 +267,9 @@ class Proof:
             except DevHTTPError as exc:
                 if exc.code != 404:
                     raise
-        apps = signed_object(f"{DEV_INDEX}/next/api/{self.api_version}.json")[0]["apps"]
+        apps = signed_object(f"{self.index}/next/api/{self.api_version}.json", self.list_key)[0][
+            "apps"
+        ]
         leftover = [app_id for app_id in self.published if any(row["app_id"] == app_id for row in apps)]
         if leftover:
             raise RuntimeError(f"throwaway apps remain on the signed DEV list: {leftover}")
@@ -372,8 +288,8 @@ class Proof:
                         "revoke",
                         self.key_prefix,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    self.cleanup_errors.append(f"developer-key revoke failed: {exc}")
             if (
                 self.root.parent != Path("/tmp").resolve()
                 or not self.root.name.startswith("ldb-rank-")
@@ -393,13 +309,14 @@ def main():
         raise SystemExit("Unset EXEMEM_DEV_API_KEY: this proof publishes with the standing DEV node")
     os.umask(0o077)
     args.output.mkdir(parents=True, exist_ok=False)
-    if request(DEV_API + "/v1/health").get("environment") != "dev":
+    api, index, rank, list_key = registry_endpoints("dev")
+    if request(api + "/v1/health").get("environment") != "dev":
         raise SystemExit("The registry target is not DEV")
     seed_text = sys.stdin.read(129)
     if not seed_text.strip():
         raise SystemExit("Expected the standing DEV node identity seed on standard input")
 
-    proof = Proof(args.bin_dir.resolve(strict=True), args.output)
+    proof = Proof(args.bin_dir.resolve(strict=True), args.output, api, index, rank, list_key)
     result = {"environment": "dev", "channel": "next", "complete": False, "errors": []}
     try:
         proof.build_home(seed_text)
@@ -436,6 +353,7 @@ def main():
             result["home_removed"] = True
         except Exception as exc:
             result["errors"].append(str(exc))
+        result["errors"].extend(proof.cleanup_errors)
         forbidden = [value.encode() for value in (proof.bearer, seed_text.strip()) if value]
         for path in args.output.iterdir():
             if path.is_file() and path.suffix not in (".gz", ".zip"):
