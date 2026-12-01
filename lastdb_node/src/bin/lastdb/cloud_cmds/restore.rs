@@ -202,7 +202,7 @@ pub(super) fn recover_credentials_home(
         AccountId::try_from(args.expected_user_hash).map_err(|_| "invalid expected account")?;
     let (seed, pair) = verified_seed_pair(account.as_str())?;
     let mut target = FreshHome::preflight_empty_parent(&args.into)?.create()?;
-    let device = uuid::Uuid::new_v4().to_string();
+    let device = lastdb_node::cloud::recovery_device_id(&seed)?;
     let intent = serde_json::to_vec(&serde_json::json!({
         "version": 1, "account_id": account, "environment": env.as_str(),
         "device_id": device, "registration_attempted": true,

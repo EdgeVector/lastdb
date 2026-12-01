@@ -317,12 +317,7 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
         registry_url: input.registry_url.as_deref(),
     };
     let target = publish_credentials::resolve_target(home, &auth)?;
-    let key = publish_credentials::publisher_signing_key(
-        home,
-        input.key_file.as_deref(),
-        &auth,
-        target.native_registry,
-    )?;
+    let key = publish_credentials::publisher_signing_key(home, input.key_file.as_deref())?;
     let mut stmt = payload
         .as_object()
         .ok_or("invalid publish payload")?
