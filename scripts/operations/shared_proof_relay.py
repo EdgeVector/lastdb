@@ -99,3 +99,16 @@ def prove_cleaned(relay, pub, writers, databases, cli):
               f"{len(view['blobs'])} files ({stored} bytes) and {view['entries']} entries after it, nothing else",
               flush=True)
     return cleaned
+
+
+def enroll_publisher(publisher):
+    """The local relay needs no cloud credentials. The deployed workflow enrolls with DEV."""
+    from urllib.parse import urlsplit
+    from shared_proof_restore import cli
+    relay = publisher.node.environment["LASTDB_RELAY_URL"]
+    if urlsplit(relay).hostname in ("127.0.0.1", "::1"):
+        return
+    # Enrollment always uses DEV. Sync still uses the workflow-selected relay origin.
+    result = cli(publisher, "cloud", "connect", "--dev", "--json")
+    require(result.get("credentials_saved") is True, "publisher DEV enrollment failed")
+

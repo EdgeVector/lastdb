@@ -1,0 +1,82 @@
+"""lastdb dev command grammar, lifecycle and foreground app execution."""
+
+
+def main():
+    original_umask = os.umask(0o077)
+    cli = Path(sys.argv[1]).resolve(strict=True)
+    parser = argparse.ArgumentParser(prog="lastdb dev")
+    parser.add_argument("--session", default="default", help="session name within this working directory")
+    actions = parser.add_subparsers(dest="action", required=True)
+    up = actions.add_parser("up", help="create or resume a session")
+    up.add_argument("--preset", choices=("single", "org"))
+    up.add_argument("--people-source", type=Path, help="People checkout or installed source for Org")
+    actions.add_parser("status", help="show node roles, readiness and database ID").add_argument("--json", action="store_true")
+    for verb in ("start", "stop"):
+        actions.add_parser(verb).add_argument("node")
+    run = actions.add_parser("exec", help="run an app on the selected node")
+    run.add_argument("node")
+    run.add_argument("command", nargs=argparse.REMAINDER)
+    actions.add_parser("down", help="stop the session and keep its data")
+    args = parser.parse_args(sys.argv[2:])
+    session = Session(cli, args.session)
+    with (session.root / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        # Reload after taking the lock, since another command can have completed setup.
+        session = Session(cli, args.session)
+        if args.action == "up":
+            source = Path(session.state.get("people", session.root))
+            if args.preset == "org" and not session.state:
+                source = people_source(session.root, args.people_source)
+            session.configure(args.preset, source)
+            session.start_relay()
+            for name in session.state["nodes"]:
+                session.start_node(name)
+            if session.state["preset"] == "org":
+                session.org()
+        elif not session.state:
+            raise ValueError("no session here; use lastdb dev up")
+        elif args.action == "down":
+            for name in reversed(session.state["nodes"]):
+                stop_process(session.home(name))
+            stop_process(session.root / "relay")
+            return
+        elif args.action == "stop":
+            stop_process(session.home(args.node))
+            return
+        elif args.action == "start":
+            session.home(args.node)
+            session.start_relay()
+            session.start_node(args.node)
+            return
+        elif args.action == "exec":
+            home = session.home(args.node)
+            if not owned_process(home) or not ready_node(home):
+                raise ValueError(f"{args.node} is offline")
+            command = args.command
+            if command[:1] == ["--"]:
+                command = command[1:]
+            if not command:
+                raise ValueError("exec needs a command")
+            env = session.env(args.node)
+            env["PATH"] = str(cli.parent) + os.pathsep + env.get("PATH", os.defpath)
+        if args.action != "exec":
+            status = session.status()
+            if getattr(args, "json", False):
+                print(json.dumps(status))
+            else:
+                print(f"Session {session.name} in {session.root}")
+                print("Relay", "running" if status["relay"] else "stopped")
+                if status["database"]:
+                    print("Database", status["database"])
+                for row in status["nodes"]:
+                    print(row["name"], row["role"], "running" if row["running"] else "stopped", sep="\t")
+            return
+    os.umask(original_umask)
+    os.execvpe(command[0], command, env)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(f"lastdb dev: {error}")

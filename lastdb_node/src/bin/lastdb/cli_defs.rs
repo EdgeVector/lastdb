@@ -218,6 +218,19 @@ pub(super) enum Command {
     /// install may take, drained, stopped cleanly, started, verified and soaked, with
     /// an automatic rollback.
     Upgrade(super::upgrade::UpgradeArgs),
+    /// Run isolated developer nodes and a local relay.
+    #[command(disable_help_flag = true)]
+    Dev {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    #[command(hide = true)]
+    DevRelay {
+        #[arg(long)]
+        store: std::path::PathBuf,
+        #[arg(long)]
+        port: u16,
+    },
     /// Install, or take over, the service that runs `<home>/current/lastdbd`.
     #[command(subcommand)]
     Service(super::upgrade::ServiceCommand),

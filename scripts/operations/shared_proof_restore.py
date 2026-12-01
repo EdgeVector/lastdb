@@ -157,7 +157,7 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     print("8b. member C, behind the sweep, restored from the owner's snapshot and read on", flush=True)
 
     # A third publisher device joins after the sweep: the snapshot is its start.
-    kit.write_credentials(pub3)
+    kit.enroll_publisher(pub3)
     pub3.db = pub.db
     booted, pid, joined = boots(pub3), pub3.node.process.pid, {}
     at = position(pub3.out / "node.log")

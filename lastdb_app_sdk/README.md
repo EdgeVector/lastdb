@@ -27,7 +27,7 @@ Build a tarball from this directory with `npm ci`, `npm run build`, and
 import { connect } from '@lastdb/app-sdk';
 
 // Uses explicit socketPath when passed, else discovers LASTDB_SOCKET_PATH ->
-// FOLDDB_SOCKET_PATH -> <LASTDB_HOME or ~/.lastdb>/folddb.sock.
+// FOLDDB_SOCKET_PATH -> the owner socket inside LASTDB_HOME (defaults to ~/.lastdb).
 const db = await connect({ appId: 'my-app' });
 
 await db.write([
@@ -59,6 +59,36 @@ const db = ownerClient({
 });
 await db.requireApiVersion(LASTDB_SDK_API_VERSION);
 ```
+
+## Run a local org
+
+From your app directory:
+
+```sh
+lastdb dev up --preset org
+lastdb dev status
+lastdb dev exec writer -- npm run dev -- --port 3001
+lastdb dev exec reader -- npm run dev -- --port 3002
+```
+
+The org uses the preset from your installed People source when available. On a fresh installation the CLI fetches its pinned People revision with Git once.
+For a checkout use `lastdb dev up --preset org --people-source /path/to/people`.
+The owner, writer, contributor and reader are real nodes. Each gets a fresh
+identity, its own home and app state, and uses the CLI's bundled loopback relay.
+Python 3 is required. Once People is available, setup and sync run locally.
+
+Run one app in each terminal. The ordinary `connect({appId})` selects that
+terminal's node. Use `process.env.LASTDB_DEV_DATABASE_ID` as the `database`
+on each read and write. There is no global change of active identity.
+Use `lastdb dev stop owner` to see a writer's proposal stay pending, then
+`lastdb dev start owner` to let the owner decide it. A reader sees a published
+change after sync. `exec` fails for a stopped node.
+
+`lastdb dev down` stops the processes. Run `lastdb dev up` in the same working
+directory to resume the same nodes, database and relay. `lastdb dev up` in a
+new session creates a single owner. Add `--session NAME` before the subcommand
+to operate a second session from the same directory. `status --json` includes
+the session directory and database ID.
 
 ## Named databases
 
