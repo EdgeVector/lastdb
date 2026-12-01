@@ -7,12 +7,8 @@
 //! People wraps this token inside a hand-off consent code; ExeMem and the relay
 //! only see signed grant entries on the chain.
 
-use std::fs::File;
-use std::path::Path;
-
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cloud_backup_protocol::v2::share_access::ShareEnvironment;
-use cloud_backup_protocol::v2::Stream;
 use cloud_backup_protocol::{canonical_bytes, AccountId, CloudScope, DecimalU64, Digest, Id};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
@@ -21,11 +17,6 @@ use crate::cloud::load_verified_cloud_credentials;
 use crate::host::databases::{Database, KeySource};
 use crate::host::owned;
 use crate::host::Host;
-use crate::profile::PublicationSpec;
-use crate::registered_share::{self, describe, ManagedRegistration, RegisteredShare};
-use crate::share_cache::{
-    private_directory, publish, Lock, Registration, ShareCache, ShareCacheError,
-};
 
 const PREFIX: &str = "lastdb-read-v1.";
 const MAX_TOKEN: usize = 2048;
@@ -43,6 +34,14 @@ pub(crate) struct OpenedLink {
 impl OpenedLink {
     pub(crate) fn database_id(&self) -> &str {
         self.database_id.as_str()
+    }
+
+    pub(crate) fn publisher_hex(&self) -> &str {
+        self.publisher.as_str()
+    }
+
+    pub(crate) fn content_key(&self) -> &[u8; 32] {
+        &self.content_key
     }
 }
 
@@ -215,47 +214,6 @@ pub(crate) fn open(token: &str) -> Result<OpenedLink, &'static str> {
     })
 }
 
-/// Store a link registration. It does not open the receiver store.
-pub(crate) fn register(
-    home: &Path,
-    opened: &OpenedLink,
-    name: Option<&str>,
-) -> Result<RegisteredShare, ShareCacheError> {
-    if let Some(name) = name {
-        if !crate::profile::valid_database_name(name) {
-            return Err(ShareCacheError::Invalid("database name"));
-        }
-    }
-    let cache = ShareCache::open_managed(home, true)?.ok_or(ShareCacheError::Unavailable)?;
-    let _registry = registry_lock(&cache)?;
-    let id = &opened.database_id;
-    if owned::registry_claims(home, id.as_str(), name).map_err(|()| ShareCacheError::Unavailable)? {
-        return Err(ShareCacheError::Invalid("database selector already in use"));
-    }
-    cache.admit_name(id, name)?;
-    let entry = cache.entry(id, true)?;
-    let _writer = entry.lock(Lock::Writer)?;
-    let (existing, previous) = entry.load()?;
-    let kept = retained_name(&cache, existing.as_ref(), opened)?;
-    let registration = Registration::with_link(
-        opened.publisher.clone(),
-        stream(opened),
-        opened.environment,
-        opened.content_key,
-        managed(
-            name.map(str::to_owned).or(kept),
-            opened.device_id.as_str().to_owned(),
-        ),
-    )?;
-    publish(
-        &entry,
-        previous.as_deref().map(Vec::as_slice),
-        &registration,
-    )?;
-    mark_signed_log_ready(home, id)?;
-    describe(id, &registration)
-}
-
 fn payload(opened: &OpenedLink) -> Result<Payload, &'static str> {
     if opened.content_key == [0; 32] {
         return Err("invalid link");
@@ -285,81 +243,4 @@ fn decode_token(token: &str) -> Result<Vec<u8>, &'static str> {
         return Err("invalid link");
     }
     URL_SAFE_NO_PAD.decode(body).map_err(|_| "invalid link")
-}
-
-fn registry_lock(cache: &ShareCache) -> Result<File, ShareCacheError> {
-    let directory = private_directory(&cache.root, false)?;
-    let lock = directory
-        .open_lock(registered_share::REGISTRY_LOCK)
-        .map_err(|_| ShareCacheError::Invalid("registry lock"))?;
-    lock.try_lock().map_err(|_| ShareCacheError::Busy)?;
-    Ok(lock)
-}
-
-fn retained_name(
-    cache: &ShareCache,
-    existing: Option<&Registration>,
-    opened: &OpenedLink,
-) -> Result<Option<String>, ShareCacheError> {
-    let Some(existing) = existing else {
-        return Ok(None);
-    };
-    cache.require_management(existing)?;
-    if !existing.accepts_link_refresh(
-        &opened.publisher,
-        &stream(opened),
-        opened.environment,
-        &opened.content_key,
-    ) {
-        return Err(ShareCacheError::Invalid("database selector already in use"));
-    }
-    Ok(existing
-        .managed
-        .as_ref()
-        .and_then(|state| state.name.clone()))
-}
-
-fn managed(name: Option<String>, publisher_device_id: String) -> ManagedRegistration {
-    let binding = database_policy::SpecBinding::whole_database();
-    ManagedRegistration {
-        name,
-        spec: Some(PublicationSpec {
-            name: binding.name().to_owned(),
-            version: binding.version(),
-        }),
-        signed_log: true,
-        link: true,
-        publisher_device_id: Some(publisher_device_id),
-    }
-}
-
-/// Empty signed-log receiver store: no publisher snapshot; sync pulls the chain.
-fn mark_signed_log_ready(home: &Path, id: &Id) -> Result<(), ShareCacheError> {
-    let entry = home
-        .canonicalize()
-        .map_err(|_| ShareCacheError::Unavailable)?
-        .join(registered_share::MANAGED_SHARE_DIRECTORY)
-        .join(id.as_str());
-    private_directory(&entry, true)?;
-    let marker = entry.join(registered_share::SNAPSHOT_ABSENT);
-    if marker.exists() {
-        return Ok(());
-    }
-    std::fs::write(&marker, b"").map_err(|_| ShareCacheError::Io)?;
-    Ok(())
-}
-
-/// Lock `<home>/received-databases/registry.lock` when the directory exists.
-pub(crate) fn lock_existing_registry(home: &Path) -> Result<Option<File>, ShareCacheError> {
-    let Some(cache) = ShareCache::open_managed(home, false)? else {
-        return Ok(None);
-    };
-    registry_lock(&cache).map(Some)
-}
-
-fn stream(opened: &OpenedLink) -> Stream {
-    Stream {
-        scope: opened.scope.clone(),
-        stream_id: opened.database_id.clone(),
-    }
 }

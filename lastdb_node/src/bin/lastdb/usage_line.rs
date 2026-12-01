@@ -57,23 +57,29 @@ fn push_usage_lines(sync: &Value, out: &mut Vec<String>) {
     }));
 }
 
-/// One line per database whose durable upload queue is blocked behind a failed or refused entry.
+/// Report a blocked entry and any distinct turn error, including a refusal before the first write.
 fn blocked_upload_lines(sync: &Value) -> Vec<String> {
     let Some(databases) = sync.get("databases").and_then(Value::as_object) else {
         return Vec::new();
     };
-    databases
-        .iter()
-        .filter_map(|(id, database)| {
-            let blocked = database.pointer("/upload/oldest_blocked")?.as_object()?;
-            let seq = blocked.get("writer_seq")?.as_u64()?;
-            let reason = blocked.get("reason")?.as_str()?;
-            let label = id.get(..8).unwrap_or(id);
-            Some(format!(
+    let mut lines = Vec::new();
+    for (id, database) in databases {
+        let label = id.get(..8).unwrap_or(id);
+        let blocked = &database["upload"]["oldest_blocked"];
+        let reason = blocked["reason"].as_str();
+        if let (Some(seq), Some(reason)) = (blocked["writer_seq"].as_u64(), reason) {
+            lines.push(format!(
                 "Cloud upload blocked ({label}, entry {seq}): {reason}"
-            ))
-        })
-        .collect()
+            ));
+        }
+        if let Some(error) = database["last_turn_error"]
+            .as_str()
+            .filter(|error| Some(*error) != reason)
+        {
+            lines.push(format!("Cloud sync ({label}): {error}"));
+        }
+    }
+    lines
 }
 
 /// Blocked upload, usage, and relay contract lines of `lastdb status`.

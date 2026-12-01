@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -19,24 +20,30 @@ IGNORED_TOP_DIRS = frozenset({"upgrade", "logs"})
 
 
 def bump_source():
-    """Edit source constants so the next build targets format 16 and registry format 2."""
+    """Edit source constants so the next build targets the next home and registry formats."""
     text = FORMAT_FILE.read_text()
-    old_fmt = "pub const HOME_FORMAT: u32 = 15;"
-    old_bytes = 'pub const RECORD_NODE_BYTES: &[u8] = b"format=15\\nhome=disk-run\\ncas=disk-cas\\n";'
-    require(text.count(old_fmt) == 1, f"{FORMAT_FILE}: expected 1 HOME_FORMAT = 15")
-    require(text.count(old_bytes) == 1, f"{FORMAT_FILE}: expected 1 RECORD_NODE_BYTES")
-    FORMAT_FILE.write_text(
-        text.replace(old_fmt, "pub const HOME_FORMAT: u32 = 16;", 1).replace(
-            old_bytes,
-            'pub const RECORD_NODE_BYTES: &[u8] = b"format=16\\nhome=disk-run\\ncas=disk-cas\\n";',
-            1,
-        )
+    text, fmt_n = re.subn(
+        r"(HOME_FORMAT:\s*u32\s*=\s*)(\d+);",
+        lambda m: f"{m.group(1)}{int(m.group(2)) + 1};",
+        text,
     )
+    require(fmt_n == 1, f"{FORMAT_FILE}: expected 1 HOME_FORMAT: u32 = <n>;")
+    text, bytes_n = re.subn(
+        r'(RECORD_NODE_BYTES:\s*&\[u8\]\s*=\s*b"format=)(\d+)(\\nhome=disk-run)',
+        lambda m: f"{m.group(1)}{int(m.group(2)) + 1}{m.group(3)}",
+        text,
+    )
+    require(bytes_n == 1, f"{FORMAT_FILE}: expected 1 RECORD_NODE_BYTES format=<n>\\nhome=disk-run")
+    FORMAT_FILE.write_text(text)
     reg_text = REGISTRY_FILE.read_text()
-    old_reg = "const FORMAT: u32 = 1;"
-    require(reg_text.count(old_reg) == 1, f"{REGISTRY_FILE}: expected 1 const FORMAT = 1")
-    REGISTRY_FILE.write_text(reg_text.replace(old_reg, "const FORMAT: u32 = 2;", 1))
-    say(f"bumped {FORMAT_FILE} (15 -> 16) and {REGISTRY_FILE} (1 -> 2)")
+    reg_text, reg_n = re.subn(
+        r"(const FORMAT:\s*u32\s*=\s*)(\d+);",
+        lambda m: f"{m.group(1)}{int(m.group(2)) + 1};",
+        reg_text,
+    )
+    require(reg_n == 1, f"{REGISTRY_FILE}: expected 1 const FORMAT: u32 = <n>;")
+    REGISTRY_FILE.write_text(reg_text)
+    say(f"bumped {FORMAT_FILE} and {REGISTRY_FILE} to next formats")
 
 
 def snapshot_tree(home: Path) -> dict[str, tuple[str, str]]:
@@ -103,7 +110,7 @@ def prove_format_guard(host, base: Path, next_format: Path, note: str, results: 
     require(after == before, f"upgrade --pair mutated the home: {_diff_summary(before, after)}")
     results.append("2b upgrade to a different home format refused at step download (exit 2), home unchanged: ok")
 
-    say("2c. next-format lastdbd refuses a stopped format-15 home with zero disk mutation")
+    say("2c. next-format lastdbd refuses a stopped previous-format home with zero disk mutation")
     stopped_home = host.root / "stopped-old-home"
     stopped_home.mkdir(mode=0o700)
     shutil.copy2(host.home / "identity.key", stopped_home / "identity.key")
@@ -138,7 +145,7 @@ def prove_format_guard(host, base: Path, next_format: Path, note: str, results: 
         stopped_after == stopped_before,
         f"next-format lastdbd mutated stopped old home: {_diff_summary(stopped_before, stopped_after)}",
     )
-    results.append("2c next-format lastdbd refused stopped format-15 home with zero mutation: ok")
+    results.append("2c next-format lastdbd refused stopped previous-format home with zero mutation: ok")
 
 
 def main():

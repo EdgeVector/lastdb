@@ -139,8 +139,10 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::Backup(b) => backup_command(cli.data_dir, b),
-        Command::Cloud(c) => cloud_account_command(cli.data_dir, c),
+        Command::Backup(b) | Command::Cloud(CloudCommand::Backup(b)) => {
+            backup_command(cli.data_dir, b)
+        }
+        Command::Cloud(CloudCommand::Account(c)) => cloud_account_command(cli.data_dir, c),
         Command::Share(a) => share_cmds::run(cli.data_dir, a),
         Command::Db(DatabaseCommand::List { json }) => list_databases(cli.data_dir, json),
         Command::Db(DatabaseCommand::Create { name, json }) => {
