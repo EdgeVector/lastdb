@@ -173,21 +173,52 @@ pub(super) fn check_versions(dir: &Path, expect: Option<&str>) -> Result<String,
     Ok(daemon)
 }
 
-/// `lastdbd --accepted-home-format` must print the home's marker byte for byte. A home
-/// with no marker has never started, so there is nothing to compare. Any other error
-/// reading the marker is refused: the check is never skipped on a home that has one.
-pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageError> {
-    let marker = home.join("data").join(NODE_MARKER);
-    let have = match fs::read(&marker) {
-        Ok(have) => have,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+fn read_marker(path: &Path) -> Result<Option<Vec<u8>>, StageError> {
+    match fs::read(path) {
+        Ok(have) => Ok(Some(have)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(refused(format!(
+            "cannot read the home format marker {}: {e}",
+            path.display()
+        ))),
+    }
+}
+
+fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
+    let mut markers = Vec::new();
+    if let Some(have) = read_marker(&home.join("data").join(NODE_MARKER))? {
+        markers.push(have);
+    }
+    let dbs = home.join("databases");
+    let entries = match fs::read_dir(&dbs) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(markers),
         Err(e) => {
             return Err(refused(format!(
-                "cannot read the home format marker {}: {e}",
-                marker.display()
+                "cannot read databases folder {}: {e}",
+                dbs.display()
             )));
         }
     };
+    for entry in entries {
+        let entry = entry.map_err(|e| refused(format!("cannot read databases entry: {e}")))?;
+        if entry.path().is_dir() {
+            if let Some(have) = read_marker(&entry.path().join("data").join(NODE_MARKER))? {
+                markers.push(have);
+            }
+        }
+    }
+    Ok(markers)
+}
+
+/// `lastdbd --accepted-home-format` must print every existing store marker byte for byte. A
+/// home with no marker anywhere has never started, so there is nothing to compare. Any other
+/// error reading a marker is refused: the check is never skipped on a home that has one.
+pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageError> {
+    let markers = collect_markers(home)?;
+    if markers.is_empty() {
+        return Ok(());
+    }
     let out = procs::run(
         &dir.join("lastdbd"),
         &["--accepted-home-format"],
@@ -199,10 +230,12 @@ pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageErro
             "this build cannot say which home format it opens (no --accepted-home-format); it is refused",
         ));
     }
-    if out.stdout != have {
-        return Err(refused(
-            "this build opens a different home format than this home holds. A release with a new home format is never an upgrade. Make the one-time copy: start the new build on a new home and copy the data across, as the upgrade documentation describes",
-        ));
+    for have in markers {
+        if out.stdout != have {
+            return Err(refused(
+                "this build opens a different home format than this home holds. A release with a new home format is never an upgrade. Make the one-time copy: start the new build on a new home and copy the data across, as the upgrade documentation describes",
+            ));
+        }
     }
     Ok(())
 }

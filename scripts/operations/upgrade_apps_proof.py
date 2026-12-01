@@ -31,6 +31,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 from node_updater_host import (Fail, Host, call, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
+from upgrade_format_proof import prove_format_guard  # noqa: E402
 
 APP = "brain"
 READ_SOURCE = Path("lastdb_node/src/exec/app_api/read.rs")
@@ -222,6 +223,8 @@ def cmd_run(args):
     try:
         host.prepare()
         note = step_current(host, args.base, results)
+        if args.next_format is not None:
+            prove_format_guard(host, args.base, args.next_format, note, results)
         step_bad(host, args.base, args.bad, note, results)
         step_good(host, args.base, args.good, note, results)
     except BaseException:
@@ -243,6 +246,7 @@ def main():
     run = sub.add_parser("run")
     for flag in ("--base", "--bad", "--good"):
         run.add_argument(flag, type=Path, required=True)
+    run.add_argument("--next-format", type=Path, default=None)
     run.set_defaults(run=cmd_run)
     args = parser.parse_args()
     try:

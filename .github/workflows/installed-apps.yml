@@ -147,9 +147,14 @@ jobs:
           build "bench-$GITHUB_SHA-good" good
           python3 scripts/operations/upgrade_apps_proof.py refuse
           build "bench-$GITHUB_SHA-bad" bad
+          git checkout -- lastdb_node/src/exec/app_api/read.rs
+          python3 scripts/operations/upgrade_format_proof.py bump
+          build "bench-$GITHUB_SHA-format" next-format
+          git checkout -- fold_db/crates/core/src/storage/format.rs lastdb_node/src/host/owned/registry.rs
       - name: The upgrade rolls back from the build that refuses the reads and keeps the one that serves them
         run: |
           set -euo pipefail
           python3 scripts/operations/upgrade_apps_proof.py run --base "$RUNNER_TEMP/pairs/base" \
-            --good "$RUNNER_TEMP/pairs/good" --bad "$RUNNER_TEMP/pairs/bad"
+            --good "$RUNNER_TEMP/pairs/good" --bad "$RUNNER_TEMP/pairs/bad" \
+            --next-format "$RUNNER_TEMP/pairs/next-format"
 
