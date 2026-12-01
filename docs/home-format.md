@@ -97,10 +97,16 @@ device signs. A snapshot names the marker, and the descriptor, `CURRENT` and run
 files of both run homes. It names nothing else.
 
 Every key comes from the node seed in `identity.key`, which is also what the
-recovery phrase encodes: the node key, the personal database id, the read key
-of each database, and the keys that seal the run files.
+recovery phrase encodes: the node key, the default database id, and the read key
+of each database this node can derive. One database has one read key, and that key
+seals the run files of its store, the payloads of its signed log and its file
+blobs. The default database is no exception: its read key comes from the seed and
+its id by the same function as the read key of any database this node made
+(`owned::content_keys`: HKDF-SHA256 with the salt `lastdb:owned-database:content:v1`,
+the seed as input and the database id as `info`, then the content key of that
+result). A database this node received seals with the read key its link gave.
 
-A shared database's store seals its run files with the database's read key,
+A database's store seals its run files with the database's read key,
 which every member holds, so the owner's snapshot of it opens as a member's
 replica too. Its `snapshot` entries are on a stream of their own: the device id
 comes from the birth device and the database id, so every owner device and

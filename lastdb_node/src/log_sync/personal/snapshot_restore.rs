@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use app_identity_crypto::SigningKey;
 use fold_db::storage::disk_backup::accepted::OwnStream;
-use mutation_log::{DatabaseId, DeviceId, NodeKey, SnapshotThrough};
+use mutation_log::{DatabaseId, NodeKey, SnapshotThrough};
 
 use super::snapshot_entry::{read_verified_head, SnapshotStream};
 use super::snapshot_known::{self as known, Taken};
@@ -95,8 +95,9 @@ pub async fn install_newest_snapshot(
         node_key,
         device_id,
     };
-    let (_, _, birth_hash) = crate::database_birth::personal(seed, &identity)?;
-    let snapshot_device = DeviceId::from_bytes(personal_identity::snapshot_device(seed));
+    let (birth, _, birth_hash) = crate::database_birth::personal(seed, &identity)?;
+    let snapshot_device =
+        crate::database_birth::shared_snapshot_device(birth.header().device_id, &database_id);
     let snapshot_device_hex = snapshot_device.to_hex();
     let stream = SnapshotStream {
         database_id: &database_id,
