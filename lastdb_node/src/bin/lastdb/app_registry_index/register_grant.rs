@@ -27,7 +27,7 @@ pub(super) fn register(home: &Path, receipt: &ManagedReceipt) -> Result<(), Stri
         },
         "data": data,
     });
-    let socket = lastdb_node::lastdb_uds::socket_path(&home.join("data"));
+    let socket = lastdb_node::lastdb_uds::socket_path(home);
     let raw =
         crate::uds_client::post_json_with_timeout(&socket, "/api/apps/register", &body, TIMEOUT)?;
     let reply = crate::uds_client::parse_json_response(&raw, "app access")?;
@@ -47,7 +47,7 @@ pub(super) fn register(home: &Path, receipt: &ManagedReceipt) -> Result<(), Stri
 /// told from a timeout or a refused request.
 pub(super) fn unregister(home: &Path, app: &str) -> Result<bool, String> {
     let body = json!({ "app": app });
-    let socket = lastdb_node::lastdb_uds::socket_path(&home.join("data"));
+    let socket = lastdb_node::lastdb_uds::socket_path(home);
     let raw =
         crate::uds_client::post_json_with_timeout(&socket, "/api/apps/unregister", &body, TIMEOUT)?;
     let reply = crate::uds_client::parse_json_response(&raw, "app grant")?;

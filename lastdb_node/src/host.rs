@@ -86,7 +86,7 @@ impl Host {
     /// accepted spool's replay scope, and later local writes can be captured.
     #[doc(hidden)]
     pub async fn boot_for_signed_restore(home: &Path) -> Result<Self, String> {
-        if home.join("data").exists() {
+        if home.join("databases").exists() {
             return Err("signed restore capture requires a fresh staged home".to_owned());
         }
         Self::boot_inner(home, true).await
@@ -97,10 +97,7 @@ impl Host {
     /// caller gives the store its own author stream before anything is written.
     #[doc(hidden)]
     pub async fn boot_for_snapshot_restore(home: &Path) -> Result<Self, String> {
-        let marker = home
-            .join("data")
-            .join(fold_db::storage::disk_pack::NODE_MARKER);
-        if !marker.is_file() {
+        if !has_installed_database_store(home) {
             return Err("a snapshot restore needs the installed database files".to_owned());
         }
         Self::boot_inner(home, true).await
@@ -177,7 +174,7 @@ impl Host {
             app_uds_workers: OnceLock::new(),
             cloud_sync,
             owned,
-            app_grants: app_grants::AppGrants::open(&home.join("data")),
+            app_grants: app_grants::AppGrants::open(home),
             ops: ops::Ops::default(),
         })
     }
@@ -287,6 +284,19 @@ pub(crate) fn has_cloud_credentials(home: &Path) -> bool {
             false
         }
     }
+}
+
+fn has_installed_database_store(home: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(home.join("databases")) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        entry
+            .path()
+            .join("data")
+            .join(fold_db::storage::disk_pack::NODE_MARKER)
+            .is_file()
+    })
 }
 
 fn load_or_generate_seed_with_meta(home: &Path) -> Result<(Zeroizing<[u8; 32]>, bool), String> {

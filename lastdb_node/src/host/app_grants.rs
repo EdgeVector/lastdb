@@ -1,6 +1,6 @@
 //! One grant per app id. The app socket names the app by that id.
 //!
-//! Grants live in `app-grants.json` in the data directory, beside the sockets.
+//! Grants live in `app-grants.json` in the node home, beside the sockets.
 //! The file is not part of the database. A missing or unreadable file means
 //! the node has no grants.
 
@@ -121,9 +121,9 @@ struct Store {
 pub(crate) struct AppGrants(Mutex<Store>);
 
 impl AppGrants {
-    /// Load grants from `data_dir`. A missing or unreadable file is no grants.
-    pub(crate) fn open(data_dir: &Path) -> Self {
-        let path = data_dir.join(GRANTS_FILE);
+    /// Load grants from `home`. A missing or unreadable file is no grants.
+    pub(crate) fn open(home: &Path) -> Self {
+        let path = home.join(GRANTS_FILE);
         let grants = load(&path);
         Self(Mutex::new(Store { grants, path }))
     }

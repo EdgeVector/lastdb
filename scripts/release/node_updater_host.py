@@ -108,7 +108,7 @@ class Host:
         self.home.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LASTDB", "FOLD", "EXEMEM"))}
         self.env.update(LASTDB_HOME=str(self.home), LASTDB_ENV="dev", RUST_LOG="off")
-        self.sock = self.home / "data" / "folddb.sock"
+        self.sock = self.home / "folddb.sock"
 
     def manager(self, *args):
         return subprocess.run(args, capture_output=True, text=True, timeout=120, check=False)
@@ -184,7 +184,10 @@ class Host:
 
 def broken_pair(host, folder, version):
     folder.mkdir()
-    marker = host.home / "data" / "laststore-pack-node-v1"
+    marker = next(
+        (host.home / "databases").glob("*/data/laststore-pack-node-v1"),
+        host.home / "data" / "laststore-pack-node-v1",
+    )
     source = folder / "broken.c"
     source.write_text(BROKEN_C)
     for name in ("lastdb", "lastdbd"):

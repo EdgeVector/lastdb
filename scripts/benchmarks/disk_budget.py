@@ -122,7 +122,7 @@ class DiskBudgetWorkload(GrowthWorkload):
             workload = DiskBudgetWorkload(node, {**self.recipe, "growth": self.recipe}, output)
             workload.case_names = ("delete",)
             GrowthWorkload.run(workload)
-            save(output / "disk-format.json", {"marker": (node.home / "data" / "laststore-pack-node-v1").read_text()})
+            save(output / "disk-format.json", {"marker": (node.store_dir() / "laststore-pack-node-v1").read_text()})
             self.cases.update(workload.cases)
         finally:
             node.close()
@@ -251,7 +251,7 @@ def render(comparison):
     lines.extend(["", "The ceiling is 1.5× logical bytes. Equality is within the budget.",
                   "Logical bytes use GET /api/db/schemas, the same measure as lastdb admin storage inventory --by-schema: "
                   "the stored record values of the home.",
-                  "Database disk is the greater of file lengths and allocated blocks under data/.",
+                  "Database disk is the greater of file lengths and allocated blocks under each database's data/ folder.",
                   "Other home files and the whole home remain explicit.",
                   "Each category retains both file lengths and allocated blocks; its raw totals add exactly to the whole home.",
                   "Each checkpoint follows durable flush and verified keyed reads, then three stable seconds, with a 90-second deadline.",

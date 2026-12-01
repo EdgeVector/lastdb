@@ -161,7 +161,7 @@ fn daemon_socket(data_dir_explicit: bool, home: &Path) -> PathBuf {
         .flatten()
         .filter(|value| !value.is_empty())
         .and_then(|value| lastdb_node::profile::paths::expand_tilde_path(value).ok())
-        .unwrap_or_else(|| lastdb_node::lastdb_uds::socket_path(&home.join("data")))
+        .unwrap_or_else(|| lastdb_node::lastdb_uds::socket_path(home))
 }
 
 pub(super) fn poke_running_daemon(data_dir_explicit: bool, home: &Path) {

@@ -176,6 +176,17 @@ pub(in crate::storage) fn sha256_regular_file(
         .ok_or_else(|| invalid(format!("local file {display} changed during hash")))
 }
 
+fn forbidden_root(node: &Path) -> &Path {
+    if let Some(dbs_dir) = node.parent().and_then(Path::parent) {
+        if dbs_dir.file_name().and_then(|n| n.to_str()) == Some("databases") {
+            if let Some(home) = dbs_dir.parent() {
+                return home;
+            }
+        }
+    }
+    node
+}
+
 pub(crate) fn describe(runtime: &PackRuntime, path: &Path) -> StorageResult<DescribedFile> {
     let (_, node) = sidecar_path(runtime)?;
     let display = path.display();
@@ -184,7 +195,8 @@ pub(crate) fn describe(runtime: &PackRuntime, path: &Path) -> StorageResult<Desc
     canonical
         .to_str()
         .ok_or_else(|| invalid(format!("local file {display}: non-UTF-8 path")))?;
-    if canonical.starts_with(fs::canonicalize(&node).unwrap_or(node)) {
+    let root = forbidden_root(&node);
+    if canonical.starts_with(fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())) {
         return Err(invalid(
             "a local file reference must stay outside the node home",
         ));

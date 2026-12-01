@@ -132,7 +132,9 @@ def usage(home):
                         or not hasattr(info, "st_blocks")):
                     raise RuntimeError("A generated home contains an unsupported disk entry")
                 parts = path.relative_to(home).parts
-                category = "database" if parts[0] == "data" else "other_home"
+                # `data` is the store of a baseline from before the one folder shape.
+                is_db = parts[0] == "data" or (len(parts) >= 3 and parts[0] == "databases" and parts[2] == "data")
+                category = "database" if is_db else "other_home"
                 result[category]["logical_bytes"] += info.st_size
                 result[category]["allocated_bytes"] += info.st_blocks * 512
         except FileNotFoundError:
@@ -293,8 +295,18 @@ class Node:
         return next((int(line.split()[1]) * 1024 for line in status.read_text().splitlines()
                      if line.startswith("VmRSS:")), None)
 
+    def store_dir(self):
+        """The store of the default database. The baseline of a pair is the build before the one folder
+        shape, whose store is `<home>/data`; the line goes with the first baseline that has the new shape."""
+        registry = self.home / "databases" / "registry.json"
+        if registry.is_file():
+            store = self.home / "databases" / json.loads(registry.read_text())["default_id"] / "data"
+            if store.is_dir():
+                return store
+        return self.home / "data"
+
     def marker(self):
-        path = self.home / "data" / "laststore-pack-node-v1"
+        path = self.store_dir() / "laststore-pack-node-v1"
         return path.read_text() if path.exists() else None
 
     def home_format(self):

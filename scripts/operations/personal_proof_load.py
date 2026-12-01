@@ -32,8 +32,9 @@ def idle_turn_reads_nothing(relay, a):
     wait("the first turns of A after its restart", lambda: count_turns(relay, mark) >= 2)
 
     def fingerprint():
-        return sorted((str(path.relative_to(a.node.home / "data")), path.stat().st_size, path.stat().st_mtime_ns)
-                      for path in (a.node.home / "data" / "disk-run").rglob("*") if path.is_file())
+        store = a.store_dir()
+        return sorted((str(path.relative_to(store)), path.stat().st_size, path.stat().st_mtime_ns)
+                      for path in (store / "disk-run").rglob("*") if path.is_file())
 
     first = fingerprint()
     turns = count_turns(relay, mark)

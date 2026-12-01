@@ -104,13 +104,13 @@ def one_case(member, label, database, folder, wait):
 
 def prove_unavailable(pub2, member, wait):
     """11. A database that does not open does not stop the node, whichever database it is."""
-    received = member.node.home / "received-databases" / member.db / "replica"
+    received = member.node.home / "databases" / member.db / "data"
     owned = pub2.node.home / "databases" / pub2.db / "data"
     rows = {
         "received": one_case(member, "a received database", member.db, received, wait),
         "owned, shared": one_case(pub2, "a shared database the node owns", pub2.db, owned, wait),
         "default": one_case(member, "the default database", default_id(member),
-                            member.node.home / "data" / "disk-run", wait),
+                            member.node.home / "databases" / default_id(member) / "data" / "disk-run", wait),
     }
     print("11. a database whose store does not open (expected for each: the node starts, /api/status and "
           "lastdb status name it, a request to it is HTTP 503 with the cause, the others serve, the next "

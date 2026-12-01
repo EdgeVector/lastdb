@@ -108,12 +108,12 @@ jobs:
           
           # Wait for socket file to appear
           timeout=60
-          while [ $timeout -gt 0 ] && [ ! -S "$LASTDB_HOME/data/folddb.sock" ]; do
+          while [ $timeout -gt 0 ] && [ ! -S "$LASTDB_HOME/folddb.sock" ]; do
             sleep 1
             timeout=$((timeout - 1))
           done
           
-          if [ ! -S "$LASTDB_HOME/data/folddb.sock" ]; then
+          if [ ! -S "$LASTDB_HOME/folddb.sock" ]; then
             echo "LastDB socket did not appear after 60s"
             cat "$PROOF_DIR/lastdbd-startup.log"
             exit 1
@@ -408,7 +408,7 @@ jobs:
           fi
           python3 - << 'PY'
           import os, socket
-          sock_path = os.environ["LASTDB_HOME"] + "/data/apps.sock"
+          sock_path = os.environ["LASTDB_HOME"] + "/apps.sock"
           body = b"{}"
           req = (
               b"POST /v1/read HTTP/1.1\r\n"

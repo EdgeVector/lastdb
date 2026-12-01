@@ -218,9 +218,9 @@ systemd); exit 4 only when it cannot be.
 ### 9.1 `lastdbd --accepted-home-format`
 
 Prints the exact marker text the build opens (today
-`format=15\nhome=disk-run\ncas=disk-cas\n`) to stdout and exits 0. It opens no home, takes no
+`format=16\nhome=disk-run\ncas=disk-cas\n`) to stdout and exits 0. It opens no home, takes no
 lock and reads no environment. The updater compares the output byte for byte with
-`<home>/data/laststore-pack-node-v1`, the node marker that
+the marker of each store, `<home>/databases/<id>/data/laststore-pack-node-v1` (and `<home>/data/laststore-pack-node-v1`, which a home of format 15 or older holds, so that such a home is refused), the node marker that
 `fold_db/crates/core/src/storage/disk_pack/run_node.rs` (`read_stopped_node_profile`)
 checks. A build without the flag is refused.
 

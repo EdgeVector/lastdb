@@ -265,8 +265,8 @@ def main():
                 environment={"EXEMEM_API_URL": "http://127.0.0.1:9", "ENVIRONMENT": "dev", "EXEMEM_ENV": "dev"})
     if args.version:
         node.version_marker = args.version
-    # `lastdb app` finds the node at <home>/data/folddb.sock, and the app socket beside it.
-    node.socket = node.home / "data" / "folddb.sock"
+    # `lastdb app` finds the node at <home>/folddb.sock, and the app socket beside it.
+    node.socket = node.home / "folddb.sock"
     home = Home(node, args.cli.resolve(strict=True), output)
     try:
         node.start()
