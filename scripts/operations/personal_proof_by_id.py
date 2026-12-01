@@ -98,6 +98,7 @@ def prove_restore_by_id(args):
         credentials(a)
         shared = a.node.call("/api/databases", {"name": "by-id-circle", "sharingMode": "whole_database"})[0]["database"]["id"]
         require(shared != a.database and len(shared) == 64, f"the shared database id is {shared!r}")
+        # The grant of the shared database is signed after its snapshot, so its tail holds one entry more.
         for database in (a.database, shared):
             system_seed(a.node, definition(SHARED, "Hash", FIELDS, description_prefix="Personal proof "),
                         database_id=database)
@@ -118,7 +119,7 @@ def prove_restore_by_id(args):
         found = {one["database_id"]: one for one in restored["databases"]}
         require(sorted(found) == sorted((a.database, shared)), f"the restore named {sorted(found)!r}")
         for database, one in found.items():
-            require(one["snapshot"] is not None and one["replayed"] == 3,
+            require(one["snapshot"] is not None and one["replayed"] == (4 if database == shared else 3),
                     f"{database[:12]}: the restore did not install a snapshot and replay its tail: {one!r}")
         y.start()
         credentials(y)
