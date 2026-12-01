@@ -1,6 +1,6 @@
 {
-  "api_version": 49,
-  "min_supported_api_version": 38,
+  "api_version": 50,
+  "min_supported_api_version": 48,
   "app_api_version": 1,
   "min_supported_app_api_version": 1,
   "capabilities": [
@@ -21,9 +21,6 @@
     "/api/databases",
     "/api/databases/accept",
     "/api/databases/spec",
-    "/api/databases/{database}/change",
-    "/api/databases/{database}/submissions",
-    "/api/databases/{database}/submissions/status",
     "/api/db/alternate-index",
     "/api/db/cleanup",
     "/api/db/delete-ledger",
@@ -52,14 +49,11 @@
     "databases"
   ],
   "app_routes": [
-    "/api/change",
     "/api/databases",
     "/api/databases/accept",
     "/api/databases/spec",
     "/api/schema",
     "/api/schemas",
-    "/api/submissions",
-    "/api/submissions/status",
     "/api/system/auto-identity",
     "/api/version"
   ]

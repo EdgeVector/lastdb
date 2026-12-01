@@ -2,8 +2,7 @@
 //!
 //! The write call asks `mutation_log::admit` what this node's key may do in the
 //! database (`write_path`). Where it may only propose, the write becomes a signed
-//! proposal: the same document the `change` and `submissions` calls take, signed
-//! by the same function (`log_sync::submit_share_write`). The answer is
+//! proposal, signed by `log_sync::submit_share_write`. The answer is
 //! `pending` with the proposal's id. A node that may decide the proposal
 //! publishes it, or does not.
 
@@ -30,26 +29,17 @@ const RETRY_AFTER_SECS: u64 = crate::exec::database_share::RETRY_AFTER_SECS;
 
 /// A proposal that this node signed and queued.
 pub(in crate::exec) struct Pending {
-    pub(in crate::exec) mutation_id: uuid::Uuid,
-    pub(in crate::exec) sequence: u64,
+    mutation_id: uuid::Uuid,
+    sequence: u64,
 }
 
 impl Pending {
     /// The 202 answer of the write call: the write waits for a node that may decide it.
     pub(super) fn response(&self) -> UdsResponse {
-        self.accepted("pending", false)
-    }
-
-    /// The 202 answer with `status`, and `ok` for the calls that carry it.
-    pub(in crate::exec) fn accepted(&self, status: &str, with_ok: bool) -> UdsResponse {
-        let mut body = json!({
-            "status": status, "mutation_id": self.mutation_id.to_string(),
+        let mut response = json_ok(&json!({
+            "status": "pending", "mutation_id": self.mutation_id.to_string(),
             "submission_sequence": self.sequence,
-        });
-        if with_ok {
-            body["ok"] = json!(true);
-        }
-        let mut response = json_ok(&body);
+        }));
         if response.status == 200 {
             response.status = 202;
             response.reason = "Accepted";
@@ -61,12 +51,6 @@ impl Pending {
 /// The refusal of a write by a node whose key may neither write directly nor propose.
 pub(super) fn no_permission() -> HostError {
     HostError::new(403, NO_PERMISSION)
-}
-
-/// The refusal the proposal calls (`change`, `submissions`) give a node whose key may not
-/// propose: the one the proposal path gives.
-pub(in crate::exec) fn may_not_propose() -> HostError {
-    contribution_error(&ContributionError::Forbidden)
 }
 
 /// A non-nil lowercase hyphenated UUID, the id of a proposal.
@@ -85,8 +69,8 @@ pub(super) fn idempotency_key(req: &UdsRequest) -> Result<Option<uuid::Uuid>, Ho
 }
 
 /// The database a write names and what `admit` lets this node's key do with a record write
-/// there. The write call, `change` and `submissions` all ask here.
-pub(in crate::exec) async fn write_path(
+/// there.
+pub(super) async fn write_path(
     host: &Host,
     selector: Option<&str>,
 ) -> Result<(Target, WritePath), HostError> {
@@ -114,7 +98,7 @@ pub(super) async fn propose(
 }
 
 /// Sign the proposal document `document` under `mutation_id`, or find the one already signed.
-pub(in crate::exec) async fn propose_document(
+async fn propose_document(
     host: &Host,
     target: &Target,
     mutation_id: &uuid::Uuid,
@@ -129,7 +113,7 @@ pub(in crate::exec) async fn propose_document(
     })
 }
 
-/// The proposal document of one write item: what `change` and `submissions` take.
+/// The proposal document of one write item: what the node signs.
 fn document(item: WriteItem) -> Result<Vec<u8>, HostError> {
     if !matches!(item.file, FileInput::Absent) || !matches!(item.inline_file, FileInput::Absent) {
         return Err(bad(NO_FILE));

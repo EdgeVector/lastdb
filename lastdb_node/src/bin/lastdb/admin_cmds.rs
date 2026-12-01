@@ -131,11 +131,9 @@ pub(super) fn create_database(
 fn print_database_row(database: &Value) -> Result<(), String> {
     let id = database["id"].as_str().ok_or("database has no ID")?;
     let name = database["name"].as_str().unwrap_or(id);
-    let access = database["access"]
-        .as_str()
-        .ok_or("database has no access mode")?;
     let state = database["state"].as_str().ok_or("database has no state")?;
-    println!("{name}\t{id}\t{access}\t{state}");
+    let held = super::status_lines::held_words(database);
+    println!("{name}\t{id}\t{held}\t{state}");
     Ok(())
 }
 

@@ -9,11 +9,6 @@ import type { Transport } from './transport.js';
 
 /** Canonical LastDB runtime API route strings used by the SDK. */
 export const LASTDB_API_ROUTES = {
-  /** Owner socket. Scoped to `/api/databases/{id}/submissions`. A proposal, not a record write. */
-  shareSubmission: '/api/submissions',
-  shareSubmissionStatus: '/api/submissions/status',
-  /** Owner socket. Scoped to `/api/databases/{id}/change`. One change that applies or queues. */
-  change: '/api/change',
   autoIdentity: '/api/system/auto-identity',
   schemas: '/api/schemas',
   /** Single schema lookup prefix (`/api/schema/<encoded-name>`). */
@@ -86,11 +81,6 @@ const UUID_HYPHENATED =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const UUID_SIMPLE = /^[0-9a-fA-F]{32}$/;
 
-/** This node's role in a received database, from the folded signed grants. */
-export interface SharedDatabaseAccess {
-  role: 'read' | 'submit' | 'write';
-}
-
 /**
  * What this node's key may do in a database now. Each field is one answer of the
  * admission function, from the birth and the grants the database holds.
@@ -124,16 +114,13 @@ export interface ReceivedPublish {
   lastAttempt: PublishAttempt | null;
 }
 
-/** One row from `GET /api/databases`, including personal and received shares. */
+/** One row from `GET /api/databases`: one database of this node. */
 export interface ListedDatabase {
   id: string;
   name: string | null;
-  kind: string | null;
   spec: DatabaseSpec | null;
-  access: string;
   state: string;
   sharingMode?: 'whole_database';
-  selfAccess?: SharedDatabaseAccess;
   /** True for the one database a call reaches when it names none. */
   default?: boolean;
   /** What this node's key may do in the database. Absent while its store is not open. */
@@ -145,10 +132,9 @@ export interface ListedDatabase {
   snapshot?: string | null;
 }
 
-/** Body of `POST /api/databases`. A create makes one kind of database: omit `kind`. */
+/** Body of `POST /api/databases`. */
 export interface CreateDatabaseRequest {
   name: string;
-  kind?: 'shareable';
   /** Whole-database sharing only. Filtered or app catalog specs are refused. */
   sharingMode?: 'whole_database';
   /** Join a whole database another device of this owner created (64-hex id). Its birth comes from the relay. */
@@ -214,15 +200,11 @@ function buildCreateBody(request: CreateDatabaseRequest): CreateDatabaseRequest 
   if (!isValidDatabaseSelector(name) || name.toLowerCase() === 'personal' || isUuidName(name)) {
     throw new RequestRejectedError('invalid_request', 'invalid database name');
   }
-  const kind = request.kind;
-  if (kind !== undefined && kind !== 'shareable') {
-    throw new RequestRejectedError('invalid_request', 'invalid database access policy');
-  }
   const sharingMode = request.sharingMode;
   if (sharingMode !== undefined && sharingMode !== 'whole_database') {
     throw new RequestRejectedError('invalid_request', 'invalid database sharing mode');
   }
-  const body: CreateDatabaseRequest = kind === undefined ? { name } : { name, kind };
+  const body: CreateDatabaseRequest = { name };
   if (sharingMode !== undefined) {
     body.sharingMode = sharingMode;
   }
@@ -247,15 +229,13 @@ function parseListedDatabase(value: unknown): ListedDatabase {
   if (!(name === null || typeof name === 'string')) {
     throw new UnexpectedResponseError('database list returned a row with no name', 200, value);
   }
-  if (typeof value['access'] !== 'string' || typeof value['state'] !== 'string') {
-    throw new UnexpectedResponseError('database list returned a row with no access', 200, value);
+  if (typeof value['state'] !== 'string') {
+    throw new UnexpectedResponseError('database list returned a row with no state', 200, value);
   }
   const listed: ListedDatabase = {
     id: value['id'],
     name,
-    kind: typeof value['kind'] === 'string' ? value['kind'] : null,
     spec: parseSpec(value['spec']),
-    access: value['access'],
     state: value['state'],
   };
   if (typeof value['publisher'] === 'string') {
@@ -263,9 +243,6 @@ function parseListedDatabase(value: unknown): ListedDatabase {
   }
   if (value['sharingMode'] === 'whole_database') {
     listed.sharingMode = value['sharingMode'];
-  }
-  if (value['selfAccess'] !== undefined) {
-    listed.selfAccess = parseSharedDatabaseAccess(value['selfAccess']);
   }
   if (typeof value['default'] === 'boolean') {
     listed.default = value['default'];
@@ -375,14 +352,4 @@ function parseDatabasePermissions(value: unknown): DatabasePermissions {
     snapshot: may('snapshot'),
     cleanup: may('cleanup'),
   };
-}
-
-function parseSharedDatabaseAccess(value: unknown): SharedDatabaseAccess {
-  if (isObject(value)) {
-    const { role } = value;
-    if (role === 'read' || role === 'submit' || role === 'write') {
-      return { role };
-    }
-  }
-  throw new UnexpectedResponseError('database returned an invalid recipient grant', 200, null);
 }

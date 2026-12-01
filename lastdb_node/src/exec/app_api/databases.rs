@@ -113,9 +113,6 @@ fn build(
         "schemas" => schemas_request(body, host),
         "declare_schema" => declare_request(body, host),
         "share_link" => share_link_request(body, host),
-        "submit" => submit_request(body, host, "submissions"),
-        "change" => submit_request(body, host, "change"),
-        "submission_status" => status_request(body, host),
         "write_status" => write_status_request(body, host),
         _ => Err(bad(format!("unknown action {action}"))),
     }
@@ -127,10 +124,10 @@ fn list_request(body: &Map<String, Value>) -> Result<OwnerCall, HostError> {
 }
 
 fn create_request(body: &Map<String, Value>, req: &UdsRequest) -> Result<OwnerCall, HostError> {
-    allow(body, &["name", "kind", "sharingMode", "databaseId"])?;
+    allow(body, &["name", "sharingMode", "databaseId"])?;
     let mut owner = Map::new();
     copy_string(body, &mut owner, "name")?;
-    copy_present(body, &mut owner, &["kind", "sharingMode", "databaseId"]);
+    copy_present(body, &mut owner, &["sharingMode", "databaseId"]);
     let call = OwnerCall::json("POST", DATABASES_PATH.to_owned(), &Value::Object(owner))?;
     Ok(match req.header("Idempotency-Key") {
         Some(key) => call.header("Idempotency-Key", key),
@@ -196,32 +193,6 @@ fn declared_app_id(body: &Map<String, Value>) -> Result<String, HostError> {
         });
     }
     Ok(required_string(body, "app_id")?.to_owned())
-}
-
-/// `submit` and `change` take the same body: one proposal document and its id.
-fn submit_request(
-    body: &Map<String, Value>,
-    host: &Host,
-    route: &str,
-) -> Result<OwnerCall, HostError> {
-    allow(body, &["database", "mutation", "idempotency_key"])?;
-    let key = required_string(body, "idempotency_key")?;
-    let mutation = required_object(body, "mutation")?;
-    Ok(
-        OwnerCall::json("POST", scoped(&database_id(body, host)?, route), mutation)?
-            .header("Idempotency-Key", key),
-    )
-}
-
-fn status_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, HostError> {
-    allow(body, &["database", "mutationId"])?;
-    let mut owner = Map::new();
-    copy_string(body, &mut owner, "mutationId")?;
-    OwnerCall::json(
-        "POST",
-        scoped(&database_id(body, host)?, "submissions/status"),
-        &Value::Object(owner),
-    )
 }
 
 /// The status of a write that waits, on any database.

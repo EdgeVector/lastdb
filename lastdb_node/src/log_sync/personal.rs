@@ -162,25 +162,11 @@ pub(super) fn normalize_error(error: &str) -> String {
     }
 }
 
-/// What the replica of a received database says: whether it holds the birth, and
-/// the role the grants give this node's key.
-pub(crate) struct MemberState {
-    pub(crate) ready: bool,
-    pub(crate) role: Option<mutation_log::Role>,
-}
-
-/// The state of the replica of `share`, from its rows.
-pub(crate) async fn member_state(host: &Host, share: &RegisteredShare) -> MemberState {
-    let Ok(store) = crate::registered_share::receiver_store(host, &share.id) else {
-        return MemberState {
-            ready: false,
-            role: None,
-        };
-    };
-    let node = mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes());
-    MemberState {
-        ready: matches!(cited::birth(&store).await, Ok(Some(_))),
-        role: permission::role_in(&store, &node).await.ok().flatten(),
+/// Whether the store of the registered database `share` holds its birth.
+pub(crate) async fn holds_birth(host: &Host, share: &RegisteredShare) -> bool {
+    match crate::registered_share::receiver_store(host, &share.id) {
+        Ok(store) => matches!(cited::birth(&store).await, Ok(Some(_))),
+        Err(_) => false,
     }
 }
 

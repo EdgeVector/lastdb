@@ -9,7 +9,7 @@ own stream (the node prints `replacing`), so the node cannot read its own entry 
 
 - Each serves the snapshot. `cloud_sync.databases.<id>.catch_up` of `/api/status` says `applying`, the
   relay's answer and `relay_reached: false`, and the mark is still there. The third publisher device
-  does not hold its two writes; member B still knows its two proposals as submitted.
+  does not hold its two writes; member B still knows its two proposals as pending.
 - The third publisher device takes a write while it waits, and reads it.
 - The relay comes back. The next turn of each reads its entry back and applies the unsent one: every
   node holds every record, the proposals are decided, the status and the mark are gone, and each
@@ -108,7 +108,7 @@ def prove_cut_off(pub, b, pub3, nodes, kit, relay):
     require(without == {"w10s": None, "w10": None},
             f"the third publisher device, cut off, holds a write the snapshot does not hold: {without!r}")
     known_as = {"sent": b.status(sent), "unsent": b.status(unsent)}
-    require(known_as == {"sent": "submitted", "unsent": "submitted"}, f"B lost a proposal of its own: {known_as!r}")
+    require(known_as == {"sent": "pending", "unsent": "pending"}, f"B lost a proposal of its own: {known_as!r}")
     # A turn that could not read when the relay came back the first time may have sent the entry that
     # was unsent then, before the node learned that it is behind. Nothing is sent from here on.
     during = {device.name: stream_head(relay, device, pub.db) for device in cut}

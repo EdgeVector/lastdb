@@ -14,7 +14,7 @@ app_id social places that schema and a record round-trips. Without app_id
 the owner handler refuses social/Note because the namespace is not the
 calling app.
 
-invite, accept, submit, and submission_status need two nodes that share one
+invite, accept, and write_status of a write that waits need two nodes that share one
 database. No operation in this tree does that, so this proof does not call them.
 This fresh home creates no received database. Every listed row omits publish.
 Only a DEV member node (People people-direct, two nodes) can show
@@ -22,7 +22,7 @@ publish.pending and publish.lastAttempt. On a received row, pending is null
 until this process has seen the spool, and null again after a restart. A
 number is the count last recorded by a path that already had the store open.
 The list does not open a store.
-A service authorization refusal on submit is the cloud's decision. This
+A service authorization refusal of a proposal is the cloud's decision. This
 fresh home has no cloud, so it cannot show the 403. The DEV two-node run
 (People people-circles, exercise_reader) is the proof.
 share_link is not called: it needs a connected publisher. The grant actions
@@ -54,7 +54,7 @@ FOREIGN_NOTE = "kept-social"
 CHAIN_ACTIONS = ("grant", "remove_member", "grants", "heads", "relays", "bootstrap_relay")
 ACTIONS = (
     "list", "create", "accept", "schemas", "declare_schema", *CHAIN_ACTIONS,
-    "invite", "share_link", "submit", "submission_status",
+    "invite", "share_link", "write_status",
 )
 NO_ACCOUNT = "this node has no cloud account"
 GRANTEE = "ab" * 32
@@ -98,8 +98,11 @@ def create_database(node, sock):
     require(status == 200, f"create failed: {status} {reply.get('error')!r}")
     row = reply["database"]
     require(row["name"] == NAME and row["sharingMode"] == "whole_database"
-            and row["kind"] == "shareable" and row["access"] == "owner" and row["state"] == "ready",
-            "create returned another row")
+            and not {"kind", "access", "selfAccess"} & set(row) and row["default"] is False
+            and row["may"]["write"] is True and row["state"] == "ready",
+            "create returned another row: " + repr(row))
+    refused(sock, {"action": "create", "name": "kinded", "kind": "shareable"},
+            400, "invalid_request", "unknown field kind")
     require_hex32_id(row["id"], label="app create")
     listed = same_list(node, sock)
     owned_rows_omit_publish(listed)
@@ -185,15 +188,17 @@ def prove_chain(sock, database):
     With no cloud account every action that reaches the chain answers 409
     no_cloud_account at once, and this node does not wait. A request the node
     can refuse from its own fields is 400 before that check. share_config and
-    set_share_config are unknown actions, and so is revoke: grants only add.
+    set_share_config are unknown actions, and so is revoke: grants only add. The
+    calls that one write call replaced (submit, change, submission_status) are
+    unknown actions too.
 
     The signed chain is not proven here. A connected publisher and member are
     the DEV proof (People): grant read, submit, write, and any; grants showing
     the folded roles and the grant tip (grants only add; there is no revoke); heads; relays; bootstrap_relay saving the first signed
-    relay URL; invite for a key with an active chain role; submit authoring a
-    proposal entry; and selfAccess.role from the folded grants.
+    relay URL; invite for a key with an active chain role; a write that becomes a
+    proposal entry; and the row's role from the grants.
     """
-    for action in ("share_config", "set_share_config", "revoke"):
+    for action in ("share_config", "set_share_config", "revoke", "submit", "change", "submission_status"):
         refused(sock, {"action": action, "database": database},
                 400, "invalid_request", f"unknown action {action}")
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "propose"},
