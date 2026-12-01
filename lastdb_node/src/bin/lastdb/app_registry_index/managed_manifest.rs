@@ -273,7 +273,10 @@ pub(super) fn clone_source(checkout: &Path, entry: &ListEntry) -> Result<(), Str
         ));
     }
     let mut c = ProcessCommand::new("git");
-    c.args(["clone", "--quiet", "--no-checkout", &entry.source])
+    c.env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::from(std::io::stderr()))
+        .args(["clone", "--quiet", "--no-checkout", &entry.source])
         .arg(checkout);
     let st = c
         .status()

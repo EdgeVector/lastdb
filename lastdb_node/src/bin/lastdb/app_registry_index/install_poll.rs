@@ -36,12 +36,22 @@ pub fn install_poll() -> Result<(), String> {
     let data = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{label}</string>\n<key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>{script}</string><string>{h}/.local/bin/lastdb</string></array>\n<key>StartInterval</key><integer>60</integer>\n<key>EnvironmentVariables</key><dict><key>HOME</key><string>{h}</string><key>PATH</key><string>{h}/.local/bin:{h}/.bun/bin:{h}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string><key>LASTDB_APP_REGISTRY_POLL</key><string>1</string><key>LAST_STACK_APPS_OFF</key><string>{off}</string></dict>\n<key>StandardOutPath</key><string>{h}/.local/state/lastdb-app-registry/upgrade.log</string>\n<key>StandardErrorPath</key><string>{h}/.local/state/lastdb-app-registry/upgrade.err</string></dict></plist>\n"
     );
-    if fs::read_to_string(&plist).ok().as_deref() == Some(&data) {
-        return Ok(());
-    }
-    fs::write(&plist, data).map_err(str_err)?;
     let uid = Command::new("id").arg("-u").output().map_err(str_err)?;
     let dom = format!("gui/{}", String::from_utf8_lossy(&uid.stdout).trim());
+    let target = format!("{dom}/{label}");
+    if fs::read_to_string(&plist).ok().as_deref() == Some(&data) {
+        if Command::new("launchctl")
+            .args(["print", &target])
+            .output()
+            .map_err(str_err)?
+            .status
+            .success()
+        {
+            return Ok(());
+        }
+    } else {
+        fs::write(&plist, data).map_err(str_err)?;
+    }
     let _ = Command::new("launchctl")
         .args(["bootout", &format!("{dom}/{label}")])
         .output();

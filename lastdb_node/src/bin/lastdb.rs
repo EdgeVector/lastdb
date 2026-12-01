@@ -22,6 +22,8 @@ mod mutate_cmds;
 mod ops_cmds;
 #[path = "lastdb/record_get_cmds.rs"]
 mod record_get_cmds;
+#[path = "lastdb/setup.rs"]
+mod setup;
 #[path = "lastdb/share_cmds.rs"]
 mod share_cmds;
 #[path = "lastdb/snapshot_line.rs"]
@@ -141,10 +143,7 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::Dev { args } => dev::run(cli.data_dir.as_deref(), args),
-        Command::DevRelay { store, port } => {
-            block_on("local relay", reference_relay::serve_local(store, port))
-        }
+        Command::Setup(args) => setup::run(cli.data_dir, args),
         Command::Backup(b) | Command::Cloud(CloudCommand::Backup(b)) => {
             backup_command(cli.data_dir, b)
         }
@@ -156,6 +155,10 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Admin(a) => run_admin(cli.data_dir, a),
         Command::App(a) => app_command(cli.data_dir, a),
+        Command::Dev { args } => dev::run(cli.data_dir.as_deref(), args),
+        Command::DevRelay { store, port } => {
+            block_on("local relay", reference_relay::serve_local(store, port))
+        }
         Command::Upgrade(a) => upgrade::run_upgrade(cli.data_dir, &a),
         Command::Service(c) => upgrade::run_service(cli.data_dir, &c),
         Command::Ops {

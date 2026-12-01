@@ -142,19 +142,8 @@ pub(super) struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub(super) enum Command {
-    /// Run isolated developer nodes and a local relay.
-    #[command(disable_help_flag = true)]
-    Dev {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<std::ffi::OsString>,
-    },
-    #[command(hide = true)]
-    DevRelay {
-        #[arg(long)]
-        store: std::path::PathBuf,
-        #[arg(long)]
-        port: u16,
-    },
+    /// Start or reuse your local database. Optionally install a signed registry app.
+    Setup(crate::setup::SetupArgs),
     /// Compatibility spelling for cloud backup and recovery commands.
     #[command(subcommand)]
     Backup(BackupCommand),
@@ -229,6 +218,19 @@ pub(super) enum Command {
     /// install may take, drained, stopped cleanly, started, verified and soaked, with
     /// an automatic rollback.
     Upgrade(super::upgrade::UpgradeArgs),
+    /// Run isolated developer nodes and a local relay.
+    #[command(disable_help_flag = true)]
+    Dev {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    #[command(hide = true)]
+    DevRelay {
+        #[arg(long)]
+        store: std::path::PathBuf,
+        #[arg(long)]
+        port: u16,
+    },
     /// Install, or take over, the service that runs `<home>/current/lastdbd`.
     #[command(subcommand)]
     Service(super::upgrade::ServiceCommand),

@@ -48,7 +48,10 @@ FORMULA_BODY = """  desc "@DESC@"
   def caveats
     <<~EOS
       Run this once to set LastDB up as a login service:
-           lastdb service install
+           lastdb setup --non-interactive --json
+
+      See compatible apps with lastdb app list. Pick a name from the first column. For example:
+           lastdb setup --app lastsecrets --non-interactive --json
 
       If LastDB already runs through `brew services`, do not stop it. This
       formula has no service block, so run this once instead. It keeps the
@@ -241,7 +244,7 @@ def tap_pr(plan, commit):
                  "title": "LastDB " + plan["version"] + " — smoke-tested stable release",
                  "body": "Promote the matched CLI and daemon after the CI smoke test of the signed, notarized Apple silicon bundle and the app compatibility proof.\n\n"
                          + "Source: " + plan["source"] + "\n\nValidation: " + plan["run_url"]
-                         + "\n\nRewrite each formula from the release template: new version, URL, and checksum; no service block, service wrapper or OpenSSL dependency; the caveat points to `lastdb service install` and `lastdb upgrade`. The primary is unchanged."})
+                         + "\n\nRewrite each formula from the release template: new version, URL, and checksum; no service block, service wrapper or OpenSSL dependency; the caveat points to `lastdb setup` and `lastdb upgrade`. The primary is unchanged."})
     if pr.get("merged_at"):
         return pr
     proposed = api(f"repos/{TAP}/git/commits/{commit}")

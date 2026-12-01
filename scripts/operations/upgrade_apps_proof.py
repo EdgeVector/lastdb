@@ -150,11 +150,18 @@ def step_red(bad, results):
 
 def step_current(host, base, results):
     say("2. install the build under test as a service and Brain; lastdb app status --check is current")
-    done = host.lastdb(base, "service", "install", "--json")
-    require(done.returncode == 0, f"service install exited {done.returncode}")
+    done = host.lastdb(base, "setup", "--non-interactive", "--json")
+    first = json.loads(done.stdout)
+    require(done.returncode == 0 and first["ready"] and first["database"]["action"] == "installed",
+            "setup did not install the service")
+    require(first["database"]["build"].split()[0] == version_of(host, base), "setup reported a different daemon")
     host.set_soak(5)
     note = f"proof-{os.urandom(6).hex()}"
     seed_and_write(host.sock, note)
+    again = host.lastdb(base, "setup", "--non-interactive", "--json")
+    require(again.returncode == 0 and json.loads(again.stdout)["database"]["action"] == "reused",
+            "setup did not reuse the service")
+    require(read_record(host.sock)["note"] == note, "setup changed the stored record")
     keys = install_app(host, base)
     wait_current(host, base)
     results.append(f"2 service on the build under test, {APP} with {keys} alternate keys, status --check current: ok")
