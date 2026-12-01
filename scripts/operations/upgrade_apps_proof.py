@@ -30,6 +30,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import installed_apps_generic as generic  # noqa: E402
 from node_updater_host import (Fail, Host, call, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
