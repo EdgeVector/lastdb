@@ -1,4 +1,4 @@
-//! Install the newest snapshot of the personal database into a new home.
+//! Install the newest snapshot of a database into a new home.
 //!
 //! A restore lists the owner's streams on the relay. When the snapshot stream has
 //! an entry, the newest one is read and checked (the relay keeps that one only): its signature is the owner's, it
@@ -20,17 +20,16 @@ use std::time::Instant;
 
 use app_identity_crypto::SigningKey;
 use fold_db::storage::disk_backup::accepted::OwnStream;
-use mutation_log::{DatabaseId, NodeKey, SnapshotThrough};
+use mutation_log::{entry_hash, DatabaseId, NodeKey, SnapshotThrough};
 
+use super::member_birth;
 use super::snapshot_entry::{read_verified_head, SnapshotStream};
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::{self as manifest, Manifest, MANIFEST_LIMIT};
 use super::Ctx;
 use crate::host::cloud_sync::SnapshotState;
-use crate::log_sync::chain_author::AuthorIdentity;
 use crate::log_sync::device;
 use crate::log_sync::relay::RelayClient;
-use crate::personal_identity;
 
 /// A snapshot whose files are installed in a home that has no store open yet.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -44,6 +43,8 @@ pub struct SnapshotBase {
     /// Milliseconds spent fetching and installing the files.
     pub download_ms: u64,
     publisher: NodeKey,
+    /// The hash of the birth that the snapshot was verified and installed under.
+    birth_hash: String,
     through: Vec<SnapshotThrough>,
     /// When the snapshot entry was signed, the digest of its manifest, and the relay it came from.
     taken_at_ms: u64,
@@ -52,6 +53,11 @@ pub struct SnapshotBase {
 }
 
 impl SnapshotBase {
+    /// The hash (hex) of the birth this snapshot was verified under.
+    pub(super) fn birth_hash(&self) -> &str {
+        &self.birth_hash
+    }
+
     /// The number of streams the snapshot covers.
     #[must_use]
     pub fn streams(&self) -> usize {
@@ -69,50 +75,46 @@ impl SnapshotBase {
     }
 }
 
-/// Fetch the newest snapshot of the personal database of the node with `seed`
-/// and install its files into `home/databases/<id>/data`. `None` when the relay
-/// holds none, and then nothing is written. `home` must not have a `databases`
-/// directory.
-pub async fn install_newest_snapshot(
+/// Fetch the newest snapshot of the database `database_id` of the node with `seed` and
+/// install its files into `home/databases/<id>/data`. The birth comes from the relay and is
+/// verified: signed by the database key, owned by this node's key. The caller compares its hash
+/// with the birth the database runs with ([`SnapshotBase::birth_hash`]). `None` when the relay holds no birth or no
+/// snapshot of it, and then nothing is written. The store of the database must not be open.
+pub(super) async fn install_newest_snapshot(
     home: &Path,
     seed: &[u8; 32],
     relay_url: &str,
+    database_id: &str,
 ) -> Result<Option<SnapshotBase>, String> {
     let signing_key = SigningKey::from_bytes(seed);
-    let node_key = NodeKey::from_bytes(signing_key.verifying_key().to_bytes());
-    let node_hex = node_key.to_hex();
-    let database_id = personal_identity::database_id(seed);
-    let database = DatabaseId::from_hex(&database_id).map_err(|_| "database id is not hex")?;
+    let node_hex = NodeKey::from_bytes(signing_key.verifying_key().to_bytes()).to_hex();
+    let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
     let device_id = device::device_id(home)?;
-    let client = RelayClient::new(
-        relay_url,
-        SigningKey::from_bytes(seed),
-        node_hex.clone(),
-        &device_id,
-    )?;
-    let identity = AuthorIdentity {
-        signing_key,
-        node_key,
-        device_id,
-    };
-    let (birth, _, birth_hash) = crate::database_birth::personal(seed, &identity)?;
-    let snapshot_device =
-        crate::database_birth::shared_snapshot_device(birth.header().device_id, &database_id);
-    let snapshot_device_hex = snapshot_device.to_hex();
-    let stream = SnapshotStream {
-        database_id: &database_id,
-        database,
-        node_hex: &node_hex,
-        node_key,
-        device: snapshot_device,
-        device_hex: &snapshot_device_hex,
-        birth_hash,
-    };
-    let streams = match client.streams(stream.database_id, stream.node_hex).await {
+    let client = RelayClient::new(relay_url, signing_key, node_hex.clone(), &device_id)?;
+    let streams = match client.streams(database_id, &node_hex).await {
         Err(error) if super::is_unborn_403(&error) => return Ok(None),
         result => result?,
     };
-    let data = crate::host::owned::Tables::data_dir(home, &database_id);
+    // The birth stream holds only the birth, so a stream with more entries is not asked for it.
+    let only_one: Vec<bool> = streams.iter().map(|stream| stream.head_seq != 1).collect();
+    let Some((_, birth)) =
+        member_birth::fetch(&client, database_id, &node_hex, &streams, &only_one).await?
+    else {
+        return Ok(None);
+    };
+    let snapshot_device =
+        crate::database_birth::shared_snapshot_device(birth.header().device_id, database_id);
+    let snapshot_device_hex = snapshot_device.to_hex();
+    let stream = SnapshotStream {
+        database_id,
+        database,
+        node_hex: &node_hex,
+        node_key: birth.header().node_key,
+        device: snapshot_device,
+        device_hex: &snapshot_device_hex,
+        birth_hash: entry_hash(&birth).map_err(|error| error.to_string())?,
+    };
+    let data = crate::host::owned::Tables::data_dir(home, database_id);
     install_database_snapshot(&data, &stream, &client, &streams).await
 }
 
@@ -138,14 +140,17 @@ pub(super) async fn install_database_snapshot(
     )
     .await?;
     // A snapshot that does not fit is refused before anything is written.
-    if let Some(folder) = data.parent() {
-        let free = rustix::fs::statvfs(folder).map(|vfs| vfs.f_bavail.saturating_mul(vfs.f_frsize));
-        if free.is_ok_and(|free| free < list.bytes()) {
-            return Err(format!(
-                "not enough free disk space for the snapshot of this database: it holds {} bytes",
-                list.bytes()
-            ));
-        }
+    // The folder of the store does not exist yet: the nearest folder that does is on the same disk.
+    let free = data
+        .ancestors()
+        .find(|folder| folder.exists())
+        .and_then(|folder| rustix::fs::statvfs(folder).ok())
+        .map(|vfs| vfs.f_bavail.saturating_mul(vfs.f_frsize));
+    if free.is_some_and(|free| free < list.bytes()) {
+        return Err(format!(
+            "not enough free disk space for the snapshot of this database: it holds {} bytes",
+            list.bytes()
+        ));
     }
     // Reserve the destination before installing files. Cleanup is confined to a directory
     // created by this attempt, even when another restore selected the same destination.
@@ -161,6 +166,7 @@ pub(super) async fn install_database_snapshot(
         bytes: list.bytes(),
         download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         publisher: stream.node_key,
+        birth_hash: stream.birth_hash.to_hex(),
         through: verified.body.through,
         taken_at_ms: verified.authored_at_ms,
         manifest_sha256,

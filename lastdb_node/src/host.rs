@@ -82,24 +82,11 @@ impl Host {
         Self::boot_inner(home, false).await
     }
 
-    /// Boot a fresh, isolated signed-restore home. Record replay uses the
-    /// accepted spool's replay scope, and later local writes can be captured.
+    /// Boot the staged home of a restore. The registry names the databases to restore, and
+    /// each opens on the files installed for it, or empty. Every write is captured, and
+    /// the home syncs from its first turn.
     #[doc(hidden)]
-    pub async fn boot_for_signed_restore(home: &Path) -> Result<Self, String> {
-        if home.join("databases").exists() {
-            return Err("signed restore capture requires a fresh staged home".to_owned());
-        }
-        Self::boot_inner(home, true).await
-    }
-
-    /// Boot a staged home whose database files are the installed files of a
-    /// snapshot. It captures writes like [`Self::boot_for_signed_restore`]. The
-    /// caller gives the store its own author stream before anything is written.
-    #[doc(hidden)]
-    pub async fn boot_for_snapshot_restore(home: &Path) -> Result<Self, String> {
-        if !has_installed_database_store(home) {
-            return Err("a snapshot restore needs the installed database files".to_owned());
-        }
+    pub async fn boot_for_restore(home: &Path) -> Result<Self, String> {
         Self::boot_inner(home, true).await
     }
 
@@ -284,19 +271,6 @@ pub(crate) fn has_cloud_credentials(home: &Path) -> bool {
             false
         }
     }
-}
-
-fn has_installed_database_store(home: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(home.join("databases")) else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        entry
-            .path()
-            .join("data")
-            .join(fold_db::storage::disk_pack::NODE_MARKER)
-            .is_file()
-    })
 }
 
 fn load_or_generate_seed_with_meta(home: &Path) -> Result<(Zeroizing<[u8; 32]>, bool), String> {

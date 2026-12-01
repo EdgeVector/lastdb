@@ -340,7 +340,7 @@ pub(crate) enum AppCommand {
 pub(crate) enum BackupCommand {
     /// Connect this home to LastDB Cloud using its node identity.
     Connect(BackupConnectArgs),
-    /// Restore your personal database into a new home using its recovery phrase.
+    /// Restore your databases into a new home using the recovery phrase.
     Restore(BackupRestoreArgs),
     /// Take a snapshot of a database of this node now and name it on the relay. The node
     /// asks what its key may do in that database, and refuses where it may not publish one.

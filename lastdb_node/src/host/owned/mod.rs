@@ -38,6 +38,32 @@ pub(crate) fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, St
     store::content_keys(node_seed, id)
 }
 
+/// Write the registry of the staged home of a restore: the row of the default database and a
+/// derived row for each other id in `ids`. A row has the id for its name, because the name of
+/// the database is not on the relay. It has NO sharing spec: the birth, the grants and the other
+/// signed entries record no sharing mode, so nothing the owner signed can restore one, and a
+/// restore does not hand one out. A link of such a row is refused with 403 like any row without a spec.
+pub(crate) fn register_for_restore(
+    home: &Path,
+    node_seed: &[u8; 32],
+    ids: &[String],
+) -> Result<(), String> {
+    let mut file = registry::load(home, node_seed)?;
+    for id in ids {
+        if file.databases.iter().any(|entry| &entry.id == id) {
+            continue;
+        }
+        file.databases.push(Entry {
+            id: id.clone(),
+            name: Some(id.clone()),
+            read_key: ReadKey::Derived,
+            spec: None,
+            relay: None,
+        });
+    }
+    registry::write(home, &file).map_err(|error| error.to_string())
+}
+
 tokio::task_local! {
     static ACTIVE_STORE: Arc<FoldDB>;
 }

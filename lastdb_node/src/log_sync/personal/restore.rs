@@ -1,0 +1,195 @@
+//! Restore databases of this node into a staged home, by id.
+//!
+//! One call restores the default database and the databases it names. Each goes through the same
+//! steps, the default one included: the newest snapshot of the database is installed
+//! (`snapshot_restore`, birth read from the relay and verified), the registry of the staged home gets a row for it, the one open opens
+//! its store, the store takes its own author stream and reads every stream after the snapshot
+//! (all of them when the relay holds no snapshot). The recovery phrase is the only input. It
+//! gives the node key, and from the node key and the id it gives the read key of each database
+//! this node made, so the relay's copy opens with no other secret.
+//!
+//! A database that this node received from another node has a read key that its link gave. The
+//! phrase does not derive it, the relay holds no database of that id under this node's key, and
+//! a restore of it ends with the refusal below. How a node gets that key back after it loses
+//! its home is not decided yet (`docs/designs/one-database-type.md`, section 9).
+
+use std::path::Path;
+use std::sync::Arc;
+
+use mutation_log::{entry_hash, DatabaseId};
+
+use super::snapshot_restore::{adopt, install_newest_snapshot, SnapshotBase};
+use super::{cited, incoming, is_unborn_403, turn, Ctx, SyncDatabase};
+use crate::host::databases::{self, Database};
+use crate::host::Host;
+use crate::log_sync::relay::RelayClient;
+
+/// What a restore found in one database.
+pub struct RestoreReport {
+    /// The id of the database.
+    pub database_id: String,
+    /// Entries applied to the restored home.
+    pub replayed: u64,
+    /// The highest sequence number among them.
+    pub through: u64,
+    /// Device streams that were read, not counting the stream of the birth.
+    pub devices: usize,
+    /// The snapshot that was installed, when the relay held one.
+    pub snapshot: Option<SnapshotBase>,
+}
+
+/// Why a restore found no database of this id.
+fn none_held(id: &str) -> String {
+    format!(
+        "the relay holds no database {id} for this recovery phrase. A database that another node \
+         shared with this one needs the read key its link gave; the phrase does not derive it"
+    )
+}
+
+/// The ids to restore: the default database, which a home always has, and then the ones named.
+/// Each is a database id, and none repeats.
+fn named(ids: &[String], default_id: &str) -> Result<Vec<String>, String> {
+    let mut found = vec![default_id.to_owned()];
+    for id in ids {
+        DatabaseId::from_hex(id).map_err(|_| format!("{id} is not a 64-hex database id"))?;
+        if !found.contains(id) {
+            found.push(id.clone());
+        }
+    }
+    Ok(found)
+}
+
+/// Refuse a home that holds a registry or a store: a restore goes into a home that holds only
+/// the identity key.
+fn require_fresh(home: &Path) -> Result<(), String> {
+    let databases = home.join("databases");
+    let held = match std::fs::read_dir(&databases) {
+        Ok(entries) => {
+            databases.join("registry.json").exists()
+                || entries
+                    .flatten()
+                    .any(|entry| entry.path().join("data").exists())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(format!("cannot read {}: {error}", databases.display())),
+    };
+    if held {
+        return Err(
+            "a restore needs a fresh home: this one already holds a database registry or a store"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Rebuild the default database of the node with `seed`, and the databases `ids` besides it, in
+/// the staged home `home`, from the relay. A home always has a default database, the one the
+/// phrase names, so it is always restored.
+///
+/// `home` is a fresh home that holds the identity key and nothing else. Each database keeps
+/// the device id that this call makes for the home, and signs on that stream from then on.
+/// When the relay holds a snapshot of a database, its files are installed first and the store
+/// reads each stream after the snapshot's position; with none it reads every stream from the
+/// first entry.
+pub async fn restore_databases(
+    home: &Path,
+    seed: &[u8; 32],
+    relay_url: &str,
+    ids: &[String],
+) -> Result<Vec<RestoreReport>, String> {
+    require_fresh(home)?;
+    let ids = named(ids, &crate::personal_identity::database_id(seed))?;
+    let mut bases = Vec::with_capacity(ids.len());
+    for id in &ids {
+        bases.push(install_newest_snapshot(home, seed, relay_url, id).await?);
+    }
+    crate::host::owned::register_for_restore(home, seed, &ids)?;
+    let host = Host::boot_for_restore(home).await?;
+    let restored = restore_each(&host, relay_url, &ids, bases).await;
+    let closed = host.shutdown_databases().await;
+    let reports = restored?;
+    closed?;
+    Ok(reports)
+}
+
+async fn restore_each(
+    host: &Host,
+    relay_url: &str,
+    ids: &[String],
+    bases: Vec<Option<SnapshotBase>>,
+) -> Result<Vec<RestoreReport>, String> {
+    let mut reports = Vec::with_capacity(ids.len());
+    for (id, base) in ids.iter().zip(bases) {
+        let database = opened(host, id).await?;
+        reports.push(restore_one(host, relay_url, &database, base).await?);
+    }
+    Ok(reports)
+}
+
+/// The open database `id`. A store that was installed from a snapshot opened with the node.
+/// One with no snapshot opens here, empty.
+async fn opened(host: &Host, id: &str) -> Result<Arc<Database>, String> {
+    if let Some(database) = host.databases.get(id) {
+        return Ok(database);
+    }
+    let row = host
+        .owned
+        .row_of(id)
+        .ok_or_else(|| format!("database {id} is not registered"))?;
+    let default = id == host.owned.default_id();
+    let entry = databases::Entry::of_registry(&host.home, &row, default, true, true)?;
+    host.install(entry).await?;
+    host.databases
+        .get(id)
+        .ok_or_else(|| format!("database {id} did not open"))
+}
+
+/// The steps of an ordinary sync turn that read, for one open database: learn its birth, keep
+/// it in the store, adopt the installed snapshot, read every stream.
+async fn restore_one(
+    host: &Host,
+    relay_url: &str,
+    database: &Database,
+    base: Option<SnapshotBase>,
+) -> Result<RestoreReport, String> {
+    let client = RelayClient::for_host(host, relay_url)?;
+    let birth = turn::birth_of(host, &client, database)
+        .await?
+        .ok_or_else(|| none_held(&database.id))?;
+    // The snapshot was verified and installed under the birth the relay gave. The database runs
+    // with the birth `birth_of` found. They must be one birth, or the sync would read other streams.
+    if let Some(base) = &base {
+        let running = entry_hash(&birth)
+            .map_err(|error| error.to_string())?
+            .to_hex();
+        if running != base.birth_hash() {
+            return Err(format!(
+                "the snapshot of database {} was installed under a birth that is not the one this node runs the database with",
+                database.id
+            ));
+        }
+    }
+    let target = Arc::new(SyncDatabase::of(host, database, birth.clone())?);
+    let ctx = Ctx { host, target };
+    if let Some(base) = &base {
+        adopt(&ctx, base, None).await?;
+    }
+    cited::keep_birth(&database.store, &birth).await?;
+    let (_, applied) = incoming::receive(&ctx, &client, false)
+        .await
+        .map_err(|error| {
+            if is_unborn_403(&error) {
+                none_held(&database.id)
+            } else {
+                error
+            }
+        })?;
+    let applied = applied?;
+    Ok(RestoreReport {
+        database_id: database.id.clone(),
+        replayed: applied.entries,
+        through: applied.through,
+        devices: applied.streams,
+        snapshot: base,
+    })
+}

@@ -19,7 +19,7 @@ use crate::log_sync::relay::RelayClient;
 
 /// The birth of `database`: the one this node holds, or the one the relay gives the first
 /// time. `None` while the relay holds no birth this node may read.
-async fn birth_of(
+pub(super) async fn birth_of(
     host: &Host,
     client: &RelayClient,
     database: &Database,

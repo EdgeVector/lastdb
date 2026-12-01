@@ -34,6 +34,37 @@ transaction as the record it belongs to. The spool's records also live in
 restore deletes those inherited spool records before opening its own device
 stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
 
+## Restore by id
+
+A home that is lost is rebuilt into a new home with `lastdb backup restore --recovery-phrase-stdin
+--into DIR [--database ID]...`. The phrase gives the node key. The call always restores the default
+database (the id the phrase gives, which a home always has) and restores each database it names
+besides. Every database goes through the same steps, so a restored home has the layout above:
+
+1. The relay is asked for the owner's streams of the database, and its birth is read from them. The
+   birth must be signed by the database key and owned by this node's key; it is used to find and
+   verify the snapshot. After the store opens, its hash must equal the birth the database runs with
+   (for the default database that is computed from the seed), or the restore fails and leaves no home.
+2. The newest snapshot, when there is one, is installed in `databases/<id>/data` while no store is
+   open.
+3. The staged home's `registry.json` gets the default row and a row for each other id, read key
+   `derived`. The name of such a row is its id (the name of a database is not on the relay), and it has
+   no sharing spec: nothing signed records one, so `share/link` on it is 403.
+4. The one open opens each store. The store takes its own author stream, checks the stream
+   positions the snapshot names, and reads every stream after them.
+5. The staged home is published by one rename.
+
+The staged home is `.lastdb-signed-restore-<uuid>` beside the destination, mode 0700, holding the
+identity key (0600). A restore that ends normally or with an error removes it. A `kill -9` leaves it,
+and nothing removes it later: the owner removes such a directory by hand. No sync loop runs on it.
+A restore refuses a home that already holds `databases/registry.json` or a store.
+
+The read key of a database this node made is derived from the node seed and the id, so the phrase and
+the id are enough. A database this node received from another node has the read key its link gave. The
+phrase does not derive it, and a restore that names such an id ends with "the relay holds no database
+<id> for this recovery phrase" and leaves no home. How a node gets that key back after a lost home is
+not decided (`designs/one-database-type.md`, section 9).
+
 ## The layout
 
 `[S]` marks what a snapshot carries.
