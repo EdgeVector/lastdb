@@ -161,15 +161,16 @@ class Device:
                   str(home / "recovery-phrase.txt"), "--env", "dev", "--json"])
         return (home / "recovery-phrase.txt").read_text().strip()
 
-    def restore(self, phrase):
-        """A fresh home from the recovery phrase and the relay alone."""
-        report = self.run(self.restore_arguments(), text=phrase)
-        require(report.get("ok") is True and len(report.get("database_id", "")) == 64, f"{self.name}: restore reported {report!r}")
-        return report
+    def restore(self, phrase, databases=()):
+        """A fresh home from the phrase and the relay alone. The report is the first database's, plus `databases`."""
+        report = self.run(self.restore_arguments(databases), text=phrase)
+        found = report.get("databases") or [{}]
+        require(report.get("ok") is True and all(len(one.get("database_id", "")) == 64 for one in found), f"{self.name}: restore reported {report!r}")
+        return {**found[0], "databases": found, "peak_memory_bytes": report.get("peak_memory_bytes")}
 
-    def restore_arguments(self):
-        return ["backup", "restore", "--recovery-phrase-stdin", "--relay-url", self.relay.url,
-                "--into", str(self.node.home), "--json"]
+    def restore_arguments(self, databases=()):
+        return ["backup", "restore", "--recovery-phrase-stdin", "--relay-url", self.relay.url, "--into",
+                str(self.node.home), "--json", *(a for database in databases for a in ("--database", database))]
 
     def restore_killed(self, phrase, delay):
         """Start a restore, kill -9 it after `delay` seconds. True when it had already finished."""

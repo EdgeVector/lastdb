@@ -59,9 +59,7 @@ pub(crate) use personal::{
     held, holds_birth, known_snapshot, last_reclaim, reclaim_status, request_reclaim,
     request_snapshot, snapshot_status, write_path, WritePath, SNAPSHOT_NOT_ADMITTED,
 };
-pub use personal::{
-    install_newest_snapshot, restore_personal_database, RestoreReport, SnapshotBase,
-};
+pub use personal::{install_newest_snapshot, restore_databases, RestoreReport, SnapshotBase};
 pub(crate) use proposal::{
     status as write_status, submit as submit_share_write, ContributionError,
 };

@@ -14,11 +14,11 @@ class AccountedDevice(Device):
         super().__init__(*arguments)
         self.retired, self.last_usage = [], None
 
-    def restore(self, phrase):
+    def restore(self, phrase, databases=()):
         if self.last_usage is not None:
             self.retired.append(self.last_usage)
             self.last_usage = None
-        return super().restore(phrase)
+        return super().restore(phrase, databases)
 
     def stop(self):
         super().stop()

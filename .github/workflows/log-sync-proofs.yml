@@ -474,7 +474,7 @@ jobs:
   personal_nodes:
     # One proof in four parts, so that each job ends in under ten minutes (`--part` of
     # personal_database_proof.py): `devices` is steps 1 to 7, 11 to 16d, 21, 22 and the refused
-    # snapshot; `uplink` is steps 17 to 20 and 23; `load` is steps 8 to 10; `keys` is steps K0 to K7
+    # snapshot; `uplink` is steps 17 to 20, 23 and 24; `load` is steps 8 to 10; `keys` is steps K0 to K7
     # (alternate keys changed on a schema that several devices hold, and restores from a snapshot
     # taken during a fill and after it). `complete` needs all four.
     name: personal database on real nodes (reference_relay, ${{ matrix.part }})

@@ -54,6 +54,7 @@ mod reclaim;
 mod reclaim_count;
 mod reclaim_state;
 mod reclaim_view;
+mod restore;
 mod shared_send;
 mod snapshot;
 mod snapshot_entry;
@@ -70,6 +71,7 @@ mod verify;
 pub(super) use catch_up::{abandon_join, prepare_join, Asked};
 pub(crate) use permission::{held, write_path, WritePath};
 pub(crate) use reclaim_state::last as last_reclaim;
+pub use restore::{restore_databases, RestoreReport};
 pub(crate) use snapshot_known::known as known_snapshot;
 pub(super) use snapshot_lane::stop as stop_snapshot_lane;
 pub use snapshot_restore::{install_newest_snapshot, SnapshotBase};
@@ -83,7 +85,6 @@ pub(super) use turn::{pending, send_spool, turn, waits_for_first_snapshot};
 use std::sync::Arc;
 
 use super::record_files as files;
-use super::relay::RelayClient;
 use crate::host::cloud_sync::is_payment_refusal;
 use crate::host::Host;
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
@@ -102,15 +103,7 @@ impl std::ops::Deref for Ctx<'_> {
     }
 }
 
-impl<'a> Ctx<'a> {
-    /// The default database of `host`: the one the recovery phrase names.
-    pub(super) async fn default_database(host: &'a Host) -> Result<Self, String> {
-        Ok(Self {
-            host,
-            target: default_target(host).await?,
-        })
-    }
-
+impl Ctx<'_> {
     /// The head row of this device's own stream: the last entry the relay
     /// acknowledged. `None` before the first one.
     pub(super) async fn own_head(&self) -> Result<Option<ReplayStreamHead>, String> {
@@ -122,15 +115,6 @@ impl<'a> Ctx<'a> {
             .map_err(|error| format!("the own stream head could not be read: {error}"))?;
         Ok(rows.pop().flatten())
     }
-}
-
-/// The default database of `host`, with the birth this node holds of it.
-async fn default_target(host: &Host) -> Result<Arc<SyncDatabase>, String> {
-    let database = host.databases.default()?;
-    let birth = database::held_birth(host, &database)
-        .await?
-        .ok_or("the default database does not sign its writes on this node")?;
-    Ok(Arc::new(SyncDatabase::of(host, &database, birth)?))
 }
 
 /// The head row as the chain check reads it.
@@ -167,53 +151,4 @@ pub(crate) async fn holds_birth(host: &Host, id: &str) -> bool {
         Some(database) => matches!(cited::birth(&database.store).await, Ok(Some(_))),
         None => false,
     }
-}
-
-/// What a restore found.
-pub struct RestoreReport {
-    /// The id of the personal database.
-    pub database_id: String,
-    /// Entries applied to the restored home.
-    pub replayed: u64,
-    /// The highest sequence number among them.
-    pub through: u64,
-    /// Device streams that were read, not counting the stream of the birth.
-    pub devices: usize,
-}
-
-/// Rebuild the personal database of `host` from the relay.
-///
-/// `host` is a fresh home made from the recovery phrase. It keeps the device id
-/// that this call makes, and signs on that stream from then on. When `base` is
-/// given, the files of the newest snapshot are already installed in the home:
-/// the call gives the store its own author stream, checks that the store holds
-/// exactly the stream positions that the snapshot entry names, and then reads
-/// each stream after its position. With no base it reads every stream from the
-/// first entry.
-pub async fn restore_personal_database(
-    host: &Host,
-    relay_url: &str,
-    base: Option<&SnapshotBase>,
-) -> Result<RestoreReport, String> {
-    let ctx = Ctx::default_database(host).await?;
-    if let Some(base) = base {
-        snapshot_restore::adopt(&ctx, base, None).await?;
-    }
-    let client = RelayClient::for_host(host, relay_url)?;
-    let (_, applied) = incoming::receive(&ctx, &client, false)
-        .await
-        .map_err(|error| {
-            if is_unborn_403(&error) {
-                "the relay holds no personal database for this recovery phrase".to_owned()
-            } else {
-                error
-            }
-        })?;
-    let applied = applied?;
-    Ok(RestoreReport {
-        database_id: ctx.database_id.clone(),
-        replayed: applied.entries,
-        through: applied.through,
-        devices: applied.streams,
-    })
 }

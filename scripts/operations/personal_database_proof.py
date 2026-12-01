@@ -77,12 +77,16 @@ as its own stream and applies the other streams through the store's last-writer 
     together are not above the local store's files plus the manifest and the entries; and the relay does not
     grow from the first round to the last. `lastdb backup reclaim`, `/api/status` and `lastdb status` say what
     the relay says.
+24. A lost home is rebuilt by database id (`personal_proof_by_id.py`). One restore call names the default database
+    and a shared database this node made, with the recovery phrase and the relay alone. Both come back with their
+    snapshot and their tail, and the restored home writes in the shared database and A reads it. A database the
+    relay holds nothing of is refused with its cause.
 10. Scale: ten thousand writes in CI (`PROOF_SCALE_WRITES`; 20,000 took 14 minutes, most of it the second
     device, which applies about 24 entries a second on the runner). The peak resident memory of the daemons does not grow with
     the number of entries, the spool returns to near empty, and an idle turn reads nothing.
 
 With `--relay-bin` the proof runs in four parts, one CI job each (`--part`): `devices` (steps 1 to 7, 11 to
-16d, 21, 22 and the refused snapshot of step 15), `uplink` (steps 17 to 20 and 23, which have relays and homes
+16d, 21, 22 and the refused snapshot of step 15), `uplink` (steps 17 to 20, 23 and 24, which have relays and homes
 of their own), `load` (steps 8 to 10, on a home that steps 1 and 2 make again) and `keys` (steps K0 to K6 of
 `personal_proof_keys.py`: alternate keys added, changed and removed on a schema that several devices hold, and
 restores from a snapshot taken during a fill and after it).
@@ -118,6 +122,7 @@ from personal_proof_usage import AccountedDevice as Device  # noqa: E402
 from personal_proof_status import prove_none_yet, refused_snapshot, RELAY_LIMIT_BYTES  # noqa: E402
 from personal_proof_retries import prove_retries  # noqa: E402
 from personal_proof_revision import prove_revision  # noqa: E402
+from personal_proof_by_id import prove_restore_by_id  # noqa: E402
 from personal_proof_keys import prove_keys  # noqa: E402
 from personal_proof_lane import prove_lane  # noqa: E402
 from personal_proof_merge import prove_merge  # noqa: E402
@@ -204,13 +209,14 @@ def prove_devices(relay, relay2, relay3, a, b, c, d, e, f, g, h, j, k, out):
 
 
 def prove_uplink_part(relay4, m, n, p, args):
-    """Part `uplink`: steps 17 to 20 and 23. Each has relays and homes of its own."""
+    """Part `uplink`: steps 17 to 20, 23 and 24. Each has relays and homes of its own."""
     report = {"retries": prove_retries(relay4, m, n, p)}
     relay4.stop()
     report["uplink"] = prove_uplink(args)
     report["upload_retry"] = prove_upload_retry(args)
     report["lane"] = prove_lane(args)
     report["cloud"] = prove_cloud(args)
+    report["restore_by_id"] = prove_restore_by_id(args)
     return report
 
 

@@ -109,11 +109,15 @@ pub(crate) struct BackupConnectArgs {
 
 #[derive(Args, Debug)]
 pub(crate) struct BackupRestoreArgs {
-    /// Restore the personal database from the recovery phrase on stdin. The
-    /// phrase gives the node key, the database id and the read key, and the
+    /// Restore databases from the recovery phrase on stdin. The phrase gives the node key
+    /// and, with a database id, the read key of every database this node made. The
     /// command finds every device stream on the relay by itself.
     #[arg(long, required = true)]
     pub(crate) recovery_phrase_stdin: bool,
+    /// The id of a database to restore (64 hex characters). Repeat the option for
+    /// several. With none, the default database is restored: the one the phrase names.
+    #[arg(long = "database")]
+    pub(crate) databases: Vec<String>,
     /// Relay origin. Falls back to `LASTDB_RELAY_URL`, then the LastDB Cloud API in the saved cloud credentials under `--data-dir` when that is given.
     #[arg(long)]
     pub(crate) relay_url: Option<String>,

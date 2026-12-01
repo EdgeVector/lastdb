@@ -34,6 +34,31 @@ transaction as the record it belongs to. The spool's records also live in
 restore deletes those inherited spool records before opening its own device
 stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
 
+## Restore by id
+
+A home that is lost is rebuilt into a new home with `lastdb backup restore --recovery-phrase-stdin
+--into DIR [--database ID]...`. The phrase gives the node key. The call restores each database it
+names, and the default database (the id the phrase gives) when it names none. Every database goes
+through the same steps, so a restored home has the layout above and no step knows which database it
+is working on:
+
+1. The relay is asked for the owner's streams of the database, and its birth is read from them. The
+   owner of the birth must be this node's key.
+2. The newest snapshot, when there is one, is installed in `databases/<id>/data` while no store is
+   open.
+3. The staged home's `registry.json` gets the default row and a row for each other id, read key
+   `derived`. The name of such a row is its id (the name of a database is not on the relay), and its
+   sharing spec is the whole-database one, as for a database made to be shared.
+4. The one open opens each store. The store takes its own author stream, checks the stream
+   positions the snapshot names, and reads every stream after them.
+5. The staged home is published by one rename.
+
+The read key of a database this node made is derived from the node seed and the id, so the phrase and
+the id are enough. A database this node received from another node has the read key its link gave. The
+phrase does not derive it, and a restore that names such an id ends with "the relay holds no database
+<id> for this recovery phrase" and leaves no home. How a node gets that key back after a lost home is
+not decided (`designs/one-database-type.md`, section 9).
+
 ## The layout
 
 `[S]` marks what a snapshot carries.

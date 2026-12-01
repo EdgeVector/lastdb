@@ -6,14 +6,13 @@ use base64::Engine as _;
 use cloud_backup_protocol::AccountId;
 use fold_db::security::Ed25519KeyPair;
 use lastdb_node::cloud::{register_native_device, SavedCredentials, CLOUD_CREDENTIALS_FILE};
-use lastdb_node::host::{user_hash_from_pubkey, Host, IDENTITY_KEY_FILE};
+use lastdb_node::host::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 use lastdb_node::offline_home::DirInode;
 use lastdb_node::profile::endpoints::{exemem_api_url_for, Environment};
 use rustix::fs;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use zeroize::Zeroizing;
 
 const INTENT: &str = ".native_backup_registration.json";
@@ -24,9 +23,9 @@ const RECOVERY_ERRS: [&str; 4] = [
     "cannot commit paused credentials; retain the device intent",
 ];
 
-/// Restore the personal database into a new home from the recovery phrase and
-/// the relay. `home` is the home named by `--data-dir`, if any. It is used only
-/// to find saved cloud credentials for the relay URL.
+/// Restore databases into a new home from the recovery phrase and the relay. `home` is the
+/// home named by `--data-dir`, if any. It is used only to find saved cloud credentials for
+/// the relay URL.
 pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), String> {
     let phrase = read_stdin_secret(4096, "recovery phrase")?;
     let relay_override = args.relay_url;
@@ -43,18 +42,35 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
     let plan = SignedRestorePlan {
         phrase: &phrase,
         relay_url: &relay_url,
+        databases: &args.databases,
         parent,
         destination: &destination,
     };
     let restored = signed_restore_worker(|| async { restore_into_staged(plan).await })?;
+    let databases: Vec<_> = restored
+        .iter()
+        .map(|report| {
+            serde_json::json!({
+                "database_id": report.database_id,
+                "devices": report.devices,
+                "through": report.through,
+                "replayed": report.replayed,
+                "snapshot": report.snapshot.as_ref().map(|base| {
+                    serde_json::json!({
+                        "snapshot_seq": base.snapshot_seq,
+                        "files": base.files,
+                        "bytes": base.bytes,
+                        "streams": base.streams(),
+                        "download_ms": base.download_ms,
+                    })
+                }),
+            })
+        })
+        .collect();
     print_backup(
         &serde_json::json!({
             "ok": true,
-            "database_id": restored.database_id,
-            "devices": restored.devices,
-            "through": restored.through,
-            "replayed": restored.replayed,
-            "snapshot": restored.snapshot,
+            "databases": databases,
             "peak_memory_bytes": peak_memory_bytes(),
             "destination": destination,
         }),
@@ -73,15 +89,19 @@ fn peak_memory_bytes() -> Option<u64> {
 struct SignedRestorePlan<'a> {
     phrase: &'a str,
     relay_url: &'a str,
+    databases: &'a [String],
     parent: &'a Path,
     destination: &'a Path,
 }
 
-/// Make a home from the phrase, install the newest snapshot of the relay into it
-/// when there is one, read what the streams hold after the snapshot (every entry
-/// when there is none), and publish it. The recovery phrase is the only input: the node key,
-/// the personal database id and the read key come from it.
-async fn restore_into_staged(plan: SignedRestorePlan<'_>) -> Result<Restored, String> {
+/// Make a home from the phrase, restore each named database into it, and publish it. The
+/// recovery phrase is the only input: the node key, the id of the default database and the
+/// read key of every database this node made come from it. A database is restored the same
+/// way whichever it is: its newest snapshot is installed when the relay holds one, then every
+/// stream is read after it.
+async fn restore_into_staged(
+    plan: SignedRestorePlan<'_>,
+) -> Result<Vec<lastdb_node::log_sync::RestoreReport>, String> {
     let seed = Zeroizing::new(lastdb_node::cloud::seed_from_phrase(plan.phrase)?);
     let staged_path = plan
         .parent
@@ -91,46 +111,14 @@ async fn restore_into_staged(plan: SignedRestorePlan<'_>) -> Result<Restored, St
     fresh.commit()?;
     drop(fresh);
     let staged = StagedHome::open(staged_path)?;
-    // The newest snapshot of the relay, if there is one, goes in before any store
-    // is open on the staged home. Without one the home starts empty.
-    let base =
-        lastdb_node::log_sync::install_newest_snapshot(&staged.path, &seed, plan.relay_url).await?;
-    let host = Arc::new(if base.is_some() {
-        Host::boot_for_snapshot_restore(&staged.path).await?
-    } else {
-        Host::boot_for_signed_restore(&staged.path).await?
-    });
-    let report =
-        lastdb_node::log_sync::restore_personal_database(&host, plan.relay_url, base.as_ref())
-            .await;
-    let closed = host.shutdown_databases().await;
-    drop(host);
-    let report = report?;
-    closed?;
-    let out = Restored {
-        database_id: report.database_id,
-        devices: report.devices,
-        through: report.through,
-        replayed: report.replayed,
-        snapshot: base.as_ref().map(|base| {
-            serde_json::json!({
-                "snapshot_seq": base.snapshot_seq,
-                "files": base.files,
-                "bytes": base.bytes,
-                "streams": base.streams(),
-                "download_ms": base.download_ms,
-            })
-        }),
-    };
-    staged.publish(plan.destination).map(|()| out)
-}
-
-struct Restored {
-    database_id: String,
-    devices: usize,
-    through: u64,
-    replayed: u64,
-    snapshot: Option<serde_json::Value>,
+    let reports = lastdb_node::log_sync::restore_databases(
+        &staged.path,
+        &seed,
+        plan.relay_url,
+        plan.databases,
+    )
+    .await?;
+    staged.publish(plan.destination).map(|()| reports)
 }
 
 fn signed_restore_worker<T: Send, F>(make_future: impl FnOnce() -> F + Send) -> Result<T, String>
