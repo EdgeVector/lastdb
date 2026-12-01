@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 #[derive(Args, Debug)]
 pub(crate) struct SetupArgs {
-    /// Install this compatible registry app and accept its listed install steps.
-    #[arg(long, value_name = "ID")]
+    /// Install an app by name (see 'lastdb app list') and accept its install steps.
+    /// Capitalization is optional.
+    #[arg(long, value_name = "NAME")]
     app: Option<String>,
     /// Explicit automation mode. Setup always runs without prompting.
     #[arg(long)]
@@ -44,10 +45,14 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), Stri
         stage = "service";
         let (action, build) = super::upgrade::ensure_service(&home)?;
         result["database"] = json!({"state":"ready","action":action,"build":build});
-        if let Some(id) = args.app.as_deref() {
+        if let Some(name) = &args.app {
+            let id = name.trim().to_ascii_lowercase();
             stage = "app";
             result["app"] = json!({"id":id,"state":"unverified"});
-            result["app"] = setup_app(&home, id, &args.source)?;
+            if !super::app_registry_index::valid_app_id(&id) {
+                return Err("Use an app name from the first column of 'lastdb app list'.".into());
+            }
+            result["app"] = setup_app(&home, &id, &args.source)?;
         }
         Ok::<(), String>(())
     })();

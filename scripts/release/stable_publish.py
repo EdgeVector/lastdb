@@ -50,8 +50,8 @@ FORMULA_BODY = """  desc "@DESC@"
       Run this once to set LastDB up as a login service:
            lastdb setup --non-interactive --json
 
-      See compatible apps with lastdb app list. Add any listed app by ID:
-           lastdb setup --app APP_ID --non-interactive --json
+      See compatible apps with lastdb app list. Pick a name from the first column. For example:
+           lastdb setup --app lastsecrets --non-interactive --json
 
       If LastDB already runs through `brew services`, do not stop it. This
       formula has no service block, so run this once instead. It keeps the

@@ -40,10 +40,10 @@ brew install edgevector/lastdb/lastdb && lastdb setup --non-interactive --json
 
 A successful result has `ready: true` and the running daemon build in
 `database.build`. Use `lastdb app list` to discover compatible apps. To install
-one, replace `APP_ID` with its registry ID:
+one, use its name from the first column. For example:
 
 ```sh
-lastdb setup --app APP_ID --non-interactive --json
+lastdb setup --app lastsecrets --non-interactive --json
 ```
 
 Selecting an app authorizes its signed listing's install steps. Each app declares
