@@ -162,12 +162,21 @@ optional file.
 
 From a clean app checkout, run `lastdb app publish --manifest lastdb-app.json`
 with the node running on the paid ExeMem account's connected LastDB home.
-The publisher identity comes from that account. LastDB obtains a publishing
-credential for the request when needed and revokes it when the request ends.
+The steps are the same for DEV and PROD; `--env` only selects the registry and
+the ExeMem service:
 
-Existing publishers can use their original signing key with `--key-file`.
-Pass `--key-file -` to read that key from standard input. CI can supply a
-developer API key using `EXEMEM_DEV_API_KEY`.
+- The node's own key signs the listing. LastDB derives it from the home's
+  identity; no key file is involved.
+- The account is the home's ExeMem account. LastDB asks ExeMem for a temporary
+  developer API key, sends the publish with it and revokes it when the request
+  ends. ExeMem issues and accepts that key only for an active paid account
+  (`lastdb cloud payment checkout`), and never accepts the home's device key
+  for a publish.
+
+Two options replace those defaults, in either environment. `--key-file <path>`
+(or `--key-file -` for standard input) signs with the key in that file. A
+developer API key in `--api-key`, in `EXEMEM_DEV_API_KEY` or saved with
+`lastdb cloud developer-key create --save` is sent in place of a temporary one.
 
 When the manifest sets `"audience": "private"`, `lastdb app publish` saves a
 mode-0600 private list locator (`private:<env>:<account>`) under the managed

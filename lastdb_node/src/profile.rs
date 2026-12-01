@@ -211,20 +211,6 @@ pub mod endpoints {
         }
     }
 
-    #[must_use]
-    pub const fn registry_ci_publisher_keys_for(env: Environment) -> (&'static str, &'static str) {
-        match env {
-            Environment::Dev => (
-                gen::DEV_REGISTRY_CI_OWNER_KEY,
-                gen::DEV_REGISTRY_CI_PUBLISHER_KEY,
-            ),
-            Environment::Prod => (
-                gen::PROD_REGISTRY_CI_OWNER_KEY,
-                gen::PROD_REGISTRY_CI_PUBLISHER_KEY,
-            ),
-        }
-    }
-
     pub fn set_home_environment(env: Environment) -> bool {
         *HOME_ENV.get_or_init(|| env) == env
     }

@@ -72,25 +72,17 @@ fn parse_dev_key(raw: &[u8]) -> Result<SigningKey, String> {
     Ok(SigningKey::from_bytes(&secret))
 }
 
+/// The key that signs the listing: the node's own publisher key, derived from the home's
+/// identity, or the key named with `--key-file`. No file in the home and no environment
+/// changes the choice.
 pub(super) fn publisher_signing_key(
     home: &Path,
     key_file: Option<&Path>,
-    auth: &RegistryAuth<'_>,
-    native_registry: bool,
 ) -> Result<SigningKey, String> {
-    if let Some(path) = key_file {
-        return load_dev_key(path);
+    match key_file {
+        Some(path) => load_dev_key(path),
+        None => lastdb_node::cloud::app_publisher_signing_key(home),
     }
-    let default = home.join("dev-signing.key");
-    if native_registry
-        && !has_explicit_api_key(auth)
-        && default
-            .symlink_metadata()
-            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-    {
-        return lastdb_node::cloud::app_publisher_signing_key(home);
-    }
-    load_dev_key(&default)
 }
 
 fn has_explicit_api_key(auth: &RegistryAuth<'_>) -> bool {
@@ -196,17 +188,6 @@ fn resolve_publish_api_key(
     if let Some(dev_key) = lastdb_node::cloud::load_saved_developer_key(home)? {
         let path = home.join(lastdb_node::cloud::DEVELOPER_API_KEY_FILE);
         return Ok(Some((dev_key, path.display().to_string())));
-    }
-    if target.target_env == Environment::Dev
-        && target.home_env == Some(Environment::Dev)
-        && environment_for_registry_api_url(&target.url).is_none_or(|e| e == Environment::Dev)
-    {
-        if let Some(creds) = lastdb_node::cloud::load_saved_credentials(home)? {
-            if !creds.api_key.trim().is_empty() {
-                let path = home.join(lastdb_node::cloud::CLOUD_CREDENTIALS_FILE);
-                return Ok(Some((creds.api_key, path.display().to_string())));
-            }
-        }
     }
     if target.native_registry {
         return Ok(None);

@@ -68,6 +68,19 @@ pub fn app_publisher_signing_key(home: &Path) -> Result<SigningKey, String> {
     Ok(SigningKey::from_bytes(&seed))
 }
 
+/// The device id of a credentials-only home rebuilt from an identity seed. It is derived
+/// from the seed, so every rebuild of one identity registers as the same device and ExeMem
+/// replaces that device's earlier key. A random id left one more live device key per rebuild.
+pub fn recovery_device_id(identity_seed: &[u8; 32]) -> Result<String, String> {
+    let mut bytes = [0; 16];
+    Hkdf::<Sha256>::new(None, identity_seed)
+        .expand(b"lastdb:credentials-recovery:device-id:v1", &mut bytes)
+        .map_err(|_| "cannot derive the recovery device ID")?;
+    Ok(uuid::Builder::from_random_bytes(bytes)
+        .into_uuid()
+        .to_string())
+}
+
 fn load_home_keypair(home: &Path) -> Result<Option<Ed25519KeyPair>, String> {
     crate::offline_home::read_home_identity_seed(home)?
         .map(|seed| {

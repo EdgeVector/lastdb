@@ -53,6 +53,9 @@ pub(crate) enum CloudDeveloperKeyCommand {
     },
 }
 
+/// Build a credentials-only home from an identity seed on standard input. The home registers
+/// with a device id derived from the seed, so a rebuild replaces the device key of the
+/// earlier build of the same identity. Do not run two builds of one identity at one time.
 #[derive(Args, Debug)]
 pub(crate) struct RecoverCredentialsArgs {
     #[arg(long)]

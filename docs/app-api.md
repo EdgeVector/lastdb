@@ -337,6 +337,13 @@ An unpaid cloud account stays HTTP 402. The owner code is `payment_required`. Th
 
 ## Access declaration
 
+`lastdb app publish` runs the same steps against the DEV and the PROD registry.
+The node's own publisher key, derived from the home's identity, signs the
+listing, and the home's ExeMem account owns it. The command gets a temporary
+developer API key from ExeMem for the request and revokes it after. ExeMem
+issues that key only to an active paid account. The README section "Publish an
+app" names the two options that replace the key or the credential.
+
 An app published to the registry states the LastDB access it asks for. The
 developer writes it in the manifest:
 
