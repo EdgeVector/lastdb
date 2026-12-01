@@ -99,12 +99,12 @@ class Home:
         hosts.touch(mode=0o600)
         hosts.write_text(f"github.com:\n    oauth_token: {token}\n    git_protocol: https\n    user: x-access-token\n")
 
-    def lastdb(self, name, arguments, private=False, timeout=120, keep=True):
+    def lastdb(self, name, arguments, private=False, timeout=120, keep=True, group="app"):
         """One `lastdb app ...` command. Returns (exit code, stdout); stderr goes to a log."""
         environment = dict(self.environment)
         if private:
             environment["LASTDB_REGISTRY_INDEX"] = self.private
-        argv = [str(self.cli), "--data-dir", str(self.node.home), "app", *arguments]
+        argv = [str(self.cli), "--data-dir", str(self.node.home), group, *arguments]
         with (self.output / (name + ".log")).open("w") as log:
             # Its own process group: a step that outlives the bound is stopped with its children.
             process = subprocess.Popen(argv, env=environment, stdin=subprocess.DEVNULL, text=True,
@@ -160,15 +160,21 @@ def listed(home, channel):
 
 def install(home, app, source, channel):
     """Install one listed app exactly as a machine does. Returns (seconds, error or None)."""
-    arguments = ["install", app, "--env", "prod", "--channel", channel, "--accept-install", "--json"]
-    if app in INACTIVE:
-        arguments.append("--inactive")
+    group = "app" if app in INACTIVE else "setup"
+    arguments = (["install", app, "--inactive", "--accept-install"] if app in INACTIVE
+                 else ["--app", app, "--non-interactive"])
+    arguments += ["--env", "prod", "--channel", channel, "--json"]
     started = time.monotonic()
-    code, _ = home.lastdb(f"{app}-install", arguments, private=source == "private", timeout=INSTALL_SECONDS)
+    code, out = home.lastdb(f"{app}-install", arguments, private=source == "private", timeout=INSTALL_SECONDS, group=group)
     seconds = round(time.monotonic() - started, 1)
     current = home.apps / app / "current"
     if code != 0 or not (current / RECEIPT).is_file():
-        return seconds, f"lastdb app install exited {code}: {home.tail(app + '-install')}"
+        return seconds, f"lastdb {group} exited {code}: {home.tail(app + '-install')}"
+    if group == "setup":
+        result = json.loads(out)
+        receipt = json.loads((current / RECEIPT).read_text())
+        if result.get("ready") is not True or result["app"]["revision"] != receipt["sha"] or result["app"]["id"] != app:
+            return seconds, f"setup did not verify the installed revision of {app}"
     return seconds, None
 
 

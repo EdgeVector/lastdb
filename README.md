@@ -30,6 +30,28 @@ existing installs and scripts; user-facing product copy should say LastDB.
 Migrated from four separate repos on **2026-05-13**. Mini-only cutover
 deleted the desktop node on **2026-07-12**.
 
+## Install on an Apple Silicon Mac
+
+With Homebrew on your PATH, run this as your login user:
+
+```sh
+brew install edgevector/lastdb/lastdb && lastdb setup --non-interactive --json
+```
+
+A successful result has `ready: true` and the running daemon build in
+`database.build`. Use `lastdb app list` to discover compatible apps. To install
+one, replace `APP_ID` with its registry ID:
+
+```sh
+lastdb setup --app APP_ID --non-interactive --json
+```
+
+Selecting an app authorizes its signed listing's install steps. Each app declares
+its own requirements and checks. The result includes the selected app's exact
+revision. On failure the exit status is nonzero and `error.stage` and
+`error.detail` explain where setup stopped. If the app needs a dependency,
+install it and repeat the same command. A running database can be reused.
+
 ## Layout
 
 ```

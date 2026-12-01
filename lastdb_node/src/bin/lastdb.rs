@@ -20,6 +20,8 @@ mod mutate_cmds;
 mod ops_cmds;
 #[path = "lastdb/record_get_cmds.rs"]
 mod record_get_cmds;
+#[path = "lastdb/setup.rs"]
+mod setup;
 #[path = "lastdb/share_cmds.rs"]
 mod share_cmds;
 #[path = "lastdb/snapshot_line.rs"]
@@ -139,6 +141,7 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Command::Setup(args) => setup::run(cli.data_dir, args),
         Command::Backup(b) => backup_command(cli.data_dir, b),
         Command::Cloud(c) => cloud_account_command(cli.data_dir, c),
         Command::Share(a) => share_cmds::run(cli.data_dir, a),
