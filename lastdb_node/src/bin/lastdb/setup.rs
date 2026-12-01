@@ -54,9 +54,17 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), Stri
     match &outcome {
         Ok(()) => result["ready"] = json!(true),
         Err(detail) => {
-            result["error"] = json!({"stage":stage,"code":match stage {
-            "home"=>"home_unavailable","service"=>"service_unavailable",_=>"app_unavailable"
-        },"detail":detail,"retry":"Resolve the reported error and repeat the same setup command."})
+            let code = match stage {
+                "home" => "home_unavailable",
+                "service" => "service_unavailable",
+                _ => "app_unavailable",
+            };
+            result["error"] = json!({
+                "stage": stage,
+                "code": code,
+                "detail": detail,
+                "retry": "Resolve the reported error and repeat the same setup command."
+            });
         }
     }
     if args.json {
