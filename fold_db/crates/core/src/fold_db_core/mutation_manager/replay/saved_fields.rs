@@ -9,8 +9,8 @@ use crate::schema::types::{
 use crate::schema::SchemaError;
 use crate::storage::format::metadata::{ReplayStamp, SavedReplayFields};
 use lastdb_model::record_replacement::RecordTarget;
-use lastdb_model::record_value::{InlineWrite, RecordMeta, StoredRecord};
-use std::collections::{BTreeMap, HashMap};
+use lastdb_model::record_value::{DroppedOnRead, InlineWrite, RecordMeta, StoredRecord};
+use std::collections::HashMap;
 
 /// Whether the record holds an external file after `mutation` applies on top of `live`.
 pub(super) fn has_file(mutation: &Mutation, live: Option<&StoredRecord>) -> bool {
@@ -29,12 +29,9 @@ pub(super) fn saved_from_mutation(
     live: Option<&StoredRecord>,
 ) -> Result<SavedReplayFields, SchemaError> {
     let key = MutationManager::canonical_primary_key(schema, &mutation.key_value)?;
-    let mut alternates = mutation.alternates.clone();
-    MutationManager::canonicalize_alternates(schema, &mut alternates)?;
     let target = RecordTarget {
         schema: schema.name.clone(),
         key,
-        alternates: alternates.clone(),
     };
     target
         .validate(schema.require_record_keys()?)
@@ -49,7 +46,7 @@ pub(super) fn saved_from_mutation(
         .or_else(|| Some(writer.clone()));
     Ok(SavedReplayFields {
         fields,
-        alternates,
+        _old_alternates: DroppedOnRead,
         writer,
         created_by,
         meta: replacement_metadata(mutation),
@@ -64,7 +61,7 @@ pub(super) fn saved_from_live(live: &StoredRecord, fallback_writer: &str) -> Sav
         .unwrap_or_else(|| fallback_writer.to_owned());
     SavedReplayFields {
         fields: live.fields.clone(),
-        alternates: live.alternates.clone(),
+        _old_alternates: DroppedOnRead,
         writer,
         created_by: live.created_by.clone(),
         meta: live
@@ -83,7 +80,6 @@ pub(super) fn mutation_from_saved(
     let target = RecordTarget {
         schema: schema.to_owned(),
         key,
-        alternates: saved.alternates.clone(),
     };
     let fields: HashMap<_, _> = saved
         .fields
@@ -115,10 +111,9 @@ pub(super) fn mutation_from_saved(
 
 /// The stored record as a write of the same content, or a delete when there is none.
 pub(super) fn as_mutation(schema: &str, key: KeyValue, record: Option<StoredRecord>) -> Mutation {
-    let mut target = RecordTarget {
+    let target = RecordTarget {
         schema: schema.to_owned(),
         key,
-        alternates: BTreeMap::new(),
     };
     let kind = if record.is_some() {
         MutationType::Create
@@ -129,7 +124,6 @@ pub(super) fn as_mutation(schema: &str, key: KeyValue, record: Option<StoredReco
     let mut meta = None;
     let mut copied_authorship = None;
     if let Some(record) = record {
-        target.alternates = record.alternates;
         fields = record.fields.into_iter().collect();
         meta = record.meta;
         copied_authorship = Some((record.created_by, record.updated_by));

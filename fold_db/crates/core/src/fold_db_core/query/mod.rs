@@ -4,14 +4,12 @@ mod alternate;
 pub mod fill_wait;
 mod point;
 mod range;
-mod sidecar;
 
 pub use point::PointRecord;
 
 use crate::alternate_keys::AlternateEntry;
 use crate::db_operations::record_store::KeyedRecord;
 use crate::db_operations::DbOperations;
-use crate::fold_db_core::alt_keys::AltKeys;
 use crate::schema::types::field::{HashRangeFilter, KeyWindow};
 use crate::schema::types::key_comparison::KeyComparisonContext;
 use crate::schema::types::{KeyValue, Query, Schema, SchemaError};
@@ -19,7 +17,7 @@ use crate::schema::SchemaCore;
 use lastdb_model::record_replacement::RecordMetadata as StoredMeta;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub struct AlternatePage {
@@ -35,7 +33,6 @@ pub struct AlternatePage {
 pub struct QueryExecutor {
     pub(super) db_ops: Arc<DbOperations>,
     pub(super) schema_manager: Arc<SchemaCore>,
-    pub(super) alt_keys: Arc<AltKeys>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -54,7 +51,6 @@ pub struct Record {
     pub revision: String,
     pub created_by: Option<String>,
     pub updated_by: Option<String>,
-    pub alternates: BTreeMap<String, Option<KeyValue>>,
     pub fields: HashMap<String, Value>,
     pub metadata: Option<RecordMetadata>,
 }
@@ -101,7 +97,6 @@ impl Record {
             revision: r.stamp.revision(),
             created_by: r.created_by.clone(),
             updated_by: r.updated_by.clone(),
-            alternates: r.alternates.clone(),
             fields: r.fields.clone().into_iter().collect(),
             metadata,
         }
@@ -109,15 +104,10 @@ impl Record {
 }
 
 impl QueryExecutor {
-    pub(crate) fn new(
-        db_ops: &Arc<DbOperations>,
-        schema_manager: Arc<SchemaCore>,
-        alt_keys: &Arc<AltKeys>,
-    ) -> Self {
+    pub(crate) fn new(db_ops: &Arc<DbOperations>, schema_manager: Arc<SchemaCore>) -> Self {
         Self {
             db_ops: Arc::clone(db_ops),
             schema_manager,
-            alt_keys: Arc::clone(alt_keys),
         }
     }
 

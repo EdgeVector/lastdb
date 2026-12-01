@@ -20,9 +20,9 @@ pub(crate) use replay::{is_compatible_schema_update, SchemaDrop};
 pub use retention_sweep::RetentionFloors;
 
 /// The one rule for an in-place update of an installed schema. The primary
-/// key stays; a named alternate key may go, and a schema with none may add
-/// them (see `RecordKeys::check_update`). Fields can be added, not removed or
-/// retyped. The marks of fields are free to change: LastDB fills those keys.
+/// key stays (see `RecordKeys::check_update`). Fields can be added, not
+/// removed or retyped. The marks of fields are free to change: LastDB fills
+/// those keys.
 pub fn require_compatible_schema_update(
     existing: &Schema,
     next: &Schema,
@@ -308,7 +308,10 @@ pub(super) fn schema_field_key_profiles(
     let defs = schema.require_record_keys()?;
     let mut out = Vec::with_capacity(defs.alternates.len() + 1);
     for (name, key) in &defs.alternates {
-        let id = lastdb_model::field_key_id::alternate_field_key_id(schema, name);
+        let computed = key.fields.as_ref().ok_or_else(|| {
+            SchemaError::InvalidData(schema_types::record_keys::NAMED_KEYS_REMOVED.into())
+        })?;
+        let id = lastdb_model::field_key_id::alternate_field_key_id(&schema.name, name, computed);
         out.push((
             check(id, "invalid alternate field key identity")?,
             key.range_profile().map_err(SchemaError::InvalidData)?,

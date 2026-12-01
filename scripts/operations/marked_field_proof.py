@@ -12,13 +12,13 @@ What runs, on one real node with synthetic records:
 
 1. Declarations that must be refused are refused with their reason: a Float field as a key or as an
    order part, text ordered largest first, both marks on one field, an order part the schema does
-   not have, a marked field with the name of a named key.
+   not have, a named key in `record_keys.alternates`.
 2. Writes send no key value. Every read through a marked field equals the order this script
    computes on its own from the records: the whole list, whole-part prefixes, typed bounds, pages
    with a cursor, and key-only pages. Numbers order as numbers (-5, 2, 10, 100), times by the instant
    whatever offset they are written with, ties by the primary key.
 3. A replace moves the entry. A record with no value for the field or for a part has no entry. A
-   delete removes the entry. A write that names a marked field in `alternates` is refused.
+   delete removes the entry. A write that sends `alternates` is refused.
 4. The same schema declared without the marks on a second node has the same `identity_hash` and the
    same `definition_id`: a mark is not part of the schema's identity.
 5. After a restart the reads are the same, and `lastdb admin alternate-keys check` is clean with one
@@ -33,7 +33,7 @@ import sys
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
-from alternate_index_proof import admin  # noqa: E402
+from key_change_proof import admin  # noqa: E402
 from benchmarks.node import Node  # noqa: E402
 from harness import append_step_summary  # noqa: E402
 from record_runs import refused, require  # noqa: E402
@@ -115,8 +115,7 @@ def refusals(node):
         "both marks on one field": ({"state": {"alternate_key": True, "sorted": "ascending"}}, None, "not both"),
         "an order part the schema does not have": ({"state": {"alternate_key": {"order_by": ["nope"]}}}, None,
                                                    "no field nope"),
-        "a marked field named as a named key": ({"state": {"alternate_key": True}},
-                                                {"state": {"kind": "hash"}}, "also names a key"),
+        "a named key in record_keys.alternates": ({}, {"by_state": {"kind": "hash"}}, "are removed"),
     }
     for label, (marks, alternates, words) in cases.items():
         refused(lambda m=marks, a=alternates: declare(node, schema(marks=m, alternates=a)), words)
@@ -177,13 +176,13 @@ def changes(node, rows):
     require("r01" not in through(node, "state", {"hash": rows["r01"]["state"]})
             and "r01" in through(node, "title", {"hash": rows["r01"]["title"]}),
             "a record with no severity must have no entry under state and keep its entry under title")
-    sent = v1.create_item(SCHEMA, {"hash": "sent"}, {"id": "sent", "state": "open"},
-                          alternates={"state": {"hash": "open", "range": "x"}})
-    refused(lambda: v1.write_items(node, [sent]), ("marked as an alternate key", "sends no value"))
+    sent = v1.create_item(SCHEMA, {"hash": "sent"}, {"id": "sent", "state": "open"})
+    sent["alternates"] = {"state": {"hash": "open", "range": "x"}}
+    refused(lambda: v1.write_items(node, [sent]), "alternates")
     require(v1.read_items(node, [v1.point(SCHEMA, {"hash": "sent"})])[0]["records"] == [],
             "a refused write left a record")
     print("3. a replace moved its entry; a record with no value for a part has no entry under that key; a delete "
-          "removed its entry; a write that sends a value for a marked field is refused", flush=True)
+          "removed its entry; a write that sends `alternates` is refused", flush=True)
 
 
 def entries(rows):

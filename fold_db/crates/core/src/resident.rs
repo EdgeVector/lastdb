@@ -246,12 +246,7 @@ fn record_charge(coord: &RecordCoordinate, record: &StoredRecord) -> usize {
         .iter()
         .map(|(n, v)| JSON_MAP_ENTRY + n.capacity() + json_heap_bytes(v))
         .sum();
-    let addresses = record
-        .alternates
-        .iter()
-        .map(|(n, k)| JSON_MAP_ENTRY + n.capacity() + k.as_ref().map_or(0, key_cap))
-        .sum::<usize>()
-        + key_cap(&record.key);
+    let addresses = key_cap(&record.key);
     let meta = record.meta.as_ref().map_or(0, |m| {
         std::mem::size_of::<RecordMeta>()
             + cap(&m.source_file_name)

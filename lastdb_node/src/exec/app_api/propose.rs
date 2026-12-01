@@ -138,9 +138,6 @@ fn document(item: WriteItem) -> Result<Vec<u8>, HostError> {
     });
     if item.op != Op::Delete {
         document["record"] = json!(item.record.unwrap_or_default());
-        if !item.alternates.is_empty() {
-            document["alternates"] = json!(item.alternates);
-        }
     }
     serde_json::to_vec(&document).map_err(|_| HostError::new(500, "cannot encode the proposal"))
 }

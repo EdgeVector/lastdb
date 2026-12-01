@@ -134,13 +134,28 @@ impl std::fmt::Display for RecordValueError {
 
 impl std::error::Error for RecordValueError {}
 
+/// A value that an older build wrote and this build only reads past: the
+/// per-record values of named alternate keys. It is kept nowhere and is never
+/// written (every field of this type is `skip_serializing`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DroppedOnRead;
+
+impl<'de> Deserialize<'de> for DroppedOnRead {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(d).map(|_| Self)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredRecord {
     pub v: u8,
     pub key: KeyValue,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub alternates: BTreeMap<String, Option<KeyValue>>,
+    /// A value an older build stored for a named alternate key. It is read
+    /// and dropped, never written, and nothing reads it.
+    #[serde(default, rename = "alternates", skip_serializing)]
+    #[allow(dead_code)]
+    old_alternates: DroppedOnRead,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, Value>,
     pub stamp: RecordStamp,
@@ -180,7 +195,7 @@ impl StoredRecord {
         Self {
             v: RECORD_VALUE_VERSION,
             key: value.target.key,
-            alternates: value.target.alternates,
+            old_alternates: DroppedOnRead,
             fields: value.fields,
             stamp,
             created_by: None,
@@ -193,9 +208,9 @@ impl StoredRecord {
         }
     }
 
-    /// The address of this record under one alternate key of `schema`. For
-    /// the key of a marked field it is computed from the record, and nothing
-    /// stored is read. For a named key it is the address the app sent. `None` is a record with no entry under the key.
+    /// The address of this record under the key of one marked field of
+    /// `schema`, computed from the record. `None` is a record with no entry
+    /// under the key, or a name the schema does not mark.
     #[must_use]
     pub fn alternate_address(
         &self,
@@ -203,14 +218,10 @@ impl StoredRecord {
         name: &str,
     ) -> Option<KeyValue> {
         let keys = schema.record_keys.as_ref()?;
-        match &keys.alternates.get(name)?.fields {
-            Some(fields) => {
-                let primary = (self.key.hash.as_deref()?, self.key.range.as_deref());
-                let (hash, range) = fields.address(schema, &self.fields, primary)?;
-                Some(KeyValue::new(Some(hash), Some(range)))
-            }
-            None => self.alternates.get(name)?.clone(),
-        }
+        let fields = keys.alternates.get(name)?.fields.as_ref()?;
+        let primary = (self.key.hash.as_deref()?, self.key.range.as_deref());
+        let (hash, range) = fields.address(schema, &self.fields, primary)?;
+        Some(KeyValue::new(Some(hash), Some(range)))
     }
 
     #[must_use]
@@ -228,7 +239,7 @@ impl StoredRecord {
         Self {
             v: RECORD_VALUE_VERSION,
             key: KeyValue::default(),
-            alternates: BTreeMap::new(),
+            old_alternates: DroppedOnRead,
             fields: BTreeMap::new(),
             stamp,
             created_by: None,

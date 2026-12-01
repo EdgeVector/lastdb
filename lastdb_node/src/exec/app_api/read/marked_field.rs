@@ -5,8 +5,7 @@
 //! each `order_by` part from the left: a leading run of whole parts. `start`
 //! is included and `end` is not, both in the key's own order, and either may
 //! be left out. LastDB turns the values into the stored order-preserving text
-//! (`schema_types::typed_key`); the store reads that text as it reads the
-//! range of a named key.
+//! (`schema_types::typed_key`); the store reads that text as a range.
 
 use fold_db::schema::types::field::HashRangeFilter;
 use schema_types::typed_key::ComputedKey;
@@ -21,7 +20,8 @@ use crate::host::Host;
 const LAST: &str = "\u{10FFFF}";
 
 /// The filter of a read through a marked field. `None` when `via` does not
-/// name one: a named key, or no `via`.
+/// name one: no `via`, or a name the schema does not declare, which the
+/// store refuses.
 pub(super) fn filter(host: &Host, item: &ReadItem) -> Result<Option<HashRangeFilter>, HostError> {
     let Some(field) = item.via.as_deref() else {
         return Ok(None);

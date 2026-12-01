@@ -91,14 +91,6 @@ function readItemBody(item: Api.ReadItem): Record<string, unknown> {
   return body;
 }
 
-function alternatesBody(alternates: Api.Alternates): Record<string, unknown> {
-  const body: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(alternates)) {
-    body[name] = value === null ? null : keyBody(value);
-  }
-  return body;
-}
-
 function mutationBody(mutation: Api.WriteItem): Record<string, unknown> {
   const body: Record<string, unknown> = {
     schema: mutation.schema,
@@ -108,11 +100,9 @@ function mutationBody(mutation: Api.WriteItem): Record<string, unknown> {
   if (mutation.database !== undefined) body.database = mutation.database;
   if (mutation.op === 'delete') {
     body.revision = mutation.revision;
-    if (mutation.alternates !== undefined) body.alternates = mutation.alternates;
     return body;
   }
   body.record = mutation.record;
-  if (mutation.alternates !== undefined) body.alternates = alternatesBody(mutation.alternates);
   if (mutation.file !== undefined) {
     body.file = mutation.file === null ? null : fileLinkBody(mutation.file);
   }

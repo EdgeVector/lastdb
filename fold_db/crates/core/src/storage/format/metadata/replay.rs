@@ -14,7 +14,7 @@
 //! with these rows when it arrives, in any order.
 
 use super::{read_err, Metadata};
-use crate::schema::types::{KeyValue, SchemaError};
+use crate::schema::types::SchemaError;
 use crate::storage::disk_backup::accepted::LocalEntry;
 use crate::storage::disk_pack::{transaction, PackRuntime};
 use lastdb_model::hex::{hex_decode_array, hex_lower, sha256_hex};
@@ -65,8 +65,8 @@ pub(crate) struct SchemaReplayDrop<'a> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SavedReplayFields {
     pub(crate) fields: BTreeMap<String, Value>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) alternates: BTreeMap<String, Option<KeyValue>>,
+    #[serde(default, rename = "alternates", skip_serializing)]
+    pub(crate) _old_alternates: lastdb_model::record_value::DroppedOnRead,
     pub(crate) writer: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) created_by: Option<String>,

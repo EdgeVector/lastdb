@@ -80,6 +80,7 @@ struct MutationDoc {
     schema: String,
     record: Map<String, Value>,
     key_value: Value,
+    /// Only to refuse a document that still sends it.
     #[serde(default)]
     alternates: Map<String, Value>,
     mutation_type: String,
@@ -166,12 +167,14 @@ fn doc_value(doc: &MutationDoc) -> Result<Value, String> {
     if doc.kind != "mutation" {
         return Err("invalid complete mutation".into());
     }
+    if !doc.alternates.is_empty() {
+        return Err("the mutation sends alternates, which is removed; LastDB computes the keys of marked fields".into());
+    }
     Ok(serde_json::json!({
         "type": doc.kind,
         "schema": doc.schema,
         "record": doc.record,
         "key_value": doc.key_value,
-        "alternates": doc.alternates,
         "mutation_type": doc.mutation_type,
         "expected": { "type": doc.expected.kind, "revision": doc.expected.revision },
     }))

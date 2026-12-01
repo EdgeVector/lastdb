@@ -21,7 +21,7 @@ sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from harness import mutation  # noqa: E402
 import v1_records as v1  # noqa: E402
 from record_runs import (  # noqa: E402
-    FIELDS, MISSING_DATABASE, RANGED, definition, refused, require,
+    BY_BUCKET, FIELDS, MISSING_DATABASE, definition, refused, require,
     require_hex32_id, system_seed,
 )
 
@@ -129,8 +129,8 @@ def create(node, name, sharing_mode=None):
 
 
 def install(node, database_id):
-    schema = definition("RecordById", "Hash", FIELDS, {"by_bucket": RANGED},
-                        description_prefix="Named database example ")
+    schema = definition("RecordById", "Hash", FIELDS, description_prefix="Named database example ",
+                        field_keys=BY_BUCKET)
     system_seed(node, schema, database_id)
 
 
@@ -172,7 +172,7 @@ def schema_names(node, database_id):
 def write_value(node, database_id, value):
     v1.write_items(node, [v1.create_item(
         "RecordById", {"hash": "one"}, {"id": "one", "bucket": "b1", "value": value},
-        alternates={"by_bucket": {"hash": "b1", "range": "one"}}, database=database_id,
+        database=database_id,
     )])
 
 
@@ -257,7 +257,7 @@ def check_cli_operations(node, cli, output, database_id):
     request = output / "cli-mutate.json"
     request.write_text(json.dumps(mutation(
         "RecordById", {"hash": "cli-op"}, {"id": "cli-op", "bucket": "b1", "value": "via-cli"}, "create",
-        alternates={"by_bucket": {"hash": "b1", "range": "cli-op"}}, expected={"type": "absent"},
+        expected={"type": "absent"},
     )))
     written = run_cmd(node, cli, "--db", database_id, "mutate", "--request-file", str(request))
     require(written.returncode == 0 and "record_revision" in json.loads(written.stdout),
@@ -278,7 +278,7 @@ def clear_file(node, cli, output, database_id):
     (folder / "note.txt").write_text("keep this file where it is\n")
     created = mutation(
         "RecordById", {"hash": "cli-file"}, {"id": "cli-file", "bucket": "b1", "value": "with-file"},
-        "create", alternates={"by_bucket": {"hash": "b1", "range": "cli-file"}}, expected={"type": "absent"},
+        "create", expected={"type": "absent"},
     )
     request = folder / "create.json"
     request.write_text(json.dumps({"mutation": created, "file": {"source": "note.txt", "name": "note.txt"}}))
@@ -291,7 +291,7 @@ def clear_file(node, cli, output, database_id):
             "mutate did not link the file by path: " + got.stdout)
     replacement = mutation(
         "RecordById", {"hash": "cli-file"}, {"id": "cli-file", "bucket": "b1", "value": "with-file"},
-        "replace", alternates={"by_bucket": {"hash": "b1", "range": "cli-file"}},
+        "replace",
         expected={"type": "revision", "revision": revision},
     )
     clear = folder / "clear.json"

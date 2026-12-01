@@ -63,7 +63,7 @@ struct RangeSelector {
     /// Left out only in a read through a sorted field.
     #[serde(default)]
     hash: Option<String>,
-    /// Text for a named key. A list of typed values for a marked field.
+    /// A list of typed values for a marked field.
     #[serde(default)]
     prefix: Option<Value>,
     #[serde(default)]
@@ -209,7 +209,7 @@ async fn read_in(
     owner_dir: Option<std::path::PathBuf>,
 ) -> Result<Value, HostError> {
     require_exact_name(host, &item.schema)?;
-    // A marked field takes typed values; a named key and the primary key take text.
+    // A marked field takes typed values; the primary key takes text.
     let filter = match marked_field::filter(host, &item)? {
         Some(filter) => filter,
         None => filter(&item)?,

@@ -72,6 +72,7 @@ impl FieldMaps {
 /// `field_*` maps, or when a field object is not a typed field.
 pub fn expand_manifest_schema(entry: &mut Value) -> Result<(), String> {
     let label = schema_label(entry);
+    crate::record_keys::refuse_named_keys(entry).map_err(|e| format!("schema '{label}': {e}"))?;
     let Some(expanded) = prepare(entry, &label)? else {
         return Ok(());
     };

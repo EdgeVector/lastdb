@@ -2,7 +2,7 @@
 //! Capture borrows the store mutation. Deserialization owns the decoded values.
 
 use crate::schema::types::KeyValue;
-use lastdb_model::record_value::FileMarker;
+use lastdb_model::record_value::{DroppedOnRead, FileMarker};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -21,8 +21,10 @@ pub struct AcceptedBody<'a> {
     pub key: Option<Cow<'a, KeyValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fields: Option<Cow<'a, BTreeMap<String, Value>>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub alternates: Option<Cow<'a, BTreeMap<String, Option<KeyValue>>>>,
+    /// The per-record values of named alternate keys that an older build
+    /// signed into its entries. They are read and dropped, never written.
+    #[serde(default, rename = "alternates", skip_serializing)]
+    pub old_alternates: DroppedOnRead,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<FileSection<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -83,7 +83,7 @@ as its own stream and applies the other streams through the store's last-writer 
 
 With `--relay-bin` the proof runs in four parts, one CI job each (`--part`): `devices` (steps 1 to 7, 11 to
 16d, 21, 22 and the refused snapshot of step 15), `uplink` (steps 17 to 20 and 23, which have relays and homes
-of their own), `load` (steps 8 to 10, on a home that steps 1 and 2 make again) and `keys` (steps K0 to K7 of
+of their own), `load` (steps 8 to 10, on a home that steps 1 and 2 make again) and `keys` (steps K0 to K6 of
 `personal_proof_keys.py`: alternate keys added, changed and removed on a schema that several devices hold, and
 restores from a snapshot taken during a fill and after it).
 

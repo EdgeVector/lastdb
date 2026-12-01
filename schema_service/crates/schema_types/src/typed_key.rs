@@ -22,13 +22,28 @@
 //! the hash and on the parts; the primary key is not counted, and the stored
 //! key stays far inside the 64 KiB key bound of the store.
 
-use crate::alternate_key_recipe::{text_of, MAX_VALUE_BYTES};
 use crate::field_keys::FieldOrder;
 use crate::field_range_profile::{FieldRangeProfile, RangeStorageProfile};
 use crate::{DeclarativeSchemaDefinition, FieldValueType};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+/// Longest hash or range value that gets an entry, in bytes.
+pub const MAX_VALUE_BYTES: usize = 1024;
+
+/// The text of a field value: a nonempty string, a number, or a boolean.
+/// Null, an empty string, an array, an object, and text with a NUL have none.
+#[must_use]
+pub fn text_of(value: &Value) -> Option<String> {
+    let text = match value {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Null | Value::Array(_) | Value::Object(_) => return None,
+    };
+    (!text.is_empty() && !text.contains('\0')).then_some(text)
+}
 
 /// Ends a text part. It sorts below every character of a text.
 pub const TEXT_END: char = '\u{1}';

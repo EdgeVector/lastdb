@@ -15,7 +15,7 @@ are generated from the node source.
 ## Install a build of the SDK
 
 ```bash
-npm install /path/to/lastdb-app-sdk-0.21.0.tgz
+npm install /path/to/lastdb-app-sdk-0.22.0.tgz
 ```
 
 Build a tarball from this directory with `npm ci`, `npm run build`, and
@@ -204,7 +204,7 @@ addresses the default database.
 - `write(mutations, options?)` posts `{ mutations }` to `POST /v1/write` and returns
   `{ written, revisions }` after the write is on disk, or the `pending` answer
   where this node's key may only propose. `create` carries
-  `record` and optional `alternates` and `file`, and no `revision`. `replace`
+  `record` and optional `file`, and no `revision`. `replace`
   adds `revision`. `delete` carries `revision` and no `record` and no `file`.
   `file` is `{ path, name?, media_type? }`, a path on disk. On `replace`,
   JSON `null` clears the record's file. Omitting `file` keeps it. Every
@@ -215,7 +215,9 @@ addresses the default database.
 - `databases(body, timeoutMs?)` posts one action to `POST /v1/x/databases`.
   The reply type follows `body.action`. The body is the owner route's JSON.
 
-Version 0.21.0 follows node API 50: `submitProposal()`, `changeRecord()` and
+Version 0.22.0 follows node API 51: `write()` takes no `alternates`; the types `Alternates` and
+`AlternateValue` are removed. Mark a field as an alternate key in the schema instead.
+Version 0.21.0 followed node API 50: `submitProposal()`, `changeRecord()` and
 `getShareSubmissionStatus()` are removed (`write()` and `getWriteStatus()` do
 their work on every database), and a database row has `may`, `role` and
 `default` and no `kind`, `access` or `selfAccess`. Version 0.19.0 added `databases()` and takes the app API types from `lastdb_node/app-api.json`.

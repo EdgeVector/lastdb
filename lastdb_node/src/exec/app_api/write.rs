@@ -10,10 +10,7 @@
 //! is still at it. A mutation whose condition does not hold refuses the list
 //! and names that mutation.
 
-mod computed_keys;
-mod delete_alternates;
-
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::time::Instant;
 
 use fold_db::access::AccessContext;
@@ -24,7 +21,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::database::Target;
-use super::refusal::{conflict_error, name_conflict, WrittenKey, ABSENT};
+use super::refusal::{name_conflict, WrittenKey};
 use super::{bad, fail, ok, require_exact_name, require_write};
 use crate::exec::mutation::{commit_mutations, prepare_mutations};
 use crate::exec::reply::HostError;
@@ -34,7 +31,8 @@ use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::log_sync::WritePath;
 
-pub(super) type Alternates = BTreeMap<String, Option<KeyValue>>;
+/// The refusal of a write item that sends `alternates`.
+const ALTERNATES_REMOVED: &str = "a write sends no alternates: that form is removed. LastDB computes the entries of a field marked as an alternate key from the record; mark a field in the schema instead";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,8 +50,9 @@ pub(super) struct WriteItem {
     pub(super) key: KeyValue,
     #[serde(default)]
     pub(super) record: Option<HashMap<String, Value>>,
+    /// Only to refuse a write that still sends it.
     #[serde(default)]
-    pub(super) alternates: Alternates,
+    alternates: Option<Value>,
     #[serde(default)]
     pub(super) revision: Option<String>,
     /// Absent keeps a replace's file. JSON null clears it. An object links a path.
@@ -155,10 +154,6 @@ async fn run_timed(
     }
     let database = items.first().and_then(|item| item.database.clone());
     let (target, path) = super::propose::write_path(host, database.as_deref()).await?;
-    // A marked field takes no value from a caller, whether the write applies or proposes.
-    let sent = async { computed_keys::refuse_sent_values(host, &items) };
-    host.with_records(std::sync::Arc::clone(&target.store), sent)
-        .await?;
     match path {
         WritePath::Direct => apply(host, items, &target, times)
             .await
@@ -221,23 +216,9 @@ async fn apply(
 async fn prepare(host: &Host, items: Vec<WriteItem>) -> Result<Vec<Mutation>, HostError> {
     let mut mutations = Vec::with_capacity(items.len());
     for (index, mut item) in items.into_iter().enumerate() {
-        // A delete names every declared alternate. The node reads the live
-        // record's addresses. When no record is there, a shape-valid stand-in
-        // lets the commit report that absence with the other conditions.
-        let alternates = if item.op == Op::Delete {
-            match delete_alternates::stored_alternates(host, &item).await {
-                Ok(found) => found,
-                Err(error) if error.reason == Some(ABSENT) => {
-                    return Err(conflict_error(index, ABSENT));
-                }
-                Err(error) => return Err(error.at(index)),
-            }
-        } else {
-            std::mem::take(&mut item.alternates)
-        };
         let file = std::mem::replace(&mut item.file, FileInput::Absent);
         let inline = std::mem::replace(&mut item.inline_file, FileInput::Absent);
-        let mut mutation = build(item, alternates);
+        let mut mutation = build(item);
         match file {
             FileInput::Link(link) => super::write_file::link_file(
                 host,
@@ -291,6 +272,9 @@ fn parse(req: &UdsRequest) -> Result<Vec<WriteItem>, HostError> {
             return Err(bad("every mutation in one write names the same database").at(index));
         }
         let item = &parsed.mutations[index];
+        if item.alternates.is_some() {
+            return Err(bad(ALTERNATES_REMOVED).at(index));
+        }
         let (record, revision) = (item.record.is_some(), item.revision.is_some());
         let shape = match item.op {
             Op::Create if matches!(item.file, FileInput::Clear) => {
@@ -309,7 +293,7 @@ fn parse(req: &UdsRequest) -> Result<Vec<WriteItem>, HostError> {
             {
                 Err("a delete carries no file")
             }
-            Op::Delete if !record && revision && item.alternates.is_empty() => Ok(()),
+            Op::Delete if !record && revision => Ok(()),
             Op::Delete => Err("a delete carries the revision it deletes and no record"),
         };
         if let Err(message) = shape {
@@ -327,14 +311,13 @@ fn mutation_type(op: Op) -> MutationType {
     }
 }
 
-fn build(item: WriteItem, alternates: Alternates) -> Mutation {
+fn build(item: WriteItem) -> Mutation {
     let expected = item.revision.map_or(CasExpectation::Absent, |revision| {
         CasExpectation::Revision { revision }
     });
     let target = RecordTarget {
         schema: item.schema,
         key: item.key,
-        alternates,
     };
     Mutation::with_uuid(
         String::new(),

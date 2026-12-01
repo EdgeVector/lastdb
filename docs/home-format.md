@@ -69,8 +69,6 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
       accepted-files/            sealed files of spool entries not yet sent, one `<seq>.bin` each. Not in a snapshot.
     disk-cas/                [S] the file blob store, opened unlogged (runs + CURRENT only)
     local-file-refs.json         files that records hold by path
-    local/                       device-only data derived from the store. Not in a snapshot.
-      alt-keys/                  the alternate-key sidecar, one laststore run home (opened logged)
     app-grants.json              local app grants
     folddb.sock, apps.sock       the daemon's sockets
   log-sync/
@@ -115,39 +113,20 @@ that name a snapshot or a sweep are kept for a shared database on an owner
 device as for the personal database; `lastdb status` names only the personal
 database's.
 
-## Device-only derived data (`data/local/`)
+## Data an old build left (`data/local/alt-keys/` and named-key rows)
 
-`data/local/` holds data that LastDB derives from the store on this device.
-Each store has its own: the personal store in `data/local/`, an owned
-database in `databases/<id>/data/local/`. The rule for everything under it:
+A build before the removal of the named alternate keys kept the entries of an
+app-sent key in `data/local/alt-keys/` (the sidecar of `PUT /v1/x/alternate-keys`)
+and as `ak:` rows of the named keys of a schema. This build never reads either.
+A home that an older build wrote may still hold them:
 
-- It is never uploaded. A snapshot names a fixed list of files (the marker
-  and the files of `disk-run` and `disk-cas`), so nothing here is in one.
-- It is never restored. A restore starts without it.
-- It is safe to delete while the daemon is stopped. LastDB builds it again
-  from the store.
-- LastDB builds it and keeps it current. Nothing else writes it.
-
-`data/local/alt-keys/` is the sidecar of the alternate keys an app declares on
-this device with `PUT /v1/x/alternate-keys` (see
-[the app API](app-api.md#alternate-keys)). It is one run home, sealed with its
-own key: the store key derived with the label `lastdb:alt-keys:v1`. Its rows,
-all in the collection `alt_keys`:
-
-| Row key | Value |
-|---|---|
-| `def:{schema}\0{key}` | the key's definition, its state (`building`, `ready`, or `removing`), and its counts |
-| `ak:{schema}\0{key}\0{hash}\0{range}\0{primary hash}\0{primary range}` | one entry: the primary key and the matched key |
-| `pk:{schema}\0{key}\0{primary hash}\0{primary range}` | that record's current value under the key, so the next write deletes its old entry |
-| `hw` | the change list `id` and the last number the sidecar holds |
-
-`\0` is the NUL byte. An absent range is empty text. A key value or a primary
-key with a NUL gets no entry. One follower task per store reads the store's
-change list after `hw`, reads the changed records by key, and writes one
-sidecar commit that deletes the old entries, writes the new ones, and moves
-`hw`. A record commit only wakes it. When the change list has a gap or a new
-`id` (a restore), or after a follower error, every key builds again. A sidecar
-that does not open is deleted and built again.
+- `data/local/alt-keys/` (and `databases/<id>/data/local/alt-keys/`) is a
+  folder that nothing opens. It is safe to delete while the daemon is stopped.
+- `ak:` rows addressed by the id of a named key, and the stored value of a named
+  key in a record, are ignored. A schema read from the store, or from a
+  database's log or a snapshot, loses its named keys; a record keeps no value
+  for them once it is written again. No row of a key LastDB does not declare is
+  read for any answer.
 
 ## The rows
 
@@ -165,16 +144,14 @@ in a snapshot.
 | `dellog` | The delete audit ledger. | Who erased what, by key fingerprint. |
 | `layout:keys` | `typed-ranges` | The key encoding of this home. |
 
-An `ak:` entry of a named key holds the address the app sent, and the record
-keeps that address. An `ak:` entry of a field marked as an alternate key or as
-sorted is computed from the record's fields and its primary key
+An `ak:` entry of a field marked as an alternate key or as sorted is computed
+from the record's fields and its primary key
 (`designs/native-alternate-keys.md`, section 3): its range is the typed parts
-joined in order, then the primary key, and the record keeps no copy of it.
-Both kinds are the same rows of the same format; this adds no format version.
+joined in order, then the primary key, and the record keeps no copy of it. A
+schema names no other key, so every `ak:` row of a declared key is of this kind.
 
 The entries of one key are addressed by an id of that key: the schema's name,
-the key's name and, for a marked field, its own mark; for a named key, the
-whole named-key declaration. A schema update that adds, changes or removes a
+the key's name and the field's own mark. A schema update that adds, changes or removes a
 key therefore moves only the entries whose id changed. For each such id the
 update writes one work row, in its own transaction, under one fixed id of the
 same family that no key has (`ak:<work id>:<key id>\0`, the work id is
@@ -188,15 +165,14 @@ restored from a snapshot taken during a fill resumes it. A build older than
 the work rows never reads them: every reader of the family names the id of a
 declared key.
 
-One record value holds the key, the values of its named alternate keys, the fields, a
+One record value holds the key, the fields, a
 stamp, optional metadata (`created_by`, `updated_by`), and the markers of its
 external file and its inline file. Those two slots are independent: a record
 may hold a full file and a small inline file (a thumbnail) together.
 
 #### Check and rebuild the alternate-key index
 
-The `ak:` rows are derived from the records: each live record carries its
-alternate addresses, and each address has one row. An owner call compares the
+The `ak:` rows are derived from the records: each live record has one row for each key of its marked fields it has every value for. An owner call compares the
 two, or makes the rows match the records again.
 
 ```
@@ -255,7 +231,7 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 | Key | Value | Purpose |
 |---|---|---|
 | `signed-replay-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write of a record's fields. An incoming entry replaces the fields only if its stamp is higher. |
-| `signed-replay-fields:record:<hash>` | `fields`, `alternates`, `writer`, `created_by`, `meta`, `ordering_ms` | Winning record payload held while a `file_required` record awaits its file. |
+| `signed-replay-fields:record:<hash>` | `fields`, `writer`, `created_by`, `meta`, `ordering_ms` | Winning record payload held while a `file_required` record awaits its file. An `alternates` member of a row an older build wrote is ignored. |
 | `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. |
 | `signed-replay-delete-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest delete of a record. A write at or below it is not part of the record's current life. |
 | `signed-replay-created:record:<hash>` | `stamp` (the four stamp fields), `created_by` | The first write of the record's current life: the lowest stamp of a write above its newest delete, and the writer the record names as `created_by`. |
