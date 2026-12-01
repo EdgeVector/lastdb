@@ -146,13 +146,7 @@ export LASTDB_HOME="$(mktemp -d /tmp/lastdb-dev-XXXXXX)"
 # `lastdbd: not reachable — <reason>` on line 1
 ```
 
-Public install path (end users):
-
-```bash
-brew install edgevector/lastdb/lastdb
-brew services start lastdb   # runs lastdbd
-lastdb status
-```
+For the released binaries, follow [Install on an Apple Silicon Mac](#install-on-an-apple-silicon-mac).
 
 `lastdb status` prints the daemon, the home and, when a cloud connection is saved, a `Cloud sync:` line.
 A `Snapshot:` line (after the `Cloud sync:` line when there is one) says where the newest snapshot of the personal database is: when it
