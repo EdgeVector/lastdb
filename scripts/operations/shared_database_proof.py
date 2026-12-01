@@ -95,7 +95,7 @@ class Member:
 
     def start(self):
         self.node.start()
-        names = [SCHEMA, "relayproof/Permitted"]
+        names = [SCHEMA]
         self.node.call("/api/apps/register", {"app": APP, "access": {
             "read": names, "write": names, "extensions": ["databases"]}})
         result = subprocess.run(
