@@ -329,10 +329,12 @@ fn main() -> std::process::ExitCode {
         let _ = writeln!(std::io::stderr().lock(), "lastdbd: {error}");
         return std::process::ExitCode::FAILURE;
     }
-    if ran.is_ok() {
-        std::process::ExitCode::SUCCESS
-    } else {
-        let _ = writeln!(std::io::stderr().lock(), "lastdbd: daemon_failed");
-        std::process::ExitCode::FAILURE
+    match ran {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            let _ = writeln!(std::io::stderr().lock(), "lastdbd: {err}");
+            let _ = writeln!(std::io::stderr().lock(), "lastdbd: daemon_failed");
+            std::process::ExitCode::FAILURE
+        }
     }
 }
