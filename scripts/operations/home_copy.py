@@ -75,7 +75,7 @@ def read_records(sock, schema, keys, files=None):
                     again = call(sock, "/v1/read", {"reads": [{"schema": schema, "key": key_input(key), "file": True,
                                                               "file_dir": str(files)}]})["results"][0]["records"][0]
                     info = {"name": row["file"].get("name"), "media_type": row["file"].get("media_type"),
-                            "path": again.get("path")}
+                            "path": (again.get("file") or {}).get("path")}
                     if not info["path"]:
                         raise RuntimeError(f"{schema} {key}: the file has no path on the source")
             out[key] = (row["record"], info, row.get("inline_file"))
