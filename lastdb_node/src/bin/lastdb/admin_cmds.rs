@@ -132,21 +132,9 @@ fn print_database_row(database: &Value) -> Result<(), String> {
     let id = database["id"].as_str().ok_or("database has no ID")?;
     let name = database["name"].as_str().unwrap_or(id);
     let state = database["state"].as_str().ok_or("database has no state")?;
-    println!("{name}\t{id}\t{}\t{state}", held_words(database));
+    let held = super::status_lines::held_words(database);
+    println!("{name}\t{id}\t{held}\t{state}");
     Ok(())
-}
-
-/// What this node's key may do in a database now: the words of the row's `may` that are
-/// true. A database whose store is not open reports none.
-fn held_words(database: &Value) -> String {
-    let may = database["may"].as_object().into_iter().flatten();
-    let held = may.filter(|(_, on)| on.as_bool() == Some(true));
-    let words: Vec<&str> = held.map(|(word, _)| word.as_str()).collect();
-    if words.is_empty() {
-        "-".into()
-    } else {
-        words.join(",")
-    }
 }
 
 pub(super) fn status(
