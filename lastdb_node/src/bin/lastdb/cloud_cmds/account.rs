@@ -36,7 +36,7 @@ pub(crate) fn cloud_account_command(
 
 pub(super) fn load_cloud_session(home: &Path) -> Result<CloudSession, String> {
     let creds = load_verified_cloud_credentials(home)?.ok_or(
-        "no saved cloud credentials — run 'lastdb --data-dir <home> backup connect --env prod' first",
+        "no saved cloud credentials — run 'lastdb --data-dir <home> cloud connect --env prod' first",
     )?;
     if let Some(explicit) = Environment::explicit_from_env().filter(|e| *e != creds.env) {
         return Err(format!(
@@ -210,7 +210,7 @@ pub(super) fn ensure_ok(status: u16, body: &Value, label: &str) -> Result<(), St
     }
     if status == 401 {
         return Err(
-            "cloud API key was rejected (HTTP 401) — reconnect this home with 'lastdb backup connect'".into(),
+            "cloud API key was rejected (HTTP 401) — reconnect this home with 'lastdb cloud connect'".into(),
         );
     }
     let msg = body
