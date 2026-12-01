@@ -142,6 +142,8 @@ pub(super) struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub(super) enum Command {
+    /// Start or reuse your local database. Optionally install a signed registry app.
+    Setup(crate::setup::SetupArgs),
     /// Compatibility spelling for cloud backup and recovery commands.
     #[command(subcommand)]
     Backup(BackupCommand),
