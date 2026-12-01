@@ -226,7 +226,7 @@ registry app on the build and reads through every key each app declares).
 |---|---|---|---|
 | 0 | **Restore the native index** that #2043 removed. Add `lastdb admin alternate-keys check` and `rebuild`: report, and repair, entries that do not match the records. Run them on the primary for the records written while it had no index | The three kinds of damage (a record with no entry, a stale entry, an entry with no record) are reported, reads are refused, the rebuild clears them, reads are exact. On the primary: the check before and after, then every app's list command | Merged (#2053, #2054). The run on the primary is not part of this document |
 | 1 | **A field marked as an alternate key or as sorted, computed on write, ordered by type.** LastDB computes the key of a marked field on every write, replay and accepted proposal, in the transaction, and orders each part by its field's type. The named keys of `record_keys.alternates` work as today | A fresh schema with marked fields, including a number part, a time part, a newest-first part and a text part that contains `#`: writes send no values; reads, whole-part prefixes, typed bounds, counts and pages are exact and in typed order; a field change moves the entry; a delete removes it; two devices and a restored device hold the same entries; a proposal carries none | Built (#2057) |
-| 2 | **Change a key on a schema with records.** Add, change and remove; the fill; reads wait during a fill; the fill resumes after a stop; another device fills when it applies the update. A schema moves from app-sent keys to computed keys by the same path | A schema with thousands of records gains a key, changes one, loses one; reads are exact after each; a read during the fill waits and then answers; the time of a fill is printed | Built on one node, with the notes below. The proofs on a second device and on a device restored from a snapshot taken during a fill are not built yet |
+| 2 | **Change a key on a schema with records.** Add, change and remove; the fill; reads wait during a fill; the fill resumes after a stop; another device fills when it applies the update. A schema moves from app-sent keys to computed keys by the same path | A schema with thousands of records gains a key, changes one, loses one; reads are exact after each; a read during the fill waits and then answers; the time of a fill is printed | Done (#2058, #2059). One node: `key_change_proof.py`. Several devices and snapshots: part `keys` of the personal database proof, with the notes below |
 | 3 | **The apps move, one at a time:** papercuts first (its keys fit as they are), then brain, Loom, routines, last-corp, lastseek. Each marks its fields in its schema, stops sending values, is published, and is installed on the primary | Each app's own checks; the installed-apps gate; on the primary, each app's list commands before and after | Not started |
 | 4 | **Remove the app-sent form and the sidecar** (section 7). Documents | No route, field or folder of either is left; the catch-up proofs pass without the lookups wait | Not started |
 
@@ -258,6 +258,20 @@ How step 2 is built:
   and never blocks the write or the replay. A local write that sends one is refused.
 - **The report.** `GET /api/schemas` and `GET /api/schema/<name>` show `key_states`; the reply of
   `lastdb admin alternate-keys check --json` shows the work rows left.
+- **Other devices** (proven by part `keys` of `personal_database_proof.py`, steps K0 to K7 of
+  `personal_proof_keys.py`, on real nodes and a reference relay). A schema update that reaches a
+  device from the log is stored by the same call as a local one, so it stages the same work rows
+  and the device fills. A record entry carries no value for a marked field: a device computes the
+  entry from the record whenever it applies the entry, before or after it holds the mark, so an
+  entry that was written before a mark is never skipped or refused for it.
+- **Snapshots.** A fill signs nothing: its commits add no entry to the device's stream. A
+  snapshot is cut under the write gate, where a page of a fill and the place its work row saves
+  are one commit, so a cut holds whole pages and the row that says where the fill is. A device
+  that restores from a cut taken during a fill finds the row when its store opens and goes on
+  from that place. A snapshot is published again when the files differ from the last one, also
+  when no entry was signed between them, so a snapshot asked for after a fill holds the filled
+  key. No snapshot is taken on its own for a fill (the automatic one counts signed entries): until
+  the next snapshot a restoring device gets the cut from during the fill, and finishes it.
 
 Rules that bind the work: one definition of typed order; no branch on the kind of database; no
 migration code (the fill and the rebuild are a rebuild of derived data from the records, and
@@ -275,8 +289,10 @@ is removed from the node while an installed app still uses it.
   (section 9); the CI proof prints the time for 8000 records.
 - The size of the entries on disk and in a snapshot for the primary. The old index held the same
   entries until 2026-11-30, so this is a return to that size, not a new cost.
-- Whether computing keys on replay closes the open papercut about entries that predate a key.
-  It should, since nothing is read from the entry; it needs a proof.
+- Decided, no longer open: computing keys on replay closes the papercut about entries that
+  predate a key, for marked fields (step K1 of the device proof). An entry of another device that
+  lacks the value of a named, app-sent key is still not applied; a schema update can no longer add
+  such a key beside others, and the named form goes away in plan step 4.
 - How an app's existing text-prefix reads (for example a range that starts with `p0#`) are
   rewritten as whole-part prefixes, app by app, in plan step 3.
 - Which fields in the installed apps' schemas are untyped today. Each field a key names needs a
