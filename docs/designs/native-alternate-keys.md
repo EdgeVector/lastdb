@@ -2,7 +2,7 @@
 
 Date: 2026-11-30. Author: Claude, for Tom. Status: approved by Tom on 2026-11-30 ("Let's go with
 native, LastDB computing keys from fields"), with the answers of section 8. Every step of the plan
-is built; step 4, the removal of the app-sent form and the sidecar, is this PR (#NNNN). Section 9
+is built; step 4, the removal of the app-sent form and the sidecar, is this PR (#2064). Section 9
 holds the status of each step. Sections 1 to 8 are the design as it was decided; where they speak
 of the app-sent form or the sidecar as still present, section 7 says what was removed.
 
@@ -236,7 +236,7 @@ registry app on the build and reads through every key each app declares).
 | 1 | **A field marked as an alternate key or as sorted, computed on write, ordered by type.** LastDB computes the key of a marked field on every write, replay and accepted proposal, in the transaction, and orders each part by its field's type. The named keys of `record_keys.alternates` work as today | A fresh schema with marked fields, including a number part, a time part, a newest-first part and a text part that contains `#`: writes send no values; reads, whole-part prefixes, typed bounds, counts and pages are exact and in typed order; a field change moves the entry; a delete removes it; two devices and a restored device hold the same entries; a proposal carries none | Done (#2057) |
 | 2 | **Change a key on a schema with records.** Add, change and remove; the fill; reads wait during a fill; the fill resumes after a stop; another device fills when it applies the update. A schema moves from app-sent keys to computed keys by the same path | A schema with thousands of records gains a key, changes one, loses one; reads are exact after each; a read during the fill waits and then answers; the time of a fill is printed | Done (#2058, #2059). One node: `key_change_proof.py`. Several devices and snapshots: part `keys` of the personal database proof, with the notes below |
 | 3 | **The apps move, one at a time:** papercuts first (its keys fit as they are), then brain, Loom, routines, last-corp, lastseek. Each marks its fields in its schema, stops sending values, is published, and is installed on the primary | Each app's own checks; the installed-apps gate; on the primary, each app's list commands before and after | Done: papercuts 0.4.0, routines 0.3.0, loom 0.3.0, lastcorp 0.2.0, brain 0.11.0, lastseek 0.3.2. Kanban and situations are switched off on the owner's machine and their source still uses named keys, so they cannot be installed on a build after step 4 until they are moved to marked fields |
-| 4 | **Remove the app-sent form and the sidecar** (section 7). Documents | No route, field or folder of either is left; the catch-up proofs pass without the lookups wait | Done in this PR (#NNNN) |
+| 4 | **Remove the app-sent form and the sidecar** (section 7). Documents | No route, field or folder of either is left; the catch-up proofs pass without the lookups wait | Done in this PR (#2064) |
 
 How step 2 is built:
 
