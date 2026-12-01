@@ -1,0 +1,32 @@
+{
+  "app_id": "example-notes",
+  "version": "0.1.0",
+  "audience": "public",
+  "metadata": {
+    "display_name": "Example Notes",
+    "description": "Minimal LastDB app manifest shape for publishers."
+  },
+  "dependencies": [],
+  "access": {
+    "read": ["example-notes/Note"],
+    "write": ["example-notes/Note"],
+    "extensions": []
+  },
+  "schemas": [
+    {
+      "name": "Note",
+      "purpose_statement": "A short note owned by this example app.",
+      "record_keys": { "primary": { "kind": "hash" }, "alternates": {} },
+      "fields": {
+        "note_text": {
+          "type": "String",
+          "description": "Body of the note."
+        }
+      }
+    }
+  ],
+  "install": {
+    "links": [{ "source": "bin/example-notes", "command": "example-notes" }],
+    "probe": [{ "argv": ["bin/example-notes", "--version"], "timeout_s": 10 }]
+  }
+}

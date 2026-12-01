@@ -301,6 +301,7 @@ fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
         }
         payload["audience"] = aud.clone();
     }
+    payload["dependencies"] = json!(manifest_dependencies(&m, app_id)?);
     if let Some(d) = m
         .get("description")
         .or_else(|| m.pointer("/metadata/description"))
@@ -308,6 +309,39 @@ fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
         payload["description"] = d.clone();
     }
     Ok(payload)
+}
+
+/// Required manifest `dependencies`: app ids only, no self, no repeats, at most 256.
+fn manifest_dependencies(manifest: &Value, app_id: &str) -> Result<Vec<String>, String> {
+    let Some(value) = manifest.get("dependencies") else {
+        return Err(
+            "manifest requires dependencies: a list of app ids this app depends on (empty when none)"
+                .into(),
+        );
+    };
+    let Some(items) = value.as_array() else {
+        return Err("manifest dependencies must be a list of app ids".into());
+    };
+    if items.len() > app_identity_crypto::MAX_DEPENDENCIES {
+        return Err(format!(
+            "manifest dependencies must list at most {} app ids",
+            app_identity_crypto::MAX_DEPENDENCIES
+        ));
+    }
+    let mut deps = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(name) = item.as_str() else {
+            return Err("manifest dependencies entries must be app id strings".into());
+        };
+        deps.push(name.to_owned());
+    }
+    if !app_identity_crypto::valid_dependencies(app_id, &deps) {
+        return Err(
+            "manifest dependencies must be valid app ids with no self-reference and no repeats"
+                .into(),
+        );
+    }
+    Ok(deps)
 }
 
 pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), String> {

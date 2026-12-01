@@ -261,10 +261,13 @@ developer API key from ExeMem for the request and revokes it after. ExeMem
 issues that key only to an active paid account. The README section "Publish an
 app" names the two options that replace the key or the credential.
 
-An app published to the registry states the LastDB access it asks for. The
-developer writes it in the manifest:
+An app published to the registry states the LastDB access it asks for and the
+apps it depends on. The developer writes both in the manifest. `dependencies` is
+required (an empty list when there are none). Publish copies it into the signed
+body with no inference and no default. Self-references and repeats are refused.
 
 ```
+"dependencies": ["contacts"],
 "access": { "read": ["notes/Note", "notes/Tag"], "write": ["notes/Note"], "extensions": ["changes"] }
 ```
 
@@ -272,6 +275,7 @@ An app that works on schemas it cannot name in advance writes `"*"` in place of
 the list, for `read`, for `write`, or for both:
 
 ```
+"dependencies": [],
 "access": { "read": "*", "write": ["notes/Note"], "extensions": ["changes"] }
 ```
 
