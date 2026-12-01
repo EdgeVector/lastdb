@@ -13,13 +13,15 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use schema_types::FieldValueType;
 use serde_json::{json, Value};
 
 use super::managed::{self, ManagedReceipt};
 use super::{valid_app_id, RECEIPT_FILE};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-/// A hash no app writes. The read asks whether the key is served, not for a record.
+/// A hash no app writes, for a text field. The read asks whether the key is
+/// served, not for a record. Another type gets the smallest valid value of it.
 const PROBE_HASH: &str = "lastdb-app-check";
 /// `/v1/read` takes at most 64 reads in one list.
 const MAX_READS: usize = 64;
@@ -31,6 +33,38 @@ pub(crate) struct KeyRead {
     pub(crate) key: String,
     /// A sorted field takes no hash: its read is every record.
     pub(crate) sorted: bool,
+    /// The hash the probe sends: a valid value of the field's declared type.
+    pub(crate) hash: String,
+}
+
+/// A valid hash text for a field of this type. `OneOf` takes its first type
+/// that is not Null; a type that is not a valid key type gets the probe text.
+fn probe_hash(kind: &FieldValueType) -> &'static str {
+    match kind {
+        FieldValueType::Boolean => "false",
+        FieldValueType::Integer => "0",
+        FieldValueType::Date => "1970-01-01",
+        FieldValueType::DateTime => "1970-01-01T00:00:00Z",
+        FieldValueType::OneOf(kinds) => kinds
+            .iter()
+            .find(|k| **k != FieldValueType::Null)
+            .map_or(PROBE_HASH, probe_hash),
+        _ => PROBE_HASH,
+    }
+}
+
+/// The probe hash of one field of a manifest entry: its type is in the field
+/// object (`type`) or in `field_types`.
+fn field_probe(entry: &Value, field: &str) -> String {
+    let declared = [
+        &entry["fields"][field]["type"],
+        &entry["field_types"][field],
+    ];
+    declared
+        .into_iter()
+        .find_map(|kind| serde_json::from_value::<FieldValueType>(kind.clone()).ok())
+        .map_or(PROBE_HASH, |kind| probe_hash(&kind))
+        .to_owned()
 }
 
 /// One installed app: its id, its folder under the apps root and its receipt.
@@ -110,6 +144,7 @@ pub(crate) fn declared(root: &Path, receipt: &ManagedReceipt) -> Result<Vec<KeyR
                         schema: schema.clone(),
                         key: field.clone(),
                         sorted,
+                        hash: field_probe(entry, field),
                     });
                 }
             }
@@ -137,7 +172,7 @@ pub(crate) fn read_each(
                 let range = if k.sorted {
                     json!({})
                 } else {
-                    json!({ "hash": PROBE_HASH })
+                    json!({ "hash": k.hash })
                 };
                 json!({ "schema": k.schema, "via": k.key, "range": range,
                         "limit": 1, "keys_only": true })
