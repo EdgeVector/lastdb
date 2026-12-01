@@ -19,10 +19,10 @@ mod retention_sweep;
 pub(crate) use replay::{is_compatible_schema_update, SchemaDrop};
 pub use retention_sweep::RetentionFloors;
 
-/// The one rule for an in-place update of an installed schema. Keys stay as
-/// declared, apart from alternate keys added to a schema that had none (see
-/// `RecordKeys::check_update`). Fields can be added, not removed or retyped.
-/// LastDB does not fill an added alternate key: each write supplies it.
+/// The one rule for an in-place update of an installed schema. The primary
+/// key stays; a named alternate key may go, and a schema with none may add
+/// them (see `RecordKeys::check_update`). Fields can be added, not removed or
+/// retyped. The marks of fields are free to change: LastDB fills those keys.
 pub fn require_compatible_schema_update(
     existing: &Schema,
     next: &Schema,

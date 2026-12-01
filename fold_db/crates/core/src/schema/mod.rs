@@ -1,5 +1,6 @@
 //! Schema registry service, RCU catalog snapshots, lifecycle mutations, and core lookup behaviors.
 
+pub(crate) mod key_work;
 mod replay;
 pub mod types;
 
@@ -219,12 +220,19 @@ impl SchemaCore {
         let existing = self.db_ops.schemas().get_schema(&schema.name).await?;
         stamp_identity_for_load(&mut schema, existing.as_ref());
         let refresh = existing.is_some();
-        if let Some(stored) = existing {
-            require_compatible_schema_update(&stored, &schema)?;
+        if let Some(stored) = &existing {
+            require_compatible_schema_update(stored, &schema)?;
             schema.validate()?;
         }
         let name = schema.name.clone();
         self.db_ops.schemas().store_schema(&name, &schema).await?;
+        if let Some(stored) = &existing {
+            // Every alternate key this update adds, changes or removes gets a
+            // work row in this transaction; the worker of the store fills or
+            // removes its entries (`key_work`).
+            let records = self.db_ops.records();
+            records.stage_key_changes(stored, &schema).await?;
+        }
         let state = if refresh {
             match self.db_ops.schemas().get_schema_state(&name).await? {
                 Some(st) => st,

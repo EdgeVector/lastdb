@@ -90,7 +90,10 @@ impl MutationManager {
 
     /// Put each app-sent alternate address in its canonical form. An address
     /// for a key LastDB computes from fields is dropped: the store never takes
-    /// such a value from a caller, a log entry or a stored record.
+    /// such a value from a caller, a log entry or a stored record. So is an
+    /// address for a name the schema does not declare: a named key the schema
+    /// removed still has values in stored records and in the entries of other
+    /// devices, and none of them is kept or blocks the write.
     pub(super) fn canonicalize_alternates(
         schema: &Schema,
         alternates: &mut BTreeMap<String, Option<KeyValue>>,
@@ -98,7 +101,7 @@ impl MutationManager {
         let record_keys = schema.require_record_keys()?;
         alternates.retain(|name, _| {
             let key = record_keys.alternates.get(name);
-            key.is_none_or(|key| key.fields.is_none())
+            key.is_some_and(|key| key.fields.is_none())
         });
         for (name, alt_key) in alternates {
             let def = record_keys.alternates.get(name).ok_or_else(|| {

@@ -1,6 +1,7 @@
 //! Query executor, record projection types, and primary keyed selection.
 
 mod alternate;
+pub mod fill_wait;
 mod point;
 mod range;
 mod sidecar;

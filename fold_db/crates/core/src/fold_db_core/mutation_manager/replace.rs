@@ -88,11 +88,12 @@ pub(super) fn check_expectation(
 /// these; LastDB finds the entries of a computed key from the stored record.
 fn sent_alternates(schema: &Schema, record: &StoredRecord) -> BTreeMap<String, Option<KeyValue>> {
     let keys = schema.record_keys.as_ref();
-    let computed = |name: &String| {
-        keys.is_some_and(|k| k.alternates.get(name).is_some_and(|d| d.fields.is_some()))
+    // A stored value for a name the schema no longer declares is not a key.
+    let named = |name: &String| {
+        keys.is_some_and(|k| k.alternates.get(name).is_some_and(|d| d.fields.is_none()))
     };
     let mut sent = record.alternates.clone();
-    sent.retain(|name, _| !computed(name));
+    sent.retain(|name, _| named(name));
     sent
 }
 

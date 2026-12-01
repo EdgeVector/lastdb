@@ -1,6 +1,9 @@
 //! Format-driven record access, file sealing/reading, staging, and schema release.
 
 mod encode;
+mod key_work;
+
+pub(crate) use key_work::{KeyWork, WorkPhase};
 
 pub(crate) use super::metadata::decrypt_file_row;
 pub(crate) use super::schemas::{applied_deletes, release_families, ReleaseFamily, ReleaseKind};
