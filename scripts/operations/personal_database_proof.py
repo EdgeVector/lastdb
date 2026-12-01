@@ -81,9 +81,11 @@ as its own stream and applies the other streams through the store's last-writer 
     device, which applies about 24 entries a second on the runner). The peak resident memory of the daemons does not grow with
     the number of entries, the spool returns to near empty, and an idle turn reads nothing.
 
-With `--relay-bin` the proof runs in three parts, one CI job each (`--part`): `devices` (steps 1 to 7, 11 to
+With `--relay-bin` the proof runs in four parts, one CI job each (`--part`): `devices` (steps 1 to 7, 11 to
 16d, 21, 22 and the refused snapshot of step 15), `uplink` (steps 17 to 20 and 23, which have relays and homes
-of their own) and `load` (steps 8 to 10, on a home that steps 1 and 2 make again).
+of their own), `load` (steps 8 to 10, on a home that steps 1 and 2 make again) and `keys` (steps K0 to K7 of
+`personal_proof_keys.py`: alternate keys added, changed and removed on a schema that several devices hold, and
+restores from a snapshot taken during a fill and after it).
 
 With `--relay-url` the relay is a parameter: a deployed relay (the Exemem DEV relay) instead of a
 `reference_relay` process. The identity is fresh, so the proof writes to a personal database of its
@@ -116,6 +118,7 @@ from personal_proof_usage import AccountedDevice as Device  # noqa: E402
 from personal_proof_status import prove_none_yet, refused_snapshot, RELAY_LIMIT_BYTES  # noqa: E402
 from personal_proof_retries import prove_retries  # noqa: E402
 from personal_proof_revision import prove_revision  # noqa: E402
+from personal_proof_keys import prove_keys  # noqa: E402
 from personal_proof_lane import prove_lane  # noqa: E402
 from personal_proof_merge import prove_merge  # noqa: E402
 from personal_proof_uplink import prove_uplink  # noqa: E402
@@ -129,8 +132,8 @@ from personal_proof_steps import (  # noqa: E402
 
 # Run ---------------------------------------------------------------------------------------
 
-# The reference-relay proof runs as three jobs, each under ten minutes.
-PARTS = ("devices", "uplink", "load")
+# The reference-relay proof runs as four jobs, each under ten minutes.
+PARTS = ("devices", "uplink", "load", "keys")
 
 
 def prove_devices(relay, relay2, relay3, a, b, c, d, e, f, g, h, j, k, out):
@@ -309,6 +312,9 @@ def main():
             # relay4 answers a first request with a 429 that says try again, for step 17.
             relay4 = other_relay("relay4")
             report = prove_uplink_part(relay4, *more(("device-m", "device-n", "device-p"), relay4), args)
+        elif args.part == "keys":
+            relay.start()
+            report = prove_keys(relay, *more(("device-a", "device-b", "device-c", "device-d")))
         else:
             relay.start()
             report = prove_load(relay, *more(("device-a", "device-b", "device-j")), args)

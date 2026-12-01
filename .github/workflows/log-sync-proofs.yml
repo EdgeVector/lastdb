@@ -1,7 +1,7 @@
 name: Log sync proofs
 
 # The proofs of the signed log and of the relays. The product is proved by real `lastdbd` nodes (jobs
-# `shared_nodes`, `personal_nodes`, `existing_home`, `upgrade`, `deployed_relay`, `shared_deployed`,
+# `shared_nodes`, `alternate_keys`, `personal_nodes`, `existing_home`, `upgrade`, `deployed_relay`, `shared_deployed`,
 # `grant_renewal`). No AWS/IAM/secrets. CI may cargo build; agents must not build on Tom's machine.
 #
 # Job `relay_probe` builds `relay_probe` (release) and runs it against a spawned reference_relay. The probe
@@ -375,22 +375,6 @@ jobs:
           set -euo pipefail
           cargo build --locked -p reference_relay --bin reference_relay
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: Fields marked as alternate keys are computed by LastDB and read in typed order
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/marked-fields"
-          mkdir -p "$OUT"
-          python3 scripts/operations/marked_field_proof.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - name: An alternate key is added, changed and removed on a schema that holds records
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/key-change"
-          mkdir -p "$OUT"
-          python3 scripts/operations/key_change_proof.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - name: Publisher, two writers and a reader on real nodes
         run: |
           set -euo pipefail
@@ -436,10 +420,63 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  alternate_keys:
+    # The one-node proofs of native alternate keys. They ran inside `shared_nodes` until that job
+    # passed ten minutes (613 s on main at f00921864). The proof on several devices is part `keys`
+    # of `personal_nodes`.
+    name: alternate keys on one real node
+    needs: scope
+    if: ${{ needs.scope.outputs.run == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: log-sync-shared-nodes
+          save-if: false
+      - name: Build lastdbd and lastdb
+        run: |
+          set -euo pipefail
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+      - name: Fields marked as alternate keys are computed by LastDB and read in typed order
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/marked-fields"
+          mkdir -p "$OUT"
+          python3 scripts/operations/marked_field_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - name: An alternate key is added, changed and removed on a schema that holds records
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/key-change"
+          mkdir -p "$OUT"
+          python3 scripts/operations/key_change_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-sync-alternate-keys-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/marked-fields/proof.log
+            ${{ runner.temp }}/key-change/proof.log
+          retention-days: 7
+          if-no-files-found: warn
+
   personal_nodes:
-    # One proof in three parts, so that each job ends in under ten minutes (`--part` of
+    # One proof in four parts, so that each job ends in under ten minutes (`--part` of
     # personal_database_proof.py): `devices` is steps 1 to 7, 11 to 16d, 21, 22 and the refused
-    # snapshot; `uplink` is steps 17 to 20 and 23; `load` is steps 8 to 10. `complete` needs all three.
+    # snapshot; `uplink` is steps 17 to 20 and 23; `load` is steps 8 to 10; `keys` is steps K0 to K7
+    # (alternate keys changed on a schema that several devices hold, and restores from a snapshot
+    # taken during a fill and after it). `complete` needs all four.
     name: personal database on real nodes (reference_relay, ${{ matrix.part }})
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
@@ -448,7 +485,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [devices, uplink, load]
+        part: [devices, uplink, load, keys]
     env:
       CARGO_BUILD_JOBS: "2"
       # Writes of the scale step (part `load`). A second device applies about 24 entries a second on
@@ -497,7 +534,7 @@ jobs:
           {
             echo "## Personal database on real nodes, part ${{ matrix.part }}"
             echo "Source: $GITHUB_SHA"
-            echo "Device A writes single and batched records in two schemas, device B and restored homes C and D start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive with the relay stopped, the relay holds no key, value or schema name, an idle turn reads nothing, kill -9 under write load loses and repeats nothing, and ten thousand writes run in bounded memory. The proof runs in three parts, one job each: this is one of them. A snapshot is the checkpoint: a restore installs it and reads only the tail, equals a full replay, survives a kill during the install, and a second snapshot uploads only the changed files."
+            echo "Device A writes single and batched records in two schemas, device B and restored homes C and D start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive with the relay stopped, the relay holds no key, value or schema name, an idle turn reads nothing, kill -9 under write load loses and repeats nothing, and ten thousand writes run in bounded memory. The proof runs in four parts, one job each: this is one of them. Part keys changes alternate keys on a schema that several devices hold and restores from a snapshot taken during a fill and after it. A snapshot is the checkpoint: a restore installs it and reads only the tail, equals a full replay, survives a kill during the install, and a second snapshot uploads only the changed files."
             if [[ -f "${RUNNER_TEMP}/personal-nodes/nodes/summary.json" ]]; then
               echo '```json'
               cat "${RUNNER_TEMP}/personal-nodes/nodes/summary.json"
@@ -900,7 +937,7 @@ jobs:
   complete:
     # The merge gate. Ruleset `log-sync-proofs-required` on main requires a check of this name.
     name: log-sync-proofs-complete
-    needs: [scope, relay_probe, blob_stream, shared_nodes, personal_nodes, existing_home, upgrade, deployed_relay, shared_deployed, grant_renewal, log_sync_relay_timeout, macos_service]
+    needs: [scope, relay_probe, blob_stream, shared_nodes, alternate_keys, personal_nodes, existing_home, upgrade, deployed_relay, shared_deployed, grant_renewal, log_sync_relay_timeout, macos_service]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
