@@ -33,7 +33,6 @@ pub(super) fn database_id(host: &Host, selector: &str) -> Result<String, ChainEr
         NoDatabase::NotRegistered => {
             ChainError::NotFound("database is not registered on this node")
         }
-        NoDatabase::RegistryUnavailable => ChainError::Unconfirmed,
     })
 }
 

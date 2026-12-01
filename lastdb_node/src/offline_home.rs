@@ -262,19 +262,6 @@ impl Directory {
             .ok_or_else(|| io::Error::other(CHANGED_ERR))
     }
 
-    pub(crate) fn open_lock(&self, name: &str) -> DirectoryResult<File> {
-        self.check()?;
-        let file = openat(
-            &self.file,
-            name,
-            OFlags::RDWR | OFlags::CREATE | OFlags::NONBLOCK | SAFE,
-            0o600,
-        )?;
-        is_private_0600(&disk(file.metadata())?, Some(MAX_BYTES))
-            .then_some(file)
-            .ok_or_else(|| io::Error::other(CHANGED_ERR))
-    }
-
     pub fn read(&self, name: &str) -> DirectoryResult<Option<Zeroizing<Vec<u8>>>> {
         self.check()?;
         let flags = OFlags::RDONLY | OFlags::NONBLOCK | SAFE;
