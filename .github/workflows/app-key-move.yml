@@ -1,0 +1,107 @@
+name: App key move proof
+
+# Run this before an app that moved from named alternate keys to marked fields is published
+# for people. The schema update is one way, so an app rollback does not undo it.
+# Builds LastDB from this ref, starts it on a fresh generated home, installs the app commit
+# to move from with `lastdb app install`, writes synthetic data with the app's own commands,
+# upgrades to the candidate commit with `lastdb app upgrade`, and checks that the database
+# was converted in place: scripts/operations/app_key_move_proof.py.
+# The installer takes only a registry listing, so both commits are listed on the DEV
+# registry `next` channel during the run and withdrawn at its end. PROD lists are not written.
+# Synthetic data only. No primary access. Apple silicon, the one shipped target.
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "App id. It needs an entry in scripts/operations/app_key_move_data.py."
+        type: string
+        required: true
+      from:
+        description: "The app commit to move from (40 hex): the version people run now."
+        type: string
+        required: true
+      candidate:
+        description: "The app commit that moves the keys (40 hex)."
+        type: string
+        required: true
+      records:
+        description: "How many records the data script writes."
+        type: string
+        required: false
+        default: '300'
+  pull_request:
+    paths:
+      - .github/workflows/app-key-move.yml
+      - scripts/operations/app_key_move_*.py
+
+permissions:
+  contents: read
+
+# One run at a time: every run lists the app on the one DEV `next` list.
+concurrency:
+  group: app-key-move-dev-registry
+  cancel-in-progress: false
+
+jobs:
+  move:
+    name: The candidate converts a database of the version before it
+    runs-on: macos-15
+    # A safety cap. A run with a warm build cache takes less than 10 minutes.
+    timeout-minutes: 15
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      # The install steps of some apps need Node or Bun, as in the installed apps proof.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.2'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: log-sync-upgrade-macos
+          save-if: false
+      - name: Build lastdbd and lastdb
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          # The release build links Homebrew openssl@3 on macOS; this debug build uses the same.
+          brew list --versions openssl@3 > /dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
+          OPENSSL_DIR="$(brew --prefix openssl@3)"
+          export OPENSSL_DIR
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+      - name: Move the app's keys on a database the version before it wrote
+        env:
+          APP_MOVE_DEV_PUBLISHER_KEY: ${{ secrets.APP_MOVE_DEV_PUBLISHER_KEY }}
+          APP_SOURCE_TOKEN: ${{ secrets.GH_PAT }}
+          APP: ${{ inputs.app || 'papercuts' }}
+          FROM_COMMIT: ${{ inputs.from || '9d7a2982d19862d896c73d6fafd3c8ffbc54d894' }}
+          CANDIDATE: ${{ inputs.candidate || '563bcbc6fc15e1907f86c2d18b7d620474cc7d3e' }}
+          RECORDS: ${{ inputs.records || '300' }}
+        run: |
+          set -euo pipefail
+          # The signed login of the DEV account needs Ed25519.
+          python3 -m pip install --quiet cryptography==44.0.0
+          python3 scripts/operations/app_key_move_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --revision "$GITHUB_SHA" --output "$RUNNER_TEMP/app-key-move" \
+            --app "$APP" --from-commit "$FROM_COMMIT" --candidate "$CANDIDATE" --records "$RECORDS"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-key-move-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/app-key-move/app-key-move.json
+            ${{ runner.temp }}/app-key-move/*.log
+            ${{ runner.temp }}/app-key-move/publisher/*.log
+          retention-days: 7
+          if-no-files-found: warn

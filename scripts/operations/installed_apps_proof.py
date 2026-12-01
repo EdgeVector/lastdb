@@ -97,18 +97,22 @@ class Home:
         hosts.touch(mode=0o600)
         hosts.write_text(f"github.com:\n    oauth_token: {token}\n    git_protocol: https\n    user: x-access-token\n")
 
-    def lastdb(self, name, arguments, private=False, timeout=120, keep=True):
-        """One `lastdb app ...` command. Returns (exit code, stdout); stderr goes to a log."""
-        environment = dict(self.environment)
+    def lastdb(self, name, arguments, private=False, timeout=120, keep=True, group="app", stdin=None, extra=None):
+        """One `lastdb app ...` command (or another `group`). Returns (exit code, stdout); stderr goes to a log.
+
+        `stdin` is text the command reads. `extra` adds variables for this one command.
+        """
+        environment = {**self.environment, **(extra or {})}
         if private:
             environment["LASTDB_REGISTRY_INDEX"] = self.private
-        argv = [str(self.cli), "--data-dir", str(self.node.home), "app", *arguments]
+        argv = [str(self.cli), "--data-dir", str(self.node.home), group, *arguments]
         with (self.output / (name + ".log")).open("w") as log:
             # Its own process group: a step that outlives the bound is stopped with its children.
-            process = subprocess.Popen(argv, env=environment, stdin=subprocess.DEVNULL, text=True,
-                                       stdout=subprocess.PIPE, stderr=log, start_new_session=True)
+            process = subprocess.Popen(argv, env=environment, text=True, start_new_session=True,
+                                       stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=log)
             try:
-                out, _ = process.communicate(timeout=timeout)
+                out, _ = process.communicate(stdin, timeout=timeout)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
@@ -156,9 +160,9 @@ def listed(home, channel):
     return found, problems
 
 
-def install(home, app, source, channel):
+def install(home, app, source, channel, environment="prod"):
     """Install one listed app exactly as a machine does. Returns (seconds, error or None)."""
-    arguments = ["install", app, "--env", "prod", "--channel", channel, "--accept-install", "--json"]
+    arguments = ["install", app, "--env", environment, "--channel", channel, "--accept-install", "--json"]
     if app in INACTIVE:
         arguments.append("--inactive")
     started = time.monotonic()
