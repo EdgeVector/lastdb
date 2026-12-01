@@ -29,6 +29,8 @@ import v1_records as v1
 
 SNAP_MARK = "SNAPMARK-7d41c0e9b2"
 KILL_DELAYS = (0.15, 0.5, 1.0, 1.6, 2.4)
+# Entries a restore reads beyond the tail: the snapshot entry, and the first entry of each other stream.
+EXTRA_READS = 4
 
 
 def stream_dirs(relay, database):
@@ -169,7 +171,8 @@ def snapshot_restore_equals_replay(relay, relay2, devices, phrase, state):
     require(snapshot and snapshot["snapshot_seq"] == 1, f"F restore: {restored!r}")
     reads = read_lines(relay, mark, "log/read")
     require(restored["replayed"] == tail, f"F replayed {restored['replayed']} entries, the tail is {tail}")
-    require(reads <= tail + 2, f"F read {reads} entries from the relay, the tail is {tail} (and the snapshot entry and the birth)")
+    # Beyond the tail: the snapshot entry, and the first entry of each other stream that the search for the birth reads.
+    require(reads <= tail + EXTRA_READS, f"F read {reads} entries from the relay, the tail is {tail} (and at most {EXTRA_READS} more)")
     # The same data by full replay: a relay with no snapshot stream, which holds every entry.
     copy_later(relay, relay2, a.database)
     relay2.start()
@@ -245,7 +248,7 @@ def second_snapshot(relay, a, b, f, h, phrase, state, folders, expected):
     mark = len(relay.lines())
     restored = h.restore(phrase)
     require(restored["snapshot"]["snapshot_seq"] == 2 and restored["replayed"] == 0, f"H restore: {restored!r}")
-    require(read_lines(relay, mark, "log/read") <= 2, "H read entries beyond the snapshot entry and the birth")
+    require(read_lines(relay, mark, "log/read") <= EXTRA_READS, "H read entries beyond the snapshot entry and the search for the birth")
     h.start()
     folders[h.name] = h.out / "file-dir"
     folders[h.name].mkdir(mode=0o700, exist_ok=True)
