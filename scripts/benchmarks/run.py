@@ -96,7 +96,7 @@ def recipe_for(args):
             recipe["growth"] = {**recipe["growth"], "delete_target_bytes": 10 * 2**20}
             recipe.update(disk_budget=True, pairs=1,
                           writes="durable batches; flush at each checkpoint; default automatic run merges",
-                          disk="database data/ only for the 1.5x ratio; other home files and the whole home stay separate; three stable seconds",
+                          disk="database store folders only for the 1.5x ratio; other home files and the whole home stay separate; three stable seconds",
                           logical="GET /api/db/schemas total_logical_bytes; the stored record values of the home")
     if args.pairs is not None:
         recipe["pairs"] = args.pairs

@@ -1,4 +1,4 @@
-# The format 15 home
+# The format 16 home
 
 This page describes the home of a LastDB node as it is on disk: the files, the
 rows inside the store, and which of them travel in a snapshot. It describes
@@ -42,35 +42,31 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
 <home>/
   identity.key               the node seed, 32 bytes. Never leaves the device.
   cloud-credentials.json     the saved relay connection (Exemem)
+  app-grants.json            local app grants (a node file, not a database file)
+  folddb.sock, apps.sock     the daemon's sockets (node files)
   ops-history/
     ops-<unix_secs>.jsonl    local request history lines written once a minute. Not in a snapshot.
   databases/
-    registry.json            the owned databases on this node: id, name, kind, spec
-                             (`kind` is `personal` on the row of the default database
-                             and `shareable` on every other row; a row of the removed
-                             local-only kind is refused)
-    <id>/data/               each owned sibling database's store (same run/cas layout, no sockets)
-    <id>/data.restore/       the snapshot of a shared database that is behind (as data.restore/ below)
-  received-databases/
-    <id>/                    a received database registration, snapshot-absent, and replica/ store
-                             (replica.restore/ while a catch-up runs, as data.restore/ below)
-  data.restore/              a store that is behind installs the newest snapshot beside itself when the
+    registry.json            every database on this node, the default one included: id, name,
+                             relay, and how this node holds the read key (derived from its seed,
+                             or given with the link it came by). `default_id` names the default one
+    <id>/                    one folder for every database, the default one included. The default
+                             database, one this node made and one it received differ only in their ids
+      data/                  the store
+        laststore-pack-node-v1   [S] 37 bytes: format=16, home=disk-run, cas=disk-cas
+        disk-run/                    the record store, one laststore run home (opened logged)
+          laststore-run-home-v2  [S] 64-byte clear descriptor: magic, home id, CRC
+          CURRENT                [S] sealed list of the live runs, and the frontier
+          runs/<run id>.ldrun    [S] immutable run files
+          commit-log/<seq>.log       local commit-log frames; sealed into runs + CURRENT before a snapshot
+          LOCK                       owner lock
+          accepted-files/            sealed files of spool entries not yet sent, one `<seq>.bin` each. Not in a snapshot.
+        disk-cas/                [S] the file blob store, opened unlogged (runs + CURRENT only)
+        local-file-refs.json         files that records of this database hold by path. A snapshot of
+                                     the database seals each of them into its own copy of the files store
+      data.restore/          a store that is behind installs the newest snapshot beside itself when the
                              node starts; `moving` in it says the move into the store began. The next
-                             open of the store moves the marker, disk-run/ and disk-cas/ in first. It is
-                             the same for the personal store, an owned store and a replica
-  data/
-    laststore-pack-node-v1   [S] 37 bytes: format=15, home=disk-run, cas=disk-cas
-    disk-run/                    the record store, one laststore run home (opened logged)
-      laststore-run-home-v2  [S] 64-byte clear descriptor: magic, home id, CRC
-      CURRENT                [S] sealed list of the live runs, and the frontier
-      runs/<run id>.ldrun    [S] immutable run files
-      commit-log/<seq>.log       local commit-log frames; sealed into runs + CURRENT before a snapshot
-      LOCK                       owner lock
-      accepted-files/            sealed files of spool entries not yet sent, one `<seq>.bin` each. Not in a snapshot.
-    disk-cas/                [S] the file blob store, opened unlogged (runs + CURRENT only)
-    local-file-refs.json         files that records hold by path
-    app-grants.json              local app grants
-    folddb.sock, apps.sock       the daemon's sockets
+                             open of the store moves the marker, disk-run/ and disk-cas/ in first
   log-sync/
     device-id                  the device id of this installation
     wake                       wakes the daemon's sync loop from the `lastdb` command

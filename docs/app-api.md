@@ -410,7 +410,7 @@ A node serves two sockets in its data directory.
   256 KiB gets 413 `app unregister request is too large`. A store failure is
   the same 500 as register, `could not store the app grant`, which the owner
   socket answers as `Internal Server Error`.
-- The grants are one file, `app-grants.json`, in the data directory beside the
+- The grants are one file, `app-grants.json`, in the node home beside the
   sockets. The file is mode 0600. The node writes a temporary file and renames
   it into place when a grant changes, and loads the file at start. A missing
   or unreadable file means no grants, and that is not an error. The file is

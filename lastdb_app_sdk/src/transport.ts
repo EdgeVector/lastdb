@@ -102,11 +102,7 @@ function resolveSocketPath(env: NodeJS.ProcessEnv): string | null {
         ? join(homedir(), '.lastdb')
         : null;
   if (home === null) return null;
-  const homeSocket = join(home, SOCKET_FILE_NAME);
-  if (existsSync(homeSocket)) return homeSocket;
-  const legacySocket = join(home, 'data', SOCKET_FILE_NAME);
-  if (existsSync(legacySocket)) return legacySocket;
-  return homeSocket;
+  return join(home, SOCKET_FILE_NAME);
 }
 
 /**
