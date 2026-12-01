@@ -1,4 +1,5 @@
-//! One read through every alternate key an installed app's manifest declares.
+//! One read through every field an installed app's manifest marks as an
+//! alternate key or as sorted.
 //!
 //! The reads are what the app itself sends: `/v1/read` with `via`, on the app
 //! socket, under the app's own id and grant. Each read has a limit of 1 and
@@ -12,34 +13,58 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use schema_types::FieldValueType;
 use serde_json::{json, Value};
 
 use super::managed::{self, ManagedReceipt};
 use super::{valid_app_id, RECEIPT_FILE};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-/// A hash no app writes. The read asks whether the key is served, not for a record.
+/// A hash no app writes, for a text field. The read asks whether the key is
+/// served, not for a record. Another type gets the smallest valid value of it.
 const PROBE_HASH: &str = "lastdb-app-check";
 /// `/v1/read` takes at most 64 reads in one list.
 const MAX_READS: usize = 64;
 
-/// One alternate or sorted key of one schema that an installed app may read.
+/// One marked field of one schema that an installed app may read through.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KeyRead {
     pub(crate) schema: String,
     pub(crate) key: String,
-    /// `None` for a `sorted` field (which takes an empty `range: {}`).
-    pub(crate) hash: Option<String>,
+    /// A sorted field takes no hash: its read is every record.
+    pub(crate) sorted: bool,
+    /// The hash the probe sends: a valid value of the field's declared type.
+    pub(crate) hash: String,
 }
 
-fn probe_hash_for(field_type: Option<&str>) -> String {
-    match field_type {
-        Some("Integer") => "0".to_owned(),
-        Some("Date") => "1970-01-01".to_owned(),
-        Some("DateTime") => "1970-01-01T00:00:00Z".to_owned(),
-        Some("Boolean") => "false".to_owned(),
-        _ => PROBE_HASH.to_owned(),
+/// A valid hash text for a field of this type. `OneOf` takes its first type
+/// that is not Null; a type that is not a valid key type gets the probe text.
+fn probe_hash(kind: &FieldValueType) -> &'static str {
+    match kind {
+        FieldValueType::Boolean => "false",
+        FieldValueType::Integer => "0",
+        FieldValueType::Date => "1970-01-01",
+        FieldValueType::DateTime => "1970-01-01T00:00:00Z",
+        FieldValueType::OneOf(kinds) => kinds
+            .iter()
+            .find(|k| **k != FieldValueType::Null)
+            .map_or(PROBE_HASH, probe_hash),
+        _ => PROBE_HASH,
     }
+}
+
+/// The probe hash of one field of a manifest entry: its type is in the field
+/// object (`type`) or in `field_types`.
+fn field_probe(entry: &Value, field: &str) -> String {
+    let declared = [
+        &entry["fields"][field]["type"],
+        &entry["field_types"][field],
+    ];
+    declared
+        .into_iter()
+        .find_map(|kind| serde_json::from_value::<FieldValueType>(kind.clone()).ok())
+        .map_or(PROBE_HASH, |kind| probe_hash(&kind))
+        .to_owned()
 }
 
 /// One installed app: its id, its folder under the apps root and its receipt.
@@ -75,7 +100,7 @@ pub(crate) fn installed() -> Vec<Installed> {
     found
 }
 
-/// The alternate keys the manifest of the active version declares, for the
+/// The fields the manifest of the active version marks as an alternate key or as sorted, for the
 /// schemas the app's signed access lets it read. An app that declares no
 /// LastDB access has none: it is not served on the app socket.
 pub(crate) fn declared(root: &Path, receipt: &ManagedReceipt) -> Result<Vec<KeyRead>, String> {
@@ -106,26 +131,20 @@ pub(crate) fn declared(root: &Path, receipt: &ManagedReceipt) -> Result<Vec<KeyR
         if !may_read {
             continue;
         }
-        if let Some(alternates) = entry["record_keys"]["alternates"].as_object() {
-            for key in alternates.keys() {
-                keys.push(KeyRead {
-                    schema: schema.clone(),
-                    key: key.clone(),
-                    hash: Some(PROBE_HASH.to_owned()),
-                });
-            }
-        }
-        if let Some(field_keys) = entry["field_keys"].as_object() {
-            for (field, mark) in field_keys {
-                let is_sorted = !mark["sorted"].is_null();
-                let is_alt =
-                    mark["alternate_key"] == Value::Bool(true) || mark["alternate_key"].is_object();
-                if is_sorted || is_alt {
-                    let hash = is_alt.then(|| probe_hash_for(entry["field_types"][field].as_str()));
+        // A field object carries the mark in `alternate_key` or `sorted`; the
+        // stored form lists it in `field_keys`.
+        let marked = |mark: &Value| match (&mark["alternate_key"], &mark["sorted"]) {
+            (Value::Null | Value::Bool(false), Value::Null) => None,
+            (_, sorted) => Some(!sorted.is_null()),
+        };
+        for list in [&entry["fields"], &entry["field_keys"]] {
+            for (field, mark) in list.as_object().into_iter().flatten() {
+                if let Some(sorted) = marked(mark) {
                     keys.push(KeyRead {
                         schema: schema.clone(),
                         key: field.clone(),
-                        hash,
+                        sorted,
+                        hash: field_probe(entry, field),
                     });
                 }
             }
@@ -148,9 +167,10 @@ pub(crate) fn read_each(
         let reads: Vec<Value> = chunk
             .iter()
             .map(|k| {
-                let range = match &k.hash {
-                    Some(hash) => json!({ "hash": hash }),
-                    None => json!({}),
+                let range = if k.sorted {
+                    json!({})
+                } else {
+                    json!({ "hash": k.hash })
                 };
                 json!({ "schema": k.schema, "via": k.key, "range": range,
                         "limit": 1, "keys_only": true })
@@ -200,13 +220,13 @@ pub(crate) fn describe(app: &str, refused: &[(KeyRead, String)]) -> String {
         shown.push(format!("and {} more", refused.len() - shown.len()));
     }
     format!(
-        "{app}: the node refuses {} of the app's reads through an alternate key: {}",
+        "{app}: the node refuses {} of the app's reads through a marked field: {}",
         refused.len(),
         shown.join("; ")
     )
 }
 
-/// `lastdb app status --check`: every alternate key the manifest declares is served.
+/// `lastdb app status --check`: every field the manifest marks as a key is served.
 pub(crate) fn check(root: &Path, home: &Path, receipt: &ManagedReceipt) -> Result<(), String> {
     let keys = declared(root, receipt)?;
     if keys.is_empty() {

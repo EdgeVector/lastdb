@@ -16,6 +16,6 @@ mod value;
 
 pub use attachments::FileSection;
 pub use key::{canonical_record_key, canonical_record_key_from_joined, key_value};
-pub use read::{read_alternates, read_revision, read_revision_and_creator};
+pub use read::{read_revision, read_revision_and_creator};
 pub use validate::check_shared_record_size;
-pub use value::{decode_record_value, resolve_alternates, Alternates, DecodedRecord};
+pub use value::{decode_record_value, DecodedRecord};

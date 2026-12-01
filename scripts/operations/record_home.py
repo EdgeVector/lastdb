@@ -17,7 +17,7 @@ import v1_records as v1  # noqa: E402
 import record_app_api, record_inline_files, record_named_databases, record_runs  # noqa: E401,E402
 import record_app_api_databases, record_commit_log  # noqa: E401,E402
 from record_runs import (  # noqa: E402
-    FIELDS, RANGED, definition, held, ids, ledger, listed_hashes, refused, require, system_seed,
+    BY_BUCKET, FIELDS, definition, held, ids, ledger, listed_hashes, refused, require, system_seed,
 )
 
 # Long enough that a record rewritten at three quarters of its age is still
@@ -27,22 +27,20 @@ TTL_SECONDS = 20
 
 def install(node):
     for name, ranged in [("RecordById", False), ("RecordByBucket", True), ("RecordTtl", False)]:
-        alternates = {"by_bucket": RANGED} if name == "RecordById" else {}
-        system_seed(node, definition(name, "HashRange" if ranged else "Hash", FIELDS, alternates))
+        marks = BY_BUCKET if name == "RecordById" else None
+        system_seed(node, definition(name, "HashRange" if ranged else "Hash", FIELDS, field_keys=marks))
 
 
 # RecordByBucket stores a range under one hash. A hash-only selector is that range, not one key.
 HASH_RANGE_SCHEMAS = {"RecordByBucket"}
 
 
-def mutate(node, schema, key, values, operation="replace", expected=None, alternates=None):
+def mutate(node, schema, key, values, operation="replace", expected=None):
     """Return the revision /v1/write reported. Create does not read first."""
     item_key = v1.key_input(key)
-    if alternates is None and schema == "RecordById" and values:
-        alternates = {"by_bucket": {"hash": values["bucket"], "range": values["id"]}}
     revision = expected.get("revision") if isinstance(expected, dict) and expected.get("type") == "revision" else None
     if operation == "create":
-        item = v1.create_item(schema, item_key, values, alternates=alternates)
+        item = v1.create_item(schema, item_key, values)
         return v1.write_items(node, [item])["revisions"][0]
     if operation == "delete":
         item = {"schema": schema, "op": "delete", "key": item_key}
@@ -50,8 +48,6 @@ def mutate(node, schema, key, values, operation="replace", expected=None, altern
             item["revision"] = revision
         return v1.commit(node, [item])[0]
     item = {"schema": schema, "op": "replace", "key": item_key, "record": values}
-    if alternates:
-        item["alternates"] = alternates
     if revision:
         item["revision"] = revision
     return v1.commit(node, [item])[0]
@@ -142,57 +138,17 @@ def hash_records(node, cli):
         mutate(node, "RecordById", {"hash": key}, {"id": key, "bucket": "b9", "value": key}, "create")
     rows = query(node, "RecordById", {"HashRangeKeys": [["one", ""], ["two", ""], ["missing", ""]]})
     require(sorted(ids(rows)) == ["one", "two"], "a batch read by key returned other records")
-    external = {"by_bucket": {"hash": "external-alias", "range": "unrelated"}}
-    mutate(node, "RecordById", {"hash": "external-key"}, {}, "create", alternates=external)
-    row = query(node, "RecordById", {"HashKey": "external-key"})[0]
-    require(held(row["record"]) == {}, "an empty record did not stay empty")
-    mutate(node, "RecordById", {"hash": "external-key"}, {"value": "standalone"}, alternates=external)
-    row = query(node, "RecordById", {"HashKey": "external-alias"}, key_name="by_bucket")[0]
-    require(row["key"]["hash"] == "external-key" and held(row["record"]) == {"value": "standalone"},
-            "independent primary/alternate addresses required payload key fields")
-    external_boundaries(node, external)
     print("Hash records: create, replacement, alternate range and hash changes, authorship passed", flush=True)
     print("A fresh home sets both authors on create. A later replace keeps created_by, including when the alternate hash changes.", flush=True)
 
 
-def external_boundaries(node, external):
-    mutate(node, "RecordById", {"hash": "external-key-2"}, {}, "create", alternates=external)
-    other = {"by_bucket": {"hash": "external-alias", "range": "unrelated\0tail"}}
-    mutate(node, "RecordById", {"hash": "external-key-nul"}, {"value": "nul"}, "create", alternates=other)
-    found, cursor = [], None
-    for _ in range(4):
-        read = v1.point("RecordById", {"hash": "external-alias", "range": "unrelated"},
-                        via="by_bucket", limit=1, cursor=cursor)
-        page = v1.read_items(node, [read])[0]
-        found.extend(row["key"]["hash"] for row in page["records"])
-        cursor = page.get("next_cursor")
-        if cursor is None:
-            break
-    require(sorted(found) == ["external-key", "external-key-2"] and cursor is None,
-            "duplicate alternate continuation included a different range or lost a primary")
-    rows = query(node, "RecordById", {"HashRangeKey": other["by_bucket"]}, key_name="by_bucket")
-    require(len(rows) == 1 and rows[0]["key"]["hash"] == "external-key-nul", "NUL range exact read differs")
-    v1.commit(node, [{"schema": "RecordById", "op": "delete", "key": {"hash": name}}
-                     for name in ("external-key", "external-key-2", "external-key-nul")])
-
-
-def wide_empty_record_erasure(node):
-    schema = "RecordWideEmpty"
-    system_seed(node, definition(schema, "Hash", [], {"by_alias": {"kind": "hash"}}))
-    key, aliases = {"hash": "k" * 65_000}, {"by_alias": {"hash": "wide-empty"}}
-    created = mutate(node, schema, key, {}, "create", alternates=aliases)
-    v1.write_items(node, [v1.delete_item(schema, key, created)])
-    page = v1.read_items(node, [v1.point(schema, {"hash": "wide-empty"}, via="by_alias")])[0]
-    require(page["records"] == [], "wide empty record retained its alternate after delete")
-    print("Wide empty record: complete-address delete passed", flush=True)
-
-
 def alternate_keys(node):
-    lookup = lambda selector: query(node, "RecordById", selector, key_name="by_bucket")
-    require(ids(lookup({"HashRangeKey": {"hash": "b1", "range": "one"}})) == ["one"], "the alternate key did not find its record")
+    lookup = lambda selector: query(node, "RecordById", selector, key_name="bucket")
+    under = lambda bucket: lookup({"HashRangePrefix": {"hash": bucket, "prefix": ["one"]}})
+    require(ids(under("b1")) == ["one"], "the alternate key did not find its record")
     mutate(node, "RecordById", {"hash": "one"}, {"id": "one", "bucket": "b2", "value": "v2"})
-    require(lookup({"HashRangeKey": {"hash": "b1", "range": "one"}}) == [], "the old alternate entry still resolves")
-    rows = lookup({"HashRangeRange": {"hash": "b2", "start": "a", "end": "z"}})
+    require(under("b1") == [], "the old alternate entry still resolves")
+    rows = lookup({"HashRangeRange": {"hash": "b2", "start": ["a"], "end": ["z"]}})
     require(ids(rows) == ["one"] and rows[0]["record"]["value"] == "v2", "the new alternate entry lost its record")
     require(sorted(ids(lookup({"HashKey": "b9"}))) == ["three", "two"], "the alternate hash read returned other records")
     print("Alternate keys: read, move on update, range read passed", flush=True)
@@ -240,7 +196,7 @@ def deletes(node):
     request = v1.delete_item("RecordById", {"hash": "four"}, revision)
     first = v1.write_items(node, [request])["revisions"][0]
     require(absent(node, "four"), "a deleted record still reads")
-    require(sorted(ids(query(node, "RecordById", {"HashKey": "b9"}, key_name="by_bucket")))
+    require(sorted(ids(query(node, "RecordById", {"HashKey": "b9"}, key_name="bucket")))
             == ["three", "two"], "a deleted alternate entry still resolves")
     require(isinstance(first, str) and first, "a delete did not report a revision")
     refused(lambda: v1.write_items(node, [request]), "HTTP 409")
@@ -249,7 +205,7 @@ def deletes(node):
     refused(lambda: v1.write_items(node, [request]), "HTTP 409")
     fresh = v1.create_item(
         "RecordById", {"hash": "five"}, {"id": "five", "bucket": "b9", "value": "five"},
-        alternates={"by_bucket": {"hash": "b9", "range": "five"}})
+)
     refused(lambda: v1.write_items(node, [request, fresh]), "HTTP 409")
     require(absent(node, "five"), "a refused batch published its other record")
     accepted = v1.write_items(node, [fresh])
@@ -345,7 +301,6 @@ def main():
         require(marker_format(marker) == HOME_FORMAT, f"the new home is not format {HOME_FORMAT}: " + repr(marker))
         install(node)
         hash_records(node, args.cli.resolve(strict=True))
-        wide_empty_record_erasure(node)
         alternate_keys(node)
         range_records(node)
         preconditions(node)
@@ -365,8 +320,7 @@ def main():
             read=lambda key: next((held(r["record"]) for r in query(node, "RecordById", {"HashKey": key})), None))
         current = query(node, "RecordById", {"HashKey": "four"})[0]["revision"]
         retry = v1.replace_item(
-            "RecordById", {"hash": "four"}, {"id": "four", "bucket": "b5"}, current,
-            alternates={"by_bucket": {"hash": "b5", "range": "four"}})
+            "RecordById", {"hash": "four"}, {"id": "four", "bucket": "b5"}, current)
         acknowledged = v1.write_items(node, [retry])["revisions"][0]
         record_named_databases.prepare(node, args.cli.resolve(strict=True), output)
         record_app_api.named_database(node, "work")

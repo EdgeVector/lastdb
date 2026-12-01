@@ -12,6 +12,14 @@ pub(crate) enum CloudAccountCommand {
 }
 
 #[derive(Subcommand, Debug)]
+pub(crate) enum CloudCommand {
+    #[command(flatten)]
+    Backup(BackupCommand),
+    #[command(flatten)]
+    Account(CloudAccountCommand),
+}
+
+#[derive(Subcommand, Debug)]
 pub(crate) enum CloudPaymentCommand {
     /// Query current cloud subscription status without exposing customer details.
     Status {
@@ -106,7 +114,7 @@ pub(crate) struct BackupRestoreArgs {
     /// command finds every device stream on the relay by itself.
     #[arg(long, required = true)]
     pub(crate) recovery_phrase_stdin: bool,
-    /// Relay origin. Falls back to `LASTDB_RELAY_URL`, then the Exemem API in the saved cloud credentials under `--data-dir` when that is given.
+    /// Relay origin. Falls back to `LASTDB_RELAY_URL`, then the LastDB Cloud API in the saved cloud credentials under `--data-dir` when that is given.
     #[arg(long)]
     pub(crate) relay_url: Option<String>,
     /// A home that does not exist yet. It signs on a new device stream.

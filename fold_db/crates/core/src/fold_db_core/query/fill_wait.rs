@@ -13,7 +13,7 @@
 
 use super::QueryExecutor;
 use crate::schema::types::{Query, SchemaError};
-use lastdb_model::field_key_id::alternate_field_key_id;
+use lastdb_model::field_key_id::schema_key_id;
 use std::time::{Duration, Instant};
 
 /// The longest a read waits for a fill.
@@ -52,17 +52,8 @@ impl QueryExecutor {
             let schema = self
                 .schema_manager
                 .get_schema_metadata(&query.schema_name)?;
-            let declared = schema.filter(|schema| {
-                let keys = schema.record_keys.as_ref();
-                keys.is_some_and(|keys| keys.alternates.contains_key(name))
-            });
-            let Some(schema) = declared else {
-                return Ok(epoch);
-            };
-            if fills
-                .state(&alternate_field_key_id(&schema, name))
-                .is_none()
-            {
+            let id = schema.and_then(|schema| schema_key_id(&schema, name));
+            if id.is_none_or(|id| fills.state(&id).is_none()) {
                 return Ok(epoch);
             }
             let left = FILL_WAIT.saturating_sub(started.elapsed());

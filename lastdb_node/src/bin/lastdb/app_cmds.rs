@@ -28,7 +28,7 @@ fn parse_catalog_env(raw: Option<&str>) -> Result<Option<Environment>, String> {
         .transpose()
 }
 
-fn pin_app_env(home: &Path, env_flag: Option<&str>) -> Result<(), String> {
+pub(crate) fn pin_app_env(home: &Path, env_flag: Option<&str>) -> Result<(), String> {
     if let Some(env) = parse_catalog_env(env_flag)? {
         lastdb_node::profile::endpoints::set_home_environment(env);
     }
@@ -291,6 +291,24 @@ fn install_apps(
     app_ids: &[String],
     src: &CatalogSource,
 ) -> Result<(), String> {
+    let results = install_selected(
+        home,
+        (accept_install, accept_publisher),
+        inactive,
+        app_ids,
+        src,
+    )?;
+    print_pretty_json(&results);
+    host::install_poll()
+}
+
+pub(crate) fn install_selected(
+    home: &Path,
+    (accept_install, accept_publisher): (bool, Option<&str>),
+    inactive: bool,
+    app_ids: &[String],
+    src: &CatalogSource,
+) -> Result<Vec<host::ManagedReceipt>, String> {
     lifecycle::one_app_for_publisher(accept_publisher, app_ids.len())?;
     let env_override = parse_catalog_env(src.env.as_deref())?;
     let ch = src.channel.as_deref().unwrap_or(registry::DEFAULT_CHANNEL);
@@ -347,6 +365,5 @@ fn install_apps(
             accept_publisher,
         )?);
     }
-    print_pretty_json(&results);
-    host::install_poll()
+    Ok(results)
 }

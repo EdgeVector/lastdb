@@ -52,7 +52,7 @@ One hazard existed on main before this change: a home with cloud credentials wro
 3. It saves the exact signed entries before sending. A retry sends the same bytes.
 4. The relay acknowledges. The node trims the spool and deletes the saved entries.
 
-The spool body already carries a record's alternate keys, its file, inline files and schema changes. Nothing is added for those.
+The spool body already carries a record's file, inline files and schema changes. Nothing is added for those. (An older body also carried a record's app-sent alternate keys, in an `alternates` member: a reader ignores it, and a new body does not write it.)
 
 ### An entry from another device
 

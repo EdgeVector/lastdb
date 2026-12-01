@@ -147,7 +147,6 @@ pub mod record_replacement {
     pub struct RecordTarget {
         pub schema: String,
         pub key: KeyValue,
-        pub alternates: BTreeMap<String, Option<KeyValue>>,
     }
 
     impl RecordTarget {
@@ -158,26 +157,6 @@ pub mod record_replacement {
             }
             def.primary
                 .validate_coordinates(self.key.hash.as_deref(), self.key.range.as_deref())?;
-            // LastDB computes a key defined by fields; a target names the others.
-            // A value for a name the schema does not declare (a named key it
-            // removed) is not compared: the store drops it.
-            let sent = |name: &String| def.alternates.get(name).is_some_and(|k| k.fields.is_none());
-            let declared = def.alternates.keys().filter(|name| sent(name));
-            if declared.ne(self.alternates.keys().filter(|name| sent(name))) {
-                return Err("supply exactly every declared alternate key".into());
-            }
-            for (name, key) in &self.alternates {
-                let Some(declared) = def.alternates.get(name).filter(|k| k.fields.is_none()) else {
-                    continue;
-                };
-                match key {
-                    Some(k) => {
-                        declared.validate_coordinates(k.hash.as_deref(), k.range.as_deref())?;
-                    }
-                    None if declared.allow_absent => {}
-                    None => return Err(format!("alternate {name} requires an address")),
-                }
-            }
             Ok(())
         }
     }

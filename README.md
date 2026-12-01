@@ -1,6 +1,6 @@
 # LastDB
 
-Use one schema with named alternate keys when several keys must find the same records.
+Use one schema with fields marked as alternate keys when several keys must find the same records.
 Keep canonical field definition reuse separate from mutable record values.
 Existing homes move by a copy into a fresh home, not by an in-place conversion.
 
@@ -29,6 +29,28 @@ existing installs and scripts; user-facing product copy should say LastDB.
 
 Migrated from four separate repos on **2026-05-13**. Mini-only cutover
 deleted the desktop node on **2026-07-12**.
+
+## Install on an Apple Silicon Mac
+
+With Homebrew on your PATH, run this as your login user:
+
+```sh
+brew install edgevector/lastdb/lastdb && lastdb setup --non-interactive --json
+```
+
+A successful result has `ready: true` and the running daemon build in
+`database.build`. Use `lastdb app list` to discover compatible apps. To install
+one, use its name from the first column. For example:
+
+```sh
+lastdb setup --app lastsecrets --non-interactive --json
+```
+
+Selecting an app authorizes its signed listing's install steps. Each app declares
+its own requirements and checks. The result includes the selected app's exact
+revision. On failure the exit status is nonzero and `error.stage` and
+`error.detail` explain where setup stopped. If the app needs a dependency,
+install it and repeat the same command. A running database can be reused.
 
 ## Layout
 
@@ -222,17 +244,21 @@ the records.
 [App SDK sharing guide](lastdb_app_sdk/README.md#set-up-sharing-with-people)
 
 Personal and shared databases sync through signed log (AcceptEntry) and a
-grant-gating relay. The personal database is sealed: the relay stores the
+grant-gating relay. Connect a home with `lastdb cloud connect --env prod`
+(`--dev` selects DEV). `lastdb cloud restore`, `lastdb cloud snapshot`, and
+`lastdb cloud reclaim` manage restore and relay checkpoints; the equivalent
+`lastdb backup` commands remain available for existing scripts and guidance.
+The personal database is sealed: the relay stores the
 streams of every device of the owner and cannot read them, and a new device
 or a restore needs only the recovery phrase
-(`lastdb backup restore --recovery-phrase-stdin`). Each write goes into the
+(`lastdb cloud restore --recovery-phrase-stdin`). Each write goes into the
 spool of accepted writes, is signed as the next entry of its device's stream,
 and is applied on the other devices by the store's last-writer stamp, so the
 later edit wins. A snapshot of the store's own files, named by a signed
 `snapshot` entry, is the checkpoint: a restore installs the newest one and
-reads only the entries after it (`lastdb backup snapshot` takes one now). The
+reads only the entries after it (`lastdb cloud snapshot` takes one now). The
 relay keeps one snapshot, the entries after it and the files they name: after
-each snapshot the node sweeps every other stored file (`lastdb backup reclaim`
+each snapshot the node sweeps every other stored file (`lastdb cloud reclaim`
 sweeps now). See the
 [home on disk](docs/home-format.md),
 [personal database design](docs/designs/personal-database-signed-log.md),

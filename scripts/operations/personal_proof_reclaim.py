@@ -54,7 +54,7 @@ from personal_proof_nodes import ALPHA, ENVELOPE_OVERHEAD, FIELDS, Device, Relay
 from personal_proof_reconcile import get_blob, read_stream, uploaded
 from personal_proof_status import reclaim_now, status_lines, storage_line, swept
 from personal_proof_trim import relay_post
-from record_runs import RANGED, definition, require, system_seed
+from record_runs import definition, require, system_seed
 import v1_records as v1
 
 SWEEP = "proofmarkersweep"
@@ -66,17 +66,16 @@ FILES, FILE_BYTES = 2, 120_000
 # a manifest may differ by between two rounds.
 SLACK_BYTES = 64 * 1024
 SYNC_SECONDS = 300
-GROUP = "grp-s"
+# Each record has an entry under the alternate key of its `id` field, so the reclaim releases entries too.
+MARKS = {"id": {"alternate_key": True}}
 
 
 def record(key, text, file=None):
-    return v1.create_item(SWEEP, {"hash": key}, {"id": key, "note": text},
-                          alternates={"by_group": {"hash": GROUP, "range": key}}, file=file)
+    return v1.create_item(SWEEP, {"hash": key}, {"id": key, "note": text}, file=file)
 
 
 def replace(key, text):
-    return {"schema": SWEEP, "op": "replace", "key": {"hash": key}, "record": {"id": key, "note": text},
-            "alternates": {"by_group": {"hash": GROUP, "range": key}}}
+    return {"schema": SWEEP, "op": "replace", "key": {"hash": key}, "record": {"id": key, "note": text}}
 
 
 def remove(key):
@@ -316,7 +315,7 @@ def cloud_rounds(relay, writer, others, phrase, out, rounds=ROUNDS):
     source = out / "sweep-files"
     source.mkdir(mode=0o700, exist_ok=True)
     if not writer.has_schema(SWEEP):
-        system_seed(writer.node, definition(SWEEP, "Hash", FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
+        system_seed(writer.node, definition(SWEEP, "Hash", FIELDS, description_prefix="Personal proof ", field_keys=MARKS))
     devices, measured = (writer, *others), []
     for number in range(1, rounds + 1):
         expected = write_round(writer, others[0], source, number)

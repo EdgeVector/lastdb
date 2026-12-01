@@ -2,7 +2,7 @@
 //!
 //! `GET /api/schemas` and `GET /api/schema/<name>` show, for a schema that has
 //! alternate keys, `key_states`: one entry for each name a read can give in
-//! `via` (a marked field, or a named key). A key is `ready`, or `filling`
+//! `via` (a marked field). A key is `ready`, or `filling`
 //! with `records_done` and `records_total` while LastDB computes it from the
 //! records the schema held when the key was added or changed. A read through
 //! a filling key waits for the fill. Nothing is pushed: an app that wants to

@@ -32,13 +32,16 @@ fn encode_alternates(
         let before = change.before.as_ref().filter(|record| record.is_live());
         let after = change.after.is_live().then_some(&change.after);
         for (name, def) in &defs.alternates {
+            let Some(key) = def.fields.as_ref() else {
+                continue;
+            };
             let old = before.and_then(|record| record.alternate_address(schema, name));
             let new = after.and_then(|record| record.alternate_address(schema, name));
             let (old, new) = (old.as_ref(), new.as_ref());
             if old == new {
                 continue;
             }
-            let field_key = alternate_field_key_id(schema, name);
+            let field_key = alternate_field_key_id(&schema.name, name, key);
             let codec = FieldKeyCodec::from_node_key(
                 node_key,
                 &field_key,
@@ -81,7 +84,11 @@ pub(super) fn alternate_row(
         .alternates
         .get(name)
         .ok_or_else(|| inv("alternate key is not declared"))?;
-    let field_key = alternate_field_key_id(schema, name);
+    let key = def
+        .fields
+        .as_ref()
+        .ok_or_else(|| inv("alternate key is not declared"))?;
+    let field_key = alternate_field_key_id(&schema.name, name, key);
     let codec =
         FieldKeyCodec::from_node_key(node_key, &field_key, def.range_profile().map_err(inv)?);
     let key = AlternateAddress::new(&codec, &field_key, matched, primary)?.encoded;

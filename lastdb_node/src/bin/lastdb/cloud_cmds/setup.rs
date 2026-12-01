@@ -31,7 +31,7 @@ fn resolve_connect_env(args: &BackupConnectArgs) -> Result<Environment, String> 
         (true, None) | (false, Some("dev")) => Some(Environment::Dev),
         (false, Some("prod")) => Some(Environment::Prod),
         (false, None) => None,
-        _ => return Err("native backup connect requires --env <dev|prod> or --dev".into()),
+        _ => return Err("cloud connect requires --env <dev|prod> or --dev".into()),
     };
     cli_env
         .or_else(Environment::explicit_from_env)
@@ -39,7 +39,7 @@ fn resolve_connect_env(args: &BackupConnectArgs) -> Result<Environment, String> 
             if args.existing {
                 "existing connection requires --env <dev|prod> or LASTDB_ENV".into()
             } else {
-                "native backup connect requires --env <dev|prod>, --dev, or LASTDB_ENV".into()
+                "cloud connect requires --env <dev|prod>, --dev, or LASTDB_ENV".into()
             }
         })
 }
@@ -66,7 +66,7 @@ pub(super) fn run_connect(
         );
     }
     if args.api_key_stdin || args.expected_user_hash.is_some() {
-        return Err("native backup connect requires --env <dev|prod> or --dev".into());
+        return Err("cloud connect requires --env <dev|prod> or --dev".into());
     }
     let env = resolve_connect_env(args)?;
     let home = lastdb_node::host::resolve_home(data_dir)?;

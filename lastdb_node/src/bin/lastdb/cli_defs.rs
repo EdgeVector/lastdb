@@ -142,10 +142,14 @@ pub(super) struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub(super) enum Command {
+    /// Start or reuse your local database. Optionally install a signed registry app.
+    Setup(crate::setup::SetupArgs),
+    /// Compatibility spelling for cloud backup and recovery commands.
     #[command(subcommand)]
     Backup(BackupCommand),
+    /// Connect to LastDB Cloud, manage backups, and handle billing and developer keys.
     #[command(subcommand)]
-    Cloud(CloudAccountCommand),
+    Cloud(CloudCommand),
     #[command(subcommand)]
     Share(ShareCommand),
     #[command(subcommand)]
@@ -321,7 +325,9 @@ pub(crate) enum AppCommand {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum BackupCommand {
+    /// Connect this home to LastDB Cloud using its node identity.
     Connect(BackupConnectArgs),
+    /// Restore your personal database into a new home using its recovery phrase.
     Restore(BackupRestoreArgs),
     /// Take a snapshot of a database of this node now and name it on the relay. The node
     /// asks what its key may do in that database, and refuses where it may not publish one.

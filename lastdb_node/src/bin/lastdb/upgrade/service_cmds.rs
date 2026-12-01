@@ -93,7 +93,7 @@ fn map_stage(e: &stage::StageError) -> Outcome {
 
 /// Make `~/.local/bin/lastdb` a link to `<home>/current/lastdb`. A regular file there is
 /// left alone.
-fn link_cli(home: &Path) -> Result<(), String> {
+pub(super) fn link_cli(home: &Path) -> Result<(), String> {
     let bin = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is required")?).join(".local/bin");
     fs::create_dir_all(&bin).map_err(|e| format!("cannot create {}: {e}", bin.display()))?;
     let link = bin.join("lastdb");
@@ -111,7 +111,7 @@ fn link_cli(home: &Path) -> Result<(), String> {
 
 /// The hourly update check: on macOS the app-registry LaunchAgent, which also runs
 /// `lastdb upgrade --auto`; on Linux a systemd user timer.
-fn install_update_check(home: &Path) -> Result<(), String> {
+pub(super) fn install_update_check(home: &Path) -> Result<(), String> {
     if service::is_mac() {
         return crate::app_registry_index::managed::install_poll();
     }
@@ -140,7 +140,7 @@ fn install_update_check(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn install(paths: &Paths) -> Result<Outcome, String> {
+pub(super) fn install(paths: &Paths) -> Result<Outcome, String> {
     let home = &paths.home;
     let (mut cfg, _) = Config::load(paths)?;
     let label = cfg
@@ -185,17 +185,9 @@ fn install(paths: &Paths) -> Result<Outcome, String> {
     link_cli(home)?;
     note("starting the service");
     service::start(&label)?;
-    let socket = paths.socket();
-    let up = poll(Duration::from_secs(120), Duration::from_secs(2), || {
-        if daemon::health_ok(&socket) {
-            Ok(())
-        } else {
-            Err("the daemon does not answer /health".to_string())
-        }
-    });
-    if let Err(e) = up {
+    if let Err(e) = wait_ready(paths) {
         return Ok(Outcome::needs_human(format!(
-            "the service {label} started but {e}. See {}/logs. Nothing was removed.",
+            "the service {label} started but {e}. See {}/logs.",
             home.display()
         )));
     }
@@ -205,6 +197,15 @@ fn install(paths: &Paths) -> Result<Outcome, String> {
         staged.version,
         home.display()
     )))
+}
+
+pub(super) fn wait_ready(paths: &Paths) -> Result<(), String> {
+    let socket = paths.socket();
+    poll(Duration::from_secs(120), Duration::from_secs(2), || {
+        daemon::health_ok(&socket)
+            .then_some(())
+            .ok_or_else(|| "the daemon does not answer /health".to_string())
+    })
 }
 
 fn adopt(paths: &Paths, label: &str, accept_behind: bool) -> Result<Outcome, String> {

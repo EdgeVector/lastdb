@@ -1,7 +1,7 @@
 //! The accepted body inside a sealed entry, and the change it describes.
 //!
 //! Each commit is recorded in its sealed entry as one canonical JSON body: a
-//! record write with its alternate keys, its file and/or inline file, or a
+//! record write with its file and/or inline file, or a
 //! schema put or drop. A receiving device opens the envelope and reads that
 //! body here.
 
@@ -67,7 +67,6 @@ pub(crate) fn classify(body: &AcceptedBody) -> Result<Change, String> {
 fn schema_change(body: &AcceptedBody) -> Result<SchemaChange, String> {
     if body.key.is_some()
         || body.fields.is_some()
-        || body.alternates.is_some()
         || body.file.is_some()
         || body.inline_file.is_some()
         || body.definition_id.is_some()
@@ -98,7 +97,6 @@ fn record_change(body: &AcceptedBody) -> Result<RecordChange, String> {
     }
     let key = body.key.as_deref().ok_or(BAD)?.clone();
     let fields = body.fields.as_deref().ok_or(BAD)?.clone();
-    let alternates = body.alternates.as_deref().ok_or(BAD)?.clone();
     let action = match body.action.as_ref() {
         "create" => MutationType::Create,
         "replace" => MutationType::Replace,
@@ -115,7 +113,6 @@ fn record_change(body: &AcceptedBody) -> Result<RecordChange, String> {
     let target = RecordTarget {
         schema: body.schema.to_string(),
         key,
-        alternates,
     };
     let mut mutation = Mutation::with_uuid(
         body.mutation_id.to_string(),

@@ -34,8 +34,8 @@ async fn start(
 }
 
 /// The startup step of the one database `database_id`, right after its store opened for the
-/// first time on the snapshot that [`catch_up::prepare_join`] installed: adopt the snapshot,
-/// and wait for the lookups. The node serves, and nothing reached this store yet.
+/// first time on the snapshot that [`catch_up::prepare_join`] installed: adopt the snapshot.
+/// The node serves, and nothing reached this store yet.
 pub(in crate::log_sync) async fn start_joined(
     host: &Host,
     client: &RelayClient,

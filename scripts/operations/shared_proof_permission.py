@@ -4,9 +4,7 @@ The list of databases names, for each database, whether a call that names no dat
 (`default`) and what `mutation_log::admit` lets this node's key do there now (`may`). A grant call, a
 link, a snapshot request and a schema change (`declare_schema`: a schema placed in the database, which
 the node signs on its own stream) are served on any database where the key may do them and refused
-where it may not, with a reason that names the key. An alternate key is not one of them: it is a
-sidecar of this device, never signed and never uploaded, so `PUT /v1/x/alternate-keys` asks no
-permission of the database and answers 200 for a key that may only read. One refusal is about data: a link
+where it may not, with a reason that names the key. One refusal is about data: a link
 carries the key that seals the content of the database, and a key that comes from the node seed alone
 is not given to another node. This step asks the same calls of a database with no grants (the
 default one), of a shared database the node owns and of one it received, and prints them side by side.
@@ -16,7 +14,6 @@ import time
 
 from record_runs import definition, require
 from shared_proof_admin import call
-from shared_proof_reads import ALL as KEY, NAME as KEY_NAME, PATH as KEYS_PATH, SCHEMA as KEYED
 
 ALL = ("read", "write", "propose", "attach_files", "grant", "snapshot", "cleanup")
 MAY_NOT_SHARE = "this node's key may not share this database"
@@ -82,13 +79,8 @@ def one_case(node, database, label, grantee, schema):
         declared = 200
     else:
         declared = refused(node, 403, MAY_NOT_CHANGE_SCHEMAS, **declare)
-    # An alternate key is local to this device. No permission of the database is asked: the same
-    # declaration step 12b made is sent again by every key, the one that may only read too.
-    keyed, reply = node.post(KEYS_PATH, {"schema": KEYED, "database": database, "keys": {KEY_NAME: KEY}}, method="PUT")
-    require(keyed == 200, f"{label}: an alternate-key declaration answered HTTP {keyed} {reply!r}")
     return {"node": node.name, "default": row["default"], "role": row.get("role"), "may": may,
-            "grant": granted, "link": linked, "snapshot": snapshot, "declare_schema": declared,
-            "alternate_key": keyed}
+            "grant": granted, "link": linked, "snapshot": snapshot, "declare_schema": declared}
 
 
 def prove_permission(pub, reader, default):
@@ -113,12 +105,10 @@ def prove_permission(pub, reader, default):
     require(status == 404, f"a snapshot request for a database the node does not hold: HTTP {status} {reply!r}")
     print("14. the list and the sharing calls by permission (expected: each call is served where the list says "
           "this key may and refused with HTTP 403 where it may not; a link of the default database is HTTP 409, "
-          "because its content key comes from the node seed alone; an alternate key is local to the device, "
-          "asks no permission and is HTTP 200 for every key):", flush=True)
+          "because its content key comes from the node seed alone):", flush=True)
     for label, row in rows.items():
         held = ",".join(name for name in ALL if row["may"][name])
         print(f"  {label:<14} on {row['node']:<12} default {row['default']!s:<5} role {row['role']!s:<5} may [{held}]; "
               f"grant {row['grant']}, link {row['link']}, snapshot {row['snapshot']}, "
-              f"schema declaration (declare_schema) {row['declare_schema']}, "
-              f"alternate-key declaration {row['alternate_key']}", flush=True)
+              f"schema declaration (declare_schema) {row['declare_schema']}", flush=True)
     return rows

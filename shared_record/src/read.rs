@@ -30,17 +30,6 @@ pub async fn read_revision_and_creator(
         .map(|stored| (stored.revision, stored.created_by)))
 }
 
-/// Live alternate keys at `record_key`, or `None` when absent.
-pub async fn read_alternates(
-    store: &FoldDB,
-    namespace: &str,
-    record_key: &str,
-) -> Result<Option<crate::value::Alternates>, String> {
-    Ok(read_stored(store, namespace, record_key)
-        .await?
-        .map(|stored| stored.alternates))
-}
-
 async fn read_stored(
     store: &FoldDB,
     namespace: &str,
@@ -73,7 +62,6 @@ async fn read_at(
     let found = rows.next().map(|record| Stored {
         revision: record.revision,
         created_by: record.created_by,
-        alternates: record.alternates,
     });
     if rows.next().is_some() {
         return Err(format!(

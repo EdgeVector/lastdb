@@ -69,7 +69,6 @@ fn format_row(key: &KeyValue, record: Record, compact: bool) -> Value {
     if let Some(updated_by) = record.updated_by {
         row.insert("updated_by".into(), Value::String(updated_by));
     }
-    row.insert("alternates".into(), json!(record.alternates));
     row.insert(
         "fields".into(),
         Value::Object(record.fields.into_iter().collect()),

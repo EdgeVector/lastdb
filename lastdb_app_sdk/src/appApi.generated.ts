@@ -119,7 +119,7 @@ export interface RangeFieldUntil {
   end: OrderValue[];
 }
 
-/** One of the range forms. The first three take text and serve the primary key and a named alternate key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms. */
+/** One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms. */
 export type Range = RangeAll | RangePrefix | RangeBounds | RangeSorted | RangeFieldPrefix | RangeFieldFrom | RangeFieldUntil;
 
 /** A read by one key. A keyed read accepts limit 0. The page default is 100. A limit above 1000 is capped at 1000 and is not rejected. The cursor is URL-safe base64 with no padding. */
@@ -127,7 +127,7 @@ export interface ReadByKey {
   database?: DatabaseName;
   schema: SchemaName;
   key: KeyInput;
-  /** The name of a named alternate key, or the name of a field marked as an alternate key or as sorted. Omit it to use the primary key. */
+  /** The name of a field marked as an alternate key or as sorted. Omit it to use the primary key. */
   via?: string;
   /** Page size. Omit it for 100. Values above 1000 are capped at 1000. Integer. Minimum 0. */
   limit?: number;
@@ -147,7 +147,7 @@ export interface ReadByRange {
   database?: DatabaseName;
   schema: SchemaName;
   range: Range;
-  /** The name of a named alternate key, or the name of a field marked as an alternate key or as sorted. Omit it to use the primary key. */
+  /** The name of a field marked as an alternate key or as sorted. Omit it to use the primary key. */
   via?: string;
   /** Page size. Omit it for 100. Values above 1000 are capped at 1000. Integer. Minimum 0. */
   limit?: number;
@@ -183,7 +183,7 @@ export interface ReadKeyList {
 export interface ReadWithoutKey {
   database?: DatabaseName;
   schema: SchemaName;
-  /** Alternate key name. With no key and no range the node returns invalid_request on this item. */
+  /** Name of a field marked as an alternate key or as sorted. With no key and no range the node returns invalid_request on this item. */
   via?: string;
   /** Page size. This form does not run a read. Integer. Minimum 0. */
   limit?: number;
@@ -288,14 +288,6 @@ export interface FileLink {
   media_type?: string;
 }
 
-/** An alternate address, or null to clear that alternate on create or replace. */
-export type AlternateValue = null | KeyInput;
-
-/** Named alternate key to its address. Names come from record_keys.alternates of the schema, so they are not listed here. A field marked as an alternate key or as sorted has no entry here: LastDB computes it from the record, and a write that names one is invalid_request. A delete must send an empty object or omit the field; the node loads the stored alternates. */
-export interface Alternates {
-  [key: string]: AlternateValue;
-}
-
 /** A create. It carries a record and no revision. A revision on a create is HTTP 400. A create may also link a file and an inline file by path. */
 export interface WriteCreate {
   database?: DatabaseName;
@@ -303,7 +295,6 @@ export interface WriteCreate {
   op: 'create';
   key: KeyInput;
   record: FieldValues;
-  alternates?: Alternates;
   file?: FileLink;
   inline_file?: FileLink;
   revision?: never;
@@ -316,7 +307,6 @@ export interface WriteReplace {
   op: 'replace';
   key: KeyInput;
   record: FieldValues;
-  alternates?: Alternates;
   revision: string;
   /** A path links that file. JSON null clears the record's file. Omitting the field keeps the record's file. */
   file?: null | FileLink;
@@ -324,15 +314,13 @@ export interface WriteReplace {
   inline_file?: null | FileLink;
 }
 
-/** A delete. It carries the revision it deletes, no record, no file, and no inline_file. alternates is omitted or empty. The node loads the stored alternates. A record, a file, an inline_file, or a non-empty alternates object is HTTP 400. */
+/** A delete. It carries the revision it deletes, no record, no file, and no inline_file. A record, a file, or an inline_file is HTTP 400. LastDB reads the stored record to find the entries to remove. */
 export interface WriteDelete {
   database?: DatabaseName;
   schema: SchemaName;
   op: 'delete';
   key: KeyInput;
   revision: string;
-  /** Omit this field or send an empty object. A non-empty object is HTTP 400. */
-  alternates?: { [key: string]: never };
   record?: never;
   file?: never;
   inline_file?: never;
@@ -362,51 +350,6 @@ export interface WriteResult {
   written: number;
   /** The new revision of each mutation, in request order. Minimum items 1. */
   revisions: string[];
-}
-
-/** Exactly one of literal or field. A literal is nonempty text without NUL. A field gives the text of that field's value: a nonempty string as written, a number in JSON form, or true or false. Null, an empty string, an array, an object, and text with NUL have no text. */
-export interface AlternateKeyHash {
-  literal?: string;
-  field?: string;
-}
-
-/** Exactly one of field or primary_range. order newest_first reads the field as a time: an RFC 3339 date-time with an offset, or an integer of milliseconds since 1970-01-01T00:00:00Z. Its text is 22 decimal digits, 10^22 - 1 - (nanoseconds since 1970 + 10^21), so the newest time sorts first. primary_range is the record's own primary range and needs a hash_range schema. */
-export interface AlternateKeyRangePart {
-  field?: string;
-  order?: 'newest_first';
-  primary_range?: boolean;
-}
-
-/** One alternate key computed from record fields. The range parts are joined by #. A key with no range parts has no range. A record without a value for a part gets no entry and is counted as missing, unless missing is omit. A hash or range longer than 1024 bytes has no value. */
-export interface AlternateKeyRecipe {
-  hash: AlternateKeyHash;
-  /** Maximum items 8. */
-  range?: AlternateKeyRangePart[];
-  missing?: 'omit';
-}
-
-export interface AlternateKeyStatus {
-  name: string;
-  definition: AlternateKeyRecipe;
-  /** A read through a building key is refused with the message alternate key building. */
-  state: 'building' | 'ready';
-  /** Records with an entry. Integer. Minimum 0. */
-  entries: number;
-  /** Records without an entry because a part has no value. Integer. Minimum 0. */
-  missing: number;
-}
-
-export interface AlternateKeysReply {
-  /** The schema's runtime name. */
-  schema: string;
-  keys: AlternateKeyStatus[];
-}
-
-/** The whole key set of one schema, at most 16 keys. A new or changed key builds; a key left out is removed. A key name follows the field name rules and is not primary. */
-export interface AlternateKeysRequest {
-  database?: DatabaseName;
-  schema: SchemaName;
-  keys: { [key: string]: AlternateKeyRecipe };
 }
 
 export interface ChangeEntry {

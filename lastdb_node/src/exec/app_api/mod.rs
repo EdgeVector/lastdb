@@ -10,7 +10,6 @@ use super::schema_routes::resolve_schema_name;
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::UdsResponse;
 
-mod alternate_keys;
 mod changes;
 mod database;
 mod databases;
@@ -25,7 +24,6 @@ mod write;
 mod write_file;
 mod write_signed;
 
-pub(in crate::exec) use alternate_keys::alternate_keys_route;
 pub(in crate::exec) use changes::changes_route;
 pub(in crate::exec) use database::{target, Target};
 pub(in crate::exec) use databases::databases_route;

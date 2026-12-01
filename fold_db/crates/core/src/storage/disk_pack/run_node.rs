@@ -12,10 +12,10 @@ use crate::storage::format::metadata::{
     initial_local_author, validate_local_author, LOCAL_AUTHOR_KEY,
 };
 use crate::storage::format::{
-    ALT_KEYS_DIR, ALT_KEYS_KEY_LABEL, CAS_KEY_LABEL, CREATION_INTENT, CURRENT_KEY_FORMAT_KEY,
-    CURRENT_KEY_FORMAT_VALUE, HOME_KEY_LABEL, LOCAL_DIR, MAIN_NAMESPACE, METADATA_NAMESPACE,
-    NODE_MARKER, RECORDS_COLLECTION, RECORD_NODE_BYTES, RECORD_PROFILE, RETIRED_SHARED_DIR,
-    RETIRED_SHARED_NODE_BYTES, STAGED_NODE_MARKER,
+    CAS_KEY_LABEL, CREATION_INTENT, CURRENT_KEY_FORMAT_KEY, CURRENT_KEY_FORMAT_VALUE,
+    HOME_KEY_LABEL, LOCAL_DIR, MAIN_NAMESPACE, METADATA_NAMESPACE, NODE_MARKER, RECORDS_COLLECTION,
+    RECORD_NODE_BYTES, RECORD_PROFILE, RETIRED_SHARED_DIR, RETIRED_SHARED_NODE_BYTES,
+    STAGED_NODE_MARKER,
 };
 use lastdb_model::field_key_codec::current_key_format;
 use lastdb_model::kind_partition::exact_prefix_bounds;
@@ -55,16 +55,12 @@ pub(in crate::storage) fn open_nofollow_read(path: &Path) -> std::io::Result<Fil
 
 /// True when nothing holds the store in the folder `data` open: no store of this process, and
 /// no other process. An open store holds an exclusive lock on the lock file of each of its
-/// homes (the records, the file blobs and the alternate-key sidecar) until its last handle
+/// homes (the records and the file blobs) until its last handle
 /// drops. That can be later than its shutdown: a step that runs beside the store (a cleanup
-/// step, the follower of its alternate keys) holds a handle until the step ends. This takes
+/// step) holds a handle until the step ends. This takes
 /// each lock and lets it go at once, so call it only when nothing opens the store meanwhile.
 pub fn store_is_released(data: &Path) -> std::io::Result<bool> {
-    let homes = [
-        data.join(RUN_DIR),
-        data.join(CAS_DIR),
-        data.join(LOCAL_DIR).join(ALT_KEYS_DIR),
-    ];
+    let homes = [data.join(RUN_DIR), data.join(CAS_DIR)];
     for home in homes {
         let lock = match open_nofollow_read(&home.join(LOCK)) {
             Ok(lock) => lock,
@@ -182,10 +178,6 @@ pub(in crate::storage) fn home_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u
 
 pub(in crate::storage) fn cas_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8; 32]> {
     derive_key(node_key, CAS_KEY_LABEL)
-}
-
-pub(in crate::storage) fn alt_keys_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8; 32]> {
-    derive_key(node_key, ALT_KEYS_KEY_LABEL)
 }
 
 fn derive_key(node_key: &[u8; 32], label: &[u8]) -> zeroize::Zeroizing<[u8; 32]> {
@@ -363,7 +355,6 @@ impl PackNamespacedStore {
             accepted,
             capture_author: std::sync::OnceLock::new(),
             local_file_refs_lock: Mutex::default(),
-            alt_keys_wake: Arc::default(),
             view: Arc::new(RwLock::new(view)),
             prepare_gate: Arc::default(),
             write_gate: Arc::default(),

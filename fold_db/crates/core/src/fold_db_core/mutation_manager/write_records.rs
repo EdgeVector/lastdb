@@ -1,6 +1,6 @@
 //! Batch resolution, pre-signing canonicalization/validation, and per-schema record staging.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use lastdb_model::portable_mutation::Stamp;
@@ -88,33 +88,6 @@ impl MutationManager {
         Ok(key)
     }
 
-    /// Put each app-sent alternate address in its canonical form. An address
-    /// for a key LastDB computes from fields is dropped: the store never takes
-    /// such a value from a caller, a log entry or a stored record. So is an
-    /// address for a name the schema does not declare: a named key the schema
-    /// removed still has values in stored records and in the entries of other
-    /// devices, and none of them is kept or blocks the write.
-    pub(super) fn canonicalize_alternates(
-        schema: &Schema,
-        alternates: &mut BTreeMap<String, Option<KeyValue>>,
-    ) -> Result<(), SchemaError> {
-        let record_keys = schema.require_record_keys()?;
-        alternates.retain(|name, _| {
-            let key = record_keys.alternates.get(name);
-            key.is_some_and(|key| key.fields.is_none())
-        });
-        for (name, alt_key) in alternates {
-            let def = record_keys.alternates.get(name).ok_or_else(|| {
-                SchemaError::InvalidData(format!("undeclared alternate key '{name}'"))
-            })?;
-            if let Some(range) = alt_key.as_mut().and_then(|k| k.range.as_mut()) {
-                let profile = def.range_profile().map_err(SchemaError::InvalidData)?;
-                *range = crate::schema::types::key_comparison::canonical_range(profile, range)?;
-            }
-        }
-        Ok(())
-    }
-
     fn resolve_mutation_key_value(
         schema: &Schema,
         mutation: &Mutation,
@@ -172,14 +145,13 @@ impl MutationManager {
         for &idx in indices {
             let mutation = &mut mutations[idx];
             mutation.key_value = keys[idx].clone();
-            Self::canonicalize_alternates(&schema, &mut mutation.alternates)?;
             addrs.push(records.record_address(&schema, &mutation.key_value)?);
             purges.push(mutation.mutation_type == MutationType::Purge);
         }
         let stored = read_write_preimages(records, &addrs, &purges).await?;
         let mut prepared = Vec::with_capacity(indices.len());
         for (&index, (address, before)) in indices.iter().zip(addrs.into_iter().zip(stored)) {
-            check_expectation(&schema, &mutations[index], before.as_deref())?;
+            check_expectation(&mutations[index], before.as_deref())?;
             let replacement = build_replacement(&schema, &mutations[index], before.as_deref())?;
             prepared.push(PreparedRecord {
                 index,

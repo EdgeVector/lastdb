@@ -276,6 +276,14 @@ pub(super) async fn seed_system(req: &UdsRequest, ctx: &AccessContext, host: &Ho
         isolated_copy: bool,
     }
     let res = async {
+        if let Some(schema) = serde_json::from_slice::<Value>(&req.body)
+            .ok()
+            .as_ref()
+            .and_then(|raw| raw.get("schema"))
+        {
+            schema_types::record_keys::refuse_named_keys(schema)
+                .map_err(|e| HostError::new(400, e))?;
+        }
         let r: Req = serde_json::from_slice(&req.body)
             .map_err(|e| HostError::new(400, format!("invalid system seed setup request: {e}")))?;
         if !r.isolated_copy || !fold_db::env_flag::var_truthy("LASTDB_ISOLATED_COPY") {

@@ -9,7 +9,7 @@ Three builds of the commit under test, made by the CI job:
   good   the same source under another version
 
 Each home is a fresh synthetic one under /tmp of a CI runner. Brain is installed from the PROD
-registry with `lastdb app install`, and its manifest declares alternate keys.
+registry with `lastdb app install`, and its manifest marks fields as alternate keys.
 
   refuse   edit the checked-out source so the next build is the bad one
   run      1. a home that the bad build serves (a plain process): `lastdb app status --check`
@@ -29,6 +29,9 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import installed_apps_generic as generic  # noqa: E402
 from node_updater_host import (Fail, Host, call, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 from upgrade_format_proof import prove_format_guard  # noqa: E402
@@ -80,24 +83,14 @@ def wait_current(host, base, seconds=60):
         time.sleep(2)
 
 
-def declared_keys_count(manifest):
-    total = 0
-    for entry in manifest["schemas"]:
-        total += len((entry.get("record_keys") or {}).get("alternates") or {})
-        for mark in ((entry.get("field_keys") or {}).values()):
-            if isinstance(mark, dict) and (mark.get("sorted") or mark.get("alternate_key")):
-                total += 1
-    return total
-
-
 def install_app(host, folder):
     """Brain from the registry. Returns the count of alternate keys its manifest declares."""
     done = host.lastdb(folder, "app", "install", APP, "--env", "prod", "--channel", "next", "--accept-install",
                        "--json", timeout=600)
     require(done.returncode == 0, f"lastdb app install {APP} exited {done.returncode}")
     manifest = json.loads((host.apps / APP / "current/source/lastdb-app.json").read_text())
-    keys = declared_keys_count(manifest)
-    require(keys > 0, f"the {APP} manifest declares no alternate key")
+    keys = sum(len(generic.marked_keys(entry)) for entry in manifest["schemas"])
+    require(keys > 0, f"the {APP} manifest marks no field as an alternate key")
     return keys
 
 
@@ -150,11 +143,18 @@ def step_red(bad, results):
 
 def step_current(host, base, results):
     say("2. install the build under test as a service and Brain; lastdb app status --check is current")
-    done = host.lastdb(base, "service", "install", "--json")
-    require(done.returncode == 0, f"service install exited {done.returncode}")
+    done = host.lastdb(base, "setup", "--non-interactive", "--json")
+    first = json.loads(done.stdout)
+    require(done.returncode == 0 and first["ready"] and first["database"]["action"] == "installed",
+            "setup did not install the service")
+    require(first["database"]["build"].split()[0] == version_of(host, base), "setup reported a different daemon")
     host.set_soak(5)
     note = f"proof-{os.urandom(6).hex()}"
     seed_and_write(host.sock, note)
+    again = host.lastdb(base, "setup", "--non-interactive", "--json")
+    require(again.returncode == 0 and json.loads(again.stdout)["database"]["action"] == "reused",
+            "setup did not reuse the service")
+    require(read_record(host.sock)["note"] == note, "setup changed the stored record")
     keys = install_app(host, base)
     wait_current(host, base)
     results.append(f"2 service on the build under test, {APP} with {keys} alternate keys, status --check current: ok")

@@ -152,10 +152,10 @@ def poll_until(timeout_seconds, step, *, interval=0.05, timeout_error="timed out
     raise timeout_error if isinstance(timeout_error, BaseException) else RuntimeError(timeout_error)
 
 
-def mutation(schema, key_value, record, operation="replace", *, alternates=None, expected=None):
+def mutation(schema, key_value, record, operation="replace", *, expected=None):
     return {
         "type": "mutation", "schema": schema, "key_value": key_value, "record": record,
-        "alternates": alternates or {}, "mutation_type": operation,
+        "mutation_type": operation,
         "expected": expected if expected is not None else {"type": "absent"} if operation == "create" else None,
     }
 

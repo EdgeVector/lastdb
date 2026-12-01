@@ -15,18 +15,17 @@ _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from harness import send_unix_request  # noqa: E402
 from record_runs import (  # noqa: E402
-    FIELDS, MISSING_DATABASE, RANGED, definition, held, refused, require, system_seed,
+    BY_BUCKET as MARK_BUCKET, FIELDS, MISSING_DATABASE, definition, held, refused, require, system_seed,
 )
 import app_api_schema  # noqa: E402
 import benchmarks.node as _bench_node  # noqa: E402
 import record_app_api_all  # noqa: E402
-import record_app_api_alt_keys  # noqa: E402
 import record_app_api_calls  # noqa: E402
 import record_app_api_owner_file  # noqa: E402
 import record_app_api_queue  # noqa: E402
 import record_ops  # noqa: E402
 
-app_api_schema.install(sys.modules[__name__], _bench_node, record_app_api_calls, record_app_api_alt_keys)
+app_api_schema.install(sys.modules[__name__], _bench_node, record_app_api_calls)
 
 from record_app_api_calls import (  # noqa: E402
     BY_BUCKET, BY_ID, by_id, conflict, create, delete, error_body, read, replace, stored, value_of, write,
@@ -46,7 +45,7 @@ def writes(node):
             value_of(node, "one") == "v3" and value_of(node, "dup") == "d", "a list of two mutations was not written")
     conflict(node, by_id("two", "b1", "v"), by_id("one", "b1", "again"), index=1, reason="exists")
     require(value_of(node, "two") is None, "a refused list wrote one of its records")
-    stray = create(BY_ID, {"hash": "three"}, {"nope": "x"}, {"by_bucket": {"hash": "b1", "range": "three"}})
+    stray = create(BY_ID, {"hash": "three"}, {"nope": "x"})
     refused(lambda: write(node, by_id("two", "b1", "v"), stray), "HTTP 400")
     require(value_of(node, "two") is None, "a list with an invalid record wrote its other record")
     print("App API writes: create only when absent, replace only at the read revision, "
@@ -54,7 +53,7 @@ def writes(node):
 
 
 def deletes(node):
-    lookup = {"schema": BY_ID, "via": "by_bucket", "range": {"hash": "b1"}}
+    lookup = {"schema": BY_ID, "via": "bucket", "range": {"hash": "b1"}}
     found = sorted(row["key"]["hash"] for row in read(node, lookup)[0]["records"])
     require(found == ["dup", "one"], "the alternate key read differs: " + repr(found))
     revision = stored(node, "one")["revision"]
@@ -224,9 +223,9 @@ def changes(node, database=None):
 def extension_names(node):
     """GET /api/version lists the app API extensions this node serves."""
     extensions = node.call("/api/version")[0]["extensions"]
-    require(extensions == ["alternate-keys", "changes", "databases"],
-            "GET /api/version did not report extensions [alternate-keys, changes, databases]: " + repr(extensions))
-    print("App API extensions: GET /api/version reports [alternate-keys, changes, databases]", flush=True)
+    require(extensions == ["changes", "databases"],
+            "GET /api/version did not report extensions [changes, databases]: " + repr(extensions))
+    print("App API extensions: GET /api/version reports [changes, databases]", flush=True)
 
 
 def app_socket(node):
@@ -374,7 +373,7 @@ def same_grant_leaves_the_file(node):
 
 def exercise(node):
     extension_names(node)
-    system_seed(node, definition(BY_ID, "Hash", FIELDS, {"by_bucket": RANGED}))
+    system_seed(node, definition(BY_ID, "Hash", FIELDS, field_keys=MARK_BUCKET))
     system_seed(node, definition(BY_BUCKET, "HashRange", FIELDS))
     writes(node)
     deletes(node)
@@ -382,7 +381,6 @@ def exercise(node):
     refusals(node)
     files(node)
     changes(node)
-    record_app_api_alt_keys.exercise(node)
     app_socket(node)
     record_app_api_queue.parallel_reads(node)
     record_app_api_owner_file.exercise(node)
