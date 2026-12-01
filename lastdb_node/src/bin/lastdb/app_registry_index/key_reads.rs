@@ -149,21 +149,6 @@ pub(crate) fn declared(root: &Path, receipt: &ManagedReceipt) -> Result<Vec<KeyR
                 }
             }
         }
-        if let Some(field_keys) = entry["field_keys"].as_object() {
-            for (field, mark) in field_keys {
-                let is_sorted = !mark["sorted"].is_null();
-                let is_alt =
-                    mark["alternate_key"] == Value::Bool(true) || mark["alternate_key"].is_object();
-                if is_sorted || is_alt {
-                    let hash = is_alt.then(|| probe_hash_for(entry["field_types"][field].as_str()));
-                    keys.push(KeyRead {
-                        schema: schema.clone(),
-                        key: field.clone(),
-                        hash,
-                    });
-                }
-            }
-        }
     }
     Ok(keys)
 }
