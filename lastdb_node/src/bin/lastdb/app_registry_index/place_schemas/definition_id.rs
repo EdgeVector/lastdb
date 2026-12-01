@@ -18,7 +18,7 @@
 
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 
-pub(super) fn portable_id(schema: &DeclarativeSchemaDefinition) -> Result<String, String> {
+pub(crate) fn portable_id(schema: &DeclarativeSchemaDefinition) -> Result<String, String> {
     let catalog = schema
         .identity_hash
         .as_deref()

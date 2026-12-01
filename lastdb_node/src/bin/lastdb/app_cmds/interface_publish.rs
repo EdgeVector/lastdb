@@ -13,9 +13,15 @@ use serde_json::{json, Value};
 use std::process::Command;
 use std::time::Duration;
 
-type SchemaIdentity = (String, Option<String>, Option<String>);
+/// One schema of the manifest, with the ids the node computes when it stores it.
+struct ListedSchema {
+    name: String,
+    descriptive_name: Option<String>,
+    identity: Option<String>,
+    definition_id: String,
+}
 
-fn listed_schemas(manifest: &Value, app_id: &str) -> Result<Vec<SchemaIdentity>, String> {
+fn listed_schemas(manifest: &Value, app_id: &str) -> Result<Vec<ListedSchema>, String> {
     let schemas = manifest
         .get("schemas")
         .ok_or("manifest must list the schemas the app declares in `schemas` (an empty list when it declares none)")?
@@ -59,20 +65,27 @@ fn listed_schemas(manifest: &Value, app_id: &str) -> Result<Vec<SchemaIdentity>,
             if s.identity_hash.is_none() {
                 return Err(format!("manifest schema '{label}' has no identity hash"));
             }
-            Ok((
-                s.name.clone(),
-                s.descriptive_name.clone(),
-                s.identity_hash.clone(),
-            ))
+            let definition_id = registry::portable_definition_id(&s)
+                .map_err(|e| format!("manifest schema '{label}' has no definition id: {e}"))?;
+            Ok(ListedSchema {
+                name: s.name.clone(),
+                descriptive_name: s.descriptive_name.clone(),
+                identity: s.identity_hash.clone(),
+                definition_id,
+            })
         })
         .collect()
 }
 
-fn require_held_schemas_listed(
+/// Compare the manifest with what the running node holds for the app. The
+/// manifest decides the listing, so a held schema whose identity differs is a
+/// note: installing the new version updates it. A held schema that the
+/// manifest does not list in any form is an error.
+fn held_schema_notes(
     socket: &Path,
     app_id: &str,
-    listed: &[SchemaIdentity],
-) -> Result<(), String> {
+    listed: &[ListedSchema],
+) -> Result<Vec<String>, String> {
     let held = get_path_retry(socket, "/api/schemas", Duration::from_secs(30))
         .and_then(|raw| parse_json_response(&raw, "GET /api/schemas"))
         .and_then(|v| {
@@ -94,34 +107,39 @@ fn require_held_schemas_listed(
         })
         .map_err(|e| {
             format!(
-                "publish reads the running node at {} to check that the manifest lists every schema app '{app_id}' declares: {e}",
+                "publish reads the running node at {} to compare it with the manifest of app '{app_id}': {e}",
                 socket.display()
             )
         })?;
-    let unlisted: Vec<String> = held
-        .iter()
-        .filter_map(|(h_name, h_desc, h_id)| {
-            let hid = h_id.as_deref();
-            let rel: Vec<_> = listed
-                .iter()
-                .filter(|(n, d, id)| n == h_name || (hid.is_some() && id.as_deref() == hid) || (h_desc.is_some() && d == h_desc))
-                .collect();
-            if rel.iter().any(|(_, _, id)| hid.is_some() && id.as_deref() == hid) {
-                return None;
-            }
-            let shown = hid.unwrap_or("none");
-            Some(rel.first().map_or_else(
-                || format!("{h_name} (identity {shown}) is not listed"),
-                |(n, _, id)| {
-                    format!(
-                        "{h_name} has identity {shown} on the node, but the manifest's {n} has identity {}",
-                        id.as_deref().unwrap_or("none")
-                    )
-                },
-            ))
-        })
-        .collect();
-    unlisted.is_empty().then_some(()).ok_or_else(|| {
+    let (mut notes, mut unlisted) = (Vec::new(), Vec::new());
+    for (h_name, h_desc, h_id) in &held {
+        let hid = h_id.as_deref();
+        let rel: Vec<_> = listed
+            .iter()
+            .filter(|l| {
+                l.name == *h_name
+                    || (hid.is_some() && l.identity.as_deref() == hid)
+                    || (h_desc.is_some() && l.descriptive_name == *h_desc)
+            })
+            .collect();
+        if rel
+            .iter()
+            .any(|l| hid.is_some() && l.identity.as_deref() == hid)
+        {
+            continue;
+        }
+        match rel.first() {
+            Some(l) => notes.push(format!(
+                "{}: the node holds an older definition; installing this version will update it",
+                l.name
+            )),
+            None => unlisted.push(format!(
+                "{h_name} (identity {}) is not listed",
+                hid.unwrap_or("none")
+            )),
+        }
+    }
+    unlisted.is_empty().then_some(notes).ok_or_else(|| {
         format!(
             "the manifest must list every schema app '{app_id}' declares, exactly as declared; the running node holds: {}",
             unlisted.join("; ")
@@ -135,17 +153,16 @@ enum ManifestSide {
 }
 
 /// Turn the manifest's access block into the listing's: each schema name gains
-/// the definition ID of the version the running node holds, which is the one
-/// the developer built against. `"*"` is allowed at every app API version and
-/// stays `"*"`.
-fn declared_access(socket: &Path, decl: &Value) -> Result<Value, String> {
+/// the definition ID of the manifest's own declaration of it, the id the node
+/// reports once it stores that schema. `"*"` is allowed at every app API
+/// version and stays `"*"`.
+fn declared_access(listed: &[ListedSchema], decl: &Value) -> Result<Value, String> {
     let read = manifest_side(decl, "read")?;
     let write = manifest_side(decl, "write")?;
     let extensions = manifest_list(decl, "extensions")?;
-    let rows = schema_rows(socket)?;
     let access = json!({
-        "read": side_value(&read, &rows)?,
-        "write": side_value(&write, &rows)?,
+        "read": side_value(&read, listed)?,
+        "write": side_value(&write, listed)?,
         "extensions": extensions,
     });
     let parsed: app_identity_crypto::Access =
@@ -195,31 +212,19 @@ fn manifest_list(decl: &Value, key: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
-fn schema_rows(socket: &Path) -> Result<Vec<Value>, String> {
-    let path = "/api/schemas?include_definition_ids=true";
-    let held = get_path_retry(socket, path, Duration::from_secs(30))
-        .and_then(|raw| parse_json_response(&raw, "GET /api/schemas"))?;
-    Ok(held.get("data").unwrap_or(&held)["schemas"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default())
-}
-
-fn side_value(side: &ManifestSide, rows: &[Value]) -> Result<Value, String> {
+fn side_value(side: &ManifestSide, listed: &[ListedSchema]) -> Result<Value, String> {
     let ManifestSide::Names(names) = side else {
         return Ok(json!(app_identity_crypto::ALL_SCHEMAS));
     };
     names
         .iter()
         .map(|name| {
-            rows.iter()
-                .find(|row| row["name"].as_str() == Some(name.as_str()))
-                .and_then(|row| row["definition_id"].as_str())
-                .map(|id| (name.clone(), json!(id)))
+            listed
+                .iter()
+                .find(|l| l.name == *name)
+                .map(|l| (name.clone(), json!(l.definition_id)))
                 .ok_or_else(|| {
-                    format!(
-                        "access names schema '{name}', but the running node holds no versioned definition of it"
-                    )
+                    format!("access names schema '{name}', but the manifest does not declare it")
                 })
         })
         .collect::<Result<serde_json::Map<String, Value>, String>>()
@@ -269,7 +274,9 @@ fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
     let sha = git(&root, &["rev-parse", "HEAD"])?;
     let (build, _, api_version, outbox, _) = registry::running_node(home)?;
     let sock = lastdb_node::lastdb_uds::socket_path(&home.join("data"));
-    require_held_schemas_listed(&sock, app_id, &listed)?;
+    for note in held_schema_notes(&sock, app_id, &listed)? {
+        eprintln!("{note}");
+    }
     let channel = input
         .channel
         .as_deref()
@@ -280,7 +287,7 @@ fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
         "channel": channel, "api_version": api_version, "lastdb_build": build
     });
     if let Some(decl) = m.get("access") {
-        payload["access"] = declared_access(&sock, decl)?;
+        payload["access"] = declared_access(&listed, decl)?;
     }
     if m.get("outbox_format_version").is_some() {
         payload["outbox_format_version"] = json!(outbox);

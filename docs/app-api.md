@@ -358,9 +358,12 @@ the list, for `read`, for `write`, or for both:
 "access": { "read": "*", "write": ["notes/Note"], "extensions": ["changes"] }
 ```
 
-`lastdb app publish` looks each named schema up on the running node and replaces
-the name with a pair: the name and the definition ID of the version the node holds.
-That is the version the developer built against. `"*"` stays `"*"`. The result
+`lastdb app publish` replaces each named schema with a pair: the name and the
+definition ID of the manifest's own declaration of that schema. It computes the ID
+the way the node does when it stores the schema, so the node does not need to hold
+the new version yet. A name that the manifest does not declare is refused. When the
+node holds an older definition of a schema, publish prints a note and goes on.
+`"*"` stays `"*"`. The result
 goes into the listing, under the publisher signature:
 
 ```
