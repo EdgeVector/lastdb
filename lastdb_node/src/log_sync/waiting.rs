@@ -84,7 +84,7 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
         return Waited::Failed(error);
     }
     if snapshot {
-        // Adopt the snapshot, and wait for the alternate-key lookups, as after any catch-up.
+        // Adopt the snapshot, as after any catch-up.
         personal::start_joined(host, &client, database_id).await;
     }
     host.databases.release(database_id);

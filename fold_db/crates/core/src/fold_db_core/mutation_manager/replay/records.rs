@@ -328,12 +328,9 @@ impl MutationManager {
         ) {
             return Some(address);
         }
-        let mut alternates = mutation.alternates.clone();
-        Self::canonicalize_alternates(schema, &mut alternates).ok()?;
         let target = lastdb_model::record_replacement::RecordTarget {
             schema: schema.name.clone(),
             key,
-            alternates,
         };
         target.validate(record_keys).ok()?;
         for field in mutation.record_fields.keys() {
@@ -363,9 +360,7 @@ impl MutationManager {
         let live = before.as_ref().filter(|record| record.is_live());
         match (&mutation.mutation_type, live) {
             (MutationType::Delete | MutationType::Purge, None) => return Ok(()),
-            (MutationType::Delete | MutationType::Purge, Some(current)) => {
-                mutation.alternates.clone_from(&current.alternates);
-            }
+            (MutationType::Delete | MutationType::Purge, Some(_)) => {}
             (_, Some(_)) => mutation.mutation_type = MutationType::Replace,
             (_, None) => mutation.mutation_type = MutationType::Create,
         }

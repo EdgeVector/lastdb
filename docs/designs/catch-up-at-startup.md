@@ -130,13 +130,10 @@ The steps:
    any other device's stream, and applied with the normal rule (the newest stamp wins for each
    part of a record). The unsent entries are applied the same way. The start does not go on
    before this ends while the relay answers (section 3b).
-7. **Finish.** Remove the mark. Wait until alternate-key lookups are ready. Accept requests.
-   The lookups a device declares (`PUT /v1/x/alternate-keys`) are kept on that device only and
-   were derived from the old store. The new store has a new change-list ID, so LastDB builds
-   every declared key again from the new store. The start waits until every key is built and
-   holds every change (`FoldDB::alternate_keys_caught_up`), for at most 10 minutes; after that
-   the node serves, and a read through a key waits as it does on any day. A store with no
-   declared key is ready at once. The node prints `lastdbd: catch-up of <database>: lookups`.
+7. **Finish.** Remove the mark. Accept requests. The alternate-key entries of a marked field
+   are rows of the store, so the snapshot carries them and the node has nothing to build. A fill
+   that was running when the snapshot was cut goes on from its work row (see
+   `native-alternate-keys.md`).
 
 The normal sender then sends the unsent entries. Nothing about them is special.
 
@@ -149,7 +146,7 @@ is served between the two: no socket listens, no background job runs, no sync tu
 
 | State that outlives a store | What the second open meets |
 |---|---|
-| The lock of each store folder (`disk-run/LOCK`, `disk-cas/LOCK`, `local/alt-keys/LOCK`), held until the last handle on the store drops | **Was a defect.** The close flushes, but a handle can outlive it: a cleanup step that was pending when the store opened runs beside the store and holds it for one step, and the follower of the alternate keys holds it to the end of its step. A store opened again while one was held either failed to open (the node exited), lost its alternate keys until the next start (the sidecar did not open, which is only logged), or, for a store being replaced, left the old store running on a folder whose files had been moved away. Now the start looks at every lock and waits until none is held (`snapshot_move::released`, at most 30 seconds). If one stays held, the node restarts in place: a new process holds nothing. `move_in` refuses a store that is held |
+| The lock of each store folder (`disk-run/LOCK`, `disk-cas/LOCK`), held until the last handle on the store drops | **Was a defect.** The close flushes, but a handle can outlive it: a cleanup step that was pending when the store opened runs beside the store and holds it for one step, and the follower of the alternate keys holds it to the end of its step. A store opened again while one was held either failed to open (the node exited), lost its alternate keys until the next start (the sidecar did not open, which is only logged), or, for a store being replaced, left the old store running on a folder whose files had been moved away. Now the start looks at every lock and waits until none is held (`snapshot_move::released`, at most 30 seconds). If one stays held, the node restarts in place: a new process holds nothing. `move_in` refuses a store that is held |
 | The author of each owned shared database, by home and database (`database_author.rs`) | Replaced: each open of the store registers a new author. A device that joined binds the birth again in the second pass, when the sync of the database is built (`SyncDatabase::of`) |
 | The author of the personal database | Not kept: each open makes it |
 | Turn locks, by home and database (`engine.rs`) | Reused. The first pass let go of each one when it returned |
@@ -159,7 +156,7 @@ is served between the two: no socket listens, no background job runs, no sync tu
 | The hold of an updater (`prepare-stop`) | Not set: only a request sets it |
 | The HTTP client, the relay environment, the device id, the start time, logging, the crash hook | Made once for the process and meant to be shared |
 | Signal handlers, the sockets, the worker pools, the background jobs | Made after the last open, once |
-| Tasks of the first stores: the follower of the alternate keys, the cleanup worker, the merge thread | Each ends when its store is gone. The wait above is what proves it |
+| Tasks of the first stores: the cleanup worker, the merge thread | Each ends when its store is gone. The wait above is what proves it |
 
 The proofs hold every kind to this: a start that catches up prints that every store closed
 and opens again exactly once, and no line that says a store was held. A node that opened its
@@ -256,8 +253,7 @@ waits in the table of the node with the cause (`waiting for a grant`, `waiting f
 with the cause (HTTP 503). Each turn asks the relay again, and the turn that learns the birth
 installs the snapshot and opens the store (`log_sync/waiting.rs`). The numbers are the same for every kind of database, and the proofs print them
 side by side and fail when they differ (`scripts/operations/proof_catch_up_trail.py`). The node
-prints one line for each change of the mark (`lastdbd: catch-up of <database>: <phase>`), and
-one when the lookups are ready.
+prints one line for each change of the mark (`lastdbd: catch-up of <database>: <phase>`).
 
 **What apps see.** Every database on the device and both sockets go away for the clean stop, the
 start, the download and the catch-up. Apps reconnect. The length is dominated by the download,
@@ -305,7 +301,6 @@ mark is gone.
 | The device's own stream and unsent entries | Set aside and put back (section 3, steps 3 and 5) |
 | A member's own-proposal rows | Copied with the own stream |
 | Unsent sealed files (`disk-run/accepted-files/`) | Replaced with `disk-run`; put back from the copy |
-| Alternate-key lookups (`data/local/alt-keys`) | Device-only. Rebuilt for the new store; startup waits for them (step 7) |
 | `app-grants.json`, `local-file-refs.json`, `local/`, the sockets | Stay in `data/`. Only the marker, `disk-run` and `disk-cas` move |
 | `log-sync/<db>/*` (device ID, usage counters, snapshot and cleanup records), `registry.json`, `identity.key` | Untouched |
 | Schemas, records and file blobs | In the snapshot; later changes arrive as entries |
@@ -318,7 +313,6 @@ mark is gone.
 | Where the catch-up runs | In startup, before requests are accepted |
 | A running device that finds it is behind | Soft restart at once; startup does the download |
 | How the soft restart is done | The program re-launches itself in place |
-| Alternate-key lookups after a catch-up | Ready before the database opens to apps |
 | Not enough disk, or the catch-up fails | Clear status, serve the old data, try again later. No second process |
 | A connected device pushed behind (below) | Accepted for now |
 
@@ -362,7 +356,6 @@ Each is settled by reading the code or by the CI proof of the step that depends 
 - Settled: the receive code runs for the personal store before the node serves. The start runs
   it right after `Host` is built and before the sockets bind (`personal_database_proof`, steps
   16b and 16c).
-- Settled: making startup wait for alternate-key lookups is a small change (step 3c).
 
 ## 9. Plan
 
@@ -378,7 +371,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 | 3b | One mechanism for every kind: the snapshot moves in only before a store opens (`snapshot_move.rs`), the start hands over with a re-launch for every kind, and the in-host close, move and reopen (`install_store`, `install_replica`) is deleted | Both proofs print the phases of the mark and the re-launches of a stopped and a running device of each kind side by side and fail when they differ | Done (this change) |
 | 3d | The start opens the stores again in the same process to move a snapshot in, in place of a second re-launch: a stopped device re-launches never, a running one once | The side-by-side trail of both proofs: 0 re-launches stopped, 1 running, 1 joined, for every kind | Done (this change) |
 | 3e | The second open in one process waits until nothing holds a closed store, and restarts in place when one stays held (section 3a) | Both proofs: every kind opens its stores again exactly once and reports none held; a node that did so writes, sends, takes a snapshot and sweeps without a restart | Done (this change) |
-| 3c | Startup waits for the alternate-key lookups of a store that a snapshot replaced | Both proofs require the `lookups` line before the node serves, for every kind. `personal_database_proof` 16b and `shared_database_proof` 8e (the second owner device, on the shared database it owns): a declared key is `ready` in the first call after the start, and the first read through it returns every record. A received database does not take a declared key (the node answers 404, which 8e requires), so it has no lookups of this kind to build; whether it should is an open question of `one-database-type.md` | Done |
+| 3c | Startup waited for the alternate-key lookups of a store that a snapshot replaced | Removed with the sidecar (`native-alternate-keys.md`, step 4): the entries are rows of the store and come with the snapshot, so there is no wait and no `lookups` line | Removed |
 | 3f | The read-back of the device's own entries holds the open while the relay answers; without the relay the node serves and says so in `cloud_sync.databases.<id>.catch_up` of `/api/status` (section 3b) | Both proofs, every kind. Running and behind with one entry on the relay after the snapshot's position and one unsent: the first read after the start holds both (`shared_database_proof` 8f, `personal_database_proof` 16c). The same with the relay shut the moment the snapshot is installed: the node serves the snapshot without them, the status says `applying` and `relay_reached: false`, it takes a write, and a turn catches it up when the relay is back (8i, 16d) | Done (this change) |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 

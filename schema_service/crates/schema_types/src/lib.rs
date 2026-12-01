@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, fmt};
 
-pub mod alternate_key_recipe;
 mod declarative_schemas;
 pub mod field_keys;
 mod manifest_schema;
@@ -239,6 +238,28 @@ pub mod record_keys {
 
     const MAX_ALTERNATE_KEYS: usize = 16;
 
+    /// The refusal for a declaration that names an alternate key in
+    /// `record_keys.alternates`.
+    pub const NAMED_KEYS_REMOVED: &str = "named alternate keys (record_keys.alternates) are removed; mark a field as an alternate key instead (\"alternate_key\": true, or \"alternate_key\": { \"order_by\": [..] }, or \"sorted\")";
+
+    /// Refuse a schema declaration in JSON that names an alternate key in
+    /// `record_keys.alternates`. Bytes that a store or a log holds are not
+    /// checked here: they drop such a key when read ([`RecordKeys::drop_named`]).
+    ///
+    /// # Errors
+    ///
+    /// [`NAMED_KEYS_REMOVED`] when `alternates` holds a key.
+    pub fn refuse_named_keys(schema: &serde_json::Value) -> Result<(), String> {
+        let named = schema
+            .pointer("/record_keys/alternates")
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|keys| !keys.is_empty());
+        if named {
+            return Err(NAMED_KEYS_REMOVED.into());
+        }
+        Ok(())
+    }
+
     /// The refusal for a schema update that changes or removes a declared key.
     pub const KEYS_IMMUTABLE: &str = "explicit primary/alternate key declarations are immutable; declare a new schema and copy explicitly";
 
@@ -267,8 +288,9 @@ pub mod record_keys {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub range_type: Option<FieldValueType>,
         /// The key of a marked field, which LastDB computes from the record
-        /// (see `field_keys`). `None` for a named key whose address the app
-        /// sends on each write. It is never read from or written to JSON.
+        /// (see `field_keys`). `None` only in bytes written when a schema could
+        /// name a key: they are dropped when read ([`RecordKeys::drop_named`])
+        /// and refused in a declaration. It is never read from or written to JSON.
         #[serde(skip)]
         pub fields: Option<crate::typed_key::ComputedKey>,
     }
@@ -310,8 +332,8 @@ pub mod record_keys {
     #[serde(deny_unknown_fields)]
     pub struct RecordKeys {
         pub primary: RecordKeyDefinition,
-        /// The named keys, and in memory also the key of each marked field
-        /// under the field's name. Only the named keys are written out.
+        /// In memory, the key of each marked field under the field's name.
+        /// Nothing is written out: a schema names no key.
         #[serde(serialize_with = "named_only")]
         pub alternates: BTreeMap<String, RecordKeyDefinition>,
     }
@@ -324,16 +346,6 @@ pub mod record_keys {
     }
 
     impl RecordKeys {
-        /// These declarations without the keys of marked fields: what is
-        /// written out, hashed into the schema's identity, and held fixed
-        /// across an update. Marking a field changes none of that.
-        #[must_use]
-        pub fn named(&self) -> Self {
-            let mut keys = self.clone();
-            keys.alternates.retain(|_, key| key.fields.is_none());
-            keys
-        }
-
         pub fn validate(&self) -> Result<(), String> {
             if self.primary.allow_absent || self.primary.fields.is_some() {
                 return Err("a primary key cannot allow an absent address".into());
@@ -345,6 +357,9 @@ pub mod record_keys {
                 ));
             }
             for (name, key) in &self.alternates {
+                if key.fields.is_none() {
+                    return Err(NAMED_KEYS_REMOVED.into());
+                }
                 DeclarativeSchemaDefinition::validate_field_name(name)?;
                 if name == "primary" {
                     return Err("primary is reserved as an alternate key name".into());
@@ -355,30 +370,20 @@ pub mod record_keys {
         }
 
         /// Check that `next` may replace these declarations on an installed
-        /// schema. The primary key stays identical. A named alternate key may
-        /// be removed, and a schema without named keys may add them; a named
-        /// key is never changed, and none is added beside existing ones. The
-        /// keys of marked fields are not compared here: a mark is not a key
-        /// declaration. The address of a named key's entries hashes the whole
-        /// declaration (see `alternate_key_revision`), so a removal moves the
-        /// entries of the named keys that stay; LastDB fills them again from
-        /// the records.
+        /// schema: the primary key stays identical. The keys of marked fields
+        /// are not compared here: a mark is not a key declaration.
         pub fn check_update(&self, next: &Self) -> Result<(), &'static str> {
-            let (this, next) = (self.named(), next.named());
-            if this.primary != next.primary {
+            if self.primary != next.primary {
                 return Err(KEYS_IMMUTABLE);
             }
-            if this.alternates.is_empty() {
-                return Ok(());
-            }
-            if next
-                .alternates
-                .iter()
-                .any(|(name, key)| this.alternates.get(name) != Some(key))
-            {
-                return Err("a schema with named alternate keys may remove one, not add or change one; mark a field as an alternate key instead");
-            }
             Ok(())
+        }
+
+        /// Drop the named keys of bytes written before they were removed (a
+        /// stored schema, a schema in a database's log or a snapshot). No key
+        /// and no entry is kept for them.
+        pub fn drop_named(&mut self) {
+            self.alternates.retain(|_, key| key.fields.is_some());
         }
     }
 }

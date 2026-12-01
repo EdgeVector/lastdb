@@ -17,13 +17,12 @@ def write(node, *mutations):
     return v1.write_items(node, mutations)["revisions"]
 
 
-def create(schema, key, record, alternates=None, database=None):
-    return v1.create_item(schema, key, record, alternates=alternates, database=database)
+def create(schema, key, record, database=None):
+    return v1.create_item(schema, key, record, database=database)
 
 
 def by_id(name, bucket, value, schema=BY_ID, database=None):
-    return create(schema, {"hash": name}, {"id": name, "bucket": bucket, "value": value},
-                  {"by_bucket": {"hash": bucket, "range": name}}, database)
+    return create(schema, {"hash": name}, {"id": name, "bucket": bucket, "value": value}, database)
 
 
 def replace(name, bucket, value, revision):

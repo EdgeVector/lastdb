@@ -75,21 +75,23 @@ def refused(call, words):
     raise RuntimeError("the call did not fail: " + repr(words))
 
 
-def definition(name, schema_type, fields, alternates=None, description_prefix="Record home example ",
-               field_keys=None):
+def definition(name, schema_type, fields, description_prefix="Record home example ", field_keys=None):
     """A schema of String fields. `field_keys` marks fields as alternate keys or as sorted."""
     return ({"field_keys": field_keys} if field_keys else {}) | {
         "source": "system_seed", "name": name, "descriptive_name": name, "schema_type": schema_type,
         "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"} if schema_type == "HashRange" else {"kind": "hash"},
-                        "alternates": alternates or {}},
+                        "alternates": {}},
         "fields": fields, "field_types": {f: "String" for f in fields},
         "field_descriptions": {f: description_prefix + f for f in fields}, "field_versions": {f: 1 for f in fields},
     }
 
 
-RANGED = {"kind": "hash_range", "range_type": "String"}
-DROPPED = definition("RecordDrop", "Hash", FIELDS, {"by_bucket": RANGED})
-RACED = definition("RecordRace", "Hash", FIELDS, {"by_bucket": RANGED})
+# The records of one bucket, in the order of their ids: the field `bucket` is marked as an alternate key.
+BY_BUCKET = {"bucket": {"alternate_key": {"order_by": ["id"]}}}
+# The records of one group, in the order of their ids.
+BY_GROUP = {"group": {"alternate_key": {"order_by": ["id"]}}}
+DROPPED = definition("RecordDrop", "Hash", FIELDS, field_keys=BY_BUCKET)
+RACED = definition("RecordRace", "Hash", FIELDS, field_keys=BY_BUCKET)
 
 
 def system_seed(node, schema, database_id=None):
@@ -106,17 +108,11 @@ def install(node):
 def mutation(schema, key, values, operation):
     """A /v1 write item. Replace and delete omit revision; write() reads it."""
     item_key = v1.key_input(key)
-    alternates = None
-    if schema in ("RecordDrop", "RecordRace") and operation not in ("delete", "purge") and values:
-        alternates = {"by_bucket": {"hash": values["bucket"], "range": values["id"]}}
     if operation == "create":
-        return v1.create_item(schema, item_key, values, alternates=alternates)
+        return v1.create_item(schema, item_key, values)
     if operation == "delete":
         return {"schema": schema, "op": "delete", "key": item_key}
-    item = {"schema": schema, "op": "replace", "key": item_key, "record": values}
-    if alternates:
-        item["alternates"] = alternates
-    return item
+    return {"schema": schema, "op": "replace", "key": item_key, "record": values}
 
 
 def write(node, mutations):
@@ -243,9 +239,9 @@ def ledger(node):
 
 
 def bucket_rows(node, schema, bucket):
-    """Every live record of `schema`, by key list and by its `by_bucket` alternate key."""
+    """Every live record of `schema`, by key list and by the alternate key of its `bucket` field."""
     listed = listed_hashes(node, schema)
-    page = v1.read_items(node, [v1.range_read(schema, {"hash": bucket}, via="by_bucket", limit=1_000)])[0]
+    page = v1.read_items(node, [v1.range_read(schema, {"hash": bucket}, via="bucket", limit=1_000)])[0]
     require(page.get("next_cursor") is None, f"the alternate read of {schema} was truncated")
     return listed, ids(page["records"])
 
@@ -272,11 +268,6 @@ def drop_release(node):
     require(listed == [] and alternate == [],
             f"the schema installed again after its drop holds {len(listed)} listed and "
             f"{len(alternate)} alternate records")
-    # The drop releases the entries of the current alternate revision. The schema has no other:
-    # an installed schema refuses a change of its alternate keys.
-    changed = definition("RecordDrop", "Hash", FIELDS,
-                         {"by_value": RANGED})
-    refused(lambda: system_seed(node, changed), ["alternate"])
     write(node, [mutation("RecordDrop", {"hash": "d0001"},
                           {"id": "d0001", "bucket": "fresh", "value": "new"}, "create")])
     listed, alternate = bucket_rows(node, "RecordDrop", "bd")
@@ -357,8 +348,8 @@ def check(node):
           f"{FLOOR_SECONDS} s", flush=True)
     drop_release(node)
     print(f"Schema drop: the drop of a schema with {DROP_RECORDS} records and an "
-          "alternate key released them; the schema installed again held none of them and "
-          "refused a change of its alternate keys; another schema kept its records", flush=True)
+          "alternate key released them; the schema installed again held none of them; "
+          "another schema kept its records", flush=True)
     outcome = drop_race(node)
     print(f"Drop race: a writer wrote {outcome['written']} batches before the drop, the drop "
           f"refused {outcome['blocked']} batches as blocked and {outcome['missing']} found no "

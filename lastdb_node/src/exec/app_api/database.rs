@@ -1,10 +1,9 @@
 //! Which store a `/v1` item names.
 //!
 //! Every call reaches the open store of the database the item names, or the
-//! default one when it names none: reads, alternate-key calls, the list of
-//! changes and writes alike. The store of a database keeps its own list of
-//! changes and runs its own alternate-key follower, whoever signed the entries
-//! it applied. What a write becomes there (a record write, a proposal, or a
+//! default one when it names none: reads, the list of changes and writes
+//! alike. The store of a database keeps its own list of changes, whoever
+//! signed the entries it applied. What a write becomes there (a record write, a proposal, or a
 //! refusal) is what `mutation_log::admit` lets this node's key do, and is
 //! decided in `write`.
 

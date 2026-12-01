@@ -165,7 +165,6 @@ pub(super) fn record_write(
     item.insert("key".into(), mutation["key_value"].clone());
     if op != "delete" {
         item.insert("record".into(), mutation["record"].clone());
-        item.insert("alternates".into(), mutation["alternates"].clone());
     }
     if op != "create" {
         let Some(revision) = mutation["expected"]["revision"].as_str() else {
@@ -216,9 +215,7 @@ fn v1_capable(mutation: &Value, linking: bool) -> bool {
     match (op, expected) {
         ("create", "absent") => true,
         ("replace", "revision") => !revision.is_empty(),
-        ("delete", "revision") => {
-            !linking && !revision.is_empty() && fields_clear && alternates_clear(mutation)
-        }
+        ("delete", "revision") => !linking && !revision.is_empty() && fields_clear,
         _ => false,
     }
 }
@@ -230,14 +227,6 @@ fn kept_aside(mutation: &Value) -> bool {
 
 fn named(mutation: &Value, field: &str) -> bool {
     mutation.get(field).is_some_and(|value| !value.is_null())
-}
-
-fn alternates_clear(mutation: &Value) -> bool {
-    match mutation.get("alternates") {
-        None | Some(Value::Null) => true,
-        Some(Value::Object(map)) => map.is_empty(),
-        Some(_) => false,
-    }
 }
 
 fn file_link(link: &LinkedFile) -> Value {

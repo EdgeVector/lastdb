@@ -184,26 +184,33 @@ pub mod field_key_id {
                 .is_ok_and(|d| d.len() == 32 && URL_SAFE_NO_PAD.encode(d) == field_key_id)
     }
 
+    /// The id of the key LastDB computes for a marked field. The entries of a
+    /// key are addressed by its own definition, so a change to one key moves
+    /// the entries of that key only.
     #[must_use]
-    pub fn alternate_field_key_id(schema: &crate::schema::types::Schema, name: &str) -> String {
-        // A key LastDB computes is addressed by its own definition, so a
-        // change to one key moves the entries of that key only.
-        let computed = schema.record_keys.as_ref();
-        let computed = computed.and_then(|keys| keys.alternates.get(name)?.fields.as_ref());
-        let revision = computed.map_or_else(
-            || schema.alternate_key_revision(),
-            |fields| {
-                let bytes = serde_json::to_vec(fields).expect("key fields serialize");
-                format!("fields:{}", crate::keys::canonical::hex::sha256_hex(bytes))
-            },
-        );
+    pub fn alternate_field_key_id(
+        schema_name: &str,
+        name: &str,
+        key: &schema_types::typed_key::ComputedKey,
+    ) -> String {
+        let bytes = serde_json::to_vec(key).expect("key fields serialize");
+        let revision = format!("fields:{}", crate::keys::canonical::hex::sha256_hex(bytes));
         let mut hash = Sha256::new();
         hash.update(b"lastdb:alternate-key:v1");
-        for part in [schema.name.as_str(), revision.as_str(), name] {
+        for part in [schema_name, revision.as_str(), name] {
             hash.update((part.len() as u64).to_be_bytes());
             hash.update(part.as_bytes());
         }
         URL_SAFE_NO_PAD.encode(hash.finalize())
+    }
+
+    /// [`alternate_field_key_id`] of the key `name` of `schema`. `None` when
+    /// the schema marks no such field.
+    #[must_use]
+    pub fn schema_key_id(schema: &crate::schema::types::Schema, name: &str) -> Option<String> {
+        let keys = schema.record_keys.as_ref()?;
+        let key = keys.alternates.get(name)?.fields.as_ref()?;
+        Some(alternate_field_key_id(&schema.name, name, key))
     }
 }
 

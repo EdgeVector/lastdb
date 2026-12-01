@@ -316,7 +316,6 @@ async fn purge_keys(
                 RecordTarget {
                     schema: schema_name.into(),
                     key: key.clone(),
-                    alternates: r.alternates,
                 },
                 HashMap::new(),
                 mtype,

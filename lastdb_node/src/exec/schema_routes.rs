@@ -13,7 +13,7 @@ use super::wire::{query_flag, schema_name_from_target};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
-const BREAKING_CHANGE: &str = "this declaration changes an existing field, the key, or a named alternate key of an installed schema, or changes its keys without every installed field; declare a new schema name and copy the records explicitly";
+const BREAKING_CHANGE: &str = "this declaration changes an existing field, or the key of an installed schema, or changes its keys without every installed field; declare a new schema name and copy the records explicitly";
 
 fn annotate<T: Serialize>(schemas: impl IntoIterator<Item = T>) -> Option<Vec<Value>> {
     schemas
@@ -360,7 +360,7 @@ pub(super) fn check_owned_local(
         {
             return Err(BREAKING_CHANGE.into());
         }
-        // A mark may be added, changed or removed, and a named key removed:
+        // A mark may be added, changed or removed:
         // LastDB fills or removes the entries of each key that changed.
         s.check_record_keys_update(p)?;
         let keys_added = s.record_keys != p.record_keys || s.field_keys != p.field_keys;

@@ -125,8 +125,7 @@ def write_after(a, state, expected):
     a.write([create(ALPHA, "post-1", "after"), create(BETA, "post-2", "after")])
     a.change([replace(BETA, "c1", "three")])
     a.change([gamma_replace("g2", "grp-y", "g2-three")])
-    a.write([v1.create_item(GAMMA, {"hash": "g4"}, gamma_body("g4", "grp-x", "g4-one"),
-                            alternates={"by_group": {"hash": "grp-x", "range": "g4"}})])
+    a.write([v1.create_item(GAMMA, {"hash": "g4"}, gamma_body("g4", "grp-x", "g4-one"))])
     a.change([{"schema": GAMMA, "op": "delete", "key": {"hash": "g1"}}])
     expect(state, ALPHA, "a1", "three")
     del state[(ALPHA, f"{MARK}-key-b3")]

@@ -6,7 +6,7 @@ use crate::portable_mutation::record_replacement::RecordTarget;
 use crate::record_value::FileMarker;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -162,7 +162,6 @@ pub struct Mutation {
     pub schema_name: String,
     pub record_fields: HashMap<String, Value>,
     pub key_value: KeyValue,
-    pub alternates: BTreeMap<String, Option<KeyValue>>,
     pub file: Option<FileMarker>,
     pub mutation_type: MutationType,
     pub source_file_name: Option<String>,
@@ -199,7 +198,6 @@ impl Mutation {
             schema_name: target.schema,
             record_fields,
             key_value: target.key,
-            alternates: target.alternates,
             file: None,
             mutation_type,
             source_file_name: None,
@@ -223,7 +221,6 @@ impl Mutation {
         RecordTarget {
             schema: self.schema_name.clone(),
             key: self.key_value.clone(),
-            alternates: self.alternates.clone(),
         }
     }
 

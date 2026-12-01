@@ -138,7 +138,6 @@ struct Intent {
     mutation_type: MutationType,
     expected: Expect,
     fields: HashMap<String, Value>,
-    alternates: shared_record::Alternates,
 }
 
 /// The owner write that accepts `entry`, or `None` when it is not accepted.
@@ -180,13 +179,9 @@ async fn plan(
         },
         (Expect::Stamp(_), None) => return Ok(None),
     };
-    let Some(alternates) = target_alternates(store, &namespace, &record_key, &intent).await? else {
-        return Ok(None);
-    };
     let target = RecordTarget {
         schema: namespace,
         key: at,
-        alternates,
     };
     if intent.mutation_type != MutationType::Delete
         && shared_record::check_shared_record_size(&target, &intent.fields).is_err()
@@ -230,23 +225,6 @@ async fn accept(store: &FoldDB, mutation: Mutation) -> Result<bool, String> {
     }
 }
 
-/// The alternate keys of the accepting write, or `None` when the proposal's
-/// alternates do not fit the schema.
-async fn target_alternates(
-    store: &FoldDB,
-    namespace: &str,
-    record_key: &str,
-    intent: &Intent,
-) -> Result<Option<shared_record::Alternates>, String> {
-    if intent.mutation_type == MutationType::Delete {
-        let alternates = shared_record::read_alternates(store, namespace, record_key)
-            .await?
-            .unwrap_or_default();
-        return Ok(Some(alternates));
-    }
-    Ok(shared_record::resolve_alternates(store, namespace, intent.alternates.clone()).ok())
-}
-
 /// True when the store refused the write because of what the proposal asks,
 /// not because the store could not serve it.
 fn about_the_proposal(error: &SchemaError) -> bool {
@@ -287,23 +265,19 @@ fn parse_intent(value: &[u8]) -> Result<Intent, ()> {
         }
         _ => return Err(()),
     };
-    let (fields, alternates) = if kind == "delete" {
-        (HashMap::new(), shared_record::Alternates::new())
+    let fields = if kind == "delete" {
+        HashMap::new()
     } else {
         let record = doc.get("record").ok_or(())?;
         let raw = serde_json::to_vec(record).map_err(|_| ())?;
-        let mut decoded = shared_record::decode_record_value(&raw)
+        shared_record::decode_record_value(&raw)
             .map_err(|_| ())?
-            .ok_or(())?;
-        if let Some(val) = doc.get("alternates").filter(|v| !v.is_null()) {
-            decoded.alternates = serde_json::from_value(val.clone()).map_err(|_| ())?;
-        }
-        (decoded.fields, decoded.alternates)
+            .ok_or(())?
+            .fields
     };
     Ok(Intent {
         mutation_type,
         expected,
         fields,
-        alternates,
     })
 }

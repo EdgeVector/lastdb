@@ -184,7 +184,7 @@ def exercise(home, app, row):
     receipt = json.loads((current / RECEIPT).read_text())
     manifest = json.loads((current / "source" / "lastdb-app.json").read_text())
     row.update(sha=receipt["sha"], version=receipt["version"])
-    # Commands first: an app declares its device keys in its own setup and commands.
+    # Commands first: an app may write records or declare schemas in its own setup.
     done, failures = commands.run_app(app, home.links, home.node.home, home.environment, home.output)
     row["commands"] = done
     for failure in failures:

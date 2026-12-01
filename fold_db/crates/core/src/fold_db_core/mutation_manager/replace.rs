@@ -9,9 +9,7 @@ use lastdb_model::record_value::{FileMarker, InlineWrite, StoredRecord};
 use serde_json::Value;
 
 use crate::db_operations::record_store::RecordStore;
-use crate::schema::types::{
-    cas::CasExpectation, FileWrite, KeyValue, Mutation, MutationType, Schema,
-};
+use crate::schema::types::{cas::CasExpectation, FileWrite, Mutation, MutationType, Schema};
 use crate::schema::SchemaError;
 use crate::storage::format::records::RecordAddress;
 
@@ -40,7 +38,6 @@ pub(super) async fn read_write_preimages(
 }
 
 pub(super) fn check_expectation(
-    schema: &Schema,
     mutation: &Mutation,
     record: Option<&StoredRecord>,
 ) -> Result<(), SchemaError> {
@@ -62,16 +59,6 @@ pub(super) fn check_expectation(
             actual,
         });
     }
-    if matches!(
-        mutation.mutation_type,
-        MutationType::Delete | MutationType::Purge
-    ) && current
-        .is_some_and(|r| r.is_live() && sent_alternates(schema, r) != mutation.alternates)
-    {
-        return Err(SchemaError::InvalidData(
-            "deletion must supply the record's complete current alternate keys".into(),
-        ));
-    }
     if mutation.erase_written_before_nanos.is_some_and(|cutoff| {
         record
             .and_then(StoredRecord::written_at)
@@ -82,19 +69,6 @@ pub(super) fn check_expectation(
         ));
     }
     Ok(())
-}
-
-/// The stored addresses of the keys whose value the app sends. A delete names
-/// these; LastDB finds the entries of a computed key from the stored record.
-fn sent_alternates(schema: &Schema, record: &StoredRecord) -> BTreeMap<String, Option<KeyValue>> {
-    let keys = schema.record_keys.as_ref();
-    // A stored value for a name the schema no longer declares is not a key.
-    let named = |name: &String| {
-        keys.is_some_and(|k| k.alternates.get(name).is_some_and(|d| d.fields.is_none()))
-    };
-    let mut sent = record.alternates.clone();
-    sent.retain(|name, _| named(name));
-    sent
 }
 
 pub(super) fn validate_fields(

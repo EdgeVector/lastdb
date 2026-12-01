@@ -36,7 +36,11 @@ impl RecordStore {
             .alternates
             .get(name)
             .ok_or_else(|| invalid("alternate key is not declared"))?;
-        let id = alternate_field_key_id(schema, name);
+        let key = def
+            .fields
+            .as_ref()
+            .ok_or_else(|| invalid("alternate key is not declared"))?;
+        let id = alternate_field_key_id(&schema.name, name, key);
         let codec = FieldKeyCodec::from_node_key(
             &self.node_key,
             &id,

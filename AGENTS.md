@@ -27,7 +27,7 @@ whole design before a line is written:
 > is O(log M). One whole-schema read exists: a paged listing of a schema's
 > primary keys (`keys_only`, `docs/app-api.md`), followed by reads by key. A schema is a
 > catalog, not a table. Each primary key holds one record: all fields of the
-> schema in one stored value. A named alternate key finds that same record.
+> schema in one stored value. A field marked as an alternate key finds that same record.
 
 Before designing or planning anything against LastDB, read the brain records:
 

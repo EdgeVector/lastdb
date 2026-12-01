@@ -1,6 +1,6 @@
 """Part `keys` of personal_database_proof.py: alternate keys change on a schema that several devices hold.
 
-One schema with two named keys whose values the app sends and thousands of records, on device A.
+One schema with a marked field (`bucket`) and thousands of records, on device A.
 Devices B, C and D start from the recovery phrase. Only A declares; the others get each schema update
 from the log, or with a snapshot. What runs, on real nodes and one reference relay:
 
@@ -10,13 +10,12 @@ K1. Add. B writes records that A applies before the mark exists. Then, with the 
 K2. Change. With the relay stopped, A gives the mark a new `order_by`, and B, which still holds the
     old mark, writes afterwards.
 K3. Remove. A read through the field is refused on both devices.
-K4. A named key becomes a marked field in one update.
-K5. A snapshot in the middle of a fill. A marks several fields in one update and takes a snapshot.
+K4. A snapshot in the middle of a fill. A marks several fields in one update and takes a snapshot.
     The cut counts as mid-fill only when A still reports a key `filling` after the snapshot is on the
     relay; otherwise the marks change again and the step repeats. C restores from that snapshot,
     replays no entry, and finishes the fill.
-K6. A snapshot after the fill. D restores from it and has the entries with no key work to do.
-K7. B was stopped before the update of K5. It starts after the relay dropped that entry.
+K5. A snapshot after the fill. D restores from it and has the entries with no key work to do.
+K6. B was stopped before the update of K4. It starts after the relay dropped that entry.
 
 After each step every device reads the same through each key as the order computed here from the
 records (each part by its field's type, ties by the primary key), and the index check is clean
@@ -34,82 +33,79 @@ from record_runs import refused, require
 import v1_records as v1
 
 COUNT = 3000
-KEPT = {"by_bucket": kc.RANGED}
 ATTEMPTS = 3
 
 
 # What a read gives in `via` -> (the field whose value is the hash, None for a sorted field; the order).
-NAMED = {"by_bucket": ("bucket", "key"), "by_state": ("state", "key")}
-ADDED = NAMED | {"state": ("state", "severity")}
-CHANGED = NAMED | {"state": ("state", "newest")}
-MARKED = {"by_bucket": ("bucket", "key"), "state": ("state", "severity")}
+BASE = {"bucket": ("bucket", "key")}
+ADDED = BASE | {"state": ("state", "severity")}
+CHANGED = BASE | {"state": ("state", "newest")}
 LARGEST = {"field": "updated", "order": "largest_first"}
-# Two sets of marks for K5. Each differs from the other in four keys, so a repeat fills again.
+# Two sets of marks for K4. Each differs from the other in four keys, so a repeat fills again.
 MANY = (
     ({"state": {"alternate_key": {"order_by": [LARGEST]}},
       "bucket": {"alternate_key": {"order_by": ["severity", "updated"]}},
       "severity": {"sorted": "ascending"}, "updated": {"sorted": "largest_first"}, "id": {"sorted": "ascending"}},
-     {"by_bucket": ("bucket", "key"), "state": ("state", "newest"), "bucket": ("bucket", "severity_oldest"),
+     {"state": ("state", "newest"), "bucket": ("bucket", "severity_oldest"),
       "severity": (None, "severity"), "updated": (None, "newest"), "id": (None, "key")}),
     ({"state": {"alternate_key": {"order_by": ["severity"]}},
       "bucket": {"alternate_key": {"order_by": [LARGEST]}},
       "severity": {"sorted": "largest_first"}, "updated": {"sorted": "ascending"}, "id": {"sorted": "ascending"}},
-     {"by_bucket": ("bucket", "key"), "state": ("state", "severity"), "bucket": ("bucket", "newest"),
+     {"state": ("state", "severity"), "bucket": ("bucket", "newest"),
       "severity": (None, "severity_desc"), "updated": (None, "oldest"), "id": (None, "key")}),
 )
 
 
-def create(n, rows, names):
+def create(n, rows):
     key, record = kc.row(n)
     rows[key] = record
-    return v1.create_item(SCHEMA, {"hash": key}, record, alternates=kc.sent(key, record, names))
+    return v1.create_item(SCHEMA, {"hash": key}, record)
 
 
-def edits(b, rows, first, count, names):
+def edits(b, rows, first, count):
     """B creates `count` records, moves three old ones to another state and deletes three: `count + 7` entries.
 
     Returns the key of its last entry and the keys it deleted.
     """
     old = sorted(rows)[first:first + 6]
-    b.write([create(n, rows, names) for n in range(first + COUNT, first + COUNT + count)])
+    b.write([create(n, rows) for n in range(first + COUNT, first + COUNT + count)])
     for key in old[:3]:
         rows[key] = rows[key] | {"state": "held", "severity": 10}
-        b.change([{"schema": SCHEMA, "op": "replace", "key": {"hash": key}, "record": rows[key],
-                   "alternates": kc.sent(key, rows[key], names)}])
+        b.change([{"schema": SCHEMA, "op": "replace", "key": {"hash": key}, "record": rows[key]}])
     for key in old[3:]:
         del rows[key]
         b.change([{"schema": SCHEMA, "op": "delete", "key": {"hash": key}}])
     key, record = kc.row(2 * COUNT + first)
     rows[key] = record
-    b.write([v1.create_item(SCHEMA, {"hash": key}, record, alternates=kc.sent(key, record, names))])
+    b.write([v1.create_item(SCHEMA, {"hash": key}, record)])
     return key, old[3:]
 
 
 def base(a, b, phrase, rows):
-    """K0. A writes the records under two named keys; B starts from the phrase and a snapshot."""
-    kc.declare(a.node, kc.BOTH, {})
-    items = [create(n, rows, kc.BOTH) for n in range(COUNT)]
+    """K0. A marks `bucket` and writes the records; B starts from the phrase and a snapshot."""
+    kc.declare(a.node, kc.BUCKET)
+    items = [create(n, rows) for n in range(COUNT)]
     for start in range(0, len(items), 500):
         a.write(items[start:start + 500])
     wait("A to upload the base records", a.synced_up, seconds=300)
     a.snapshot_now()
     restored = b.restore(phrase)
     b.start()
-    same((a, b), rows, NAMED, "K0", check=False)
-    print(f"K0. base: A wrote {len(rows)} records under two named keys whose values the app sent; B restored "
+    same((a, b), rows, BASE, "K0", check=False)
+    print(f"K0. base: A wrote {len(rows)} records with no key value; B restored "
           f"from the phrase (snapshot {restored['snapshot']['snapshot_seq']}, {restored['replayed']} entries "
-          f"replayed) and reads the same through both", flush=True)
+          f"replayed) and reads the same through `bucket`", flush=True)
 
 
 def add_after_writes(relay, a, b, rows):
     """K1. Entries that were written before the mark: applied by A before it, and after it."""
-    first, _ = edits(b, rows, 0, 60, kc.BOTH)
+    first, _ = edits(b, rows, 0, 60)
     wait("A to hold what B wrote before the mark, before A adds it", lambda: holds(a, first, rows[first]))
     relay.stop()
-    last, deleted = edits(b, rows, 100, 150, kc.BOTH)
+    last, deleted = edits(b, rows, 100, 150)
     time.sleep(1.5)
     began = time.monotonic()
-    kc.declare(a.node, kc.BOTH, kc.BY_SEVERITY)
+    kc.declare(a.node, kc.BUCKET | kc.BY_SEVERITY)
     wait("A to fill the new key with the relay stopped", lambda: ready(a, ADDED))
     fill_ms = round((time.monotonic() - began) * 1000)
     require(not holds(a, last, rows[last]), "A holds a record B wrote with the relay stopped")
@@ -132,9 +128,9 @@ def add_after_writes(relay, a, b, rows):
 def change_before_writes(relay, a, b, rows):
     """K2. The mark changes on A; B, which still holds the old mark, writes afterwards."""
     relay.stop()
-    kc.declare(a.node, kc.BOTH, kc.NEWEST)
+    kc.declare(a.node, kc.BUCKET | kc.NEWEST)
     time.sleep(1.5)
-    last, _ = edits(b, rows, 300, 100, kc.BOTH)
+    last, _ = edits(b, rows, 300, 100)
     relay.start()
     wait("A to apply what B wrote under the old mark", lambda: holds(a, last, rows[last]))
     counts = same((a, b), rows, CHANGED, "K2")
@@ -144,28 +140,20 @@ def change_before_writes(relay, a, b, rows):
     return counts["device-a"]
 
 
-def remove_then_named(a, b, rows):
-    """K3 and K4. The mark is removed; then a named key is removed and its field marked in one update."""
-    kc.declare(a.node, kc.BOTH, {})
+def remove(a, b, rows):
+    """K3. The mark is removed."""
+    kc.declare(a.node, kc.BUCKET)
     for device in (a, b):
-        wait(f"{device.name} to drop the mark", lambda device=device: ready(device, NAMED))
+        wait(f"{device.name} to drop the mark", lambda device=device: ready(device, BASE))
         refused(lambda device=device: through(device, "state", "open"), "not declared")
-        clean(device, rows, 2, "K3")
+        clean(device, rows, 1, "K3")
     print("K3. remove: a read through `state` is refused as an undeclared key on A and on B; index clean", flush=True)
-    kc.declare(a.node, KEPT, kc.BY_SEVERITY)
-    counts = same((a, b), rows, MARKED, "K4", cli=True)
-    for device in (a, b):
-        refused(lambda device=device: through(device, "by_state", "open"), "not declared")
-    print(f"K4. named to marked: `by_state` removed and `state` marked in one update. A and B read the same "
-          f"through `state` and through `by_bucket` (filled again at its new address); `lastdb admin "
-          f"alternate-keys check` exits 0 on both: {counts['device-a']}", flush=True)
-    return counts["device-a"]
 
 
 def snapshot_in_fill(a, attempt):
     """Mark several fields in one update and take a snapshot. Returns the keys A still fills afterwards."""
     marks, reads = MANY[attempt % 2]
-    kc.declare(a.node, KEPT, marks)
+    kc.declare(a.node, marks)
     deadline = time.monotonic() + 60
     while not a.synced_up():
         require(time.monotonic() < deadline, "A did not upload the schema update in 60 s")
@@ -178,14 +166,14 @@ def snapshot_in_fill(a, attempt):
 
 
 def restored_in_fill(a, c, phrase, rows):
-    """K5. C restores from a snapshot A took during a fill, and finishes the fill."""
+    """K4. C restores from a snapshot A took during a fill, and finishes the fill."""
     for attempt in range(ATTEMPTS):
         reads, report, filling, snapshot_ms, update_seq = snapshot_in_fill(a, attempt)
         if filling:
             break
-        print(f"   K5 attempt {attempt + 1}: the fill ended before the snapshot was on the relay "
+        print(f"   K4 attempt {attempt + 1}: the fill ended before the snapshot was on the relay "
               f"({snapshot_ms} ms); the marks change and the step repeats", flush=True)
-        clean(a, rows, len(reads), "K5 repeat")
+        clean(a, rows, len(reads), "K4 repeat")
     require(filling, f"no snapshot of {ATTEMPTS} was taken during a fill: raise COUNT")
     restored = c.restore(phrase)
     require(restored["snapshot"] and restored["snapshot"]["snapshot_seq"] == report["snapshot_seq"]
@@ -194,8 +182,8 @@ def restored_in_fill(a, c, phrase, rows):
     first = key_states(c)
     seen = {name: state for name, state in first.items() if state["state"] == "filling"}
     require(seen, f"C shows no fill of its own after the restore: its first report was {first!r}")
-    counts = same((c, a), rows, reads, "K5", cli=True)
-    print(f"K5. snapshot during a fill: A marked {len(reads) - 1} fields in one update; {snapshot_ms} ms later "
+    counts = same((c, a), rows, reads, "K4", cli=True)
+    print(f"K4. snapshot during a fill: A marked {len(reads)} fields in one update; {snapshot_ms} ms later "
           f"snapshot {report['snapshot_seq']} was on the relay and A still reported {filling!r}. C restored from "
           f"it and replayed {restored['replayed']} entries; its first report showed {seen!r}; it finished the "
           f"fill and reads the same as A through {len(reads)} keys; `lastdb admin alternate-keys check` exits 0 "
@@ -206,7 +194,7 @@ def restored_in_fill(a, c, phrase, rows):
 
 
 def restored_after_fill(a, d, phrase, rows, reads, before):
-    """K6. D restores from a snapshot A took after the fill: the entries are there, and no key work."""
+    """K5. D restores from a snapshot A took after the fill: the entries are there, and no key work."""
     report = a.snapshot_now()
     require(report["snapshot_seq"] > before and report["uploaded_files"] > 0,
             f"A published no new snapshot after the fill: {report!r}")
@@ -218,9 +206,9 @@ def restored_after_fill(a, d, phrase, rows, reads, before):
     reply, code = checked(d, cli=True)
     require(sorted(first) == sorted(reads) and all(state == {"state": "ready"} for state in first.values())
             and not reply["work"], f"D had key work after the restore: {first!r}, {reply['work']!r}")
-    count = whole(d, reply, code, rows, len(reads), "K6")
-    same((d,), rows, reads, "K6", check=False)
-    print(f"K6. snapshot after the fill: A had no key work left; snapshot {report['snapshot_seq']} uploaded "
+    count = whole(d, reply, code, rows, len(reads), "K5")
+    same((d,), rows, reads, "K5", check=False)
+    print(f"K5. snapshot after the fill: A had no key work left; snapshot {report['snapshot_seq']} uploaded "
           f"{report['uploaded_files']} files though A signed no entry since the one before. D restored from it and "
           f"replayed 0 entries. At its first report every key was ready, the store held no key work, and `lastdb "
           f"admin alternate-keys check` exited 0 with every row there: {count}. D reads the same as A", flush=True)
@@ -228,20 +216,20 @@ def restored_after_fill(a, d, phrase, rows, reads, before):
 
 
 def late_device(relay, a, b, rows, reads, update_seq):
-    """K7. B was stopped before the update of K5 and starts after the snapshots."""
+    """K6. B was stopped before the update of K4 and starts after the snapshots."""
     floor = relay.stream_floor(a.database, a.device_id())
     b.start()
-    counts = same((b,), rows, reads, "K7", cli=True)
+    counts = same((b,), rows, reads, "K6", cli=True)
     how = (f"the relay had dropped A's entries through {floor}, the update (entry {update_seq}) among them"
            if floor >= update_seq else f"the relay still held the update (entry {update_seq}; dropped through {floor})")
-    print(f"K7. B, stopped before the update of K5, started after two snapshots; {how}. It reads the same as A "
+    print(f"K6. B, stopped before the update of K4, started after two snapshots; {how}. It reads the same as A "
           f"through {len(reads)} keys and `lastdb admin alternate-keys check` exits 0: {counts['device-b']}",
           flush=True)
     return {"update_dropped_from_relay": floor >= update_seq, "index": counts["device-b"]}
 
 
 def prove_keys(relay, a, b, c, d):
-    """Part `keys`: K0 to K7."""
+    """Part `keys`: K0 to K6."""
     report, rows, began, seconds = {}, {}, time.monotonic(), {}
 
     def timed(name, step, *arguments):
@@ -255,7 +243,7 @@ def prove_keys(relay, a, b, c, d):
     timed("base", base, a, b, phrase, rows)
     report["add"] = timed("add", add_after_writes, relay, a, b, rows)
     report["change"] = timed("change", change_before_writes, relay, a, b, rows)
-    report["named_to_marked"] = timed("remove_and_named", remove_then_named, a, b, rows)
+    timed("remove", remove, a, b, rows)
     wait("B to upload", b.synced_up)
     b.stop()
     reads, fill = timed("snapshot_in_fill", restored_in_fill, a, c, phrase, rows)
@@ -276,7 +264,7 @@ def summarize(report, records, keys):
         f"{records} records at the end, {keys} keys. **Entries from before a mark:** B wrote "
         f"{add['records_of_b']} records, with replaces and deletes, before A marked the field; A applied part of "
         "them before its mark and part after; both devices find every one through the marked key. Add, change of "
-        "`order_by`, removal and a named key turned into a marked field: A and B read the same in typed order "
+        "`order_by` and removal: A and B read the same in typed order "
         f"after each, and the index check is clean on both ({add['index']} after the add). **Snapshot during a "
         f"fill:** after {fill['attempts']} attempt(s) A still reported {sorted(fill['a_filling_after_snapshot'])} "
         f"filling once the snapshot was on the relay; C restored from it with no entry to replay, finished the "

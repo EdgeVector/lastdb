@@ -1,6 +1,6 @@
 //! External and inline file sections inside a shared record value.
 //!
-//! These keys use the same `lastdb:` prefix as the fields/alternates wrap, so
+//! These keys use the same `lastdb:` prefix as the record wrap, so
 //! they cannot collide with user field names. Absent keys mean the write does
 //! not touch that slot (Keep / no inline change).
 

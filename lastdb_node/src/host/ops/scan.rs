@@ -103,7 +103,6 @@ fn exact(path: &str) -> Option<&'static str> {
         "/api/system/prepare-stop/cancel" => "/api/system/prepare-stop/cancel",
         "/v1/read" => "/v1/read",
         "/v1/write" => "/v1/write",
-        "/v1/x/alternate-keys" => "/v1/x/alternate-keys",
         "/v1/x/changes" => "/v1/x/changes",
         "/v1/x/databases" => "/v1/x/databases",
         _ => return None,

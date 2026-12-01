@@ -1,6 +1,6 @@
 {
-  "api_version": 50,
-  "min_supported_api_version": 48,
+  "api_version": 51,
+  "min_supported_api_version": 51,
   "app_api_version": 1,
   "min_supported_app_api_version": 1,
   "capabilities": [
@@ -44,7 +44,6 @@
     "/v1/write"
   ],
   "extensions": [
-    "alternate-keys",
     "changes",
     "databases"
   ],

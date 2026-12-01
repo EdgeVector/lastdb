@@ -8,11 +8,11 @@ the app socket with the app's own id, so the node applies the app's grant:
 - a schema the app may only read: one read by key and one `via` read per
   alternate key. An empty page is success.
 
-The alternate keys of a schema are the names its manifest declares and the
-names declared on this device with the `alternate-keys` extension, which an
-app declares in its own setup or commands. So the app's commands run first.
-A device key is computed from the record's fields, so the read through it
-must be served, and the check does not ask which records it returns.
+The alternate keys of a schema are the fields its manifest marks (`alternate_key`
+or `sorted`, in the field-object form or in `field_keys`). LastDB computes each
+entry from the record's fields, so the read through a key must be served, and
+the check does not ask which records it returns. A manifest that still names a
+key in `record_keys.alternates` cannot be installed on this build.
 
 A refusal is a failure that names the app, the schema and the key. The
 incident this exists for: a build refused every `via` read with `alternate key
@@ -20,7 +20,6 @@ is not declared` while every app was reported healthy (2026-11-30).
 """
 import json
 from pathlib import Path
-from urllib.parse import quote
 
 from harness import send_unix_request
 
@@ -53,10 +52,28 @@ def sample(kind):
 
 
 def address(definition, hash_value):
-    """Coordinates of one key definition: a hash, and a range when the key has one."""
+    """Coordinates of one primary key definition: a hash, and a range when the key has one."""
     if definition.get("kind") != "hash_range":
         return {"hash": hash_value}
     return {"hash": hash_value, "range": RANGES.get(definition.get("range_type"), "r1")}
+
+
+def marked_keys(entry):
+    """The fields a manifest entry marks as alternate keys or as sorted: {field: hash text, None when sorted}."""
+    marks = {}
+    fields = entry.get("fields")
+    if isinstance(fields, dict):
+        marks.update({name: spec for name, spec in fields.items() if isinstance(spec, dict)})
+    marks.update(entry.get("field_keys") or {})
+    kinds = field_types(entry)
+    found = {}
+    for name, mark in marks.items():
+        if mark.get("alternate_key") not in (None, False):
+            value = sample(kinds.get(name))
+            found[name] = MARK if value is None else str(value).lower() if isinstance(value, bool) else str(value)
+        elif mark.get("sorted"):
+            found[name] = None
+    return found
 
 
 def allowed(side, name):
@@ -96,28 +113,16 @@ class AppSocket:
         return reply["revisions"][0], None
 
 
-def device_keys(owner_socket, schema):
-    """The keys this device declares for one schema: {name: definition}. None on a build without them."""
-    headers = {"X-LastDB-Client": "installed-apps-proof"}
-    status, raw, _, _, _ = send_unix_request(
-        owner_socket, "GET", "/v1/x/alternate-keys?schema=" + quote(schema, safe=""), None, headers, timeout=30)
-    try:
-        reply = json.loads(raw)
-    except ValueError:
-        return {}
-    if status != 200 or not isinstance(reply.get("keys"), list):
-        return {}
-    return {key["name"]: key.get("definition") or {} for key in reply["keys"]}
-
-
 def via_item(schema, name, hash_value):
-    return {"schema": schema, "via": name, "range": {"hash": hash_value}, "limit": 50, "keys_only": True}
+    """A read through a marked field; a sorted field takes no hash."""
+    span = {} if hash_value is None else {"hash": hash_value}
+    return {"schema": schema, "via": name, "range": span, "limit": 50, "keys_only": True}
 
 
-def check_schema(socket, schema, entry, writable, scratch, device):
+def check_schema(socket, schema, entry, writable, scratch):
     """Every check of one schema. Returns (checks done, failures)."""
     keys = entry.get("record_keys") or {}
-    primary, alternates = keys.get("primary") or {"kind": "hash"}, keys.get("alternates") or {}
+    primary, marked = keys.get("primary") or {"kind": "hash"}, marked_keys(entry)
     key, done, failures = address(primary, MARK), [], []
 
     def note(what, error):
@@ -125,13 +130,11 @@ def check_schema(socket, schema, entry, writable, scratch, device):
         if error:
             failures.append({"schema": schema, "check": what, "error": error})
 
-    revision, addresses = None, {name: address(spec, f"{MARK}-{name}") for name, spec in alternates.items()}
+    revision = None
     if writable:
         record = {name: value for name, kind in field_types(entry).items()
                   if (value := sample(kind)) is not None}
         item = {"schema": schema, "op": "create", "key": key, "record": record}
-        if addresses:
-            item["alternates"] = addresses
         if entry.get("file_required"):
             scratch.write_text("installed apps proof\n")
             item["file"] = {"path": str(scratch), "name": "proof.txt", "media_type": "text/plain"}
@@ -141,13 +144,8 @@ def check_schema(socket, schema, entry, writable, scratch, device):
     if not error and revision is not None and len(page.get("records", [])) != 1:
         error = "the record just written was not returned by its primary key"
     note("read by primary key", error)
-    for name in sorted(set(alternates) | set(device)):
-        # A device key is computed from fields, so the address this write supplied is not under it.
-        held = name not in device
-        page, error = socket.read(via_item(schema, name, f"{MARK}-{name}"))
-        if (not error and held and revision is not None
-                and key["hash"] not in [row.get("hash") for row in page.get("keys", [])]):
-            error = "the record just written was not returned through this key"
+    for name in sorted(marked):
+        page, error = socket.read(via_item(schema, name, marked[name]))
         note(f"via {name}", error)
     if revision is not None:
         _, error = socket.write({"schema": schema, "op": "delete", "key": key, "revision": revision})
@@ -165,8 +163,7 @@ def check_app(owner_socket, app_id, manifest, access, scratch):
         if not allowed(read, schema):
             result["skipped"].append(schema)
             continue
-        done, failures = check_schema(socket, schema, entry, allowed(write, schema), scratch,
-                                      device_keys(owner_socket, schema))
+        done, failures = check_schema(socket, schema, entry, allowed(write, schema), scratch)
         result["schemas"] += 1
         result["alternate_keys"] += sum(1 for what in done if what.startswith("via "))
         result["checks"] += len(done)

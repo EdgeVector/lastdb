@@ -47,7 +47,7 @@ pub(crate) struct KeyWork {
     /// The id the entries of the key are addressed by.
     pub id: String,
     pub schema: String,
-    /// The name of the key in the schema: a marked field, or a named key.
+    /// The name of the key in the schema: a marked field.
     pub name: String,
     pub phase: WorkPhase,
     /// The last row or record of the phase that is done.

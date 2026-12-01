@@ -1,23 +1,20 @@
-//! Named alternate-key count and paged query execution on [`QueryExecutor`].
+//! Alternate-key count and paged query execution on [`QueryExecutor`].
 
+use super::fill_wait::FILLING;
 use super::{AlternateKeyPage, AlternatePage, QueryExecutor, Record};
 use crate::alternate_keys::{self, AlternateEntry};
-use crate::fold_db_core::alt_keys::CATCHING_UP;
 use crate::schema::types::field::HashRangeFilter;
 use crate::schema::types::operations::SortOrder;
 use crate::schema::types::{KeyValue, Query, QueryCursor, Schema, SchemaError};
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::record_value::StoredRecord;
+use schema_types::typed_key::ComputedKey;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Read views one page or count tries. A try whose view was taken while a
-/// fill of an alternate key began or ended is taken again (`fill_wait`). The
-/// sidecar is never older
-/// than a read's view of the records, but it can be newer. A record that
-/// moved inside the requested range after the view was taken has no entry
-/// that matches the view, so the page or count is taken again in a new view,
-/// and refused with `alternate key catching up` after the last try.
+/// fill of an alternate key began or ended is taken again (`fill_wait`), and
+/// refused with `alternate key filling` after the last try.
 const READ_TRIES: usize = 3;
 
 impl QueryExecutor {
@@ -26,21 +23,17 @@ impl QueryExecutor {
         for _ in 0..READ_TRIES {
             let epoch = self.await_key_fill(query).await?;
             let count = self.in_read_scope(self.count_alternate_once(query)).await?;
-            if let Some(count) = count.filter(|_| self.fill_epoch() == epoch) {
+            if self.fill_epoch() == epoch {
                 return Ok(count);
             }
         }
-        Err(SchemaError::Blocked(CATCHING_UP.into()))
+        Err(SchemaError::Blocked(FILLING.into()))
     }
 
-    /// One count in one read view. `None` when a record moved inside the
-    /// requested range of a sidecar key during the count.
-    async fn count_alternate_once(&self, query: &Query) -> Result<Option<usize>, SchemaError> {
+    /// One count in one read view.
+    async fn count_alternate_once(&self, query: &Query) -> Result<usize, SchemaError> {
         let (schema, name) = self.alternate_target(query).await?;
-        if let Some(recipe) = self.alt_keys.declared(&schema.name, name)? {
-            return self.sidecar_count(&schema, name, &recipe, query).await;
-        }
-        require_schema_alternate(&schema, name)?;
+        computed_key(&schema, name)?;
         let filter = query
             .filter
             .as_ref()
@@ -68,7 +61,7 @@ impl QueryExecutor {
                 .checked_add(entries.len())
                 .ok_or_else(|| alternate_keys::invalid("alternate count overflow"))?;
             if entries.len() < 128 {
-                return Ok(Some(count));
+                return Ok(count);
             }
             after = entries.last().cloned();
         }
@@ -122,42 +115,30 @@ impl QueryExecutor {
             let epoch = self.await_key_fill(&query).await?;
             let read = self.read_alternate_entries(query.clone(), limit, cursor.clone());
             let checked = self.in_read_scope(read).await?;
-            if let Some(checked) = checked.filter(|_| self.fill_epoch() == epoch) {
+            if self.fill_epoch() == epoch {
                 return Ok(checked);
             }
         }
-        Err(SchemaError::Blocked(CATCHING_UP.into()))
+        Err(SchemaError::Blocked(FILLING.into()))
     }
 
     /// One page of alternate entries and their primary records. Each entry must
-    /// name a live primary record whose stored alternate address is the entry.
-    /// `None` when a record moved inside the requested range of a sidecar key
-    /// during the read.
+    /// name a live primary record whose computed alternate address is the entry.
     async fn read_alternate_entries(
         &self,
         mut query: Query,
         limit: usize,
         cursor: Option<QueryCursor>,
-    ) -> Result<Option<CheckedEntries>, SchemaError> {
+    ) -> Result<CheckedEntries, SchemaError> {
         let (schema, name) = self.alternate_target(&query).await?;
         let name = name.to_owned();
-        if let Some(recipe) = self.alt_keys.declared(&schema.name, &name)? {
-            return self
-                .sidecar_entries(&schema, &name, &recipe, query, limit, cursor)
-                .await;
-        }
-        require_schema_alternate(&schema, &name)?;
+        let key = computed_key(&schema, &name)?;
         query.key_name = None;
         let filter = query
             .filter
             .take()
             .ok_or_else(|| alternate_keys::invalid("alternate filter is absent"))?;
-        let spec = (
-            &schema.name,
-            schema.alternate_key_revision(),
-            &name,
-            &filter,
-        );
+        let spec = (&schema.name, key, &name, &filter);
         let spec_bytes = serde_json::to_vec(&spec)
             .map_err(|_| alternate_keys::invalid("invalid alternate comparison"))?;
         let comparison = format!("ak2:{}", sha256_hex(spec_bytes));
@@ -178,13 +159,13 @@ impl QueryExecutor {
         let records = self.primary_records(query, &entries).await?;
         check_entries(&schema, &entries, &records, &name)?;
         let resume = entries.last().cloned();
-        Ok(Some(CheckedEntries {
+        Ok(CheckedEntries {
             entries,
             records,
             has_more,
             comparison,
             resume,
-        }))
+        })
     }
 
     pub(super) async fn primary_records(
@@ -240,12 +221,12 @@ impl QueryExecutor {
     }
 }
 
-fn require_schema_alternate(schema: &Schema, name: &str) -> Result<(), SchemaError> {
+fn computed_key<'a>(schema: &'a Schema, name: &str) -> Result<&'a ComputedKey, SchemaError> {
     schema
         .require_record_keys()?
         .alternates
-        .contains_key(name)
-        .then_some(())
+        .get(name)
+        .and_then(|key| key.fields.as_ref())
         .ok_or_else(|| alternate_keys::invalid("alternate key is not declared"))
 }
 

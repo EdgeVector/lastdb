@@ -154,7 +154,7 @@ pub(super) fn status_apps(home: &Path, app_id: Option<&str>, check: bool) -> Res
         let root = host::app_root(&app)?;
         match host::receipt(&root.join("current")) {
             Ok(r) => {
-                // With --check: the app's probe, then one read through every alternate
+                // With --check: the app's probe, then one read through every field its
                 // key its manifest declares. A probe can pass while the node refuses those.
                 let probe = host::verify(&root, check.then_some(home), &r)
                     .and_then(|()| {
