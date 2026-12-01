@@ -87,8 +87,10 @@ pub async fn install_newest_snapshot(
         Err(error) if super::is_unborn_403(&error) => return Ok(None),
         result => result?,
     };
+    // The birth stream holds only the birth, so a stream with more entries is not asked for it.
+    let only_one: Vec<bool> = streams.iter().map(|stream| stream.head_seq != 1).collect();
     let Some((_, birth)) =
-        member_birth::fetch(&client, database_id, &node_hex, &streams, &[]).await?
+        member_birth::fetch(&client, database_id, &node_hex, &streams, &only_one).await?
     else {
         return Ok(None);
     };
