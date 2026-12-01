@@ -31,7 +31,7 @@ type CachedLists = HashMap<(String, String), Result<Vec<registry::Resolution>, S
 
 fn upgrade_one(
     home: &Path,
-    (accept_install, polling): (bool, bool),
+    (accept_install, polling, accept_publisher): (bool, bool, Option<&str>),
     src: &CatalogSource,
     lists: &mut CachedLists,
     app: &str,
@@ -92,15 +92,23 @@ fn upgrade_one(
         return Ok((!polling)
             .then(|| json!({"app": app, "state": "no_row", "installed_release": cur.sha})));
     };
-    let receipt = host::install(row, home, accept_install, cur.inactive)?;
+    let receipt = host::install(row, home, accept_install, cur.inactive, accept_publisher)?;
     Ok((!polling || receipt.sha != cur.sha)
         .then(|| json!({"app": app, "state": "current", "receipt": receipt})))
+}
+
+/// `--accept-publisher` names one key, so it goes with exactly one app.
+pub(super) fn one_app_for_publisher(accept: Option<&str>, apps: usize) -> Result<(), String> {
+    if accept.is_some() && apps != 1 {
+        return Err("--accept-publisher takes exactly one app".into());
+    }
+    Ok(())
 }
 
 pub(super) fn upgrade_apps(
     home: &Path,
     all: bool,
-    accept_install: bool,
+    (accept_install, accept_publisher): (bool, Option<&str>),
     ids: &[String],
     src: &CatalogSource,
 ) -> Result<(), String> {
@@ -110,9 +118,19 @@ pub(super) fn upgrade_apps(
         ids.to_vec()
     };
     let polling = std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1");
+    if polling && accept_publisher.is_some() {
+        return Err("the registry poll never accepts a changed publisher key".into());
+    }
+    one_app_for_publisher(accept_publisher, names.len())?;
     let (mut lists, mut results, mut failed) = (HashMap::new(), Vec::new(), false);
     for app in &names {
-        match upgrade_one(home, (accept_install, polling), src, &mut lists, app) {
+        match upgrade_one(
+            home,
+            (accept_install, polling, accept_publisher),
+            src,
+            &mut lists,
+            app,
+        ) {
             Ok(Some(res)) => results.push(res),
             Ok(None) => {}
             Err(error) => {

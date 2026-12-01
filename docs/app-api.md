@@ -885,6 +885,19 @@ directly.
   data folder. If the node is not running, the files are still removed and the
   command says the grant was not. Run `lastdb app remove <app>` again when the
   node is up. No stored grant is success.
+- An installed app keeps its publisher key. The install receipt records the
+  key that signed the listing, and an install or upgrade over that receipt is
+  refused when the new listing carries a different key. The refusal names the
+  new key and the command to run. The owner of the machine accepts the change
+  with `lastdb app upgrade <app> --accept-publisher <key>` (`lastdb app install
+  <app>` takes the same flag). The value must equal the `publisher_key` of the
+  new listing exactly; another value is refused and nothing changes. Every
+  other check still applies: the pinned registry key, the list signature, the
+  publisher signature over the entry, the app id, the source and the install
+  consent. The new receipt records the new key, so a later upgrade needs no
+  flag. The flag takes exactly one app, is refused with `--all`, and is never
+  read from the environment. The registry poll never passes it, so a machine
+  with nobody at it never accepts a changed key.
 - `lastdb app upgrade --all` walks installed apps only. Installed means
   `<apps root>/<app>/current/lastdb-app-install.json` is a file. Remove deletes
   that link and the receipt, so the registry poll does not install the app

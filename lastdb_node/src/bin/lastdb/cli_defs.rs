@@ -273,6 +273,10 @@ pub(crate) enum AppCommand {
         source: CatalogSource,
         #[arg(long)]
         accept_install: bool,
+        /// Accept a changed publisher key for one installed app. The value must equal
+        /// the publisher key of the listing. Never read from the environment.
+        #[arg(long, value_name = "PUBLISHER_KEY")]
+        accept_publisher: Option<String>,
         #[arg(long)]
         inactive: bool,
         #[arg(long)]
@@ -285,6 +289,10 @@ pub(crate) enum AppCommand {
         all: bool,
         #[arg(long)]
         accept_install: bool,
+        /// Accept a changed publisher key for one installed app. The value must equal
+        /// the publisher key of the listing. Not with `--all`; never read from the environment.
+        #[arg(long, value_name = "PUBLISHER_KEY", conflicts_with = "all")]
+        accept_publisher: Option<String>,
         #[command(flatten)]
         source: CatalogSource,
         #[arg(long)]
