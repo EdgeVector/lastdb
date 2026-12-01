@@ -1,7 +1,7 @@
 //! The developer tools ship inside the signed CLI and use Python's standard library.
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt as _;
-use std::path::PathBuf;
+use std::path::Path;
 
 const SCRIPT: &str = concat!(
     include_str!("../../../../scripts/dev/processes.py"),
@@ -11,7 +11,7 @@ const SCRIPT: &str = concat!(
     include_str!("../../../../scripts/dev/cli.py"),
 );
 
-pub(super) fn run(home: Option<PathBuf>, args: Vec<OsString>) -> Result<(), String> {
+pub(super) fn run(home: Option<&Path>, args: Vec<OsString>) -> Result<(), String> {
     if home.is_some() {
         return Err("dev owns its node homes; select a session with --session".into());
     }

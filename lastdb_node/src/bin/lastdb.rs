@@ -141,7 +141,7 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::Dev { args } => dev::run(cli.data_dir, args),
+        Command::Dev { args } => dev::run(cli.data_dir.as_deref(), args),
         Command::DevRelay { store, port } => {
             block_on("local relay", reference_relay::serve_local(store, port))
         }

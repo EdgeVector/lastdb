@@ -20,8 +20,12 @@ def private_dir(path):
 def node_environment(home, relay):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("LASTDB_", "FOLDDB_", "EXEMEM_", "LAST_STACK_", "BRAIN_", "FKANBAN_"))}
-    env.update(LASTDB_HOME=str(home), LASTDB_DEV_ACTIVE="1", LASTDB_DEV_LOCAL_RELAY="1",
+    env.update(LASTDB_HOME=str(home), LASTDB_DEV_ACTIVE="1",
                LASTDB_APPS_ROOT=str(home.parent / "apps" / home.name), LASTDB_RELAY_URL=relay)
+    # Only the publisher is enrolled for local sharing. Ordinary recipients
+    # sync over the explicit relay as they would with no hosted account.
+    if home.name == "owner":
+        env["LASTDB_DEV_LOCAL_RELAY"] = "1"
     return env
 
 
@@ -32,7 +36,7 @@ def ready_node(home):
         return False
 
 
-PEOPLE_PRESET_REVISION = "c65f490099f64fb8ef42bd1bde0a035cb7088cd2"
+PEOPLE_PRESET_REVISION = "cda8f30bf5b39db1fe038c4dd75c5d82183871ff"
 
 
 def people_source(directory, explicit):
