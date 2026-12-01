@@ -56,7 +56,7 @@ import v1_records as v1  # noqa: E402
 from shared_proof_steps import iter_entries, prove_concurrent_create, prove_sealed  # noqa: E402
 from shared_proof_restore import cli, prove_own_stream, prove_restore  # noqa: E402
 from shared_proof_restart import prove_restart, self_restarts  # noqa: E402
-from shared_proof_relay import prove_cleaned, relay_bytes  # noqa: E402
+from shared_proof_relay import enroll_publisher, prove_cleaned, relay_bytes  # noqa: E402
 from shared_proof_upgrade import prove_upgrade_hold  # noqa: E402
 from shared_proof_table import prove_table  # noqa: E402
 from shared_proof_write import prove_write  # noqa: E402
@@ -192,19 +192,6 @@ def dump(members, proposals, relay_data=None):
         log = path.read_text().splitlines() if path.is_file() else []
         print(f"{member.name} log (last 25 warnings):", file=sys.stderr)
         print("\n".join([line for line in log if "WARN" in line or "ERROR" in line][-25:]), file=sys.stderr)
-
-
-def enroll_publisher(publisher):
-    """The local relay needs no cloud credentials. The deployed workflow enrolls with DEV."""
-    from urllib.parse import urlsplit
-    relay = publisher.node.environment["LASTDB_RELAY_URL"]
-    if urlsplit(relay).hostname in ("127.0.0.1", "::1"):
-        return
-    environments = json.loads((_OPS.parents[1] / "lastdb_node/environments.json").read_text())
-    require(relay.rstrip("/") == environments["environments"]["dev"]["exemem_api"].rstrip("/"),
-            "publisher enrollment requires the DEV relay")
-    result = cli(publisher, "backup", "connect", "--dev", "--json")
-    require(result.get("credentials_saved") is True, "publisher DEV enrollment failed")
 
 
 def settle(proposals, want=None):
