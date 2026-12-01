@@ -74,7 +74,7 @@ pub(crate) use reclaim_state::last as last_reclaim;
 pub use restore::{restore_databases, RestoreReport};
 pub(crate) use snapshot_known::known as known_snapshot;
 pub(super) use snapshot_lane::stop as stop_snapshot_lane;
-pub use snapshot_restore::{install_newest_snapshot, SnapshotBase};
+pub use snapshot_restore::SnapshotBase;
 pub(crate) use snapshot_state::{
     reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
     NOT_ADMITTED as SNAPSHOT_NOT_ADMITTED,

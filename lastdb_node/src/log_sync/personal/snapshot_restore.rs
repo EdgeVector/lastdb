@@ -43,6 +43,8 @@ pub struct SnapshotBase {
     /// Milliseconds spent fetching and installing the files.
     pub download_ms: u64,
     publisher: NodeKey,
+    /// The hash of the birth that the snapshot was verified and installed under.
+    birth_hash: String,
     through: Vec<SnapshotThrough>,
     /// When the snapshot entry was signed, the digest of its manifest, and the relay it came from.
     taken_at_ms: u64,
@@ -51,6 +53,11 @@ pub struct SnapshotBase {
 }
 
 impl SnapshotBase {
+    /// The hash (hex) of the birth this snapshot was verified under.
+    pub(super) fn birth_hash(&self) -> &str {
+        &self.birth_hash
+    }
+
     /// The number of streams the snapshot covers.
     #[must_use]
     pub fn streams(&self) -> usize {
@@ -69,10 +76,11 @@ impl SnapshotBase {
 }
 
 /// Fetch the newest snapshot of the database `database_id` of the node with `seed` and
-/// install its files into `home/databases/<id>/data`. The birth comes from the relay, as for
-/// every database, and must be this node's own. `None` when the relay holds no birth or no
+/// install its files into `home/databases/<id>/data`. The birth comes from the relay and is
+/// verified: signed by the database key, owned by this node's key. The caller compares its hash
+/// with the birth the database runs with ([`SnapshotBase::birth_hash`]). `None` when the relay holds no birth or no
 /// snapshot of it, and then nothing is written. The store of the database must not be open.
-pub async fn install_newest_snapshot(
+pub(super) async fn install_newest_snapshot(
     home: &Path,
     seed: &[u8; 32],
     relay_url: &str,
@@ -132,14 +140,17 @@ pub(super) async fn install_database_snapshot(
     )
     .await?;
     // A snapshot that does not fit is refused before anything is written.
-    if let Some(folder) = data.parent() {
-        let free = rustix::fs::statvfs(folder).map(|vfs| vfs.f_bavail.saturating_mul(vfs.f_frsize));
-        if free.is_ok_and(|free| free < list.bytes()) {
-            return Err(format!(
-                "not enough free disk space for the snapshot of this database: it holds {} bytes",
-                list.bytes()
-            ));
-        }
+    // The folder of the store does not exist yet: the nearest folder that does is on the same disk.
+    let free = data
+        .ancestors()
+        .find(|folder| folder.exists())
+        .and_then(|folder| rustix::fs::statvfs(folder).ok())
+        .map(|vfs| vfs.f_bavail.saturating_mul(vfs.f_frsize));
+    if free.is_some_and(|free| free < list.bytes()) {
+        return Err(format!(
+            "not enough free disk space for the snapshot of this database: it holds {} bytes",
+            list.bytes()
+        ));
     }
     // Reserve the destination before installing files. Cleanup is confined to a directory
     // created by this attempt, even when another restore selected the same destination.
@@ -155,6 +166,7 @@ pub(super) async fn install_database_snapshot(
         bytes: list.bytes(),
         download_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         publisher: stream.node_key,
+        birth_hash: stream.birth_hash.to_hex(),
         through: verified.body.through,
         taken_at_ms: verified.authored_at_ms,
         manifest_sha256,

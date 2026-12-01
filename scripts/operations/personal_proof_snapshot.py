@@ -29,8 +29,10 @@ import v1_records as v1
 
 SNAP_MARK = "SNAPMARK-7d41c0e9b2"
 KILL_DELAYS = (0.15, 0.5, 1.0, 1.6, 2.4)
-# Entries a restore reads beyond the tail: the snapshot entry, and the first entry of each other stream.
-EXTRA_READS = 4
+# Entries a restore reads beyond the tail: the snapshot entry, the birth, and the first entry of the snapshot
+# stream when it holds one entry and is listed before the birth stream (the search for the birth asks only
+# streams that hold one entry).
+EXTRA_READS = 3
 
 
 def stream_dirs(relay, database):
@@ -172,7 +174,7 @@ def snapshot_restore_equals_replay(relay, relay2, devices, phrase, state):
     reads = read_lines(relay, mark, "log/read")
     require(restored["replayed"] == tail, f"F replayed {restored['replayed']} entries, the tail is {tail}")
     # Beyond the tail: the snapshot entry, and the first entry of each other stream that the search for the birth reads.
-    require(reads <= tail + EXTRA_READS, f"F read {reads} entries from the relay, the tail is {tail} (and at most {EXTRA_READS} more)")
+    require(reads <= tail + EXTRA_READS, f"F read {reads} entries from the relay, the tail is {tail} (and at most {EXTRA_READS} more: the snapshot entry, the birth, one stream of one entry)")
     # The same data by full replay: a relay with no snapshot stream, which holds every entry.
     copy_later(relay, relay2, a.database)
     relay2.start()

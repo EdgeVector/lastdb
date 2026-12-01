@@ -2,7 +2,7 @@
 
 Device A holds the default database and one shared database that it made (a whole-database share,
 `/api/databases`). Each has records, a snapshot and records after the snapshot. Device Y is a new home made
-by ONE restore call that names both ids and gives only the recovery phrase and the relay. It is the same
+by ONE restore call that names the shared id (the default database is always restored) and gives only the recovery phrase and the relay. It is the same
 call and the same code for each database, and it returns each one with its records:
 
     - both databases are open on Y, and each reports the snapshot it installed and replays the tail;
@@ -115,7 +115,7 @@ def prove_restore_by_id(args):
         require(all(len(records) == 9 for records in expected.values()), f"A holds {expected!r}")
 
         # One call, one path, both databases: the home is rebuilt from the phrase alone.
-        restored = y.restore(phrase, (a.database, shared))
+        restored = y.restore(phrase, (shared,))
         found = {one["database_id"]: one for one in restored["databases"]}
         require(sorted(found) == sorted((a.database, shared)), f"the restore named {sorted(found)!r}")
         for database, one in found.items():

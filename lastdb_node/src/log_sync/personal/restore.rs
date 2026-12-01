@@ -1,8 +1,8 @@
 //! Restore databases of this node into a staged home, by id.
 //!
-//! One call names the databases to restore. Every named database goes through the same
+//! One call restores the default database and the databases it names. Each goes through the same
 //! steps, the default one included: the newest snapshot of the database is installed
-//! (`snapshot_restore`), the registry of the staged home gets a row for it, the one open opens
+//! (`snapshot_restore`, birth read from the relay and verified), the registry of the staged home gets a row for it, the one open opens
 //! its store, the store takes its own author stream and reads every stream after the snapshot
 //! (all of them when the relay holds no snapshot). The recovery phrase is the only input. It
 //! gives the node key, and from the node key and the id it gives the read key of each database
@@ -16,7 +16,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use mutation_log::DatabaseId;
+use mutation_log::{entry_hash, DatabaseId};
 
 use super::snapshot_restore::{adopt, install_newest_snapshot, SnapshotBase};
 use super::{cited, incoming, is_unborn_403, turn, Ctx, SyncDatabase};
@@ -46,24 +46,45 @@ fn none_held(id: &str) -> String {
     )
 }
 
-/// The ids to restore: the ones named, or the default database when none is named. Each is a
-/// database id, and none repeats.
+/// The ids to restore: the default database, which a home always has, and then the ones named.
+/// Each is a database id, and none repeats.
 fn named(ids: &[String], default_id: &str) -> Result<Vec<String>, String> {
-    let mut found: Vec<String> = Vec::new();
+    let mut found = vec![default_id.to_owned()];
     for id in ids {
         DatabaseId::from_hex(id).map_err(|_| format!("{id} is not a 64-hex database id"))?;
         if !found.contains(id) {
             found.push(id.clone());
         }
     }
-    if found.is_empty() {
-        found.push(default_id.to_owned());
-    }
     Ok(found)
 }
 
-/// Rebuild the databases `ids` of the node with `seed` in the staged home `home`, from the
-/// relay. With no id, the default database, the one the phrase names.
+/// Refuse a home that holds a registry or a store: a restore goes into a home that holds only
+/// the identity key.
+fn require_fresh(home: &Path) -> Result<(), String> {
+    let databases = home.join("databases");
+    let held = match std::fs::read_dir(&databases) {
+        Ok(entries) => {
+            databases.join("registry.json").exists()
+                || entries
+                    .flatten()
+                    .any(|entry| entry.path().join("data").exists())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(format!("cannot read {}: {error}", databases.display())),
+    };
+    if held {
+        return Err(
+            "a restore needs a fresh home: this one already holds a database registry or a store"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Rebuild the default database of the node with `seed`, and the databases `ids` besides it, in
+/// the staged home `home`, from the relay. A home always has a default database, the one the
+/// phrase names, so it is always restored.
 ///
 /// `home` is a fresh home that holds the identity key and nothing else. Each database keeps
 /// the device id that this call makes for the home, and signs on that stream from then on.
@@ -76,6 +97,7 @@ pub async fn restore_databases(
     relay_url: &str,
     ids: &[String],
 ) -> Result<Vec<RestoreReport>, String> {
+    require_fresh(home)?;
     let ids = named(ids, &crate::personal_identity::database_id(seed))?;
     let mut bases = Vec::with_capacity(ids.len());
     for id in &ids {
@@ -134,6 +156,19 @@ async fn restore_one(
     let birth = turn::birth_of(host, &client, database)
         .await?
         .ok_or_else(|| none_held(&database.id))?;
+    // The snapshot was verified and installed under the birth the relay gave. The database runs
+    // with the birth `birth_of` found. They must be one birth, or the sync would read other streams.
+    if let Some(base) = &base {
+        let running = entry_hash(&birth)
+            .map_err(|error| error.to_string())?
+            .to_hex();
+        if running != base.birth_hash() {
+            return Err(format!(
+                "the snapshot of database {} was installed under a birth that is not the one this node runs the database with",
+                database.id
+            ));
+        }
+    }
     let target = Arc::new(SyncDatabase::of(host, database, birth.clone())?);
     let ctx = Ctx { host, target };
     if let Some(base) = &base {

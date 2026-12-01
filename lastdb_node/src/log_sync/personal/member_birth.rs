@@ -15,6 +15,9 @@ use mutation_log::{entry_hash, verify_birth, DatabaseId, SignedEntry};
 use super::cited;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
 
+/// The most streams one search for a birth reads the first entry of.
+const MAX_BIRTH_CANDIDATES: usize = 256;
+
 /// The signed birth of `database_id` by `publisher` (hex): from its row, or from the
 /// relay the first time. `None` while the relay holds no birth this node may read.
 pub(super) async fn learn(
@@ -66,9 +69,18 @@ pub(super) async fn fetch(
     skip: &[bool],
 ) -> Result<Option<(usize, SignedEntry)>, String> {
     let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
+    let mut asked = 0usize;
     for (at, stream) in streams.iter().enumerate() {
         if skip.get(at).copied().unwrap_or(false) || stream.writer != publisher {
             continue;
+        }
+        // A relay may list any number of streams, and each one asked costs a request. A real
+        // database has one birth stream, and a few more devices, so this is far above need.
+        asked += 1;
+        if asked > MAX_BIRTH_CANDIDATES {
+            return Err(format!(
+                "the relay lists more than {MAX_BIRTH_CANDIDATES} streams that could hold the birth of this database"
+            ));
         }
         let (entries, _) = match client
             .read(database_id, publisher, Some(&stream.device_id), 1, None, 1)

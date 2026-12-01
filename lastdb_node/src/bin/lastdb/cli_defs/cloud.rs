@@ -114,8 +114,8 @@ pub(crate) struct BackupRestoreArgs {
     /// command finds every device stream on the relay by itself.
     #[arg(long, required = true)]
     pub(crate) recovery_phrase_stdin: bool,
-    /// The id of a database to restore (64 hex characters). Repeat the option for
-    /// several. With none, the default database is restored: the one the phrase names.
+    /// The id of a database to restore besides the default one (64 hex characters). Repeat
+    /// the option for several. The default database, the one the phrase names, is always restored.
     #[arg(long = "database")]
     pub(crate) databases: Vec<String>,
     /// Relay origin. Falls back to `LASTDB_RELAY_URL`, then the LastDB Cloud API in the saved cloud credentials under `--data-dir` when that is given.
