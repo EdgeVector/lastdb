@@ -50,6 +50,7 @@ from personal_proof_nodes import ALPHA, MARK, Device, Relay, converged, create, 
 from personal_proof_status import swept  # noqa: E402
 from personal_proof_steps import gamma_view  # noqa: E402
 from record_runs import require  # noqa: E402
+import upgrade_cross_format  # noqa: E402
 
 REPOSITORY = "EdgeVector/lastdb"
 TARGET = "aarch64-apple-darwin"
@@ -341,6 +342,18 @@ def main():
     if previous["skipped"]:
         header += f"Newer nightlies skipped: {', '.join(previous['skipped'])}.\n"
     append_step_summary(header + "\n")
+    if upgrade_cross_format.accepted_format(previous["daemon"]) != upgrade_cross_format.accepted_format(Path(args.daemon)):
+        summary, failure = [], None
+        try:
+            upgrade_cross_format.prove_cross_format(None, previous, args, summary)
+        except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
+            failure = error
+            print(f"FAILED: {error}", file=sys.stderr)
+            summary.append(f"FAILED: {error}")
+        append_step_summary("\n".join(summary) + "\n")
+        if failure is not None:
+            raise SystemExit(1)
+        return
     relay = Relay(Path(args.relay_bin), args.output)
     relay.start()
     old_args = argparse.Namespace(daemon=str(previous["daemon"]), cli=str(previous["cli"]),

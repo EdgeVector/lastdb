@@ -31,6 +31,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 from node_updater_host import (Fail, Host, call, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
+from upgrade_format_proof import prove_format_guard  # noqa: E402
 
 APP = "brain"
 READ_SOURCE = Path("lastdb_node/src/exec/app_api/read.rs")
@@ -79,13 +80,23 @@ def wait_current(host, base, seconds=60):
         time.sleep(2)
 
 
+def declared_keys_count(manifest):
+    total = 0
+    for entry in manifest["schemas"]:
+        total += len((entry.get("record_keys") or {}).get("alternates") or {})
+        for mark in ((entry.get("field_keys") or {}).values()):
+            if isinstance(mark, dict) and (mark.get("sorted") or mark.get("alternate_key")):
+                total += 1
+    return total
+
+
 def install_app(host, folder):
     """Brain from the registry. Returns the count of alternate keys its manifest declares."""
     done = host.lastdb(folder, "app", "install", APP, "--env", "prod", "--channel", "next", "--accept-install",
                        "--json", timeout=600)
     require(done.returncode == 0, f"lastdb app install {APP} exited {done.returncode}")
     manifest = json.loads((host.apps / APP / "current/source/lastdb-app.json").read_text())
-    keys = sum(len((entry.get("record_keys") or {}).get("alternates") or {}) for entry in manifest["schemas"])
+    keys = declared_keys_count(manifest)
     require(keys > 0, f"the {APP} manifest declares no alternate key")
     return keys
 
@@ -222,6 +233,8 @@ def cmd_run(args):
     try:
         host.prepare()
         note = step_current(host, args.base, results)
+        if args.next_format is not None:
+            prove_format_guard(host, args.base, args.next_format, note, results)
         step_bad(host, args.base, args.bad, note, results)
         step_good(host, args.base, args.good, note, results)
     except BaseException:
@@ -243,6 +256,7 @@ def main():
     run = sub.add_parser("run")
     for flag in ("--base", "--bad", "--good"):
         run.add_argument(flag, type=Path, required=True)
+    run.add_argument("--next-format", type=Path, default=None)
     run.set_defaults(run=cmd_run)
     args = parser.parse_args()
     try:

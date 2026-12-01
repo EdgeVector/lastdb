@@ -25,7 +25,7 @@ use crate::profile::PublicationSpec;
 mod registry;
 mod store;
 
-pub(crate) use registry::{registered_databases, registry_claims, validate_create};
+pub(crate) use registry::{preflight_home, registered_databases, registry_claims, validate_create};
 pub(crate) use store::{CreateArgs, Source};
 
 /// AES content key for one owned sibling. Callers must not treat this as a

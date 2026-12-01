@@ -23,11 +23,23 @@ const PROBE_HASH: &str = "lastdb-app-check";
 /// `/v1/read` takes at most 64 reads in one list.
 const MAX_READS: usize = 64;
 
-/// One alternate key of one schema that an installed app may read.
+/// One alternate or sorted key of one schema that an installed app may read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KeyRead {
     pub(crate) schema: String,
     pub(crate) key: String,
+    /// `None` for a `sorted` field (which takes an empty `range: {}`).
+    pub(crate) hash: Option<String>,
+}
+
+fn probe_hash_for(field_type: Option<&str>) -> String {
+    match field_type {
+        Some("Integer") => "0".to_owned(),
+        Some("Date") => "1970-01-01".to_owned(),
+        Some("DateTime") => "1970-01-01T00:00:00Z".to_owned(),
+        Some("Boolean") => "false".to_owned(),
+        _ => PROBE_HASH.to_owned(),
+    }
 }
 
 /// One installed app: its id, its folder under the apps root and its receipt.
@@ -99,7 +111,23 @@ pub(crate) fn declared(root: &Path, receipt: &ManagedReceipt) -> Result<Vec<KeyR
                 keys.push(KeyRead {
                     schema: schema.clone(),
                     key: key.clone(),
+                    hash: Some(PROBE_HASH.to_owned()),
                 });
+            }
+        }
+        if let Some(field_keys) = entry["field_keys"].as_object() {
+            for (field, mark) in field_keys {
+                let is_sorted = !mark["sorted"].is_null();
+                let is_alt =
+                    mark["alternate_key"] == Value::Bool(true) || mark["alternate_key"].is_object();
+                if is_sorted || is_alt {
+                    let hash = is_alt.then(|| probe_hash_for(entry["field_types"][field].as_str()));
+                    keys.push(KeyRead {
+                        schema: schema.clone(),
+                        key: field.clone(),
+                        hash,
+                    });
+                }
             }
         }
     }
@@ -122,7 +150,11 @@ pub(crate) fn read_each(
         let reads: Vec<Value> = chunk
             .iter()
             .map(|k| {
-                json!({ "schema": k.schema, "via": k.key, "range": { "hash": PROBE_HASH },
+                let range = match &k.hash {
+                    Some(hash) => json!({ "hash": hash }),
+                    None => json!({}),
+                };
+                json!({ "schema": k.schema, "via": k.key, "range": range,
                         "limit": 1, "keys_only": true })
             })
             .collect();
