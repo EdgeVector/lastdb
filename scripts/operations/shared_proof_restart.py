@@ -150,7 +150,7 @@ def prove_restart(pub, b, pub3, c, d, nodes, kit, relay):
                     f"the third publisher device served before its store held its own writes: {first!r}")
         else:
             known_as = (b.status(sent), b.status(unsent))
-            require(all(status in ("submitted", "published") for status in known_as),
+            require(all(status in ("pending", "published") for status in known_as),
                     f"B lost a proposal of its own: {known_as!r}")
         installed(device, kit, seq)
         running[kind] = trail(device.out / "node.log", at[device.name], str(pub.db))

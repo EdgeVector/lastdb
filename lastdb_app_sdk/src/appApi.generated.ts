@@ -56,7 +56,7 @@ export const APP_API_ERROR_REASONS = [
 /** One value of `APP_API_ERROR_REASONS`. */
 export type ErrorReason = (typeof APP_API_ERROR_REASONS)[number];
 
-/** 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the personal database. An unknown identifier is not_found and its message is "database is not registered on this node". A received database can be read. /v1/write to one does what the grants let this node do: pending (202) for a member that may propose, permission_denied for one that may not. /v1/x/changes and /v1/x/alternate-keys serve every database of the node. */
+/** 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is "database is not registered on this node". Every database can be read where this node's key may read. /v1/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /v1/x/changes and /v1/x/alternate-keys serve every database of the node. */
 export type DatabaseName = string;
 
 /** Schema name. On the app socket the name must be exact. On the owner socket a loose form can resolve. An empty name is refused on changes. */
@@ -463,15 +463,9 @@ export interface DatabasesSchema {
   [key: string]: unknown;
 }
 
-/** The mutation document POST /api/databases/{id}/submissions parses. Its tag is type and the value is mutation. This extension does not write the record. */
-export interface DatabasesMutation {
-  [key: string]: unknown;
-}
-
 export interface DatabasesListRequest {
   action: 'list';
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -487,18 +481,13 @@ export interface DatabasesListRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
-/** POST /api/databases. Shareable databases use sharingMode whole_database only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. On a whole_database create it is a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. A key on any other create is invalid_request. */
+/** POST /api/databases. A database is shared as a whole (sharingMode whole_database) only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. On a whole_database create it is a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. A key on any other create is invalid_request. */
 export interface DatabasesCreateRequest {
   action: 'create';
   name: string;
-  /** The one kind a create makes. Omit it. */
-  kind?: 'shareable';
   sharingMode?: 'whole_database';
   /** A 64-character lowercase hex database id. Join a whole_database database another device of this owner created. Requires sharingMode whole_database and no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After. */
   databaseId?: string;
@@ -515,9 +504,6 @@ export interface DatabasesCreateRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
@@ -527,7 +513,6 @@ export interface DatabasesAcceptLinkRequest {
   /** Opaque lastdb-read-v1 token. */
   link: string;
   name?: string;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   database?: never;
@@ -542,9 +527,6 @@ export interface DatabasesAcceptLinkRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
@@ -554,7 +536,6 @@ export interface DatabasesSchemasRequest {
   include_full?: boolean;
   include_definition_ids?: boolean;
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -567,9 +548,6 @@ export interface DatabasesSchemasRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
@@ -583,7 +561,6 @@ export interface DatabasesDeclareRequest {
   /** Schema namespace. On the app socket, omit it to use the calling app id. On the owner socket it is required. */
   app_id?: string;
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -594,9 +571,6 @@ export interface DatabasesDeclareRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
@@ -614,7 +588,6 @@ export interface DatabasesGrantRequest {
   /** Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts. Integer. Minimum 1. */
   renew_until_ms?: number;
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -624,9 +597,6 @@ export interface DatabasesGrantRequest {
   intent?: never;
   retention?: never;
   app_id?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
@@ -637,7 +607,6 @@ export interface DatabasesRemoveMemberRequest {
   /** 64 lowercase hex characters (a node key), or any. */
   grantee: string;
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -651,9 +620,6 @@ export interface DatabasesRemoveMemberRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
@@ -662,7 +628,6 @@ export interface DatabasesGrantsRequest {
   action: 'grants';
   database?: DatabaseSelector;
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -677,9 +642,6 @@ export interface DatabasesGrantsRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
@@ -688,7 +650,6 @@ export interface DatabasesHeadsRequest {
   action: 'heads';
   database?: DatabaseSelector;
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -703,9 +664,6 @@ export interface DatabasesHeadsRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
@@ -714,7 +672,6 @@ export interface DatabasesRelaysRequest {
   action: 'relays';
   database?: DatabaseSelector;
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -729,9 +686,6 @@ export interface DatabasesRelaysRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
@@ -740,7 +694,6 @@ export interface DatabasesBootstrapRelayRequest {
   action: 'bootstrap_relay';
   database?: DatabaseSelector;
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -755,9 +708,6 @@ export interface DatabasesBootstrapRelayRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
@@ -766,7 +716,6 @@ export interface DatabasesShareLinkRequest {
   action: 'share_link';
   database?: DatabaseSelector;
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -781,99 +730,16 @@ export interface DatabasesShareLinkRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
   mutation_id?: never;
 }
 
-/** POST /api/databases/{id}/submissions. idempotency_key becomes the Idempotency-Key header. The node signs the proposal on this member stream, appends it to the local log, and does not write a record. A folded role other than submit or write is 403 permission_denied and the message is "this member cannot submit this shared mutation", with no Retry-After. Before it signs, the node runs the owner's record rule on the proposal from its own replica, and a change the owner would not accept is refused at once and not sent: a submit member's replace or delete of a record another node created is 403 not_record_creator, and a change whose expected state the replica's record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A change that passes can still end not_accepted. An append that is not confirmed is 503 busy, the message is "shared mutation was not confirmed", and Retry-After says when to retry. */
-export interface DatabasesSubmitRequest {
-  action: 'submit';
-  database?: DatabaseSelector;
-  mutation: DatabasesMutation;
-  /** Non-nil lowercase UUID. */
-  idempotency_key: string;
-  name?: never;
-  kind?: never;
-  sharingMode?: never;
-  databaseId?: never;
-  link?: never;
-  include_full?: never;
-  include_definition_ids?: never;
-  schema?: never;
-  intent?: never;
-  retention?: never;
-  app_id?: never;
-  grantee?: never;
-  role?: never;
-  until_ms?: never;
-  period_ms?: never;
-  renew_until_ms?: never;
-  mutationId?: never;
-  mutation_id?: never;
-}
-
-/** POST /api/databases/{id}/change. One change to one record of the database, with the same document and the same idempotency_key rules as submit. An owned or personal database applies the change at once and the reply is 200 with status applied. A received database queues a proposal for the owner's node and the reply is 202 with status pending and submission_sequence. A member that may neither write nor propose is 403. A change to a received database that the record rule refuses is 403 not_record_creator or 409 expected_state_mismatch, as on submit, and nothing is queued. A file in the document is 400. The direct path has no repeat protection by id: a repeat of an applied create or replace is refused 409 by its condition. */
-export interface DatabasesChangeRequest {
-  action: 'change';
-  database?: DatabaseSelector;
-  mutation: DatabasesMutation;
-  /** Non-nil lowercase UUID. */
-  idempotency_key: string;
-  name?: never;
-  kind?: never;
-  sharingMode?: never;
-  databaseId?: never;
-  link?: never;
-  include_full?: never;
-  include_definition_ids?: never;
-  schema?: never;
-  intent?: never;
-  retention?: never;
-  app_id?: never;
-  grantee?: never;
-  role?: never;
-  until_ms?: never;
-  period_ms?: never;
-  renew_until_ms?: never;
-  mutationId?: never;
-  mutation_id?: never;
-}
-
-export interface DatabasesStatusRequest {
-  action: 'submission_status';
-  database?: DatabaseSelector;
-  mutationId: string;
-  name?: never;
-  kind?: never;
-  sharingMode?: never;
-  databaseId?: never;
-  link?: never;
-  include_full?: never;
-  include_definition_ids?: never;
-  schema?: never;
-  intent?: never;
-  retention?: never;
-  app_id?: never;
-  grantee?: never;
-  role?: never;
-  until_ms?: never;
-  period_ms?: never;
-  renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutation_id?: never;
-}
-
-/** POST /api/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the personal database. */
+/** POST /api/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database. */
 export interface DatabasesWriteStatusRequest {
   action: 'write_status';
   database?: DatabaseSelector;
   /** The mutation_id of the pending answer: a non-nil lowercase UUID. */
   mutation_id: string;
   name?: never;
-  kind?: never;
   sharingMode?: never;
   databaseId?: never;
   link?: never;
@@ -888,18 +754,10 @@ export interface DatabasesWriteStatusRequest {
   until_ms?: never;
   period_ms?: never;
   renew_until_ms?: never;
-  mutation?: never;
-  idempotency_key?: never;
-  mutationId?: never;
 }
 
 /** One action. A field from another action is invalid_request. */
-export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesSubmitRequest | DatabasesChangeRequest | DatabasesStatusRequest | DatabasesWriteStatusRequest;
-
-/** Folded access of this node on a received signed-log database. Omitted when no history is held or the key has no active grant. */
-export interface DatabasesSelfAccess {
-  role: 'read' | 'submit' | 'write';
-}
+export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesWriteStatusRequest;
 
 /** The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at is RFC 3339 UTC with second precision. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status. */
 export interface DatabasesPublishAttempt {
@@ -916,9 +774,23 @@ export interface DatabasesPublish {
   lastAttempt: null | DatabasesPublishAttempt;
 }
 
-/** One database from list, create, or accept. A received database includes publish, and includes selfAccess when this node holds its signed log and has an active role. */
+/** What the admission function lets this node's key do in a database now, from the birth and the grants the database holds. */
+export interface DatabasesMay {
+  read: boolean;
+  write: boolean;
+  propose: boolean;
+  attach_files: boolean;
+  grant: boolean;
+  snapshot: boolean;
+  cleanup: boolean;
+}
+
+/** One database from list, create, or accept. The row says what this node's key may do in the database, not what kind of database it is. may is absent while the store of the database is not open. role is the role the birth and the grants give this node's key, when they give one. publish is the state of this node's own uploads to a database it registered from a link. */
 export interface DatabasesListItem {
-  selfAccess?: DatabasesSelfAccess;
+  /** True for the one database a call reaches when it names none. */
+  default?: boolean;
+  may?: DatabasesMay;
+  role?: 'read' | 'submit' | 'write';
   publish?: DatabasesPublish;
   [key: string]: unknown;
 }
@@ -1047,25 +919,6 @@ export interface DatabasesShareLinkReply {
   [key: string]: unknown;
 }
 
-export interface DatabasesSubmitReply {
-  ok: true;
-  status: 'submitted';
-  mutation_id: string;
-  /** Integer. Minimum 1. */
-  submission_sequence: number;
-  [key: string]: unknown;
-}
-
-/** applied is 200. pending is 202 and carries submission_sequence. */
-export interface DatabasesChangeReply {
-  ok: true;
-  status: 'applied' | 'pending';
-  mutation_id: string;
-  /** Integer. Minimum 1. */
-  submission_sequence?: number;
-  [key: string]: unknown;
-}
-
 export interface DatabasesStatusReply {
   ok: true;
   mutation_id: string;
@@ -1073,8 +926,8 @@ export interface DatabasesStatusReply {
   [key: string]: unknown;
 }
 
-/** Success JSON for an action other than submit. submit answers 202. change answers 200 applied or 202 pending. */
-export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | DatabasesSchemasReply | DatabasesDeclareReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesShareLinkReply | DatabasesChangeReply | DatabasesStatusReply;
+/** Success JSON for an action. */
+export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | DatabasesSchemasReply | DatabasesDeclareReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesShareLinkReply | DatabasesStatusReply;
 
 /** Maximum items 256. */
 export type ManifestNameList = string[];

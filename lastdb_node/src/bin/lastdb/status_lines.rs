@@ -120,3 +120,16 @@ pub(crate) fn print_local(warm: Option<&Value>, status: Option<&Value>) {
         println!("{line}");
     }
 }
+
+/// What this node's key may do in a database now: the words of the row's `may` that are
+/// true. A database whose store is not open reports none.
+pub(super) fn held_words(database: &Value) -> String {
+    let may = database["may"].as_object().into_iter().flatten();
+    let held = may.filter(|(_, on)| on.as_bool() == Some(true));
+    let words: Vec<&str> = held.map(|(word, _)| word.as_str()).collect();
+    if words.is_empty() {
+        "-".into()
+    } else {
+        words.join(",")
+    }
+}

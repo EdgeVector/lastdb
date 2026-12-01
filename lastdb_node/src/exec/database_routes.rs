@@ -28,22 +28,13 @@ pub(in crate::exec) async fn execute_database_request(
         }
         _ => {}
     }
-    if let Some((selector, word)) = status_selector(req) {
-        return super::database_received::write_status(req, ctx, host, selector, word).await;
-    }
-    if let Some(selector) = submission_selector(req) {
-        return run_submission(selector, req, ctx, host).await;
-    }
-    if let Some(selector) = change_selector(req) {
-        return run_change(selector, req, ctx, host).await;
+    if let Some(selector) = status_selector(req) {
+        return super::database_write_status::write_status(req, ctx, host, selector).await;
     }
     let Some((selector, path)) = split_database_path(&req.target) else {
         return content_free(404, "Not Found");
     };
-    if matches!(
-        path,
-        "write/status" | "submissions/status" | "submissions" | "change"
-    ) {
+    if path == "write/status" {
         return uds_router::method_not_allowed_response("POST");
     }
     if let Some(route) = super::database_share::Route::parse(path) {
@@ -109,8 +100,6 @@ async fn schema_change_refusal(
 /// Bounded mutation and sharing requests can leave the socket worker.
 pub(in crate::exec) fn is_deferred_database_request(req: &UdsRequest) -> bool {
     status_selector(req).is_some()
-        || submission_selector(req).is_some()
-        || change_selector(req).is_some()
         || split_database_path(&req.target)
             .is_some_and(|(_, path)| super::database_share::Route::parse(path).is_some())
 }
@@ -123,21 +112,9 @@ pub(in crate::exec) async fn execute_deferred_database_request(
     if !ctx.is_owner {
         return content_free(404, "Not Found");
     }
-    if let Some((selector, word)) = status_selector(req) {
+    if let Some(selector) = status_selector(req) {
         return with_handler_timeout_budget(ctx, handler_timeout(), async {
-            super::database_received::write_status(req, ctx, host, selector, word).await
-        })
-        .await;
-    }
-    if let Some(selector) = submission_selector(req) {
-        return with_handler_timeout_budget(ctx, handler_timeout(), async {
-            run_submission(selector, req, ctx, host).await
-        })
-        .await;
-    }
-    if let Some(selector) = change_selector(req) {
-        return with_handler_timeout_budget(ctx, handler_timeout(), async {
-            run_change(selector, req, ctx, host).await
+            super::database_write_status::write_status(req, ctx, host, selector).await
         })
         .await;
     }
@@ -152,48 +129,10 @@ pub(in crate::exec) async fn execute_deferred_database_request(
     content_free(404, "Not Found")
 }
 
-/// The status call of a pending write, for any database: `write/status`. The older
-/// `submissions/status` is the same call; it names a write that waits `submitted`.
-fn status_selector(req: &UdsRequest) -> Option<(&str, &'static str)> {
+/// The status call of a write that waits, for any database: `write/status`.
+fn status_selector(req: &UdsRequest) -> Option<&str> {
     let (selector, path) = split_database_path(&req.target)?;
-    if req.method != "POST" {
-        return None;
-    }
-    match path {
-        "write/status" => Some((selector, "pending")),
-        "submissions/status" => Some((selector, "submitted")),
-        _ => None,
-    }
-}
-
-fn submission_selector(req: &UdsRequest) -> Option<&str> {
-    let (selector, path) = split_database_path(&req.target)?;
-    (req.method == "POST" && path == "submissions").then_some(selector)
-}
-
-fn change_selector(req: &UdsRequest) -> Option<&str> {
-    let (selector, path) = split_database_path(&req.target)?;
-    (req.method == "POST" && path == "change").then_some(selector)
-}
-
-async fn run_submission(
-    selector: &str,
-    req: &UdsRequest,
-    ctx: &AccessContext,
-    host: &Host,
-) -> UdsResponse {
-    super::database_received::submit_signed(req, ctx, host, selector).await
-}
-
-/// One change to one record: applied where this node may write directly, queued as a
-/// proposal where it may only propose (see `database_received`).
-async fn run_change(
-    selector: &str,
-    req: &UdsRequest,
-    ctx: &AccessContext,
-    host: &Host,
-) -> UdsResponse {
-    super::database_received::change_record(req, ctx, host, selector).await
+    (req.method == "POST" && path == "write/status").then_some(selector)
 }
 
 fn is_database_operation(route: DataRoute) -> bool {

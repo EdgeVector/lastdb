@@ -56,7 +56,7 @@ use fold_db::schema::types::Schema;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
 pub(crate) use personal::{
-    held, known_snapshot, last_reclaim, member_state, reclaim_status, request_reclaim,
+    held, holds_birth, known_snapshot, last_reclaim, reclaim_status, request_reclaim,
     request_snapshot, snapshot_status, write_path, WritePath, SNAPSHOT_NOT_ADMITTED,
 };
 pub use personal::{
