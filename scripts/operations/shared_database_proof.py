@@ -57,6 +57,7 @@ from shared_proof_steps import iter_entries, prove_concurrent_create, prove_seal
 from shared_proof_restore import cli, prove_own_stream, prove_restore  # noqa: E402
 from shared_proof_restart import prove_restart, self_restarts  # noqa: E402
 from shared_proof_relay import prove_cleaned, relay_bytes  # noqa: E402
+from shared_proof_upgrade import prove_upgrade_hold  # noqa: E402
 from shared_proof_table import prove_table  # noqa: E402
 from shared_proof_write import prove_write  # noqa: E402
 from shared_proof_rule import prove_record_rule  # noqa: E402
@@ -346,6 +347,8 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     OUTCOMES["restart"] = prove_restart(pub, b, pub3, c, d, all_nodes + (pub3, d), kit, relay)
     OUTCOMES["self_restarts"] = self_restarts(all_nodes + (pub3, d))
     print(f"self restarts: {OUTCOMES['self_restarts']}", flush=True)
+    if not relay.deployed:
+        OUTCOMES["upgrade_hold"] = prove_upgrade_hold(pub, pub2, keyed, relay, wait)
     OUTCOMES["cleanup"] = prove_cleaned(relay, pub, (pub, a, b, d), {"circles": pub.db, "keyed": keyed}, cli)
     OUTCOMES.update(prove_table(pub, pub2, a, c, wait, relay))
 

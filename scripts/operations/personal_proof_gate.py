@@ -32,6 +32,7 @@ class Gate:
         self.upstream, self.open = upstream.rstrip("/"), True
         self.late, self.delay = 0, 0.0
         self.refused, self.shut_when = (), None
+        self.upgrade_database, self.upgrade_refusals = None, 0
         self.own_urls = self.upstream.startswith("http://")
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -46,6 +47,10 @@ class Gate:
                     gate.open, gate.shut_when = False, None
                 if not gate.open or any(part in self.path for part in gate.refused):
                     return self.answer(503, {}, b'{"code":"unavailable"}')
+                if (gate.upgrade_database is not None and self.path.endswith("/log/streams")
+                        and self.headers.get("X-LastDB-Database-Id") == gate.upgrade_database):
+                    gate.upgrade_refusals += 1
+                    return self.answer(426, {}, b'{"code":"upgrade_required","field":"request.protocol","minimum_version":2}')
                 if gate.late > 0 and "/log/streams" in self.path:
                     gate.late -= 1
                     time.sleep(gate.delay)

@@ -5,6 +5,8 @@ mod segments;
 
 pub(super) use http::CallError;
 
+use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use app_identity_crypto::SigningKey;
@@ -69,7 +71,9 @@ pub(super) struct RelayClient {
     pub(super) usage: Option<super::usage::Ledger>,
     /// The contract revision the relay named on its last answer (0 when it named none), or
     /// `None` before the relay answered. See [`Self::announced_revision`].
-    revision: std::sync::Mutex<Option<u32>>,
+    revision: Mutex<Option<u32>>,
+    /// Typed protocol refusals observed by this client, indexed by the signed request's database.
+    upgrades: Mutex<HashMap<String, String>>,
 }
 
 impl RelayClient {
@@ -99,7 +103,8 @@ impl RelayClient {
             transfer,
             download,
             usage: None,
-            revision: std::sync::Mutex::new(None),
+            revision: Mutex::new(None),
+            upgrades: Mutex::default(),
         })
     }
 
