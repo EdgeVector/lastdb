@@ -8,21 +8,49 @@ call and the same code for each database, and it returns each one with its recor
     - both databases are open on Y, and each reports the snapshot it installed and replays the tail;
     - Y reads every record of both databases, equal to A;
     - Y signs a new record in the shared database, and A reads it (Y owns the database as A does);
+    - the grant A signed before the loss is in the restored database, and Y can still grant. A link of the
+      shared database is 200 on A and 403 on Y: no signed entry records the sharing spec of a database, so a
+      restore sets none, and no call sets one on an existing database;
     - a restore that names a database the relay holds nothing of, such as one another node shared with
       this one, is refused with the cause and leaves no home.
 
 A relay and homes of their own, so that no other step counts these entries.
 """
+import json
+import os
 from pathlib import Path
 import secrets
 import subprocess
+import time
 
+from harness import send_unix_request
 from personal_proof_cleanup import cleanup_owned
 from personal_proof_nodes import FIELDS, Device, Relay, create, require, wait
 from record_runs import definition, system_seed
 
+APP = "byidproof"
+HOUR_MS = 3_600_000
+NO_SPEC = "share creation requires a spec binding"
 SHARED = "proofmarkerbyid"
 NOT_HELD = "the relay holds no database"
+
+
+def credentials(device):
+    """Saved credentials make the grant and link routes available. No cloud call is made."""
+    root = Path(__file__).resolve().parents[2] / "lastdb_node" / "environments.json"
+    body = {"api_url": json.loads(root.read_text())["environments"]["dev"]["exemem_api"],
+            "api_key": "em_" + secrets.token_hex(24)}
+    with os.fdopen(os.open(device.node.home / "cloud-credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
+        json.dump(body, handle)
+    device.node.call("/api/apps/register", {"app": APP, "access": {"read": [SHARED], "write": [SHARED], "extensions": ["databases"]}})
+
+
+def act(device, expect=200, **body):
+    """One call of the `databases` extension on the app socket. The reply, after the status is checked."""
+    status, raw, *_ = send_unix_request(Path(device.node.socket).with_name("apps.sock"), "POST", "/v1/x/databases", body,
+                                        {"Content-Type": "application/json", "X-LastDB-App": APP})
+    require(status == expect, f"{device.name} {body.get('action')}: HTTP {status} {raw[:300]!r}, expected {expect}")
+    return json.loads(raw) if raw else {}
 
 
 def uploaded(device, database):
@@ -67,6 +95,7 @@ def prove_restore_by_id(args):
         relay.start()
         phrase = a.init()
         a.start()
+        credentials(a)
         shared = a.node.call("/api/databases", {"name": "by-id-circle", "sharingMode": "whole_database"})[0]["database"]["id"]
         require(shared != a.database and len(shared) == 64, f"the shared database id is {shared!r}")
         for database in (a.database, shared):
@@ -77,6 +106,10 @@ def prove_restore_by_id(args):
             snapshot_of(a, database)
             write_in(a, database, [create(SHARED, f"t{n}", "after") for n in range(3)])
             wait(f"the spool of {database[:12]} to be acknowledged after the snapshot", uploaded(a, database))
+        before = secrets.token_hex(32)
+        act(a, action="grant", database=shared, grantee=before, role="read", until_ms=int(time.time() * 1000) + HOUR_MS)
+        require(act(a, action="share_link", database=shared).get("link"), "A made no link of its shared database")
+        wait("the grant to be acknowledged", uploaded(a, shared))
         expected = {database: a.records(SHARED, database) for database in (a.database, shared)}
         require(all(len(records) == 9 for records in expected.values()), f"A holds {expected!r}")
 
@@ -88,6 +121,7 @@ def prove_restore_by_id(args):
             require(one["snapshot"] is not None and one["replayed"] == 3,
                     f"{database[:12]}: the restore did not install a snapshot and replay its tail: {one!r}")
         y.start()
+        credentials(y)
         wait("Y to hold the records of both databases",
              lambda: all(y.records(SHARED, database) == expected[database] for database in expected))
         rows = y.node.call("/api/databases")[0]["databases"]
@@ -99,11 +133,20 @@ def prove_restore_by_id(args):
              lambda: "pdp-key-from-y" in a.records(SHARED, shared))
         require(a.records(SHARED, shared)["pdp-key-from-y"]["note"].endswith("restored"), "A read another value")
 
+        # The grant signed before the loss is in the restored database; the owner can still grant. A link is
+        # refused: the restored row has no sharing spec, because no signed entry records one.
+        held = act(y, action="grants", database=shared)["members"]
+        require(any(member["nodeKey"] == before for member in held), f"the grant before the loss is gone: {held!r}")
+        act(y, action="grant", database=shared, grantee=secrets.token_hex(32), role="read",
+            until_ms=int(time.time() * 1000) + HOUR_MS)
+        link = act(y, expect=403, action="share_link", database=shared)
+        require(NO_SPEC in json.dumps(link), f"the link of a restored database answered {link!r}")
         refused_restore(a, phrase, root / "refused-home", secrets.token_hex(32))
         print(f"24. one restore call named the default database and a shared one: Y installed both snapshots, "
-              f"replayed {sorted(one['replayed'] for one in found.values())} tail entries, holds every record "
-              "of both, and its writes in the shared database reach A; a database the relay does not hold "
-              "is refused with its cause", flush=True)
+              f"replayed {sorted(one['replayed'] for one in found.values())} tail entries, holds every record of both, "
+              "keeps the grant signed before the loss and can grant; a link of the shared database is 200 on A and 403 "
+              "(no spec) on Y; Y's writes in the shared database reach A; a database the relay does not hold is "
+              "refused with its cause", flush=True)
         return {"databases": [{key: one[key] for key in ("replayed", "through", "devices")} for one in found.values()]}
     except Exception:
         for device in (a, y):

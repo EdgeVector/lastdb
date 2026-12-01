@@ -47,8 +47,8 @@ is working on:
 2. The newest snapshot, when there is one, is installed in `databases/<id>/data` while no store is
    open.
 3. The staged home's `registry.json` gets the default row and a row for each other id, read key
-   `derived`. The name of such a row is its id (the name of a database is not on the relay), and its
-   sharing spec is the whole-database one, as for a database made to be shared.
+   `derived`. The name of such a row is its id (the name of a database is not on the relay), and it has
+   no sharing spec: nothing signed records one, so `share/link` on it is 403.
 4. The one open opens each store. The store takes its own author stream, checks the stream
    positions the snapshot names, and reads every stream after them.
 5. The staged home is published by one rename.
