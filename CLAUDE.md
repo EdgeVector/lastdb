@@ -18,9 +18,9 @@ Policy: https://github.com/EdgeVector/.github/tree/main/generated-evidence.
 For work on sharing, follow
 [Preserve whole-database sharing](AGENTS.md#preserve-whole-database-sharing-tom-2026-11-14).
 
-## Owned values and named alternate keys
+## Owned values and alternate keys
 
-Use one schema with named alternate keys for the same records.
+Use one schema with fields marked as alternate keys for the same records. A schema names no key.
 Canonical field reuse supplies definitions and types. It does not share record values.
 The alternate key rules are in brain `concepts-lastdb-canonical-model`.
 Older data moves by a copy into a fresh home. Source work does not authorize a primary data change.
@@ -57,9 +57,9 @@ This rule supersedes the local build commands and coordination rules below.
 > Storage ladder: **schema → record → file**. A schema is a catalog, not
 > a table. Each primary key holds one record: all fields of the schema in one
 > stored value, with one stamp and revision for the complete record. A record can own one file,
-> stored at a path made from its schema and key. A named alternate key finds the same record through an explicitly supplied
-> address. Keys are independent of payload fields. Every mutation supplies all declared
-> alternate names; a replacement supplies the complete payload without merging. A relationship with different data uses its own schema.
+> stored at a path made from its schema and key. A field marked as an alternate key finds the same record: LastDB computes
+> the entry from the record's fields, and a write sends no key value. A replacement supplies the
+> complete payload without merging. A relationship with different data uses its own schema.
 >
 > The key listing is the one whole-schema read (Tom, 2026-11-17; `docs/app-api.md`, Read). It returns
 > keys, not records. List the keys, then read the records by key in batches. Use it to build, rebuild or

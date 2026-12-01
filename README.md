@@ -1,6 +1,6 @@
 # LastDB
 
-Use one schema with named alternate keys when several keys must find the same records.
+Use one schema with fields marked as alternate keys when several keys must find the same records.
 Keep canonical field definition reuse separate from mutable record values.
 Existing homes move by a copy into a fresh home, not by an in-place conversion.
 

@@ -1,6 +1,6 @@
 //! Parse, validate, and canonicalize member proposal documents.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use fold_db::fold_db_core::FoldDB;
 use fold_db::record_replacement::RecordTarget;
@@ -20,7 +20,6 @@ pub(super) struct Proposed {
     pub(super) mutation_type: String,
     pub(super) expected: Value,
     pub(super) record: Option<Value>,
-    pub(super) alternates: shared_record::Alternates,
 }
 
 /// Map the owner submission document onto the proposal record convention.
@@ -59,25 +58,13 @@ pub(super) fn parse(body: &[u8]) -> Result<Proposed, ContributionError> {
         .ok_or(ContributionError::Invalid)?
         .clone();
     validate_expected(&mutation_type, &expected)?;
-    let (record, alternates) = if mutation_type == "delete" {
-        if doc
-            .get("alternates")
-            .is_some_and(|v| !v.is_null() && v.as_object().is_none_or(|m| !m.is_empty()))
-        {
-            return Err(ContributionError::Invalid);
-        }
-        (None, BTreeMap::new())
+    let record = if mutation_type == "delete" {
+        None
     } else {
         let Some(record @ Value::Object(_)) = doc.get("record") else {
             return Err(ContributionError::Invalid);
         };
-        let alts = match doc.get("alternates") {
-            None | Some(Value::Null) => BTreeMap::new(),
-            Some(val) => {
-                serde_json::from_value(val.clone()).map_err(|_| ContributionError::Invalid)?
-            }
-        };
-        (Some(record.clone()), alts)
+        Some(record.clone())
     };
     Ok(Proposed {
         namespace,
@@ -87,7 +74,6 @@ pub(super) fn parse(body: &[u8]) -> Result<Proposed, ContributionError> {
         mutation_type,
         expected,
         record,
-        alternates,
     })
 }
 
@@ -103,7 +89,7 @@ fn validate_expected(mutation_type: &str, expected: &Value) -> Result<(), Contri
     }
 }
 
-/// Name the record by the replica's schema: its canonical key and alternates.
+/// Name the record by the replica's schema: its canonical key.
 /// A replica that holds no schema yet takes the proposal as written; the owner
 /// checks it against its own schemas.
 pub(super) fn canonicalize_proposed(
@@ -133,14 +119,6 @@ pub(super) fn canonicalize_proposed(
         proposed.range.as_deref(),
     )
     .map_err(|_| ContributionError::Invalid)?;
-    if proposed.mutation_type != "delete" {
-        proposed.alternates = shared_record::resolve_alternates(
-            store,
-            &proposed.namespace,
-            std::mem::take(&mut proposed.alternates),
-        )
-        .map_err(|_| ContributionError::Invalid)?;
-    }
     check_proposed_size(Some(store), proposed)
 }
 
@@ -163,7 +141,6 @@ fn check_proposed_size(
     let target = RecordTarget {
         schema: proposed.namespace.clone(),
         key,
-        alternates: proposed.alternates.clone(),
     };
     let fields: HashMap<String, Value> = map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     shared_record::check_shared_record_size(&target, &fields)
@@ -180,11 +157,6 @@ pub(super) fn envelope(proposed: &Proposed, expected: Value) -> Result<Vec<u8>, 
     envelope.insert("expected".into(), expected);
     if let Some(record) = &proposed.record {
         envelope.insert("record".into(), record.clone());
-    }
-    if !proposed.alternates.is_empty() {
-        let alts =
-            serde_json::to_value(&proposed.alternates).map_err(|_| ContributionError::Invalid)?;
-        envelope.insert("alternates".into(), alts);
     }
     let value =
         serde_json::to_vec(&Value::Object(envelope)).map_err(|_| ContributionError::Invalid)?;

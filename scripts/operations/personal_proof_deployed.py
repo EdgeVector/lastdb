@@ -32,7 +32,7 @@ from personal_proof_revision import shows_revision
 from personal_proof_snapshot import last_record, views, write_after
 from personal_proof_status import swept
 from personal_proof_steps import GAMMA_FIELDS, gamma_body, gamma_create, gamma_replace, gamma_view
-from record_runs import RANGED, definition, require, system_seed
+from record_runs import BY_GROUP, definition, require, system_seed
 
 SYNC_SECONDS = 300
 # 24 writes of 40,000 characters: about the size of the brain's long text chunks.
@@ -78,7 +78,7 @@ def a_writes(relay, a, state, out):
     started = time.monotonic()
     for schema in SCHEMAS:
         system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Personal proof "))
-    system_seed(a.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Personal proof "))
+    system_seed(a.node, definition(GAMMA, "Hash", GAMMA_FIELDS, description_prefix="Personal proof ", field_keys=BY_GROUP))
     for call in ([create(ALPHA, "a1", "one")], [create(ALPHA, "a2", "one")],
                  [create(ALPHA, "b1", "base"), create(ALPHA, "b2", "base"), create(ALPHA, "b3", "base"),
                   create(BETA, "c1", "one")]):

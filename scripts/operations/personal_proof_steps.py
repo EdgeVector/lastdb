@@ -9,7 +9,7 @@ from personal_proof_nodes import (
     ALPHA, BETA, ENVELOPE_OVERHEAD, FIELDS, FILE_MARK, GAMMA, GAMMA_KEYS, GROUPS, MARK, NAME_MARK, SCHEMAS,
     converged, create, delete, expect, relay_files, relay_holds_none, replace, wait)
 import personal_proof_marked
-from record_runs import RANGED, definition, held, require, system_seed
+from record_runs import definition, held, require, system_seed
 import v1_records as v1
 
 
@@ -153,10 +153,8 @@ def order_by_edit_time(relay, a, b, state):
 
 # 6. Alternate keys and files ---------------------------------------------------------------
 
-# The sidecar key is computed from fields. The schema address of the same name is what a
-# mutation sends; a read does not use it.
+# The keys of GAMMA are computed by LastDB from the marked fields (personal_proof_marked.MARKS).
 GAMMA_FIELDS = ["id", "note", "group"]
-BY_GROUP = {"hash": {"field": "group"}, "range": [{"field": "id"}]}
 
 
 def gamma_body(key, group, text):
@@ -164,33 +162,19 @@ def gamma_body(key, group, text):
 
 
 def gamma_create(key, group, text, file=None):
-    address = {"by_group": {"hash": group, "range": key}}
-    return v1.create_item(GAMMA, {"hash": key}, gamma_body(key, group, text), alternates=address, file=file)
+    return v1.create_item(GAMMA, {"hash": key}, gamma_body(key, group, text), file=file)
 
 
 def gamma_replace(key, group, text):
-    """A replace names every declared alternate key. It names no file, so the record keeps its file."""
-    return {"schema": GAMMA, "op": "replace", "key": {"hash": key}, "record": gamma_body(key, group, text),
-            "alternates": {"by_group": {"hash": group, "range": key}}}
-
-
-def declare_by_group(device):
-    """Declare this device's group key and wait until the sidecar has built it.
-
-    The key is local. A device that restored the records, or that received them, declares the
-    same key itself before it reads through the name.
-    """
-    import record_app_api_alt_keys
-    record_app_api_alt_keys.declare(device.node, {"by_group": BY_GROUP}, schema=GAMMA)
-    record_app_api_alt_keys.ready(device.node, schema=GAMMA)
+    """A replace names no file, so the record keeps its file."""
+    return {"schema": GAMMA, "op": "replace", "key": {"hash": key}, "record": gamma_body(key, group, text)}
 
 
 def gamma_view(device, directory):
     """What this device reads: each group by the alternate key, each record, and the file of f1."""
-    declare_by_group(device)
     groups = {}
     for group in GROUPS:
-        page = v1.read_items(device.node, [v1.range_read(GAMMA, {"hash": group}, via="by_group", limit=100)])[0]
+        page = v1.read_items(device.node, [v1.range_read(GAMMA, {"hash": group}, via="group", limit=100)])[0]
         groups[group] = sorted(row["key"]["hash"] for row in page["records"])
     pages = v1.read_all(device.node, [v1.point(GAMMA, {"hash": key}) for key in GAMMA_KEYS])
     records = {key: (held(page["records"][0]["record"]) if page["records"] else None)
@@ -222,7 +206,7 @@ def alternates_and_files(relay, a, b, c, d, phrase, out):
     content = FILE_MARK.encode() + os.urandom(200_000)
     path = source / "attachment.bin"
     path.write_bytes(content)
-    system_seed(a.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Personal proof ",
+    system_seed(a.node, definition(GAMMA, "Hash", GAMMA_FIELDS, description_prefix="Personal proof ",
                                    field_keys=personal_proof_marked.MARKS))
     a.write([gamma_create("g1", "grp-x", "g1-one")])
     a.write([gamma_create("g2", "grp-x", "g2-one"), gamma_create("g3", "grp-y", "g3-one")])

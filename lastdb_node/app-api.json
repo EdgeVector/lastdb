@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LastDB app API",
-    "version": "50",
-    "description": "The app API lastdbd serves today: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>: POST, or GET and PUT for alternate-keys. info.version is the node api_version. Extensions carry no version: adding one does not change api_version, and removing one is refused. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. On the app socket a whole-request refusal uses the error object. A read that fails one item returns HTTP 200 and puts the same error object in that item."
+    "version": "51",
+    "description": "The app API lastdbd serves today: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version. Extensions carry no version: adding one does not change api_version, and removing one is refused. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. On the app socket a whole-request refusal uses the error object. A read that fails one item returns HTTP 200 and puts the same error object in that item."
   },
   "x-lastdb-extensions-carry-version": false,
   "x-lastdb-app-socket-max-body-bytes": 8388608,
@@ -87,78 +87,6 @@
             "content": {
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/WritePending"}
-              }
-            }
-          },
-          "400": {"$ref": "#/components/responses/Error"},
-          "403": {"$ref": "#/components/responses/Error"},
-          "404": {"$ref": "#/components/responses/Error"},
-          "409": {"$ref": "#/components/responses/Error"},
-          "413": {"$ref": "#/components/responses/Error"},
-          "500": {"$ref": "#/components/responses/Error"},
-          "503": {"$ref": "#/components/responses/Error"},
-          "507": {"$ref": "#/components/responses/Error"}
-        }
-      }
-    },
-    "/v1/x/alternate-keys": {
-      "get": {
-        "operationId": "alternateKeysStatus",
-        "summary": "Read the alternate keys this device declares for one schema, with each key's state and counts. This extension has no version.",
-        "security": [{}, {"app": []}],
-        "parameters": [
-          {
-            "name": "schema",
-            "in": "query",
-            "required": true,
-            "description": "Schema name. On the app socket the name must be exact.",
-            "schema": {"type": "string"}
-          },
-          {
-            "name": "database",
-            "in": "query",
-            "required": false,
-            "description": "Database identifier. Omit it for the default database.",
-            "schema": {"type": "string"}
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The schema's declared keys on this device, in name order.",
-            "content": {
-              "application/json": {
-                "schema": {"$ref": "#/components/schemas/AlternateKeysReply"}
-              }
-            }
-          },
-          "400": {"$ref": "#/components/responses/Error"},
-          "403": {"$ref": "#/components/responses/Error"},
-          "404": {"$ref": "#/components/responses/Error"},
-          "409": {"$ref": "#/components/responses/Error"},
-          "413": {"$ref": "#/components/responses/Error"},
-          "500": {"$ref": "#/components/responses/Error"},
-          "503": {"$ref": "#/components/responses/Error"},
-          "507": {"$ref": "#/components/responses/Error"}
-        }
-      },
-      "put": {
-        "operationId": "alternateKeysDeclare",
-        "summary": "Replace the whole set of alternate keys of one schema on this device. Sending the same set again changes nothing. This extension has no version.",
-        "security": [{}, {"app": []}],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {"$ref": "#/components/schemas/AlternateKeysRequest"}
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The schema's declared keys on this device, in name order.",
-            "content": {
-              "application/json": {
-                "schema": {"$ref": "#/components/schemas/AlternateKeysReply"}
               }
             }
           },
@@ -359,7 +287,7 @@
         }
       },
       "Range": {
-        "description": "One of the range forms. The first three take text and serve the primary key and a named alternate key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms.",
+        "description": "One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms.",
         "oneOf": [
           {"$ref": "#/components/schemas/RangeAll"},
           {"$ref": "#/components/schemas/RangePrefix"},
@@ -381,7 +309,7 @@
           "key": {"$ref": "#/components/schemas/KeyInput"},
           "via": {
             "type": "string",
-            "description": "The name of a named alternate key, or the name of a field marked as an alternate key or as sorted. Omit it to use the primary key."
+            "description": "The name of a field marked as an alternate key or as sorted. Omit it to use the primary key."
           },
           "limit": {
             "type": "integer",
@@ -417,7 +345,7 @@
           "range": {"$ref": "#/components/schemas/Range"},
           "via": {
             "type": "string",
-            "description": "The name of a named alternate key, or the name of a field marked as an alternate key or as sorted. Omit it to use the primary key."
+            "description": "The name of a field marked as an alternate key or as sorted. Omit it to use the primary key."
           },
           "limit": {
             "type": "integer",
@@ -476,7 +404,7 @@
           "schema": {"$ref": "#/components/schemas/SchemaName"},
           "via": {
             "type": "string",
-            "description": "Alternate key name. With no key and no range the node returns invalid_request on this item."
+            "description": "Name of a field marked as an alternate key or as sorted. With no key and no range the node returns invalid_request on this item."
           },
           "limit": {
             "type": "integer",
@@ -700,18 +628,6 @@
           "media_type": {"type": "string"}
         }
       },
-      "AlternateValue": {
-        "description": "An alternate address, or null to clear that alternate on create or replace.",
-        "oneOf": [
-          {"type": "null"},
-          {"$ref": "#/components/schemas/KeyInput"}
-        ]
-      },
-      "Alternates": {
-        "type": "object",
-        "additionalProperties": {"$ref": "#/components/schemas/AlternateValue"},
-        "description": "Named alternate key to its address. Names come from record_keys.alternates of the schema, so they are not listed here. A field marked as an alternate key or as sorted has no entry here: LastDB computes it from the record, and a write that names one is invalid_request. A delete must send an empty object or omit the field; the node loads the stored alternates."
-      },
       "WriteCreate": {
         "type": "object",
         "additionalProperties": false,
@@ -723,7 +639,6 @@
           "op": {"type": "string", "enum": ["create"]},
           "key": {"$ref": "#/components/schemas/KeyInput"},
           "record": {"$ref": "#/components/schemas/FieldValues"},
-          "alternates": {"$ref": "#/components/schemas/Alternates"},
           "file": {"$ref": "#/components/schemas/FileLink"},
           "inline_file": {"$ref": "#/components/schemas/FileLink"}
         }
@@ -739,7 +654,6 @@
           "op": {"type": "string", "enum": ["replace"]},
           "key": {"$ref": "#/components/schemas/KeyInput"},
           "record": {"$ref": "#/components/schemas/FieldValues"},
-          "alternates": {"$ref": "#/components/schemas/Alternates"},
           "revision": {"type": "string"},
           "file": {
             "description": "A path links that file. JSON null clears the record's file. Omitting the field keeps the record's file.",
@@ -761,18 +675,13 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["schema", "op", "key", "revision"],
-        "description": "A delete. It carries the revision it deletes, no record, no file, and no inline_file. alternates is omitted or empty. The node loads the stored alternates. A record, a file, an inline_file, or a non-empty alternates object is HTTP 400.",
+        "description": "A delete. It carries the revision it deletes, no record, no file, and no inline_file. A record, a file, or an inline_file is HTTP 400. LastDB reads the stored record to find the entries to remove.",
         "properties": {
           "database": {"$ref": "#/components/schemas/DatabaseName"},
           "schema": {"$ref": "#/components/schemas/SchemaName"},
           "op": {"type": "string", "enum": ["delete"]},
           "key": {"$ref": "#/components/schemas/KeyInput"},
-          "revision": {"type": "string"},
-          "alternates": {
-            "type": "object",
-            "additionalProperties": false,
-            "description": "Omit this field or send an empty object. A non-empty object is HTTP 400."
-          }
+          "revision": {"type": "string"}
         }
       },
       "WriteItem": {
@@ -823,86 +732,6 @@
             "minItems": 1,
             "description": "The new revision of each mutation, in request order.",
             "items": {"type": "string"}
-          }
-        }
-      },
-      "AlternateKeyHash": {
-        "type": "object",
-        "additionalProperties": false,
-        "description": "Exactly one of literal or field. A literal is nonempty text without NUL. A field gives the text of that field's value: a nonempty string as written, a number in JSON form, or true or false. Null, an empty string, an array, an object, and text with NUL have no text.",
-        "properties": {
-          "literal": {"type": "string"},
-          "field": {"type": "string"}
-        }
-      },
-      "AlternateKeyRangePart": {
-        "type": "object",
-        "additionalProperties": false,
-        "description": "Exactly one of field or primary_range. order newest_first reads the field as a time: an RFC 3339 date-time with an offset, or an integer of milliseconds since 1970-01-01T00:00:00Z. Its text is 22 decimal digits, 10^22 - 1 - (nanoseconds since 1970 + 10^21), so the newest time sorts first. primary_range is the record's own primary range and needs a hash_range schema.",
-        "properties": {
-          "field": {"type": "string"},
-          "order": {"type": "string", "enum": ["newest_first"]},
-          "primary_range": {"type": "boolean"}
-        }
-      },
-      "AlternateKeyRecipe": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["hash"],
-        "description": "One alternate key computed from record fields. The range parts are joined by #. A key with no range parts has no range. A record without a value for a part gets no entry and is counted as missing, unless missing is omit. A hash or range longer than 1024 bytes has no value.",
-        "properties": {
-          "hash": {"$ref": "#/components/schemas/AlternateKeyHash"},
-          "range": {
-            "type": "array",
-            "maxItems": 8,
-            "items": {"$ref": "#/components/schemas/AlternateKeyRangePart"}
-          },
-          "missing": {"type": "string", "enum": ["omit"]}
-        }
-      },
-      "AlternateKeyStatus": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["name", "definition", "state", "entries", "missing"],
-        "properties": {
-          "name": {"type": "string"},
-          "definition": {"$ref": "#/components/schemas/AlternateKeyRecipe"},
-          "state": {
-            "type": "string",
-            "enum": ["building", "ready"],
-            "description": "A read through a building key is refused with the message alternate key building."
-          },
-          "entries": {"type": "integer", "minimum": 0, "description": "Records with an entry."},
-          "missing": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Records without an entry because a part has no value."
-          }
-        }
-      },
-      "AlternateKeysReply": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["schema", "keys"],
-        "properties": {
-          "schema": {"type": "string", "description": "The schema's runtime name."},
-          "keys": {
-            "type": "array",
-            "items": {"$ref": "#/components/schemas/AlternateKeyStatus"}
-          }
-        }
-      },
-      "AlternateKeysRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["schema", "keys"],
-        "description": "The whole key set of one schema, at most 16 keys. A new or changed key builds; a key left out is removed. A key name follows the field name rules and is not primary.",
-        "properties": {
-          "database": {"$ref": "#/components/schemas/DatabaseName"},
-          "schema": {"$ref": "#/components/schemas/SchemaName"},
-          "keys": {
-            "type": "object",
-            "additionalProperties": {"$ref": "#/components/schemas/AlternateKeyRecipe"}
           }
         }
       },

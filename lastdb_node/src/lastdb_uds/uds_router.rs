@@ -12,7 +12,7 @@ use super::uds_http::{UdsRequest, UdsResponse};
 /// The only hand-edited interface version. ci-required fails a change to the
 /// socket surface that leaves it unchanged; after an edit run
 /// `python3 scripts/lints/api_surface.py --write`.
-pub const API_VERSION: u32 = 50;
+pub const API_VERSION: u32 = 51;
 pub const SOCKET_FILE_NAME: &str = "folddb.sock";
 /// The socket for installed apps. It serves only the app API, to a caller
 /// the node has registered by app id.
@@ -24,7 +24,7 @@ pub const CLOUD_WAKE_PATH: &str = "/api/cloud/wake";
 const SOCKET_TMP_SUFFIX: &str = ".tmp";
 const MAX_SOCKET_PATH_LEN: usize = 103;
 const CAPABILITIES_JSON: &str = r#"{"owned_app_schemas_v1":true,"atomic_owned_mutations_v1":true,"compound_alternate_keys_v1":true,"independent_hash_range_v1":true,"named_schema_write_grants_v1":true,"whole_database_create_retry_v1":true}"#;
-const EXTENSIONS_JSON: &str = r#"["alternate-keys","changes","databases"]"#;
+const EXTENSIONS_JSON: &str = r#"["changes","databases"]"#;
 
 pub fn socket_path(data_dir: &Path) -> PathBuf {
     data_dir.join(SOCKET_FILE_NAME)
@@ -153,7 +153,6 @@ pub enum DataRoute {
     V1Write,
     V1Changes,
     V1Databases,
-    V1AlternateKeys,
     AppRegister,
     AppUnregister,
 }
@@ -185,12 +184,6 @@ pub fn route(req: &UdsRequest) -> ControlRoute {
     match path {
         "/health" => return check("GET", ControlRoute::Health),
         "/api/version" => return check("GET", ControlRoute::Version),
-        "/v1/x/alternate-keys" if matches!(m, "GET" | "PUT") => {
-            return ControlRoute::Data(V1AlternateKeys);
-        }
-        "/v1/x/alternate-keys" => {
-            return ControlRoute::MethodNotAllowed { allow: "GET, PUT" };
-        }
         "/api/db/native-status" | "/api/db/cleanup" | "/api/backup/snapshot" => {
             let d = match path {
                 "/api/db/cleanup" => DbCleanup,

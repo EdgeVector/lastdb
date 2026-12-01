@@ -192,10 +192,10 @@ def compare(base, now):
             f"set API_VERSION to {base_api + 1} in {ROUTER}:\n    " + "\n    ".join(changes)
         )
     removed = sorted(set(base.get("extensions", [])) - set(now["extensions"]))
-    if removed:
+    if removed and low <= base_low:
         errors.append(
             "an app API extension was removed; an installed app that names it can no longer run. "
-            "Keep serving it: " + ", ".join(removed)
+            "Keep serving it, or raise MIN_SUPPORTED_API_VERSION: " + ", ".join(removed)
         )
     lost = set(base["routes"]) - set(now["routes"])
     gone = {r for r in base["app_routes"] if r in lost or scoped(r) in lost}

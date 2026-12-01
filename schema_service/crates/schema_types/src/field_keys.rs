@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 
 /// Most parts in one `order_by`.
 pub const MAX_ORDER_PARTS: usize = 8;
-/// Most marked fields in one schema, with its named alternate keys.
+/// Most marked fields in one schema.
 pub const MAX_KEYS: usize = 16;
 
 /// The order of a sorted field, or of one `order_by` part.
@@ -154,15 +154,8 @@ impl DeclarativeSchemaDefinition {
 }
 
 fn check_names(keys: &RecordKeys, computed: &BTreeMap<String, ComputedKey>) -> Result<(), String> {
-    if let Some(field) = computed.keys().find(|f| keys.alternates.contains_key(*f)) {
-        return Err(format!(
-            "field {field} is marked as a key and record_keys.alternates also names a key {field}; rename or remove the named key"
-        ));
-    }
     if keys.alternates.len() + computed.len() > MAX_KEYS {
-        return Err(format!(
-            "a schema has at most {MAX_KEYS} alternate keys, named and marked together"
-        ));
+        return Err(format!("a schema has at most {MAX_KEYS} alternate keys"));
     }
     Ok(())
 }

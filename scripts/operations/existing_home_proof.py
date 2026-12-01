@@ -28,7 +28,7 @@ from personal_proof_nodes import (  # noqa: E402
     ALPHA, BETA, FIELDS, FILE_MARK, GAMMA, GROUPS, MARK, NAME_MARK, Device, Relay, converged, create, delete, expect,
     relay_holds_none, replace, wait)
 from personal_proof_steps import GAMMA_FIELDS, gamma_body, gamma_create, gamma_replace, gamma_view  # noqa: E402
-from record_runs import RANGED, definition, require, system_seed  # noqa: E402
+from record_runs import BY_GROUP, definition, require, system_seed  # noqa: E402
 
 RECORDS = 400
 BATCH = 100
@@ -61,7 +61,7 @@ def write_before(device, folder, source, state):
     """1. Records with no relay: nothing is captured, so the home holds data and no spool."""
     for schema in (ALPHA, BETA):
         system_seed(device.node, definition(schema, "Hash", FIELDS, description_prefix="Existing home "))
-    system_seed(device.node, definition(GAMMA, "Hash", GAMMA_FIELDS, {"by_group": RANGED}, description_prefix="Existing home "))
+    system_seed(device.node, definition(GAMMA, "Hash", GAMMA_FIELDS, description_prefix="Existing home ", field_keys=BY_GROUP))
     keys = [f"k{n:04d}" for n in range(RECORDS)]
     for start in range(0, RECORDS, BATCH):
         device.write([create(ALPHA, key, "one") for key in keys[start:start + BATCH]])

@@ -34,8 +34,11 @@ const COUNT_ROWS: usize = 1024;
 fn key_ids(schema: &Schema) -> BTreeMap<String, String> {
     let keys = schema.record_keys.as_ref();
     keys.into_iter()
-        .flat_map(|keys| keys.alternates.keys())
-        .map(|name| (name.clone(), alternate_field_key_id(schema, name)))
+        .flat_map(|keys| &keys.alternates)
+        .filter_map(|(name, key)| {
+            let id = alternate_field_key_id(&schema.name, name, key.fields.as_ref()?);
+            Some((name.clone(), id))
+        })
         .collect()
 }
 

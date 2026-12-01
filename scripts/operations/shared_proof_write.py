@@ -85,8 +85,8 @@ def prove_marked_field(pub, writer, nodes, wait):
         sent["alternates"] = {"note": {"hash": "sent", "range": "sent"}}
         status, reply = node.post("/v1/write", {"mutations": [sent]})
         message = (reply.get("error") or {}).get("message", "")
-        require(status == 400 and "marked as an alternate key" in message,
-                f"{node.name}: a write that sends a value for a marked field: HTTP {status} {reply!r}")
+        require(status == 400 and "alternates" in message,
+                f"{node.name}: a write that sends `alternates`: HTTP {status} {reply!r}")
     return len(nodes)
 
 

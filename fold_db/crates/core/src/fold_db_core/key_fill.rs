@@ -40,15 +40,16 @@ pub struct AlternateKeyState {
 
 impl FoldDB {
     /// The state of each alternate key of `schema`, by the name a read gives
-    /// in `via`: a marked field, or a named key.
+    /// in `via`: a marked field.
     #[must_use]
     pub fn alternate_key_states(&self, schema: &Schema) -> BTreeMap<String, AlternateKeyState> {
         let fills = self.db_ops.records().key_fills();
         let keys = schema.record_keys.as_ref();
         keys.into_iter()
-            .flat_map(|keys| keys.alternates.keys())
-            .map(|name| {
-                let fill = fills.state(&alternate_field_key_id(schema, name));
+            .flat_map(|keys| &keys.alternates)
+            .filter_map(|(name, key)| Some((name, key.fields.as_ref()?)))
+            .map(|(name, key)| {
+                let fill = fills.state(&alternate_field_key_id(&schema.name, name, key));
                 let state = AlternateKeyState {
                     state: if fill.is_some() { "filling" } else { "ready" },
                     records_done: fill.as_ref().map(|fill| fill.records_done),

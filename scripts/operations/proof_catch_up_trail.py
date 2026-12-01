@@ -13,9 +13,7 @@ store of the first open was still held: the trail of every device must hold none
 
 A device that joins a database has no store of it yet. The snapshot is installed before the store opens for
 the first time, so the node neither re-launches nor opens a store again, and it serves the whole time. The
-joined database itself answers no request before its lookups are ready: the node holds it back and prints
-`OPENS` when it lets requests in. So "lookups ready before it served" is asked of every case: of the node
-for a start, of the database for a join.
+joined database answers requests once the node prints `OPENS`.
 """
 import re
 
@@ -27,8 +25,8 @@ SERVING = "lastdbd serving the owner socket"
 OPENS = "lastdbd: database {} opens to requests"
 REOPENED = "lastdbd: every store closed; the start opens them again"
 HELD = ("lastdbd: a closed store is still held", "another owner holds the home",
-        "the alternate-key sidecar did not open", "a store that is still open")
-CAUGHT_UP = ["behind", "replacing", "applying", "done", "lookups"]
+        "a store that is still open")
+CAUGHT_UP = ["behind", "replacing", "applying", "done"]
 # case -> (the phases of the mark in order, the re-launches in place, how often the stores open again).
 EXPECTED = {
     # A device that was stopped when it fell behind, with one unsent entry: its start installs the
@@ -38,10 +36,10 @@ EXPECTED = {
     "running": (CAUGHT_UP, 1, 1),
     # A device that joined a database after a sweep has no store of it: the snapshot is installed before
     # the store opens for the first time. No re-launch, no second open, and nothing of its own to apply.
-    "joined": (["replacing", "done", "lookups"], 0, 0),
+    "joined": (["replacing", "done"], 0, 0),
     # A running device that loses the relay after it installed the snapshot: it serves the snapshot with
     # its own stream once the relay does not answer, and a turn applies its own entries when the relay is back.
-    "cut_off": (["behind", "replacing", "applying", "lookups", "done"], 1, 1),
+    "cut_off": (["behind", "replacing", "applying", "done"], 1, 1),
 }
 
 
@@ -57,13 +55,10 @@ def trail(log, start, database):
     for found, phase in PHASE.findall(text):
         if found == database and phases[-1:] != [phase]:
             phases.append(phase)
-    # `lookups` says the alternate-key lookups of the new store are ready. The node serves after it.
-    ready = text.rfind(f"lastdbd: catch-up of {database}: lookups")
     # What lets requests reach the database after the catch-up: the node begins to serve, or, on a node that
     # serves already, the database that joined opens to requests.
     served = max(text.rfind(SERVING), text.rfind(OPENS.format(database)))
     return {"phases": phases, "relaunches": text.count(RESTARTING),
-            "lookups_before_serving": 0 <= ready < served,
             "reopens": text.count(REOPENED), "held": sum(text.count(line) for line in HELD)}
 
 
@@ -85,11 +80,10 @@ def side_by_side(case, rows):
     print(f"catch-up, {case} and behind (expected: {' > '.join(phases)}; {relaunches} re-launch(es); the stores "
           f"open again {reopens} time(s) in the process, and none is held):", flush=True)
     for label, row in rows.items():
-        print(f"  {label:<40} {' > '.join(row['phases']):<50} re-launches {row['relaunches']}, lookups ready "
-              f"before it served: {row['lookups_before_serving']}, stores opened again {row['reopens']}, "
-              f"held {row['held']}", flush=True)
+        print(f"  {label:<40} {' > '.join(row['phases']):<50} re-launches {row['relaunches']}, "
+              f"stores opened again {row['reopens']}, held {row['held']}", flush=True)
     for label, row in rows.items():
-        require(row == {"phases": phases, "relaunches": relaunches, "lookups_before_serving": True,
+        require(row == {"phases": phases, "relaunches": relaunches,
                         "reopens": reopens, "held": 0},
                 f"{label} did not catch up as every database does ({case}): {row!r}")
     return rows

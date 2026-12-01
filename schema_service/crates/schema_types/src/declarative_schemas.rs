@@ -107,28 +107,14 @@ impl DeclarativeSchemaDefinition {
         Ok(())
     }
 
-    /// Check that `next` keeps this installed schema's key declarations. The
-    /// one permitted difference is the alternate keys that
-    /// [`crate::record_keys::RecordKeys::check_update`] lets it add.
+    /// Check that `next` keeps this installed schema's primary key
+    /// ([`crate::record_keys::RecordKeys::check_update`]).
     pub fn check_record_keys_update(&self, next: &Self) -> Result<(), &'static str> {
         match (&self.record_keys, &next.record_keys) {
             (Some(keys), Some(next_keys)) => keys.check_update(next_keys),
             (None, None) => Ok(()),
             _ => Err(crate::record_keys::KEYS_IMMUTABLE),
         }
-    }
-
-    /// Part of the address of every entry of a named alternate key. It
-    /// hashes the primary key and every named key, so a schema with named
-    /// alternate keys cannot add another one. The key of a marked field is
-    /// not in it (`record_keys` is written without those).
-    #[must_use]
-    pub fn alternate_key_revision(&self) -> String {
-        let bytes = self.record_keys.as_ref().map_or_else(
-            || b"[true,{}]".to_vec(),
-            |k| serde_json::to_vec(k).expect("record key declarations serialize"),
-        );
-        format!("{:x}", Sha256::digest(bytes))
     }
 
     pub fn ensure_field_hashes(&mut self) {

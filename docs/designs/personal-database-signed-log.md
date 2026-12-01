@@ -39,7 +39,7 @@ Every payload of a non-shareable owned database is sealed before it is signed.
 - Key: the database read key (section 3).
 - Cipher: the AEAD the repository already uses for stored data. A fresh random nonce is stored in front of the ciphertext.
 - Bound data: the database id, node key, device id and `writer_seq` of the entry, so a ciphertext cannot be moved to another position.
-- What is sealed: the whole accepted body of the write (schema name, record key, fields, alternate keys, file marker, or the schema definition), and file blobs.
+- What is sealed: the whole accepted body of the write (schema name, record key, fields, file marker, or the schema definition; a reader ignores an `alternates` member that an older entry carries), and file blobs.
 - The schema name is sealed too. A sealed entry carries the fixed namespace `sealed`, and the real schema name travels inside the sealed payload.
 
 The relay sees how many entries there are, their sizes and their times. A shareable database stays as it is today (payloads in clear) until the read key delivery for members is designed. That is a separate open question.

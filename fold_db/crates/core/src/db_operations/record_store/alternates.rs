@@ -1,7 +1,7 @@
 //! Check and rebuild of the alternate-key index rows of one schema.
 //!
 //! The index is derived data: each live record has its alternate addresses
-//! (sent by the app and stored in the record, or computed from its fields),
+//! (computed from its fields),
 //! and each address has one `ak:` row that points at the record.
 //! A check compares the two and changes nothing. A rebuild deletes each row
 //! that no live record owns and writes each row a live record lacks, so the
@@ -16,7 +16,7 @@
 use super::{invalid, reads, RangeWalk, RecordStore};
 use crate::schema::types::{Schema, SchemaError};
 use crate::storage::format::records::AlternateEntry;
-use lastdb_model::field_key_id::{alternate_field_key_id, ALTERNATE_ENTRY_PREFIX};
+use lastdb_model::field_key_id::{schema_key_id, ALTERNATE_ENTRY_PREFIX};
 use lastdb_model::kind_partition::exact_prefix_bounds;
 use lastdb_model::record_space::{record_space_uuid, RECORD_PREFIX};
 use lastdb_model::record_value::StoredRecord;
@@ -91,8 +91,9 @@ impl RecordStore {
         let names: Vec<String> = schema
             .require_record_keys()?
             .alternates
-            .keys()
-            .cloned()
+            .iter()
+            .filter(|(_, key)| key.fields.is_some())
+            .map(|(name, _)| name.clone())
             .collect();
         let mut out = AlternateIndexReport {
             schema: schema.name.clone(),
@@ -104,10 +105,9 @@ impl RecordStore {
         }
         // Rows first: a row no record owns goes before the records are walked.
         for name in &names {
-            let prefix = format!(
-                "{ALTERNATE_ENTRY_PREFIX}{}:",
-                alternate_field_key_id(schema, name)
-            );
+            let id = schema_key_id(schema, name)
+                .ok_or_else(|| invalid("alternate key is not declared"))?;
+            let prefix = format!("{ALTERNATE_ENTRY_PREFIX}{id}:");
             let (start, end) = exact_prefix_bounds(&prefix);
             let mut walk = RangeWalk::new(start.as_bytes(), end.as_bytes(), PAGE_ROWS);
             while !walk.done() {

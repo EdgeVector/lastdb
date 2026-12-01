@@ -166,7 +166,7 @@ impl Table {
 
     /// From now on the database `id` answers no request, until [`Self::release`]. A join
     /// calls it before the store opens on an installed snapshot, so no request reaches the
-    /// store before it is adopted and its lookups are ready.
+    /// store before it is adopted.
     pub(crate) fn hold(&self, id: &str) {
         let mut held = match self.held.write() {
             Ok(held) => held,

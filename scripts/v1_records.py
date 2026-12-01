@@ -3,7 +3,8 @@
 A keyed read is one read item. Up to 64 items share one request. A key listing
 is a keys_only read, one page at a time. A write is create, replace, or delete.
 Create does not read first. Replace and delete read the revision when the
-caller did not already name one, then write. Delete does not send alternates.
+caller did not already name one, then write. A write sends no key value: LastDB computes the keys
+of marked fields.
 """
 
 READ_LIMIT = 64
@@ -80,9 +81,7 @@ def key_input(key):
     return item
 
 
-def _with(item, *, alternates=None, database=None, file=None):
-    if alternates:
-        item["alternates"] = alternates
+def _with(item, *, database=None, file=None):
     if database is not None:
         item["database"] = database
     if file is not None:
@@ -90,17 +89,17 @@ def _with(item, *, alternates=None, database=None, file=None):
     return item
 
 
-def create_item(schema, key, record, *, alternates=None, database=None, file=None):
+def create_item(schema, key, record, *, database=None, file=None):
     return _with(
         {"schema": schema, "op": "create", "key": key_input(key), "record": record},
-        alternates=alternates, database=database, file=file,
+        database=database, file=file,
     )
 
 
-def replace_item(schema, key, record, revision, *, alternates=None, database=None, file=None):
+def replace_item(schema, key, record, revision, *, database=None, file=None):
     return _with(
         {"schema": schema, "op": "replace", "key": key_input(key), "record": record, "revision": revision},
-        alternates=alternates, database=database, file=file,
+        database=database, file=file,
     )
 
 
@@ -134,8 +133,8 @@ def commit(node, mutations):
     """Fill a missing revision from /v1/read, then POST /v1/write.
 
     Create skips the read. An item that already names its revision skips the
-    read, so a replay keeps the revision the caller saved. Delete drops record,
-    file, and alternates: the node loads the stored alternates.
+    read, so a replay keeps the revision the caller saved. Delete drops record
+    and file.
     """
     if not mutations:
         return []
@@ -156,7 +155,6 @@ def commit(node, mutations):
             pending[index]["revision"] = rows[0]["revision"]
             if pending[index].get("op") == "delete":
                 pending[index].pop("record", None)
-                pending[index].pop("alternates", None)
                 pending[index].pop("file", None)
     return write_items(node, pending)["revisions"]
 

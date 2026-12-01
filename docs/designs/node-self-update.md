@@ -255,7 +255,7 @@ before the drain, and nothing in a download runs before its hashes and signature
 
 The installed apps are part of verify (step `apps`, Tom 2026-11-30). Before the drain,
 on the old build, the upgrade reads through every alternate key that the manifest of each
-installed app declares (`via`, a limit of 1, keys only, on the app socket under the app's
+installed app marks (`via`, a limit of 1, keys only, on the app socket under the app's
 id) and runs each app's own probe. It writes nothing. After the new build verifies, each
 read the old build served must be served again and each probe that passed must pass
 again. If one does not, the upgrade rolls back like a failed verify: the history line has

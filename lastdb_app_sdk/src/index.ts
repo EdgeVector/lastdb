@@ -12,8 +12,6 @@ export type { LastDbClientOptions, OwnerClientOptions } from './client.js';
 export { AppApiError } from './appApi.js';
 export type { AppRegistration, DatabasesReplyFor } from './appApi.js';
 export type {
-  AlternateValue,
-  Alternates,
   ChangeEntry,
   ChangesReply,
   ChangesRequest,

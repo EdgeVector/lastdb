@@ -99,8 +99,9 @@ pub(crate) fn release_families(schema: &Schema) -> Result<Vec<ReleaseFamily>, Sc
             kind: ReleaseKind::InlineFiles,
         },
     ];
-    for name in schema.require_record_keys()?.alternates.keys() {
-        let field_key = alternate_field_key_id(schema, name);
+    let keys = schema.require_record_keys()?.alternates.iter();
+    for (name, key) in keys.filter_map(|(name, def)| Some((name, def.fields.as_ref()?))) {
+        let field_key = alternate_field_key_id(&schema.name, name, key);
         out.push(ReleaseFamily {
             prefix: format!("{ALTERNATE_ENTRY_PREFIX}{field_key}:"),
             kind: ReleaseKind::Alternates,

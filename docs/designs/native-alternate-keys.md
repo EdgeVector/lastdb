@@ -1,11 +1,12 @@
 # Design and plan: native alternate keys, computed by LastDB from fields
 
 Date: 2026-11-30. Author: Claude, for Tom. Status: approved by Tom on 2026-11-30 ("Let's go with
-native, LastDB computing keys from fields"), with the answers of section 8. Steps 0 and 1 of the
-plan are built, and step 2 apart from its proofs on several devices; section 9 holds the status of
-each step.
+native, LastDB computing keys from fields"), with the answers of section 8. Every step of the plan
+is built; step 4, the removal of the app-sent form and the sidecar, is this PR (#NNNN). Section 9
+holds the status of each step. Sections 1 to 8 are the design as it was decided; where they speak
+of the app-sent form or the sidecar as still present, section 7 says what was removed.
 
-Related: `../app-api.md` (the write call and the `alternate-keys` call), `../home-format.md`,
+Related: `../app-api.md` (the write call), `../home-format.md`,
 `one-database-type.md`. Decision record:
 `decision-2026-11-30-lastdb-alternate-keys-native-computed-from-fields`. It withdraws the storage
 half of `decision-2026-11-28-lastdb-alternate-keys-in-local-sidecar` and supersedes the draft
@@ -86,7 +87,7 @@ marks are the map `field_keys`, one entry for each marked field:
 - `"sorted": "ascending" | "largest_first"` is "all records, in this field's order" (brain's
   recent list). There is no value to match: a read names the field and gives no hash.
 - One key for each field. A field is an alternate key or sorted, not both. A schema has at most
-  16 keys, marked fields and old named keys together.
+  16 keys. (Named keys, which once counted too, are removed: section 7.)
 - **Each part is ordered by its field's type** (Tom, 2026-11-30: "ordered by typed range, the
   fields are already typed (or should be)"). A number orders numerically, a time by the instant
   whatever offset it is written with, a date by the day, text by text, a boolean false before
@@ -104,8 +105,8 @@ marks are the map `field_keys`, one entry for each marked field:
   that key.** No value means the field is absent, null or empty text. The write is never refused
   for it, so there is no `missing` setting. A value whose hash, or whose parts together, pass
   1024 bytes also gets no entry.
-- A marked field cannot have the name of a named key in `record_keys.alternates` of the same
-  schema. The declaration is refused with that reason.
+- A schema names no key in `record_keys.alternates` (section 7). A declaration that does is refused
+  with a message that says to mark a field.
 
 **The mark is not part of the schema's identity.** Two things identify a schema: the catalog
 `identity_hash` (the name, the field names, `record_keys`, the file requirement) and the
@@ -128,7 +129,7 @@ stays far inside the store's 64 KiB key bound.
 
 **Each key's entries are addressed by that key alone**: the schema's name, the field's name and
 the field's own mark. Adding, changing or removing one key leaves the entries of every other key
-where they are. The old named keys keep their own address, which does not read the marks.
+where they are.
 
 A key is made of whole field values. A key that needs a derived value (a prefix, a bucket) gets
 that value as a field of the record.
@@ -154,7 +155,7 @@ A `/v1/read` with `via` and the field's name. The hash is the field's value, as 
 field takes no hash. `prefix`, `start` and `end` are lists of typed values, one for each
 `order_by` part from the left: a leading run of whole parts. `start` is included and `end` is
 not, both in the key's own order, and either may be left out. `keys_only`, pages and cursors as
-today's native read. A read through an old named key is unchanged.
+today's native read. A read names a marked field; no other name is a key.
 
 A read through a key never waits for a background worker and is never refused for "catching up":
 the entries were written with the record.
@@ -179,17 +180,24 @@ already holds.
 - The call that reports a schema also reports each key's state (ready, or filling with how far),
   for an app that wants to show progress. Nothing is pushed.
 
-## 7. What goes away
+## 7. What was removed (plan step 4)
 
-- **The app-sent form.** Once every app has moved (plan step 3), `alternates` on a write, the
-  "complete current set on a delete" rule, and the rule "a schema that already has alternate keys
-  cannot add, change or remove one" are removed.
+- **The app-sent form.** `alternates` on a write, the "complete current set on a delete" rule, the
+  named keys of `record_keys.alternates`, reads `via` a named key, the stored value of a named key in
+  a record, and the named-key part of the fill and of `lastdb admin alternate-keys check|rebuild`.
+  A declaration that names a key is refused, with a message that says to mark a field. A write that
+  sends `alternates` is refused. The app API version rose by one, and the minimum an app must speak
+  is that version, so an app built for the named form is refused by version.
 - **The sidecar.** `PUT` and `GET /v1/x/alternate-keys`, the `data/local/alt-keys/` folder, the
-  background follower, and the wait for lookups at the end of a catch-up
-  (`catch-up-at-startup.md`) are removed once nothing uses them. With them goes the device-only
-  key: a key that one device declares for itself and no other device has (section 8, question C).
-- On the primary, the four keys declared by hand in the sidecar for `papercuts/Defect` on
-  2026-11-30 are removed in the same step.
+  background follower, device-declared keys in `via` resolution, and the wait for lookups at the end
+  of a catch-up (`catch-up-at-startup.md`). With them went the device-only key (section 8, question C).
+- **Old bytes.** A named key in a stored schema, or in a schema of a database's log or a snapshot,
+  is dropped when it is read. A value stored for a named key in a record, and an `alternates` member
+  in another device's entry or proposal, are ignored. No entry, index or behaviour is kept for them.
+- **Left on disk in an old home.** The folder `data/local/alt-keys/` and the `ak:` rows of named
+  keys are never read (`../home-format.md`).
+- The four keys declared by hand in the sidecar for `papercuts/Defect` on 2026-11-30 went with the
+  sidecar; papercuts 0.4.0 marks its fields.
 
 ## 8. Decisions (Tom, 2026-11-30)
 
@@ -201,7 +209,7 @@ with recommendation".
 | A | Order within a key: by the text of the joined parts, or by typed range | **By typed range.** Each part is ordered by its field's type (section 3). The recommendation was text order; Tom chose typed |
 | B | A read through a key that is being filled | It waits, up to a limit, then is refused with a retryable answer. The limit is set from a measurement (section 10) |
 | C | Retire the sidecar completely, so there are no device-only keys | Yes |
-| D | While apps move one at a time, both forms exist | Yes, until plan step 4 removes the app-sent form |
+| D | While apps move one at a time, both forms exist | Yes, until plan step 4 removes the app-sent form (done, section 7) |
 | E | A write that still sends `alternates` for a key LastDB computes | Refused |
 
 Second round, on how a key is declared: "we don't even need to name the alternate key name ...
@@ -224,19 +232,17 @@ registry app on the build and reads through every key each app declares).
 
 | Step | Change | Proof | Status |
 |---|---|---|---|
-| 0 | **Restore the native index** that #2043 removed. Add `lastdb admin alternate-keys check` and `rebuild`: report, and repair, entries that do not match the records. Run them on the primary for the records written while it had no index | The three kinds of damage (a record with no entry, a stale entry, an entry with no record) are reported, reads are refused, the rebuild clears them, reads are exact. On the primary: the check before and after, then every app's list command | Merged (#2053, #2054). The run on the primary is not part of this document |
-| 1 | **A field marked as an alternate key or as sorted, computed on write, ordered by type.** LastDB computes the key of a marked field on every write, replay and accepted proposal, in the transaction, and orders each part by its field's type. The named keys of `record_keys.alternates` work as today | A fresh schema with marked fields, including a number part, a time part, a newest-first part and a text part that contains `#`: writes send no values; reads, whole-part prefixes, typed bounds, counts and pages are exact and in typed order; a field change moves the entry; a delete removes it; two devices and a restored device hold the same entries; a proposal carries none | Built (#2057) |
+| 0 | **Restore the native index** that #2043 removed. Add `lastdb admin alternate-keys check` and `rebuild`: report, and repair, entries that do not match the records. Run them on the primary for the records written while it had no index | The three kinds of damage (a record with no entry, a stale entry, an entry with no record) are reported, reads are refused, the rebuild clears them, reads are exact. On the primary: the check before and after, then every app's list command | Done (#2053, #2054). The run on the primary is not part of this document. The CI proof that made the damage with a pinned old nightly (`alternate_index_proof.py`) went with the named keys: that nightly knew no marked field |
+| 1 | **A field marked as an alternate key or as sorted, computed on write, ordered by type.** LastDB computes the key of a marked field on every write, replay and accepted proposal, in the transaction, and orders each part by its field's type. The named keys of `record_keys.alternates` work as today | A fresh schema with marked fields, including a number part, a time part, a newest-first part and a text part that contains `#`: writes send no values; reads, whole-part prefixes, typed bounds, counts and pages are exact and in typed order; a field change moves the entry; a delete removes it; two devices and a restored device hold the same entries; a proposal carries none | Done (#2057) |
 | 2 | **Change a key on a schema with records.** Add, change and remove; the fill; reads wait during a fill; the fill resumes after a stop; another device fills when it applies the update. A schema moves from app-sent keys to computed keys by the same path | A schema with thousands of records gains a key, changes one, loses one; reads are exact after each; a read during the fill waits and then answers; the time of a fill is printed | Done (#2058, #2059). One node: `key_change_proof.py`. Several devices and snapshots: part `keys` of the personal database proof, with the notes below |
-| 3 | **The apps move, one at a time:** papercuts first (its keys fit as they are), then brain, Loom, routines, last-corp, lastseek. Each marks its fields in its schema, stops sending values, is published, and is installed on the primary | Each app's own checks; the installed-apps gate; on the primary, each app's list commands before and after | Not started |
-| 4 | **Remove the app-sent form and the sidecar** (section 7). Documents | No route, field or folder of either is left; the catch-up proofs pass without the lookups wait | Not started |
+| 3 | **The apps move, one at a time:** papercuts first (its keys fit as they are), then brain, Loom, routines, last-corp, lastseek. Each marks its fields in its schema, stops sending values, is published, and is installed on the primary | Each app's own checks; the installed-apps gate; on the primary, each app's list commands before and after | Done: papercuts 0.4.0, routines 0.3.0, loom 0.3.0, lastcorp 0.2.0, brain 0.11.0, lastseek 0.3.2. Kanban and situations are switched off on the owner's machine and their source still uses named keys, so they cannot be installed on a build after step 4 until they are moved to marked fields |
+| 4 | **Remove the app-sent form and the sidecar** (section 7). Documents | No route, field or folder of either is left; the catch-up proofs pass without the lookups wait | Done in this PR (#NNNN) |
 
 How step 2 is built:
 
 - **One id for each key.** The entries of a key are addressed by an id of that key alone (section
   3). When a schema is stored, the id of each key before and after is compared, and each id that
-  came or went gets one work row in the same transaction: a fill, or a removal. A named key's id
-  covers the whole named-key declaration, so the removal of one named key moves the others, and
-  they are filled again from the values the records store.
+  came or went gets one work row in the same transaction: a fill, or a removal.
 - **The work rows are rows of the store** (`../home-format.md`): `ak:<work id>:<key id>`. A
   snapshot carries them, and a build without them never reads that id.
 - **One worker for each store** does a page of one row at a time and saves its place in the row
@@ -252,13 +258,14 @@ How step 2 is built:
   build. A fill commits about 128 entries at a time, so most schemas fill well inside the limit
   and their readers see one slower read. The limit is far below the 30 seconds a client waits,
   so a reader of a very large schema gets the refusal and reads again, not a timeout.
-- **A named key becomes a marked field in one update** (coordinator's decision, 2026-11-30): a
-  schema update may remove a named key, not add one beside others or change one. A value for a
-  name the schema does not declare, in a stored record or in another device's entry, is dropped
-  and never blocks the write or the replay. A local write that sends one is refused.
+- **A named key became a marked field in one update** (coordinator's decision, 2026-11-30): while
+  both forms existed, a schema update could remove a named key, not add one beside others or change
+  one. Plan step 4 removed the named form. A value for a name the schema does not declare, in a
+  stored record or in another device's entry, is dropped and never blocks the write or the replay.
+  A local write that sends `alternates` is refused.
 - **The report.** `GET /api/schemas` and `GET /api/schema/<name>` show `key_states`; the reply of
   `lastdb admin alternate-keys check --json` shows the work rows left.
-- **Other devices** (proven by part `keys` of `personal_database_proof.py`, steps K0 to K7 of
+- **Other devices** (proven by part `keys` of `personal_database_proof.py`, steps K0 to K6 of
   `personal_proof_keys.py`, on real nodes and a reference relay). A schema update that reaches a
   device from the log is stored by the same call as a local one, so it stages the same work rows
   and the device fills. A record entry carries no value for a marked field: a device computes the
@@ -291,8 +298,8 @@ is removed from the node while an installed app still uses it.
   entries until 2026-11-30, so this is a return to that size, not a new cost.
 - Decided, no longer open: computing keys on replay closes the papercut about entries that
   predate a key, for marked fields (step K1 of the device proof). An entry of another device that
-  lacks the value of a named, app-sent key is still not applied; a schema update can no longer add
-  such a key beside others, and the named form goes away in plan step 4.
+  lacks the value of a named, app-sent key was not applied while that form existed; the named form
+  went away in plan step 4, and such a value is now ignored.
 - How an app's existing text-prefix reads (for example a range that starts with `p0#`) are
   rewritten as whole-part prefixes, app by app, in plan step 3.
 - Which fields in the installed apps' schemas are untyped today. Each field a key names needs a

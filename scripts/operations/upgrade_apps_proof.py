@@ -9,7 +9,7 @@ Three builds of the commit under test, made by the CI job:
   good   the same source under another version
 
 Each home is a fresh synthetic one under /tmp of a CI runner. Brain is installed from the PROD
-registry with `lastdb app install`, and its manifest declares alternate keys.
+registry with `lastdb app install`, and its manifest marks fields as alternate keys.
 
   refuse   edit the checked-out source so the next build is the bad one
   run      1. a home that the bad build serves (a plain process): `lastdb app status --check`
@@ -29,6 +29,8 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import installed_apps_generic as generic  # noqa: E402
 from node_updater_host import (Fail, Host, call, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 
@@ -85,8 +87,8 @@ def install_app(host, folder):
                        "--json", timeout=600)
     require(done.returncode == 0, f"lastdb app install {APP} exited {done.returncode}")
     manifest = json.loads((host.apps / APP / "current/source/lastdb-app.json").read_text())
-    keys = sum(len((entry.get("record_keys") or {}).get("alternates") or {}) for entry in manifest["schemas"])
-    require(keys > 0, f"the {APP} manifest declares no alternate key")
+    keys = sum(len(generic.marked_keys(entry)) for entry in manifest["schemas"])
+    require(keys > 0, f"the {APP} manifest marks no field as an alternate key")
     return keys
 
 

@@ -1,4 +1,5 @@
-//! One read through every alternate key an installed app's manifest declares.
+//! One read through every field an installed app's manifest marks as an
+//! alternate key or as sorted.
 //!
 //! The reads are what the app itself sends: `/v1/read` with `via`, on the app
 //! socket, under the app's own id and grant. Each read has a limit of 1 and
@@ -23,11 +24,13 @@ const PROBE_HASH: &str = "lastdb-app-check";
 /// `/v1/read` takes at most 64 reads in one list.
 const MAX_READS: usize = 64;
 
-/// One alternate key of one schema that an installed app may read.
+/// One marked field of one schema that an installed app may read through.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KeyRead {
     pub(crate) schema: String,
     pub(crate) key: String,
+    /// A sorted field takes no hash: its read is every record.
+    pub(crate) sorted: bool,
 }
 
 /// One installed app: its id, its folder under the apps root and its receipt.
@@ -63,7 +66,7 @@ pub(crate) fn installed() -> Vec<Installed> {
     found
 }
 
-/// The alternate keys the manifest of the active version declares, for the
+/// The fields the manifest of the active version marks as an alternate key or as sorted, for the
 /// schemas the app's signed access lets it read. An app that declares no
 /// LastDB access has none: it is not served on the app socket.
 pub(crate) fn declared(root: &Path, receipt: &ManagedReceipt) -> Result<Vec<KeyRead>, String> {
@@ -94,12 +97,21 @@ pub(crate) fn declared(root: &Path, receipt: &ManagedReceipt) -> Result<Vec<KeyR
         if !may_read {
             continue;
         }
-        if let Some(alternates) = entry["record_keys"]["alternates"].as_object() {
-            for key in alternates.keys() {
-                keys.push(KeyRead {
-                    schema: schema.clone(),
-                    key: key.clone(),
-                });
+        // A field object carries the mark in `alternate_key` or `sorted`; the
+        // stored form lists it in `field_keys`.
+        let marked = |mark: &Value| match (&mark["alternate_key"], &mark["sorted"]) {
+            (Value::Null | Value::Bool(false), Value::Null) => None,
+            (_, sorted) => Some(!sorted.is_null()),
+        };
+        for list in [&entry["fields"], &entry["field_keys"]] {
+            for (field, mark) in list.as_object().into_iter().flatten() {
+                if let Some(sorted) = marked(mark) {
+                    keys.push(KeyRead {
+                        schema: schema.clone(),
+                        key: field.clone(),
+                        sorted,
+                    });
+                }
             }
         }
     }
@@ -122,7 +134,12 @@ pub(crate) fn read_each(
         let reads: Vec<Value> = chunk
             .iter()
             .map(|k| {
-                json!({ "schema": k.schema, "via": k.key, "range": { "hash": PROBE_HASH },
+                let range = if k.sorted {
+                    json!({})
+                } else {
+                    json!({ "hash": PROBE_HASH })
+                };
+                json!({ "schema": k.schema, "via": k.key, "range": range,
                         "limit": 1, "keys_only": true })
             })
             .collect();
@@ -170,13 +187,13 @@ pub(crate) fn describe(app: &str, refused: &[(KeyRead, String)]) -> String {
         shown.push(format!("and {} more", refused.len() - shown.len()));
     }
     format!(
-        "{app}: the node refuses {} of the app's reads through an alternate key: {}",
+        "{app}: the node refuses {} of the app's reads through a marked field: {}",
         refused.len(),
         shown.join("; ")
     )
 }
 
-/// `lastdb app status --check`: every alternate key the manifest declares is served.
+/// `lastdb app status --check`: every field the manifest marks as a key is served.
 pub(crate) fn check(root: &Path, home: &Path, receipt: &ManagedReceipt) -> Result<(), String> {
     let keys = declared(root, receipt)?;
     if keys.is_empty() {

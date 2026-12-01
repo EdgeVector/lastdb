@@ -37,13 +37,11 @@ POST /v1/read
 - `key` is one record: `hash`, and `range` when the schema has one.
 - `range` is the records under one `hash`: all of them, those with a `prefix`,
   or those from `start` up to `end`.
-- `via` reads through a named alternate key. The reply holds the primary keys.
-  The key is one the schema declares, or one this device declares with
-  [`alternate-keys`](#alternate-keys). A name declared in both places is read
-  from the device's declaration.
-- `via` also names a field the schema marks as an alternate key or as sorted
+- `via` names a field the schema marks as an alternate key or as sorted
   (see [A field marked as an alternate key](#a-field-marked-as-an-alternate-key)).
-  LastDB computes those entries; the read gives typed values.
+  LastDB computes those entries; the read gives typed values. The reply holds
+  the primary keys. A name that is not a marked field is refused as an
+  undeclared key.
 - `limit` bounds a page. `next_cursor` is an opaque string; send it back as `cursor`.
 - `keys_only` returns keys without records. An app can list the keys of a schema
   a page at a time. There is no filter on a field value.
@@ -53,7 +51,7 @@ POST /v1/read
   them. It takes no `via`, no `file`, and no `file_dir`. An app that keeps
   something derived from a schema uses it to build and to rebuild.
 - `database` selects a database. Omit it to use the personal database. The read still returns one result per item.
-- A received database uses the same request and the same reply as an owned database: a keyed read, a range, `keys_only`, paging, and `via`. The node reads the receiver store. `via` uses that store's alternate keys. An alternate the schema does not declare is the same error as on an owned database.
+- A received database uses the same request and the same reply as an owned database: a keyed read, a range, `keys_only`, paging, and `via`. The node reads the receiver store. `via` uses the marked fields of that store's schema. A field the schema does not mark is the same error as on an owned database.
 - A received database is readable once its signed log has materialized into the receiver store. If the receiver store cannot be opened, the message is `database store is unavailable`.
 - An unknown identifier is `not_found`. Its message is `database is not registered on this node`. A registration that is not a signed log gets that same message. A bad identifier is `invalid_request` and its message is `invalid database identifier`.
 - On the app socket the usual grant check still applies. The schema must be in the app's `access.read`, or the app must have `"*"`.
@@ -65,8 +63,7 @@ POST /v1/read
 POST /v1/write
 { "mutations": [
     { "schema": "notes/Note", "op": "create",  "key": { "hash": "n4" }, "record": { … } },
-    { "schema": "notes/Note", "op": "replace", "key": { "hash": "n1" }, "revision": "9c2e…", "record": { … },
-      "alternates": { "by_author": { "hash": "tom", "range": "n1" } } },
+    { "schema": "notes/Note", "op": "replace", "key": { "hash": "n1" }, "revision": "9c2e…", "record": { … } },
     { "schema": "notes/Tag",  "op": "delete",  "key": { "hash": "work", "range": "2026-11-16" }, "revision": "41ab…" }
 ] }
 
@@ -82,10 +79,9 @@ Every write carries a condition, so two writers cannot overwrite each other with
 - A mutation whose condition does not hold refuses the whole list with `409 conflict`. The reply names that mutation and why. The caller reads again and decides.
 - `index` is the zero-based position of the first mutation whose condition failed. `reason` is `exists` when a `create` finds a record at the key, `absent` when a `replace` or a `delete` finds no record, or `revision` when the record is at another revision.
 - `{ "error": { "code": "conflict", "message": "mutation 1: the record is at another revision", "index": 1, "reason": "revision" } }`
-- A schema that declares named alternate keys (`record_keys.alternates`) takes their addresses in `alternates` on a `create` and a `replace`.
-- A field marked as an alternate key or as sorted takes nothing: LastDB computes its entries from the record, in the transaction of the write. A write that names a marked field in `alternates` is refused with HTTP 400 (`<field> is a field marked as an alternate key; LastDB computes its entries from the record, and a write sends no value for it`). A delete needs only the primary key.
-- A write that names a key the schema does not declare in `alternates` is refused with HTTP 400 (`<name> is not an alternate key of the schema; ...`).
-- A later declaration may remove a named alternate key, and a schema without named keys may add them (Tom, 2026-11-28). The primary key stays the same, and a named key is never changed or added beside existing ones: mark a field instead (see [A field marked as an alternate key](#a-field-marked-as-an-alternate-key)), which a declaration may do at any time. A named key becomes a marked field in one declaration that removes the key and marks the field. After a removal a record written earlier still stores a value for the removed key: LastDB ignores it, drops it when the record is next written, and does the same for a value in another device's entry. LastDB fills the named keys that stay again from the values the records store, because their entries move. A named key added to a schema that had none gets no value for the records already there: a record gets an entry under it when the app next writes the record, and until then a `delete` of that record is refused.
+- A field marked as an alternate key or as sorted takes nothing: LastDB computes its entries from the record, in the transaction of the write. A delete needs only the primary key.
+- A write sends no `alternates`. A mutation that has an `alternates` member is refused with HTTP 400, and the message says that LastDB computes the keys of marked fields. A schema can no longer name a key in `record_keys.alternates` (removed in API version 51): a declaration that does is refused, and the message says to mark a field instead (see [A field marked as an alternate key](#a-field-marked-as-an-alternate-key)). A key may be added, changed or removed at any time by marking or unmarking a field.
+- Bytes written before the removal are still read. A named key in a stored schema or in a schema of a database's log is dropped when it is read. A value stored for a named key in a record, and an `alternates` member in another device's entry, are ignored and never written again. LastDB keeps no entry and no reader for them.
 - The list is all or nothing. Every mutation in one list names the same database. Omit `database` to use the personal database.
 - The write call is the same for every database. The node asks what the grants of the database let its own key do, and takes the first that applies. A key that may write directly commits the list: HTTP 200, `{ "status": "applied", "written", "revisions" }`. That is every database this node made, the personal one included. A key that may only propose (a member with `submit` or `write`) signs the write as a proposal and writes no record: HTTP 202, `{ "status": "pending", "mutation_id", "submission_sequence" }`. A node that may decide the proposal publishes it or signs that it is not accepted, and a read on the member's device shows the change only after that. The `write_status` action says what became of it. A write that waits is one mutation with no file: a list of two or more is HTTP 400, and so is a file. Both are limits of what a key that may only propose holds, on every database. A list is one commit, and a proposal is decided one record at a time, so a list could be half accepted. The signed proposal names no file, so a write with a file needs a key that may write directly. The device runs the record rule first, so a change the owner would not accept is refused at once (`not_record_creator`, `expected_state_mismatch`) and nothing is signed. An `Idempotency-Key` header (a lowercase hyphenated UUID) names the proposal, so a retry signs once; without it the node makes the id. A key that may do neither (a member with `read`) is refused: HTTP 403, code `permission_denied`, message `this node holds no permission to write in this database`.
 - The reply comes after the write is on disk. `revisions` holds the new revision of each record, in order.
@@ -129,8 +125,7 @@ Read and write are the core. Anything more is an extension that an app asks for
 by name, so a new feature does not raise a version.
 
 - An extension has a lowercase name (words joined by `-`) and no version beside it.
-- It is served at `POST /v1/x/<name>` with a JSON body. `alternate-keys` is
-  served at `PUT` and `GET` instead.
+- It is served at `POST /v1/x/<name>` with a JSON body.
 - It uses the same error shape as the core and the same optional `database` field.
 - Adding an extension changes no version number. `scripts/lints/api_surface.py`
   lists extensions by name in `lastdb_node/api-surface.json` and refuses the
@@ -164,84 +159,6 @@ POST /v1/x/changes
   saved, or `gap` is true, it rebuilds from key pages.
 - The owner uses the same `POST /v1/x/changes` call.
 - `POST /v1/x/changes` serves every database of the node, whatever its key may do there: each store keeps its own numbered list, and an entry this node applied from another node's log is in it like one it wrote. On a device that may only propose, a change is in the list once the publisher's entry arrived. An unknown identifier is `not_found` with the message `database is not registered on this node`. Omit `database` to use the personal database.
-
-### alternate-keys
-
-An app declares alternate keys of a schema on this device, computed from the
-records' fields. The declaration is not part of the schema: LastDB keeps the
-entries in a local sidecar of the store (`data/local/alt-keys/`, see
-[the home format](home-format.md#device-only-derived-data-datalocal)). The
-sidecar is never uploaded and never restored. LastDB builds it from the records
-and keeps it current from the store's own change list, so a write sends no
-alternate values for these keys. Each device declares its keys again; a restore
-or a new device builds them from the records.
-
-```
-PUT /v1/x/alternate-keys
-{ "schema": "notes/Note",
-  "keys": {
-    "by_author": { "hash": { "field": "author" },
-                   "range": [ { "field": "created_at", "order": "newest_first" },
-                              { "primary_range": true } ] },
-    "inbox":     { "hash": { "literal": "inbox" },
-                   "range": [ { "field": "received_at" } ], "missing": "omit" } } }
-
-200
-{ "schema": "notes/Note",
-  "keys": [ { "name": "by_author", "definition": { … }, "state": "building", "entries": 0, "missing": 0 },
-            { "name": "inbox", "definition": { … }, "state": "ready", "entries": 412, "missing": 0 } ] }
-
-GET /v1/x/alternate-keys?schema=notes/Note&database=work
-```
-
-- `PUT` replaces the schema's whole key set. Sending the same set again changes
-  nothing. A new or changed key starts `building`. A key left out is removed,
-  and its entries are deleted.
-- `GET` returns the same reply: each key's definition, its state, the records
-  with an entry, and the records left out as missing.
-- The hash is a `literal` or a `field`. The range is a list of parts joined by
-  `#`. A part is a `field`, a `field` with `"order": "newest_first"`, or
-  `"primary_range": true` (the record's own primary range, for a schema with a
-  `hash_range` key). A key with no range parts has no range. A range part
-  whose text contains `#` has no text, so the joined parts of two records
-  never collide and a prefix never matches inside a part.
-- The text of a field is a nonempty string as written, a number in its JSON
-  form, or `true` or `false`. Null, an empty string, an array, an object, and
-  text with a NUL have no text.
-- `newest_first` reads the field as a time: an RFC 3339 date-time with an
-  offset, or an integer of milliseconds since 1970-01-01T00:00:00Z. Its text
-  is 22 decimal digits, `10^22 - 1 - (nanoseconds since 1970 + 10^21)`, zero
-  padded, so a later time sorts first. Any other value has no text.
-- A record that has no text for a part gets no entry. It is counted in
-  `missing`, unless the key says `"missing": "omit"`. A hash or a range longer
-  than 1024 bytes also has no text.
-- A schema declares at most 16 keys and a range at most 8 parts. A key name
-  follows the field name rules and is not `primary`.
-- A read through the key is a `/v1/read` with `via`, as for a schema's own
-  alternate key, and `keys_only` still returns primary keys. The read first
-  waits, for at most 2 seconds, until the sidecar holds every write that the
-  read can see; past that it is refused with `invalid_request` and the message
-  `alternate key catching up`. A read through a key that is still building is
-  refused with `alternate key building`. Each entry is checked against its
-  record in the read's view: the key value is computed again, and an entry
-  that does not match is left out. A page whose examined entries were all left
-  out comes back empty with `has_more` and a cursor past them; read on with
-  that cursor.
-- The sidecar can be newer than the read's view. When a record's value in the
-  view lies inside the requested range but its entry has moved to another
-  value, LastDB reads the page again in a new view, up to 3 times, then
-  refuses it with `alternate key catching up`. A count works the same way.
-  Every record in one reply comes from one view. A record that is deleted, or
-  moves out of the requested range, while the read runs can be left out.
-- A key name that the schema also declares is read from this declaration.
-  Writes still keep the schema's own entries for that name, through
-  `alternates` in each write.
-- On the app socket the call takes the `databases` extension. `PUT` also takes
-  the app's write grant for the schema, and `GET` its read grant, as `/v1/read`
-  does. The schema name must be exact. The owner socket is not limited.
-- `database` selects any database of the node. The keys are derived from the
-  store this device holds, so a device declares and reads them the same way
-  for a database it may write directly and for one it may only read.
 
 ### databases
 
@@ -411,12 +328,10 @@ in the access block. The node already holding that name at the manifest's
 definition id is left as it is. The node holding a different definition is
 posted that manifest declaration, which is what install already does for a
 named schema once the manifest entry is the definition. The node accepts a
-compatible change: new fields, a field marked or unmarked as an alternate key
-or as sorted, a named alternate key removed, and named alternate keys added to
-a schema that had none. It refuses a declaration that changes or removes an
-existing field, changes the key or a named alternate key, or adds a named
-alternate key beside existing ones. That refusal fails the install, and the
-previous version stays active.
+compatible change: new fields, and a field marked or unmarked as an alternate
+key or as sorted. It refuses a declaration that changes or removes an existing
+field, changes the primary key, or names a key in `record_keys.alternates`.
+That refusal fails the install, and the previous version stays active.
 
 The declaration is recorded with the install. The installer registers it when
 that version is activated, and again when a failed activation or a rollback
@@ -429,7 +344,7 @@ register. The app socket serves the app under the grant the node holds.
 
 ## Listing version
 
-A registry listing is filed under the app API version. The app API is version 1.
+A registry listing is filed under the app API version. The app API is version 1. The removal of the named alternate keys changed the socket API version (51, which is also its minimum), not the app API version: a listing filed under app API version 1 stays readable, and an app that names a key is refused when it is installed, with the message that says to mark a field.
 
 `APP_API_VERSION` and `MIN_SUPPORTED_APP_API_VERSION` live in
 `lastdb_node/src/version.rs`. They change only when `/v1/read`, `/v1/write`, or
@@ -577,8 +492,9 @@ the stored form it is the field's entry in the map `field_keys`.
   tie on every part come in the order of their primary key.
 - A mark names declared fields with a declared type. A Float or a Number field
   cannot be a key or an order part; the declaration is refused with that
-  reason. A marked field cannot have the name of a key in
-  `record_keys.alternates`. A schema has at most 16 keys, both kinds together.
+  reason. A schema has at most 16 keys, marked fields and sorted fields
+  together. A schema names no key in `record_keys.alternates`: a declaration
+  that does is refused.
 - A record with no value for the marked field or for a part (absent, null or
   empty text) has no entry under that key. The write is not refused. A hash, or
   the parts together, over 1024 bytes also get no entry.
@@ -826,6 +742,7 @@ A key that may do neither is refused. No call exists for one kind of database:
 `POST /api/databases/{id}/submissions`, `POST /api/databases/{id}/change`,
 `POST /api/databases/{id}/submissions/status` and the `databases` actions
 `submit`, `change` and `submission_status` were removed in API version 50.
+`PUT` and `GET /v1/x/alternate-keys` and the `alternates` member of a write were removed in API version 51.
 
 ```
 POST /api/databases/{id}/write/status

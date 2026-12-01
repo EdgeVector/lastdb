@@ -44,7 +44,6 @@
 //!    The start does not serve the database before this ends while the relay answers. When
 //!    the relay cannot be reached the node serves the store as it is, `/api/status` says so,
 //!    and a turn reads on (`replace::finish`).
-//! 6. Wait until the alternate-key lookups of the store are ready. The node serves after it.
 //!
 //! A stop at any point leaves the mark, and the next start goes on: from `behind` it starts
 //! again; from `replacing` it adopts when the move began (the open finished the move), and
@@ -70,7 +69,7 @@ mod replace;
 pub(in crate::log_sync) use join::{abandon as abandon_join, prepare as prepare_join, Asked};
 use keep::keep;
 use mark::{now_ms, read_mark, show, write_mark, Mark};
-use replace::{adopt_and_apply, finish, hand_over, lookups_ready};
+use replace::{adopt_and_apply, finish, hand_over};
 
 /// How long a start waits for one answer of the relay while it asks whether a database is
 /// behind. A database with many members takes many answers (`incoming::reads_behind`).
@@ -213,19 +212,14 @@ pub(super) async fn start(
         Some(Mark::Applying { through }) => match finish(&ctx, client, through).await {
             // A newer snapshot passed this store too. Its own stream is whole in it.
             Err(error) if behind(&error) => {}
-            done => {
-                lookups_ready(&ctx).await;
-                return done;
-            }
+            done => return done,
         },
         // The open of the store moved the installed files in: the store holds the snapshot.
         Some(Mark::Replacing {
             own,
             base: Some(base),
         }) => {
-            let caught_up = adopt_and_apply(&ctx, client, &base, own).await;
-            lookups_ready(&ctx).await;
-            return caught_up;
+            return adopt_and_apply(&ctx, client, &base, own).await;
         }
         Some(Mark::Replacing { .. } | Mark::Behind { .. }) => {}
         None => {
