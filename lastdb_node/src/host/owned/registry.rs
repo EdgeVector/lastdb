@@ -35,6 +35,16 @@ pub(super) struct RegistryFile {
     pub owned: Vec<Entry>,
 }
 
+#[derive(Deserialize)]
+struct FormatHeader {
+    format: u32,
+}
+
+/// Read-only check that an existing `databases/registry.json` matches this build's format.
+pub(crate) fn preflight_home(home: &Path) -> Result<(), String> {
+    read(home).map(|_| ())
+}
+
 /// The registry of `home`, or a fresh one. The personal database of a home is
 /// the one its node seed names, so a registry whose owner row is another
 /// database is refused. A home that was made before that rule is not converted.
@@ -103,6 +113,11 @@ pub(super) fn read(home: &Path) -> Result<Option<RegistryFile>, String> {
     else {
         return Ok(None);
     };
+    let header: FormatHeader = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("invalid database registry: {error}"))?;
+    if header.format != FORMAT {
+        return Err("unsupported database registry format".into());
+    }
     serde_json::from_slice(&bytes)
         .map(Some)
         .map_err(|error| format!("invalid database registry: {error}"))

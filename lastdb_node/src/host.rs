@@ -107,6 +107,7 @@ impl Host {
     }
 
     async fn boot_inner(home: &Path, signed_restore: bool) -> Result<Self, String> {
+        owned::preflight_home(home)?;
         recovery::ensure_node_home(home)
             .map_err(|e| format!("failed to create node home {}: {e}", home.display()))?;
         clear_prior_shutdown_proof(home)?;
