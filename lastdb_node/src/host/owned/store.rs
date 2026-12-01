@@ -80,7 +80,7 @@ impl Tables {
         self.create_registered(host, entry).await
     }
 
-    pub(crate) async fn accept(
+    pub(crate) fn accept(
         &self,
         _creating: &tokio::sync::MutexGuard<'_, ()>,
         host: &crate::host::Host,
@@ -94,16 +94,11 @@ impl Tables {
             }
         }
         let entry = self.register_link(&host.home, raw_link, opened, name)?;
-        let opening = databases::Entry::of_registry(&host.home, &entry, true)
-            .map_err(|_| OwnedError::Unavailable)?;
-        host.databases.wait(opening, databases::NOT_ASKED);
-        if let crate::log_sync::Waited::Failed(error) =
-            crate::log_sync::open_waiting(host, &entry.id).await
-        {
-            tracing::warn!(target: "lastdbd::boot", id = %entry.id, %error, "a received database did not open");
-            return Err(OwnedError::Unavailable);
+        if host.databases.get(&entry.id).is_none() {
+            let opening = databases::Entry::of_registry(&host.home, &entry, true)
+                .map_err(|_| OwnedError::Unavailable)?;
+            host.databases.wait(opening, databases::NOT_ASKED);
         }
-        crate::log_sync::wake_loop();
         Ok(entry)
     }
 

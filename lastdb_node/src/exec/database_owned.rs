@@ -164,9 +164,18 @@ pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     match host
         .owned
         .accept(&creating, host, &body.link, &opened, body.name.as_deref())
-        .await
     {
         Ok(entry) => {
+            if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &entry.id).await {
+                tracing::warn!(
+                    target: "lastdbd::boot",
+                    id = %entry.id,
+                    %error,
+                    "a received database did not open"
+                );
+                return fail(OwnedError::Unavailable, ctx);
+            }
+            crate::log_sync::wake_loop();
             let database = describe_entry(host, &entry).await;
             json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
         }
