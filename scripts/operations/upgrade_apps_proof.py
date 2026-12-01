@@ -80,13 +80,23 @@ def wait_current(host, base, seconds=60):
         time.sleep(2)
 
 
+def declared_keys_count(manifest):
+    total = 0
+    for entry in manifest["schemas"]:
+        total += len((entry.get("record_keys") or {}).get("alternates") or {})
+        for mark in ((entry.get("field_keys") or {}).values()):
+            if isinstance(mark, dict) and (mark.get("sorted") or mark.get("alternate_key")):
+                total += 1
+    return total
+
+
 def install_app(host, folder):
     """Brain from the registry. Returns the count of alternate keys its manifest declares."""
     done = host.lastdb(folder, "app", "install", APP, "--env", "prod", "--channel", "next", "--accept-install",
                        "--json", timeout=600)
     require(done.returncode == 0, f"lastdb app install {APP} exited {done.returncode}")
     manifest = json.loads((host.apps / APP / "current/source/lastdb-app.json").read_text())
-    keys = sum(len((entry.get("record_keys") or {}).get("alternates") or {}) for entry in manifest["schemas"])
+    keys = declared_keys_count(manifest)
     require(keys > 0, f"the {APP} manifest declares no alternate key")
     return keys
 
