@@ -329,12 +329,19 @@ pub(crate) enum AppCommand {
     /// has a grant left to drop. If the node is not running, the files are still
     /// removed and the command says the grant was not. Run it again when the
     /// node is up. An app whose install ran `post_install` steps is refused:
-    /// the manifest has no uninstall step. Prints JSON.
+    /// the manifest has no uninstall step, and the command cannot stop what
+    /// those steps started. Stop it yourself, then add `--post-install-stopped`.
+    /// The flag is your statement that it is stopped; the command does not
+    /// check it. Prints JSON.
     Remove {
         app_id: String,
         /// Also remove the app data folder. Schemas and records stay.
         #[arg(long)]
         delete_data: bool,
+        /// Say that you stopped what the app's `post_install` steps started, so
+        /// the removal goes ahead. The command does not check this.
+        #[arg(long)]
+        post_install_stopped: bool,
         #[arg(long)]
         json: bool,
     },
