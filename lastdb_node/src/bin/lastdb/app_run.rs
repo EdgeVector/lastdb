@@ -11,6 +11,35 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::app_registry_index::launch;
+use crate::AppCommand;
+
+pub(super) fn dispatch(
+    data_dir: Option<PathBuf>,
+    action: AppCommand,
+    database: Option<&str>,
+) -> Result<(), String> {
+    match action {
+        AppCommand::Run {
+            app_id,
+            command,
+            args,
+        } => {
+            let home = lastdb_node::host::resolve_home(data_dir)?;
+            Err(run(&home, &app_id, &command, args, database))
+        }
+        AppCommand::Prepare { app_id, command } => {
+            let database = database.ok_or("app prepare requires --db")?;
+            let home = lastdb_node::host::resolve_home(data_dir)?;
+            crate::app_registry_index::place_installed_schemas(
+                &home,
+                &app_id,
+                database,
+                command.as_deref(),
+            )
+        }
+        other => crate::app_cmds::app_command(data_dir, other),
+    }
+}
 
 /// When this program was started under the command name of a restricted app
 /// (its command link points here), run that app and never return. `None`
