@@ -4,7 +4,8 @@ This page describes the home of a LastDB node as it is on disk: the files, the
 rows inside the store, and which of them travel in a snapshot. It describes
 what is built. It is not a design for work in progress.
 
-Written 2026-11-24 from main `870f485`. The code is the authority:
+Written 2026-11-24, brought to format 16 on 2026-12-01 from main `7827da87e` (one folder shape, one registry,
+one read key, restore by id). The code is the authority:
 `fold_db/crates/core/src/storage/format.rs` declares the format, and
 `vendor/laststore/README.md` describes the run files. When this page and the
 code differ, the code wins. Fix the page.
@@ -75,6 +76,10 @@ not decided (`designs/one-database-type.md`, section 9).
   cloud-credentials.json     the saved relay connection (Exemem)
   app-grants.json            local app grants (a node file, not a database file)
   folddb.sock, apps.sock     the daemon's sockets (node files)
+  programs/<version>/        the program pairs of `lastdb upgrade` (lastdb, lastdbd). Inside the home, not a database file
+  current, previous          links to a folder of programs/; the service runs <home>/current/lastdbd
+  upgrade/                   the updater's state: config.toml (channel, auto, window, service_label), history, lock,
+                             install-id, list-cache. Not in a snapshot
   ops-history/
     ops-<unix_secs>.jsonl    local request history lines written once a minute. Not in a snapshot.
   databases/
@@ -486,7 +491,7 @@ Only the first one is the disk format.
 
 | Number | Where | What it versions |
 |---|---|---|
-| 15 | `HOME_FORMAT`, the marker file, `lastdb status` | The home as a whole |
+| 16 | `HOME_FORMAT`, the marker file, `lastdb status` | The home as a whole (15 was the layout with `data/` and `received-databases/`; no build reads it) |
 | v2 | `laststore-run-home-v2`, `.ldrun` | The run file engine (laststore) |
 | v1 | `laststore-pack-node-v1` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |
@@ -504,3 +509,11 @@ These describe earlier designs and are history:
   outside this repository: a journal inside the store with `portable-entry`
   rows, `applied_through` and `uploaded_through` cursors, and log files named
   by sequence range. The store refuses those keys as retired.
+
+## Moving a home to another format
+
+A home is never converted in place and no build reads two layouts. A format change is one manual copy
+into a fresh home: `scripts/operations/home_copy.py` reads the old node and writes the new node through
+the normal calls. The step is in `runbooks/home-copy-format-16.md`. Files that are not records
+(`identity.key`, `cloud-credentials.json`, `app-grants.json`, `programs/`, `current`, `upgrade/`) are not
+carried by that script; the runbook names the supported way for each.

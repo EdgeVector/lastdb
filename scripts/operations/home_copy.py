@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Read one running node and write another, through the normal calls (step 8.6).
+
+`precheck` (source only) counts records with a file or an inline file. `plan` counts. `copy` declares each schema of the source on the target, then copies every record
+(keys listed, reads of 64, creates in batches) and every file. `verify` compares both nodes.
+Only the default database is copied. The source is never written. Both nodes are named by their
+owner sockets. Records that hold an inline file are refused: a read gives only its checksum.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import urllib.parse
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harness import send_unix_request  # noqa: E402
+
+READ_BATCH = 64
+WRITE_BATCH = 100
+WRITE_BYTES = 2_000_000
+SCHEMAS = "/api/schemas?include_full=true&include_definitions=true&include_definition_ids=true"
+
+
+def call(sock, path, body=None):
+    status, raw, _, _, _ = send_unix_request(sock, "GET" if body is None else "POST", path, body,
+                                             {"Content-Type": "application/json", "X-LastDB-Client": "home-copy"},
+                                             timeout=300)
+    if status != 200:
+        raise RuntimeError(f"{path}: HTTP {status}: {raw[:400]!r}")
+    reply = json.loads(raw)
+    return reply.get("data", reply) if isinstance(reply, dict) else reply
+
+
+def catalog(sock):
+    rows = call(sock, SCHEMAS)["schemas"]
+    return {row["name"]: row for row in rows if row.get("definition")}
+
+
+def keys_of(sock, schema):
+    found, cursor = [], None
+    while True:
+        read = {"schema": schema, "keys_only": True, "limit": 1000}
+        if cursor:
+            read["cursor"] = cursor
+        page = call(sock, "/v1/read", {"reads": [read]})["results"][0]
+        if "error" in page:
+            raise RuntimeError(f"{schema}: {page['error']}")
+        found.extend((k["hash"], k.get("range")) for k in page["keys"])
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return found
+
+
+def key_input(key):
+    return {"hash": key[0], **({"range": key[1]} if key[1] else {})}
+
+
+def read_records(sock, schema, keys, files=None):
+    """{key: (record, file_info, inline)} for `keys`; a file is written to `files` first."""
+    out = {}
+    for start in range(0, len(keys), READ_BATCH):
+        chunk = keys[start:start + READ_BATCH]
+        results = call(sock, "/v1/read", {"reads": [{"schema": schema, "key": key_input(k)} for k in chunk]})["results"]
+        for key, result in zip(chunk, results):
+            if "error" in result or len(result["records"]) != 1:
+                raise RuntimeError(f"{schema} {key}: {result}")
+            row = result["records"][0]
+            info = None
+            if row.get("file"):
+                if files is None:
+                    info = {"name": row["file"].get("name"), "media_type": row["file"].get("media_type"), "path": None}
+                else:
+                    again = call(sock, "/v1/read", {"reads": [{"schema": schema, "key": key_input(key), "file": True,
+                                                              "file_dir": str(files)}]})["results"][0]["records"][0]
+                    info = {"name": row["file"].get("name"), "media_type": row["file"].get("media_type"),
+                            "path": (again.get("file") or {}).get("path")}
+                    if not info["path"]:
+                        raise RuntimeError(f"{schema} {key}: the file has no path on the source")
+            out[key] = (row["record"], info, row.get("inline_file"))
+    return out
+
+
+def write_all(sock, schema, rows):
+    batch, size = [], 0
+    for key, (record, info, _) in rows.items():
+        item = {"schema": schema, "op": "create", "key": key_input(key), "record": record}
+        if info:
+            item["file"] = {k: v for k, v in info.items() if v}
+        cost = len(json.dumps(item))
+        if batch and (len(batch) >= WRITE_BATCH or size + cost > WRITE_BYTES):
+            call(sock, "/v1/write", {"mutations": batch})
+            batch, size = [], 0
+        batch.append(item)
+        size += cost
+    if batch:
+        call(sock, "/v1/write", {"mutations": batch})
+
+
+def precheck(src):
+    """Read-only: count the records that hold a file or an inline file, schema by schema."""
+    total = {"records": 0, "files": 0, "inline_files": 0}
+    for name in sorted(catalog(src)):
+        keys = keys_of(src, name)
+        found = {"files": 0, "inline_files": 0}
+        for start in range(0, len(keys), 640):
+            for _, info, inline in read_records(src, name, keys[start:start + 640]).values():
+                found["files"] += bool(info)
+                found["inline_files"] += bool(inline)
+        total["records"] += len(keys)
+        total["files"] += found["files"]
+        total["inline_files"] += found["inline_files"]
+        if found["files"] or found["inline_files"]:
+            print(f"{name}: {len(keys)} records, {found['files']} with a file, {found['inline_files']} with an inline file", flush=True)
+    print(json.dumps(total, sort_keys=True), flush=True)
+    return 1 if total["inline_files"] else 0
+
+
+def run(args):
+    if args.mode == "precheck":
+        return precheck(args.source_socket)
+    started = time.monotonic()
+    src, dst = args.source_socket, args.target_socket
+    versions = [call(s, "/api/version") for s in (src, dst)]
+    report = {"source_api": versions[0]["api_version"], "target_api": versions[1]["api_version"], "schemas": {}}
+    databases = call(src, "/api/databases").get("databases", [])
+    extra = [d["id"] for d in databases if not d.get("default")]
+    report["other_databases"] = extra
+    if extra:
+        print(f"WARNING: the source holds other databases, which this script does not copy: {extra}", flush=True)
+    wanted = catalog(src)
+    if args.mode == "copy":
+        for name, row in wanted.items():
+            call(dst, "/api/apps/declare-schema", {"app_id": name.split("/")[0], "schema": row["definition"]})
+    if args.mode != "plan":
+        placed = catalog(dst)
+        for name, row in wanted.items():
+            there = placed.get(name, {})
+            if there.get("field_keys") != row.get("field_keys"):
+                raise RuntimeError(f"{name}: the target holds other marked fields")
+    files = Path(args.files_dir) if args.files_dir else None
+    if files:
+        files.mkdir(mode=0o700, parents=True, exist_ok=True)
+    problems, moved = [], 0
+    for name in sorted(wanted):
+        keys = keys_of(src, name)
+        have = set(keys_of(dst, name)) if args.mode != "plan" else set()
+        entry = report["schemas"][name] = {"source": len(keys), "target": len(have)}
+        if args.mode == "plan":
+            continue
+        if args.mode == "copy":
+            todo = [k for k in keys if k not in have]
+            for start in range(0, len(todo), 640):
+                rows = read_records(src, name, todo[start:start + 640], files)
+                if any(inline for _, _, inline in rows.values()) and not args.skip_inline:
+                    raise RuntimeError(f"{name}: records hold an inline file; the read gives no bytes")
+                write_all(dst, name, rows)
+                moved += len(rows)
+            entry["copied"] = len(todo)
+        have = set(keys_of(dst, name))
+        if have != set(keys):
+            problems.append(f"{name}: keys differ (source {len(keys)}, target {len(have)})")
+            continue
+        if args.mode == "verify":
+            for start in range(0, len(keys), 640):
+                part = keys[start:start + 640]
+                a, b = read_records(src, name, part), read_records(dst, name, part)
+                for key in part:
+                    if a[key][0] != b[key][0] or bool(a[key][1]) != bool(b[key][1]):
+                        problems.append(f"{name} {key}: record differs")
+    report.update(records_total=sum(s["source"] for s in report["schemas"].values()), records_copied=moved,
+                  seconds=round(time.monotonic() - started, 2), problems=problems)
+    if moved:
+        report["records_per_second"] = round(moved / max(report["seconds"], 0.001), 1)
+    if args.report:
+        Path(args.report).write_text(json.dumps(report, indent=1, sort_keys=True))
+    print(json.dumps({k: v for k, v in report.items() if k != "schemas"}, sort_keys=True), flush=True)
+    return 1 if problems else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("mode", choices=["precheck", "plan", "copy", "verify"])
+    parser.add_argument("--source-socket", required=True)
+    parser.add_argument("--target-socket", default="")
+    parser.add_argument("--files-dir", help="where file bytes are placed; it must stay while records name them")
+    parser.add_argument("--skip-inline", action="store_true")
+    parser.add_argument("--report")
+    args = parser.parse_args()
+    if args.mode != "precheck" and (not args.target_socket or os.path.realpath(args.source_socket) == os.path.realpath(args.target_socket)):
+        sys.exit("name a target socket other than the source")
+    sys.exit(run(args))
+
+
+if __name__ == "__main__":
+    main()
