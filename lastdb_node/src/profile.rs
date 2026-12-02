@@ -52,7 +52,7 @@ pub mod private_fs {
             Err(error) => return Err(error),
         };
         if !metadata.is_file()
-            || (require_private_mode && metadata.permissions().mode() & 0o022 != 0)
+            || (require_private_mode && metadata.permissions().mode() & 0o077 != 0)
             || metadata.len() > limit as u64
         {
             return Err(io::Error::new(

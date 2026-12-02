@@ -17,6 +17,7 @@ mod url_guard;
 pub(super) use reclaim::{Dropped, HeadAt, DROP_BATCH, DROP_HEADS};
 pub(super) use relay_transfer::describe;
 use relay_transfer::UploadSource;
+pub(super) use url_guard::dns_resolver;
 
 use std::path::Path;
 use std::sync::Arc;

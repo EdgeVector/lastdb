@@ -262,11 +262,19 @@ fn located_keys(items: &[WriteItem]) -> Vec<WrittenKey> {
         .collect()
 }
 
+const MAX_MUTATIONS: usize = 1024;
+
 fn parse(req: &UdsRequest) -> Result<Vec<WriteItem>, HostError> {
     let parsed: WriteBody = serde_json::from_slice(&req.body)
         .map_err(|error| bad(format!("invalid /v1/write body: {error}")))?;
     if parsed.mutations.is_empty() {
         return Err(bad("mutations must hold at least one mutation"));
+    }
+    if parsed.mutations.len() > MAX_MUTATIONS {
+        return Err(bad(format!(
+            "mutations holds {} mutations; the limit is {MAX_MUTATIONS}",
+            parsed.mutations.len()
+        )));
     }
     for index in 0..parsed.mutations.len() {
         if parsed.mutations[index].database != parsed.mutations[0].database {

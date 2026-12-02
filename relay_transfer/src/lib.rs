@@ -67,23 +67,46 @@ pub fn is_retryable_store_status(status: reqwest::StatusCode) -> bool {
 
 /// The client for presigned uploads: a fresh connection each time and no redirects.
 pub fn upload_client() -> Result<reqwest::Client, String> {
+    upload_client_with_resolver(None)
+}
+
+/// [`upload_client`] with an optional DNS resolver (used by the node to reject non-public IPs at
+/// connection time and eliminate DNS-rebinding windows).
+pub fn upload_client_with_resolver(
+    resolver: Option<Arc<dyn reqwest::dns::Resolve>>,
+) -> Result<reqwest::Client, String> {
     // trace-egress: public — presigned blob URLs; the signed headers go only to the relay.
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
-        .pool_max_idle_per_host(0)
+        .pool_max_idle_per_host(0);
+    if let Some(resolver) = resolver {
+        builder = builder.dns_resolver(resolver);
+    }
+    builder
         .build()
         .map_err(|e| format!("blob upload client: {e}"))
 }
 
 /// The client for presigned downloads: [`STALL_TIMEOUT`] per read, no idle pool, no redirects.
 pub fn download_client() -> Result<reqwest::Client, String> {
+    download_client_with_resolver(None)
+}
+
+/// [`download_client`] with an optional DNS resolver.
+pub fn download_client_with_resolver(
+    resolver: Option<Arc<dyn reqwest::dns::Resolve>>,
+) -> Result<reqwest::Client, String> {
     // trace-egress: public — presigned blob URLs; the signed headers go only to the relay.
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(STALL_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
-        .pool_max_idle_per_host(0)
+        .pool_max_idle_per_host(0);
+    if let Some(resolver) = resolver {
+        builder = builder.dns_resolver(resolver);
+    }
+    builder
         .build()
         .map_err(|e| format!("blob download client: {e}"))
 }

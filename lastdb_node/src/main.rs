@@ -199,11 +199,28 @@ fn boot(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Arc<Host>, String> 
     Ok(host)
 }
 
+fn combine_accept_errors(
+    owner: Result<(), String>,
+    app: std::thread::Result<Result<(), String>>,
+) -> Result<(), String> {
+    let app_err = match app {
+        Ok(Ok(())) => None,
+        Ok(Err(e)) => Some(format!("app socket failed: {e}")),
+        Err(_) => Some("app socket thread panicked".to_owned()),
+    };
+    match (owner.err(), app_err) {
+        (None, None) => Ok(()),
+        (Some(a), None) | (None, Some(a)) => Err(a),
+        (Some(a), Some(b)) => Err(format!("{a}; {b}")),
+    }
+}
+
 fn serve_node(
     rt: tokio::runtime::Runtime,
     home: &Path,
     sock_path: Option<PathBuf>,
 ) -> Result<(), String> {
+    let home_lock = host::lock_home(home)?;
     let mut host = boot(&rt, home)?;
     catch_up_at_start(&rt, &host)?;
     // A snapshot installed beside a store moves in before that store opens. Nothing is served
@@ -264,20 +281,24 @@ fn serve_node(
     let app_thread = std::thread::Builder::new()
         .name("lastdbd-app-socket".into())
         .spawn(move || {
-            if let Err(error) = app_server.serve(&app_socket, &app_stop) {
+            let res = app_server.serve(&app_socket, &app_stop);
+            if let Err(error) = &res {
                 tracing::error!(error = %error, "app socket accept loop failed");
+                app_stop.store(true, Ordering::Release);
             }
+            res
         })
         .map_err(|e| format!("failed to start the app socket: {e}"))?;
-    let accept_err = server.serve(&socket, &stop);
+    let owner_err = server.serve(&socket, &stop);
     stop.store(true, Ordering::Release);
-    let _ = app_thread.join();
+    let accept_err = combine_accept_errors(owner_err, app_thread.join());
     shutdown::stage_since_stop("accept loops closed, since the stop signal");
     signal_task.abort();
     finish_shutdown(rt, home, &host, &pool, &app_pool, tasks, accept_err)?;
     drop(server);
     drop(host);
     drop(socket);
+    drop(home_lock);
     Ok(())
 }
 
@@ -345,7 +366,7 @@ fn main() -> std::process::ExitCode {
     let ran = run();
     // A node that found a database behind what the relay kept starts again in place, after its
     // clean stop: the start catches the database up before it serves.
-    if lastdb_node::soft_restart::requested() {
+    if ran.is_ok() && lastdb_node::soft_restart::requested() {
         println!("lastdbd: restarting in place");
         let error = lastdb_node::soft_restart::exec();
         let _ = writeln!(std::io::stderr().lock(), "lastdbd: {error}");
