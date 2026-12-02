@@ -26,16 +26,6 @@ pub(super) async fn members(ctx: &Ctx<'_>) -> Result<Vec<String>, String> {
 /// grant book. Other nodes, and older relays, keep the writer-scoped path.
 pub(super) async fn list(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Listed, String> {
     let members = members(ctx).await?;
-    if !members.is_empty() && ctx.may(Operation::ListStreams) {
-        if relay_protocol::supports(
-            client.announced_revision(),
-            relay_protocol::Feature::WriterQualifiedStreams,
-        ) {
-            let streams = active(ctx, client.all_streams(&ctx.database_id).await?, &members);
-            return Ok(Listed { streams, members });
-        }
-    }
-    let mut streams = client.streams(&ctx.database_id, &ctx.publisher_hex).await?;
     if !members.is_empty()
         && ctx.may(Operation::ListStreams)
         && relay_protocol::supports(
@@ -43,9 +33,10 @@ pub(super) async fn list(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Listed, 
             relay_protocol::Feature::WriterQualifiedStreams,
         )
     {
-        streams = active(ctx, client.all_streams(&ctx.database_id).await?, &members);
+        let streams = active(ctx, client.all_streams(&ctx.database_id).await?, &members);
         return Ok(Listed { streams, members });
     }
+    let mut streams = client.streams(&ctx.database_id, &ctx.publisher_hex).await?;
     for writer in &members {
         streams.extend(client.streams(&ctx.database_id, writer).await?);
     }
