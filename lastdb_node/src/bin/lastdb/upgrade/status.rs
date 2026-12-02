@@ -165,7 +165,9 @@ pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> Value {
         "configured": configured,
         "channel": cfg.channel, "auto": cfg.auto, "window": cfg.window,
         "service_label": cfg.service_label,
-        "stop_window": cfg.service_label.as_deref().map(super::service::stop_window_report),
+        "stop_window": cfg.service_label
+            .as_deref()
+            .map(|label| super::service::stop_window_report(label, cfg.stop_timeout_secs)),
         "list_seq": list.as_ref().map(|l| l.seq),
         "list_generated_at": list.as_ref().map(|l| l.generated_at.clone()),
         "available": available,

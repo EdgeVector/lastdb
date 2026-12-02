@@ -88,13 +88,17 @@ fn finish_shutdown(
     let bg_err = shutdown::stage("background tasks stopped", || {
         rt.block_on(async {
             let mut errs = Vec::new();
-            for (name, task) in tasks {
-                match tokio::time::timeout(clock.before_close(), task).await {
+            for (name, mut task) in tasks {
+                match tokio::time::timeout(clock.before_close(), &mut task).await {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => errs.push(format!("{name} task failed: {e}")),
-                    Err(_) => errs.push(format!(
-                        "{name} task did not stop inside the shutdown budget"
-                    )),
+                    Err(_) => {
+                        // It must not keep writing while the databases close.
+                        task.abort();
+                        errs.push(format!(
+                            "{name} task did not stop inside the shutdown budget"
+                        ));
+                    }
                 }
             }
             errs.is_empty().then_some(()).ok_or_else(|| errs.join("; "))

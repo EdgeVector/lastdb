@@ -160,11 +160,11 @@ fn force_window(label: &str) -> Result<Option<u64>, String> {
 }
 
 /// The stop window of the job for `--status`, and the time a clean stop of the node needs.
-pub(super) fn stop_window_report(label: &str) -> serde_json::Value {
+pub(super) fn stop_window_report(label: &str, stop_timeout_secs: u64) -> serde_json::Value {
     let window = force_window(label).ok().flatten();
     serde_json::json!({
         "granted_secs": window,
-        "needed_secs": needed_stop_secs(None),
+        "needed_secs": needed_stop_secs(Some(stop_timeout_secs)),
         "source": if is_mac() { "launchd exit timeout" } else { "systemd TimeoutStopSec" },
     })
 }
