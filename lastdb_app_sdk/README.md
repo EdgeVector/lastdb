@@ -12,14 +12,15 @@ databases, and the status of a write that waits.
 `LASTDB_SDK_API_VERSION` and `LASTDB_MIN_SUPPORTED_API_VERSION`
 are generated from the node source.
 
-## Install a build of the SDK
+## Install
 
 ```bash
-npm install /path/to/lastdb-app-sdk-0.22.0.tgz
+npm install @lastdb/app-sdk   # after the first npm release; see the runbook for the tarball until then
 ```
 
-Build a tarball from this directory with `npm ci`, `npm run build`, and
-`npm pack --ignore-scripts`.
+The package is released by `.github/workflows/sdk-release.yml`; see `docs/runbooks/app-sdk-release.md`
+for the release steps and for what to use until the first npm version exists.
+To build a tarball yourself, run `npm ci`, `npm run build`, and `npm pack --ignore-scripts` in this directory.
 
 ## Quickstart
 
