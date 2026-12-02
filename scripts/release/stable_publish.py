@@ -256,7 +256,7 @@ def tap_pr(plan, commit):
         raise ValueError("The pending Homebrew PR differs from this smoke-tested promotion")
     _capture(["gh", "pr", "merge", str(pr["number"]), "--repo", TAP, "--auto", "--squash",
               "--match-head-commit", pr["head"]["sha"]], timeout=60)
-    deadline = time.monotonic() + 1800
+    deadline = time.monotonic() + 95 * 60
     while time.monotonic() < deadline:
         current = api(f'repos/{TAP}/pulls/{pr["number"]}')
         if current.get("merged_at"):
