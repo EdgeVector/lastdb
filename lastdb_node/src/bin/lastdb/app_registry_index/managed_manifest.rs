@@ -168,7 +168,8 @@ pub(super) fn validate_sources(source: &Path, plan: &InstallPlan) -> Result<(), 
                 link.command
             ));
         }
-        let path = fs::canonicalize(source.join(relative(&link.source)?)).map_err(str_err)?;
+        let path = fs::canonicalize(source.join(relative(&link.source)?))
+            .map_err(|error| format!("install command source '{}': {error}", link.source))?;
         if !path.starts_with(&source) || !path.is_file() {
             return Err("app command escapes source tree".into());
         }
