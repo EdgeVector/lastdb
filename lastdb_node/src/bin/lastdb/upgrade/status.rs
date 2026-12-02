@@ -165,6 +165,9 @@ pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> Value {
         "configured": configured,
         "channel": cfg.channel, "auto": cfg.auto, "window": cfg.window,
         "service_label": cfg.service_label,
+        "stop_window": cfg.service_label
+            .as_deref()
+            .map(|label| super::service::stop_window_report(label, cfg.stop_timeout_secs)),
         "list_seq": list.as_ref().map(|l| l.seq),
         "list_generated_at": list.as_ref().map(|l| l.generated_at.clone()),
         "available": available,
@@ -193,6 +196,16 @@ pub(super) fn print_report(v: &Value) {
         text("window")
     );
     println!("Service:  {}", text("service_label"));
+    if let Some(w) = v["stop_window"].as_object() {
+        println!(
+            "Stop window: {} s granted ({}), a clean stop needs up to {} s",
+            w["granted_secs"]
+                .as_u64()
+                .map_or_else(|| "no limit".to_owned(), |n| n.to_string()),
+            w["source"].as_str().unwrap_or("?"),
+            w["needed_secs"]
+        );
+    }
     match v["available"].as_object() {
         Some(a) => println!(
             "Available: {} (rollout {}%, this install {})",

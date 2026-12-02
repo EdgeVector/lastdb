@@ -19,6 +19,10 @@ class Gate:
     before they pass. That is a relay that answers every call, slowly, as a distant relay does for a
     database with many members.
 
+    It can hold: while `hang` is true, every request waits (up to 120 s) before it passes, and
+    it is released at once when `hang` turns false. That is a relay that does not answer, as a peer
+    on a dead path does not: the node's own call timeout (30 s) is what ends each call.
+
     It can refuse a part of the relay: a request whose path holds one of `refused` gets 503 while the rest
     passes. With `("/log/read",)` a node lists the streams and sends its entries, and cannot read the
     entries of any stream, so it does not learn that it is behind.
@@ -31,6 +35,7 @@ class Gate:
         gate = self
         self.upstream, self.open = upstream.rstrip("/"), True
         self.late, self.delay = 0, 0.0
+        self.hang = False
         self.refused, self.shut_when = (), None
         self.upgrade_database, self.upgrade_refusals = None, 0
         self.own_urls = self.upstream.startswith("http://")
@@ -45,6 +50,9 @@ class Gate:
                 body = self.body()
                 if gate.open and gate.shut_when is not None and gate.shut_when():
                     gate.open, gate.shut_when = False, None
+                held = time.monotonic()
+                while gate.hang and time.monotonic() - held < 120:
+                    time.sleep(0.2)
                 if not gate.open or any(part in self.path for part in gate.refused):
                     return self.answer(503, {}, b'{"code":"unavailable"}')
                 if (gate.upgrade_database is not None and self.path.endswith("/log/streams")

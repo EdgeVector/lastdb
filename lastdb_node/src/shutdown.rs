@@ -1,0 +1,69 @@
+//! The time a clean stop of the daemon may take, and the one line it prints for each stage.
+//!
+//! launchd lets a user agent exit for 60 seconds at most after SIGTERM (`ExitTimeOut` above 60
+//! is lowered to 60, and launchd then sends SIGKILL). A stop that is killed leaves no flush
+//! receipt, so the whole of `finish_shutdown` has ONE budget that ends well inside that window.
+//! The updater reads [`NEEDED_STOP_SECS`] and refuses a job whose window is shorter.
+
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+/// The total time from the stop signal to the end of the shutdown stages.
+pub const BUDGET: Duration = Duration::from_secs(45);
+/// What a service manager must grant a stop: [`BUDGET`] plus the time the process needs to exit.
+pub const NEEDED_STOP_SECS: u64 = 50;
+/// The part of the budget that only the close of the databases may use.
+const CLOSE_RESERVE: Duration = Duration::from_secs(10);
+
+static STOP_REQUESTED: OnceLock<Instant> = OnceLock::new();
+
+/// Record the moment the stop signal arrived. Only the first call counts.
+pub fn mark_stop_requested() {
+    let _ = STOP_REQUESTED.set(Instant::now());
+}
+
+/// One line per stage to stdout (`lastdbd.out.log`): the stage name and milliseconds, no data.
+fn line(name: &str, elapsed: Duration) {
+    println!("lastdbd: shutdown stage {name}: {} ms", elapsed.as_millis());
+}
+
+/// Print `name` with the milliseconds since the stop signal.
+pub fn stage_since_stop(name: &str) {
+    if let Some(at) = STOP_REQUESTED.get() {
+        line(name, at.elapsed());
+    }
+}
+
+/// Run `work` and print its stage line.
+pub fn stage<T>(name: &str, work: impl FnOnce() -> T) -> T {
+    let started = Instant::now();
+    let out = work();
+    line(name, started.elapsed());
+    out
+}
+
+/// The end of the one budget of a shutdown. It starts at the stop signal when there was one.
+pub struct Clock {
+    end: Instant,
+}
+
+impl Clock {
+    pub fn begin() -> Self {
+        let start = STOP_REQUESTED.get().copied().unwrap_or_else(Instant::now);
+        Self {
+            end: start + BUDGET,
+        }
+    }
+
+    /// What is left for a stage that must leave the close of the databases its reserve.
+    pub fn before_close(&self) -> Duration {
+        self.end
+            .saturating_duration_since(Instant::now())
+            .saturating_sub(CLOSE_RESERVE)
+    }
+
+    /// What is left of the whole budget.
+    pub fn remaining(&self) -> Duration {
+        self.end.saturating_duration_since(Instant::now())
+    }
+}

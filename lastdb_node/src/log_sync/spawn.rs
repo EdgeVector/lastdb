@@ -20,6 +20,8 @@ use super::wake;
 
 const IDLE: Duration = Duration::from_secs(5);
 const ACTIVE: Duration = Duration::from_secs(2);
+/// How often a turn that is in flight looks at the stop flag.
+const STOP_POLL: Duration = Duration::from_millis(50);
 
 pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
     // The status names the snapshot and the sweep each database kept, before the first turn
@@ -36,18 +38,18 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
         async move {
             let mut retries = Retries::default();
             while !shutdown.load(Ordering::Acquire) {
-                let base = crate::cloud::relay_base_url(&host.home);
-                retries.select(base.as_deref());
-                match base {
-                    None => {
-                        let _ = wake::consume_wake(&host.home);
-                        tracing::trace!(
-                            target: "lastdbd::log_sync",
-                            "no relay URL configured; signed-log sync idle"
-                        );
-                        tokio::time::sleep(IDLE).await;
-                    }
-                    Some(base) => run_turn_and_pause(&host, &base, &mut retries).await,
+                // The stop signal ends a turn that is in flight. A turn that is dropped here stops at
+                // an await, which is a state a crash can also leave: the entries that no relay answer
+                // retired stay in the spool and go out after the next start, and a repeated append is
+                // answered as a duplicate.
+                let ended = tokio::select! {
+                    biased;
+                    () = stopped(&shutdown) => true,
+                    () = one_round(&host, &mut retries) => false,
+                };
+                if ended {
+                    crate::shutdown::stage_since_stop("sync loop stopped, since the stop signal");
+                    break;
                 }
                 // A turn found a database behind what the relay kept: the node stops cleanly
                 // and starts again, and the start catches it up (`personal::catch_up`).
@@ -60,6 +62,30 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
         }
         .in_current_span(),
     )
+}
+
+/// Resolves once the stop flag is set.
+async fn stopped(shutdown: &AtomicBool) {
+    while !shutdown.load(Ordering::Acquire) {
+        tokio::time::sleep(STOP_POLL).await;
+    }
+}
+
+/// One round of the loop: a turn and its pause, or the idle wait when no relay is set.
+async fn one_round(host: &Arc<Host>, retries: &mut Retries) {
+    let base = crate::cloud::relay_base_url(&host.home);
+    retries.select(base.as_deref());
+    match base {
+        None => {
+            let _ = wake::consume_wake(&host.home);
+            tracing::trace!(
+                target: "lastdbd::log_sync",
+                "no relay URL configured; signed-log sync idle"
+            );
+            tokio::time::sleep(IDLE).await;
+        }
+        Some(base) => run_turn_and_pause(host, &base, retries).await,
+    }
 }
 
 /// What the loop knows of one database around its turn.
