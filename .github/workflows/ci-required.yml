@@ -28,7 +28,11 @@ on:
         required: false
 
 concurrency:
-  group: ci-required-${{ github.event_name }}-${{ github.ref }}
+  # A pull request update replaces its older run. Every push to main keeps its own group and always
+  # finishes: one group per ref keeps only one pending run, so a push that arrived while another run was
+  # waiting cancelled that waiting run before any job started and left the merged commit with no
+  # ci-required result (the nightly release then waited 90 minutes for it on 2026-12-02).
+  group: ci-required-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
