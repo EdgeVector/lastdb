@@ -85,7 +85,8 @@ fn run(mode: &str) -> Result<(), String> {
     extras::list_schemas(&client)?;
     extras::retries(&client)?;
     extras::split_reads(&client)?;
-    extras::split_writes(&client)
+    extras::split_writes(&client)?;
+    extras::inline_files(&client)
 }
 
 fn node_facts() -> Result<(), String> {

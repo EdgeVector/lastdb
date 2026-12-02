@@ -90,7 +90,7 @@ A read returns each record's `revision` beside its key. It also returns `created
 
 ## Files
 
-A file is a path in and a path out. No file bytes pass through the app API.
+A record `file` is a path in and a path out: no large file bytes pass through the app API. An `inline_file` (at most 64 KiB) is read by path on write and returned as standard base64 `data` along with the record on every non-`keys_only` read.
 
 ```
 { "schema": "notes/Note", "op": "create", "key": { "hash": "n5" }, "record": { … },
@@ -98,7 +98,7 @@ A file is a path in and a path out. No file bytes pass through the app API.
 ```
 
 - A `create` or a `replace` can carry a `file` with the path of a file the caller can read. `name` and `media_type` are optional.
-- The same shape accepts `inline_file` for a second, independent attachment of at most 64 KiB. The node reads those bytes into the record; they do not travel as a relay blob.
+- The same shape accepts `inline_file` for a second, independent attachment of at most 64 KiB. The node reads those bytes into the record; they do not travel as a relay blob, and every non-`keys_only` read returns them alongside the record in `inline_file.data` (standard base64).
 - LastDB keeps a reference to the external file where it is and makes no local copy. The bytes go up at cloud upload.
 - `lastdb mutate` names that file by path and does not copy it. The file must stay where it is. On a replace, `"file": null` clears the record's file. A request with no `file` key sends no file. `inline_file` follows the same Absent / Clear / Link rules.
 - A path inside the LastDB home is refused, through any symlink. That covers the
@@ -108,7 +108,7 @@ A file is a path in and a path out. No file bytes pass through the app API.
   A larger file is refused with a 400 that states the file's size and the limit.
   The limit is the largest value a snapshot and a receiving device can hold.
 - A `replace` that omits `file` keeps the record's file. A `replace` whose `file` is JSON null clears it. The node frees the bytes when no record names them. A `create` names a file by path or omits `file`. A `delete` carries no `file` and no `inline_file`.
-- Every record in a read reply has `file`: null, or `name`, `media_type`, `size` and `local`, and `inline_file`: null, or `name`, `media_type`, `size` and `sha256`.
+- Every record in a read reply has `file`: null, or `name`, `media_type`, `size` and `local`, and `inline_file`: null, or `name`, `media_type`, `size`, `sha256` and `data` (standard base64 of the inline bytes).
 - In a read reply, `file: null` means the record has no file. That is the reply. On a `replace`, sending `file: null` is the request that clears the file. The same holds for `inline_file`.
 - `local` is the path on this device when this device holds the file as a reference and a regular file of the recorded size is still there. It is null when that original is gone or has another size, and when the file is not on this device.
 - A read item with `"file": true` also gets `path`. For a reference, `path` is that same local path. When the original is gone or has another size, that read item answers `not_found`.

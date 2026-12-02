@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
-use lastdb_model::record_value::FileMarker;
+use lastdb_model::record_value::{FileMarker, InlineFile};
 
 use super::FoldDB;
 use crate::error::FoldDbError;
-use crate::schema::types::KeyValue;
+use crate::schema::types::{KeyValue, SchemaError};
 use crate::storage::current_keys::families::record_file_path;
 
 /// The path LastDB holds for a record's file, and whether the file is still
@@ -79,6 +79,36 @@ impl FoldDB {
                     .open_owned_record_file(&rk, ver, marker)
                     .await?;
                 Ok(bytes.map(|bytes| (marker.clone(), bytes)))
+            })
+            .await
+    }
+
+    /// Inline file stored beside a record. `None` when the record has no inline file.
+    pub async fn record_inline_file(
+        &self,
+        schema_name: &str,
+        key: &KeyValue,
+    ) -> Result<Option<InlineFile>, FoldDbError> {
+        self.db_ops
+            .read_scope()
+            .await?
+            .run_result(async {
+                let (rk, record) = self.read_file_record(schema_name, key).await?;
+                let Some(marker) = record.as_ref().and_then(|r| r.inline_file.as_ref()) else {
+                    return Ok(None);
+                };
+                let file = self
+                    .db_ops
+                    .records()
+                    .format
+                    .open_inline_file(&rk, marker)
+                    .await?
+                    .ok_or_else(|| {
+                        FoldDbError::Schema(SchemaError::InvalidData(
+                            "inline file row is missing for record".into(),
+                        ))
+                    })?;
+                Ok(Some(file))
             })
             .await
     }
