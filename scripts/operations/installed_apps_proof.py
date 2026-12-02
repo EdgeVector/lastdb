@@ -206,17 +206,24 @@ def exercise(home, app, row):
     row["generic"] = {name: found[name] for name in ("schemas", "alternate_keys", "checks", "skipped")}
     for failure in found["failures"]:
         row["failures"].append([f"{failure['schema']} {failure['check']}", failure["error"]])
-    if app == "brain" and home.node.call("/api/version")[0]["api_version"] >= 53:
+    if app == "brain":
         try:
-            exercise_brain_binding(home)
+            if owner_payload(home.node, "/api/version")["api_version"] >= 53:
+                exercise_brain_binding(home)
         except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
             row["failures"].append(["brain on a named database", home.scrub(str(error))[:600]])
     row["covered"] = bool(found["checks"] or done) or not manifest.get("schemas")
 
 
+def owner_payload(node, path, body=None):
+    """The debug runner returns a payload with timing. Release nodes return the payload."""
+    response = node.call(path, body)
+    return response[0] if isinstance(response, tuple) else response
+
+
 def exercise_brain_binding(home):
     """Use one installed Brain on personal and on a second database."""
-    database = home.node.call("/api/databases", {"name": "brain-launch-proof"})[0]["database"]["id"]
+    database = owner_payload(home.node, "/api/databases", {"name": "brain-launch-proof"})["database"]["id"]
     env = dict(home.environment)
     env.pop("BRAIN_CONFIG", None)
     env["LASTSEEK_BIN"] = str(home.node.root / "tmp" / "absent-lastseek")
