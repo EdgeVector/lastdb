@@ -13,6 +13,9 @@ on:
     paths:
       - '.github/workflows/stable-release.yml'
       - 'scripts/release/stable_*.py'
+      - 'lastdb_app_sdk/**'
+      - 'lastdb_app_client/**'
+      - 'lastdb_node/app-api.json'
       - 'scripts/operations/installed_apps_*'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
@@ -185,7 +188,7 @@ jobs:
     needs: [plan, build, source-gates]
     # The shipped Apple silicon bundle runs here, so this job needs a macOS arm64 runner.
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 35 || 20 }}
     permissions:
       contents: read
     steps:
@@ -226,6 +229,27 @@ jobs:
             ${{ runner.temp }}/app-compatibility/api-*/*.log
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/setup-node@v6
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        with:
+          node-version: '24'
+      - name: Check SDK packages against the supported floor and candidate
+        id: sdk-compatibility
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        run: >-
+          python3 scripts/release/stable_plan.py sdk-compatibility --plan "$RUNNER_TEMP/stable-plan.json"
+          --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/sdk-compatibility"
+      - name: Report an incomplete SDK compatibility proof
+        if: ${{ !cancelled() && steps.sdk-compatibility.outcome == 'failure' }}
+        run: echo 'The advisory SDK compatibility proof failed. See the SDK step log.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.sdk-compatibility.outcome == 'failure' }}
+        with:
+          name: stable-sdk-compatibility-logs-${{ github.run_id }}
+          path: ${{ runner.temp }}/sdk-compatibility/*/node.log
+          retention-days: 3
 
   # The proof that ci-required runs on every pull request (scripts/operations/installed_apps_proof.py),
   # here on the shipped bundle: every app of the PROD registry lists of each channel is installed
@@ -370,6 +394,7 @@ jobs:
   publish:
     needs: [plan, build, source-gates, smoke, attest]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    environment: node-release
     runs-on: ubuntu-24.04
     timeout-minutes: 105
     permissions:
@@ -399,7 +424,19 @@ jobs:
           path: ${{ runner.temp }}/stable-smoke
       - name: Require the smoke test proof and merge the Homebrew PR through its normal gates
         env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.GH_PAT }}
         run: >-
           python3 scripts/release/stable_publish.py --plan "$RUNNER_TEMP/stable-plan.json"
           --bundles "$RUNNER_TEMP/stable-bundles" --proof "$RUNNER_TEMP/stable-smoke"
+
+  notify:
+    name: Notify on failure
+    needs: [plan, source-gates, build, app-compatibility, listed-apps, smoke, attest, publish]
+    if: always() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/notify-scheduled-failure.yml
+    with:
+      workflow_file: stable-release.yml
+      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.app-compatibility.result }} ${{ needs.listed-apps.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}

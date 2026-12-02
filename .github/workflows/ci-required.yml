@@ -52,6 +52,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install --profile minimal --component rustfmt
@@ -107,6 +108,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Check Node/npm toolchain
         run: |
           node --version
@@ -133,6 +136,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install --profile minimal --component clippy,rustfmt
@@ -160,6 +165,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Enforce source diff size and allow policy
         uses: EdgeVector/.github/source-diff-policy@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
         with:
@@ -173,6 +179,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Scan tracked text files for secrets
         uses: EdgeVector/.github/secret-scan@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
 
@@ -186,6 +194,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install --profile minimal
@@ -221,7 +231,9 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/installed-apps.yml
-    secrets: inherit
+    secrets:
+      APP_REGISTRY_PRIVATE_INDEX_PROD: ${{ secrets.APP_REGISTRY_PRIVATE_INDEX_PROD }}
+      APP_SOURCE_TOKEN: ${{ secrets.APP_SOURCE_READ_TOKEN || secrets.GH_PAT }}
 
   # A PR that changes the socket surface file or an interface version starts
   # stable-release.yml, whose app-compatibility job runs the apps from every
@@ -238,6 +250,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Wait for the installed-app proof when the surface changed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -246,8 +259,8 @@ jobs:
         run: python3 scripts/ci/installed_app_gate.py --base "$BASE_SHA" --head "$HEAD_SHA"
 
   # Compares cloud_backup_protocol with the fold gitlink on exemem-infra main.
-  # No cloud credentials. The default token is tried first. GH_PAT is the
-  # fallback when that token cannot see the repository. A missing pin fails closed.
+  # No cloud credentials. The default token is tried first. PROTOCOL_PIN_READ_TOKEN
+  # (fallback GH_PAT) is used when that token cannot see the repository. A missing pin fails closed.
   protocol_pin:
     name: cloud protocol vs deployed storage
     runs-on: ubuntu-24.04
@@ -256,12 +269,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 1
+          persist-credentials: false
       - name: Install tree-sitter
         run: python3 -m pip install --quiet tree-sitter==0.23.2 tree-sitter-rust==0.23.2
       - name: Deployed storage must accept this protocol
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_PAT: ${{ secrets.GH_PAT }}
+          GH_PAT: ${{ secrets.PROTOCOL_PIN_READ_TOKEN || secrets.GH_PAT }}
         run: python3 scripts/lints/lint-cloud-protocol-pin.py
 
   # The relay contract is the relay_protocol crate. The committed OpenAPI file must be
@@ -277,6 +291,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install --profile minimal
@@ -326,7 +341,7 @@ jobs:
   # Starts EdgeVector/people DEV sharing on people main against this LastDB
   # SHA (PR head, push SHA, or workflow_dispatch input). People keeps the
   # recipes and the DEV publisher secrets; this job only dispatches and waits.
-  # GH_PAT must be able to workflow_dispatch people `dev-sharing.yml`.
+  # PEOPLE_DISPATCH_TOKEN (fallback GH_PAT) needs workflow_dispatch on people `dev-sharing.yml`.
   people_dev_sharing:
     name: People DEV sharing proof
     runs-on: ubuntu-24.04
@@ -335,9 +350,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Dispatch People DEV sharing and wait
         env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
+          GH_TOKEN: ${{ secrets.PEOPLE_DISPATCH_TOKEN || secrets.GH_PAT }}
           LASTDB_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.lastdb_source_sha || github.event.pull_request.head.sha || github.sha }}
         run: python3 scripts/ci/people_dev_sharing_gate.py --sha "$LASTDB_SHA"
 

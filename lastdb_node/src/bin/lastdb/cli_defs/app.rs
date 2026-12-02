@@ -145,9 +145,7 @@ pub(crate) enum AppCommand {
     },
     Publish(PublishArgs),
     /// Install an app from a checkout (a directory with `lastdb-app.json`) on a `lastdb dev` node. No registry.
-    DevInstall {
-        dir: PathBuf,
-    },
+    DevInstall(super::super::dev::InstallArgs),
     /// Show an app you own in the registry, including its private list location.
     Show(OwnerAppArgs),
     List {

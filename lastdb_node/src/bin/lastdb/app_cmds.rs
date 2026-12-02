@@ -105,7 +105,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             lifecycle::status_apps(&home, app_id.as_deref(), check)
         }
         AppCommand::Publish(args) => interface_publish::publish_interface(&home, &args),
-        AppCommand::DevInstall { dir } => dev_install::install(&home, &dir),
+        AppCommand::DevInstall(args) => dev_install::install(&home, &args),
         AppCommand::Show(args) => owner_app::show_owned_app(&home, &args),
         AppCommand::List {
             app_id,

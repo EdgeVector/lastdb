@@ -107,6 +107,12 @@ pub struct InterfaceList {
     pub api_version: u32,
     /// RFC 3339 UTC time the registry generated the list.
     pub generated_at: String,
+    /// Optional RFC 3339 UTC expiry bound for freshness verification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    /// Optional environment binding (`prod` or `dev`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
     /// Monotonic sequence number. A reader refuses a rollback.
     pub seq: u64,
     /// The listed apps, one entry per app id.
@@ -143,6 +149,13 @@ impl InterfaceList {
             return Err(
                 "registry list does not match the requested channel and app API version".into(),
             );
+        }
+        if self
+            .environment
+            .as_deref()
+            .is_some_and(|env| env != "prod" && env != "dev")
+        {
+            return Err("registry list names an unrecognized environment".into());
         }
         if self.apps.len() > MAX_LIST_APPS {
             return Err("registry list exceeds 500 apps".into());

@@ -12,7 +12,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
+import tomllib
 
 from nightly_package import (
     MAX_FILE, TARGETS, digest, open_executable_pair, validate_architecture,
@@ -55,22 +57,6 @@ class OwnedNode:
             "RUST_MIN_STACK": "16777216",
             "EXEMEM_API_URL": "http://127.0.0.1:9",
         }
-
-    def ensure_launcher(self):
-        """Link the owned `lastdb` into the isolated HOME as the app launcher.
-
-        Restricted registry installs refuse to write command links when
-        `~/.local/bin/lastdb` is missing. Call after `unpack` fills `binaries`.
-        """
-        target = self.binaries / "lastdb"
-        if not target.is_file():
-            raise RuntimeError(f"owned lastdb binary is missing: {target}")
-        link_dir = self.root / "os-home" / ".local" / "bin"
-        link_dir.mkdir(parents=True, exist_ok=True)
-        link = link_dir / "lastdb"
-        if link.is_symlink() or link.exists():
-            link.unlink()
-        link.symlink_to(target)
 
     def call(self, path, body=None):
         status, raw, _, _, _ = send_unix_request(
@@ -246,6 +232,132 @@ def operations(node):
     read(node, set(range(8)))
     read(node, set(range(8)), ranged=True)
     return version
+
+
+def run_sdk_command(argv, cwd, env=None):
+    subprocess.run(argv, cwd=cwd, env=env, check=True, timeout=300)
+
+
+def download_sdk_input(url, path, sha256):
+    run_sdk_command(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
+                     "--max-time", "120", "--output", str(path), url], path.parent)
+    if digest(path) != sha256:
+        raise ValueError(f"Digest mismatch for {url}")
+
+
+def package_sdks(work):
+    sdk = SDK_REPO / "lastdb_app_sdk"
+    version = json.loads((sdk / "package.json").read_text())["version"]
+    crate = tomllib.loads((SDK_REPO / "lastdb_app_client/Cargo.toml").read_text())
+    if version != crate["package"]["version"]:
+        raise ValueError("The SDK package versions differ")
+    run_sdk_command(["npm", "ci", "--no-audit", "--no-fund"], sdk)
+    run_sdk_command(["npm", "run", "build"], sdk)
+    run_sdk_command(["npm", "pack", "--ignore-scripts", "--pack-destination", str(work)], sdk)
+    cargo_target = work / "cargo-package"
+    run_sdk_command(["cargo", "package", "--locked", "--no-verify", "--registry", "crates-io",
+                     "-p", "lastdb_app_client"], SDK_REPO, os.environ | {"CARGO_TARGET_DIR": str(cargo_target)})
+    name = f"lastdb_app_client-{version}"
+    package = cargo_target / "package" / f"{name}.crate"
+    with tarfile.open(package) as archive:
+        archive.extractall(work, filter="data")
+    return version, work / f"lastdb-app-sdk-{version}.tgz", work / name, digest(package)
+
+
+def prepare_consumer(directory, tarball, rust_dep):
+    directory.mkdir()
+    (directory / "package.json").write_text('{"private":true}\n')
+    run_sdk_command(["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", str(tarball)], directory)
+    (directory / "probe.mjs").write_text(SDK_TYPESCRIPT_CONSUMER)
+    (directory / "src").mkdir()
+    (directory / "src/main.rs").write_text(SDK_RUST_CONSUMER)
+    (directory / "Cargo.toml").write_text(
+        '[package]\nname = "sdk-compatibility-consumer"\nversion = "0.0.0"\n'
+        'edition = "2024"\n[dependencies]\nserde_json = "1"\n'
+        f"lastdb_app_client = {rust_dep}\n")
+    run_sdk_command(["cargo", "build", "--manifest-path", str(directory / "Cargo.toml")], SDK_REPO,
+                    os.environ | {"CARGO_TARGET_DIR": str(directory / "target")})
+
+
+def prove_sdk_consumer(directory, bundle, manifest, node_version, source, expected_api=None):
+    from stable_place import place_manifest_schemas
+
+    node = OwnedNode(Path(tempfile.mkdtemp(prefix="ldb-rel-", dir="/tmp")), directory, node_version)
+
+    app = "sdkcompat"
+    schema = f"{app}/Item"
+    try:
+        unpack(bundle, manifest, node.binaries, node_version, source)
+        observed = node.start()
+        api_version = observed["api_version"]
+        if expected_api is not None and api_version != expected_api:
+            raise ValueError(f"Expected socket API {expected_api}, received {api_version}")
+        place_manifest_schemas(node, {"app_id": app, "schemas": [{
+            "name": "Item", "schema_type": "Hash",
+            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+            "fields": {"body": {"type": "String", "description": "Synthetic SDK proof value"}},
+        }]})
+        grant = node.call("/api/apps/register", {"app": app, "access": {
+            "read": [schema], "write": [schema], "extensions": [],
+        }})
+        if grant.get("app") != app:
+            raise ValueError("The daemon registered a different app")
+        commands = (["node", "probe.mjs"], [str(directory / "target/debug/sdk-compatibility-consumer")])
+        owner_env = node.environment | {"LASTDB_SOCKET_PATH": str(node.socket)}
+        app_env = node.environment | {"LASTDB_SOCKET_PATH": str(node.home / "apps.sock"), "LASTDB_APP": app}
+        for command in commands:
+            run_sdk_command([*command, "--version"], directory, owner_env)
+            run_sdk_command(command, directory, app_env)
+        return api_version
+    finally:
+        node.close()
+
+
+SDK_REPO = Path(__file__).resolve().parents[2]
+SDK_TYPESCRIPT_CONSUMER = r'''import assert from 'node:assert/strict';
+import { connect } from '@lastdb/app-sdk';
+
+const db = await connect({ appId: 'sdkcompat', socketPath: process.env.LASTDB_SOCKET_PATH });
+if (process.argv[2] !== '--version') {
+  const schema = 'sdkcompat/Item';
+  const key = { hash: 'typescript' };
+  const record = { body: 'synthetic TypeScript SDK record' };
+  const receipt = await db.write([{ schema, key, record, op: 'create' }]);
+  assert.equal(receipt.revisions?.length, 1);
+  const [page] = await db.read([{ schema, key }]);
+  assert.equal(page.records?.length, 1);
+  assert.deepEqual(page.records[0].key, { ...key, range: null });
+  assert.deepEqual(page.records[0].record, record);
+  assert.equal(page.records[0].revision, receipt.revisions[0]);
+}
+'''
+SDK_RUST_CONSUMER = r'''use lastdb_app_client::{API_VERSION, Client, Key, Read, Write, Written};
+use serde_json::json;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect("sdkcompat")?;
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        client.require_api_version(API_VERSION)?;
+        return Ok(());
+    }
+    let schema = "sdkcompat/Item";
+    let key = Key::hash("rust");
+    let record = json!({"body": "synthetic Rust SDK record"});
+    let Written::Applied { revisions } =
+        client.write(&[Write::create(schema, key.clone(), record.clone())], None)?
+    else {
+        return Err("the Rust SDK write did not commit".into());
+    };
+    assert_eq!(revisions.len(), 1);
+    let mut replies = client.read(&[Read::key(schema, key.clone())])?;
+    let reply = replies.remove(0).into_records()?;
+    assert_eq!(reply.records.len(), 1);
+    assert_eq!(reply.records[0].key, key);
+    assert_eq!(reply.records[0].record, record);
+    assert_eq!(reply.records[0].revision, revisions[0]);
+    Ok(())
+}
+'''
 
 
 def main():

@@ -10,7 +10,7 @@ use clap::Parser;
 use lastdb_node::exec::UdsServer;
 use lastdb_node::host::{self, Host};
 use lastdb_node::lastdb_uds::{self, UdsSocket, UdsWorkerPool};
-use lastdb_node::{cloud, jobs, log_sync};
+use lastdb_node::{cloud, jobs, log_sync, shutdown};
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
@@ -60,6 +60,10 @@ fn spawn_background(
     ]
 }
 
+/// Close the node inside ONE budget (`shutdown::BUDGET`, 45 s from the stop signal, under the 60 s
+/// that launchd grants). The stages run in the same order as before, and the receipt is
+/// written only when every stage succeeded and every database closed. A stage that is still
+/// running when the budget ends is named in the error, and the node exits by itself.
 fn finish_shutdown(
     rt: tokio::runtime::Runtime,
     home: &Path,
@@ -69,42 +73,59 @@ fn finish_shutdown(
     tasks: Vec<(&'static str, JoinHandle<()>)>,
     accept_err: Result<(), String>,
 ) -> Result<(), String> {
-    let drain_bg = async {
-        let mut errs = Vec::new();
-        for (name, task) in tasks {
-            if let Err(e) = task.await {
-                errs.push(format!("{name} task failed: {e}"));
+    let clock = shutdown::Clock::begin();
+    let pool_err = shutdown::stage("request handlers drained", || {
+        pool.close_and_drain(clock.before_close())
+            .err()
+            .map(|e| format!("request handlers did not drain: {e}"))
+    });
+    let app_pool_err = shutdown::stage("app socket handlers drained", || {
+        app_pool
+            .close_and_drain(clock.before_close())
+            .err()
+            .map(|e| format!("app socket handlers did not drain: {e}"))
+    });
+    let bg_err = shutdown::stage("background tasks stopped", || {
+        rt.block_on(async {
+            let mut errs = Vec::new();
+            for (name, mut task) in tasks {
+                match tokio::time::timeout(clock.before_close(), &mut task).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => errs.push(format!("{name} task failed: {e}")),
+                    Err(_) => {
+                        // It must not keep writing while the databases close.
+                        task.abort();
+                        errs.push(format!(
+                            "{name} task did not stop inside the shutdown budget"
+                        ));
+                    }
+                }
             }
-        }
-        errs.is_empty().then_some(()).ok_or_else(|| errs.join("; "))
-    };
-    let pool_err = pool
-        .close_and_drain(Duration::from_secs(180))
+            errs.is_empty().then_some(()).ok_or_else(|| errs.join("; "))
+        })
         .err()
-        .map(|e| format!("request handlers did not drain: {e}"));
-    let app_pool_err = app_pool
-        .close_and_drain(Duration::from_secs(180))
-        .err()
-        .map(|e| format!("app socket handlers did not drain: {e}"));
-    let bg_err = match rt
-        .block_on(async { tokio::time::timeout(Duration::from_secs(180), drain_bg).await })
-    {
-        Ok(Ok(())) => None,
-        Ok(Err(e)) => Some(e),
-        Err(_) => Some("background writers did not drain within 180 seconds".to_string()),
-    };
+    });
     // One loop closes every database of the node.
-    let db_err = rt
-        .block_on(host.shutdown_databases())
-        .err()
-        .map(|e| format!("database shutdown flush failed: {e}"));
+    let db_err = shutdown::stage("databases closed", || {
+        match rt.block_on(async {
+            tokio::time::timeout(clock.remaining(), host.shutdown_databases()).await
+        }) {
+            Ok(Ok(())) => None,
+            Ok(Err(e)) => Some(format!("database shutdown flush failed: {e}")),
+            Err(_) => Some(
+                "database shutdown flush did not finish inside the shutdown budget".to_string(),
+            ),
+        }
+    });
     let errs: Vec<String> = [accept_err.err(), pool_err, app_pool_err, bg_err, db_err]
         .into_iter()
         .flatten()
         .collect();
     let res = if errs.is_empty() {
-        host::write_shutdown_flush_receipt(home, std::process::id(), host.process_start_ts)
-            .map_err(|e| format!("could not write shutdown flush proof: {e}"))
+        shutdown::stage("receipt written", || {
+            host::write_shutdown_flush_receipt(home, std::process::id(), host.process_start_ts)
+                .map_err(|e| format!("could not write shutdown flush proof: {e}"))
+        })
     } else {
         Err(format!(
             "shutdown did not prove a complete flush: {}",
@@ -133,6 +154,7 @@ fn spawn_stop_signals(
                 _ = term.recv() => {}
                 _ = intr.recv() => {}
             }
+            shutdown::mark_stop_requested();
             stop.store(true, Ordering::Release);
         }
         .in_current_span(),
@@ -250,6 +272,7 @@ fn serve_node(
     let accept_err = server.serve(&socket, &stop);
     stop.store(true, Ordering::Release);
     let _ = app_thread.join();
+    shutdown::stage_since_stop("accept loops closed, since the stop signal");
     signal_task.abort();
     finish_shutdown(rt, home, &host, &pool, &app_pool, tasks, accept_err)?;
     drop(server);

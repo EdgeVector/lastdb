@@ -13,11 +13,28 @@ pub mod key_reads;
 pub mod launch;
 pub mod managed;
 mod managed_manifest;
+
+pub(crate) fn local_install_plan(
+    source: &std::path::Path,
+    app: &str,
+) -> Result<serde_json::Value, String> {
+    let plan = managed_manifest::InstallPlan::load(source, app)?;
+    Ok(serde_json::json!({ "app": app, "install": plan }))
+}
+
+pub(crate) fn validate_local_install_links(
+    source: &std::path::Path,
+    app: &str,
+) -> Result<(), String> {
+    let plan = managed_manifest::InstallPlan::load(source, app)?;
+    managed_manifest::validate_sources(source, &plan)
+}
 mod managed_steps;
 mod place_schemas;
 pub mod private_lists;
 mod register_grant;
 pub mod remove;
+mod reserved;
 mod transition;
 
 pub(crate) use crate::uds_client::running_node;
@@ -256,6 +273,16 @@ pub fn resolve_list_trust_key(
     let env = std::env::var(TRUST_KEY_ENV)
         .ok()
         .filter(|s| !s.trim().is_empty());
+    if env.is_some() && !cfg!(debug_assertions) {
+        return Err(format!(
+            "{TRUST_KEY_ENV} is disabled in release builds; use the pinned registry key"
+        ));
+    }
+    if (flag.is_some() || env.is_some())
+        && std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1")
+    {
+        return Err("automated registry polls require the pinned registry key".into());
+    }
     let (raw, what, note, tag) = if let Some(r) = flag {
         (r, "--trust-key", "--trust-key", "flag")
     } else if let Some(r) = env.as_deref() {
