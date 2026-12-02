@@ -150,19 +150,19 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         }
         AppCommand::Review(args) => {
             pin_app_env(&home, Some(&args.registry.env))?;
-            advisor::review(args)
+            advisor::review(&args)
         }
         AppCommand::Plan(args) => {
             pin_app_env(&home, Some(&args.registry.env))?;
-            advisor::plan(args)
+            advisor::plan(&args)
         }
         AppCommand::Recommend(args) => {
             pin_app_env(&home, Some(&args.registry.env))?;
-            advisor::recommend(args)
+            advisor::recommend(&args)
         }
         AppCommand::Rank(args) => {
             pin_app_env(&home, Some(&args.registry.env))?;
-            advisor::rank(args)
+            advisor::rank(&args)
         }
         AppCommand::New(args) => advisor::new_app(args),
     }

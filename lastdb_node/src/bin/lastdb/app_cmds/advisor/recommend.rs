@@ -235,21 +235,22 @@ impl<'a, 'q> Layout<'a, 'q> {
             .iter()
             .map(|(field, mark)| ((*field).to_owned(), mark.clone()))
             .collect();
+        let mapping = json!({
+            "primary": match self.primary.coordinates.range {
+                Some(range) => json!({
+                    "hash_from": self.primary.coordinates.hash,
+                    "range_from": range,
+                }),
+                None => json!({ "hash_from": self.primary.coordinates.hash }),
+            },
+        });
         draft.proposal(
             RecordKeys {
                 primary: self.primary.key.clone(),
                 alternates: BTreeMap::new(),
             },
-            field_keys,
-            json!({
-                "primary": match self.primary.coordinates.range {
-                    Some(range) => json!({
-                        "hash_from": self.primary.coordinates.hash,
-                        "range_from": range,
-                    }),
-                    None => json!({ "hash_from": self.primary.coordinates.hash }),
-                },
-            }),
+            &field_keys,
+            &mapping,
         )
     }
 }

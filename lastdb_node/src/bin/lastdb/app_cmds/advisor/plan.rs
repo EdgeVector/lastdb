@@ -52,8 +52,8 @@ impl Draft {
     pub(crate) fn proposal(
         &self,
         keys: RecordKeys,
-        field_keys: BTreeMap<String, FieldKey>,
-        mapping: Value,
+        field_keys: &BTreeMap<String, FieldKey>,
+        mapping: &Value,
     ) -> Result<Value, String> {
         keys.validate()?;
         // Deserialize applies field_keys into record_keys.alternates, so compare
@@ -74,7 +74,7 @@ impl Draft {
                         .any(|alternate| alternate.fields.is_none())
                 });
         let field_keys_differ =
-            !self.definition.field_keys.is_empty() && self.definition.field_keys != field_keys;
+            !self.definition.field_keys.is_empty() && self.definition.field_keys != *field_keys;
         if primary_differs || has_explicit_alternates || field_keys_differ {
             return Err(
                 "the draft already declares a different key layout; review migration compatibility"
@@ -168,8 +168,8 @@ pub(crate) fn schema(draft: &Value, id: &str, ordered: &[String]) -> Result<Valu
             },
             alternates: BTreeMap::new(),
         },
-        field_keys,
-        json!({
+        &field_keys,
+        &json!({
             "primary": { "hash_from": id },
         }),
     )

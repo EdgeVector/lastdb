@@ -115,11 +115,11 @@ fn review_document(
     Ok(())
 }
 
-pub(crate) fn review(args: AppReviewArgs) -> Result<(), String> {
+pub(crate) fn review(args: &AppReviewArgs) -> Result<(), String> {
     review_document(&read_input(&args.input)?, args.json, &args.registry)
 }
 
-pub(crate) fn plan(args: AppPlanArgs) -> Result<(), String> {
+pub(crate) fn plan(args: &AppPlanArgs) -> Result<(), String> {
     let draft = read_input(&args.input)?;
     let mut proposal = super::plan::schema(&draft, &args.id, &args.ordered)?;
     let findings = findings_for_draft(&draft, &args.registry)?;
@@ -133,7 +133,7 @@ pub(crate) fn plan(args: AppPlanArgs) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn recommend(args: AppRecommendArgs) -> Result<(), String> {
+pub(crate) fn recommend(args: &AppRecommendArgs) -> Result<(), String> {
     if args.input == "-" && args.queries == "-" {
         return Err("supply either the draft or the queries on standard input, not both".into());
     }
@@ -151,7 +151,7 @@ pub(crate) fn recommend(args: AppRecommendArgs) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn rank(args: AppRankArgs) -> Result<(), String> {
+pub(crate) fn rank(args: &AppRankArgs) -> Result<(), String> {
     let rank = client(&args.registry)?.load_rank()?;
     if args.json {
         println!(
