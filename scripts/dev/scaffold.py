@@ -2,10 +2,6 @@
 
 
 STARTER_SDK_VERSION = "0.26.0"
-STARTER_SDK = (
-    f"https://github.com/EdgeVector/lastdb/releases/download/sdk-v{STARTER_SDK_VERSION}"
-    f"/lastdb-app-sdk-{STARTER_SDK_VERSION}.tgz"
-)
 
 STARTER_APP = """\
 import { randomUUID } from 'node:crypto';
@@ -87,7 +83,7 @@ def init_app(app_id):
         source = Path(temporary) / "app"
         (source / "bin").mkdir(parents=True)
         package = {"name": app_id, "private": True, "type": "module",
-                   "dependencies": {"@lastdb/app-sdk": STARTER_SDK}}
+                   "dependencies": {"@lastdb/app-sdk": STARTER_SDK_VERSION}}
         for name, value in (("lastdb-app.json", starter_manifest(app_id)), ("package.json", package)):
             (source / name).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
         (source / "app.ts").write_text(STARTER_APP, encoding="utf-8")

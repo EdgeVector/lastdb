@@ -35,19 +35,28 @@ The workflow cannot create accounts, scopes or tokens. Someone with the owner's 
 
 Changes to either SDK run the packaging checks on pull requests.
 
-## What an app writes
+## Pin and update the SDK in an app
 
-Once a version is on npm: `"@lastdb/app-sdk": "<exact version>"` in `package.json`, then `bun install` and commit `bun.lock`.
-The app registry installs with `bun install --frozen-lockfile`.
+Pin the published npm package exactly in `package.json`. This command adds
+version 0.26.0 and updates `bun.lock`.
 
-Until the first publish, use the release tarball. Pick a tag that exists as a GitHub release:
-
-```json
-"@lastdb/app-sdk": "https://github.com/EdgeVector/lastdb/releases/download/sdk-v<version>/lastdb-app-sdk-<version>.tgz"
+```sh
+bun add --exact @lastdb/app-sdk@0.26.0
 ```
 
-`bun install` records the URL and an integrity hash in `bun.lock`. The tarball already holds the built `dist/`, so the app needs
-no build step. Do not use `github:EdgeVector/lastdb#<tag>`: the SDK is in a subdirectory (npm and bun cannot select it),
-the repository has no root `package.json`, `dist/` is not committed, and the clone is over 100 MB.
+Commit `package.json` and `bun.lock` together. The app registry installs with
+`bun install --frozen-lockfile`.
 
-For Rust, add `lastdb_app_client = "=<exact version>"` to `[dependencies]` and commit `Cargo.lock`. Before the first crates.io release, keep the crate pinned to a LastDB Git commit.
+For Rust, pin the published crates.io release under `[dependencies]` in
+`Cargo.toml`.
+
+```toml
+lastdb_app_client = "=0.26.0"
+```
+
+Commit `Cargo.toml` and `Cargo.lock` together. Use the same exact pin format
+when upgrading either SDK.
+
+Consumer repositories with the SDK-only Dependabot rules check their package
+registry daily. Each Dependabot upgrade pull request runs the app's required
+CI checks.

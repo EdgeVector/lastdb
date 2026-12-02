@@ -15,10 +15,10 @@ are generated from the node source.
 ## Install
 
 For a new app, start with [Build and publish a LastDB app](https://github.com/EdgeVector/lastdb/blob/main/docs/develop-app.md).
-For an existing app, install the pinned GitHub release tarball and commit the lockfile.
+For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add https://github.com/EdgeVector/lastdb/releases/download/sdk-v0.26.0/lastdb-app-sdk-0.26.0.tgz
+bun add --exact @lastdb/app-sdk@0.26.0
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
