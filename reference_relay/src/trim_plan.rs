@@ -279,11 +279,10 @@ async fn apply_lastdb(
                 entries += 1;
                 released += bytes.len() as u64;
             }
-            if let Some(digest) = crate::lastdb_log::spilled_digest(&bytes) {
-                spilled.push(digest);
-            }
             if is_grant(&item) {
                 grants.push((hash.clone(), bytes));
+            } else if let Some(digest) = crate::lastdb_log::spilled_digest(&bytes) {
+                spilled.push(digest);
             }
             floor = Some(FloorFile { seq: *seq, hash });
         }

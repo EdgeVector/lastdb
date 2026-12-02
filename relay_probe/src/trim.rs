@@ -16,8 +16,8 @@ use std::path::Path;
 
 use bytes::Bytes;
 use mutation_log::{
-    data_record, Hex32, NodeKey, Role, SignedEntry, SnapshotBody, SnapshotThrough, StreamId,
-    StreamKind, SEALED_NAMESPACE,
+    data_record, sign_entry, Hex32, NodeKey, Role, SignedEntry, SnapshotBody, SnapshotThrough,
+    StreamId, StreamKind, SEALED_NAMESPACE,
 };
 use relay_protocol::{BlobDrop, BlobDropRequest, LogAppend, LogAppendRequest, StreamPosition};
 use sha2::{Digest, Sha256};
@@ -114,12 +114,7 @@ pub async fn prove(
     let mut member = Stream::new(&Actor::generate(), db);
 
     let birth_entry = root.signer.birth(&mut root.chain, &birth)?;
-    let grant = work_stream.signer.grant_until(
-        &mut work_stream.chain,
-        member.signer.actor.node_key,
-        Role::Write,
-        now_ms() + 3_600_000,
-    )?;
+    let grant = trim_grant(&mut work_stream, &member, lastdb_socket.is_some())?;
     let write = if lastdb_socket.is_some() {
         let opaque = vec![42; 96 * 1024];
         let body = data_record(StreamKind::Direct, SEALED_NAMESPACE, "row", &opaque);
@@ -188,6 +183,29 @@ pub async fn prove(
         file_digest,
     )
     .await
+}
+
+fn trim_grant(owner: &mut Stream, member: &Stream, large: bool) -> Result<SignedEntry, String> {
+    let mut grant = owner.signer.grant_until(
+        &mut owner.chain,
+        member.signer.actor.node_key,
+        Role::Write,
+        now_ms() + 3_600_000,
+    )?;
+    if large {
+        // A relay accepts a signed grant with more cited heads than a normal node authors.
+        // This envelope also uses the out-of-line storage path when the trim retains it.
+        grant.header_mut().seen_heads = (0_u32..1200)
+            .map(|n| {
+                let mut hash = [0; 32];
+                hash[..4].copy_from_slice(&n.to_be_bytes());
+                Hex32::from_bytes(hash)
+            })
+            .collect();
+        sign_entry(&mut grant, &owner.signer.actor.signing_key).map_err(|e| e.to_string())?;
+        owner.chain.advance(&grant)?;
+    }
+    Ok(grant)
 }
 
 async fn trim_racing_append(

@@ -74,14 +74,18 @@ impl LastdbLog {
     }
 
     pub(crate) async fn put(&self, stream: LogStream<'_>, seq: u64, bytes: &[u8]) -> ApiResult<()> {
-        let value = if bytes.len() <= INLINE_BYTES {
-            json!({ "value": STANDARD.encode(bytes) })
-        } else {
-            let digest = spill::persist(&self.spill, bytes).await?;
-            json!({ "file_sha256": digest })
-        };
+        let value = self.row_value(bytes).await?;
         self.write(vec![Write::create(SCHEMA, key(stream, seq), value)])
             .await
+    }
+
+    async fn row_value(&self, bytes: &[u8]) -> ApiResult<Value> {
+        if bytes.len() <= INLINE_BYTES {
+            Ok(json!({ "value": STANDARD.encode(bytes) }))
+        } else {
+            let digest = spill::persist(&self.spill, bytes).await?;
+            Ok(json!({ "file_sha256": digest }))
+        }
     }
 
     pub(crate) async fn seqs(
@@ -141,13 +145,14 @@ impl LastdbLog {
             let row = page.records.into_iter().next().ok_or_else(storage_error)?;
             writes.push(Write::delete(SCHEMA, row.key, &row.revision));
         }
-        writes.extend(grants.iter().map(|(hash, bytes)| {
-            Write::create(
+        for (hash, bytes) in grants {
+            let value = self.row_value(bytes).await?;
+            writes.push(Write::create(
                 SCHEMA,
                 grant_key(stream.database, hash),
-                json!({ "value": STANDARD.encode(bytes) }),
-            )
-        }));
+                value,
+            ));
+        }
         self.write(writes).await
     }
 
