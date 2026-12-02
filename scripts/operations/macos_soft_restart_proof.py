@@ -227,7 +227,11 @@ def prove(relay, a, b, cli):
     filed = subprocess.run(["/usr/libexec/PlistBuddy", "-c", "Print :ExitTimeOut", str(plist)], capture_output=True,
                            text=True, check=False).stdout.strip()
     require(filed == "60", f"the plist says ExitTimeOut {filed!r}, not what launchd grants")
-    window = b.run(["upgrade", "--status", "--json"], env={"LASTDB_HOME": str(b.node.home)})["stop_window"]
+    shown = subprocess.run([str(b.cli), "upgrade", "--status", "--json"], capture_output=True, text=True, timeout=120,
+                           check=False, env={**b.cli_env(), "LASTDB_HOME": str(b.node.home)})
+    require(shown.returncode == 0, f"lastdb upgrade --status failed: {shown.stderr[-800:]}")
+    # The report is the first JSON value of stdout; the outcome line follows it.
+    window = json.JSONDecoder().raw_decode(shown.stdout[shown.stdout.index("{"):])[0]["stop_window"]
     require(window["granted_secs"] == 60 and window["needed_secs"] == 50, f"the updater reports {window!r}")
     print(f"4. the updater reports the stop window {window!r}; the plist and the loaded job say 60", flush=True)
 
