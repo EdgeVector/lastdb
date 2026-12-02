@@ -193,7 +193,14 @@ class Host:
     def cleanup(self):
         """Stop and remove what this proof installed. The runner is a throwaway machine, but a rerun is not."""
         home = Path(os.environ["HOME"])
-        self.manager("launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}")
+        target = f"gui/{os.getuid()}/{LABEL}"
+        self.manager("launchctl", "bootout", target)
+        # `bootout` can return while launchd is still tearing the job down. A second proof that installs the
+        # same label right after would then lose its new job to the old teardown, so wait until it is gone.
+        for _ in range(60):
+            if self.manager("launchctl", "print", target).returncode != 0:
+                break
+            time.sleep(1)
         (home / "Library/LaunchAgents" / f"{LABEL}.plist").unlink(missing_ok=True)
         for name in ("LASTDB_ISOLATED_COPY", "LASTDB_SUPPRESS_RECOVERY_PHRASE", "LASTDB_ENV", "RUST_MIN_STACK"):
             self.manager("launchctl", "unsetenv", name)
