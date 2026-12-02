@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 const DESCRIPTOR_MAGIC: &[u8; 8] = b"LDRHOME4";
 /// File name of the exclusive owner lock (flock).
@@ -111,7 +112,7 @@ fn lock_and_load(
 pub struct RunHome {
     root_dir: PathBuf,
     runs_dir: PathBuf,
-    key: [u8; 32],
+    key: Zeroizing<[u8; 32]>,
     identity: Uuid,
     current: RwLock<Arc<Manifest>>,
     commit_mutex: Mutex<()>,
@@ -207,7 +208,7 @@ impl RunHome {
         let home = Self {
             root_dir,
             runs_dir,
-            key: *key,
+            key: Zeroizing::new(*key),
             identity,
             current: RwLock::new(Arc::new(manifest)),
             commit_mutex: Mutex::new(()),

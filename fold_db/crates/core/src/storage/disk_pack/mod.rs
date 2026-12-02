@@ -50,7 +50,7 @@ pub struct NativeMemoryPurgeReport {
 
 #[derive(Clone)]
 pub(in crate::storage) struct NativeReadView {
-    pub(in crate::storage::disk_pack) root: physical::V2Root,
+    pub(in crate::storage) root: physical::V2Root,
     pub(in crate::storage::disk_pack) revision: u64,
 }
 
@@ -73,6 +73,7 @@ pub struct PackRuntime {
     pub(in crate::storage) capture_author:
         std::sync::OnceLock<Arc<dyn crate::storage::disk_backup::accepted::CaptureAuthor>>,
     pub(in crate::storage) local_file_refs_lock: Mutex<()>,
+    pub(in crate::storage) local_file_refs_key: zeroize::Zeroizing<[u8; 32]>,
     pub(in crate::storage) view: Arc<RwLock<NativeReadView>>,
     pub(in crate::storage::disk_pack) prepare_gate: Arc<tokio::sync::Mutex<()>>,
     pub(in crate::storage::disk_pack) write_gate: Arc<tokio::sync::Mutex<()>>,

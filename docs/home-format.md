@@ -102,8 +102,10 @@ not decided (`designs/one-database-type.md`, section 9).
           LOCK                       owner lock
           accepted-files/            sealed files of spool entries not yet sent, one `<seq>.bin` each. Not in a snapshot.
         disk-cas/                [S] the file blob store, opened unlogged (runs + CURRENT only)
-        local-file-refs.json         files that records of this database hold by path. A snapshot of
-                                     the database seals each of them into its own copy of the files store
+        local-file-refs.enc          AES-256-GCM encrypted (0600, frontier-bound) catalog of files that
+                                     records of this database hold by path; never travels in a snapshot
+                                     (a snapshot seals each live referenced file into its private CAS copy;
+                                     legacy plaintext `local-file-refs.json` is migrated on next update)
       data.restore/          a store that is behind installs the newest snapshot beside itself when the
                              node starts; `moving` in it says the move into the store began. The next
                              open of the store moves the marker, disk-run/ and disk-cas/ in first

@@ -34,7 +34,7 @@ pub(crate) mod bind {
 
     pub(crate) async fn open(
         store: PackNamespacedStore,
-        content_key: [u8; 32],
+        content_key: zeroize::Zeroizing<[u8; 32]>,
     ) -> StorageResult<BoundFormat> {
         let runtime = Arc::clone(&store.runtime);
         let main = store.open_namespace(MAIN_NAMESPACE)?;

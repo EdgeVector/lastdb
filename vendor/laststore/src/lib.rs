@@ -211,8 +211,10 @@ pub(crate) mod frame {
     ) -> Result<Vec<u8>> {
         let (mut stored, mut flag) = (Vec::new(), 0);
         if (256..=MAX_DECOMPRESSED_FRAME_BYTES).contains(&payload.len()) {
-            let compressed = zstd::bulk::compress(payload, 3)
-                .map_err(|e| Error::Config(format!("zstd: {e}")))?;
+            let compressed = Zeroizing::new(
+                zstd::bulk::compress(payload, 3)
+                    .map_err(|e| Error::Config(format!("zstd: {e}")))?,
+            );
             let saved = payload.len().saturating_sub(compressed.len() + LEN_BYTES);
             if saved >= 64 && saved * 10 >= payload.len() {
                 stored.extend_from_slice(&(payload.len() as u64).to_le_bytes());
@@ -230,9 +232,14 @@ pub(crate) mod frame {
         header[16..24].copy_from_slice(&ctr.to_le_bytes());
         header[24..32].copy_from_slice(&(stored.len() as u64).to_le_bytes());
         header[32..48].copy_from_slice(id.as_bytes());
-        let tag = new_cipher(key, id)?
-            .encrypt_in_place_detached(Nonce::from_slice(&nonce), &header, &mut stored)
-            .map_err(|_| Error::AeadAuthFail)?;
+        let Ok(tag) = new_cipher(key, id)?.encrypt_in_place_detached(
+            Nonce::from_slice(&nonce),
+            &header,
+            &mut stored,
+        ) else {
+            stored.zeroize();
+            return Err(Error::AeadAuthFail);
+        };
         Ok([&header[..], &stored, &tag].concat())
     }
 
@@ -272,10 +279,13 @@ pub(crate) mod frame {
             return Err(Error::AeadAuthFail);
         }
         if flags & FLAG_ZSTD == 0 {
-            return (payload.len() <= max_plain_bytes)
-                .then_some((uuid, counter, payload))
-                .ok_or_else(|| corrupt("decoded frame exceeds block limit"));
+            if payload.len() <= max_plain_bytes {
+                return Ok((uuid, counter, payload));
+            }
+            payload.zeroize();
+            return Err(corrupt("decoded frame exceeds block limit"));
         }
+        let payload = Zeroizing::new(payload);
         let raw_len = payload
             .first_chunk::<LEN_BYTES>()
             .map(|s| u64::from_le_bytes(*s));
@@ -286,7 +296,7 @@ pub(crate) mod frame {
         let (body, zerr) = (&payload[LEN_BYTES..], |e: io::Error| {
             Error::Corrupt(format!("zstd: {e}"))
         });
-        let decoded = match scratch {
+        let mut decoded = match scratch {
             Some(sc) => {
                 sc.0.get_or_insert(zstd::bulk::Decompressor::new().map_err(zerr)?)
                     .decompress(body, expected)
@@ -294,8 +304,11 @@ pub(crate) mod frame {
             None => zstd::bulk::decompress(body, expected),
         }
         .map_err(zerr)?;
-        (decoded.len() == expected)
-            .then_some((uuid, counter, decoded))
-            .ok_or_else(|| corrupt("decompressed len mismatch"))
+        if decoded.len() == expected {
+            Ok((uuid, counter, decoded))
+        } else {
+            decoded.zeroize();
+            Err(corrupt("decompressed len mismatch"))
+        }
     }
 }
