@@ -16,6 +16,7 @@ schema_types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2 = { workspace = true }
+zeroize = { workspace = true }
 
 [lib]
 bench = false

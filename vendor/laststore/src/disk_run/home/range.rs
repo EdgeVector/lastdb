@@ -7,11 +7,12 @@ use crate::{Error, Result};
 use std::ops::Bound;
 use std::path::PathBuf;
 use std::sync::Arc;
+use zeroize::Zeroizing;
 
 pub(crate) struct RunRange {
     reader: Option<Arc<RunReader>>,
     paths: std::vec::IntoIter<PathBuf>,
-    data_key: [u8; 32],
+    data_key: Zeroizing<[u8; 32]>,
     lower: Bound<Vec<u8>>,
     upper: Bound<Vec<u8>>,
     next_index: usize,
@@ -32,7 +33,7 @@ impl RunRange {
         Self {
             reader: None,
             paths: paths.into_iter(),
-            data_key: *data_key,
+            data_key: Zeroizing::new(*data_key),
             lower,
             upper,
             next_index: 0,

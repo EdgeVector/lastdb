@@ -31,7 +31,7 @@ SPAWN_OK_RE = re.compile(r"\.instrument\(|\.in_current_span\(\)|// lint:spawn-ba
 CHAR_LIT_RE = re.compile(r"^'(?:\\.|[^'\\])'")
 STATICS_RAW_RE = re.compile(r"static\s+mut|lazy_static")
 STATICS_CODE_RE = re.compile(r"\b(?:OnceLock|LazyLock)\b")
-MODEL_ALLOWED_DEPS = ("base64", "hmac", "schema_types", "serde", "serde_json", "sha2")
+MODEL_ALLOWED_DEPS = ("base64", "hmac", "schema_types", "serde", "serde_json", "sha2", "zeroize")
 MODEL_PURITY_RE = re.compile(
     r"\btokio\b|\bfutures\b|std::(?:fs|net|env|process|thread)\b|\benv::var"
     r"|(?:SystemTime|Instant|Utc|Local)::now|\bunix_nanos\b"

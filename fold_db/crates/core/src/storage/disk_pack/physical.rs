@@ -34,6 +34,7 @@ pub struct NativeDiskStatus {
     pub core_warm_misses: u64,
     pub core_warm_purged: u64,
     pub core_warm_bytes: CoreWarmByteStats,
+    pub local_file_ref_bytes: u64,
 }
 
 pub(in crate::storage) struct V2Home {
@@ -188,6 +189,7 @@ impl PackRuntime {
             core_warm_misses: core.misses,
             core_warm_purged: core.purged,
             core_warm_bytes,
+            local_file_ref_bytes: crate::storage::local_file_ref::referenced_bytes(self),
         }
     }
 
