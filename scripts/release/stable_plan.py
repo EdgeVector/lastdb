@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Freeze, gate, and compatibility-prove a stable LastDB release."""
+"""Freeze, gate, and compatibility-prove a stable LastDB release.
+
+Exact-source gates wait on log-sync-proofs-complete. Deployed Exemem proofs
+retry bare 5xx on presigned store GETs (see personal_proof_segments.store_download).
+"""
 
 from __future__ import annotations
 
