@@ -83,11 +83,21 @@ fn finish_grant(app: &str, home: &Path, root: &Path) -> Result<Value, String> {
 
 fn drop_grant(app: &str, home: &Path) -> Result<Grant, String> {
     match super::register_grant::unregister(home, app) {
-        Ok(true) => {
-            let _ = super::indexer_grants::sync_after_remove(home, app);
-            Ok(Grant::Removed)
+        Ok(removed) => {
+            // Always refresh indexers after a successful unregister call. A
+            // prior remove may have dropped this grant before indexer sync
+            // finished; `removed == false` is the retry path for that case.
+            super::indexer_grants::sync_after_remove(home, app).map_err(|e| {
+                format!(
+                    "app '{app}' grant cleanup needs a retry: refreshing indexer grants failed: {e}"
+                )
+            })?;
+            Ok(if removed {
+                Grant::Removed
+            } else {
+                Grant::Absent
+            })
         }
-        Ok(false) => Ok(Grant::Absent),
         Err(error) if error.contains(NODE_DOWN) => Ok(Grant::NotRemoved(error)),
         Err(error) => Err(error),
     }

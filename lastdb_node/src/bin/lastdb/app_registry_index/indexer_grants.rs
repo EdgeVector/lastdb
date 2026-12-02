@@ -106,6 +106,10 @@ fn schema_names(side: &SchemaSet) -> BTreeSet<String> {
     }
 }
 
+/// Same ceiling as `host/app_grants.rs` `MAX_NAMES`. A merged indexer read
+/// list must fit one grant side; raising that host limit is a separate change.
+const MAX_GRANT_NAMES: usize = 256;
+
 fn register_merged(
     home: &Path,
     app_id: &str,
@@ -116,6 +120,12 @@ fn register_merged(
     let read_value = if matches!(&access.read, SchemaSet::All(m) if m == ALL_SCHEMAS) {
         json!(ALL_SCHEMAS)
     } else {
+        if read.len() > MAX_GRANT_NAMES {
+            return Err(format!(
+                "indexer '{app_id}' would read {} schemas after owner opt-ins; one grant side allows at most {MAX_GRANT_NAMES}",
+                read.len()
+            ));
+        }
         json!(read.into_iter().collect::<Vec<_>>())
     };
     let body = json!({
