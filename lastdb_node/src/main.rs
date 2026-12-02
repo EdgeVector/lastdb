@@ -366,7 +366,7 @@ fn main() -> std::process::ExitCode {
     let ran = run();
     // A node that found a database behind what the relay kept starts again in place, after its
     // clean stop: the start catches the database up before it serves.
-    if ran.is_ok() && lastdb_node::soft_restart::requested() {
+    if ran.is_ok() && lastdb_node::soft_restart::requested() && !shutdown::stop_requested() {
         println!("lastdbd: restarting in place");
         let error = lastdb_node::soft_restart::exec();
         let _ = writeln!(std::io::stderr().lock(), "lastdbd: {error}");

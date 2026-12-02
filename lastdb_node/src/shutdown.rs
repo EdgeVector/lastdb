@@ -22,6 +22,11 @@ pub fn mark_stop_requested() {
     let _ = STOP_REQUESTED.set(Instant::now());
 }
 
+/// Whether the daemon received an external stop signal.
+pub fn stop_requested() -> bool {
+    STOP_REQUESTED.get().is_some()
+}
+
 /// One line per stage to stdout (`lastdbd.out.log`): the stage name and milliseconds, no data.
 fn line(name: &str, elapsed: Duration) {
     println!("lastdbd: shutdown stage {name}: {} ms", elapsed.as_millis());
