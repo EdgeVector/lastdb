@@ -19,13 +19,13 @@ updates:
       cargo:
         patterns:
           - "*"
-    # sha2 0.11 and ed25519-dalek 3 dropped feature flags these manifests still
-    # request. The catch-all cargo group rewrites the requirement, cargo then
-    # fails to resolve, and the weekly job exits 1 (dependency_file_not_resolvable)
-    # after it has already updated the rest of the group.
+    # sha2 0.11, hmac/hkdf 0.13, and ed25519-dalek 3 are incompatible with
+    # requirements these manifests still need. The catch-all cargo group rewrites
+    # the requirements, then the build fails after it has updated the rest.
     #
     # sha2 >= 0.11 removed `asm` (and `std`). vendor/laststore enables `asm` on
-    # aarch64; the workspace and lastdb_node stay on 0.10.
+    # aarch64; the workspace and lastdb_node stay on 0.10. hmac/hkdf >= 0.13
+    # require digest 0.11, while Sha256 remains on digest 0.10.
     # ed25519-dalek >= 3 removed `std`. app_identity_crypto requests it.
     # fold_db/crates/core still pins 2.x (`rand_core`, `serde`).
     #
@@ -37,6 +37,12 @@ updates:
       - dependency-name: sha2
         versions:
           - ">= 0.11"
+      - dependency-name: hmac
+        versions:
+          - ">= 0.13"
+      - dependency-name: hkdf
+        versions:
+          - ">= 0.13"
       - dependency-name: ed25519-dalek
         versions:
           - ">= 3"

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from harness import send_unix_request
 import record_app_api_calls
+import record_app_api_inline
 import v1_records as v1
 from record_app_api_calls import BY_ID, by_id, error_body, read
 from record_runs import MISSING_DATABASE, definition, require, system_seed
@@ -41,6 +42,7 @@ REMOVED = (
 def exercise(node):
     unknown_database(node)
     owner_file(node)
+    record_app_api_inline.exercise(node)
     removed_routes(node)
 
 

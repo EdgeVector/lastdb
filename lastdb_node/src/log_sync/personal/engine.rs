@@ -87,9 +87,10 @@ pub(super) async fn turn_of(
     }
     // A database that reads behind what the relay kept sends nothing more: the next start
     // replaces its store (`catch_up`), and the restored store holds this device's spool and
-    // sends it.
+    // sends it. Only the stream read (never a concurrent reclaim 410) triggers catch-up.
     if let Err(error) = &read {
         if catch_up::behind(error) {
+            catch_up::note_behind(host, &ctx.database_id);
             return Err(error.clone());
         }
     }
@@ -217,7 +218,7 @@ pub(super) fn pending_of(home: &Path, runtime: &PackRuntime, database_id: &str) 
 /// the sync loop. A request or sweep that waits behind a running snapshot does not wake the
 /// loop: it would spin until the upload ends. The end of the lane is the next turn.
 pub(super) fn requests_pending(home: &Path, database_id: &str) -> bool {
-    !snapshot_lane::busy_for(&home.join("log-sync").join(database_id))
+    !snapshot_lane::busy_for(&snapshot_lane::key_for(home, database_id))
         && (snapshot_state::requested(home, database_id) || reclaim::pending(home, database_id))
 }
 

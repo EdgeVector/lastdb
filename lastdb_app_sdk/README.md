@@ -332,7 +332,7 @@ not loaded here) is refused with HTTP 404 and the code `schema_absent`
 (`SCHEMA_ABSENT_CODE`). `isSchemaAbsent(failure)` takes the same shapes as `isKeyFilling`.
 Install or declare the schema; a retry does not help.
 
-The node refuses with `busy`, `enrolling` or `birth_pending` (`BUSY_CODES`; HTTP 503) before it
+The node refuses with `busy`, `upgrading` or `birth_pending` (`BUSY_CODES`; HTTP 503) before it
 changes anything when it is loaded or not ready. `isBusy(failure)` is true for those codes. The same
 call can succeed a little later; wait for `Retry-After` when it is sent. Never send a write
 again after a timeout (the outcome is unknown) or a `conflict`. A `create`, `replace` or `delete` carries
