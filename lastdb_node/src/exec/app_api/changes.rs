@@ -48,7 +48,7 @@ async fn changes(host: &Host, body: &[u8]) -> Result<Value, HostError> {
     // An app sees the schemas its read grant allows. Without a filter, a named
     // grant returns those names, and `"*"` returns every schema. An empty named
     // grant is refused. The owner socket has no grant and returns every schema.
-    if request.schemas.is_empty() {
+    let implicit_declared = if request.schemas.is_empty() {
         if let Some(declared) = declared_reads() {
             if declared.is_empty() {
                 return Err(HostError::new(
@@ -57,22 +57,32 @@ async fn changes(host: &Host, body: &[u8]) -> Result<Value, HostError> {
                 ));
             }
             request.schemas = declared;
+            true
+        } else {
+            false
         }
     } else {
         for schema in &request.schemas {
             require_read(schema)?;
         }
-    }
+        false
+    };
     // Zero reads the head without entries.
     let limit = request.limit.map_or(CHANGES_PAGE, |n| n.min(CHANGES_PAGE));
     database::run_in(request.database.as_deref(), host, async {
         // Entries carry the runtime schema name. On the owner socket a name
         // that resolves to no schema stays as written and matches nothing.
-        // On the app socket the name must be the exact schema name.
+        // On the app socket an explicit schema filter must name a loaded schema;
+        // when the filter comes implicitly from the app's declared reads, absent
+        // schemas stay as exact names and simply match no entries.
         let mut schemas = Vec::with_capacity(request.schemas.len());
         for name in &request.schemas {
-            require_exact_name(host, name)?;
-            schemas.push(resolve_schema_name(host, name)?.unwrap_or_else(|| name.clone()));
+            if implicit_declared {
+                schemas.push(name.clone());
+            } else {
+                require_exact_name(host, name)?;
+                schemas.push(resolve_schema_name(host, name)?.unwrap_or_else(|| name.clone()));
+            }
         }
         let page = host
             .records()?
