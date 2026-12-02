@@ -14,7 +14,7 @@ pub const CALLS: &[(&str, &str)] = &[
     ("databases.list", "Client::databases"),
     ("databases.create", "Client::databases"),
     ("databases.accept", "Client::databases"),
-    ("databases.schemas", "Client::databases"),
+    ("databases.schemas", "Client::list_schemas"),
     ("databases.declare_schema", "Client::databases"),
     ("databases.grant", "Client::databases"),
     ("databases.remove_member", "Client::databases"),

@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::discover;
 use crate::error::{ApiError, Error, Result};
 use crate::http::{self, Request, Response};
+use crate::schemas::LoadedSchema;
 use crate::wire::{read_body, write_body, Answer, Changes, ChangesReply, Read, Write, Written};
 
 /// The most reads one `read` list holds (`x-lastdb-limits.reads_per_request`).
@@ -183,6 +184,28 @@ impl Client {
     /// A transport failure or the node's refusal.
     pub fn databases(&self, request: &Value) -> Result<Value> {
         json(&self.app_call("/v1/x/databases", request, &[])?)
+    }
+
+    /// The schemas the node holds in the default database: the `schemas` action of
+    /// `POST /v1/x/databases`, the app-socket twin of `GET /api/schemas`. It needs no owner socket.
+    /// The entries are those of `listSchemas()` in `@lastdb/app-sdk`.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply with no `schemas` list.
+    pub fn list_schemas(&self) -> Result<Vec<LoadedSchema>> {
+        self.schema_list(&serde_json::json!({ "action": "schemas" }))
+    }
+
+    /// [`Client::list_schemas`] for the database `database` (an id or alias).
+    ///
+    /// # Errors
+    /// As [`Client::list_schemas`]; an unknown database is `not_found`.
+    pub fn list_schemas_in(&self, database: &str) -> Result<Vec<LoadedSchema>> {
+        self.schema_list(&serde_json::json!({ "action": "schemas", "database": database }))
+    }
+
+    fn schema_list(&self, request: &Value) -> Result<Vec<LoadedSchema>> {
+        LoadedSchema::parse_list(&self.databases(request)?)
     }
 
     fn app_call(&self, path: &str, body: &Value, extra: &[(&str, String)]) -> Result<Response> {
