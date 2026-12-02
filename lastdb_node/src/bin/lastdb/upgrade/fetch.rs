@@ -51,6 +51,7 @@ pub(super) fn verify_list(
     signature: &[u8],
     channel: &str,
     target: &str,
+    env: Environment,
 ) -> Result<NodeList, VerifyError> {
     if bytes.len() as u64 > MAX_OBJECT_BYTES || signature.len() as u64 > MAX_OBJECT_BYTES {
         return Err(VerifyError::Bad("the list is larger than 256 KiB".into()));
@@ -85,7 +86,8 @@ pub(super) fn verify_list(
         .map_err(|_| VerifyError::Bad("the list signature does not verify".into()))?;
     let list: NodeList = serde_json::from_slice(bytes)
         .map_err(|e| VerifyError::Bad(format!("invalid release list: {e}")))?;
-    list.validate(channel, target).map_err(VerifyError::Bad)?;
+    list.validate(channel, target, env.as_str())
+        .map_err(VerifyError::Bad)?;
     Ok(list)
 }
 
@@ -111,17 +113,18 @@ fn read_cache(
     keys: &[VerifyingKey],
     channel: &str,
     target: &str,
+    env: Environment,
 ) -> Option<NodeList> {
     let (json, sig) = paths.cache_files(channel, target);
     let (bytes, signature) = (fs::read(json).ok()?, fs::read(sig).ok()?);
-    verify_list(keys, &bytes, &signature, channel, target).ok()
+    verify_list(keys, &bytes, &signature, channel, target, env).ok()
 }
 
 /// The last verified list, with no network. `None` when none was fetched.
 pub(super) fn cached_list(paths: &Paths, env: Environment, channel: &str) -> Option<NodeList> {
     let target = host_target().ok()?;
     let keys = pinned_keys(env).ok()?;
-    read_cache(paths, &keys, channel, target)
+    read_cache(paths, &keys, channel, target, env)
 }
 
 fn write_cache(
@@ -158,9 +161,9 @@ pub(super) fn load_list(
         }
         let (bytes, sig) = crate::block_on("release list", fetch_pair(&base, channel, target))
             .map_err(ListError::Unreachable)?;
-        match verify_list(&keys, &bytes, &sig, channel, target) {
+        match verify_list(&keys, &bytes, &sig, channel, target, env) {
             Ok(list) => {
-                let cached = read_cache(paths, &keys, channel, target);
+                let cached = read_cache(paths, &keys, channel, target, env);
                 if let Some(old) = cached {
                     if list.seq < old.seq {
                         return Err(ListError::Refused(format!(

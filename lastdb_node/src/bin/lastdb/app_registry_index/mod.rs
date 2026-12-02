@@ -256,6 +256,16 @@ pub fn resolve_list_trust_key(
     let env = std::env::var(TRUST_KEY_ENV)
         .ok()
         .filter(|s| !s.trim().is_empty());
+    if env.is_some() && !cfg!(debug_assertions) {
+        return Err(format!(
+            "{TRUST_KEY_ENV} is disabled in release builds; use the pinned registry key"
+        ));
+    }
+    if (flag.is_some() || env.is_some())
+        && std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1")
+    {
+        return Err("automated registry polls require the pinned registry key".into());
+    }
     let (raw, what, note, tag) = if let Some(r) = flag {
         (r, "--trust-key", "--trust-key", "flag")
     } else if let Some(r) = env.as_deref() {

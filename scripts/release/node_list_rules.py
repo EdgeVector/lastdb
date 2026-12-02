@@ -143,8 +143,14 @@ def check_entry(entry, channel, target):
         parse_time(entry["withdrawn_at"], "withdrawn_at")
 
 
+OPTIONAL_LIST_KEYS = {"environment", "expires_at"}
+
+
 def check_list(doc, channel, target):
-    if type(doc) is not dict or set(doc) != LIST_KEYS:
+    if type(doc) is not dict:
+        raise ListError("The list is not an object")
+    keys = set(doc)
+    if not LIST_KEYS.issubset(keys) or not keys.issubset(LIST_KEYS | OPTIONAL_LIST_KEYS):
         raise ListError("The list has fields other than those of the contract")
     if doc["list_version"] != 1 or type(doc["list_version"]) is not int:
         raise ListError("list_version is not 1")
@@ -152,7 +158,13 @@ def check_list(doc, channel, target):
         raise ListError("kind is not lastdb-node")
     if doc["channel"] != channel or doc["target"] != target:
         raise ListError("The list channel or target differs from its path")
-    parse_time(doc["generated_at"], "generated_at")
+    if "environment" in doc and doc["environment"] not in ("prod", "dev"):
+        raise ListError("The list names an invalid environment")
+    generated = parse_time(doc["generated_at"], "generated_at")
+    if "expires_at" in doc:
+        expires = parse_time(doc["expires_at"], "expires_at")
+        if expires <= generated:
+            raise ListError("expires_at is not after generated_at")
     if not is_int(doc["seq"]) or doc["seq"] <= 0:
         raise ListError("seq is not a positive integer")
     releases = doc["releases"]

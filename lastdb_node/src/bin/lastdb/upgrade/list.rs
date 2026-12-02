@@ -22,6 +22,10 @@ pub(super) struct NodeList {
     pub(super) channel: String,
     pub(super) target: String,
     pub(super) generated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) expires_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) environment: Option<String>,
     pub(super) seq: u64,
     pub(super) releases: Vec<Release>,
 }
@@ -113,15 +117,41 @@ pub(super) fn parse_time(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 
 impl NodeList {
     /// The contract's section 3 rules. Any failure refuses the whole list.
-    pub(super) fn validate(&self, channel: &str, target: &str) -> Result<(), String> {
+    pub(super) fn validate(
+        &self,
+        channel: &str,
+        target: &str,
+        env_name: &str,
+    ) -> Result<(), String> {
         if self.list_version != 1 || self.kind != "lastdb-node" {
             return Err("the list is not a LastDB node list version 1".into());
         }
         if !TARGETS.contains(&target) || self.channel != channel || self.target != target {
             return Err("the list is for another channel or target".into());
         }
-        if self.seq == 0 || parse_time(&self.generated_at).is_none() {
+        if self
+            .environment
+            .as_deref()
+            .is_some_and(|listed| listed != env_name)
+        {
+            return Err(format!(
+                "the list is bound to another environment, not {env_name}"
+            ));
+        }
+        let Some(generated) = parse_time(&self.generated_at) else {
             return Err("the list has no valid seq or generated_at".into());
+        };
+        if self.seq == 0 {
+            return Err("the list has no valid seq or generated_at".into());
+        }
+        if let Some(expires_at) = self.expires_at.as_deref() {
+            let exp = parse_time(expires_at).ok_or("the list has an invalid expires_at")?;
+            if exp <= generated {
+                return Err("the list expires_at is not after generated_at".into());
+            }
+            if chrono::Utc::now() > exp {
+                return Err(format!("the signed release list expired at {expires_at}"));
+            }
         }
         if self.releases.is_empty() || self.releases.len() > 20 {
             return Err("the list must hold 1 to 20 releases".into());
