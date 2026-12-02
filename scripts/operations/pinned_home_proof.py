@@ -16,8 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 from node_updater_host import (Fail, Host, KEY, SCHEMA, call, read_record, require, running_build,
                                say, seed_and_write)
 
-PINNED_VERSION = "0.1.0-nightly.20261202.g507535325"
-PINNED_SHA256 = "5c28cedd64496ed8276112e249c671ee22ad305536d0ae84115983261e47d660"
+ENTRY = json.loads(Path("contracts/catalog.json").read_bytes())["storage.home"]
+PIN = ENTRY["baseline"]
+PINNED_VERSION = PIN["version"]
 SECOND_KEY = "candidate-record"
 
 
@@ -38,14 +39,15 @@ def write(sock, key, note):
 
 def pinned_pair(folder):
     require(os.environ.get("GH_TOKEN"), "GH_TOKEN with contents:read is required")
+    require(PINNED_VERSION.endswith(".g" + PIN["source"][:9]), "version and source disagree")
     folder.mkdir(parents=True)
-    subprocess.run(["gh", "release", "download", "nightly-20261202-507535325",
-                    "--repo", "EdgeVector/lastdb", "--pattern", "lastdb-aarch64-apple-darwin.tar.gz",
+    subprocess.run(["gh", "release", "download", PIN["tag"],
+                    "--repo", "EdgeVector/lastdb", "--pattern", PIN["archive"],
                     "--dir", str(folder)], check=True, timeout=300)
     os.environ.pop("GH_TOKEN")
-    archive = folder / "lastdb-aarch64-apple-darwin.tar.gz"
+    archive = folder / PIN["archive"]
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    require(digest == PINNED_SHA256, f"pinned nightly archive checksum mismatch: {digest}")
+    require(digest == PIN["sha256"], f"pinned nightly archive checksum mismatch: {digest}")
     with tarfile.open(archive, "r:gz") as bundle:
         names = sorted(member.name for member in bundle.getmembers())
         require(names == ["lastdb", "lastdbd"], f"pinned archive contains {names!r}")
@@ -62,8 +64,7 @@ def inspect(candidate, pinned):
     def query(pair, flag):
         return subprocess.check_output([str(pair / "lastdbd"), flag], timeout=30)
 
-    entry = json.loads(Path("contracts/catalog.json").read_bytes())["storage.home"]
-    raw = (Path("contracts") / entry["file"]).read_bytes()
+    raw = (Path("contracts") / ENTRY["file"]).read_bytes()
     require(query(candidate, "--home-contract") == raw, "candidate embeds another declaration")
     marker = query(pinned, "--accepted-home-format")
     require(query(candidate, "--accepted-home-format") == marker, "pinned marker bytes changed")

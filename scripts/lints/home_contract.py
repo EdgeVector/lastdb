@@ -34,6 +34,7 @@ def document(home, write):
     _, last = rest.split(END)
     rows = ["| Contract field | Compiled value |", "|---|---|"]
     for key, value in home.items():
+        value = str(value).replace("|", r"\|")
         rows.append(f"| `{key}` | `{value}` |")
     updated = first + START + "\n\n" + "\n".join(rows) + "\n\n" + END + last
     if write:

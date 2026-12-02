@@ -6,6 +6,8 @@ use schema_types::field_range_profile::FieldRangeProfile;
 use sha2::Sha256;
 
 pub const BLIND_KEY_LABEL: &[u8] = b"lastdb-field-blind-key-v1";
+pub const STORAGE_HASH_PREFIX: &[u8] = b"hk|v1\0";
+pub const STORAGE_HASH_BYTES: usize = 16;
 pub const KEY_FORMAT: &[u8] = b"typed-ranges";
 const SEP: char = '\u{0}';
 const ESC: char = '\u{1}';
@@ -64,11 +66,11 @@ impl FieldKeyCodec {
         }
         let mut mac =
             Hmac::<Sha256>::new_from_slice(&self.blind_key).expect("HMAC accepts any key length");
-        mac.update(b"hk|v1\0");
+        mac.update(STORAGE_HASH_PREFIX);
         mac.update(field_key_id.as_bytes());
         mac.update(b"\0");
         mac.update(api_hash.as_bytes());
-        Ok(URL_SAFE_NO_PAD.encode(&mac.finalize().into_bytes()[..16]))
+        Ok(URL_SAFE_NO_PAD.encode(&mac.finalize().into_bytes()[..STORAGE_HASH_BYTES]))
     }
 
     pub fn storage_range(&self, api_range: &str) -> Result<String, FieldKeyCodecError> {

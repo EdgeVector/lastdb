@@ -312,9 +312,8 @@ fn print_home_format(json: bool) -> std::io::Result<()> {
 }
 
 fn main() -> std::process::ExitCode {
-    let mut args = std::env::args_os().skip(1);
-    if let Some(first) = args
-        .next()
+    if let Some(first) = std::env::args_os()
+        .nth(1)
         .filter(|arg| arg == "--accepted-home-format" || arg == "--home-contract")
     {
         return if print_home_format(first == "--home-contract").is_ok() {

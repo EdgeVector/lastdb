@@ -13,6 +13,8 @@
   "record_value_version": 3,
   "field_key_codec": "typed-ranges",
   "blind_key_label": "lastdb-field-blind-key-v1",
+  "storage_hash_domain": "hk|v1",
+  "storage_hash_bytes": 16,
   "database_key_info": "lastdb:personal-database:v1:database-key",
   "birth_salt_info": "lastdb:personal-database:v1:birth-salt",
   "birth_device_info": "lastdb:personal-database:v1:birth-device",

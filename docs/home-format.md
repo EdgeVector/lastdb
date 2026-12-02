@@ -513,6 +513,8 @@ and does not add a field to the manifest. The relay has its own protocol version
 | `record_value_version` | `3` |
 | `field_key_codec` | `typed-ranges` |
 | `blind_key_label` | `lastdb-field-blind-key-v1` |
+| `storage_hash_domain` | `hk\|v1` |
+| `storage_hash_bytes` | `16` |
 | `database_key_info` | `lastdb:personal-database:v1:database-key` |
 | `birth_salt_info` | `lastdb:personal-database:v1:birth-salt` |
 | `birth_device_info` | `lastdb:personal-database:v1:birth-device` |
@@ -525,7 +527,11 @@ and does not add a field to the manifest. The relay has its own protocol version
 
 Generate this table with `python3 scripts/lints/home_contract.py --write`.
 The build checks the field key, record value and engine descriptor against the
-implemented codecs. The snapshot reader explicitly accepts layout 1.
+implemented codecs. A nonempty storage hash uses HMAC-SHA256 over the
+domain, a zero byte, the field key ID, a zero byte and the API hash. The
+truncated digest uses URL-safe Base64 without padding. Range encodings remain
+defined by the field range profile. The snapshot reader explicitly accepts
+layout 1, with `upload_id` and `files` and each file's `path`, `bytes` and `sha256`.
 A matching declaration alone cannot prove that two implementations decrypt,
 open and replay the same data.
 

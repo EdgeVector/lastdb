@@ -15,6 +15,9 @@ struct Entry {
     status: String,
     file: String,
     sha256: String,
+    // The installed-apps job consumes the archive pin. It is never needed at runtime.
+    #[serde(rename = "baseline")]
+    _baseline: serde::de::IgnoredAny,
 }
 
 #[derive(Deserialize)]
@@ -35,6 +38,8 @@ struct Home {
     record_value_version: u8,
     field_key_codec: String,
     blind_key_label: String,
+    storage_hash_domain: String,
+    storage_hash_bytes: u8,
     database_key_info: String,
     birth_salt_info: String,
     birth_device_info: String,
@@ -60,10 +65,13 @@ fn generate(h: &Home, json: &str) -> String {
         "format={}\nhome={}\ncas={}\n",
         h.write, h.run_dir, h.cas_dir
     );
+    let hash_prefix = format!("{}\0", h.storage_hash_domain).into_bytes();
     let staged = format!(".{}.tmp", h.marker);
     let mut out = format!(
         "pub const DECLARATION: &str = {json:?};\n\
          pub const HOME_FORMAT: u32 = {};\n\
+         pub const STORAGE_HASH_PREFIX: &[u8] = &{hash_prefix:?};\n\
+         pub const STORAGE_HASH_BYTES: usize = {};\n\
          pub const REGISTRY_FORMAT: u32 = {};\n\
          pub const RECORD_PROFILE: u16 = {};\n\
          pub const RECORD_VALUE_VERSION: u8 = {};\n\
@@ -71,6 +79,7 @@ fn generate(h: &Home, json: &str) -> String {
          pub const RECORD_NODE_BYTES: &[u8] = b{marker:?};\n\
          pub const STAGED_NODE_MARKER: &str = {staged:?};\n",
         h.write,
+        h.storage_hash_bytes,
         h.registry_format,
         h.record_profile,
         h.record_value_version,

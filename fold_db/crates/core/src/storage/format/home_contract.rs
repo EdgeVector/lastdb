@@ -16,6 +16,11 @@ const _: () = {
         true
     }
 
+    assert!(STORAGE_HASH_BYTES == lastdb_model::field_key_codec::STORAGE_HASH_BYTES);
+    assert!(same(
+        STORAGE_HASH_PREFIX,
+        lastdb_model::field_key_codec::STORAGE_HASH_PREFIX
+    ));
     assert!(RECORD_VALUE_VERSION == lastdb_model::record_value::RECORD_VALUE_VERSION);
     assert!(same(
         FIELD_KEY_CODEC,
