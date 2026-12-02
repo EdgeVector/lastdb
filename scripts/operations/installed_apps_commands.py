@@ -48,10 +48,6 @@ COMMANDS = {
         step("list", ["papercut", "list"], expect="ci-app-gate"),
         step("census", ["papercut", "census"]),
     ],
-    "loom": [
-        step("ping", ["loom", "ping"]),
-        step("goal list", ["loom", "goal", "list"]),
-    ],
     "routines": [step("list", ["routines", "list"])],
     "configurations": [
         step("init", ["configurations", "init"]),
