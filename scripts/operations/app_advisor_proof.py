@@ -135,6 +135,21 @@ def main() -> int:
         pkg = json.loads(package.read_text())
         if "@lastdb/app-sdk" not in pkg.get("dependencies", {}):
             raise SystemExit(f"scaffold package.json missing SDK pin: {pkg!r}")
+        # Object-form `fields` (scaffold / README) must plan after expansion.
+        note = body["schemas"][0]
+        if not isinstance(note.get("fields"), dict):
+            raise SystemExit(f"scaffold schema fields must be an object: {note!r}")
+        note_path = work / "note.json"
+        note_path.write_text(json.dumps(note))
+        note_plan = run(
+            bin_path,
+            ["app", "plan", str(note_path), "--id", "note_id", "--env", "dev"],
+        )
+        note_doc = json.loads(note_plan.stdout)
+        declared_types = note_doc.get("declaration", {}).get("field_types") or {}
+        if declared_types.get("note_id") != "String" or declared_types.get("note_text") != "String":
+            raise SystemExit(f"object-fields plan lost types: {note_doc!r}")
+        summary["object_fields_plan_ok"] = True
         summary["new_ok"] = True
         summary["new_stdout"] = new.stdout.strip()
     finally:
