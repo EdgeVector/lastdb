@@ -2,8 +2,11 @@ use lastdb_app_client::{API_VERSION, Client, Key, Read, Write, Written};
 use serde_json::json;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let client = Client::connect("sdk-compatibility")?;
-    client.require_api_version(API_VERSION)?;
+    let client = Client::connect("sdkcompat")?;
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        client.require_api_version(API_VERSION)?;
+        return Ok(());
+    }
     let schema = "sdkcompat/Item";
     let key = Key::hash("rust");
     let record = json!({"body": "synthetic Rust SDK record"});

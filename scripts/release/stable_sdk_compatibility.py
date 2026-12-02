@@ -79,20 +79,30 @@ def prepare_consumer(directory, tarball, rust_dep):
 
 def prove(directory, bundle, manifest, node_version, source, expected_api=None):
     node = OwnedNode(Path(tempfile.mkdtemp(prefix="ldb-rel-", dir="/tmp")), directory, node_version)
+    app = "sdkcompat"
+    schema = f"{app}/Item"
     try:
         unpack(bundle, manifest, node.binaries, node_version, source)
         observed = node.start()
         api_version = observed["api_version"]
         if expected_api is not None and api_version != expected_api:
             raise ValueError(f"Expected socket API {expected_api}, received {api_version}")
-        place_manifest_schemas(node, {"app_id": "sdkcompat", "schemas": [{
+        place_manifest_schemas(node, {"app_id": app, "schemas": [{
             "name": "Item", "schema_type": "Hash",
             "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
             "fields": {"body": {"type": "String", "description": "Synthetic SDK proof value"}},
         }]})
-        env = node.environment | {"LASTDB_SOCKET_PATH": str(node.socket)}
-        run(["node", "probe.mjs"], directory, env)
-        run([str(directory / "target/debug/sdk-compatibility-consumer")], directory, env)
+        grant = node.call("/api/apps/register", {"app": app, "access": {
+            "read": [schema], "write": [schema], "extensions": [],
+        }})
+        if grant.get("app") != app:
+            raise ValueError("The daemon registered a different app")
+        commands = (["node", "probe.mjs"], [str(directory / "target/debug/sdk-compatibility-consumer")])
+        owner_env = node.environment | {"LASTDB_SOCKET_PATH": str(node.socket)}
+        app_env = node.environment | {"LASTDB_SOCKET_PATH": str(node.home / "apps.sock"), "LASTDB_APP": app}
+        for command in commands:
+            run([*command, "--version"], directory, owner_env)
+            run(command, directory, app_env)
         return api_version
     finally:
         node.close()
@@ -140,8 +150,9 @@ def main():
             f"[Rust Git dependency](https://github.com/EdgeVector/lastdb/tree/{PREVIOUS_RUST}/lastdb_app_client) "
             f"passed against candidate {plan['version']} (socket API {api}, source `{plan['source']}`, "
             f"bundle SHA-256 `{digest(candidate)}`).\n"
-            "- Each installed consumer created a synthetic record and read back the exact key, value, "
-            "and committed revision on a fresh Unix-socket node.\n")
+            "- Each consumer checked the owner socket version, then created a synthetic record and "
+            "read back its exact key, value, and committed revision using a registered app grant "
+            "over the app socket.\n")
 
 
 if __name__ == "__main__":
