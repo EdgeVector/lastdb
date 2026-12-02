@@ -6,6 +6,7 @@ uses the crate for: the API version check, a write, a read by key, a replace wit
 (a typed conflict), a create over a record (a typed conflict), a read through a marked field
 (inside `retry_key_filling`), a key list read page by page with a cursor, a refused list of 65
 reads, and the changes feed with a delete. Then: the code `schema_absent` for a schema the node lacks,
+the schema list (`list_schemas`: the declared schema, its fields, owner app and identity hash),
 the retry (real success, real conflict and real schema_absent refusals, plus busy refusals that the
 program makes itself: a real node cannot be made to answer `busy` cheaply), a list of 150 reads split
 into calls of 64, 64 and 22, and a list of 100 mutations split into two batches, a second list that
@@ -76,7 +77,7 @@ def main():
         declare(node)
         log = run(args.program, clean_environment(LASTDB_SOCKET_PATH=str(node.socket)), "full")
         checks = log.count("ok: ")
-        require(checks >= 26, f"the proof program reported {checks} checks, expected at least 26")
+        require(checks >= 28, f"the proof program reported {checks} checks, expected at least 28")
         read = v1.read_items(node, [v1.key_list(SCHEMA)])[0]
         left = sorted(key["hash"] for key in read["keys"])
         require(left == ["a", "b"], f"the node holds {left!r} after the proof, expected ['a', 'b']")
@@ -98,7 +99,7 @@ def main():
     append_step_summary(
         "## The Rust app client on a real node\n"
         f"Build under test: `{args.revision}`. `lastdb_app_client` wrote, read, conflicted, read through a marked "
-        f"field, paged a key list, followed the changes feed, met the code `schema_absent`, retried, split 150 reads "
+        f"field, paged a key list, followed the changes feed, met the code `schema_absent`, listed the node's schemas, retried, split 150 reads "
         f"and 100 mutations ({checks} checks passed); the node held exactly the records it reported. A second run "
         "found the socket from `LASTDB_HOME` alone. A third ran `lastdb status --json` and `lastdb ops --json`.\n")
     print("App client proof passed", flush=True)

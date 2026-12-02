@@ -565,3 +565,13 @@ into a fresh home: `scripts/operations/home_copy.py` reads the old node and writ
 the normal calls. The step is in `runbooks/home-copy-format-16.md`. Files that are not records
 (`identity.key`, `cloud-credentials.json`, `app-grants.json`, `programs/`, `current`, `upgrade/`) are not
 carried by that script; the runbook names the supported way for each.
+
+### Interim Homebrew 0.23.62 layout
+
+Version 0.23.62 printed format 16 while the default store was still at
+`data/`. Later format-16 builds seal that store with a different key under
+`databases/<id>/data/`. The current updater checks the layout and refuses the
+interim pair on a populated unified home. Older updaters predate this guard.
+Keep the working 0.23.62 installation until a separate fresh home is verified.
+The [copy procedure](runbooks/home-copy-format-16.md) describes the supported
+records, file limits and cloud constraints.

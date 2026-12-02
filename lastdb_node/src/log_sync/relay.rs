@@ -224,6 +224,12 @@ impl RelayClient {
         self.streams_for(database_id, Some(writer_key)).await
     }
 
+    /// The streams of every writer in a database. Only an owner may request this view, and
+    /// only relays that announce [`relay_protocol::Feature::WriterQualifiedStreams`] accept it.
+    pub(super) async fn all_streams(&self, database_id: &str) -> Result<Vec<StreamHead>, String> {
+        self.streams_for(database_id, None).await
+    }
+
     /// A publisher taking a deletion fence must see every writer, including writers whose grants ended.
     pub(super) async fn reclaim_streams(
         &self,
@@ -234,7 +240,7 @@ impl RelayClient {
             self.announced_revision(),
             relay_protocol::Feature::WriterQualifiedStreams,
         ) {
-            self.streams_for(database_id, None).await
+            self.all_streams(database_id).await
         } else {
             self.streams(database_id, publisher).await
         }

@@ -9,6 +9,11 @@
 //! in the app's script, not in the manifest, so this command cannot name what
 //! is still running. It refuses the app instead of guessing.
 //!
+//! The owner can say the steps' services are stopped with
+//! `--post-install-stopped`. The command takes that as a statement and does
+//! not check it, run or guess a stop command, or change what it removes. The
+//! result lists the steps the statement covered.
+//!
 //! `lastdb app upgrade --all` installs only apps whose `current` receipt is a
 //! file (`installed_app_ids`). Removing that link is what keeps the registry
 //! poll from installing the app again.
@@ -41,7 +46,12 @@ enum Grant {
     NotRemoved(String),
 }
 
-pub(crate) fn remove(app: &str, home: &Path, delete_data: bool) -> Result<Value, String> {
+pub(crate) fn remove(
+    app: &str,
+    home: &Path,
+    delete_data: bool,
+    post_install_stopped: bool,
+) -> Result<Value, String> {
     let root = managed::app_root(app)?;
     refuse_root_symlink(&root)?;
     if !installed(&root) && !has_artifacts(&root) {
@@ -55,7 +65,10 @@ pub(crate) fn remove(app: &str, home: &Path, delete_data: bool) -> Result<Value,
     }
     let strict = installed(&root);
     let held = collect(&root, app, strict)?;
-    block_services(app, &held)?;
+    let covered = service_steps(&held);
+    if !covered.is_empty() && !post_install_stopped {
+        return Err(refusal(app, &covered));
+    }
     let data = data_state(&root, delete_data)?;
     refuse_odd_files(&root)?;
     let commands = command_set(&held);
@@ -63,7 +76,13 @@ pub(crate) fn remove(app: &str, home: &Path, delete_data: bool) -> Result<Value,
     let grant = drop_grant(app, home)?;
     let removed = files::unlink_commands(app, &root, &commands)?;
     files::delete_tree(&root, data)?;
-    Ok(report(app, grant, data, &removed))
+    let mut body = report(app, grant, data, &removed);
+    body["post_install_stopped"] = json!(post_install_stopped);
+    body["post_install_steps_covered"] = json!(covered
+        .iter()
+        .map(|(sha, steps)| json!({"sha": sha, "steps": steps}))
+        .collect::<Vec<_>>());
+    Ok(body)
 }
 
 fn installed(root: &Path) -> bool {
@@ -276,8 +295,9 @@ fn consider(
     Ok(())
 }
 
-fn block_services(app: &str, held: &[Held]) -> Result<(), String> {
-    let mut lines = Vec::new();
+/// The post_install steps of each version that ran them: (sha, steps as argv text).
+fn service_steps(held: &[Held]) -> Vec<(String, Vec<String>)> {
+    let mut found = Vec::new();
     for item in held {
         let inactive = item
             .receipt
@@ -295,17 +315,21 @@ fn block_services(app: &str, held: &[Held]) -> Result<(), String> {
             .post_install
             .iter()
             .map(|step| step.argv.join(" "))
-            .collect::<Vec<_>>()
-            .join("; ");
-        lines.push(format!("  {sha} {steps}"));
+            .collect();
+        found.push((sha.to_string(), steps));
     }
-    if lines.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "app '{app}' was not removed. These versions have post_install steps, and the manifest has no uninstall step:\n{}\nStop what those steps left running. This command will not remove the app while those steps remain.",
-        lines.join("\n")
-    ))
+    found
+}
+
+fn refusal(app: &str, covered: &[(String, Vec<String>)]) -> String {
+    let lines = covered
+        .iter()
+        .map(|(sha, steps)| format!("  {sha} {}", steps.join("; ")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "app '{app}' was not removed. These versions have post_install steps, and the manifest has no uninstall step:\n{lines}\nStop what those steps left running. This command will not remove the app while those steps remain. When they are stopped, run `lastdb app remove {app} --post-install-stopped`. The flag is your statement that they are stopped; the command does not check it."
+    )
 }
 
 fn command_set(held: &[Held]) -> BTreeSet<String> {

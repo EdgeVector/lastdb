@@ -853,7 +853,14 @@ directly.
   runs after activation. The receipt does not record what those steps started.
   Remove refuses an app when a retained version that was not installed with
   `--inactive` has `post_install` steps. The error names each such version and
-  the step's argv, and the app stays installed. An `--inactive` install did
+  the step's argv, and the app stays installed. The owner can state that
+  those steps' services are stopped with `lastdb app remove <app>
+  --post-install-stopped` (Tom, 2026-12-02). The command does not check the
+  statement, and it does not run or guess a stop command. With the flag the
+  removal is the same as for any other app. The result carries
+  `post_install_stopped` and `post_install_steps_covered`, the sha and the
+  step argv of each version the statement covered. The manifest still has no
+  uninstall step. An `--inactive` install did
   not run `post_install`, so those steps do not block removal. `prepare` runs
   inside the source tree and is not treated as a service step.
 - The declaration exists to record which app uses which schema (Tom,
