@@ -1,11 +1,8 @@
 # Cloud API (ExeMem): one contract
 
-Status: design for review (2026-11-19). Not the live contract yet.
-When this document and `docs/designs/cloud-api.openapi.json` differ, the
-OpenAPI file wins for paths, auth, and error shapes.
-
-Companion: `docs/designs/relay-protocol.md` (open relay). No dual paths,
-fallback, migration, or unit tests.
+Status: archived design note (2026-11-19). Not the live contract; the live relay
+wire contract is defined in the `relay_protocol` crate and generated to
+`docs/designs/relay-protocol.openapi.json` (behavior in `docs/designs/relay-protocol.md`).
 
 Tom (2026-11-19): action-based interface. Node Ed25519 key is identity.
 Every change carries a **writer signature**. Cloud/relay stays blind to

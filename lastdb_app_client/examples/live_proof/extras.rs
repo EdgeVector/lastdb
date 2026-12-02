@@ -132,7 +132,7 @@ pub fn retries(client: &Client) -> Result<(), String> {
         absent == 1 && refused.is_err_and(|error| error.is_schema_absent()),
         "a real schema_absent refusal is returned at once: one run",
     )?;
-    let items = vec![Answer::Error(busy_api(200, "enrolling", None))];
+    let items = vec![Answer::Error(busy_api(200, "upgrading", None))];
     check(
         fail_on_busy(items).is_err_and(|error| error.is_busy())
             && fail_on_busy(
