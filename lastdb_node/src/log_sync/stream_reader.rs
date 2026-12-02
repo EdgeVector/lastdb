@@ -66,6 +66,10 @@ impl StreamReader {
         self.buffered.pop_front()
     }
 
+    pub(super) fn front_entry(&self) -> Option<&SignedEntry> {
+        self.buffered.front()
+    }
+
     pub(super) async fn fill(
         &mut self,
         database: &str,
