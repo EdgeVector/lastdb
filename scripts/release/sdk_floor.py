@@ -5,10 +5,10 @@ import json
 import os
 from pathlib import Path
 
-from nightly_package import TARGET, digest, document
+from nightly_package import digest, document
 from nightly_probe import download_sdk_input, package_sdks, prepare_consumer, prove_sdk_consumer
 
-NODE_ASSET = f"lastdb-{TARGET}"
+NODE_ASSET = "lastdb-aarch64-apple-darwin"
 # v0.23.65 starts the stable API 52 series. v0.23.64 reports API 51.
 FLOOR_API = 52
 FLOOR_NODE = "0.23.65"

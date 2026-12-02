@@ -39,8 +39,8 @@ def guide_block(heading, language, count):
     return blocks
 
 
-def shell(directory, commands):
-    return run(directory, "bash", "-eu", "-o", "pipefail", "-c", commands)
+def shell(directory, commands, *, expected=0):
+    return run(directory, "bash", "-eu", "-o", "pipefail", "-c", commands, expected=expected)
 
 
 def edit_schema(source):
@@ -107,6 +107,14 @@ def local_catalog(directory, listing):
 
 def preview(source, rev):
     commands = guide_block("## Publish a release", "sh", 4)[0]
+    dirty = source / ".uncommitted"
+    dirty.touch()
+    try:
+        rejected = json.loads(shell(source, commands, expected=1))
+        require(not rejected["ok"] and rejected["stage"] == "declaration"
+                and "clean git checkout" in rejected["error"], "the dry run accepted a dirty checkout")
+    finally:
+        dirty.unlink()
     report = json.loads(shell(source, commands))
     require(report["ok"] and report["listing"]["sha"] == rev, "the dry run named a different source")
     require(report["install"]["links"][0] == {"source": f"bin/{APP}", "command": APP},

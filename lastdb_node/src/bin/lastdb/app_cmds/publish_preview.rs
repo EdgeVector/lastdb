@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 fn validate(home: &Path, args: &PublishArgs) -> Result<Value, (&'static str, String)> {
+    if !matches!(args.env.as_deref(), None | Some("dev" | "prod")) {
+        return Err(("declaration", "--env must be dev or prod".into()));
+    }
     let listing = publish_payload(home, args).map_err(|error| ("declaration", error))?;
     let manifest = args
         .manifest
