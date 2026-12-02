@@ -112,8 +112,8 @@ fn writes_and_reads(client: &Client) -> Result<Vec<String>, String> {
         "a read by key returns the record and its revision",
     )?;
     check(
-        matches!(&missing, Answer::Error(error) if error.code == "not_found"),
-        "a read of a missing key is an item answer with the code not_found",
+        matches!(&missing, Answer::Records(page) if page.records.is_empty()),
+        "a read of a missing key is an empty page",
     )?;
     Ok(revisions)
 }
