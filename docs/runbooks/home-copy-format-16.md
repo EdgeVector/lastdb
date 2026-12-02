@@ -94,38 +94,53 @@ guard and load-collector (host-ops), ops-terminal (`server.ts:407`), `lastdb-dev
 situations, lastdb-disk, lastgit, safe-upgrade script) stay broken. Also update the docs and instructions
 the audit lists (`~/.claude/CLAUDE.md`, `config/unified-failure-review.toml:1403`).
 
-## Cloud: what the new home does on first start (PROVEN on CI, and it is a blocker)
+## Cloud: the old backup is cleared first (PROVEN on the Exemem DEV relay)
 
-The proof is `home_copy_proof.py`, part C (the `upgrade` job): the owner's build backs up a home to the reference
-relay (a snapshot and a tail, old sealing), the data is copied to a new home with the same identity, and the build
-under test starts on it with the same relay and account. Observed (run 46760762903, log lines `C1` to `C6`):
+Observed on CI (`home_copy_proof.py` part C, run 46760762903): a new home with the same identity, started with the
+relay and the account while the old backup is still on the relay, is refused its first snapshot (`cannot publish an
+initial snapshot: the relay already holds device streams for this personal database`, `snapshot_entry.rs`
+`require_empty_for_first`), marks the database behind (`restore-pending`), and a restore from the phrase fails
+(`log/read` 410 `trimmed`). No relay route removes the old streams (`log.trim` leaves stream heads, `lastdb backup
+reclaim` drops files). The relay code of exemem-infra has no `manage/delete` route and writes no tombstone for a
+database id: the old backup is only rows of one DynamoDB partition and objects under one B2 prefix.
 
-- The new node starts and serves at once (0.2 s) and its records equal the old node's.
-- It does not replay the old streams and it does not refuse to start. It marks the database behind
-  (`catch_up` phase `behind`: "the relay holds no snapshot of this database", because the old snapshot is on the
-  old snapshot stream) and keeps that mark.
-- It never uploads. Its status error is: `cannot publish an initial snapshot: the relay already holds device
-  streams for this personal database` (`snapshot_entry.rs`, `require_empty_for_first`). Spool head 0, acknowledged 0,
-  `snapshot_required` true, after 60 s and again on every turn.
-- The old backup on the relay is left as it was (same streams). A restore from the phrase alone fails with
-  `relay log/read HTTP 410 Gone trimmed`: the relay holds only the old-sealed backup, none of the new home.
+The fix is a one-time operator command in the private repo EdgeVector/exemem-infra,
+`scripts/deploy/clear_personal_database_backup.py` (PR on that repo). It removes every row and every object version of
+ONE database id of ONE account, releases the bytes those rows were charged for, writes no marker, and touches no other
+database or account row. `home_copy_clear_proof.py` (this branch) proves the whole sequence on the DEV relay with
+a throwaway account and synthetic data, on a macOS arm64 machine with DEV AWS access and scratch homes
+(`--order clear-first` is the order of the day; `--order refuse-first` shows what happens if the new home met the old
+backup before the clear).
 
-So with the old backup present, the new home cannot back itself up. The first-snapshot guard counts the old
-device and snapshot streams as data. No call a node or this repo offers removes them: `log.trim` leaves the stream
-heads, `lastdb backup reclaim` drops files, and ExeMem `manage/delete` erases the logs but tombstones the database
-id, which is derived from the same identity. What is missing is one of: (a) an ExeMem/relay operation that erases
-the old streams of this database and lets the same id be used again, or (b) a product change that lets the first
-snapshot go over streams this node cannot open. Neither exists. The runbook cannot be run to the end until the
-owner picks one; steps 1 to 11 are not affected (the new home works with no relay).
+On the day, order of step 12 (the new home is NOT connected to the relay until the clear is done):
 
-When a way exists and the new home publishes, the sweep drops every relay file the new snapshot and later
-entries do not name: the old backup is then gone from the relay. The fallback is the old home folder
-(`$OLD-f15`) and the scratch restore of step 1. Do not delete `$OLD-f15` before the new home's first snapshot is
-published and a restore of it matches (step 12).
+1. New home stopped (step 9 done), `lastdb backup connect` not yet run on it. The old home may run or not.
+2. Ids, no secret: the database id is the default database of the old or new home (`lastdb status`, the line
+   `Database <64 hex> (default)`; the same id on both homes). The account id: `lastdb cloud payment status --json`
+   on the old home (`account_id`, 32 hex).
+3. PROD credentials of the Exemem AWS account (the operator user or role that can read the NativeBackup function
+   configuration and its B2 secret, and write the mutation-log and billing tables), in `us-east-1`.
+4. Dry run (read-only, counts only): `python3 scripts/deploy/clear_personal_database_backup.py --env prod
+   --account $ACCOUNT --database $DATABASE`. It prints `streams: N` and `objects: M`.
+5. Apply, with exactly those numbers: `... --apply --i-am-the-coordinator-and-the-owner-approved
+   --expect-streams N --expect-objects M`. It ends with `verified: no row and no object of the database remains`.
+   Run it again (same line): `nothing to clear`, exit 0.
+6. `lastdb backup connect --existing --env prod --api-key-stdin --expected-user-hash $ACCOUNT` on the new home, start
+   it with the relay. It publishes birth and its first snapshot by itself (DEV: 20 to 36 s for 1 to 7 MB). Read
+   `lastdb status` (`Cloud sync: connected`, `Snapshot:` a time), restore on a scratch home with
+   `lastdb backup restore --recovery-phrase-stdin --into <dir>` and compare counts (`home_copy.py verify`).
+
+If the new home already met the old backup (it is marked behind and the status error names the refused snapshot):
+stop its node, run steps 4 and 5, remove the mark `<home>/log-sync/<database id>/restore-pending` (a local file of
+the new home), start the node, and run `lastdb backup snapshot --wait` (the node no longer asks for its first snapshot
+by itself after the mark is gone: `snapshot_required` is false, spool 0 of 0).
+
+Irreversible: the old backup is gone from the relay. The old home folder `$OLD-f15` stays; do not delete it until the
+new home's first snapshot is published and a scratch restore of it matches (step 12).
 
 ## To decide (owner), before the day
 
-1. Cloud (blocker, proven above): how the old streams of the default database leave the relay, or the first-snapshot guard changes.
+1. Cloud: the clear command above runs once on PROD on the day, by the coordinator (owner approved 2026-12-01).
 2. The day, and who stops the writers (step 7).
 3. `FILES` stays forever (records name those paths); where it lives.
 4. Schema retention (TTL) and write times restart for copied records.
