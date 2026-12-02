@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refuse a breaking change to the relay contract.
 
-docs/designs/relay-protocol.openapi.json is generated from the relay_protocol crate (the
+contracts/snapshots/exemem-relay.openapi.json is generated from the relay_protocol crate (the
 `relay_contract` job checks that first). This compares the base commit's file with the
 generated one using a pinned oasdiff and fails on any change it rates WARN or ERR: within
 protocol 1 a change may only add. The label `relay-contract-break-approved` lets a reviewed
@@ -24,15 +24,19 @@ import sys
 import tempfile
 from pathlib import Path
 
-CONTRACT = "docs/designs/relay-protocol.openapi.json"
+CONTRACT = "contracts/snapshots/exemem-relay.openapi.json"
+LEGACY_CONTRACT = "docs/designs/relay-protocol.openapi.json"
 GENERATED_MARK = "Generated from the relay_protocol crate"
 
 
 def base_file(base: str) -> str | None:
-    shown = subprocess.run(
-        ["git", "show", f"{base}:{CONTRACT}"], capture_output=True, text=True, check=False
-    )
-    return shown.stdout if shown.returncode == 0 else None
+    for path in (CONTRACT, LEGACY_CONTRACT):
+        shown = subprocess.run(
+            ["git", "show", f"{base}:{path}"], capture_output=True, text=True, check=False
+        )
+        if shown.returncode == 0:
+            return shown.stdout
+    return None
 
 
 def revision_of(document: dict) -> tuple[str, int] | None:

@@ -263,6 +263,31 @@
           }
         ]
       },
+      "DeviceHead": {
+        "description": "Per-device tip cited in a `heads` entry.",
+        "properties": {
+          "device_id": {
+            "$ref": "#/components/schemas/Hex32",
+            "description": "Device id of the tip stream (same publisher node)."
+          },
+          "entry_hash": {
+            "$ref": "#/components/schemas/Hex32",
+            "description": "Tip entry hash."
+          },
+          "writer_seq": {
+            "description": "Tip writer_seq.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device_id",
+          "writer_seq",
+          "entry_hash"
+        ],
+        "type": "object"
+      },
       "ErrorAnswer": {
         "description": "The body of every answer other than 200.",
         "properties": {
@@ -363,11 +388,6 @@
             "const": "unavailable",
             "description": "500: an unknown or provider failure; retry.",
             "type": "string"
-          },
-          {
-            "const": "unknown",
-            "description": "A code this build does not know. Never sent.",
-            "type": "string"
           }
         ]
       },
@@ -456,6 +476,46 @@
         ],
         "type": "object"
       },
+      "Grantee": {
+        "description": "Public read (`any`) or a 64-character lowercase hex member node key.",
+        "pattern": "^(any|[0-9a-f]{64})$",
+        "type": "string"
+      },
+      "Hex32": {
+        "description": "32 bytes encoded as 64 lowercase hexadecimal characters.",
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+      },
+      "IncorporatedFrom": {
+        "description": "Publisher incorporation of a proposal.",
+        "properties": {
+          "device_id": {
+            "$ref": "#/components/schemas/Hex32",
+            "description": "Proposal device id."
+          },
+          "node_key": {
+            "$ref": "#/components/schemas/Hex32",
+            "description": "Proposal writer node key."
+          },
+          "signature_sha256": {
+            "$ref": "#/components/schemas/Hex32",
+            "description": "SHA-256 of the proposal signature raw bytes."
+          },
+          "writer_seq": {
+            "description": "Proposal writer_seq.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node_key",
+          "device_id",
+          "writer_seq",
+          "signature_sha256"
+        ],
+        "type": "object"
+      },
       "LogAppendAnswer": {
         "description": "The answer to a `log.append`, counted in entries.",
         "properties": {
@@ -485,7 +545,9 @@
           },
           "entries": {
             "description": "Signed entries, each the JSON of a `mutation_log::SignedEntry`, in stream order.",
-            "items": true,
+            "items": {
+              "$ref": "#/components/schemas/SignedEntry"
+            },
             "type": [
               "array",
               "null"
@@ -674,6 +736,24 @@
         ],
         "type": "object"
       },
+      "MutationFileRef": {
+        "description": "File attachment on a data entry.",
+        "properties": {
+          "file_handle": {
+            "description": "Opaque file handle (1..=256 UTF-8 bytes).",
+            "type": "string"
+          },
+          "sha256": {
+            "$ref": "#/components/schemas/Hex32",
+            "description": "SHA-256 of committed file bytes."
+          }
+        },
+        "required": [
+          "file_handle",
+          "sha256"
+        ],
+        "type": "object"
+      },
       "ReadItem": {
         "anyOf": [
           {
@@ -690,10 +770,44 @@
             "type": "object"
           },
           {
+            "$ref": "#/components/schemas/SignedEntry",
             "description": "One signed entry, the JSON of a `mutation_log::SignedEntry`."
           }
         ],
         "description": "One item of a `log.read` page."
+      },
+      "RelayUrl": {
+        "description": "One relay URL object (OpenAPI).",
+        "properties": {
+          "url": {
+            "description": "Relay base URL.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "Role": {
+        "description": "Grant role (OpenAPI `GrantRole`), weakest first: the derived order is strength.",
+        "oneOf": [
+          {
+            "const": "read",
+            "description": "Read-only.",
+            "type": "string"
+          },
+          {
+            "const": "submit",
+            "description": "May submit proposals; the publisher accepts creates and changes to\nrecords the member created.",
+            "type": "string"
+          },
+          {
+            "const": "write",
+            "description": "May submit proposals; the publisher accepts a change to any record.",
+            "type": "string"
+          }
+        ]
       },
       "SegmentAppend": {
         "additionalProperties": false,
@@ -809,6 +923,880 @@
         ],
         "type": "object"
       },
+      "SignedEntry": {
+        "description": "Full signed entry (OpenAPI `SignedEntry` oneOf).",
+        "oneOf": [
+          {
+            "description": "Birth.",
+            "properties": {
+              "authored_at_ms": {
+                "description": "Wall clock of the write, in milliseconds. Display only.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "birth_signature": {
+                "description": "Db-key signature over `owner ‖ db_salt` (base64url 86).",
+                "type": "string"
+              },
+              "database_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Self-certifying database id."
+              },
+              "db_salt": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Database salt (hex)."
+              },
+              "device_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Device stream id."
+              },
+              "kind": {
+                "const": "birth",
+                "type": "string"
+              },
+              "lamport": {
+                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "namespace": {
+                "description": "Const namespace `\"birth\"`.",
+                "type": "string"
+              },
+              "node_key": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Writer Ed25519 public key."
+              },
+              "owner": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Owner node key (from birth)."
+              },
+              "prev_hash": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
+              },
+              "seen_heads": {
+                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
+                "items": {
+                  "$ref": "#/components/schemas/Hex32"
+                },
+                "type": "array"
+              },
+              "signature": {
+                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
+                "type": "string"
+              },
+              "writer_seq": {
+                "description": "Gapless sequence within the stream (≥ 1).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "database_id",
+              "node_key",
+              "device_id",
+              "writer_seq",
+              "prev_hash",
+              "authored_at_ms",
+              "lamport",
+              "seen_heads",
+              "signature",
+              "namespace",
+              "owner",
+              "db_salt",
+              "birth_signature"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Data mutation.",
+            "properties": {
+              "authored_at_ms": {
+                "description": "Wall clock of the write, in milliseconds. Display only.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "database_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Self-certifying database id."
+              },
+              "device_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Device stream id."
+              },
+              "file": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MutationFileRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Optional file ref."
+              },
+              "grant_at_device": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Hex32"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Grant device binding. Rejected on a proposal and unused on direct entries."
+              },
+              "grant_at_seq": {
+                "description": "Grant seq binding. Rejected on a proposal and unused on direct entries.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "incorporated_from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/IncorporatedFrom"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Optional incorporation of a proposal."
+              },
+              "kind": {
+                "const": "data",
+                "type": "string"
+              },
+              "lamport": {
+                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "namespace": {
+                "description": "Application namespace (1..=128).",
+                "type": "string"
+              },
+              "node_key": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Writer Ed25519 public key."
+              },
+              "payload_b64": {
+                "description": "Payload bytes (wire `payload_b64`); see [`crate::payload`].",
+                "type": "string"
+              },
+              "prev_hash": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
+              },
+              "seen_heads": {
+                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
+                "items": {
+                  "$ref": "#/components/schemas/Hex32"
+                },
+                "type": "array"
+              },
+              "signature": {
+                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
+                "type": "string"
+              },
+              "stream": {
+                "$ref": "#/components/schemas/StreamKind",
+                "description": "Direct vs proposal."
+              },
+              "writer_seq": {
+                "description": "Gapless sequence within the stream (≥ 1).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "database_id",
+              "node_key",
+              "device_id",
+              "writer_seq",
+              "prev_hash",
+              "authored_at_ms",
+              "lamport",
+              "seen_heads",
+              "signature",
+              "stream",
+              "namespace",
+              "payload_b64"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Multi-change bundle.",
+            "properties": {
+              "authored_at_ms": {
+                "description": "Wall clock of the write, in milliseconds. Display only.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "blob_sha256": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "SHA-256 of encrypted bundle blob bytes."
+              },
+              "blob_size": {
+                "description": "Encrypted blob length in bytes.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "change_count": {
+                "description": "Inner direct data changes (must match decrypted body).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "database_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Self-certifying database id."
+              },
+              "device_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Device stream id."
+              },
+              "grant_at_device": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Hex32"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Grant device binding. Bundles are the publisher's, so this is absent."
+              },
+              "grant_at_seq": {
+                "description": "Grant seq binding. Bundles are the publisher's, so this is absent.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "bundle",
+                "type": "string"
+              },
+              "lamport": {
+                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "namespace": {
+                "description": "Const namespace `\"bundle\"`.",
+                "type": "string"
+              },
+              "node_key": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Writer Ed25519 public key."
+              },
+              "prev_hash": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
+              },
+              "seen_heads": {
+                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
+                "items": {
+                  "$ref": "#/components/schemas/Hex32"
+                },
+                "type": "array"
+              },
+              "signature": {
+                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
+                "type": "string"
+              },
+              "writer_seq": {
+                "description": "Gapless sequence within the stream (≥ 1).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "database_id",
+              "node_key",
+              "device_id",
+              "writer_seq",
+              "prev_hash",
+              "authored_at_ms",
+              "lamport",
+              "seen_heads",
+              "signature",
+              "namespace",
+              "blob_sha256",
+              "blob_size",
+              "change_count"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Grant.",
+            "properties": {
+              "authored_at_ms": {
+                "description": "Wall clock of the write, in milliseconds. Display only.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "database_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Self-certifying database id."
+              },
+              "device_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Device stream id."
+              },
+              "grantee": {
+                "$ref": "#/components/schemas/Grantee",
+                "description": "Grantee (`any` or member key)."
+              },
+              "kind": {
+                "const": "grant",
+                "type": "string"
+              },
+              "lamport": {
+                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "namespace": {
+                "description": "Const namespace `\"grant\"`.",
+                "type": "string"
+              },
+              "node_key": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Writer Ed25519 public key."
+              },
+              "prev_hash": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
+              },
+              "renew_until_ms": {
+                "description": "Renew-until: the owner's intent, in milliseconds since the epoch. An owner\ndevice renews the grant while this is ahead; removing a member sets it to\nnow. Nothing enforces it; only `until_ms` counts. Absent: the grant carries\nno renewal intent, and its signed bytes are those of a grant without it.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "role": {
+                "$ref": "#/components/schemas/Role",
+                "description": "Role granted. Grants only add: the grantee holds the strongest role in force."
+              },
+              "seen_heads": {
+                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
+                "items": {
+                  "$ref": "#/components/schemas/Hex32"
+                },
+                "type": "array"
+              },
+              "signature": {
+                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
+                "type": "string"
+              },
+              "until_ms": {
+                "description": "The grant end: milliseconds since the epoch (exclusive). Every grant has\none; a grant without it does not decode. A relay stops serving the\ngrantee at this time by its own clock. Renewal is a later grant.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "writer_seq": {
+                "description": "Gapless sequence within the stream (≥ 1).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "database_id",
+              "node_key",
+              "device_id",
+              "writer_seq",
+              "prev_hash",
+              "authored_at_ms",
+              "lamport",
+              "seen_heads",
+              "signature",
+              "namespace",
+              "grantee",
+              "role",
+              "until_ms"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Schema declaration.",
+            "properties": {
+              "authored_at_ms": {
+                "description": "Wall clock of the write, in milliseconds. Display only.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "database_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Self-certifying database id."
+              },
+              "definition_b64": {
+                "description": "UTF-8 JSON schema definition (wire `definition_b64`).",
+                "type": "string"
+              },
+              "device_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Device stream id."
+              },
+              "kind": {
+                "const": "schema",
+                "type": "string"
+              },
+              "lamport": {
+                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "namespace": {
+                "description": "FoldDB schema name (history namespace).",
+                "type": "string"
+              },
+              "node_key": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Writer Ed25519 public key."
+              },
+              "prev_hash": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
+              },
+              "seen_heads": {
+                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
+                "items": {
+                  "$ref": "#/components/schemas/Hex32"
+                },
+                "type": "array"
+              },
+              "signature": {
+                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
+                "type": "string"
+              },
+              "writer_seq": {
+                "description": "Gapless sequence within the stream (≥ 1).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "database_id",
+              "node_key",
+              "device_id",
+              "writer_seq",
+              "prev_hash",
+              "authored_at_ms",
+              "lamport",
+              "seen_heads",
+              "signature",
+              "namespace",
+              "definition_b64"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Blob delete.",
+            "properties": {
+              "authored_at_ms": {
+                "description": "Wall clock of the write, in milliseconds. Display only.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "database_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Self-certifying database id."
+              },
+              "device_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Device stream id."
+              },
+              "kind": {
+                "const": "blob_delete",
+                "type": "string"
+              },
+              "lamport": {
+                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "namespace": {
+                "description": "Const namespace `\"blob_delete\"`.",
+                "type": "string"
+              },
+              "node_key": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Writer Ed25519 public key."
+              },
+              "prev_hash": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
+              },
+              "seen_heads": {
+                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
+                "items": {
+                  "$ref": "#/components/schemas/Hex32"
+                },
+                "type": "array"
+              },
+              "sha256": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Blob content hash."
+              },
+              "signature": {
+                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
+                "type": "string"
+              },
+              "writer_seq": {
+                "description": "Gapless sequence within the stream (≥ 1).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "database_id",
+              "node_key",
+              "device_id",
+              "writer_seq",
+              "prev_hash",
+              "authored_at_ms",
+              "lamport",
+              "seen_heads",
+              "signature",
+              "namespace",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Heads.",
+            "properties": {
+              "authored_at_ms": {
+                "description": "Wall clock of the write, in milliseconds. Display only.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "database_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Self-certifying database id."
+              },
+              "device_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Device stream id."
+              },
+              "kind": {
+                "const": "heads",
+                "type": "string"
+              },
+              "lamport": {
+                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "namespace": {
+                "description": "Const namespace `\"heads\"`.",
+                "type": "string"
+              },
+              "node_key": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Writer Ed25519 public key."
+              },
+              "prev_hash": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
+              },
+              "publisher_heads": {
+                "description": "Publisher tip vector.",
+                "items": {
+                  "$ref": "#/components/schemas/DeviceHead"
+                },
+                "type": "array"
+              },
+              "seen_heads": {
+                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
+                "items": {
+                  "$ref": "#/components/schemas/Hex32"
+                },
+                "type": "array"
+              },
+              "signature": {
+                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
+                "type": "string"
+              },
+              "writer_seq": {
+                "description": "Gapless sequence within the stream (≥ 1).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "database_id",
+              "node_key",
+              "device_id",
+              "writer_seq",
+              "prev_hash",
+              "authored_at_ms",
+              "lamport",
+              "seen_heads",
+              "signature",
+              "namespace",
+              "publisher_heads"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Relays.",
+            "properties": {
+              "authored_at_ms": {
+                "description": "Wall clock of the write, in milliseconds. Display only.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "database_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Self-certifying database id."
+              },
+              "device_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Device stream id."
+              },
+              "kind": {
+                "const": "relays",
+                "type": "string"
+              },
+              "lamport": {
+                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "namespace": {
+                "description": "Const namespace `\"relays\"`.",
+                "type": "string"
+              },
+              "node_key": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Writer Ed25519 public key."
+              },
+              "prev_hash": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
+              },
+              "relays": {
+                "description": "Relay URLs.",
+                "items": {
+                  "$ref": "#/components/schemas/RelayUrl"
+                },
+                "type": "array"
+              },
+              "seen_heads": {
+                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
+                "items": {
+                  "$ref": "#/components/schemas/Hex32"
+                },
+                "type": "array"
+              },
+              "signature": {
+                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
+                "type": "string"
+              },
+              "writer_seq": {
+                "description": "Gapless sequence within the stream (≥ 1).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "database_id",
+              "node_key",
+              "device_id",
+              "writer_seq",
+              "prev_hash",
+              "authored_at_ms",
+              "lamport",
+              "seen_heads",
+              "signature",
+              "namespace",
+              "relays"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Snapshot.",
+            "properties": {
+              "authored_at_ms": {
+                "description": "Wall clock of the write, in milliseconds. Display only.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "database_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Self-certifying database id."
+              },
+              "device_id": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Device stream id."
+              },
+              "kind": {
+                "const": "snapshot",
+                "type": "string"
+              },
+              "lamport": {
+                "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "manifest_bytes": {
+                "description": "Length of the manifest blob in bytes.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "manifest_sha256": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "SHA-256 of the manifest blob."
+              },
+              "namespace": {
+                "description": "Const namespace `\"snapshot\"`.",
+                "type": "string"
+              },
+              "node_key": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Writer Ed25519 public key."
+              },
+              "prev_hash": {
+                "$ref": "#/components/schemas/Hex32",
+                "description": "Previous entry hash in this stream (zeros when `writer_seq == 1`)."
+              },
+              "seen_heads": {
+                "description": "Entry hashes this entry depends on (sorted ascending on the wire).",
+                "items": {
+                  "$ref": "#/components/schemas/Hex32"
+                },
+                "type": "array"
+              },
+              "signature": {
+                "description": "Ed25519 signature over `signed_bytes`, base64url no-pad (86 chars).",
+                "type": "string"
+              },
+              "through": {
+                "description": "The stream positions the snapshot covers, ascending by signer and device id. A\nreader of the snapshot reads each stream after its position.",
+                "items": {
+                  "$ref": "#/components/schemas/SnapshotThrough"
+                },
+                "type": "array"
+              },
+              "writer_seq": {
+                "description": "Gapless sequence within the stream (≥ 1).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "database_id",
+              "node_key",
+              "device_id",
+              "writer_seq",
+              "prev_hash",
+              "authored_at_ms",
+              "lamport",
+              "seen_heads",
+              "signature",
+              "namespace",
+              "manifest_sha256",
+              "manifest_bytes",
+              "through"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "SnapshotThrough": {
+        "description": "One stream position a snapshot covers.",
+        "properties": {
+          "device_id": {
+            "$ref": "#/components/schemas/Hex32",
+            "description": "Device id of the stream."
+          },
+          "entry_hash": {
+            "$ref": "#/components/schemas/Hex32",
+            "description": "Hash of that entry."
+          },
+          "order": {
+            "description": "Order value (`lamport`) of that entry.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "writer_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hex32"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Signer of this stream. Omitted for a stream signed by the snapshot publisher."
+          },
+          "writer_seq": {
+            "description": "Last `writer_seq` of that stream that the snapshot holds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device_id",
+          "writer_seq",
+          "entry_hash",
+          "order"
+        ],
+        "type": "object"
+      },
       "StreamHead": {
         "description": "One device stream and its contiguous head.",
         "properties": {
@@ -840,6 +1828,21 @@
           "head_hash"
         ],
         "type": "object"
+      },
+      "StreamKind": {
+        "description": "Data stream flag: direct mutation vs proposal.",
+        "oneOf": [
+          {
+            "const": "direct",
+            "description": "Applied content (publisher or granted write).",
+            "type": "string"
+          },
+          {
+            "const": "proposal",
+            "description": "Proposal; content only after publisher incorporation.",
+            "type": "string"
+          }
+        ]
       },
       "StreamPosition": {
         "additionalProperties": false,
@@ -900,9 +1903,9 @@
     }
   },
   "info": {
-    "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types. Behavior: docs/designs/relay-protocol.md.",
+    "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md.",
     "title": "LastDB relay protocol",
-    "version": "1.3"
+    "version": "1.4"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -915,6 +1918,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
+              "const": "1",
               "type": "string"
             }
           },
@@ -923,6 +1927,7 @@
             "name": "X-LastDB-Node-Key",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -931,6 +1936,7 @@
             "name": "X-LastDB-Database-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -939,6 +1945,7 @@
             "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -947,6 +1954,7 @@
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
+              "pattern": "^[0-9]+$",
               "type": "string"
             }
           },
@@ -955,6 +1963,7 @@
             "name": "X-LastDB-Nonce",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -963,6 +1972,7 @@
             "name": "X-LastDB-Signature",
             "required": true,
             "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
               "type": "string"
             }
           }
@@ -1171,6 +2181,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
+              "const": "1",
               "type": "string"
             }
           },
@@ -1179,6 +2190,7 @@
             "name": "X-LastDB-Node-Key",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1187,6 +2199,7 @@
             "name": "X-LastDB-Database-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1195,6 +2208,7 @@
             "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1203,6 +2217,7 @@
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
+              "pattern": "^[0-9]+$",
               "type": "string"
             }
           },
@@ -1211,6 +2226,7 @@
             "name": "X-LastDB-Nonce",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1219,6 +2235,7 @@
             "name": "X-LastDB-Signature",
             "required": true,
             "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
               "type": "string"
             }
           }
@@ -1407,6 +2424,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
+              "const": "1",
               "type": "string"
             }
           },
@@ -1415,6 +2433,7 @@
             "name": "X-LastDB-Node-Key",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1423,6 +2442,7 @@
             "name": "X-LastDB-Database-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1431,6 +2451,7 @@
             "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1439,6 +2460,7 @@
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
+              "pattern": "^[0-9]+$",
               "type": "string"
             }
           },
@@ -1447,6 +2469,7 @@
             "name": "X-LastDB-Nonce",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1455,6 +2478,7 @@
             "name": "X-LastDB-Signature",
             "required": true,
             "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
               "type": "string"
             }
           }
@@ -1623,6 +2647,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
+              "const": "1",
               "type": "string"
             }
           },
@@ -1631,6 +2656,7 @@
             "name": "X-LastDB-Node-Key",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1639,6 +2665,7 @@
             "name": "X-LastDB-Database-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1647,6 +2674,7 @@
             "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1655,6 +2683,7 @@
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
+              "pattern": "^[0-9]+$",
               "type": "string"
             }
           },
@@ -1663,6 +2692,7 @@
             "name": "X-LastDB-Nonce",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1671,6 +2701,7 @@
             "name": "X-LastDB-Signature",
             "required": true,
             "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
               "type": "string"
             }
           }
@@ -1879,6 +2910,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
+              "const": "1",
               "type": "string"
             }
           },
@@ -1887,6 +2919,7 @@
             "name": "X-LastDB-Node-Key",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1895,6 +2928,7 @@
             "name": "X-LastDB-Database-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1903,6 +2937,7 @@
             "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1911,6 +2946,7 @@
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
+              "pattern": "^[0-9]+$",
               "type": "string"
             }
           },
@@ -1919,6 +2955,7 @@
             "name": "X-LastDB-Nonce",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -1927,6 +2964,7 @@
             "name": "X-LastDB-Signature",
             "required": true,
             "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
               "type": "string"
             }
           }
@@ -2135,6 +3173,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
+              "const": "1",
               "type": "string"
             }
           },
@@ -2143,6 +3182,7 @@
             "name": "X-LastDB-Node-Key",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2151,6 +3191,7 @@
             "name": "X-LastDB-Database-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2159,6 +3200,7 @@
             "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2167,6 +3209,7 @@
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
+              "pattern": "^[0-9]+$",
               "type": "string"
             }
           },
@@ -2175,6 +3218,7 @@
             "name": "X-LastDB-Nonce",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2183,6 +3227,7 @@
             "name": "X-LastDB-Signature",
             "required": true,
             "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
               "type": "string"
             }
           }
@@ -2391,6 +3436,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
+              "const": "1",
               "type": "string"
             }
           },
@@ -2399,6 +3445,7 @@
             "name": "X-LastDB-Node-Key",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2407,6 +3454,7 @@
             "name": "X-LastDB-Database-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2415,6 +3463,7 @@
             "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2423,6 +3472,7 @@
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
+              "pattern": "^[0-9]+$",
               "type": "string"
             }
           },
@@ -2431,6 +3481,7 @@
             "name": "X-LastDB-Nonce",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2439,6 +3490,7 @@
             "name": "X-LastDB-Signature",
             "required": true,
             "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
               "type": "string"
             }
           }
@@ -2607,6 +3659,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
+              "const": "1",
               "type": "string"
             }
           },
@@ -2615,6 +3668,7 @@
             "name": "X-LastDB-Node-Key",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2623,6 +3677,7 @@
             "name": "X-LastDB-Database-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2631,6 +3686,7 @@
             "name": "X-LastDB-Device-Id",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2639,6 +3695,7 @@
             "name": "X-LastDB-Issued-At",
             "required": true,
             "schema": {
+              "pattern": "^[0-9]+$",
               "type": "string"
             }
           },
@@ -2647,6 +3704,7 @@
             "name": "X-LastDB-Nonce",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             }
           },
@@ -2655,6 +3713,7 @@
             "name": "X-LastDB-Signature",
             "required": true,
             "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
               "type": "string"
             }
           }

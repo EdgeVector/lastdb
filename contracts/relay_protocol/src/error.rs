@@ -35,6 +35,7 @@ pub enum ErrorCode {
     Unavailable,
     /// A code this build does not know. Never sent.
     #[serde(other)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     Unknown,
 }
 

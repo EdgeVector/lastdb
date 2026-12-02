@@ -1,5 +1,6 @@
-//! Print the relay protocol's OpenAPI document, which `docs/designs/relay-protocol.openapi.json`
-//! holds. CI runs this and refuses a committed file that differs.
+//! Print the relay protocol's OpenAPI document, which
+//! `contracts/snapshots/exemem-relay.openapi.json` holds. CI runs this and refuses a committed
+//! file that differs.
 
 fn main() {
     let document = relay_protocol::openapi::document();

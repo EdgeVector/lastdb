@@ -74,6 +74,25 @@ impl std::fmt::Display for Hex32 {
     }
 }
 
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for Hex32 {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Hex32".into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        concat!(module_path!(), "::Hex32").into()
+    }
+
+    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "32 bytes encoded as 64 lowercase hexadecimal characters."
+        })
+    }
+}
+
 fn nibble(b: u8) -> u8 {
     match b {
         b'0'..=b'9' => b - b'0',

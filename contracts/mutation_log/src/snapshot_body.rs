@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// One stream position a snapshot covers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SnapshotThrough {
     /// Signer of this stream. Omitted for a stream signed by the snapshot publisher.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,6 +63,7 @@ impl SnapshotThrough {
 
 /// Snapshot body. The manifest and every file it lists are blobs on the relay.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SnapshotBody {
     /// SHA-256 of the manifest blob.
     pub manifest_sha256: Hex32,
