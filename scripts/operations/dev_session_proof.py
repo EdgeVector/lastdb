@@ -146,7 +146,8 @@ def dev_check_proof(cli, parent):
     declaration["install"]["links"][0]["source"] = "missing"
     status, report = run()
     check(status != 0 and not report["ok"] and report["checks"][-2]["stage"] == "install"
-          and report["checks"][-2]["status"] == "failed", f"check accepted a missing launcher: {report}")
+          and report["checks"][-2]["status"] == "failed" and "install command source 'missing'" in report["checks"][-2]["error"],
+          f"check did not identify the missing launcher: {report}")
     declaration["install"]["links"][0]["source"] = "launcher"
 
     probe["argv"] = [sys.executable, "-c", "print('probe stdout'); raise SystemExit(9)"]
