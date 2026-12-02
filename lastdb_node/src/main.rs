@@ -259,7 +259,6 @@ fn serve_node(
 }
 
 fn run() -> Result<(), String> {
-    let _sentry = host::init_daemon_logging().map_err(|e| e.to_string())?;
     let cli = Cli::try_parse().unwrap_or_else(|e| {
         if matches!(
             e.kind(),
@@ -274,6 +273,7 @@ fn run() -> Result<(), String> {
         return print_accepted_home_format().map_err(|e| e.to_string());
     }
     let home = host::resolve_home(cli.data_dir)?;
+    let _sentry = host::init_daemon_logging(&home).map_err(|e| e.to_string())?;
     let warm = fold_db::resident::init_core_warm_bytes_from_env()?;
     if warm != fold_db::resident::DEFAULT_CORE_WARM_BYTES {
         eprintln!(

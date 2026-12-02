@@ -12,9 +12,10 @@ use tracing::field::{Field, Visit};
 use tracing::{Event as TracingEvent, Metadata};
 
 use crate::release::RELEASE_SHA;
+use crate::FaultSurface;
 
 static SERVICE_NAME: OnceLock<&'static str> = OnceLock::new();
-static ENVIRONMENT: OnceLock<&'static str> = OnceLock::new();
+static SURFACE: OnceLock<FaultSurface> = OnceLock::new();
 
 const CODE_PREFIXES: &[&str] = &[
     "lastdb",
@@ -37,17 +38,28 @@ pub fn remember_service(name: &'static str) {
     let _ = SERVICE_NAME.set(name);
 }
 
-/// Remember the derived Sentry environment (`user`, `prod`, or `dev`).
-pub fn remember_environment(name: &'static str) {
-    let _ = ENVIRONMENT.set(name);
+/// Remember the active fault surface (`User` or `Lambda { environment }`).
+pub fn remember_surface(surface: FaultSurface) {
+    let _ = SURFACE.set(surface);
 }
 
 pub fn service_name() -> Option<&'static str> {
     SERVICE_NAME.get().copied()
 }
 
+pub(crate) fn is_lambda_surface() -> bool {
+    matches!(active_surface(), FaultSurface::Lambda { .. })
+}
+
+fn active_surface() -> FaultSurface {
+    SURFACE.get().copied().unwrap_or(FaultSurface::User)
+}
+
 fn active_environment() -> &'static str {
-    ENVIRONMENT.get().copied().unwrap_or("user")
+    match active_surface() {
+        FaultSurface::User => "user",
+        FaultSurface::Lambda { environment } => environment,
+    }
 }
 
 /// Build a private event from a `tracing` ERROR event.
@@ -73,6 +85,10 @@ pub fn event_from_tracing(event: &TracingEvent<'_>) -> Event<'static> {
 /// Report a panic: location always; message only for a `&'static str` payload.
 #[allow(deprecated)] // PanicHookInfo arrives on newer rustc; PanicInfo stays portable.
 pub fn capture_panic(info: &std::panic::PanicInfo<'_>) {
+    let hub = sentry::Hub::main();
+    let Some(client) = hub.client() else {
+        return;
+    };
     let location = info.location().map_or_else(
         || "unknown".to_owned(),
         |l| format!("{}:{}", file_name(l.file()), l.line()),
@@ -85,11 +101,8 @@ pub fn capture_panic(info: &std::panic::PanicInfo<'_>) {
         code_stacktrace(),
         static_msg,
     );
-    let hub = sentry::Hub::main();
     let _ = hub.capture_event(event);
-    if let Some(client) = hub.client() {
-        let _ = client.flush(Some(std::time::Duration::from_secs(2)));
-    }
+    let _ = client.flush(Some(std::time::Duration::from_secs(2)));
 }
 
 /// Final allowlist pass for every outbound event (tracing and panic).
@@ -182,13 +195,15 @@ fn base_tags() -> BTreeMap<String, String> {
     if let Some(s) = service_name().filter(|s| is_ident(s, false)) {
         tags.insert("service".into(), s.into());
     }
-    if let Some(v) = env_if("AWS_LAMBDA_FUNCTION_VERSION", |v| {
-        v == "$LATEST" || (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
-    }) {
-        tags.insert("function_version".into(), v);
-    }
-    if let Some(v) = env_if("AWS_LAMBDA_FUNCTION_NAME", |v| is_ident(v, true)) {
-        tags.insert("function_name".into(), v);
+    if is_lambda_surface() {
+        if let Some(v) = env_if("AWS_LAMBDA_FUNCTION_VERSION", |v| {
+            v == "$LATEST" || (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        }) {
+            tags.insert("function_version".into(), v);
+        }
+        if let Some(v) = env_if("AWS_LAMBDA_FUNCTION_NAME", |v| is_ident(v, true)) {
+            tags.insert("function_name".into(), v);
+        }
     }
     tags
 }
@@ -235,9 +250,6 @@ fn filter_code_frames(st: &mut Stacktrace) -> Stacktrace {
 }
 
 fn frame_is_code(f: &Frame) -> bool {
-    if f.in_app == Some(true) {
-        return true;
-    }
     f.function
         .as_deref()
         .is_some_and(|n| CODE_PREFIXES.iter().any(|p| function_has_prefix(n, p)))
