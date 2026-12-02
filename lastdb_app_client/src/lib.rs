@@ -5,6 +5,10 @@
 //! SDKs are checked against `lastdb_node/app-api.json` by `scripts/lints/sdk_interface.py`, and
 //! carry one version number.
 //!
+//! Until the crate is published, an app depends on a commit of the public repository, in its
+//! `Cargo.toml`: `lastdb_app_client = { git = "https://github.com/EdgeVector/lastdb", rev = "<commit>" }`
+//! (`Cargo.lock` then pins it; Cargo finds the crate by name inside the repository).
+//!
 //! ```ignore
 //! let client = lastdb_app_client::Client::connect("my-app")?;
 //! let written = client.write(&[Write::create("my/Note", Key::hash("n1"), json!({"text": "hi"}))], None)?;
