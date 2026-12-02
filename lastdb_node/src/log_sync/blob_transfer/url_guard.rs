@@ -38,7 +38,7 @@ fn loopback_relay_host(relay_base: &str) -> Option<String> {
         return None;
     }
     let bare = strip_ipv6_brackets(base.host_str()?);
-    (is_localhost_domain(bare) || bare.parse::<IpAddr>().is_ok_and(IpAddr::is_loopback))
+    (is_localhost_domain(bare) || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()))
         .then(|| bare.to_ascii_lowercase())
 }
 
