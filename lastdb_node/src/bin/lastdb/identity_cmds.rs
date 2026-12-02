@@ -2,7 +2,6 @@
 
 use clap::Subcommand;
 use fold_db::security::Ed25519KeyPair;
-use lastdb_node::host::user_hash_from_pubkey;
 use lastdb_node::offline_home::Directory;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -64,16 +63,14 @@ fn show_recovery_phrase(data_dir: Option<PathBuf>, yes: bool) -> Result<(), Stri
             home.display()
         )
     })?;
-    let pair =
+    let _pair =
         Ed25519KeyPair::from_secret_key(seed.as_ref()).map_err(|_| "invalid home identity key")?;
-    let account_id = user_hash_from_pubkey(&pair.public_key_base64())?;
     let phrase = Zeroizing::new(
         bip39::Mnemonic::from_entropy(seed.as_ref())
             .map_err(|_| "cannot encode recovery phrase from identity key")?
             .to_string(),
     );
     println!("\n=== LastDB recovery phrase (store offline; never share) ===");
-    println!("Account: {account_id}");
     println!("{}", phrase.as_str());
     println!("===========================================================");
     println!("Use 'lastdb cloud restore --recovery-phrase-stdin --into <DIR>' on a new Mac to recover your account.");
