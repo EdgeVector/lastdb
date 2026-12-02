@@ -4,9 +4,12 @@
 import argparse
 from contextlib import contextmanager, ExitStack
 import hashlib
+import shutil
+import stat
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
 
@@ -15,6 +18,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 from benchmarks.node import Node  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 from shared_database_proof import Member, SCHEMA, wait  # noqa: E402
+from shared_proof_relay import relay_bytes, stream_head  # noqa: E402
 from shared_proof_restore import cli, known, write  # noqa: E402
 
 
@@ -107,27 +111,82 @@ def share_and_snapshot(owner, current, fresh):
     return link, large, snapshot["snapshot_seq"]
 
 
-def real_nodes(args, node, owned):
-    directory = args.output / "shared-relay"
-    with relay(args.relay, directory, node.socket) as address:
-        owner = member(args, owned, "publisher", address)
-        current = member(args, owned, "member-existing", address)
-        fresh = member(args, owned, "member-fresh", address)
-        link, large, seq = share_and_snapshot(owner, current, fresh)
-    node.stop()
+def copy_stopped_state(source, target):
+    """Copy a stopped service's files, preserving permissions and omitting Unix sockets."""
+    def sockets(directory, names):
+        return [name for name in names if stat.S_ISSOCK((Path(directory) / name).lstat().st_mode)]
+
+    shutil.copytree(source, target, symlinks=True, ignore=sockets)
+
+
+def relay_state(address, owner):
+    """Compare signed entries and referenced blob contents without printing them."""
+    endpoint = SimpleNamespace(url=f"http://{address}")
+    return sorted((label, hashlib.sha256(raw).hexdigest())
+                  for label, raw in relay_bytes(endpoint, owner, (owner,), owner.db))
+
+
+def restore_relay(args, owned, backup_dir):
+    directory = args.output / "recovered-relay"
+    directory.mkdir()
+    node_output = args.output / "recovered-store"
+    node_output.mkdir()
+    node = Node(args.daemon, args.revision, node_output)
+    owned.callback(node.close)
+    node.home.rmdir()
+    copy_stopped_state(backup_dir / "home", node.home)
+    copy_stopped_state(backup_dir / "relay", directory / "data")
     node.start()
-    with relay(args.relay, directory, node.socket, address):
+    return directory, node
+
+
+def real_nodes(args, owned):
+    source = args.output / "shared-relay"
+    source.mkdir()
+    tail = "b" * 47_000
+    with TemporaryDirectory(prefix="lastdb-relay-recovery-") as scratch:
+        backup_dir = Path(scratch)
+        with ExitStack() as source_owned:
+            node = backend(args, args.output / "shared-store", source_owned)
+            with relay(args.relay, source, node.socket) as address:
+                owner = member(args, owned, "publisher", address)
+                current = member(args, owned, "member-existing", address)
+                fresh = member(args, owned, "member-fresh", address)
+                link, large, seq = share_and_snapshot(owner, current, fresh)
+                current.node.stop()
+                endpoint = SimpleNamespace(url=f"http://{address}")
+                head = stream_head(endpoint, owner, owner.db)
+                write(owner, SCHEMA, "checkpoint-tail", tail)
+                wait("the relay to accept a write after the snapshot",
+                     lambda: stream_head(endpoint, owner, owner.db) > head)
+                owner.node.stop()
+                expected = relay_state(address, owner)
+                require(any((source / "data" / "large-log-items").iterdir()),
+                        "backup must include at least one oversized log payload on disk")
+            node.stop()
+            copy_stopped_state(node.home, backup_dir / "home")
+            copy_stopped_state(source / "data", backup_dir / "relay")
+        shutil.rmtree(source / "data")
+        require(not node.root.exists(), "the original LastDB node home must be gone")
+        directory, restored = restore_relay(args, owned, backup_dir)
+    with relay(args.relay, directory, restored.socket, address):
+        require(relay_state(address, owner) == expected,
+                "recovered signed entries and blob contents differ from the backup point")
+        current.node.start()
         fresh.act(action="accept", link=link)
         record_matches(fresh, "oversized", large)
         snapshot = known(fresh)
         require(snapshot and snapshot.get("snapshot_seq") == seq and snapshot.get("state") == "installed",
                 f"the fresh reader did not install snapshot {seq}")
+        for device in (current, fresh):
+            record_matches(device, "checkpoint-tail", tail)
+        owner.node.start()
         write(owner, SCHEMA, "after", "after")
         for device in (current, fresh):
             record_matches(device, "after", "after")
     require(not any((directory / "data" / "logs").iterdir()), "log entries leaked to the filesystem backend")
-    print(f"LastDB relay: restarted storage and relay, restored snapshot {seq}, and caught up the tail",
-          flush=True)
+    print(f"LastDB relay: recovered to fresh directories, restored snapshot {seq} and its backed-up tail, "
+          "and delivered a new write", flush=True)
 
 
 def main():
@@ -140,8 +199,7 @@ def main():
     with ExitStack() as owned:
         raw_operations(args, backend(args, args.output / "probe-store", owned))
     with ExitStack() as owned:
-        node = backend(args, args.output / "shared-store", owned)
-        real_nodes(args, node, owned)
+        real_nodes(args, owned)
 
 
 if __name__ == "__main__":
