@@ -48,7 +48,7 @@ def restarts(member):
 def join_without_the_relay(pub, member, gate, wait):
     """8f2. A member accepts a link while its relay cannot be reached: the database waits, and opens when
     the relay is back. The node does not restart."""
-    created = pub.act(action="create", name="joined-cut-off", sharingMode="whole_database")["database"]["id"]
+    created = pub.act(action="create", name="joined-cut-off")["database"]["id"]
     pub.act(action="grant", database=created, grantee=member.key, role="read",
             until_ms=int(time.time() * 1000) + 3_600_000)
     link = pub.act(action="share_link", database=created)["link"]

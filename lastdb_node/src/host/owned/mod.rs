@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::Host;
-use crate::profile::PublicationSpec;
 
 mod registry;
 mod store;
@@ -40,9 +39,8 @@ pub(crate) fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, St
 
 /// Write the registry of the staged home of a restore: the row of the default database and a
 /// derived row for each other id in `ids`. A row has the id for its name, because the name of
-/// the database is not on the relay. It has NO sharing spec: the birth, the grants and the other
-/// signed entries record no sharing mode, so nothing the owner signed can restore one, and a
-/// restore does not hand one out. A link of such a row is refused with 403 like any row without a spec.
+/// the database is not on the relay. Whether this node may make a link of such a database is not
+/// kept in the row: the signed grants of the database decide it, as they do for every database.
 pub(crate) fn register_for_restore(
     home: &Path,
     node_seed: &[u8; 32],
@@ -57,7 +55,6 @@ pub(crate) fn register_for_restore(
             id: id.clone(),
             name: Some(id.clone()),
             read_key: ReadKey::Derived,
-            spec: None,
             relay: None,
         });
     }
@@ -80,24 +77,61 @@ pub(crate) enum ReadKey {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "EntryOnDisk")]
 pub(crate) struct Entry {
     pub id: String,
-    #[serde(default)]
     pub name: Option<String>,
     pub read_key: ReadKey,
-    #[serde(default)]
-    pub spec: Option<PublicationSpec>,
-    #[serde(default)]
     pub relay: Option<String>,
+}
+
+/// A row as the file holds it. A build before this one wrote a `spec` member (null or set) on each
+/// row. It is read and dropped: nothing keeps it, reads it or writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntryOnDisk {
+    id: String,
+    #[serde(default)]
+    name: Option<String>,
+    read_key: ReadKey,
+    #[serde(default)]
+    spec: DroppedOnRead,
+    #[serde(default)]
+    relay: Option<String>,
+}
+
+impl From<EntryOnDisk> for Entry {
+    fn from(row: EntryOnDisk) -> Self {
+        let EntryOnDisk {
+            id,
+            name,
+            read_key,
+            spec: DroppedOnRead,
+            relay,
+        } = row;
+        Self {
+            id,
+            name,
+            read_key,
+            relay,
+        }
+    }
+}
+
+/// A member that an older build wrote and this build only reads past.
+#[derive(Clone, Copy, Debug, Default)]
+struct DroppedOnRead;
+
+impl<'de> Deserialize<'de> for DroppedOnRead {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(deserializer).map(|_| Self)
+    }
 }
 
 pub(crate) enum OwnedError {
     InvalidName,
-    InvalidSpec,
     SelectorInUse,
     AlreadyRegistered,
-    NotOwned,
     PersonalNeverShared,
     Unavailable,
 }
@@ -107,10 +141,8 @@ impl OwnedError {
         let fixed = |status, message: &str| (status, message.to_owned());
         match self {
             Self::InvalidName => fixed(400, "invalid database name"),
-            Self::InvalidSpec => fixed(400, "invalid spec binding"),
             Self::SelectorInUse => fixed(400, "database selector already in use"),
             Self::AlreadyRegistered => fixed(409, "database name is already registered"),
-            Self::NotOwned => fixed(404, "database is not registered"),
             Self::PersonalNeverShared => fixed(403, crate::share_link::PERSONAL_NEVER_SHARED),
             Self::Unavailable => fixed(503, "database registry is unavailable"),
         }
@@ -182,42 +214,6 @@ impl Tables {
     /// The id of the database of this registry that `selector` names, by id or by name.
     pub(crate) fn id_of(&self, selector: &str) -> Option<String> {
         self.row_of(selector).map(|entry| entry.id)
-    }
-
-    pub(crate) fn bind_spec(
-        &self,
-        home: &Path,
-        id: &str,
-        spec: Option<PublicationSpec>,
-    ) -> Result<Entry, OwnedError> {
-        let mut state = self.write()?;
-        // The default database and received databases take no spec binding update here.
-        let index = state
-            .rows
-            .iter()
-            .position(|entry| {
-                entry.id == id
-                    && entry.id != self.default_id
-                    && matches!(entry.read_key, ReadKey::Derived)
-            })
-            .ok_or(OwnedError::NotOwned)?;
-        if state.rows[index].spec.as_ref().is_some_and(|binding| {
-            database_policy::SpecBinding::is_whole_database_name(&binding.name)
-        }) {
-            return Err(OwnedError::InvalidSpec);
-        }
-        registry::validate_binding(spec.as_ref())?;
-        let previous = state.rows[index].spec.clone();
-        state.rows[index].spec = spec;
-        let file = snapshot(&self.default_id, &state);
-        if let Err(error) = registry::write(home, &file) {
-            if !error.renamed {
-                state.rows[index].spec = previous;
-            }
-            tracing::warn!(error = %error, "owned database spec binding was not saved");
-            return Err(OwnedError::Unavailable);
-        }
-        Ok(state.rows[index].clone())
     }
 
     /// The data directory of the store of the owned database `id`.

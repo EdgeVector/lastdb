@@ -1,6 +1,6 @@
 //! Contract version constants for app-LastDB compatibility.
 
-pub const MIN_SUPPORTED_API_VERSION: u32 = 51;
+pub const MIN_SUPPORTED_API_VERSION: u32 = 52;
 
 /// Registry listings are filed under this version, not under `API_VERSION`.
 ///

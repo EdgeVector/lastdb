@@ -49,8 +49,9 @@ besides. Every database goes through the same steps, so a restored home has the 
 2. The newest snapshot, when there is one, is installed in `databases/<id>/data` while no store is
    open.
 3. The staged home's `registry.json` gets the default row and a row for each other id, read key
-   `derived`. The name of such a row is its id (the name of a database is not on the relay), and it has
-   no sharing spec: nothing signed records one, so `share/link` on it is 403.
+   `derived`. The name of such a row is its id (the name of a database is not on the relay). A row
+   holds no sharing spec, so a restored database can make a link again: `share/link` asks only what the
+   signed grants let this node's key do there.
 4. The one open opens each store. The store takes its own author stream, checks the stream
    positions the snapshot names, and reads every stream after them.
 5. The staged home is published by one rename.
@@ -85,7 +86,9 @@ not decided (`designs/one-database-type.md`, section 9).
   databases/
     registry.json            every database on this node, the default one included: id, name,
                              relay, and how this node holds the read key (derived from its seed,
-                             or given with the link it came by). `default_id` names the default one
+                             or given with the link it came by). `default_id` names the default one.
+                             A row that an earlier build wrote may hold a `spec` member: it is read past
+                             and never written again. Same `FORMAT` (2), same `HOME_FORMAT` (16)
     <id>/                    one folder for every database, the default one included. The default
                              database, one this node made and one it received differ only in their ids
       data/                  the store

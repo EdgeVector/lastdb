@@ -1,13 +1,13 @@
-//! Owned database creation, spec binding, catalog listing, and open-link accept.
+//! Owned database creation, catalog listing, and open-link accept.
 
 use serde_json::{json, Value};
 
 use super::*;
 use crate::host::owned::{self, Entry, OwnedError, ReadKey};
 use crate::log_sync::Waited;
-use crate::profile::PublicationSpec;
 
-pub(super) const SPEC_PATH: &str = "/api/databases/spec";
+/// The one value of `sharingMode` that a create still reads, and that a row still reports.
+const WHOLE_DATABASE: &str = "whole_database";
 pub(super) const ACCEPT_PATH: &str = "/api/databases/accept";
 const BODY_LIMIT: usize = 4 * 1024;
 
@@ -15,23 +15,12 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     let Some(body) = decode::<CreateBody>(req, BODY_LIMIT) else {
         return error_response(400, create_decode_message(req), ctx);
     };
-    // Shareable databases are whole-database only. A filtered or app catalog
-    // `spec` on create is refused.
-    if body.spec.is_some() {
+    // `sharingMode` is read for the one release in which an installed People still sends it.
+    // It means nothing: every database is made the same way. Any other value is refused.
+    if !matches!(body.sharing_mode.as_deref(), None | Some(WHOLE_DATABASE)) {
         return error_response(400, "invalid database sharing mode", ctx);
     }
-    let spec = match body.sharing_mode.as_deref() {
-        Some("whole_database") => {
-            let binding = database_policy::SpecBinding::whole_database();
-            Some(PublicationSpec {
-                name: binding.name().to_owned(),
-                version: binding.version(),
-            })
-        }
-        None => None,
-        _ => return error_response(400, "invalid database sharing mode", ctx),
-    };
-    if let Err(error) = owned::validate_create(&body.name, spec.as_ref()) {
+    if let Err(error) = owned::validate_create(&body.name) {
         return fail(error, ctx);
     }
     let source = match create_source(req, &body) {
@@ -46,7 +35,6 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
             host,
             owned::CreateArgs {
                 name: &body.name,
-                spec,
                 source,
             },
             |id, seed, keyed_salt| {
@@ -70,22 +58,16 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     }
 }
 
-/// Where a create takes its database id from. A whole-database create may name
-/// a retry key in `Idempotency-Key`: the node derives the database and its birth
-/// from it, so a retry returns the same database. It may instead name the
-/// `databaseId` of a database another device of this owner created, to join it;
-/// that device has no birth material and takes the birth from the relay.
+/// Where a create takes its database id from. A create may name a retry key in
+/// `Idempotency-Key`: the node derives the database and its birth from it, so a retry returns
+/// the same database. It may instead name the `databaseId` of a database another device of this
+/// owner created, to join it; that device has no birth material and takes the birth from the relay.
 fn create_source(req: &UdsRequest, body: &CreateBody) -> Result<owned::Source, &'static str> {
-    let whole = body.sharing_mode.as_deref() == Some("whole_database");
     match (req.header("Idempotency-Key"), body.database_id.as_deref()) {
         (None, None) => Ok(owned::Source::Fresh),
         (Some(_), Some(_)) => Err("a join by databaseId takes no Idempotency-Key"),
-        (Some(_), None) if !whole => {
-            Err("an Idempotency-Key is allowed on a whole-database create")
-        }
         (Some(key), None) if valid_create_key(key) => Ok(owned::Source::Keyed(key.to_owned())),
         (Some(_), None) => Err("the Idempotency-Key of a create is 1 to 128 visible ASCII bytes"),
-        (None, Some(_)) if !whole => Err("databaseId is allowed on a whole-database create"),
         (None, Some(id)) if mutation_log::DatabaseId::from_hex(id).is_ok() => {
             Ok(owned::Source::Join(id.to_owned()))
         }
@@ -96,24 +78,6 @@ fn create_source(req: &UdsRequest, body: &CreateBody) -> Result<owned::Source, &
 fn valid_create_key(key: &str) -> bool {
     (1..=crate::database_birth::MAX_CREATE_KEY).contains(&key.len())
         && key.bytes().all(|byte| byte.is_ascii_graphic())
-}
-
-pub(super) async fn bind(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
-    let Some(body) = decode::<BindBody>(req, BODY_LIMIT) else {
-        return error_response(400, "invalid spec binding", ctx);
-    };
-    // Clearing a binding is still allowed. Attaching a filtered or app catalog
-    // is not: create with `sharingMode: whole_database` instead.
-    if body.spec.is_some() {
-        return error_response(400, "filtered share specs are not supported", ctx);
-    }
-    match host.owned.bind_spec(&host.home, &body.id, body.spec) {
-        Ok(entry) => {
-            let database = describe_entry(host, &entry).await;
-            json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
-        }
-        Err(error) => fail(error, ctx),
-    }
 }
 
 pub(super) async fn list(ctx: &AccessContext, host: &Host) -> UdsResponse {
@@ -137,7 +101,9 @@ async fn describe_entry(host: &Host, entry: &Entry) -> Value {
 /// it now (`may`), and the role its grants give this node (`role`). A database whose store
 /// is not open yet has no `may`.
 async fn described(host: &Host, id: &str, mut value: Value) -> Value {
-    value["default"] = json!(id == host.owned.default_id());
+    let default = id == host.owned.default_id();
+    value["default"] = json!(default);
+    transitional_sharing_members(&mut value, default);
     let Some(database) = host.databases.get(id) else {
         return value;
     };
@@ -148,6 +114,20 @@ async fn described(host: &Host, id: &str, mut value: Value) -> Value {
         }
     }
     value
+}
+
+/// The members `sharingMode` and `spec` of a row, for the one release in which an installed People
+/// still reads them. They are fixed by the row alone: the node keeps no sharing spec, and whether
+/// it may make a link of a database is decided by the grants. Every database other than the
+/// default one reports a whole-database share. The next release removes both members.
+fn transitional_sharing_members(row: &mut Value, default: bool) {
+    if default {
+        row["sharingMode"] = Value::Null;
+        row["spec"] = Value::Null;
+    } else {
+        row["sharingMode"] = json!(WHOLE_DATABASE);
+        row["spec"] = json!({ "name": "whole-database", "version": 1 });
+    }
 }
 
 pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
@@ -190,32 +170,19 @@ fn row(entry: &Entry) -> Value {
     json!({
         "id": entry.id,
         "name": entry.name,
-        "spec": entry.spec,
         "state": "ready",
-        "sharingMode": entry.spec.as_ref().filter(|spec| {
-            database_policy::SpecBinding::is_whole_database_name(&spec.name) && spec.version == 1
-        }).map(|_| "whole_database"),
     })
 }
 
 async fn received_row(host: &Host, entry: &Entry, owner: &str) -> Value {
     let ready = Box::pin(crate::log_sync::holds_birth(host, &entry.id)).await;
-    let mut value = json!({
+    json!({
         "id": entry.id,
         "publisher": owner,
         "name": entry.name,
-        "spec": entry.spec,
         "state": if ready { "ready" } else { "restoring" },
         "publish": crate::log_sync::publish_row(&entry.id, true),
-    });
-    if entry
-        .spec
-        .as_ref()
-        .is_some_and(PublicationSpec::whole_database)
-    {
-        value["sharingMode"] = json!("whole_database");
-    }
-    value
+    })
 }
 
 fn fail(error: OwnedError, ctx: &AccessContext) -> UdsResponse {
@@ -233,10 +200,10 @@ fn create_decode_message(req: &UdsRequest) -> &'static str {
     let Ok(value) = serde_json::from_slice::<Value>(&req.body) else {
         return "invalid database name";
     };
-    if value.get("spec").is_some_and(|spec| !spec.is_null()) {
-        "invalid database sharing mode"
-    } else if value.get("kind").is_some() {
+    if value.get("kind").is_some() {
         "unknown field kind"
+    } else if value.get("spec").is_some() {
+        "unknown field spec"
     } else {
         "invalid database name"
     }
@@ -246,21 +213,12 @@ fn create_decode_message(req: &UdsRequest) -> &'static str {
 #[serde(deny_unknown_fields)]
 struct CreateBody {
     name: String,
-    /// Present only so a filtered create is refused with a clear message.
-    #[serde(default)]
-    spec: Option<PublicationSpec>,
+    /// Read and ignored, for the one release in which an installed People still sends it.
     #[serde(default, rename = "sharingMode")]
     sharing_mode: Option<String>,
-    /// Join a whole database another device of this owner created.
+    /// Join a database another device of this owner created.
     #[serde(default, rename = "databaseId")]
     database_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BindBody {
-    id: String,
-    spec: Option<PublicationSpec>,
 }
 
 #[derive(Deserialize)]

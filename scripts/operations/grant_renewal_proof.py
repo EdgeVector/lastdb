@@ -99,7 +99,7 @@ def renewals(pub, member, first_end, period_s):
 
 def prove(pub, member, proposals, period_ms):
     period_s = period_ms / 1000
-    pub.db = pub.act(action="create", name="renewal", sharingMode="whole_database")["database"]["id"]
+    pub.db = pub.act(action="create", name="renewal")["database"]["id"]
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Grant renewal proof ")
     schema.pop("source", None)
     pub.act(action="declare_schema", database=pub.db, schema=schema)

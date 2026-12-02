@@ -21,8 +21,6 @@ members = [
     "relay_protocol",
     # Presigned blob uploads and downloads: the one uploader of the node and the relay probe.
     "relay_transfer",
-    # Spec catalog and share admission. No I/O.
-    "database_policy",
     # The signed log: entry wire format, signing, AcceptEntry and the grant book. No state, no I/O.
     "mutation_log",
     # In-repo grant-gating reference relay for the CI proofs.
@@ -58,7 +56,6 @@ default-members = [
     "app_identity_crypto",
     "cloud_backup_protocol",
     "relay_protocol",
-    "database_policy",
     "mutation_log",
     "reference_relay",
     "shared_record",

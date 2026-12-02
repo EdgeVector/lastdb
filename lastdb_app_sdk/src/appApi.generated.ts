@@ -427,12 +427,13 @@ export interface DatabasesListRequest {
   mutation_id?: never;
 }
 
-/** POST /api/databases. A database is shared as a whole (sharingMode whole_database) only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. On a whole_database create it is a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. A key on any other create is invalid_request. */
+/** POST /api/databases. Every database is made the same way. sharingMode is read for one release and means nothing: send none, and the next release refuses it. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. */
 export interface DatabasesCreateRequest {
   action: 'create';
   name: string;
+  /** Means nothing. Send none. The next release refuses it. */
   sharingMode?: 'whole_database';
-  /** A 64-character lowercase hex database id. Join a whole_database database another device of this owner created. Requires sharingMode whole_database and no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After. */
+  /** A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After. */
   databaseId?: string;
   link?: never;
   database?: never;

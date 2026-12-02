@@ -1,6 +1,6 @@
 /**
  * Canonical API routes, database-scope path builders, and owner-socket database
- * catalog, creation, and spec binding.
+ * catalog and creation.
  */
 
 import { RequestRejectedError, UnexpectedResponseError } from './errors.js';
@@ -15,8 +15,6 @@ export const LASTDB_API_ROUTES = {
   schemaPrefix: '/api/schema',
   /** Owner socket database catalog and create endpoint. */
   databases: '/api/databases',
-  /** Owner socket owned-database spec binding endpoint. */
-  databasesSpec: '/api/databases/spec',
   /** Owner socket open-material acceptance endpoint. */
   databasesAccept: '/api/databases/accept',
   /** The client↔node compatibility handshake. */
@@ -95,7 +93,7 @@ export interface DatabasePermissions {
   cleanup: boolean;
 }
 
-/** Versioned spec binding stored on an owned database. */
+/** The `spec` member of a row. The node keeps no spec: it is `{ name: 'whole-database', version: 1 }` on every database but the default one, and `null` there. Removed in the next release. */
 export interface DatabaseSpec {
   name: string;
   version: number;
@@ -118,8 +116,10 @@ export interface ReceivedPublish {
 export interface ListedDatabase {
   id: string;
   name: string | null;
+  /** Removed in the next release. */
   spec: DatabaseSpec | null;
   state: string;
+  /** `'whole_database'` on every database but the default one. Removed in the next release. */
   sharingMode?: 'whole_database';
   /** True for the one database a call reaches when it names none. */
   default?: boolean;
@@ -135,9 +135,9 @@ export interface ListedDatabase {
 /** Body of `POST /api/databases`. */
 export interface CreateDatabaseRequest {
   name: string;
-  /** Whole-database sharing only. Filtered or app catalog specs are refused. */
+  /** Means nothing: every database is made the same way. Send none. The next release refuses it. */
   sharingMode?: 'whole_database';
-  /** Join a whole database another device of this owner created (64-hex id). Its birth comes from the relay. */
+  /** Join a database another device of this owner created (64-hex id). Its birth comes from the relay. */
   databaseId?: string;
 }
 
@@ -170,31 +170,6 @@ export async function createNodeDatabase(
   return parseListedDatabase(body['database']);
 }
 
-/** `POST /api/databases/spec` — clear an owned database's binding. Attaching a filtered spec is refused. */
-export async function bindNodeDatabaseSpec(
-  transport: Transport,
-  databaseId: string,
-  spec: DatabaseSpec | null,
-  appId = 'lastdb-sdk',
-): Promise<ListedDatabase> {
-  validateDatabaseSelector(databaseId);
-  if (spec !== null) {
-    throw new RequestRejectedError(
-      'invalid_request',
-      'filtered share specs are not supported',
-    );
-  }
-  const body = await sendJsonObject(
-    transport,
-    'POST',
-    LASTDB_API_ROUTES.databasesSpec,
-    'database bind spec',
-    appId,
-    { body: { id: databaseId, spec: null } },
-  );
-  return parseListedDatabase(body['database']);
-}
-
 function buildCreateBody(request: CreateDatabaseRequest): CreateDatabaseRequest {
   const name = request.name;
   if (!isValidDatabaseSelector(name) || name.toLowerCase() === 'personal' || isUuidName(name)) {
@@ -209,8 +184,8 @@ function buildCreateBody(request: CreateDatabaseRequest): CreateDatabaseRequest 
     body.sharingMode = sharingMode;
   }
   if (request.databaseId !== undefined) {
-    if (sharingMode !== 'whole_database' || !/^[0-9a-f]{64}$/.test(request.databaseId)) {
-      throw new RequestRejectedError('invalid_request', 'databaseId is a 64-hex whole-database id');
+    if (!/^[0-9a-f]{64}$/.test(request.databaseId)) {
+      throw new RequestRejectedError('invalid_request', 'databaseId is a 64-hex database id');
     }
     body.databaseId = request.databaseId;
   }

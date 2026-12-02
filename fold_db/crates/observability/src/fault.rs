@@ -28,7 +28,6 @@ const CODE_PREFIXES: &[&str] = &[
     "relay_protocol",
     "cloud_backup",
     "laststore",
-    "database_policy",
     "app_identity",
     "shared_record",
 ];
