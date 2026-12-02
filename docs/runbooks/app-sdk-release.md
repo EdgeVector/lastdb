@@ -4,6 +4,12 @@ The TypeScript SDK `@lastdb/app-sdk` (`lastdb_app_sdk/`) goes to the public npm 
 The Rust SDK `lastdb_app_client` (`lastdb_app_client/`) goes to crates.io. Both use the same SDK version.
 Workflow: `.github/workflows/sdk-release.yml`. Package check: `scripts/release/sdk_package_check.py`.
 
+Before npm or crates.io publication, the workflow installs both packaged SDKs
+into clean consumers and verifies a grant-backed write and read on the oldest
+supported stable node. The separate LastDB stable PR job also verifies the
+previous SDKs on the packaged candidate node. Its result is independent of
+the registry app install checks.
+
 ## One time, by the owner
 
 The workflow cannot create accounts, scopes or tokens. Someone with the owner's npm login does this once.

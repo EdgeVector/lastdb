@@ -74,6 +74,12 @@ lastdb dev exec --as-app notes-demo owner -- ./bin/notes-demo roundtrip 'Hello L
 
 The app prints `My first note: Hello LastDB`.
 
+### Check the checkout
+
+Run `lastdb dev check --json` to run the manifest's real prepare and probe on
+a temporary local node. It checks the app grant and the launcher paths and
+reports the failing stage as JSON. The disposable node is removed afterward.
+
 ### Add the SDK to an existing app
 
 Keep the dependency pin and lockfile in the app checkout. These are the
@@ -103,14 +109,18 @@ the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
    commit to a public GitHub repository with an HTTPS `origin` URL ending in
    `.git`. Set the manifest's version and review its audience, access and
    dependencies. The listing names the exact source commit.
-2. Preview the declaration from the checkout using the running dev session.
-   This validates the checkout and writes the unsigned payload outside it.
+2. Validate the registry submission using the running dev session.
 
    ```sh
-   preview_dir=$(mktemp -d)
    lastdb dev exec owner -- lastdb app publish --manifest lastdb-app.json \
-     --channel next --prepare "$preview_dir/listing.json"
+     --channel next --dry-run --json
    ```
+
+   The JSON contains the unsigned listing and the registry install plan. A
+   rejected declaration or plan returns a stage, an error, and a failing exit
+   status. Run `lastdb dev check --json` to exercise the plan's commands and
+   launcher. The dry run uses local validation and requires no registry
+   credential. The registry verifies publisher ownership when you publish.
 
 3. Publish from a running LastDB home connected to your paid ExeMem account.
    The node signs the listing and ExeMem supplies the publisher credential.

@@ -15,6 +15,8 @@ mod lifecycle;
 mod owner_app;
 #[path = "app_cmds/publish_credentials.rs"]
 mod publish_credentials;
+#[path = "app_cmds/publish_preview.rs"]
+mod publish_preview;
 
 /// The apps the running node can install, with where and how they were read.
 struct Catalog {
@@ -104,6 +106,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             lastdb_node::cloud::pin_environment_from_home(&home);
             lifecycle::status_apps(&home, app_id.as_deref(), check)
         }
+        AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),
         AppCommand::Publish(args) => interface_publish::publish_interface(&home, &args),
         AppCommand::DevInstall(args) => dev_install::install(&home, &args),
         AppCommand::Show(args) => owner_app::show_owned_app(&home, &args),

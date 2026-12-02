@@ -13,6 +13,7 @@ on:
     paths:
       - '.github/workflows/stable-release.yml'
       - 'scripts/release/stable_*.py'
+      - 'scripts/release/sdk_floor.py'
       - 'lastdb_app_sdk/**'
       - 'lastdb_app_client/**'
       - 'lastdb_node/app-api.json'
@@ -188,7 +189,7 @@ jobs:
     needs: [plan, build, source-gates]
     # The shipped Apple silicon bundle runs here, so this job needs a macOS arm64 runner.
     runs-on: macos-15
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 35 || 20 }}
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -229,23 +230,38 @@ jobs:
             ${{ runner.temp }}/app-compatibility/api-*/*.log
           if-no-files-found: error
           retention-days: 14
+
+  sdk-compatibility:
+    name: SDK compatibility with supported nodes
+    needs: [plan, build]
+    if: github.event_name == 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         with:
           node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: stable-plan-${{ github.run_id }}
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: stable-bundles-${{ github.run_id }}-aarch64-apple-darwin
+          path: ${{ runner.temp }}/stable-bundles
       - name: Check SDK packages against the supported floor and candidate
-        id: sdk-compatibility
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        continue-on-error: true
-        timeout-minutes: 12
         run: >-
           python3 scripts/release/stable_plan.py sdk-compatibility --plan "$RUNNER_TEMP/stable-plan.json"
           --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/sdk-compatibility"
-      - name: Report an incomplete SDK compatibility proof
-        if: ${{ !cancelled() && steps.sdk-compatibility.outcome == 'failure' }}
-        run: echo 'The advisory SDK compatibility proof failed. See the SDK step log.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: ${{ !cancelled() && steps.sdk-compatibility.outcome == 'failure' }}
+        if: failure()
         with:
           name: stable-sdk-compatibility-logs-${{ github.run_id }}
           path: ${{ runner.temp }}/sdk-compatibility/*/node.log

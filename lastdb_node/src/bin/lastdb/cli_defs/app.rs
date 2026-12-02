@@ -20,6 +20,9 @@ pub(crate) struct PublishArgs {
     pub channel: Option<String>,
     #[arg(long, conflicts_with_all = ["key_file", "api_key", "registry_url"])]
     pub prepare: Option<PathBuf>,
+    /// Validate the checkout declaration and registry install plan locally.
+    #[arg(long, conflicts_with_all = ["prepare", "key_file", "api_key", "registry_url"])]
+    pub dry_run: bool,
     /// Machine-readable output.
     #[arg(long)]
     pub json: bool,
