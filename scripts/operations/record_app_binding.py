@@ -55,7 +55,8 @@ def exercise(node):
     require(read(bound, database="notes")["error"]["code"] == "permission_denied", "another database was reachable")
 
     status, reply = call(bound, "/v1/x/databases", {"action": "list"})
-    require(status == 200 and [row["id"] for row in reply["databases"]] == [work_id], "bound database list escaped its scope")
+    require(status == 200 and [(row["id"], row["default"]) for row in reply["databases"]] == [(work_id, True)],
+            "the bound database list must name only the selected database as default")
     status, reply = call(bound, "/v1/read", {"reads": [{"schema": "RecordByBucket", "key": {"hash": "app-binding"}}]})
     require(status == 200 and reply["results"][0]["error"]["code"] == "permission_denied",
             "bound socket widened the app grant")

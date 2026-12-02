@@ -112,6 +112,9 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
             .as_array_mut()
             .ok_or_else(|| HostError::internal("the database list is incomplete"))?;
         rows.retain(|row| row["id"].as_str() == Some(bound.as_ref()));
+        if let Some(row) = rows.first_mut() {
+            row["default"] = Value::Bool(true);
+        }
         return Ok(super::ok(&body));
     }
     Ok(response)
