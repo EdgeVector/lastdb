@@ -79,8 +79,49 @@ def exercise(cli, source):
         dev("down")
 
 
+def exercise_dev(cli):
+    """One node on the ExeMem DEV relay: its own DEV account, a write the relay acknowledges, then deletion."""
+    def dev(*args, **options):
+        return subprocess.run([cli, "dev", *args], text=True, check=True, **options)
+
+    def facts(*args):
+        return json.loads(dev(*args, "--json", stdout=subprocess.PIPE).stdout)
+
+    directory = None
+    try:
+        status = facts("up", "--env", "dev")
+        directory = Path(status["directory"])
+        node = status["nodes"][0]
+        if status["relay"]["kind"] != "exemem-dev" or not status["relay"]["url"] or not node["account"] or not node["ready"]:
+            raise RuntimeError(f"the node is not enrolled on ExeMem DEV: {status['relay']} {node}")
+        database = node["database"]
+        participant_env = {"LASTDB_DEV_DATABASE_ID": database, "LASTDB_SOCKET_PATH": node["socket"]}
+        os.environ.update(participant_env)
+        participant("declare")
+        participant("write")
+        deadline = time.monotonic() + 180
+        while True:
+            report = json.loads(subprocess.run([cli, "--data-dir", node["home"], "status", "--json"], text=True,
+                                               stdout=subprocess.PIPE, check=True).stdout)
+            rows = [row for row in report["databases"]["all"] if row.get("default")]
+            if rows and rows[0]["spool_head"] > 0 and rows[0]["spool_acked"] >= rows[0]["spool_head"]:
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"the DEV relay did not acknowledge the write: {rows}")
+            time.sleep(2)
+        if facts("status")["nodes"][0]["account"] != node["account"]:
+            raise RuntimeError("the node changed its DEV account")
+        print("A session node enrolled its own DEV account and the ExeMem DEV relay acknowledged its write.")
+    finally:
+        dev("down", "--delete")
+    if directory and directory.exists():
+        raise RuntimeError("down --delete left the session directory")
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "app":
+    if sys.argv[1] == "dev":
+        exercise_dev(sys.argv[2])
+    elif sys.argv[1] == "app":
         print(json.dumps(participant(*sys.argv[2:])))
     else:
         exercise(*sys.argv[1:])

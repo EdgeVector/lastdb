@@ -969,6 +969,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/operations/dev_session_proof.py "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: A node on the ExeMem DEV relay (lastdb dev up --env dev)
+        if: ${{ needs.scope.outputs.deployed == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/operations/dev_org_session.py dev "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
 
   complete:
     # The merge gate. Ruleset `log-sync-proofs-required` on main requires a check of this name.

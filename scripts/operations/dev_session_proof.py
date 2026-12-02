@@ -15,7 +15,7 @@ sys.path.insert(0, str(SCRIPTS))
 from dev.processes import socket_request  # noqa: E402
 
 NODE_FIELDS = {"name", "role", "home", "socket", "app_socket", "database", "default_database",
-               "running", "ready", "build"}
+               "running", "ready", "build", "account", "relay_url"}
 
 
 def http_status(path, route):
