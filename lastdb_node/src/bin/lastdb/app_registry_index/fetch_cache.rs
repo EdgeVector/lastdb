@@ -31,6 +31,88 @@ fn cache_file(location: &IndexLocation, channel: &str, api: u32) -> Result<PathB
     Ok(root.join(channel).join("api").join(format!("{api}.json")))
 }
 
+enum Download {
+    Verified(Box<(StoredList, InterfaceList)>),
+    Transport(String),
+    Rejected(String),
+}
+
+fn check_list_constraints(location: &IndexLocation, list: &InterfaceList) -> Result<(), String> {
+    let expected = if let IndexLocation::Url { base, .. } = location {
+        lastdb_node::profile::endpoints::environment_for_registry_index_url(base)
+    } else {
+        None
+    };
+    if let Some(expected) = expected.filter(|env| {
+        list.environment
+            .as_deref()
+            .is_some_and(|listed| listed != env.as_str())
+    }) {
+        return Err(format!(
+            "registry list is bound to another environment, not {}",
+            expected.as_str()
+        ));
+    }
+    let Some(expires_at) = list.expires_at.as_deref() else {
+        return Ok(());
+    };
+    let exp = chrono::DateTime::parse_from_rfc3339(expires_at)
+        .map_err(|_| "registry list has invalid expires_at".to_owned())?;
+    if chrono::DateTime::parse_from_rfc3339(&list.generated_at)
+        .is_ok_and(|generated| exp <= generated)
+    {
+        return Err("registry list expires_at is not after generated_at".into());
+    }
+    if chrono::Utc::now() > exp.with_timezone(&chrono::Utc) {
+        return Err(format!("registry list expired at {expires_at}"));
+    }
+    Ok(())
+}
+
+fn read_cached_list(
+    path: &std::path::Path,
+    trust: &VerifyingKey,
+    channel: &str,
+    api: u32,
+) -> Result<Option<(String, InterfaceList)>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let raw = std::fs::read(path).map_err(str_err)?;
+    let v: StoredList =
+        serde_json::from_slice(&raw).map_err(|e| format!("invalid registry cache: {e}"))?;
+    if v.payload_sha256 != fold_db::hex::sha256_hex(&v.bytes) {
+        return Err("registry cache digest mismatch".into());
+    }
+    let list = InterfaceList::load(&v.bytes, &v.signature, trust, channel, api)?;
+    Ok(Some((v.payload_sha256, list)))
+}
+
+fn write_cached_list(
+    path: &std::path::Path,
+    parent: &std::path::Path,
+    val: &StoredList,
+) -> Result<(), String> {
+    use std::io::Write as _;
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let encoded = serde_json::to_vec(val).map_err(str_err)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).truncate(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp).map_err(str_err)?;
+    file.write_all(&encoded).map_err(str_err)?;
+    file.sync_all().map_err(str_err)?;
+    drop(file);
+    std::fs::rename(&tmp, path).map_err(str_err)?;
+    std::fs::File::open(parent)
+        .and_then(|f| f.sync_all())
+        .map_err(str_err)
+}
+
 async fn fetch_list(
     location: &IndexLocation,
     channel: &str,
@@ -40,18 +122,25 @@ async fn fetch_list(
     validate_channel(channel)?;
     let download = match location.fetch_interface(channel, api).await {
         Ok((bytes, signature)) => {
-            let list = InterfaceList::load(&bytes, &signature, trust, channel, api)?;
-            let payload_sha256 = fold_db::hex::sha256_hex(&bytes);
-            Ok((
-                StoredList {
-                    payload_sha256,
-                    bytes,
-                    signature,
-                },
-                list,
-            ))
+            match InterfaceList::load(&bytes, &signature, trust, channel, api).and_then(|list| {
+                check_list_constraints(location, &list)?;
+                Ok(list)
+            }) {
+                Ok(list) => {
+                    let payload_sha256 = fold_db::hex::sha256_hex(&bytes);
+                    Download::Verified(Box::new((
+                        StoredList {
+                            payload_sha256,
+                            bytes,
+                            signature,
+                        },
+                        list,
+                    )))
+                }
+                Err(err) => Download::Rejected(err),
+            }
         }
-        Err(e) => Err(e),
+        Err(err) => Download::Transport(err),
     };
     let path = cache_file(location, channel, api)?;
     let parent = path.parent().ok_or("registry cache parent missing")?;
@@ -60,56 +149,43 @@ async fn fetch_list(
     opts.create(true).truncate(false).read(true).write(true);
     let lock = opts.open(path.with_extension("lock")).map_err(str_err)?;
     lock.lock().map_err(str_err)?;
-    let cached = if path.exists() {
-        let raw = std::fs::read(&path).map_err(str_err)?;
-        let v: StoredList =
-            serde_json::from_slice(&raw).map_err(|e| format!("invalid registry cache: {e}"))?;
-        if v.payload_sha256 != fold_db::hex::sha256_hex(&v.bytes) {
-            return Err("registry cache digest mismatch".into());
-        }
-        Some((
-            v.payload_sha256,
-            InterfaceList::load(&v.bytes, &v.signature, trust, channel, api)?,
-        ))
-    } else {
-        None
-    };
-    let accepted = match download {
-        Ok((val, list)) => {
-            if let Some((sha, old)) = cached.filter(|(_, old)| list.seq <= old.seq) {
-                if list.seq < old.seq || val.payload_sha256 != sha {
-                    eprintln!(
-                        "note: registry sequence rejected; retaining stored seq {}",
-                        old.seq
-                    );
+    let cached = read_cached_list(&path, trust, channel, api)?;
+    match download {
+        Download::Verified(boxed) => {
+            let (val, list) = *boxed;
+            if let Some((sha, old)) = cached {
+                if list.seq < old.seq {
+                    return Err(format!(
+                        "registry list rollback rejected: seq {} is below verified seq {}",
+                        list.seq, old.seq
+                    ));
                 }
-                old
-            } else {
-                let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-                std::fs::write(&tmp, serde_json::to_vec(&val).map_err(str_err)?)
-                    .map_err(str_err)?;
-                std::fs::File::open(&tmp)
-                    .and_then(|f| f.sync_all())
-                    .map_err(str_err)?;
-                std::fs::rename(&tmp, &path).map_err(str_err)?;
-                std::fs::File::open(parent)
-                    .and_then(|f| f.sync_all())
-                    .map_err(str_err)?;
-                list
+                if list.seq == old.seq {
+                    if val.payload_sha256 != sha {
+                        return Err(format!(
+                            "registry list equivocation rejected: two different lists carry seq {}",
+                            list.seq
+                        ));
+                    }
+                    return Ok(old);
+                }
             }
+            write_cached_list(&path, parent, &val)?;
+            Ok(list)
         }
-        Err(err) => {
+        Download::Rejected(err) => Err(format!("registry list verification failed: {err}")),
+        Download::Transport(err) => {
             let Some((_, old)) = cached else {
                 return Err(err);
             };
+            check_list_constraints(location, &old)?;
             eprintln!(
-                "note: registry download rejected; using stored seq {}: {err}",
+                "note: registry unreachable; using verified cached seq {}: {err}",
                 old.seq
             );
-            old
+            Ok(old)
         }
-    };
-    Ok(accepted)
+    }
 }
 
 /// The apps a node can install on one channel: for each app, its entry from the
