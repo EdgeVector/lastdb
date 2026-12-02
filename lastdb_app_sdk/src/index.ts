@@ -51,6 +51,7 @@ export type {
   DatabasesShareLinkRequest,
   DatabasesSpec,
   DatabasesStatusReply,
+  DatabasesWriteStatusRequest,
   DefinitionMap,
   Error,
   ErrorCode,
