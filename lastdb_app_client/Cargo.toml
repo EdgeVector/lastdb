@@ -4,7 +4,10 @@ name = "lastdb_app_client"
 # The same number as `lastdb_app_sdk/package.json`; scripts/lints/sdk_interface.py keeps them equal.
 version = "0.26.0"
 edition.workspace = true
-publish = false
+publish = ["crates-io"]
+repository = "https://github.com/EdgeVector/lastdb"
+readme = "README.md"
+include = ["/LICENSE", "/README.md", "/src/**", "/examples/**"]
 license = "Apache-2.0"
 description = "Blocking Rust client for the LastDB app API over the node's Unix socket: read, write, changes, typed errors. The Rust twin of @lastdb/app-sdk."
 
