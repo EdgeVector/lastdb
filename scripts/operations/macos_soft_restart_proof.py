@@ -129,12 +129,17 @@ def stop_with_the_relay_held(gate, b, write):
     threads = hammer(b.node, stop, count)
     began = time.monotonic()
     done = launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
+    # bootout can return once SIGTERM is sent: the stop ends when the job is gone and the process has exited.
+    while (job() is not None or alive(pid)) and time.monotonic() - began < 70:
+        time.sleep(0.25)
     took = time.monotonic() - began
     stop.set()
     gate.hang = False
     require(done.returncode == 0, f"launchctl bootout failed: {done.stderr!r}")
-    require(took < 25, f"the stop took {took:.1f} s: it must end by itself well inside launchd's 60 s")
-    require(job() is None and not alive(pid), "the job or the process is still there after the stop")
+    require(job() is None and not alive(pid),
+            f"the job or the process is still there {took:.0f} s after the stop; node log:\n"
+            + "\n".join(out_log(b).splitlines()[-12:]))
+    require(took < 30, f"the stop took {took:.1f} s: it must end by itself well inside launchd's 60 s")
     receipt = json.loads((b.node.home / ".shutdown_flush_ready").read_text())
     require(receipt["pid"] == pid and receipt["flush_ok"] is True, f"no flush receipt of process {pid}: {receipt!r}")
     log = out_log(b)
