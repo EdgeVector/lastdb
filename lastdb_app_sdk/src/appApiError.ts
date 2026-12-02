@@ -48,3 +48,19 @@ export function appApiFailure(status: number, body: unknown): AppApiError {
   const code = rawCode && rawCode.length > 0 ? rawCode : status === 503 ? 'busy' : '';
   return new AppApiError(status, code, message, index, reason);
 }
+
+/** `Error.properties.code` of a read through an alternate key that is still being filled. */
+export const KEY_FILLING_CODE = 'key_filling';
+
+/**
+ * True for a read refused because the alternate key it reads through is still
+ * being filled, after the node's own wait. Read again: the same read answers
+ * when the fill ends. Takes a thrown {@link AppApiError}, the `error` object of
+ * a reply, or one failed item of a `read()` list (`{ error: { code } }`).
+ */
+export function isKeyFilling(failure: unknown): boolean {
+  if (!isObject(failure)) return false;
+  if (failure['code'] === KEY_FILLING_CODE) return true;
+  const inner = failure['error'];
+  return isObject(inner) && inner['code'] === KEY_FILLING_CODE;
+}

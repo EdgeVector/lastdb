@@ -38,6 +38,7 @@ export const APP_API_ERROR_CODES = [
   'busy',
   'enrolling',
   'birth_pending',
+  'key_filling',
   'not_record_creator',
   'expected_state_mismatch',
   'internal',

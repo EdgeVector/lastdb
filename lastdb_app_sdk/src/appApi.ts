@@ -16,7 +16,7 @@ import { UnexpectedResponseError } from './errors.js';
 import { isObject } from './responseParsers.js';
 import type { JsonValue } from './types.js';
 
-export { AppApiError } from './appApiError.js';
+export { AppApiError, isKeyFilling, KEY_FILLING_CODE } from './appApiError.js';
 
 /** Reply from `POST /api/apps/register`. `app` is the app id. There is no expiry. */
 export interface AppRegistration {
