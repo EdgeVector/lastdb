@@ -39,6 +39,27 @@ pub fn schema_absent(client: &Client) -> Result<(), String> {
     )
 }
 
+pub fn list_schemas(client: &Client) -> Result<(), String> {
+    let schemas = client.list_schemas().map_err(|e| text(&e))?;
+    let item = schemas.iter().find(|schema| schema.name == SCHEMA);
+    check(
+        item.is_some_and(|schema| {
+            ["id", "state", "n"]
+                .iter()
+                .all(|field| schema.fields.iter().any(|held| held == field))
+        }),
+        "list_schemas lists the declared schema with its fields",
+    )?;
+    check(
+        item.is_some_and(|schema| {
+            schema.owner_app_id.as_deref() == Some("clientproof")
+                && schema.identity_hash.is_some()
+                && schema.entry["name"] == SCHEMA
+        }),
+        "that entry names its owner app and identity hash, and keeps the whole node entry",
+    )
+}
+
 fn busy_api(status: u16, code: &str, retry_after: Option<u64>) -> ApiError {
     ApiError {
         status,
