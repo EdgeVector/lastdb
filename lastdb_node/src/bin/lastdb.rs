@@ -151,10 +151,13 @@ fn run(cli: Cli) -> Result<(), String> {
     });
     let db_scoped = matches!(
         &cmd,
-        Command::Get { .. } | Command::GetKeys(_) | Command::Mutate { .. }
+        Command::Get { .. }
+            | Command::GetKeys(_)
+            | Command::Mutate { .. }
+            | Command::App(AppCommand::Run { .. })
     );
     if cli.db.is_some() && !db_scoped {
-        return Err("--db requires a record command".into());
+        return Err("--db requires a record command or app run".into());
     }
     match cmd {
         Command::Status { json, timeout } => {
@@ -174,7 +177,7 @@ fn run(cli: Cli) -> Result<(), String> {
             create_database(cli.data_dir, &name, json)
         }
         Command::Admin(a) => run_admin(cli.data_dir, a),
-        Command::App(a) => app_command(cli.data_dir, a),
+        Command::App(a) => app_command(cli.data_dir, a, cli.db.as_deref()),
         Command::Dev { args } => dev::run(cli.data_dir.as_deref(), args),
         Command::DevRelay { store, port } => {
             block_on("local relay", reference_relay::serve_local(store, port))

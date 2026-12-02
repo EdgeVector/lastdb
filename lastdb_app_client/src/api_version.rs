@@ -2,7 +2,7 @@
 // Source: lastdb_node/src/lastdb_uds/uds_router.rs and lastdb_node/src/version.rs.
 
 /// Current `lastdbd` Unix-socket protocol `API_VERSION`.
-pub const API_VERSION: u32 = 52;
+pub const API_VERSION: u32 = 53;
 
 /// Minimum protocol `api_version` supported by `lastdbd`.
 pub const MIN_SUPPORTED_API_VERSION: u32 = 52;

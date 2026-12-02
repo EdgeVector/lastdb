@@ -194,7 +194,44 @@ def exercise(home, app, row):
     row["generic"] = {name: found[name] for name in ("schemas", "alternate_keys", "checks", "skipped")}
     for failure in found["failures"]:
         row["failures"].append([f"{failure['schema']} {failure['check']}", failure["error"]])
+    if app == "brain" and home.node.call("/api/version")[0]["api_version"] >= 53:
+        try:
+            exercise_brain_binding(home, manifest)
+        except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            row["failures"].append(["brain on a named database", home.scrub(str(error))[:600]])
     row["covered"] = bool(found["checks"] or done) or not manifest.get("schemas")
+
+
+def exercise_brain_binding(home, manifest):
+    """Use one installed Brain on personal and on a second database."""
+    database = home.node.call("/api/databases", {"name": "brain-launch-proof"})[0]["database"]["id"]
+    endpoint = f"/api/databases/{database}/apps/declare-schema"
+    for schema in manifest["schemas"]:
+        name = schema["name"]
+        if "/" not in name:
+            name = f"brain/{name}"
+        home.node.call(endpoint, {"app_id": "brain", "schema": {**schema, "name": name}})
+    env = dict(home.environment)
+    env.pop("BRAIN_CONFIG", None)
+    env["LASTSEEK_BIN"] = str(home.node.root / "tmp" / "absent-lastseek")
+
+    def brain(scope, *args, body=None):
+        selector = ["--db", scope] if scope else []
+        argv = [str(home.cli), "--data-dir", str(home.node.home), *selector, "app", "run", "brain", "brain", *args]
+        result = subprocess.run(argv, input=body or "", env=env, text=True, capture_output=True, timeout=30)
+        if result.returncode:
+            raise RuntimeError(f"brain {args[0]} exited {result.returncode}: {result.stderr.strip()}")
+        return result.stdout
+
+    slug = "launcher-database-proof"
+    for scope, value in [(None, "personal proof"), (database, "named database proof")]:
+        brain(scope, "init")
+        brain(scope, "put", slug, body=f"---\ntype: concept\ntitle: Launcher proof\n---\n{value}\n")
+    personal = json.loads(brain(None, "get", slug, "--type", "concept", "--json"))["body"]
+    shared = json.loads(brain(database, "get", slug, "--type", "concept", "--json"))["body"]
+    if (personal, shared) != ("personal proof", "named database proof"):
+        raise RuntimeError("the same Brain slug was not isolated by the launcher")
+    print("Brain: the installed app kept the same slug separate across two database launches", flush=True)
 
 
 def probes(home, rows):

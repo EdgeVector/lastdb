@@ -12,11 +12,13 @@ use super::uds_http::{UdsRequest, UdsResponse};
 /// The only hand-edited interface version. ci-required fails a change to the
 /// socket surface that leaves it unchanged; after an edit run
 /// `python3 scripts/lints/api_surface.py --write`.
-pub const API_VERSION: u32 = 52;
+pub const API_VERSION: u32 = 53;
 pub const SOCKET_FILE_NAME: &str = "folddb.sock";
 /// The socket for installed apps. It serves only the app API, to a caller
 /// the node has registered by app id.
 pub const APP_SOCKET_FILE_NAME: &str = "apps.sock";
+/// The owner creates or reuses a database-bound app socket here.
+pub const APP_BIND_PATH: &str = "/api/apps/bind";
 pub const DATABASES_PATH: &str = "/api/databases";
 pub const DATABASE_SCOPE_PREFIX: &str = "/api/databases/";
 pub const CLOUD_WAKE_PATH: &str = "/api/cloud/wake";
@@ -162,6 +164,7 @@ pub enum ControlRoute {
     Health,
     Version,
     Database,
+    AppBind,
     Data(DataRoute),
     MethodNotAllowed { allow: &'static str },
     NotFound,
@@ -184,6 +187,7 @@ pub fn route(req: &UdsRequest) -> ControlRoute {
     match path {
         "/health" => return check("GET", ControlRoute::Health),
         "/api/version" => return check("GET", ControlRoute::Version),
+        APP_BIND_PATH => return check("POST", ControlRoute::AppBind),
         "/api/db/native-status" | "/api/db/cleanup" | "/api/backup/snapshot" => {
             let d = match path {
                 "/api/db/cleanup" => DbCleanup,

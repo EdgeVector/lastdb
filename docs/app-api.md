@@ -11,6 +11,29 @@ has two routes plus the `changes` extension. Each takes a list; one item is a
 list of one. The owner socket also serves databases, sharing, status, the
 schema catalog, and admin. Record reads and writes go through these routes.
 
+## Launch an app on a database
+
+An installed app keeps using its standard Unix-socket interface. An ordinary
+launch uses `apps.sock`. To start it on a particular database, use its name
+or stable ID with the operator CLI:
+
+```sh
+lastdb --db work app run brain brain get project-note
+```
+
+The launcher asks the owner socket at `POST /api/apps/bind` with
+`{"app":"brain","database":"work"}` and gets `{"socket":"…","data":"…"}`.
+LastDB binds the socket to the registered app and the database's ID. The
+launcher supplies the socket and its persistent database-specific data
+directory through `LASTDB_SOCKET_PATH` and `LASTDB_APP_DATA`.
+
+On a bound socket, a missing or null database means the bound database and an
+explicit selector must resolve to that same ID. The app's schema and extension
+grants and the node's rights to the database still apply. Database listing
+shows that database only. Creating or accepting another database requires an
+ordinary app socket. A daemon restart closes bound sockets. Relaunch the app
+to connect again with the same database-specific files.
+
 ## Read
 
 ```
@@ -50,7 +73,7 @@ POST /v1/read
   otherwise, and at most 1000. Follow `next_cursor` until it is null for all of
   them. It takes no `via`, no `file`, and no `file_dir`. An app that keeps
   something derived from a schema uses it to build and to rebuild.
-- `database` selects a database. Omit it to use the personal database. The read still returns one result per item.
+- `database` selects a database. Omit it to use the default of this socket. The read still returns one result per item.
 - A received database uses the same request and the same reply as an owned database: a keyed read, a range, `keys_only`, paging, and `via`. The node reads the receiver store. `via` uses the marked fields of that store's schema. A field the schema does not mark is the same error as on an owned database.
 - A received database is readable once its signed log has materialized into the receiver store. If the receiver store cannot be opened, the message is `database store is unavailable`.
 - An unknown identifier is `not_found`. Its message is `database is not registered on this node`. A registration that is not a signed log gets that same message. A bad identifier is `invalid_request` and its message is `invalid database identifier`.

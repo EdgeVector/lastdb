@@ -76,6 +76,13 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
     require_extension("databases")?;
     let body = object(&req.body)?;
     let action = required_string(&body, "action")?;
+    let bound = crate::exec::calling_app::active_database();
+    if bound.is_some() && matches!(action, "create" | "accept") {
+        return Err(HostError::new(
+            403,
+            "use an unbound app socket to create or accept a database",
+        ));
+    }
     if super::databases_chain::handles(action) {
         // The chain actions sign through the store; their futures are large, so
         // they live on the heap rather than in this route's state.
@@ -97,7 +104,17 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
         database_routes::execute_database_request(&mut inner, ctx, host),
     )
     .await;
-    pass_owner(response)
+    let response = pass_owner(response)?;
+    if let Some(bound) = bound.filter(|_| action == "list") {
+        let mut body: Value = serde_json::from_slice(&response.body)
+            .map_err(|_| HostError::internal("could not read the database list"))?;
+        let rows = body["databases"]
+            .as_array_mut()
+            .ok_or_else(|| HostError::internal("the database list is incomplete"))?;
+        rows.retain(|row| row["id"].as_str() == Some(bound.as_ref()));
+        return Ok(super::ok(&body));
+    }
+    Ok(response)
 }
 
 fn build(
@@ -276,7 +293,11 @@ fn copy_present(body: &Map<String, Value>, owner: &mut Map<String, Value>, keys:
 }
 
 pub(super) fn database_id(body: &Map<String, Value>, host: &Host) -> Result<String, HostError> {
-    match optional_string(body, "database")? {
+    let selector = optional_string(body, "database")?;
+    if crate::exec::calling_app::active_database().is_some() {
+        return super::database::selected_id(selector, host);
+    }
+    match selector {
         Some(selector) if valid_selector(selector) => Ok(selector.to_owned()),
         Some(_) => Err(bad("invalid database identifier")),
         None => Ok(host.owned.default_id().to_owned()),
