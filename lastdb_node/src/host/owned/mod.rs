@@ -218,7 +218,8 @@ impl Tables {
 
     /// The data directory of the store of the owned database `id`.
     pub(crate) fn data_dir(home: &Path, id: &str) -> std::path::PathBuf {
-        home.join("databases").join(id).join("data")
+        use fold_db::storage::disk_pack::home_contract::{DATA_DIR, REGISTRY_DIR};
+        home.join(REGISTRY_DIR).join(id).join(DATA_DIR)
     }
 
     fn allocate(&self, name: &str) -> Result<(String, Zeroizing<[u8; 32]>), OwnedError> {

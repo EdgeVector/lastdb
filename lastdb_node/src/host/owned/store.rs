@@ -5,6 +5,7 @@ use std::path::Path;
 
 use fold_db::crypto::E2eKeys;
 use fold_db::security::Ed25519KeyPair;
+use fold_db::storage::disk_pack::home_contract::OWNED_CONTENT_DOMAIN;
 use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroizing;
@@ -12,9 +13,6 @@ use zeroize::Zeroizing;
 use super::{ensure_free, validate_create, Entry, OwnedError, ReadKey, Tables};
 use crate::host::databases;
 use crate::share_link::OpenedLink;
-
-/// Domain for owned-database content keys (including the default database).
-const OWNED_CONTENT_DOMAIN: &[u8] = b"lastdb:owned-database:content:v1";
 
 /// Inputs for [`Tables::create`] besides the home, signer, and birth mint.
 pub(crate) struct CreateArgs<'a> {

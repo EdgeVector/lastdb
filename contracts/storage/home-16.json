@@ -1,0 +1,23 @@
+{
+  "read": [16],
+  "write": 16,
+  "registry_format": 2,
+  "registry_dir": "databases",
+  "registry_file": "registry.json",
+  "data_dir": "data",
+  "marker": "laststore-pack-node-v1",
+  "run_dir": "disk-run",
+  "cas_dir": "disk-cas",
+  "run_descriptor": "laststore-run-home-v2",
+  "record_profile": 14,
+  "record_value_version": 3,
+  "field_key_codec": "typed-ranges",
+  "blind_key_label": "lastdb-field-blind-key-v1",
+  "database_key_info": "lastdb:personal-database:v1:database-key",
+  "birth_salt_info": "lastdb:personal-database:v1:birth-salt",
+  "birth_device_info": "lastdb:personal-database:v1:birth-device",
+  "owned_content_domain": "lastdb:owned-database:content:v1",
+  "home_key_label": "lastdb/run-home/v2",
+  "cas_key_label": "lastdb/run-home/v2/cas",
+  "native_snapshot_layout": 1
+}

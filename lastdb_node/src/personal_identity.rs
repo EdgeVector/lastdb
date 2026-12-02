@@ -11,16 +11,15 @@
 //! The device id of a running node is not here. It is random, made once per
 //! installation, and names the stream that installation signs.
 
+use fold_db::storage::disk_pack::home_contract::{
+    BIRTH_DEVICE_INFO, BIRTH_SALT_INFO, DATABASE_KEY_INFO,
+};
 use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
 /// The seed is uniformly random, so HKDF takes no salt. Each key has its own
 /// `info`, which keeps every derived key apart.
-const DATABASE_KEY_INFO: &[u8] = b"lastdb:personal-database:v1:database-key";
-const BIRTH_SALT_INFO: &[u8] = b"lastdb:personal-database:v1:birth-salt";
-const BIRTH_DEVICE_INFO: &[u8] = b"lastdb:personal-database:v1:birth-device";
-
 fn derive(seed: &[u8; 32], info: &[u8]) -> Zeroizing<[u8; 32]> {
     let mut out = Zeroizing::new([0u8; 32]);
     Hkdf::<Sha256>::new(None, seed)

@@ -36,7 +36,8 @@ use uuid::Uuid;
 const DESCRIPTOR_MAGIC: &[u8; 8] = b"LDRHOME4";
 /// File name of the exclusive owner lock (flock).
 pub const LOCK: &str = "LOCK";
-const RUN_HOME_MARKER: &str = "laststore-run-home-v2";
+/// Descriptor name checked against the product home contract.
+pub const RUN_HOME_MARKER: &str = "laststore-run-home-v2";
 
 fn invalid(msg: &str) -> Error {
     Error::Config(msg.into())

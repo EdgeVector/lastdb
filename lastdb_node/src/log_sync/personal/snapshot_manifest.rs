@@ -12,9 +12,16 @@ use std::io::{Read, Seek};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
-use fold_db::storage::disk_pack::{snapshot::DatabaseSnapshot, CAS_DIR, NODE_MARKER, RUN_DIR};
+use fold_db::storage::disk_pack::{
+    home_contract::{NATIVE_SNAPSHOT_LAYOUT, RUN_DESCRIPTOR},
+    snapshot::DatabaseSnapshot,
+    CAS_DIR, NODE_MARKER, RUN_DIR,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+// Layout 1 is the existing untagged upload_id/files grammar below.
+const _: () = assert!(NATIVE_SNAPSHOT_LAYOUT == 1);
 
 /// A manifest is read whole, so a larger one is refused. It lists at most a few
 /// thousand files of about a hundred bytes each.
@@ -101,7 +108,7 @@ pub(super) fn validate(files: &[FileEntry]) -> Result<(), String> {
     }
     let complete = paths.contains(NODE_MARKER)
         && [RUN_DIR, CAS_DIR].iter().all(|root| {
-            ["CURRENT", "laststore-run-home-v2"]
+            ["CURRENT", RUN_DESCRIPTOR]
                 .iter()
                 .all(|file| paths.contains(format!("{root}/{file}").as_str()))
         });
@@ -123,7 +130,7 @@ fn native_path(path: &str) -> bool {
     if root != RUN_DIR && root != CAS_DIR {
         return false;
     }
-    matches!(name, "CURRENT" | "laststore-run-home-v2")
+    matches!(name, "CURRENT" | RUN_DESCRIPTOR)
         || name
             .strip_prefix("runs/")
             .and_then(|run| run.strip_suffix(".ldrun"))

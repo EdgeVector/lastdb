@@ -30,11 +30,20 @@ def source_constant(path, name):
     return ast.literal_eval(matches[0])
 
 
-HOME_FORMAT = source_constant(FORMAT, "HOME_FORMAT")
-NODE_MARKER = source_constant(FORMAT, "RECORD_NODE_BYTES")
+def storage_home():
+    folder = ROOT / "contracts"
+    entry = json.loads((folder / "catalog.json").read_bytes())["storage.home"]
+    raw = (folder / entry["file"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+        raise ValueError("frozen storage declaration digest mismatch")
+    return json.loads(raw)
+
+
+HOME = storage_home()
+HOME_FORMAT = HOME["write"]
+MARKER_FILE = HOME["marker"]
+NODE_MARKER = f"format={HOME_FORMAT}\nhome={HOME['run_dir']}\ncas={HOME['cas_dir']}\n".encode()
 CREDENTIALS_FILE = source_constant("lastdb_node/src/cloud.rs", "CLOUD_CREDENTIALS_FILE")
-if not NODE_MARKER.startswith(f"format={HOME_FORMAT}\n".encode()):
-    raise ValueError("the authoritative home version and node marker disagree")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

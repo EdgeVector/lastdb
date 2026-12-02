@@ -28,7 +28,7 @@ pub use super::disk_backup::{snapshot, NativeCloudWorkGuard};
 pub use crate::storage::disk_cleanup::{
     NativeCleanupBoundary, NativeCleanupPhase, NativeCleanupStatus,
 };
-pub use crate::storage::format::{HOME_FORMAT, NODE_MARKER, RECORD_NODE_BYTES};
+pub use crate::storage::format::{home_contract, HOME_FORMAT, NODE_MARKER, RECORD_NODE_BYTES};
 pub use cas_delete::{CasDeleteRecovery, CasDeleteRecoveryOutcome};
 pub(crate) use physical::CAS_COLLECTION;
 pub use {

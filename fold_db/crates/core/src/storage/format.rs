@@ -19,20 +19,16 @@ use lastdb_model::record_space::RECORD_PREFIX;
 use lastdb_model::record_value::MAX_RECORD_BYTES;
 use serde::{Deserialize, Serialize};
 
-pub const HOME_FORMAT: u32 = 16;
-pub const RECORD_NODE_BYTES: &[u8] = b"format=16\nhome=disk-run\ncas=disk-cas\n";
+pub mod home_contract;
+pub use home_contract::{CAS_DIR, HOME_FORMAT, NODE_MARKER, RECORD_NODE_BYTES, RUN_DIR};
+pub(in crate::storage) use home_contract::{
+    CAS_KEY_LABEL, HOME_KEY_LABEL, RECORD_PROFILE, STAGED_NODE_MARKER,
+};
+
 pub const RETIRED_SHARED_NODE_BYTES: &[u8] =
     b"format=15\nhome=disk-run\ncas=disk-cas\nscope=shared\n";
 pub const RETIRED_SHARED_DIR: &str = "disk-private";
-pub(in crate::storage) const RECORD_PROFILE: u16 = 14;
-
-pub const NODE_MARKER: &str = "laststore-pack-node-v1";
-pub const RUN_DIR: &str = "disk-run";
-pub const CAS_DIR: &str = "disk-cas";
 pub(in crate::storage) const CREATION_INTENT: &str = "laststore-run-initializing";
-pub(in crate::storage) const STAGED_NODE_MARKER: &str = ".laststore-pack-node-v1.tmp";
-pub(in crate::storage) const HOME_KEY_LABEL: &[u8] = b"lastdb/run-home/v2";
-pub(in crate::storage) const CAS_KEY_LABEL: &[u8] = b"lastdb/run-home/v2/cas";
 /// Device-only derived data in a store's `data/`: never uploaded, never restored, safe to delete.
 pub const LOCAL_DIR: &str = "local";
 

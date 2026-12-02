@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
-import re
+import json
 import shutil
 import stat
 import subprocess
@@ -13,36 +13,27 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 from node_updater_host import read_record, require, running_build, say  # noqa: E402
 
-FORMAT_FILE = Path("fold_db/crates/core/src/storage/format.rs")
-REGISTRY_FILE = Path("lastdb_node/src/host/owned/registry.rs")
+CATALOG = Path("contracts/catalog.json")
 IGNORED_TOP_DIRS = frozenset({"upgrade", "logs"})
 
 
 def bump_source():
-    """Edit source constants so the next build targets the next home and registry formats."""
-    text = FORMAT_FILE.read_text()
-    text, fmt_n = re.subn(
-        r"(HOME_FORMAT:\s*u32\s*=\s*)(\d+);",
-        lambda m: f"{m.group(1)}{int(m.group(2)) + 1};",
-        text,
-    )
-    require(fmt_n == 1, f"{FORMAT_FILE}: expected 1 HOME_FORMAT: u32 = <n>;")
-    text, bytes_n = re.subn(
-        r'(RECORD_NODE_BYTES:\s*&\[u8\]\s*=\s*b"format=)(\d+)(\\nhome=disk-run)',
-        lambda m: f"{m.group(1)}{int(m.group(2)) + 1}{m.group(3)}",
-        text,
-    )
-    require(bytes_n == 1, f"{FORMAT_FILE}: expected 1 RECORD_NODE_BYTES format=<n>\\nhome=disk-run")
-    FORMAT_FILE.write_text(text)
-    reg_text = REGISTRY_FILE.read_text()
-    reg_text, reg_n = re.subn(
-        r"(const FORMAT:\s*u32\s*=\s*)(\d+);",
-        lambda m: f"{m.group(1)}{int(m.group(2)) + 1};",
-        reg_text,
-    )
-    require(reg_n == 1, f"{REGISTRY_FILE}: expected 1 const FORMAT: u32 = <n>;")
-    REGISTRY_FILE.write_text(reg_text)
-    say(f"bumped {FORMAT_FILE} and {REGISTRY_FILE} to next formats")
+    """Build a synthetic next-format candidate through the real generator in CI."""
+    require(os.environ.get("GITHUB_ACTIONS") == "true", "bump only in a disposable CI checkout")
+    catalog = json.loads(CATALOG.read_bytes())
+    entry = catalog["storage.home"]
+    home = json.loads((CATALOG.parent / entry["file"]).read_bytes())
+    home["write"] += 1
+    home["read"] = [home["write"]]
+    home["registry_format"] += 1
+    raw = (json.dumps(home, indent=2) + "\n").encode()
+    entry["sha256"] = hashlib.sha256(raw).hexdigest()
+    entry["file"] = f"storage/home-{home['write']}.json"
+    path = CATALOG.parent / entry["file"]
+    with path.open("xb") as stream:
+        stream.write(raw)
+    CATALOG.write_text(json.dumps(catalog, indent=2) + "\n")
+    print(path)
 
 
 def snapshot_tree(home: Path) -> dict[str, tuple[str, str]]:

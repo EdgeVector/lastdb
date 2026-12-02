@@ -10,9 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Entry, OwnedError, ReadKey};
 
-pub(super) const FORMAT: u32 = 2;
-const REGISTRY_DIR: &str = "databases";
-const REGISTRY_FILE: &str = "registry.json";
+pub(super) use fold_db::storage::disk_pack::home_contract::REGISTRY_FORMAT as FORMAT;
+use fold_db::storage::disk_pack::home_contract::{REGISTRY_DIR, REGISTRY_FILE};
 const REGISTRY_LIMIT: usize = 1024 * 1024;
 
 /// One database of this node's registry. `default`: it is the one a request reaches when

@@ -4,11 +4,12 @@ This page describes the home of a LastDB node as it is on disk: the files, the
 rows inside the store, and which of them travel in a snapshot. It describes
 what is built. It is not a design for work in progress.
 
-Written 2026-11-24, brought to format 16 on 2026-12-01 from main `7827da87e` (one folder shape, one registry,
-one read key, restore by id). The code is the authority:
-`fold_db/crates/core/src/storage/format.rs` declares the format, and
-`vendor/laststore/README.md` describes the run files. When this page and the
-code differ, the code wins. Fix the page.
+The [contract catalog](../contracts/catalog.json) pins the SHA-256 of the
+[storage declaration](../contracts/storage/home-16.json). Cargo compiles it into
+the node. The running node never reads a configuration file to choose how to
+decode a home. Run `lastdbd --home-contract` to inspect the compiled declaration
+without opening a database. `--accepted-home-format` still prints the original
+three marker lines with the final newline.
 
 How a write leaves the home and reaches the relay is in
 `designs/signed-log-on-local-machinery.md`. The relay is in
@@ -490,16 +491,54 @@ one is.
 
 ## Version numbers
 
-Only the first one is the disk format.
+The daemon implements a single reader and writer. Component numbers are
+independent. `native_snapshot_layout` identifies the existing sorted file list
+and does not add a field to the manifest. The relay has its own protocol version.
 
-| Number | Where | What it versions |
-|---|---|---|
-| 16 | `HOME_FORMAT`, the marker file, `lastdb status` | The home as a whole (15 was the layout with `data/` and `received-databases/`; no build reads it) |
-| v2 | `laststore-run-home-v2`, `.ldrun` | The run file engine (laststore) |
-| v1 | `laststore-pack-node-v1` | The name of the marker file |
-| 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |
-| 14 | `RECORD_PROFILE` | An internal profile number of the run home |
-| 1 | `X-LastDB-Relay-Protocol` | The relay wire protocol |
+<!-- begin generated storage.home -->
+
+| Contract field | Compiled value |
+|---|---|
+| `read` | `[16]` |
+| `write` | `16` |
+| `registry_format` | `2` |
+| `registry_dir` | `databases` |
+| `registry_file` | `registry.json` |
+| `data_dir` | `data` |
+| `marker` | `laststore-pack-node-v1` |
+| `run_dir` | `disk-run` |
+| `cas_dir` | `disk-cas` |
+| `run_descriptor` | `laststore-run-home-v2` |
+| `record_profile` | `14` |
+| `record_value_version` | `3` |
+| `field_key_codec` | `typed-ranges` |
+| `blind_key_label` | `lastdb-field-blind-key-v1` |
+| `database_key_info` | `lastdb:personal-database:v1:database-key` |
+| `birth_salt_info` | `lastdb:personal-database:v1:birth-salt` |
+| `birth_device_info` | `lastdb:personal-database:v1:birth-device` |
+| `owned_content_domain` | `lastdb:owned-database:content:v1` |
+| `home_key_label` | `lastdb/run-home/v2` |
+| `cas_key_label` | `lastdb/run-home/v2/cas` |
+| `native_snapshot_layout` | `1` |
+
+<!-- end generated storage.home -->
+
+Generate this table with `python3 scripts/lints/home_contract.py --write`.
+The build checks the field key, record value and engine descriptor against the
+implemented codecs. The snapshot reader explicitly accepts layout 1.
+A matching declaration alone cannot prove that two implementations decrypt,
+open and replay the same data.
+
+The baseline uses nightly `507535325`. The installed-apps CI job writes to a
+disposable encrypted home with that pair, switches to the candidate, writes
+again and rolls back. Both records must survive. The existing snapshot and
+replay proofs provide separate coverage. The early 0.23.62 layout shares
+the marker but uses incompatible sealing and is outside this baseline.
+
+Keep each frozen declaration and its digest. An incompatible change needs
+a separate format number, a distinct marker and an explicit release decision.
+No runtime setting changes the format. The migration and rollback policy
+must be agreed before enabling a new writer.
 
 ## Older descriptions
 

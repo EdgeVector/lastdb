@@ -30,6 +30,9 @@ struct Cli {
     /// reads them before it stops the running node.
     #[arg(long)]
     accepted_home_format: bool,
+    /// Print the compiled storage contract as JSON, without opening a home.
+    #[arg(long, conflicts_with = "accepted_home_format")]
+    home_contract: bool,
 }
 
 fn spawn_background(
@@ -270,8 +273,8 @@ fn run() -> Result<(), String> {
         let _ = writeln!(std::io::stderr().lock(), "lastdbd: invalid_arguments");
         std::process::exit(2);
     });
-    if cli.accepted_home_format {
-        return print_accepted_home_format().map_err(|e| e.to_string());
+    if cli.accepted_home_format || cli.home_contract {
+        return print_home_format(cli.home_contract).map_err(|e| e.to_string());
     }
     let home = host::resolve_home(cli.data_dir)?;
     let warm = fold_db::resident::init_core_warm_bytes_from_env()?;
@@ -296,22 +299,25 @@ fn run() -> Result<(), String> {
     serve_node(rt, &home, cli.socket_path)
 }
 
-/// `lastdbd --accepted-home-format`: print the exact node marker bytes this build
-/// opens. `main` answers it as the first argument before logging, the home, any
-/// lock and the environment are touched, so it works while another node serves
-/// the home. `run` answers it in any other position, so the flag never boots a node.
-fn print_accepted_home_format() -> std::io::Result<()> {
+/// Both queries run before home resolution. The updater still receives the exact marker bytes.
+fn print_home_format(json: bool) -> std::io::Result<()> {
+    use fold_db::storage::disk_pack::{home_contract, RECORD_NODE_BYTES};
     let mut out = std::io::stdout().lock();
-    out.write_all(fold_db::storage::disk_pack::RECORD_NODE_BYTES)?;
+    out.write_all(if json {
+        home_contract::DECLARATION.as_bytes()
+    } else {
+        RECORD_NODE_BYTES
+    })?;
     out.flush()
 }
 
 fn main() -> std::process::ExitCode {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|first| first == "--accepted-home-format")
+    let mut args = std::env::args_os().skip(1);
+    if let Some(first) = args
+        .next()
+        .filter(|arg| arg == "--accepted-home-format" || arg == "--home-contract")
     {
-        return if print_accepted_home_format().is_ok() {
+        return if print_home_format(first == "--home-contract").is_ok() {
             std::process::ExitCode::SUCCESS
         } else {
             std::process::ExitCode::FAILURE

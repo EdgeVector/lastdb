@@ -84,6 +84,10 @@ jobs:
             args+=(--base "$BASE_SHA")
           fi
           python3 scripts/lints/api_surface.py "${args[@]}"
+      - name: Frozen storage declaration and generated documentation
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/lints/home_contract.py --base "$BASE_SHA"
       - name: App API SDK types
         run: python3 scripts/lints/app_api_types.py --check
       - name: App SDKs name every app API call

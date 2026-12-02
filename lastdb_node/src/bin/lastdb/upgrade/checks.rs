@@ -7,7 +7,10 @@ use std::io::Read as _;
 use std::path::Path;
 use std::time::Duration;
 
-use fold_db::storage::disk_pack::NODE_MARKER;
+use fold_db::storage::disk_pack::{
+    home_contract::{DATA_DIR, REGISTRY_DIR},
+    NODE_MARKER,
+};
 use sha2::{Digest as _, Sha256};
 
 use super::list::Release;
@@ -189,7 +192,7 @@ fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
     if let Some(have) = read_marker(&home.join("data").join(NODE_MARKER))? {
         markers.push(have);
     }
-    let dbs = home.join("databases");
+    let dbs = home.join(REGISTRY_DIR);
     let entries = match fs::read_dir(&dbs) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(markers),
@@ -203,7 +206,7 @@ fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
     for entry in entries {
         let entry = entry.map_err(|e| refused(format!("cannot read databases entry: {e}")))?;
         if entry.path().is_dir() {
-            if let Some(have) = read_marker(&entry.path().join("data").join(NODE_MARKER))? {
+            if let Some(have) = read_marker(&entry.path().join(DATA_DIR).join(NODE_MARKER))? {
                 markers.push(have);
             }
         }

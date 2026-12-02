@@ -17,7 +17,7 @@ for _entry in (str(_OPS), str(_SCRIPTS)):
         sys.path.insert(0, _entry)
 
 from harness import (  # noqa: E402
-    FORMAT, HOME_FORMAT, NODE_MARKER as PRIVATE_MARKER,
+    FORMAT, HOME_FORMAT, MARKER_FILE, NODE_MARKER as PRIVATE_MARKER,
     poll_until, send_unix_request, source_constant, stop_process,
 )
 import v1_records as v1  # noqa: E402
@@ -28,7 +28,6 @@ from record_runs import (  # noqa: E402
 
 TRACKED_HASHES = 40_050
 
-MARKER_FILE = source_constant(FORMAT, "NODE_MARKER")
 BOOT_ERROR = source_constant("lastdb_node/src/host/recovery.rs", "LAST_BOOT_ERROR_FILE")
 RETIRED_MARKER = source_constant(FORMAT, "RETIRED_SHARED_NODE_BYTES")
 RETIRED_DIR = source_constant(FORMAT, "RETIRED_SHARED_DIR")

@@ -5,6 +5,7 @@ use hmac::{Hmac, Mac};
 use schema_types::field_range_profile::FieldRangeProfile;
 use sha2::Sha256;
 
+pub const BLIND_KEY_LABEL: &[u8] = b"lastdb-field-blind-key-v1";
 pub const KEY_FORMAT: &[u8] = b"typed-ranges";
 const SEP: char = '\u{0}';
 const ESC: char = '\u{1}';
@@ -34,8 +35,8 @@ impl FieldKeyCodec {
         field_key_id: &str,
         range_profile: FieldRangeProfile,
     ) -> Self {
-        let mut extract = Hmac::<Sha256>::new_from_slice(b"lastdb-field-blind-key-v1")
-            .expect("HMAC accepts any key length");
+        let mut extract =
+            Hmac::<Sha256>::new_from_slice(BLIND_KEY_LABEL).expect("HMAC accepts any key length");
         extract.update(node_key);
         let prk = extract.finalize().into_bytes();
         let mut expand = Hmac::<Sha256>::new_from_slice(&prk).expect("HMAC accepts any key length");
