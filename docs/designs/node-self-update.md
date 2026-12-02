@@ -209,7 +209,7 @@ a successful upgrade, and never while `previous` is unset.
 An automatic run (`auto` or `withdrawn`) that fails after the drain adds its target to
 `rejected`, so it is tried once per version. A withdrawn rollback whose `previous` is in
 `rejected` only reports. A stop is bounded by the longer of `stop_timeout_secs` and the
-job's own stop window (`ExitTimeOut` or `TimeoutStopSec`) plus 120 s; when the old process
+job's own stop window plus 120 s (on macOS the window is what launchd granted the loaded job, `exit timeout` of `launchctl print`, never the plist file); when the old process
 outlives it, nothing is killed and the old job is started again (or the start is queued on
 systemd); exit 4 only when it cannot be.
 
@@ -281,6 +281,18 @@ node refuses is `red`.
   a file inside the home. A job that already runs `<home>/current/lastdbd` but that this
   home's config does not name (a hand-made job whose `current` points outside
   `programs/`) is adopted the same way. Only a home whose config names the label refuses.
+- **Stop window (2026-12-02).** launchd caps `ExitTimeOut` of a user agent at 60 s and then sends
+  SIGKILL, whatever the plist file says. `lastdb service install` and `adopt` write at most 60.
+  The updater reads the window from the loaded job (`exit timeout` of `launchctl print`; the file
+  value, at most 60, when it cannot), and the preflight refuses a job whose window is below
+  `shutdown::NEEDED_STOP_SECS` (50). A clean stop fits: `finish_shutdown` has one budget of 45 s from
+  the stop signal (`lastdb_node/src/shutdown.rs`), replacing three independent 180 s waits. A sync
+  turn that is in flight ends at the stop signal; what it had not retired stays in the spool and
+  goes out after the next start. The handler drain and the background tasks stop 10 s before the end
+  of the budget so that the close of the databases keeps its time. The receipt still needs every
+  stage to succeed. When the budget runs out, the error names the stage and the node exits by itself.
+  Each stage prints `lastdbd: shutdown stage <name>: <ms> ms` to stdout. `lastdb upgrade --status`
+  prints the stop window.
 - The CLI on PATH (`~/.local/bin/lastdb`) is a link to `<home>/current/lastdb`.
 
 ## 12. Release artifacts

@@ -25,6 +25,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 
 _OPS = Path(__file__).resolve().parent
@@ -78,6 +79,71 @@ def quiet(probe):
 def out_log(device):
     path = device.node.home / "logs" / "lastdbd.out.log"
     return path.read_text(errors="replace") if path.is_file() else ""
+
+
+def hammer(node, stop, count):
+    """Clients that keep calling the node and retry when it refuses or is away, through the whole stop."""
+    def loop():
+        while not stop.is_set():
+            try:
+                node.call("/api/system/boot-identity", timeout=5)
+                count["ok"] += 1
+            except Exception:  # noqa: BLE001 the node is stopping: the client retries, as a real one does
+                count["failed"] += 1
+                time.sleep(0.05)
+    threads = [threading.Thread(target=loop, daemon=True) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    return threads
+
+
+def restart_job(device):
+    """Load the job again and run it, as the updater does after a stop."""
+    plist = Path(os.environ["HOME"]) / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    require(launchctl("bootstrap", f"gui/{os.getuid()}", str(plist)).returncode == 0, "launchctl bootstrap failed")
+    launchctl("kickstart", f"gui/{os.getuid()}/{LABEL}")
+    wait("the service to run again", lambda: quiet(lambda: identity(device)))
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def stop_with_the_relay_held(gate, b, write):
+    """`launchctl bootout` while the relay holds every call and clients keep calling. The node must exit by
+    itself inside launchd's 60 s with its flush receipt. Returns what was measured."""
+    gate.hang = True
+    if write:
+        b.write([create(ALPHA, "unsent-at-the-stop", "one")])
+    time.sleep(6)  # a turn is now waiting on the relay
+    spool = b.spool_state()
+    require(spool is not None and (spool["head"] > spool["acked"]) == write,
+            f"the spool is not as the step needs it (write={write}): {spool!r}")
+    pid = job()["pid"]
+    stages = out_log(b).count("lastdbd: shutdown stage databases closed")
+    stop, count = threading.Event(), {"ok": 0, "failed": 0}
+    threads = hammer(b.node, stop, count)
+    began = time.monotonic()
+    done = launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
+    took = time.monotonic() - began
+    stop.set()
+    gate.hang = False
+    require(done.returncode == 0, f"launchctl bootout failed: {done.stderr!r}")
+    require(took < 25, f"the stop took {took:.1f} s: it must end by itself well inside launchd's 60 s")
+    require(job() is None and not alive(pid), "the job or the process is still there after the stop")
+    receipt = json.loads((b.node.home / ".shutdown_flush_ready").read_text())
+    require(receipt["pid"] == pid and receipt["flush_ok"] is True, f"no flush receipt of process {pid}: {receipt!r}")
+    log = out_log(b)
+    require(log.count("lastdbd: shutdown stage databases closed") == stages + 1
+            and "lastdbd: shutdown stage receipt written" in log and "lastdbd: shutdown stage sync loop stopped" in log,
+            "the stop printed no stage lines:\n" + "\n".join(log.splitlines()[-15:]))
+    for thread in threads:
+        thread.join(timeout=30)
+    return {"stop_seconds": round(took, 1), "pid": pid, "spool_before": spool, "client_calls": count}
 
 
 def install_service(device, cli, relay_url):
@@ -153,10 +219,35 @@ def prove(relay, a, b, cli):
     time.sleep(15)
     require(job() == before and out_log(b).count(RESTARTING) == restarts + 1,
             f"the job changed after the catch-up: {job()!r}")
+
+    # The window launchd grants, as the updater reads it: the plist file and the loaded job agree on 60.
+    printed = launchctl("print", f"gui/{os.getuid()}/{LABEL}").stdout
+    require("exit timeout = 60" in printed, f"launchd does not report exit timeout = 60:\n{printed[:1500]}")
+    plist = Path(os.environ["HOME"]) / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    filed = subprocess.run(["/usr/libexec/PlistBuddy", "-c", "Print :ExitTimeOut", str(plist)], capture_output=True,
+                           text=True, check=False).stdout.strip()
+    require(filed == "60", f"the plist says ExitTimeOut {filed!r}, not what launchd grants")
+    window = b.run(["upgrade", "--status", "--json"], env={"LASTDB_HOME": str(b.node.home)})["stop_window"]
+    require(window["granted_secs"] == 60 and window["needed_secs"] == 50, f"the updater reports {window!r}")
+    print(f"4. the updater reports the stop window {window!r}; the plist and the loaded job say 60", flush=True)
+
+    # A stop with the relay holding every call. First nothing to send (the pull side of a turn waits on
+    # the relay), then an unsent write in the spool.
+    quiet_stop = stop_with_the_relay_held(gate, b, write=False)
+    print(f"5. stopped by launchctl bootout with nothing to send and a held relay: {quiet_stop!r}", flush=True)
+    restart_job(b)
+    wait("the service to hold what A wrote", lambda: quiet(lambda: converged((a, b), state)))
+    spooled_stop = stop_with_the_relay_held(gate, b, write=True)
+    print(f"6. stopped with an unsent write and a held relay: {spooled_stop!r}", flush=True)
+    restart_job(b)
+    expect(state, ALPHA, "unsent-at-the-stop", "one")
+    wait("the unsent write to reach A after the start", lambda: quiet(lambda: converged((a, b), state)), seconds=300)
+    print("7. after the start the node sent the spool: A holds the write that was unsent at the stop", flush=True)
     print(f"3. after the restart in place launchd reports {after!r} and the daemon {identity_after!r}: the same job. "
           "Both sockets answer, B holds what A wrote, and A holds what B wrote after it", flush=True)
     return {"launchd_before": before, "launchd_after": after, "identity_before": identity_before,
-            "identity_after": identity_after, "snapshot_seq": report["snapshot_seq"]}
+            "identity_after": identity_after, "snapshot_seq": report["snapshot_seq"], "stop_window": window,
+            "stop_nothing_to_send": quiet_stop, "stop_with_unsent_write": spooled_stop}
 
 
 def main():
