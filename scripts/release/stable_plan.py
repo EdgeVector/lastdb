@@ -121,6 +121,7 @@ def source_for(node, plan, app, output, environment, cli):
 
 def prove_apps(node, plan, output, declare=True):
     observed = node.call("/api/version")
+    node.ensure_launcher()
     environment = {**os.environ, **node.environment,
                    "PATH": os.pathsep.join((str(node.binaries), str(node.root / "os-home/.local/bin"), os.environ["PATH"])),
                    "LASTDB_APPS_ROOT": str(node.root / "managed-apps"),

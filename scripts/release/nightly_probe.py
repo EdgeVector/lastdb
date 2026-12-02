@@ -56,6 +56,22 @@ class OwnedNode:
             "EXEMEM_API_URL": "http://127.0.0.1:9",
         }
 
+    def ensure_launcher(self):
+        """Link the owned `lastdb` into the isolated HOME as the app launcher.
+
+        Restricted registry installs refuse to write command links when
+        `~/.local/bin/lastdb` is missing. Call after `unpack` fills `binaries`.
+        """
+        target = self.binaries / "lastdb"
+        if not target.is_file():
+            raise RuntimeError(f"owned lastdb binary is missing: {target}")
+        link_dir = self.root / "os-home" / ".local" / "bin"
+        link_dir.mkdir(parents=True, exist_ok=True)
+        link = link_dir / "lastdb"
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(target)
+
     def call(self, path, body=None):
         status, raw, _, _, _ = send_unix_request(
             self.socket, "GET" if body is None else "POST", path, body,
