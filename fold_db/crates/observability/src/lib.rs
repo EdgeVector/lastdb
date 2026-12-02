@@ -83,7 +83,6 @@ pub mod layers {
 
         impl SentryGuard {
             /// Construct a disabled guard when fault reporting is opted out.
-            #[must_use]
             pub const fn disabled() -> Self {
                 Self {
                     #[cfg(feature = "sentry")]
