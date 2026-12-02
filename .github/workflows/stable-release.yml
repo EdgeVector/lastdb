@@ -394,6 +394,7 @@ jobs:
   publish:
     needs: [plan, build, source-gates, smoke, attest]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    environment: node-release
     runs-on: ubuntu-24.04
     timeout-minutes: 105
     permissions:
@@ -423,7 +424,19 @@ jobs:
           path: ${{ runner.temp }}/stable-smoke
       - name: Require the smoke test proof and merge the Homebrew PR through its normal gates
         env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.GH_PAT }}
         run: >-
           python3 scripts/release/stable_publish.py --plan "$RUNNER_TEMP/stable-plan.json"
           --bundles "$RUNNER_TEMP/stable-bundles" --proof "$RUNNER_TEMP/stable-smoke"
+
+  notify:
+    name: Notify on failure
+    needs: [plan, source-gates, build, app-compatibility, listed-apps, smoke, attest, publish]
+    if: always() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/notify-scheduled-failure.yml
+    with:
+      workflow_file: stable-release.yml
+      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.app-compatibility.result }} ${{ needs.listed-apps.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}

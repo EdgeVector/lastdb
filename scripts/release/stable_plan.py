@@ -121,8 +121,13 @@ def source_for(node, plan, app, output, environment, cli):
 
 def prove_apps(node, plan, output, declare=True):
     observed = node.call("/api/version")
+    local_bin = node.root / "os-home/.local/bin"
+    local_bin.mkdir(parents=True, mode=0o700, exist_ok=True)
+    launcher = local_bin / "lastdb"
+    if not launcher.exists() and not launcher.is_symlink():
+        launcher.symlink_to(node.binaries / "lastdb")
     environment = {**os.environ, **node.environment,
-                   "PATH": os.pathsep.join((str(node.binaries), str(node.root / "os-home/.local/bin"), os.environ["PATH"])),
+                   "PATH": os.pathsep.join((str(node.binaries), str(local_bin), os.environ["PATH"])),
                    "LASTDB_APPS_ROOT": str(node.root / "managed-apps"),
                    "LASTSECRETS_SOCKET_PATH": str(node.socket), "LASTDB_SOCKET_PATH": str(node.socket)}
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",

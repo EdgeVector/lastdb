@@ -39,6 +39,8 @@ jobs:
           - lastseek
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v6
         with:
@@ -46,9 +48,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.3.2'
-
-      - name: Configure git for private dependencies
-        run: git config --global url."https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/".insteadOf "https://github.com/"
 
       - name: Install Rust toolchain
         run: |
@@ -523,7 +522,8 @@ jobs:
           base="$(jq -er '.index | select(startswith("https://"))' "$receipt")"
           api="$(jq -er '.listing.api_version' "$receipt")"
           path="$REGISTRY_CHANNEL/api/$api.json"
-          mkdir -p "$root/index/$REGISTRY_CHANNEL/api" "$root/user"
+          mkdir -p "$root/index/$REGISTRY_CHANNEL/api" "$root/user/.local/bin"
+          ln -sf "$(pwd)/target/debug/lastdb" "$root/user/.local/bin/lastdb"
           curl -fsS --proto '=https' "$base/$path" -o "$root/index/$path"
           curl -fsS --proto '=https' "$base/$path.sig" -o "$root/index/$path.sig"
           export HOME="$root/user" LASTDB_APPS_ROOT="$root/apps" XDG_STATE_HOME="$root/install-state"
@@ -701,3 +701,15 @@ jobs:
           echo "App smoke tests did not pass: ${{ needs.app-install-smoke.result }}"
           echo "A failed install fails this report job and the workflow."
           exit 1
+
+  notify:
+    name: Notify on failure
+    needs: [app-install-smoke, smoke-report]
+    if: always() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/notify-scheduled-failure.yml
+    with:
+      workflow_file: app-install-smoke.yml
+      job_results: ${{ needs.app-install-smoke.result }} ${{ needs.smoke-report.result }}

@@ -15,6 +15,11 @@ on:
         type: string
         required: false
         default: ''
+    secrets:
+      APP_REGISTRY_PRIVATE_INDEX_PROD:
+        required: false
+      APP_SOURCE_TOKEN:
+        required: false
   workflow_dispatch:
     inputs:
       lastdb_ref:
@@ -85,7 +90,7 @@ jobs:
       - name: Install every listed app on this build and exercise it
         env:
           APP_PRIVATE_INDEX: ${{ secrets.APP_REGISTRY_PRIVATE_INDEX_PROD }}
-          APP_SOURCE_TOKEN: ${{ secrets.GH_PAT }}
+          APP_SOURCE_TOKEN: ${{ secrets.APP_SOURCE_TOKEN || secrets.APP_SOURCE_READ_TOKEN || secrets.GH_PAT }}
         run: |
           set -euo pipefail
           python3 scripts/operations/installed_apps_proof.py \
