@@ -32,7 +32,8 @@ const fn default_hold_ms() -> u64 {
 }
 
 /// The state a prepare-stop answer reports: the spool head and the acknowledged position of the
-/// default database, what the cloud holds of it, and the spool of every database.
+/// default database, whether every open database is caught up with the cloud, and the spool of
+/// every database.
 fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
     // A default database that is not open accepts no write: its spool holds nothing to send.
     let (head, acked, unavailable) = match host.default_store() {
@@ -42,14 +43,18 @@ fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
         }
         Err(unavailable) => (0, 0, Some(unavailable.to_string())),
     };
+    let all_drained = host.databases.all().iter().all(|database| {
+        let status = database.store.db_ops().native_runtime().accepted_status();
+        status.acked >= status.head
+    });
     let cloud = if crate::cloud::relay_base_url(&host.home).is_none() {
         "off"
-    } else if acked >= head {
+    } else if acked >= head && all_drained {
         "current"
     } else {
         "behind"
     };
-    // `head`, `acked` and `cloud` are of the default database. `databases` has every one.
+    // `head` and `acked` are of the default database; `cloud` reflects every open database.
     json_ok(&json!({
         "head": head, "acked": acked, "cloud": cloud, "detail": detail,
         "unavailable": unavailable,

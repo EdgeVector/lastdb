@@ -77,7 +77,7 @@ impl Entry {
         home: &Path,
         row: &owned::Entry,
         is_default: bool,
-        default_sent: bool,
+        cloud_sent: bool,
         may_be_new: bool,
     ) -> Result<Self, String> {
         match &row.read_key {
@@ -85,11 +85,7 @@ impl Entry {
                 id: row.id.clone(),
                 folder: owned::Tables::data_dir(home, &row.id),
                 keys: KeySource::SeedAndId,
-                captures: if is_default {
-                    Captures::WhenSent { sent: default_sent }
-                } else {
-                    Captures::Always
-                },
+                captures: Captures::WhenSent { sent: cloud_sent },
                 may_be_new,
                 derived_birth: is_default,
             }),
