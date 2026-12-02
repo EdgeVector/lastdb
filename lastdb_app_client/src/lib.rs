@@ -79,9 +79,11 @@
 
 mod api_version;
 mod batch;
+mod changes;
 mod client;
 mod discover;
 mod error;
+mod files;
 mod http;
 pub mod interface;
 mod node_cli;
@@ -91,13 +93,12 @@ mod wire;
 
 pub use api_version::{API_VERSION, MIN_SUPPORTED_API_VERSION};
 pub use batch::{SplitWriteError, SplitWritten, WrittenBatch, BATCH_BYTES, MUTATIONS_PER_BATCH};
+pub use changes::{ChangeEntry, Changes, ChangesReply};
 pub use client::{Client, Version, READS_PER_REQUEST};
 pub use discover::socket_path;
 pub use error::{ApiError, Error, Result, BUSY_CODES, KEY_FILLING_CODE, SCHEMA_ABSENT_CODE};
+pub use files::{FileInfo, FileLink, InlineFileInfo};
 pub use node_cli::{node_ops, node_status};
 pub use retry::{fail_on_busy, retry_busy, retry_key_filling, Retry};
 pub use schemas::LoadedSchema;
-pub use wire::{
-    Answer, ChangeEntry, Changes, ChangesReply, Key, KeysPage, Read, Record, RecordsPage, Write,
-    Written,
-};
+pub use wire::{Answer, Key, KeysPage, Read, Record, RecordsPage, Write, Written};

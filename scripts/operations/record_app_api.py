@@ -21,6 +21,7 @@ import app_api_schema  # noqa: E402
 import benchmarks.node as _bench_node  # noqa: E402
 import record_app_api_all  # noqa: E402
 import record_app_api_calls  # noqa: E402
+import record_app_api_inline  # noqa: E402
 import record_app_api_owner_file  # noqa: E402
 import record_app_api_queue  # noqa: E402
 import record_ops  # noqa: E402
@@ -382,6 +383,7 @@ def exercise(node):
     ranges(node)
     refusals(node)
     files(node)
+    record_app_api_inline.exercise(node)
     changes(node)
     app_socket(node)
     record_app_api_queue.parallel_reads(node)

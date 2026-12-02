@@ -25,7 +25,7 @@ use crate::storage::{local_file_ref, KvMutation, StorageError};
 use lastdb_model::kind_partition::anchored;
 use lastdb_model::portable_mutation::{Position, Stamp};
 use lastdb_model::record_space::RECORD_PREFIX;
-use lastdb_model::record_value::{FileMarker, InlineWrite, StoredRecord};
+use lastdb_model::record_value::{FileMarker, InlineFile, InlineWrite, StoredRecord};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -140,6 +140,26 @@ impl RecordFormat {
             return Ok(None);
         };
         decrypt_file_row(&self.content_key, file_marker, &row).map(Some)
+    }
+
+    /// Inline file stored beside one record, verified against its record marker.
+    pub(crate) async fn open_inline_file(
+        &self,
+        key: &str,
+        expected: &FileMarker,
+    ) -> Result<Option<InlineFile>, FoldDbError> {
+        let row_key = super::inline_files::address(key);
+        let Some(bytes) = self.main.get(row_key.as_bytes()).await? else {
+            return Ok(None);
+        };
+        let file = InlineFile::decode(&bytes)
+            .map_err(|e| FoldDbError::Schema(inv(format!("corrupt inline file: {e}"))))?;
+        if file.marker != *expected {
+            return Err(FoldDbError::Schema(inv(
+                "inline file differs from its record marker",
+            )));
+        }
+        Ok(Some(file))
     }
 
     pub(crate) async fn record_delete_audit(

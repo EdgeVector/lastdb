@@ -252,8 +252,15 @@ fn query_row(record: &Value) -> Value {
         }
     }
     row.insert("fields".into(), record["record"].clone());
+    let mut metadata = Map::new();
     if let Some(file) = record.get("file").filter(|file| !file.is_null()) {
-        row.insert("metadata".into(), json!({ "file": file_marker(file) }));
+        metadata.insert("file".into(), file_marker(file));
+    }
+    if let Some(inline) = record.get("inline_file").filter(|inline| !inline.is_null()) {
+        metadata.insert("inline_file".into(), inline.clone());
+    }
+    if !metadata.is_empty() {
+        row.insert("metadata".into(), Value::Object(metadata));
     }
     Value::Object(row)
 }

@@ -210,7 +210,7 @@ pub(in crate::storage::format) mod inline_files {
         KvMutation::delete(address(rec))
     }
 
-    fn address(rec: &str) -> String {
+    pub(in crate::storage::format) fn address(rec: &str) -> String {
         format!("fi:{rec}")
     }
 }
