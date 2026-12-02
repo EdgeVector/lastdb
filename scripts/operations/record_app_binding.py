@@ -43,7 +43,7 @@ def exercise(node):
     require(bound != normal and bound.is_socket(), "binding did not return a separate live socket")
     rows = node.call("/api/databases")[0]["databases"]
     work_id = next(row["id"] for row in rows if row["name"] == "work")
-    require(binding["data"] == str(base / "databases" / work_id), "the app data directory is not bound to the database")
+    require(binding["data_dir"] == str(base / "databases" / work_id), "the app data directory is not bound to the database")
     rebound = node.call("/api/apps/bind", {"app": APP, "database": work_id})[0]
     require(rebound == binding, "the database alias and ID did not reuse a binding")
 

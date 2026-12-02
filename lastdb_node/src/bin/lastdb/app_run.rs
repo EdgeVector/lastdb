@@ -63,12 +63,12 @@ fn prepare(
     let app_id = launch.receipt.app_id.clone();
     let AppPaths {
         socket,
-        data: app_data,
+        data_dir: app_data,
     } = match database {
         Some(database) => bound_paths(home, &app_id, database)?,
         None => AppPaths {
             socket: home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME),
-            data: crate::app_registry_index::managed::app_root(app)?.join("data"),
+            data_dir: crate::app_registry_index::managed::app_root(app)?.join("data"),
         },
     };
     let data_text = app_data.to_str().ok_or_else(|| {
@@ -103,7 +103,7 @@ fn prepare(
 #[derive(Deserialize)]
 struct AppPaths {
     socket: PathBuf,
-    data: PathBuf,
+    data_dir: PathBuf,
 }
 
 fn bound_paths(home: &Path, app: &str, database: &str) -> Result<AppPaths, String> {

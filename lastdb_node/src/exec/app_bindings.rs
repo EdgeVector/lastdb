@@ -116,7 +116,9 @@ impl AppBindings {
                 self.start(binding)
             })();
         match result {
-            Ok((socket, data)) => reply::json_ok(&json!({ "socket": socket, "data": data })),
+            Ok((socket, data_dir)) => {
+                reply::json_ok(&json!({ "socket": socket, "data_dir": data_dir }))
+            }
             Err(error) => app_api::fail(&error),
         }
     }

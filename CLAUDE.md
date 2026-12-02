@@ -42,6 +42,14 @@ This rule supersedes the local build commands and coordination rules below.
 - Any settled database checkpoint above 1.5× the total record bytes (report field `stored_record_bytes`) blocks `benchmark-complete` and merge after one size pass. Search stays off. Deletes use the remaining record data.
 - While CI waits, do not substitute a local build or benchmark.
 
+## Keep load testing off AWS (Tom, 2026-12-02)
+
+Never use AWS or DynamoDB for load, stress, scale, or throughput testing.
+Use synthetic data and the in-repo reference relay on a GitHub-hosted runner.
+Keep deployed cloud checks small and functional. The LastDB log-sync workflow
+uses the reference relay on PRs and pushes to main. The daily cloud recovery
+workflow enables live DEV checks on accepted main.
+
 > **READ FIRST BEFORE DESIGNING OR PLANNING — LastDB is Dynamo-style NoSQL,
 > NOT a table/SQL database.** There is no WHERE-style field filter and no
 > JOIN. Records are reached by a named key.
