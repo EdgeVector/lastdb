@@ -523,6 +523,8 @@ jobs:
           api="$(jq -er '.listing.api_version' "$receipt")"
           path="$REGISTRY_CHANNEL/api/$api.json"
           mkdir -p "$root/index/$REGISTRY_CHANNEL/api" "$root/user/.local/bin"
+          # Isolated HOME still needs the lastdb launcher: a restricted install
+          # refuses to write command links when ~/.local/bin/lastdb is missing.
           ln -sf "$(pwd)/target/debug/lastdb" "$root/user/.local/bin/lastdb"
           curl -fsS --proto '=https' "$base/$path" -o "$root/index/$path"
           curl -fsS --proto '=https' "$base/$path.sig" -o "$root/index/$path.sig"

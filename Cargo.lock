@@ -1368,6 +1368,7 @@ dependencies = [
  "relay_transfer",
  "reqwest 0.12.28",
  "rustix",
+ "schema_service_core",
  "schema_types",
  "semver",
  "serde",

@@ -241,6 +241,14 @@ A missing field, a self-reference, or a repeated id is an error at prepare and
 publish time. The registry ranks public apps from these signed dependencies
 (and from access) and publishes `v1/rank/{channel}/api/1.json`.
 
+Scaffold a new app with `lastdb app new <id>`. Design schemas with
+`lastdb app review` (and `plan` / `recommend` / `rank`): the CLI runs the
+advisor in-process, fetches the signed registry rank file for `--env`, and
+orders similar schemas by rank. An unverifiable rank file is an error for
+those commands. `lastdb app publish` and `--prepare` print the same advice as
+warnings plus the listing links (dependencies, reads of other apps' schemas,
+and indexer opt-ins when `indexers` is present); advice never blocks a publish.
+
 Write each schema field once. In `schemas`, `fields` is an object from the
 field name to an object with a required `type` and optional `description`,
 `classifications`, `interest_category`, `version`, `declaration`, and `hash`.

@@ -134,11 +134,7 @@ def install_candidate_launcher(node):
 def prove_apps(node, plan, output, declare=True):
     install_candidate_launcher(node)
     observed = node.call("/api/version")
-    local_bin = node.root / "os-home/.local/bin"
-    local_bin.mkdir(parents=True, mode=0o700, exist_ok=True)
-    launcher = local_bin / "lastdb"
-    if not launcher.exists() and not launcher.is_symlink():
-        launcher.symlink_to(node.binaries / "lastdb")
+    local_bin = Path(node.environment["HOME"]) / ".local/bin"
     environment = {**os.environ, **node.environment,
                    "PATH": os.pathsep.join((str(node.binaries), str(local_bin), os.environ["PATH"])),
                    "LASTDB_APPS_ROOT": str(node.root / "managed-apps"),

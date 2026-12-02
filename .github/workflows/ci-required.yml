@@ -7,9 +7,9 @@ name: CI required
 # The gate keeps fmt, clippy, lints, the
 # lastdb_app_sdk typecheck, a tracked-text secret scan, the cargo-deny
 # supply-chain check, the cargo-machete unused dependency check, builds, the
-# record home product proof, the installed apps proof (every app of the PROD
-# registry `next` lists installed and exercised on this build), the
-# cloud_backup_protocol check against the
+# record home product proof, the schema advisor CLI proof, the installed apps
+# proof (every app of the PROD registry `next` lists installed and exercised on
+# this build), the cloud_backup_protocol check against the
 # exemem-infra main fold pin, the installed-app proof for a socket surface or
 # interface version change, and the People DEV sharing proof (dispatch
 # EdgeVector/people `dev-sharing.yml` for this LastDB SHA). No coverage check
@@ -215,6 +215,12 @@ jobs:
       contents: read
     uses: ./.github/workflows/record-home.yml
 
+  app_advisor:
+    name: Schema advisor CLI proof
+    permissions:
+      contents: read
+    uses: ./.github/workflows/app-advisor.yml
+
   # Every app in the PROD registry `next` lists, installed on this build and
   # exercised: a write, a read by primary key and a read through every alternate
   # key its manifest declares, and the app's own commands. The nightly and the
@@ -362,6 +368,7 @@ jobs:
       - secret_scan
       - supply_chain
       - record_home
+      - app_advisor
       - installed_apps
       - protocol_pin
       - relay_contract
@@ -378,7 +385,7 @@ jobs:
           echo "Required job results: $RESULTS"
           # Every non-test required job must succeed.
           # A skip is a failure.
-          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success" ]; then
+          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
             echo "A required job did not succeed"
             exit 1
           fi
