@@ -124,12 +124,12 @@ impl Client {
     /// An empty list writes nothing and returns no batches.
     ///
     /// # Errors
-    /// [`SplitWriteError`], with the batches already written.
+    /// [`SplitWriteError`] (boxed: it is large), with the batches already written.
     pub fn write_many(
         &self,
         mutations: &[Write],
         retry: Retry,
-    ) -> std::result::Result<SplitWritten, SplitWriteError> {
+    ) -> std::result::Result<SplitWritten, Box<SplitWriteError>> {
         let mut done = SplitWritten::default();
         for batch in plan(mutations) {
             let key = idempotency_key();
@@ -142,12 +142,12 @@ impl Client {
                     written,
                 }),
                 Err(error) => {
-                    return Err(SplitWriteError {
+                    return Err(Box::new(SplitWriteError {
                         written: done.batches,
                         not_attempted: batch.end..mutations.len(),
                         failed: batch,
                         error,
-                    })
+                    }))
                 }
             }
         }
