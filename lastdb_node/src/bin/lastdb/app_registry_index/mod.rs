@@ -25,7 +25,9 @@ pub use app_identity_crypto::{
     valid_app_id, valid_source, validate_channel, InterfaceList, ListEntry,
 };
 pub use fetch_cache::fetch_supported;
+pub(crate) use place_schemas::place as place_manifest_schemas;
 pub(crate) use place_schemas::portable_definition_id;
+pub(crate) use register_grant::register_access;
 pub(crate) use transition::check_publisher;
 
 pub const RECEIPT_FILE: &str = "lastdb-app-install.json";

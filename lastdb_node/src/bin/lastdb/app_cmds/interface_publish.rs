@@ -14,14 +14,14 @@ use std::process::Command;
 use std::time::Duration;
 
 /// One schema of the manifest, with the ids the node computes when it stores it.
-struct ListedSchema {
-    name: String,
+pub(super) struct ListedSchema {
+    pub(super) name: String,
     descriptive_name: Option<String>,
     identity: Option<String>,
     definition_id: String,
 }
 
-fn listed_schemas(manifest: &Value, app_id: &str) -> Result<Vec<ListedSchema>, String> {
+pub(super) fn listed_schemas(manifest: &Value, app_id: &str) -> Result<Vec<ListedSchema>, String> {
     let schemas = manifest
         .get("schemas")
         .ok_or("manifest must list the schemas the app declares in `schemas` (an empty list when it declares none)")?
@@ -156,7 +156,7 @@ enum ManifestSide {
 /// the definition ID of the manifest's own declaration of it, the id the node
 /// reports once it stores that schema. `"*"` is allowed at every app API
 /// version and stays `"*"`.
-fn declared_access(listed: &[ListedSchema], decl: &Value) -> Result<Value, String> {
+pub(super) fn declared_access(listed: &[ListedSchema], decl: &Value) -> Result<Value, String> {
     let read = manifest_side(decl, "read")?;
     let write = manifest_side(decl, "write")?;
     let extensions = manifest_list(decl, "extensions")?;

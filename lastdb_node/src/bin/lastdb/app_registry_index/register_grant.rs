@@ -17,9 +17,18 @@ pub(super) fn register(home: &Path, receipt: &ManagedReceipt) -> Result<(), Stri
     let Some(access) = receipt.listing.access.as_ref() else {
         return Ok(());
     };
-    let data = app_data_dir(&receipt.app_id)?;
+    register_access(home, &receipt.app_id, access)
+}
+
+/// Register one app's access with the node, as the installer does after it places the schemas.
+pub(crate) fn register_access(
+    home: &Path,
+    app_id: &str,
+    access: &app_identity_crypto::Access,
+) -> Result<(), String> {
+    let data = app_data_dir(app_id)?;
     let body = json!({
-        "app": receipt.app_id,
+        "app": app_id,
         "access": {
             "read": access.read.registration_value(),
             "write": access.write.registration_value(),
@@ -31,11 +40,8 @@ pub(super) fn register(home: &Path, receipt: &ManagedReceipt) -> Result<(), Stri
     let raw =
         crate::uds_client::post_json_with_timeout(&socket, "/api/apps/register", &body, TIMEOUT)?;
     let reply = crate::uds_client::parse_json_response(&raw, "app access")?;
-    if reply.get("app").and_then(Value::as_str) != Some(receipt.app_id.as_str()) {
-        return Err(format!(
-            "the node did not register app '{}'",
-            receipt.app_id
-        ));
+    if reply.get("app").and_then(Value::as_str) != Some(app_id) {
+        return Err(format!("the node did not register app '{app_id}'"));
     }
     Ok(())
 }

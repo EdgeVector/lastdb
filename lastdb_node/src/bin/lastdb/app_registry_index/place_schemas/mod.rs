@@ -25,7 +25,7 @@ struct Pending {
     retention: Option<Value>,
 }
 
-pub(super) fn place(
+pub(crate) fn place(
     source: &Path,
     app_id: &str,
     home: &Path,

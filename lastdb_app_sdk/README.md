@@ -113,6 +113,15 @@ with the status of its command.
 
   `database` is the org database of an org session, otherwise the node's default database.
   A stopped node still reports its paths, with `ready: false` and `build: null`.
+- `lastdb dev install NODE DIR` installs an app from a checkout (a directory with `lastdb-app.json`) on a node.
+  It places the schemas the manifest declares and registers the access the manifest declares: the same two steps
+  the registry installer takes (`lastdb app dev-install`, which refuses to run outside a dev session). Nothing is
+  signed or listed, so no registry or signature check is involved or weakened. The manifest must declare `access`.
+- `lastdb dev exec --as-app APP NODE -- COMMAND` runs a command as that installed app: `LASTDB_SOCKET_PATH` is the
+  node's app socket, with `LASTDB_APP`, `LASTDB_APP_DATA` and `TMPDIR` set as the app launcher sets them. The app socket
+  serves only an app the node has a grant for, and only the schemas of that grant. To compare two versions of
+  an app, use two sessions (`--session before`, `--session after`) or two nodes of an org session, each with its own
+  checkout; one node holds one version of an app.
 - `lastdb dev down --delete` stops the session and removes its directory: the node homes,
   the relay and the app state, which are all it created. It refuses a directory that is not a
   session directory of this working directory, or one that holds files no session recorded.
