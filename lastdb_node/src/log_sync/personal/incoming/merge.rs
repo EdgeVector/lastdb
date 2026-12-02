@@ -1,6 +1,6 @@
 //! Ordered incoming-stream replay, including the direct-write batch path.
 
-use mutation_log::{SignedEntry, StreamKind};
+use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
 use super::{
     apply as entry_apply, apply_entry, body, cited, invalid_file_reason, verify, Applied, Ctx,
