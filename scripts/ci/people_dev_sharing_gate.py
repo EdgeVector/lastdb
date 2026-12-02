@@ -33,6 +33,7 @@ DEFAULT_FIND_SECONDS = 20 * 60
 DEFAULT_WAIT_SECONDS = 100 * 60
 SHARING_LEGS = (
     "people-share in DEV",
+    "people-share-roles in DEV",
     "people-circles in DEV",
     "people-scale in DEV",
     "people-prepare in DEV",
@@ -40,7 +41,12 @@ SHARING_LEGS = (
     "people-direct in DEV",
     "people-org in DEV",
     "people-org-lifecycle in DEV",
+    "people-org-restore in DEV",
 )
+# Seconds between looks. The People run takes about 8 minutes; a 30 second look
+# added up to 30 seconds after the last leg finished.
+FIND_POLL_SECONDS = 5
+RUN_POLL_SECONDS = 10
 
 
 def gh_api(path: str, method: str = "GET", body: dict | None = None) -> subprocess.CompletedProcess:
@@ -219,7 +225,7 @@ def wait_for_run(
             f"run-name is exactly {expected_run_name(sha)!r} on main",
             flush=True,
         )
-        time.sleep(15)
+        time.sleep(FIND_POLL_SECONDS)
     if run is None:
         print_recent_dispatch_titles(sha)
         print(
@@ -261,7 +267,7 @@ def wait_for_run(
         if status == "completed":
             return run
         print(f"people-dev-sharing-gate: run status {status}", flush=True)
-        time.sleep(30)
+        time.sleep(RUN_POLL_SECONDS)
     print_legs(run_id, html_url)
     print(
         f"people-dev-sharing-gate: FAIL run {run_id} did not finish within "
