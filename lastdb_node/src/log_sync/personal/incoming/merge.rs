@@ -22,20 +22,29 @@ pub(super) async fn apply(
         .await?
     {
         if cursors.len() == 1 && batchable(&entry) {
-            let mut entries = vec![entry];
+            let mut entries = vec![entry.clone()];
             while entries.len() < 90 && cursors[index].reader.front_entry().is_some_and(batchable) {
-                entries.push(cursors[index].reader.pop().expect("checked front entry"));
+                entries.push(
+                    cursors[index]
+                        .reader
+                        .front_entry()
+                        .expect("checked front entry")
+                        .clone(),
+                );
             }
             if entries.len() > 1 && apply_batch(ctx, &mut cursors[index], &entries, applied).await?
             {
+                for _ in 1..entries.len() {
+                    cursors[index]
+                        .reader
+                        .pop()
+                        .expect("entries were peeked before the batch applied");
+                }
                 continue;
             }
-            for entry in entries {
-                if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
-                    cursors[index].reader.stop();
-                    applied.waited = true;
-                    break;
-                }
+            if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
+                cursors[index].reader.stop();
+                applied.waited = true;
             }
             continue;
         }
