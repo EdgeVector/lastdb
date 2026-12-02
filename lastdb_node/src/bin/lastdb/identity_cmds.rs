@@ -74,7 +74,7 @@ fn show_recovery_phrase(data_dir: Option<PathBuf>, yes: bool) -> Result<(), Stri
     );
     println!("\n=== LastDB recovery phrase (store offline; never share) ===");
     println!("Account: {account_id}");
-    println!("{phrase}");
+    println!("{}", phrase.as_str());
     println!("===========================================================");
     println!("Use 'lastdb cloud restore --recovery-phrase-stdin --into <DIR>' on a new Mac to recover your account.");
     Ok(())
