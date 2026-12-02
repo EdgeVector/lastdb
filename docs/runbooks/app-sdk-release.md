@@ -12,8 +12,8 @@ The workflow cannot create accounts, scopes or tokens. Someone with the owner's 
    `https://www.npmjs.com/org/lastdb`. A free organisation can publish public packages.
 2. Choose one way for the workflow to authenticate.
    - Trusted publishing (no secret, preferred). npm requires the package to exist first, so publish the first version
-     from the GitHub release tarball after checking its `SHA256SUMS`. For 0.26.0, run
-     `npm publish ./lastdb-app-sdk-0.26.0.tgz --access public --provenance=false` while logged in as an owner of `@lastdb`. Then open the package settings on npmjs.com, "Trusted Publisher", choose GitHub Actions,
+     from the GitHub release tarball after checking its `SHA256SUMS`. For 0.27.0, run
+     `npm publish ./lastdb-app-sdk-0.27.0.tgz --access public --provenance=false` while logged in as an owner of `@lastdb`. Then open the package settings on npmjs.com, "Trusted Publisher", choose GitHub Actions,
      and enter organisation `EdgeVector`, repository `lastdb`, workflow filename `sdk-release.yml`, no environment.
      Later releases need no secret.
    - A token. Create a granular access token on npmjs.com limited to the package (or scope `@lastdb`) with read and write
@@ -38,10 +38,10 @@ Changes to either SDK run the packaging checks on pull requests.
 ## Pin and update the SDK in an app
 
 Pin the published npm package exactly in `package.json`. This command adds
-version 0.26.0 and updates `bun.lock`.
+version 0.27.0 and updates `bun.lock`.
 
 ```sh
-bun add --exact @lastdb/app-sdk@0.26.0
+bun add --exact @lastdb/app-sdk@0.27.0
 ```
 
 Commit `package.json` and `bun.lock` together. The app registry installs with
@@ -51,7 +51,7 @@ For Rust, pin the published crates.io release under `[dependencies]` in
 `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=0.26.0"
+lastdb_app_client = "=0.27.0"
 ```
 
 Commit `Cargo.toml` and `Cargo.lock` together. Use the same exact pin format
