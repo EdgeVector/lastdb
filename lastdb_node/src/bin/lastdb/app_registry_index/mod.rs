@@ -21,6 +21,14 @@ pub(crate) fn local_install_plan(
     let plan = managed_manifest::InstallPlan::load(source, app)?;
     Ok(serde_json::json!({ "app": app, "install": plan }))
 }
+
+pub(crate) fn validate_local_install_links(
+    source: &std::path::Path,
+    app: &str,
+) -> Result<(), String> {
+    let plan = managed_manifest::InstallPlan::load(source, app)?;
+    managed_manifest::validate_sources(source, &plan)
+}
 mod managed_steps;
 mod place_schemas;
 pub mod private_lists;

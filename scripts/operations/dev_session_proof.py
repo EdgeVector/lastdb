@@ -120,7 +120,9 @@ def dev_check_proof(cli, parent):
     directory = checkout(parent, "checkproof", "Note")
     manifest = directory / "lastdb-app.json"
     declaration = json.loads(manifest.read_text())
-    (directory / "launcher").write_text("#!/bin/sh\nexit 0\n")
+    launcher = directory / "launcher"
+    launcher.write_text("#!/bin/sh\nexit 0\n")
+    launcher.chmod(0o755)
     prepare = {"argv": [sys.executable, "-c",
                         "from pathlib import Path; Path('prepared').touch(); raise SystemExit(3)"],
                "accept_exit": [3]}
@@ -140,6 +142,12 @@ def dev_check_proof(cli, parent):
           f"check skipped a stage: {report}")
     data = Path((directory / "checked-data").read_text())
     check(not data.exists(), "check left app data after success")
+
+    declaration["install"]["links"][0]["source"] = "missing"
+    status, report = run()
+    check(status != 0 and not report["ok"] and report["checks"][-2]["stage"] == "install"
+          and report["checks"][-2]["status"] == "failed", f"check accepted a missing launcher: {report}")
+    declaration["install"]["links"][0]["source"] = "launcher"
 
     probe["argv"] = [sys.executable, "-c", "print('probe stdout'); raise SystemExit(9)"]
     status, report = run()

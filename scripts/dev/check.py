@@ -43,10 +43,8 @@ def await_check_process(child, ready, label):
     raise RuntimeError(f"{label} exited or did not become ready; see stderr")
 
 
-def check_install(cli, directory, home, env, *, plan=False):
-    argv = [str(cli), "--data-dir", str(home), "app", "dev-install", str(directory)]
-    if plan:
-        argv.append("--plan")
+def check_install(cli, directory, home, env, phase):
+    argv = [str(cli), "--data-dir", str(home), "app", "dev-install", str(directory), "--check-phase", phase]
     with check_process(argv, env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         payload, errors = child.communicate(timeout=90)
         diagnostics = errors.decode(errors="replace").strip()
@@ -107,14 +105,14 @@ class CheckResult:
 
 def check_app(cli, directory, home, env, result):
     with result.stage("prepare"):
-        plan = check_install(cli, directory, home, env, plan=True)
+        plan = check_install(cli, directory, home, env, "prepare")
         result.app = plan["app"]
         data = Path(env["LASTDB_APPS_ROOT"]) / result.app / "data"
         (data / "tmp").mkdir(parents=True)
         hook_env = check_hook_env(cli, directory, env, result.app, data)
         check_steps(plan["install"]["prepare"], directory, hook_env)
     with result.stage("install"):
-        installed = check_install(cli, directory, home, env)
+        installed = check_install(cli, directory, home, env, "install")
         if installed["app"] != result.app:
             raise RuntimeError("the app id changed during prepare")
     with result.stage("probe"):
