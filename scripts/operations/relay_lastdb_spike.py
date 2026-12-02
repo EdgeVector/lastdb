@@ -161,8 +161,10 @@ def real_nodes(args, owned):
                      lambda: stream_head(endpoint, owner, owner.db) > head)
                 owner.node.stop()
                 expected = relay_state(address, owner)
-                require(any((source / "data" / "large-log-items").iterdir()),
-                        "backup must include at least one oversized log payload on disk")
+                payloads = (path for name in ("blobs", "large-log-items")
+                            for path in (source / "data" / name).rglob("*") if path.is_file())
+                require(any(path.stat().st_size >= 40 * 1024 for path in payloads),
+                        "backup must include a large payload in its blobs or spilled log files")
             node.stop()
             copy_stopped_state(node.home, backup_dir / "home")
             copy_stopped_state(source / "data", backup_dir / "relay")
