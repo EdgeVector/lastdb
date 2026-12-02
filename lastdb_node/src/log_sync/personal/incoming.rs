@@ -35,6 +35,7 @@ use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
 
+mod merge;
 mod own;
 pub(super) use own::{apply_spooled, reads_behind};
 
@@ -128,7 +129,7 @@ async fn run(
             });
         }
     }
-    merge(ctx, client, &mut cursors, &mut applied).await?;
+    merge::apply(ctx, client, &mut cursors, &mut applied).await?;
     Ok(applied)
 }
 
@@ -169,117 +170,6 @@ pub(super) async fn receive(
         }
     }
     Ok((streams.unwrap_or_default(), Ok(total)))
-}
-
-/// Apply the entries of the cursors in merge order.
-async fn merge(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    cursors: &mut [Cursor],
-    applied: &mut Applied,
-) -> Result<(), String> {
-    while let Some((index, entry)) =
-        crate::log_sync::stream_reader::next_ordered(&ctx.database_id, client, cursors, |cursor| {
-            &mut cursor.reader
-        })
-        .await?
-    {
-        if cursors.len() == 1 && batchable(&entry) {
-            let mut entries = vec![entry];
-            while entries.len() < 90 && cursors[index].reader.front_entry().is_some_and(batchable) {
-                entries.push(cursors[index].reader.pop().expect("checked front entry"));
-            }
-            if entries.len() > 1 && apply_batch(ctx, &mut cursors[index], &entries, applied).await?
-            {
-                continue;
-            }
-            for entry in entries {
-                if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
-                    cursors[index].reader.stop();
-                    applied.waited = true;
-                    break;
-                }
-            }
-            continue;
-        }
-        if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
-            cursors[index].reader.stop();
-            applied.waited = true;
-        }
-    }
-    Ok(())
-}
-
-/// The scale catch-up path is one owner stream of ordinary direct writes.  A
-/// batch never crosses streams, citations, files, or incorporated proposals.
-fn batchable(entry: &SignedEntry) -> bool {
-    matches!(entry, SignedEntry::Data { body, .. }
-        if body.stream == StreamKind::Direct
-            && body.file.is_none()
-            && body.incorporated_from.is_none()
-            && entry.header().seen_heads.is_empty())
-}
-
-/// Verify and stage one contiguous page together.  Returning false leaves the
-/// first entry to the normal path, which retains precise freeze/wait handling.
-async fn apply_batch(
-    ctx: &Ctx<'_>,
-    cursor: &mut Cursor,
-    entries: &[SignedEntry],
-    applied: &mut Applied,
-) -> Result<bool, String> {
-    let mut head = cursor.head.clone();
-    let first_seq = entries[0].header().writer_seq;
-    let mut records = Vec::with_capacity(entries.len());
-    let mut last = None;
-    for entry in &entries {
-        let cites = cited::load(ctx, &entry.header().seen_heads).await?;
-        let checked = verify::check(
-            ctx,
-            &cursor.reader.writer,
-            &cursor.reader.device,
-            head.as_ref().map(super::chain_head).transpose()?,
-            entry,
-            &cites,
-        )?;
-        let Verdict::Next { hash } = checked else {
-            return Ok(false);
-        };
-        let SignedEntry::Data { body: data, .. } = entry else {
-            return Ok(false);
-        };
-        let Some(plain) = ctx.sealer.open(entry.header(), &data.payload) else {
-            return Ok(false);
-        };
-        let Ok(accepted) = body::parse(&plain) else {
-            return Ok(false);
-        };
-        let Ok(change) = body::classify(&accepted) else {
-            return Ok(false);
-        };
-        if invalid_file_reason(data, &change).is_some() {
-            return Ok(false);
-        }
-        let Change::Record(record) = change else {
-            return Ok(false);
-        };
-        let next = apply::head_of(entry.header(), &hash);
-        head = Some(next.clone());
-        records.push(apply::ReplayRecord {
-            stamp: apply::stamp_of(entry.header()),
-            mutation: record.mutation,
-        });
-        last = Some((next, entry.header().writer_seq));
-    }
-    let Some((next, through)) = last else {
-        return Ok(false);
-    };
-    apply::records_at_head(ctx, &cursor.name, first_seq, &next, records).await?;
-    applied.entries += entries.len() as u64;
-    applied.through = applied.through.max(through);
-    applied.tip = applied.tip.max(through);
-    cursor.head = Some(next);
-    Ok(true)
 }
 
 /// Verify and apply one entry. `false` when it waits for an entry it cites.
