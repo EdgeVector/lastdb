@@ -50,7 +50,7 @@ pub struct NativeMemoryPurgeReport {
 
 #[derive(Clone)]
 pub(in crate::storage) struct NativeReadView {
-    pub(in crate::storage::disk_pack) root: physical::V2Root,
+    pub(in crate::storage) root: physical::V2Root,
     pub(in crate::storage::disk_pack) revision: u64,
 }
 
