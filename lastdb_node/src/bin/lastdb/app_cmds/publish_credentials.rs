@@ -229,7 +229,14 @@ pub(super) async fn post_publish(
         .send()
         .await
         .map_err(|e| format!("registry publish request failed: {}", e.without_url()))?;
-    read_registry_json("registry publish", resp, &endpoint, key_source).await
+    read_registry_json(
+        "registry publish",
+        resp,
+        &endpoint,
+        key_source,
+        Some((url, api_key, payload)),
+    )
+    .await
 }
 
 pub(super) async fn get_owned_app(
@@ -254,7 +261,7 @@ pub(super) async fn get_owned_app(
         .send()
         .await
         .map_err(|e| format!("registry owner read failed: {}", e.without_url()))?;
-    read_registry_json("registry owner read", resp, &endpoint, key_source).await
+    read_registry_json("registry owner read", resp, &endpoint, key_source, None).await
 }
 
 async fn read_registry_json(
@@ -262,6 +269,7 @@ async fn read_registry_json(
     resp: reqwest::Response,
     endpoint: &reqwest::Url,
     key_source: &str,
+    publish: Option<(&str, &str, &Value)>,
 ) -> Result<Value, String> {
     if resp.status().is_redirection() || resp.url() != endpoint {
         return Err(format!("{action} request redirected unexpectedly"));
@@ -271,14 +279,52 @@ async fn read_registry_json(
         .await
         .map_err(|e| format!("failed to read registry response: {e}"))?;
     if !status.is_success() {
-        return Err(format_registry_error(
-            action,
-            status.as_u16(),
-            &bytes,
-            key_source,
-        ));
+        let error = format_registry_error(action, status.as_u16(), &bytes, key_source);
+        if let Some((url, api_key, payload)) =
+            publish.filter(|_| stale_publisher_key_response(status.as_u16(), &bytes))
+        {
+            return Err(stale_publisher_key_error(url, api_key, key_source, payload, error).await);
+        }
+        return Err(error);
     }
     serde_json::from_slice(&bytes).map_err(|e| format!("registry response was not valid JSON: {e}"))
+}
+
+fn stale_publisher_key_response(code: u16, bytes: &[u8]) -> bool {
+    code == 409
+        && serde_json::from_slice::<Value>(bytes)
+            .ok()
+            .is_some_and(|body| {
+                body.get("error").and_then(Value::as_str) == Some("Use the current publisher key")
+                    && body.get("check").and_then(Value::as_str) == Some("signature")
+            })
+}
+
+async fn stale_publisher_key_error(
+    url: &str,
+    api_key: &str,
+    key_source: &str,
+    payload: &Value,
+    error: String,
+) -> String {
+    let Some(app_id) = payload.get("app_id").and_then(Value::as_str) else {
+        return error;
+    };
+    let Ok(owned) = get_owned_app(url, api_key, key_source, app_id).await else {
+        return error;
+    };
+    let Some(key) = owned
+        .pointer("/metadata/publisher_key")
+        .and_then(Value::as_str)
+        .filter(|key| valid_publisher_key(key))
+    else {
+        return error;
+    };
+    format!("{error}; current publisher key: {key}")
+}
+
+fn valid_publisher_key(key: &str) -> bool {
+    BASE64.decode(key).is_ok_and(|bytes| bytes.len() == 32)
 }
 
 fn format_registry_error(action: &str, code: u16, bytes: &[u8], key_source: &str) -> String {
