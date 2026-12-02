@@ -130,7 +130,7 @@ pub(crate) struct RecordListArgs {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "lastdb", about = "Tiny LastDB control CLI for LastDB Mini", version = env!("FOLDDB_BUILD_VERSION"))]
+#[command(name = "lastdb", about = "Manage local LastDB databases and apps", version = env!("FOLDDB_BUILD_VERSION"))]
 pub(super) struct Cli {
     #[arg(long)]
     pub(super) data_dir: Option<PathBuf>,

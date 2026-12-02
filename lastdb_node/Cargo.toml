@@ -4,7 +4,7 @@ name = "lastdb_node"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "LastDB Mini semantic daemon (`lastdbd`) — the core database host (schema declare/query/mutate + app-identity + cloud sync) served over the owner Unix socket, with NO dependency on fold_db_node: no ingestion, no discovery, no desktop UI. This is the binary the Homebrew `edgevector/lastdb/lastdb` formula ships."
+description = "LastDB CLI and daemon for local databases, app access and signed sync."
 
 [lints]
 workspace = true

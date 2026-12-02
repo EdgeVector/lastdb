@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "LastDB ExeMem Cloud API",
+    "title": "Historical ExeMem cloud API v3 proposal",
     "version": "3.0.0-design",
-    "description": "ExeMem Cloud API v3 (minimal signed log). Local AcceptEntry; seen_heads by hash from any stream; checked Lamport; whole-record LWW; no snapshots; no resolve; no manage/access; no server grant 403s; publisher heads for hidden-entry detection; delete/deactivate product erase. See relay-protocol.md; signed bundle entries for large batches/bootstrap. See relay-protocol.md; grant#any reads require a signed caller. Relay may 403 without grant (spam/cost only)."
+    "description": "These proposed endpoints did not ship. Use relay-protocol.openapi.json for /relay/v1/*. Historical proposal (minimal signed log). Local AcceptEntry; seen_heads by hash from any stream; checked Lamport; whole-record LWW; no snapshots; no resolve; no manage/access; no server grant 403s; publisher heads for hidden-entry detection; delete/deactivate product erase. See relay-protocol.md; signed bundle entries for large batches/bootstrap. See relay-protocol.md; grant#any reads require a signed caller. Relay may 403 without grant (spam/cost only)."
   },
   "servers": [
     {

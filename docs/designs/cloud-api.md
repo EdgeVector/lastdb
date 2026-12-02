@@ -1,11 +1,13 @@
-# Cloud API (ExeMem): one contract
+# Historical ExeMem cloud API v3 proposal
 
-Status: design for review (2026-11-19). Not the live contract yet.
-When this document and `docs/designs/cloud-api.openapi.json` differ, the
-OpenAPI file wins for paths, auth, and error shapes.
+The `/api/cloud/v3/*` endpoints in this November 19, 2026 proposal did
+not ship. For the implemented `/relay/v1/*` interface, use the
+[relay protocol](relay-protocol.md), its [generated OpenAPI](relay-protocol.openapi.json)
+and the [wire types](../../relay_protocol/). For local storage and recovery,
+use the [home format](../home-format.md).
 
-Companion: `docs/designs/relay-protocol.md` (open relay). No dual paths,
-fallback, migration, or unit tests.
+The text and companion `cloud-api.openapi.json` below preserve the proposal
+and the reasoning about sealing proposals to the owner.
 
 Tom (2026-11-19): action-based interface. Node Ed25519 key is identity.
 Every change carries a **writer signature**. Cloud/relay stays blind to

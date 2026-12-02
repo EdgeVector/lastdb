@@ -1,4 +1,4 @@
-//! `lastdbd` — the LastDB Mini semantic daemon and owner-socket server.
+//! `lastdbd` — the LastDB daemon.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use tracing::Instrument;
 #[derive(Parser, Debug)]
 #[command(
     name = "lastdbd",
-    about = "LastDB Mini semantic daemon: core DB + app-identity + signed database sync over the owner Unix socket",
+    about = "Serve local LastDB databases, app requests and signed sync",
     version = env!("FOLDDB_BUILD_VERSION")
 )]
 struct Cli {

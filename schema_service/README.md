@@ -1,4 +1,6 @@
-# schema_service
+# LastDB schema types and offline advice
+
+The workspace directory retains the name `schema_service`.
 
 Shared schema types and the offline advice vocabulary for LastDB app
 developers. There is no Schema Service HTTP endpoint in this repo. Each

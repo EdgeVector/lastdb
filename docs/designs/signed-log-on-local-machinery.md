@@ -1,5 +1,8 @@
 # Design: the signed log on the previous local machinery
 
+This design records work on a format-15 home. For current storage and signed streams,
+see the [home format](../home-format.md) and [relay v1](relay-protocol.md).
+
 Date: 2026-11-22. Author: Claude, for Tom. Status: approved. Steps 1 to 6 are built: step 1 earlier, steps 2 and 3 (outgoing and incoming, the order rule) together in one change, because neither can be proven without the other, step 4 (the snapshot as the checkpoint), step 5 (the move of an existing home), and step 6 (the relay drops what a snapshot covers). Sections 9, 10, 11 and 14 say what was built and what was deferred.
 
 Basis: Tom, 2026-11-22: "Can we reuse as much of the old machineries as possible? ... logs can be in any form. And then just reuse the current snapshot ... The only major change is the cloud portion", and "keep the database format as much as you can, especially the snapshot. All of that should be exactly the same."

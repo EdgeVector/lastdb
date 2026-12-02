@@ -1,15 +1,15 @@
 # LastDB relay protocol (open)
 
-Status: built. The reference relay in this repository and the Exemem relay
+Status: built. The reference relay in this repository and the ExeMem relay
 (DEV and PROD) serve it. First written as a design on 2026-11-19; `log.streams`,
 the `snapshot` entry and `log.trim` were added on 2026-11-22 and 2026-11-23, `blob.list`
 and `blob.drop` on 2026-11-24.
-Companion to `docs/designs/cloud-api.md`. What a node keeps on disk is in
+The [cloud API v3 proposal](cloud-api.md) is historical. What a node keeps on disk is in
 `docs/home-format.md`.
 
 **The wire has one definition: the `relay_protocol` crate** (Tom, 2026-11-26). Its types
 are every route, request, answer, header, error code and the signed message. The node, the
-reference relay and the Exemem relay use only those types; none of them writes its own copy
+reference relay and the ExeMem relay use only those types; none of them writes its own copy
 of a request or answer shape. `docs/designs/relay-protocol.openapi.json` is generated from
 the crate (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`)
 and is never edited by hand. This document says what the routes do; the crate says what
@@ -98,7 +98,7 @@ POST /relay/v1/blob/list
 POST /relay/v1/blob/drop
 ```
 
-Batching/caps match cloud-api. **Every** relay request is signed
+**Every** relay request is signed
 (`nodeSignature` + `X-LastDB-Relay-Protocol: 1`), including reads.
 A node also sends `User-Agent: lastdb/<build version>` (`relay_protocol::user_agent`). It is not
 signed and grants nothing; a relay logs it with every refusal and failure, so a failure names the
@@ -214,7 +214,7 @@ Request `{ "database_id", "writer_key" }`. Response
 `device_id` (ascending, lowercase hex). `head_seq` is the **contiguous head**:
 the highest `writer_seq` such that every sequence number from 1 up to it is
 stored on that stream. **No relay refuses an entry beyond a gap**: this is the
-one rule about gaps, for the reference relay and for Exemem. A stream
+one rule about gaps, for the reference relay and for ExeMem. A stream
 can hold seq 1, 2 and 5; its head is 2, and seq 5 counts only once 3 and 4 are
 stored. A stream is therefore gapless up to its head by the definition of the
 head, and an entry that continues the head advances it. `head_hash` is the entry hash (`mutation_log::entry_hash`, 64 lowercase
@@ -283,7 +283,7 @@ so far, never an error that loses them. The caller adds the counts of every 200 
 - **Admission does not depend on the log.** A relay that drops a `grant` entry keeps
   the grant in its admission state first (the reference relay keeps the signed entry
   under `grants/<database>/`, and folds those and the grants still in the log when it
-  opens; Exemem keeps the grant index in rows). A member whose grant entry went is
+  opens; ExeMem keeps the grant index in rows). A member whose grant entry went is
   admitted exactly as before, after a restart too. Grants only add, so the state is
   the union and the order does not matter.
 - **Who reads behind it.** A member or owner device whose position is below a floor
@@ -298,11 +298,11 @@ so far, never an error that loses them. The caller adds the counts of every 200 
   of a writer returns the entries that are stored.
 - **A late repeat of an append.** `log.append` of an entry at or below a stream's floor is
   answered as a duplicate and stored nowhere, and not charged: the floor is part of append
-  admission (Exemem: a condition in the same transaction as the write; the reference relay:
+  admission (ExeMem: a condition in the same transaction as the write; the reference relay:
   the entry is taken back when the floor is found at or above it). The entry was on the
   relay, because a floor is only set from stored entries. A read there is 410 whether or not
   an item exists.
-- **Billing (Exemem).** The stored-bytes counter of the publisher goes down by the
+- **Billing (ExeMem).** The stored-bytes counter of the publisher goes down by the
   stored length of exactly the entries deleted, in the same transaction
   as each delete, so a repeated or concurrent call subtracts nothing twice.
 - **Old nodes.** A node that never calls it leaves the relay as it was.
@@ -318,7 +318,7 @@ A personal database's node sends the entries of its device stream as **segments*
 bytes of a run of consecutive entries live in one blob, and the relay keeps one small
 item that names the blob. The entries are the same signed entries, one per write, signed
 when the write commits; only where their bytes are stored changes. A segment keeps entry
-bytes out of the relay's item store (Exemem: one DynamoDB partition per database, 1,000
+bytes out of the relay's item store (ExeMem: one DynamoDB partition per database, 1,000
 write units a second, one unit per KB, doubled in a transaction). Tom approved it on
 2026-11-25 (`design-lastdb-relay-log-segments-20261125`). The publisher may send
 segments on any stream of its own; the node sends them for a personal database only.
@@ -356,7 +356,7 @@ repeat.
   `invalid_request`, field `segment.<name>`). An unknown field is 400, field `segment`.
 - **The blob.** `sha256` must be committed with exactly `bytes`, and not dropped (404
   `not_found`, field `segment.sha256`). The node then uploads it again and repeats the
-  append. On Exemem the check is a condition in the transaction that stores the item, so a
+  append. On ExeMem the check is a condition in the transaction that stores the item, so a
   `blob.drop` cannot remove the blob between the check and the item.
 - **Snapshot entries stay inline.** `log.trim` and `blob.drop` read the named snapshot
   entry by its key, so the snapshot stream holds entries only. A segment there is refused
@@ -502,7 +502,7 @@ store that serves ranges answers 206 with a `Content-Range` that starts at `<sta
 that does not answers 200 with the whole blob, and the client starts the file over on that
 answer. So a relay must not sign a presigned GET in a way that forbids a `Range` header, and it
 loses nothing when its store ignores one. The client checks the SHA-256 of the whole file either
-way. Exemem's presigned GET signs `host` only, and the reference relay serves this one form of
+way. ExeMem's presigned GET signs `host` only, and the reference relay serves this one form of
 range. The relay probe asks for a range on every run and reports the answer (`range_get`). The
 rule that replaces a slow connection is the client's (`relay_transfer`,
 `SLOW_FLOOR_BYTES_PER_SECOND`): under 2 MiB a second over 5 seconds, at most twice in a download,
@@ -520,12 +520,12 @@ The object store, or the reference relay, refuses a body of another length or di
 400 and refuses a request that leaves the header out. The commit step confirms the length and
 the recorded checksum and reads no object bytes. The signed log entry still names the blob by
 its SHA-256 only, never by a URL, and a blob the relay already holds answers begin with HTTP 200
-and no `upload`. Exemem's store is Backblaze B2, which enforces the signed header on a presigned
+and no `upload`. ExeMem's store is Backblaze B2, which enforces the signed header on a presigned
 single PUT and returns it on HeadObject (probed on the DEV bucket, 2026-11-23).
 
 **A relay's limit on one blob.** A relay may refuse a blob that is larger than it accepts. It
 answers the `blob.put` begin (before any upload) with HTTP 400, code `invalid_request`, field
-`bytes`. The Exemem relay does this for a blob over 5 000 000 000 bytes (one presigned single PUT;
+`bytes`. The ExeMem relay does this for a blob over 5 000 000 000 bytes (one presigned single PUT;
 a larger object would need multipart, which the protocol does not define). A relay that sets a limit does not
 have to name it. The reference relay has no limit by default; `reference_relay --max-blob-bytes N`
 sets one and gives the same answer, so a client can be proved against it. A client that meets
@@ -653,7 +653,7 @@ relay that trimmed them, from the grants it kept apart).
 
 ## Sizes
 
-The protocol sets no size limit of its own. The hosted relay (Exemem) runs on AWS
+The protocol sets no size limit of its own. The hosted relay (ExeMem) runs on AWS
 Lambda, so its platform limits are the protocol's: one request and one response are
 each at most 6 MB (6 × 1024 × 1024 bytes), and one stored entry is one DynamoDB item,
 at most 400 KB. The reference relay holds requests and responses to the same 6 MB, so
@@ -667,7 +667,7 @@ CI sees what the hosted relay does.
 - Blob bytes move through presigned URLs and are not bound by these limits (see
   "Large files").
 
-Until 2026-11-25 the Exemem relay refused any request body over 350,000 bytes. No
+Until 2026-11-25 the ExeMem relay refused any request body over 350,000 bytes. No
 platform set that number. Once brain text moved into ~44 KB entries, every full
 `log.append` was refused and personal sync stopped. Tom: "Don't set arbitrary limits."
 
@@ -756,7 +756,7 @@ made required, a changed type or a removed route is a breaking change and needs 
   runs a pinned `oasdiff breaking` against the base commit's
   file and fails on any WARN or ERR. The label `relay-contract-break-approved` lets a
   reviewed break through (removing v1 once v2 serves every client).
-- Exemem builds its relay from the same crate through its `fold/` submodule, so the relay
+- ExeMem builds its relay from the same crate through its `fold/` submodule, so the relay
   it deploys carries the contract of that `fold/` commit.
 - The rules behind the shapes that every relay must apply the same way are compiled too, and
   both relays call them; neither keeps a copy. `mutation_log` decodes a signed entry and
@@ -769,7 +769,7 @@ made required, a changed type or a removed route is a breaking change and needs 
 
 ## CI conformance
 
-Same scenarios as `cloud-api.md` against ExeMem and the in-repo reference
+Conformance scenarios cover ExeMem and the in-repo reference
 relay, including failover, fork/withhold, bootstrap via bundles, restore-
 from-start, the bundle few-hundred-MB under-a-minute upload/restore check,
 **non-grantee append refused (403)**, and **append refused (403) once a
