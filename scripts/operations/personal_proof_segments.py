@@ -4,14 +4,37 @@ one blob, and names it with one item keyed at the last seq (`docs/designs/relay-
 """
 import hashlib
 import json
+import time
+import urllib.error
 import urllib.request
 
 from record_runs import require
+
+# Presigned segment GETs can answer a bare 5xx from the store; relay_post only retries signed
+# routes, so the download itself asks again the same way (at most four times after the first).
+_STORE_RETRIES = 4
+_STORE_RETRY = (500, 502, 503, 504)
 
 
 def segment_lines(blob):
     """The signed entries a log segment's bytes hold: one JSON entry and a newline each."""
     return [json.loads(line) for line in blob.split(b"\n") if line]
+
+
+def segment_blob(segment):
+    """The bytes of a segment item's blob, fetched from its `url` with its `headers`."""
+    digest = segment["sha256"]
+    for tried in range(_STORE_RETRIES + 1):
+        request = urllib.request.Request(segment["url"], headers=segment.get("headers") or {})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as answer:
+                return answer.read()
+        except urllib.error.HTTPError as error:
+            if tried == _STORE_RETRIES or error.code not in _STORE_RETRY:
+                raise
+            print(f"   segment blob {digest[:12]} download answered {error.code}; asking again", flush=True)
+            time.sleep(0.5 * 2 ** tried)
+    raise AssertionError("unreachable")
 
 
 def stored_items(directory):
@@ -60,9 +83,7 @@ def expand_read(entries):
         if segment is None:
             found.append(item)
             continue
-        request = urllib.request.Request(segment["url"], headers=segment.get("headers") or {})
-        with urllib.request.urlopen(request, timeout=60) as answer:
-            blob = answer.read()
+        blob = segment_blob(segment)
         require(hashlib.sha256(blob).hexdigest() == segment["sha256"] and len(blob) == segment["bytes"],
                 f"the segment blob {segment['sha256'][:12]} came back with other bytes")
         found += segment_lines(blob)
