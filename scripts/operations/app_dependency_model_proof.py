@@ -6,7 +6,7 @@ No registry publish (install still clones a public GitHub SHA). This proof:
 1. Starts lastdbd on a generated home.
 2. `lastdb app publish --prepare` refuses a manifest without `access`.
 3. Prepare succeeds with `access`, `dependencies`, optional `indexers`, and
-   `indexer: true`, and the unsigned body carries those signed fields.
+   `indexer: true`; the prepared body includes those fields for signing.
 4. Registers an owner and an indexer on the owner socket, then registers the
    merged indexer read grant the installer syncs when both are present, and
    checks `app-grants.json`.
