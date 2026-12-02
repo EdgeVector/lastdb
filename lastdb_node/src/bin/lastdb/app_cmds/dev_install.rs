@@ -31,8 +31,13 @@ pub(super) fn install(home: &Path, dir: &Path) -> Result<(), String> {
         .get("access")
         .ok_or("the manifest declares no LastDB access; there is no grant to register")?;
     let listed = listed_schemas(&manifest, app_id)?;
-    let access: app_identity_crypto::Access =
-        serde_json::from_value(declared_access(&listed, declared)?).map_err(|e| e.to_string())?;
+    let access: app_identity_crypto::Access = serde_json::from_value(declared_access(
+        &listed,
+        declared,
+        manifest.get("indexer") == Some(&serde_json::json!(true)),
+        home,
+    )?)
+    .map_err(|e| e.to_string())?;
     registry::place_manifest_schemas(dir, app_id, home, &access)?;
     registry::register_access(home, app_id, &access)?;
     let data = host::app_root(app_id)?.join("data");

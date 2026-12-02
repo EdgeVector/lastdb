@@ -207,11 +207,23 @@ on the public list, without storing raw private URLs in install receipts. Run
 `lastdb app show <app>` (or `--save` to omit the raw URL) to inspect an owned app
 and its list location.
 
-Every manifest must declare `dependencies`: a list of app ids this app depends
-on (empty when there are none). Publish copies that list into the signed body.
-A missing field, a self-reference, or a repeated id is an error at prepare and
-publish time. The registry ranks public apps from these signed dependencies
-(and from access) and publishes `v1/rank/{channel}/api/1.json`.
+Every manifest must declare `access` and `dependencies`. `dependencies` is the
+hand-written list of required app ids (empty when there are none). Install
+refuses an app until those apps are installed (`install required app '…'
+first`). There is no separate `install.requires` field. Publish and
+`--prepare` copy `dependencies` into the signed body, require each id to be a
+listed app on the target channel, and reject a mutual required dependency.
+A missing `access` block, a self-reference, or a repeated id fails early.
+
+Schema dependencies are derived from signed `access`, plus an owner opt-in to
+indexers. A schema-owning app may set `indexers: ["<app id>"]`. An indexer
+declares `"indexer": true` and does not redeclare foreign schemas. When both
+are installed, the node grants the indexer read access to the schemas the
+owner writes; the grant is removed when the opt-in is withdrawn or either app
+is removed. `indexers` and `indexer` are part of the signed publish body.
+
+The registry ranks public apps from signed schema links (and from access) and
+publishes `v1/rank/{channel}/api/1.json`.
 
 Write each schema field once. In `schemas`, `fields` is an object from the
 field name to an object with a required `type` and optional `description`,

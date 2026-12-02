@@ -83,7 +83,10 @@ fn finish_grant(app: &str, home: &Path, root: &Path) -> Result<Value, String> {
 
 fn drop_grant(app: &str, home: &Path) -> Result<Grant, String> {
     match super::register_grant::unregister(home, app) {
-        Ok(true) => Ok(Grant::Removed),
+        Ok(true) => {
+            let _ = super::indexer_grants::sync_after_remove(home, app);
+            Ok(Grant::Removed)
+        }
         Ok(false) => Ok(Grant::Absent),
         Err(error) if error.contains(NODE_DOWN) => Ok(Grant::NotRemoved(error)),
         Err(error) => Err(error),

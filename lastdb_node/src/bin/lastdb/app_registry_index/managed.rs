@@ -176,9 +176,25 @@ fn stage_version(
         );
         return Err("review install instructions and repeat with --accept-install".into());
     }
-    for app in &plan.requires {
+    let deps = entry.dependencies.as_ref().ok_or_else(|| {
+        format!(
+            "app '{}' listing has no dependencies; republish the app with dependencies",
+            entry.app_id
+        )
+    })?;
+    for app in deps {
         if !app_root(app)?.join("current").exists() {
             return Err(format!("install required app '{app}' first"));
+        }
+    }
+    for indexer in entry.indexers.as_deref().unwrap_or(&[]) {
+        let path = app_root(indexer)?.join("current");
+        if !path.exists() {
+            continue;
+        }
+        let named = receipt(&path)?;
+        if named.listing.indexer != Some(true) {
+            return Err(format!("app '{indexer}' is not an indexer"));
         }
     }
     let restricted = entry.access.is_some();

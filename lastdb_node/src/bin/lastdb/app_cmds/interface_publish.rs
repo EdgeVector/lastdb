@@ -155,14 +155,21 @@ enum ManifestSide {
 /// Turn the manifest's access block into the listing's: each schema name gains
 /// the definition ID of the manifest's own declaration of it, the id the node
 /// reports once it stores that schema. `"*"` is allowed at every app API
-/// version and stays `"*"`.
-pub(super) fn declared_access(listed: &[ListedSchema], decl: &Value) -> Result<Value, String> {
+/// version and stays `"*"`. An indexer may name schemas the manifest does not
+/// declare; those definition ids are read from the running node.
+pub(super) fn declared_access(
+    listed: &[ListedSchema],
+    decl: &Value,
+    indexer: bool,
+    home: &Path,
+) -> Result<Value, String> {
     let read = manifest_side(decl, "read")?;
     let write = manifest_side(decl, "write")?;
     let extensions = manifest_list(decl, "extensions")?;
+    let held = indexer.then(|| node_definition_ids(home)).transpose()?;
     let access = json!({
-        "read": side_value(&read, listed)?,
-        "write": side_value(&write, listed)?,
+        "read": side_value(&read, listed, held.as_ref())?,
+        "write": side_value(&write, listed, held.as_ref())?,
         "extensions": extensions,
     });
     let parsed: app_identity_crypto::Access =
@@ -212,23 +219,37 @@ fn manifest_list(decl: &Value, key: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
-fn side_value(side: &ManifestSide, listed: &[ListedSchema]) -> Result<Value, String> {
+fn side_value(
+    side: &ManifestSide,
+    listed: &[ListedSchema],
+    held: Option<&std::collections::BTreeMap<String, String>>,
+) -> Result<Value, String> {
     let ManifestSide::Names(names) = side else {
         return Ok(json!(app_identity_crypto::ALL_SCHEMAS));
     };
     names
         .iter()
         .map(|name| {
-            listed
-                .iter()
-                .find(|l| l.name == *name)
-                .map(|l| (name.clone(), json!(l.definition_id)))
-                .ok_or_else(|| {
-                    format!("access names schema '{name}', but the manifest does not declare it")
-                })
+            if let Some(l) = listed.iter().find(|l| l.name == *name) {
+                return Ok((name.clone(), json!(l.definition_id)));
+            }
+            if let Some(id) = held.and_then(|m| m.get(name)) {
+                return Ok((name.clone(), json!(id)));
+            }
+            Err(if held.is_some() {
+                format!(
+                    "access names schema '{name}', but the manifest does not declare it and the node does not hold it"
+                )
+            } else {
+                format!("access names schema '{name}', but the manifest does not declare it")
+            })
         })
         .collect::<Result<serde_json::Map<String, Value>, String>>()
         .map(Value::Object)
+}
+
+fn node_definition_ids(home: &Path) -> Result<std::collections::BTreeMap<String, String>, String> {
+    super::publish_fields::node_definition_ids(home)
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -286,9 +307,7 @@ fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
         "app_id": app_id, "app_version": ver, "source": source, "sha": sha,
         "channel": channel, "api_version": api_version, "lastdb_build": build
     });
-    if let Some(decl) = m.get("access") {
-        payload["access"] = declared_access(&listed, decl)?;
-    }
+    super::publish_fields::apply_manifest_fields(home, &m, app_id, channel, &listed, &mut payload)?;
     if m.get("outbox_format_version").is_some() {
         payload["outbox_format_version"] = json!(outbox);
     }
@@ -301,7 +320,6 @@ fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
         }
         payload["audience"] = aud.clone();
     }
-    payload["dependencies"] = json!(manifest_dependencies(&m, app_id)?);
     if let Some(d) = m
         .get("description")
         .or_else(|| m.pointer("/metadata/description"))
@@ -309,39 +327,6 @@ fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
         payload["description"] = d.clone();
     }
     Ok(payload)
-}
-
-/// Required manifest `dependencies`: app ids only, no self, no repeats, at most 256.
-fn manifest_dependencies(manifest: &Value, app_id: &str) -> Result<Vec<String>, String> {
-    let Some(value) = manifest.get("dependencies") else {
-        return Err(
-            "manifest requires dependencies: a list of app ids this app depends on (empty when none)"
-                .into(),
-        );
-    };
-    let Some(items) = value.as_array() else {
-        return Err("manifest dependencies must be a list of app ids".into());
-    };
-    if items.len() > app_identity_crypto::MAX_DEPENDENCIES {
-        return Err(format!(
-            "manifest dependencies must list at most {} app ids",
-            app_identity_crypto::MAX_DEPENDENCIES
-        ));
-    }
-    let mut deps = Vec::with_capacity(items.len());
-    for item in items {
-        let Some(name) = item.as_str() else {
-            return Err("manifest dependencies entries must be app id strings".into());
-        };
-        deps.push(name.to_owned());
-    }
-    if !app_identity_crypto::valid_dependencies(app_id, &deps) {
-        return Err(
-            "manifest dependencies must be valid app ids with no self-reference and no repeats"
-                .into(),
-        );
-    }
-    Ok(deps)
 }
 
 pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), String> {

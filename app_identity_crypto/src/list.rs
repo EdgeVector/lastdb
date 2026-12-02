@@ -15,7 +15,7 @@ use crate::{
 
 const MAX_LIST_APPS: usize = 500;
 
-/// Largest `dependencies` list a listing or manifest may declare.
+/// Largest `dependencies` or `indexers` list a listing or manifest may declare.
 pub const MAX_DEPENDENCIES: usize = 256;
 
 /// One publisher's signed statement. The registry adds the owner and listing state.
@@ -54,9 +54,17 @@ pub struct ListEntry {
     /// The LastDB access the app declares. Absent when the listing declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<Access>,
-    /// App ids this listing depends on. Absent on older listings that predate the field.
+    /// Required app ids. Install refuses when any named app is missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<Vec<String>>,
+    /// Schema-owning apps name indexer apps here. Install grants those indexers
+    /// read access to this app's write schemas when both are installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexers: Option<Vec<String>>,
+    /// True when this app is an indexer. It may read schemas of owners that
+    /// name it in `indexers`, without redeclaring those schemas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexer: Option<bool>,
 }
 
 impl ListEntry {
@@ -77,6 +85,12 @@ impl ListEntry {
         }
         if let Some(dependencies) = &self.dependencies {
             fields["dependencies"] = json!(dependencies);
+        }
+        if let Some(indexers) = &self.indexers {
+            fields["indexers"] = json!(indexers);
+        }
+        if let Some(true) = self.indexer {
+            fields["indexer"] = json!(true);
         }
         fields
     }
@@ -167,6 +181,11 @@ impl InterfaceList {
                     .dependencies
                     .as_ref()
                     .is_some_and(|deps| !valid_dependencies(&entry.app_id, deps))
+                || entry
+                    .indexers
+                    .as_ref()
+                    .is_some_and(|ids| !valid_dependencies(&entry.app_id, ids))
+                || entry.indexer == Some(false)
             {
                 return Err("registry list has an invalid or duplicate app entry".into());
             }
@@ -176,7 +195,7 @@ impl InterfaceList {
     }
 }
 
-/// Shape check for a listing or manifest `dependencies` array.
+/// Shape check for a listing or manifest `dependencies` or `indexers` array.
 #[must_use]
 pub fn valid_dependencies(app_id: &str, dependencies: &[String]) -> bool {
     if dependencies.len() > MAX_DEPENDENCIES {
