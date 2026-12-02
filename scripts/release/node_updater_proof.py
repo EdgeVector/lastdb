@@ -17,6 +17,13 @@ When no older listed release holds `lastdb service install` (the first release w
 or the first entry of a target), step 1 installs the build under test itself and step 2 only
 proves that `lastdb upgrade` reads and verifies the list and finds nothing newer. The summary
 says "bootstrap". Step 3 always runs.
+
+One rule covers a build under test with a different home format from the previous listed release
+(`lastdbd --accepted-home-format` differs). `lastdb upgrade` never moves a home onto such a build
+(docs/designs/node-self-update.md), so the proof first requires the refusal (exit 2, the old build
+keeps serving, no file of the home changed: scripts/operations/upgrade_cross_format.py), then
+proves the build under test on a fresh home of its own (steps 1 to 3 in bootstrap form).
+Every socket path comes from `lastdb status --json` of the build that serves it.
 """
 import argparse
 import hashlib
@@ -28,10 +35,13 @@ import subprocess
 import sys
 import tarfile
 import time
+import types
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "operations"))
 from node_list_read import node_index, pinned_keys, read_verified  # noqa: E402
+from upgrade_cross_format import accepted_format, prove_cross_format  # noqa: E402
 from node_updater_host import (Fail, Host, broken_pair, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 
@@ -113,12 +123,20 @@ def can_install_service(folder):
                           capture_output=True, text=True, timeout=60, check=False)
     return done.returncode == 0
 
+
+def can_claim_format(folder):
+    """Builds from before the home-format guard have no `--accepted-home-format`; they cannot be the base."""
+    done = subprocess.run([str(folder / "lastdbd"), "--accepted-home-format"],
+                          capture_output=True, timeout=60, check=False)
+    return done.returncode == 0
+
 # ---------------------------------------------------------------- the proof
 
 def step_install(host, base, base_dir, bootstrap, channel, results):
     say(f"1. install {base['version']} as a service" + (" (bootstrap: the build under test)" if bootstrap else ""))
     done = host.lastdb(base_dir, "service", "install", "--json")
     require(done.returncode == 0, f"service install exited {done.returncode}")
+    host.locate_socket(base_dir)
     host.set_soak(10)
     # Without this the upgrade in step 2 follows the default stable channel, not the list under test.
     host.set_channel(channel)
@@ -135,6 +153,7 @@ def step_upgrade(host, under, under_dir, base, bootstrap, note, results):
     say("2. lastdb upgrade finds nothing newer (bootstrap)" if bootstrap else "2. lastdb upgrade to the build under test")
     done = host.lastdb(under_dir, "upgrade", "--json")
     require(done.returncode == 0, f"upgrade exited {done.returncode}, not 0")
+    host.locate_socket(under_dir)
     require(running_build(host.sock) == under["version"], "the build under test is not running")
     require(host.link("current") == f"programs/{under['version']}", f"current is {host.link('current')}")
     if not bootstrap:
@@ -168,10 +187,21 @@ def choose_base(host, older, under, under_dir):
     """The newest older listed release that holds `lastdb service install`, else the build under test."""
     for index, entry in enumerate(older):
         folder = fetch_pair(entry, host.root / f"base-{index}")
-        if can_install_service(folder):
+        if can_install_service(folder) and can_claim_format(folder):
             return entry, folder, False
-        say(f"{entry['version']} has no `lastdb service install`; skipped as the previous release")
+        say(f"{entry['version']} has no `lastdb service install` or no home format claim; skipped as the previous release")
     return under, under_dir, True
+
+
+def prove_refusal(host, base, base_dir, under, under_dir, results):
+    """The base and the build under test accept different home formats: the updater must refuse."""
+    say(f"{base['version']} and {under['version']} accept different home formats: the updater must refuse")
+    lines = []
+    revision = under["version"].rsplit(".g", 1)[-1]
+    shim = types.SimpleNamespace(daemon=under_dir / "lastdbd", cli=under_dir / "lastdb", revision=revision)
+    prove_cross_format(None, {"daemon": base_dir / "lastdbd", "tag": base["version"]}, shim, lines)
+    results.append(f"0 {base['version']} refuses {under['version']} (different home format), nothing changed: ok")
+    summary("\n".join(lines) + "\n")
 
 
 def cmd_run(args):
@@ -186,6 +216,10 @@ def cmd_run(args):
         under_dir = fetch_pair(under, host.root / "under")
         require(can_install_service(under_dir), "the build under test has no `lastdb service install`")
         base, base_dir, bootstrap = choose_base(host, older, under, under_dir)
+        if not bootstrap and accepted_format(base_dir / "lastdbd") != accepted_format(under_dir / "lastdbd"):
+            prove_refusal(host, base, base_dir, under, under_dir, results)
+            # The build under test is proven on a fresh home of its own.
+            base, base_dir, bootstrap = under, under_dir, True
         host.prepare()
         note = step_install(host, base, base_dir, bootstrap, args.channel, results)
         step_upgrade(host, under, under_dir, base, bootstrap, note, results)
@@ -197,7 +231,7 @@ def cmd_run(args):
     finally:
         host.cleanup()
     summary(f"### Updater proof {args.target}: passed\n\nBuild under test `{under['version']}` ({args.channel}). "
-            + ("Bootstrap: no older listed release holds the updater, so step 2 only proves the list path.\n\n" if bootstrap else "\n\n")
+            + ("Bootstrap: the build under test runs on a fresh home, so step 2 only proves the list path.\n\n" if bootstrap else "\n\n")
             + "\n".join(f"- {r}" for r in results))
     say("passed")
 
