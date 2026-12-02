@@ -73,12 +73,14 @@ export function parseInlineFile(
     !('name' in value) ||
     !('media_type' in value) ||
     !('size' in value) ||
-    !('sha256' in value)
+    !('sha256' in value) ||
+    !('data' in value)
   ) {
     throw invalid('app API returned an invalid inline_file', body);
   }
   const size = value['size'];
   const sha256 = value['sha256'];
+  const data = value['data'];
   if (
     typeof size !== 'number' ||
     !Number.isSafeInteger(size) ||
@@ -90,10 +92,19 @@ export function parseInlineFile(
   if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) {
     throw invalid('app API returned an invalid inline_file', body);
   }
+  const expectedB64Len = Math.ceil(size / 3) * 4;
+  if (
+    typeof data !== 'string' ||
+    data.length !== expectedB64Len ||
+    !/^[A-Za-z0-9+/]*={0,2}$/.test(data)
+  ) {
+    throw invalid('app API returned an invalid inline_file', body);
+  }
   return {
     name: textOrNull(value['name'], body),
     media_type: textOrNull(value['media_type'], body),
     size,
     sha256,
+    data,
   };
 }

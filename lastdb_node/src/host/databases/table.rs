@@ -207,6 +207,21 @@ impl Table {
         }
     }
 
+    /// Fail a database that is still held back from serving (for example, when post-open
+    /// snapshot adoption fails) and return the evicted open handle so the caller can shut it down.
+    pub(crate) fn evict_held(&self, id: &str, error: String) -> Option<Arc<Database>> {
+        let mut held = match self.held.write() {
+            Ok(held) => held,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let mut rows = self.write();
+        held.remove(id);
+        match rows.insert(id.to_owned(), Slot::Failed(error)) {
+            Some(Slot::Open(database)) => Some(database),
+            _ => None,
+        }
+    }
+
     /// Every open database, ordered by id, the default one last.
     pub(crate) fn all(&self) -> Vec<Arc<Database>> {
         let mut all: Vec<Arc<Database>> = self

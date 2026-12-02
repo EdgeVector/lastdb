@@ -35,6 +35,7 @@ use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
 
+mod merge;
 mod own;
 pub(super) use own::{apply_spooled, reads_behind};
 
@@ -128,7 +129,7 @@ async fn run(
             });
         }
     }
-    merge(ctx, client, &mut cursors, &mut applied).await?;
+    merge::apply(ctx, client, &mut cursors, &mut applied).await?;
     Ok(applied)
 }
 
@@ -169,27 +170,6 @@ pub(super) async fn receive(
         }
     }
     Ok((streams.unwrap_or_default(), Ok(total)))
-}
-
-/// Apply the entries of the cursors in merge order.
-async fn merge(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    cursors: &mut [Cursor],
-    applied: &mut Applied,
-) -> Result<(), String> {
-    while let Some((index, entry)) =
-        crate::log_sync::stream_reader::next_ordered(&ctx.database_id, client, cursors, |cursor| {
-            &mut cursor.reader
-        })
-        .await?
-    {
-        if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
-            cursors[index].reader.stop();
-            applied.waited = true;
-        }
-    }
-    Ok(())
 }
 
 /// Verify and apply one entry. `false` when it waits for an entry it cites.

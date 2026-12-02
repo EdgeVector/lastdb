@@ -190,7 +190,7 @@
     "schemas": {
       "DatabaseName": {
         "type": "string",
-        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /v1/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /v1/x/changes and /v1/x/alternate-keys serve every database of the node."
+        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /v1/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /v1/x/changes serves every database of the node."
       },
       "SchemaName": {
         "type": "string",
@@ -473,13 +473,14 @@
       "InlineFileInfo": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "media_type", "size", "sha256"],
-        "description": "Present when the record has an inline file. name and media_type are null when the marker has none. size is the byte length. sha256 is the lowercase hex content hash of the inline bytes. Inline bytes are not placed as a path.",
+        "required": ["name", "media_type", "size", "sha256", "data"],
+        "description": "Present when the record has an inline file. name and media_type are null when the marker has none. size is the byte length. sha256 is the lowercase hex content hash of the inline bytes. data is standard base64 of the inline bytes, fetched along with the record. Inline bytes are not placed as a path.",
         "properties": {
           "name": {"type": ["string", "null"]},
           "media_type": {"type": ["string", "null"]},
           "size": {"type": "integer", "minimum": 0, "maximum": 65536},
-          "sha256": {"type": "string", "description": "Lowercase hex SHA-256 of the inline bytes."}
+          "sha256": {"type": "string", "description": "Lowercase hex SHA-256 of the inline bytes."},
+          "data": {"type": "string", "description": "Standard base64 of the inline bytes."}
         }
       },
       "Record": {
@@ -546,7 +547,7 @@
       "Error": {
         "type": "object",
         "required": ["code", "message"],
-        "description": "code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is \"this node has no cloud account\"; do not retry. A database that is still enrolling is 503 enrolling, the message is \"the database is still enrolling with the cloud; retry\", and Retry-After says when to retry. The message \"share configuration is not confirmed\" is 503 busy when the database is enrolled, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict.",
+        "description": "code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is \"this node has no cloud account\"; do not retry. The message \"share configuration is not confirmed\" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict.",
         "x-lastdb-status-codes": {
           "400": "invalid_request. Status 422 is returned as 400. A read through an alternate key that is still being filled, after the node's 10 second wait, is key_filling with the same status; read again (Retry-After says 1 second on a whole-request refusal; an item of a /v1/read list carries the code only).",
           "403": "permission_denied. Status 401 is returned as 403. A submit member's change to a record another node created, refused by this node before it is sent, is not_record_creator.",
@@ -554,7 +555,7 @@
           "409": "conflict. A share call with no cloud account is no_cloud_account. A proposal whose expected record state this node's replica does not have, refused before it is sent, is expected_state_mismatch.",
           "413": "too_large",
           "500": "internal. message is replaced with \"internal error\".",
-          "503": "busy. Status 423 and 429 are returned as 503. A share call on a database that is still enrolling is enrolling. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After.",
+          "503": "busy. Status 423 and 429 are returned as 503. A write refused while a prepare-stop upgrade hold is set is upgrading with Retry-After. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After.",
           "507": "internal. The status stays 507 and the storage message is kept."
         },
         "properties": {
@@ -568,7 +569,7 @@
               "no_cloud_account",
               "too_large",
               "busy",
-              "enrolling",
+              "upgrading",
               "birth_pending",
               "key_filling",
               "schema_absent",
@@ -805,15 +806,6 @@
         "type": "string",
         "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field, or send JSON null, to use the personal database. A bad value is invalid_request and its message is invalid database identifier. An unknown identifier is not_found and its message is database is not registered on this node. list, create, and accept do not take this field."
       },
-      "DatabasesSpec": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["name", "version"],
-        "properties": {
-          "name": {"type": "string"},
-          "version": {"type": "integer", "minimum": 0}
-        }
-      },
       "DatabasesRetention": {
         "type": "object",
         "additionalProperties": false,
@@ -892,7 +884,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action", "grantee", "role"],
-        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
         "properties": {
           "action": {"const": "grant"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"},
@@ -918,7 +910,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action"],
-        "description": "Read the folded grants. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "description": "Read the folded grants. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
         "properties": {
           "action": {"const": "grants"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"}
@@ -928,7 +920,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action"],
-        "description": "Read the publisher-signed stream tips this node holds. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "description": "Read the publisher-signed stream tips this node holds. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
         "properties": {
           "action": {"const": "heads"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"}
@@ -938,7 +930,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action"],
-        "description": "Read the relay URLs of the latest publisher-signed relays entry. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "description": "Read the relay URLs of the latest publisher-signed relays entry. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
         "properties": {
           "action": {"const": "relays"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"}
@@ -948,7 +940,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action"],
-        "description": "Return the first signed relay URL. 404 when no relays entry is held. No cloud account is 409 no_cloud_account and is final. Still enrolling waits, then 503 enrolling with Retry-After. Enrolled but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "description": "Return the first signed relay URL. 404 when no relays entry is held. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
         "properties": {
           "action": {"const": "bootstrap_relay"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"}
@@ -958,7 +950,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action"],
-        "description": "POST /api/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call ExeMem blob/bytes or share members. No cloud account is 409 no_cloud_account. Still enrolling waits, then 503 enrolling with Retry-After. Saved credentials that cannot be verified is 503 busy.",
+        "description": "POST /api/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call ExeMem blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy.",
         "properties": {
           "action": {"const": "share_link"},
           "database": {"$ref": "#/components/schemas/DatabaseSelector"}

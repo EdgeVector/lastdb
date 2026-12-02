@@ -217,6 +217,29 @@ impl GrantBook {
             .map(|grant| (grant.entry_hash, grant.position.lamport))
     }
 
+    /// Hash, lamport, and `until_ms` of a grant to `grantee` that permits
+    /// proposing (`submit` or `write`) and is in force at `at_ms`
+    /// (`until_ms > at_ms`), choosing the furthest expiry (breaking ties by
+    /// latest owner order).
+    #[must_use]
+    pub fn propose_grant_for(&self, grantee: Grantee, at_ms: u64) -> Option<(EntryHash, u64, u64)> {
+        self.grants
+            .values()
+            .filter(|grant| {
+                grant.body.grantee == grantee
+                    && may_propose(Some(grant.body.role))
+                    && grant.body.until_ms > at_ms
+            })
+            .max_by_key(|grant| (grant.body.until_ms, grant.order()))
+            .map(|grant| {
+                (
+                    grant.entry_hash,
+                    grant.position.lamport,
+                    grant.body.until_ms,
+                )
+            })
+    }
+
     /// The newest grant of each grantee in owner order, among those whose
     /// `authored_at_ms` is held. Ascending by owner order.
     #[must_use]

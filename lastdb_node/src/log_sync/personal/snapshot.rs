@@ -96,7 +96,7 @@ pub(super) async fn run(
     host: &Arc<Host>,
 ) -> Result<(), String> {
     let home = &ctx.host.home;
-    let lane_key = home.join("log-sync").join(&ctx.database_id);
+    let lane_key = lane::key_for(home, &ctx.database_id);
     if lane::busy_for(&lane_key) {
         return Ok(());
     }
@@ -339,6 +339,7 @@ async fn publish_cut(
     require_covers_latest(ctx, client, &streams, &through).await?;
     ensure_birth(ctx, client, &streams).await?;
     let list = Manifest {
+        version: None,
         upload_id: uuid::Uuid::new_v4().to_string(),
         files,
     };
