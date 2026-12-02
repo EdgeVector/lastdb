@@ -27,28 +27,33 @@ type LaneMap = HashMap<PathBuf, LaneEntry>;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static LANES: LazyLock<Mutex<LaneMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// True while `home`'s snapshot upload lane is running.
-pub(super) fn busy_for(home: &Path) -> bool {
+/// Canonical lane key for one database's snapshot upload lane.
+pub(super) fn key_for(home: &Path, database_id: &str) -> PathBuf {
+    home.join("log-sync").join(database_id)
+}
+
+/// True while the snapshot upload lane for `lane_key` is running.
+pub(super) fn busy_for(lane_key: &Path) -> bool {
     lock()
-        .get(home)
+        .get(lane_key)
         .is_some_and(|entry| !entry.task.is_finished())
 }
 
-/// Start the lane for `home` with `work`. The caller checked [`busy_for`] first.
-pub(super) fn start_for(home: &Path, work: impl FnOnce(u64) -> PinBoxFuture) {
+/// Start the lane for `lane_key` with `work`. The caller checked [`busy_for`] first.
+pub(super) fn start_for(lane_key: &Path, work: impl FnOnce(u64) -> PinBoxFuture) {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let task = tokio::spawn(work(id).in_current_span());
-    lock().insert(home.to_path_buf(), LaneEntry { id, task });
+    lock().insert(lane_key.to_path_buf(), LaneEntry { id, task });
 }
 
 pub(super) type PinBoxFuture = std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
-/// Mark lane `id` of `home` finished before waking the sync loop, so the woken turn never
+/// Mark lane `id` of `lane_key` finished before waking the sync loop, so the woken turn never
 /// observes its own lane as still busy.
-pub(super) fn finish_for(home: &Path, id: u64) {
+pub(super) fn finish_for(lane_key: &Path, id: u64) {
     let mut lanes = lock();
-    if lanes.get(home).is_some_and(|held| held.id == id) {
-        lanes.remove(home);
+    if lanes.get(lane_key).is_some_and(|held| held.id == id) {
+        lanes.remove(lane_key);
     }
 }
 

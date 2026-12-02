@@ -85,13 +85,9 @@ pub(in crate::log_sync) async fn turn(
     if !catch_up::in_turn(&ctx, client).await? {
         return Ok(());
     }
-    // A device that reads behind what the relay kept leaves the mark and the node restarts in
-    // place: its start takes the newest snapshot and keeps this device's own stream.
-    let turned = Box::pin(engine::turn_of(host, client, target)).await;
-    if turned.as_ref().is_err_and(|error| catch_up::behind(error)) {
-        catch_up::note_behind(host, &database.id);
-    }
-    turned
+    // A device that reads behind what the relay kept leaves the mark and asks for a soft
+    // restart inside `engine::turn_of` when its stream read fails behind the trim.
+    Box::pin(engine::turn_of(host, client, target)).await
 }
 
 /// Only the send step of a turn of `database`: list the streams and send what the spool
