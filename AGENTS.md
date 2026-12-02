@@ -37,15 +37,15 @@ Before designing or planning anything against LastDB, read the brain records:
 - `concepts-lastdb-agent-access-model` — day-to-day do / don't rules.
 
 The docs folders were removed on 2026-11-02. `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the format 15 home on disk as
+API contract. `docs/home-format.md` describes the current home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
 
-## Signed log and sharing (cloud API v3)
+## Signed log and sharing (relay v1)
 
 The unsigned mutation log, proposal log, and snapshot path are retired.
-Read `docs/designs/cloud-api.md` and `docs/designs/relay-protocol.md` before
+Read `docs/designs/relay-protocol.md` and `docs/designs/acceptance-rules.md` before
 changing sync, AcceptEntry, or relay code. Grants live only as signed chain
 entries; relays gate access from publisher-signed grant entries (and list a writer's device streams with `log/streams`, gated like an all-devices `log/read`). The personal database has a snapshot: the native files of the store plus a publisher-signed `snapshot` entry on its own stream (`docs/designs/relay-protocol.md`); the old cloud snapshot is gone. DEV proofs run in
 `.github/workflows/log-sync-proofs.yml` against in-repo `reference_relay`.

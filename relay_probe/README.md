@@ -116,7 +116,7 @@ nodes, or by this probe where a node cannot make the call.
 | `forge_reject`: a tampered or unsigned entry is refused | Probe, forged entries (`evaluate`); probe, a grant with a changed signature (HTTP 400) |
 | `grant_end`: a proposal changes no record until the publisher signs; a member's direct entry is refused; after the end the relay answers 403 | `shared_database_proof.py` steps 2 to 5 (direct write 403, published and not accepted proposals, the write grant ends); `grant_renewal_proof.py`; probe, a grant that ends and forged entries |
 | `converge`: two devices write apart and agree | `personal_database_proof.py` (the later edit wins whichever device syncs first); `shared_database_proof.py` step 6 (two publisher devices create one key) |
-| `restore_replay`, e2e restore into FoldDB with stream discovery | `personal_database_proof.py` (restored homes C and D from the recovery phrase; snapshot restore equals a full replay); `shared_proof_restore.py` (a member, a publisher device and a new member restore and read on) |
+| `restore_replay`, e2e restore into LastDB with stream discovery | `personal_database_proof.py` (restored homes C and D from the recovery phrase; snapshot restore equals a full replay); `shared_proof_restore.py` (a member, a publisher device and a new member restore and read on) |
 | `nongrantee_reject`, e2e never-granted 403 | Probe, never granted; probe, forged entries |
 | `blob_perf`, e2e ~300 MiB of bundles under 60 s | Probe, blobs (60 s on reference_relay; the Exemem DEV job uses a 240 s hang limit); the large file step |
 | `shared_trim` | Probe, shared trim; `shared_database_proof.py` steps 8 and 9 on both relays |

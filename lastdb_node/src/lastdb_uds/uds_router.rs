@@ -1,4 +1,4 @@
-//! Request router and database-scope path helpers for the LastDB Mini Unix-domain socket.
+//! Request router and database-scope path helpers for LastDB Unix sockets.
 
 use std::io;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};

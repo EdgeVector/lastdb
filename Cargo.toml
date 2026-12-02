@@ -43,8 +43,7 @@ members = [
     # archive/desktop-dmg-pre-removal.)
     "lastdb_node",
 
-    # Storage-v2 crates vendored from LastDB Nano so fold's forge checkout can
-    # compile the feature-gated Mini facade without requiring sibling repos.
+    # LastDB's disk engine. See vendor/laststore/README.md for its file format.
     "vendor/laststore",
 
 ]

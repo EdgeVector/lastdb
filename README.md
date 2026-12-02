@@ -1,5 +1,13 @@
 # LastDB
 
+LastDB runs locally as the `lastdbd` daemon. Use `lastdb` to manage it and install apps.
+
+| Contract | Start here |
+|---|---|
+| Apps and schemas | [App API](docs/app-api.md) · [Schema types and advice](schema_service/README.md) · [App registry](https://github.com/EdgeVector/lastdb-app-registry) |
+| Local storage | [Home format](docs/home-format.md) · [Disk engine](vendor/laststore/README.md) |
+| Replication and recovery | [Signed entry](mutation_log/src/entry.rs) · [Relay v1](docs/designs/relay-protocol.md) · [Relay OpenAPI](docs/designs/relay-protocol.openapi.json) |
+
 Use one schema with fields marked as alternate keys when several keys must find the same records.
 Keep canonical field definition reuse separate from mutable record values.
 Existing homes move by a copy into a fresh home, not by an in-place conversion.
@@ -11,24 +19,15 @@ LastDB keeps the newest 250,000 entries and no state for a reader. When `gap` is
 
 The app API is defined in `lastdb_node/app-api.json`.
 
-The LastDB monorepo — one cargo workspace for the platform: `fold_db`
-(core library), `lastdb_node` (Mini product: `lastdb` + `lastdbd`),
-shared schema types and offline advice vocabulary, shared host/identity
-crates, and related tools.
-
-**Product today is LastDB Mini only.** The headless daemon is `lastdbd`
-and the CLI is `lastdb`, both built from `lastdb_node`. There is no
-desktop UI, Tauri app, or DMG release train in this tree. The pre-Mini
-desktop surface lived on branch `archive/desktop-dmg-pre-removal` and
-must not be resurrected here.
+The Rust workspace includes the core library (`fold_db`), the CLI and daemon
+(`lastdb_node`), shared schema types, identity and host libraries.
 
 Compatibility note: several crate names, package names, command shims,
 environment variables, hostnames, and on-disk paths still contain
 `fold_db`, `folddb`, or `FOLDDB_*`. Those are literal names preserved for
 existing installs and scripts; user-facing product copy should say LastDB.
 
-Migrated from four separate repos on **2026-05-13**. Mini-only cutover
-deleted the desktop node on **2026-07-12**.
+Migrated from four separate repos on **2026-05-13**. The workspace retired the desktop node on **2026-07-12**.
 
 ## Install on an Apple Silicon Mac
 
@@ -59,11 +58,11 @@ install it and repeat the same command. A running database can be reused.
 ├── Cargo.toml                  # workspace root, path deps for everything internal
 ├── .github/workflows/          # CI gates and GitHub release train (tag push → Homebrew)
 ├── app_identity_crypto/        # Ed25519 + JCS + signed registry-list helpers
-├── cloud_backup_protocol/      # canonical native cloud backup wire contract
+├── cloud_backup_protocol/      # shared cloud primitives and retained v2 types
 ├── fold_db/                    # core LastDB engine, pure model, and observability
 │   └── crates/{core,model,observability}
 ├── lastdb_app_sdk/             # TypeScript app SDK (data client)
-├── lastdb_node/                # Mini product: lastdb + lastdbd (host, UDS, sync)
+├── lastdb_node/                # CLI and daemon (host, UDS, sync)
 ├── mutation_log/               # the signed log: entry wire format, signing, AcceptEntry, grant book
 ├── reference_relay/            # in-repo relay for the CI proofs
 ├── relay_probe/                # relay checks a real node cannot make (raw signed entries, no model)
@@ -74,14 +73,14 @@ install it and repeat the same command. A running database can be reused.
 ├── scripts/                    # CI lints, benchmarks, release, and cloud checks
 ├── shared_record/ # shared record values and keys against the store
 ├── vendor/laststore/           # disk engine: disk format v2 (`laststore::disk_run`)
-└── docs/                       # designs for work in progress
+└── docs/                       # API, home format, designs and runbooks
 ```
 
 ## What's deployed where
 
 | Component | Where the source lives | Where it deploys |
 | --- | --- | --- |
-| LastDB Mini (`lastdb` + `lastdbd`) | `lastdb_node` | Homebrew `edgevector/lastdb/lastdb` via [`.github/workflows/stable-release.yml`](.github/workflows/stable-release.yml) → `EdgeVector/homebrew-lastdb` |
+| LastDB (`lastdb` + `lastdbd`) | `lastdb_node` | Homebrew `edgevector/lastdb/lastdb` via [`.github/workflows/stable-release.yml`](.github/workflows/stable-release.yml) → `EdgeVector/homebrew-lastdb` |
 
 Releases: nightly GitHub prereleases from `.github/workflows/nightly-release.yml`. There is no DMG
 or desktop-app channel.
@@ -100,7 +99,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 ```
 
-Default product scope (no `--workspace`) is the Mini-related members in
+Default product scope (no `--workspace`) is the workspace members in
 `default-members` (includes `lastdb_node`, `fold_db`, schema crates, etc.).
 
 ### Local `sccache` wrapper
@@ -128,7 +127,9 @@ escape hatch if a project needs to bypass the wrapper.
 to run your app on a particular node. The [developer SDK guide](lastdb_app_sdk/README.md#run-a-local-org)
 covers the People preset, offline edits, the shared database ID and resuming a session.
 
-### LastDB Mini (`lastdb` / `lastdbd`)
+<a id="lastdb-mini-lastdb--lastdbd"></a>
+
+### LastDB (`lastdb` / `lastdbd`)
 
 From the workspace root:
 
@@ -268,18 +269,19 @@ sweeps now). See the
 [home on disk](docs/home-format.md),
 [personal database design](docs/designs/personal-database-signed-log.md),
 [signed log on the local machinery](docs/designs/signed-log-on-local-machinery.md),
-[cloud API](docs/designs/cloud-api.md) and
-[relay protocol](docs/designs/relay-protocol.md).
+and [relay v1 protocol](docs/designs/relay-protocol.md).
 
 Never restart Tom's primary `lastdbd` / brain from agent work. Never use
 the live `~/.lastdb` home as the first place a candidate binary is proven —
 use a fresh empty home with synthetic data (`lastdb-safe-upgrade --probe-only` /
 smoke helpers). Never copy `~/.lastdb`.
 
-### Schema service deploys
+### App schemas
 
-[EdgeVector/schema-infra](https://github.com/EdgeVector/schema-infra) owns the
-CDK and the deploy scripts for the advisory schema service Lambda. It consumes this repository as a git submodule.
+Apps declare schemas in `lastdb-app.json` at the signed source revision.
+Installation loads those definitions. Each database carries schema changes on
+its signed log. [Schema types and offline advice](schema_service/README.md)
+live in the workspace. The hosted Schema Service is retired.
 
 ### Downstream submodule pointer policy
 

@@ -1,7 +1,7 @@
 # Design: shared databases
 
 Status: approved by Tom, 2026-11-22; updated for unified sharing stage 2.4 (2026-11-29) and the catch-up at startup (2026-11-30). Describes the code in `lastdb_node/src/log_sync` and `mutation_log`.
-Related: `unified-sharing.md` (one path for every database), `signed-log-on-local-machinery.md` (the engine every database runs), `relay-protocol.md` (the relay), `cloud-api.md` (the wire format).
+Related: `unified-sharing.md` (one path for every database), `signed-log-on-local-machinery.md` (the engine every database runs), [relay v1](relay-protocol.md) and its [generated OpenAPI](relay-protocol.openapi.json).
 
 ## Principles
 
