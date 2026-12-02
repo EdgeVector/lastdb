@@ -4,14 +4,43 @@ one blob, and names it with one item keyed at the last seq (`docs/designs/relay-
 """
 import hashlib
 import json
+import time
+import urllib.error
 import urllib.request
 
 from record_runs import require
+
+# Presigned store GETs (segment blobs, manifests, named files) can answer a bare 5xx; relay_post
+# only retries signed routes, so the download itself asks again (at most eight times after the first).
+_STORE_RETRIES = 8
+_STORE_RETRY = (500, 502, 503, 504)
+
+
+def store_download(url, headers, label, timeout=120):
+    """Bytes of a presigned store object, retrying bare 5xx the way signed relay routes already do."""
+    for tried in range(_STORE_RETRIES + 1):
+        request = urllib.request.Request(url, headers=headers or {})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as answer:
+                return answer.read()
+        except urllib.error.HTTPError as error:
+            if tried == _STORE_RETRIES or error.code not in _STORE_RETRY:
+                raise
+            print(f"   {label} download answered {error.code}; asking again", flush=True)
+            time.sleep(min(16.0, 0.5 * 2 ** tried))
+    raise AssertionError("unreachable")
 
 
 def segment_lines(blob):
     """The signed entries a log segment's bytes hold: one JSON entry and a newline each."""
     return [json.loads(line) for line in blob.split(b"\n") if line]
+
+
+def segment_blob(segment):
+    """The bytes of a segment item's blob, fetched from its `url` with its `headers`."""
+    digest = segment["sha256"]
+    return store_download(segment["url"], segment.get("headers") or {},
+                          f"segment blob {digest[:12]}", timeout=60)
 
 
 def stored_items(directory):
@@ -60,9 +89,7 @@ def expand_read(entries):
         if segment is None:
             found.append(item)
             continue
-        request = urllib.request.Request(segment["url"], headers=segment.get("headers") or {})
-        with urllib.request.urlopen(request, timeout=60) as answer:
-            blob = answer.read()
+        blob = segment_blob(segment)
         require(hashlib.sha256(blob).hexdigest() == segment["sha256"] and len(blob) == segment["bytes"],
                 f"the segment blob {segment['sha256'][:12]} came back with other bytes")
         found += segment_lines(blob)
