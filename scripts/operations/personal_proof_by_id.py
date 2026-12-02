@@ -8,10 +8,10 @@ call and the same code for each database, and it returns each one with its recor
     - both databases are open on Y, and each reports the snapshot it installed and replays the tail;
     - Y reads every record of both databases, equal to A;
     - Y signs a new record in the shared database, and A reads it (Y owns the database as A does);
-    - the grant A signed before the loss is in the restored database, and Y can still grant. A link of the
-      shared database is 200 on A and 200 on Y: no row keeps a sharing spec, so what the signed grants let
-      Y's key do there decides it, as on A. A new device R accepts the link Y made, Y grants it read, and R
-      reads every record of the shared database. A link of the personal database is 403 on Y;
+    - the grant A signed before the loss is in the restored database, and Y can still grant. Links of both
+      the shared and default databases are 200 on Y: no row keeps a sharing spec and there is no default-DB
+      exemption, so what the signed grants let Y's key do there decides it, as on A. A new device R accepts
+      the link Y made, Y grants it read, and R reads every record of the shared database;
     - a restore that names a database the relay holds nothing of, such as one another node shared with
       this one, is refused with the cause and leaves no home.
 
@@ -32,7 +32,6 @@ from record_runs import definition, system_seed
 
 APP = "byidproof"
 HOUR_MS = 3_600_000
-PERSONAL_NEVER_SHARED = "the personal database is never shared"
 SHARED = "proofmarkerbyid"
 NOT_HELD = "the relay holds no database"
 
@@ -152,8 +151,8 @@ def prove_restore_by_id(args):
             until_ms=int(time.time() * 1000) + HOUR_MS)
         link = act(y, action="share_link", database=shared).get("link")
         require(link, "Y, which signed the birth of the restored database, made no link of it")
-        personal = act(y, expect=403, action="share_link", database=y.database)
-        require(PERSONAL_NEVER_SHARED in json.dumps(personal), f"the link of the personal database answered {personal!r}")
+        personal_link = act(y, action="share_link", database=y.database).get("link")
+        require(personal_link, "Y, which owns the default database, made no link of it")
         # A new device accepts the link Y made, Y grants it read, and it reads the restored database.
         r.init()
         r.start()
@@ -167,9 +166,9 @@ def prove_restore_by_id(args):
         refused_restore(a, phrase, root / "refused-home", secrets.token_hex(32))
         print(f"24. one restore call named the default database and a shared one: Y installed both snapshots, "
               f"replayed {sorted(one['replayed'] for one in found.values())} tail entries, holds every record of both, "
-              "keeps the grant signed before the loss and can grant; a link of the shared database is 200 on A and 200 "
-              "on Y, a new device accepts Y's link and reads every record, and a link of the personal database is 403 on "
-              "Y; Y's writes in the shared database reach A; a database the relay does not hold is "
+              "keeps the grant signed before the loss and can grant; links of both the shared and default databases "
+              "are 200 on Y, a new device accepts Y's link and reads every record; "
+              "Y's writes in the shared database reach A; a database the relay does not hold is "
               "refused with its cause", flush=True)
         return {"databases": [{key: one[key] for key in ("replayed", "through", "devices")} for one in found.values()]}
     except Exception:

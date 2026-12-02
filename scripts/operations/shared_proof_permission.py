@@ -4,12 +4,12 @@ The list of databases names, for each database, whether a call that names no dat
 (`default`) and what `mutation_log::admit` lets this node's key do there now (`may`). A grant call, a
 link, a snapshot request and a schema change (`declare_schema`: a schema placed in the database, which
 the node signs on its own stream) are served on any database where the key may do them and refused
-where it may not, with a reason that names the key. The personal (default) database is never shared:
-issuing a link for it is refused with 403 `the personal database is never shared` on the owner socket
-and through the app socket's `databases` extension alike, and accepting a link that names it is
-refused the same way. A link of any other database is decided by one rule: what the signed grants let this
-node's key do there. A node keeps no sharing spec. This step asks the same calls of a database with no grants (the default one), of a shared database the
-node owns and of one it received, and prints them side by side.
+where it may not, with a reason that names the key. Every database (including the default database)
+follows one sharing rule with no exemptions: what the signed grants let this node's key do there.
+Accepting a link for a database this node already owns is refused uniformly with 400
+`database selector already in use`. A node keeps no sharing spec. This step asks the same calls of a
+database with no grants (the default one), of a shared database the node owns and of one it received,
+and prints them side by side.
 """
 import base64
 import json
@@ -20,7 +20,7 @@ from shared_proof_admin import call
 
 ALL = ("read", "write", "propose", "attach_files", "grant", "snapshot", "cleanup")
 MAY_NOT_SHARE = "this node's key may not share this database"
-PERSONAL_NEVER_SHARED = "the personal database is never shared"
+SELECTOR_IN_USE = "database selector already in use"
 MAY_NOT_SIGN = "this node's key may not sign that entry in this database"
 MAY_NOT_SNAPSHOT = "this node's key may not publish a snapshot or sweep the relay storage of this database"
 MAY_NOT_CHANGE_SCHEMAS = "this node's key may not change the schemas of this database"
@@ -30,9 +30,8 @@ GRANT_MS = 60 * 60 * 1000
 def personal_link_token(database_id):
     """A well-formed open-read token whose database id is `database_id`.
 
-    The payload matches `share_link::Payload` (RFC 8785 bytes, URL-safe body). The
-    content key is not the real personal key: issue never hands that out. Accept must
-    still refuse when the id is the personal database.
+    The payload matches `share_link::Payload` (RFC 8785 bytes, URL-safe body). Accept must
+    refuse with selector-in-use when this node already owns `database_id`.
     """
     payload = {
         "content_key": "11" * 32,
@@ -83,15 +82,12 @@ def one_case(node, database, label, grantee, schema):
     shown = json.dumps(reply)
     if not may["grant"]:
         require(status == 403 and MAY_NOT_SHARE in shown, f"{label}: a link answered HTTP {status} {shown[:300]}")
-    elif row["default"]:
-        # Product rule: the personal (default) database is never shared.
-        require(status == 403 and PERSONAL_NEVER_SHARED in shown,
-                f"{label}: a link answered HTTP {status} {shown[:300]}")
-        owner_status, owner_reply = call(node, "POST", "/api/share/link", database)
-        require(owner_status == 403 and PERSONAL_NEVER_SHARED in json.dumps(owner_reply),
-                f"{label}: a link on the owner socket answered HTTP {owner_status} {owner_reply!r}")
     else:
         require(status == 200 and reply.get("link"), f"{label}: a link answered HTTP {status} {shown[:300]}")
+        if row["default"]:
+            owner_status, owner_reply = call(node, "POST", "/api/share/link", database)
+            require(owner_status == 200 and owner_reply.get("link"),
+                    f"{label}: a link on the owner socket answered HTTP {owner_status} {owner_reply!r}")
     linked = status
     status, reply = call(node, "POST", "/api/backup/snapshot", None, {"database": database})
     if may["snapshot"]:
@@ -125,24 +121,28 @@ def prove_permission(pub, reader, default):
     require([row["default"] for row in rows.values()] == [True, False, False], f"the default flag: {rows!r}")
     # A call is served or refused by the permission the list reports, and by nothing else.
     for label, row in rows.items():
-        served = {name: row[name] == 200 for name in ("grant", "snapshot", "declare_schema")}
-        expected = {"grant": row["may"]["grant"], "snapshot": row["may"]["snapshot"], "declare_schema": row["may"]["write"]}
+        served = {name: row[name] == 200 for name in ("grant", "link", "snapshot", "declare_schema")}
+        expected = {
+            "grant": row["may"]["grant"],
+            "link": row["may"]["grant"],
+            "snapshot": row["may"]["snapshot"],
+            "declare_schema": row["may"]["write"],
+        }
         require(served == expected, f"{label}: the calls {served!r} do not follow the permissions {expected!r}")
     status, reply = call(pub, "POST", "/api/backup/snapshot", None, {"database": "0" * 64})
     require(status == 404, f"a snapshot request for a database the node does not hold: HTTP {status} {reply!r}")
-    # Each node refuses accept of a link that names its own personal database id.
+    # Each node refuses accept of a link that names a database it already owns (uniformly, default included).
     for node in (pub, reader):
         personal_id = next(row["id"] for row in node.act(action="list")["databases"] if row.get("default"))
         forged = personal_link_token(personal_id)
         status, reply = node.post(
-            "/v1/x/databases", {"action": "accept", "link": forged, "name": "never-personal"})
+            "/v1/x/databases", {"action": "accept", "link": forged, "name": "already-owned"})
         shown = json.dumps(reply)
-        require(status == 403 and PERSONAL_NEVER_SHARED in shown,
-                f"{node.name} accept of a personal-database link answered HTTP {status} {shown[:300]}")
+        require(status == 400 and SELECTOR_IN_USE in shown,
+                f"{node.name} accept of an already-owned database link answered HTTP {status} {shown[:300]}")
     print("14. the list and the sharing calls by permission (expected: each call is served where the list says "
-          "this key may and refused with HTTP 403 where it may not; a link of the personal/default database is "
-          "HTTP 403 on both sockets with 'the personal database is never shared', and accept of such a link is "
-          "refused the same way):", flush=True)
+          "this key may and refused with HTTP 403 where it may not, with no default-database exemption; "
+          "accept of a link naming an already-owned database is refused with HTTP 400):", flush=True)
     for label, row in rows.items():
         held = ",".join(name for name in ALL if row["may"][name])
         print(f"  {label:<14} on {row['node']:<12} default {row['default']!s:<5} role {row['role']!s:<5} may [{held}]; "
