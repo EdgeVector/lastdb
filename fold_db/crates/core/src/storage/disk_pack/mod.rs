@@ -100,6 +100,13 @@ impl PackRuntime {
         self.failed.load(Ordering::Acquire)
     }
 
+    pub fn published_frontier(&self) -> u64 {
+        self.view.try_read().map_or_else(
+            |_| self.physical.current_root().frontier(),
+            |view| view.root.frontier(),
+        )
+    }
+
     pub(crate) fn batch_operation_limit(&self) -> usize {
         16_384
     }
