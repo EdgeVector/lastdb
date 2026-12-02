@@ -5,10 +5,17 @@ use std::time::{Duration, Instant};
 use super::ACTIVE;
 use crate::host::Host;
 
+const TRANSIENT_MAX: Duration = Duration::from_secs(60);
+const FORBIDDEN_BASE: Duration = Duration::from_secs(15);
+const FORBIDDEN_MAX: Duration = Duration::from_secs(300);
+const PERMANENT_BASE: Duration = Duration::from_secs(30);
+const PERMANENT_MAX: Duration = Duration::from_secs(600);
+
 #[derive(Default)]
 pub(super) struct Retries {
     relay: Option<String>,
     blocked: HashMap<String, Until>,
+    streaks: HashMap<String, u32>,
 }
 
 enum Until {
@@ -20,25 +27,56 @@ impl Retries {
     pub(super) fn select(&mut self, relay: Option<&str>) {
         if self.relay.as_deref() != relay {
             self.blocked.clear();
+            self.streaks.clear();
             self.relay = relay.map(str::to_owned);
         }
     }
 
     pub(super) fn begin_round(&mut self, host: &Host) {
         let now = Instant::now();
-        self.blocked.retain(|id, until| {
-            !matches!(until, Until::Time(at) if *at <= now)
-                && (host.databases.get(id).is_some() || host.databases.waiting_entry(id).is_some())
-        });
+        let alive = |id: &String| {
+            host.databases.get(id).is_some() || host.databases.waiting_entry(id).is_some()
+        };
+        self.blocked
+            .retain(|id, until| !matches!(until, Until::Time(at) if *at <= now) && alive(id));
+        self.streaks.retain(|id, _| alive(id));
     }
 
     pub(super) fn due(&self, id: &str) -> bool {
         !self.blocked.contains_key(id)
     }
 
-    pub(super) fn back_off(&mut self, id: &str) {
+    pub(super) fn clear(&mut self, id: &str) {
+        self.blocked.remove(id);
+        self.streaks.remove(id);
+    }
+
+    pub(super) fn back_off_waiting(&mut self, id: &str) {
         self.blocked
             .insert(id.to_owned(), Until::Time(Instant::now() + ACTIVE));
+    }
+
+    pub(super) fn back_off_transient(&mut self, id: &str) -> Duration {
+        self.schedule(id, ACTIVE, TRANSIENT_MAX)
+    }
+
+    pub(super) fn back_off_permanent(&mut self, id: &str, status: u16) -> Duration {
+        let (base, max) = if status == 403 {
+            (FORBIDDEN_BASE, FORBIDDEN_MAX)
+        } else {
+            (PERMANENT_BASE, PERMANENT_MAX)
+        };
+        self.schedule(id, base, max)
+    }
+
+    fn schedule(&mut self, id: &str, base: Duration, max: Duration) -> Duration {
+        let streak = self.streaks.entry(id.to_owned()).or_insert(0);
+        let shift = (*streak).min(6);
+        *streak = streak.saturating_add(1);
+        let wait = base.checked_mul(1u32 << shift).map_or(max, |d| d.min(max));
+        self.blocked
+            .insert(id.to_owned(), Until::Time(Instant::now() + wait));
+        wait
     }
 
     pub(super) fn hold(&mut self, id: &str) {
@@ -54,6 +92,6 @@ impl Retries {
                 Until::Upgrade => None,
             })
             .min()
-            .unwrap_or(ACTIVE)
+            .map_or(ACTIVE, |wait| wait.min(ACTIVE))
     }
 }
