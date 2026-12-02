@@ -65,6 +65,14 @@ pub fn is_retryable_store_status(status: reqwest::StatusCode) -> bool {
     matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
 }
 
+struct DynResolver(Arc<dyn reqwest::dns::Resolve>);
+
+impl reqwest::dns::Resolve for DynResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        self.0.resolve(name)
+    }
+}
+
 /// The client for presigned uploads: a fresh connection each time and no redirects.
 pub fn upload_client() -> Result<reqwest::Client, String> {
     upload_client_with_resolver(None)
@@ -81,7 +89,7 @@ pub fn upload_client_with_resolver(
         .redirect(reqwest::redirect::Policy::none())
         .pool_max_idle_per_host(0);
     if let Some(resolver) = resolver {
-        builder = builder.dns_resolver(resolver);
+        builder = builder.dns_resolver(Arc::new(DynResolver(resolver)));
     }
     builder
         .build()
@@ -104,7 +112,7 @@ pub fn download_client_with_resolver(
         .redirect(reqwest::redirect::Policy::none())
         .pool_max_idle_per_host(0);
     if let Some(resolver) = resolver {
-        builder = builder.dns_resolver(resolver);
+        builder = builder.dns_resolver(Arc::new(DynResolver(resolver)));
     }
     builder
         .build()
