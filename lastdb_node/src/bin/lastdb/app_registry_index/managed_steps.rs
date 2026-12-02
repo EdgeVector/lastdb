@@ -9,8 +9,7 @@ use std::time::{Duration, Instant};
 use super::managed_manifest::InstallStep;
 use super::str_err;
 
-const PASS: &str =
-    "HOME PATH TMPDIR USER LOGNAME SSH_AUTH_SOCK LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF";
+const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF";
 
 /// Run `prepare`, `probe`, or `post_install`. `restricted` follows the listing:
 /// the app declares LastDB access. Timeouts, accepted exits, and errors stay

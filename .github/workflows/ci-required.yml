@@ -7,9 +7,9 @@ name: CI required
 # The gate keeps fmt, clippy, lints, the
 # lastdb_app_sdk typecheck, a tracked-text secret scan, the cargo-deny
 # supply-chain check, the cargo-machete unused dependency check, builds, the
-# record home product proof, the installed apps proof (every app of the PROD
-# registry `next` lists installed and exercised on this build), the
-# cloud_backup_protocol check against the
+# record home product proof, the schema advisor CLI proof, the installed apps
+# proof (every app of the PROD registry `next` lists installed and exercised on
+# this build), the cloud_backup_protocol check against the
 # exemem-infra main fold pin, the installed-app proof for a socket surface or
 # interface version change, and the People DEV sharing proof (dispatch
 # EdgeVector/people `dev-sharing.yml` for this LastDB SHA). No coverage check
@@ -49,9 +49,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install --profile minimal --component rustfmt
@@ -110,7 +111,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Check Node/npm toolchain
         run: |
           node --version
@@ -136,13 +139,15 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install --profile minimal --component clippy,rustfmt
           rustup show active-toolchain
       - name: Cache cargo and target (full_workspace_check)
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: heavy
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -161,9 +166,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Enforce source diff size and allow policy
         uses: EdgeVector/.github/source-diff-policy@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
         with:
@@ -176,7 +182,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Scan tracked text files for secrets
         uses: EdgeVector/.github/secret-scan@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
 
@@ -189,13 +197,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install --profile minimal
           rustup show active-toolchain
       - name: Install cargo-deny and cargo-machete
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-deny@0.19.7,cargo-machete@0.9.2
       - name: cargo deny (advisories, bans, licenses, sources)
@@ -209,6 +219,12 @@ jobs:
       contents: read
     uses: ./.github/workflows/record-home.yml
 
+  app_advisor:
+    name: Schema advisor CLI proof
+    permissions:
+      contents: read
+    uses: ./.github/workflows/app-advisor.yml
+
   # Every app in the PROD registry `next` lists, installed on this build and
   # exercised: a write, a read by primary key and a read through every alternate
   # key its manifest declares, and the app's own commands. The nightly and the
@@ -219,7 +235,9 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/installed-apps.yml
-    secrets: inherit
+    secrets:
+      APP_REGISTRY_PRIVATE_INDEX_PROD: ${{ secrets.APP_REGISTRY_PRIVATE_INDEX_PROD }}
+      APP_SOURCE_TOKEN: ${{ secrets.APP_SOURCE_READ_TOKEN || secrets.GH_PAT }}
 
   # A PR that changes the socket surface file or an interface version starts
   # stable-release.yml, whose app-compatibility job runs the apps from every
@@ -233,9 +251,10 @@ jobs:
       contents: read
       checks: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Wait for the installed-app proof when the surface changed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -244,22 +263,23 @@ jobs:
         run: python3 scripts/ci/installed_app_gate.py --base "$BASE_SHA" --head "$HEAD_SHA"
 
   # Compares cloud_backup_protocol with the fold gitlink on exemem-infra main.
-  # No cloud credentials. The default token is tried first. GH_PAT is the
-  # fallback when that token cannot see the repository. A missing pin fails closed.
+  # No cloud credentials. The default token is tried first. PROTOCOL_PIN_READ_TOKEN
+  # (fallback GH_PAT) is used when that token cannot see the repository. A missing pin fails closed.
   protocol_pin:
     name: cloud protocol vs deployed storage
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 1
+          persist-credentials: false
       - name: Install tree-sitter
         run: python3 -m pip install --quiet tree-sitter==0.23.2 tree-sitter-rust==0.23.2
       - name: Deployed storage must accept this protocol
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_PAT: ${{ secrets.GH_PAT }}
+          GH_PAT: ${{ secrets.PROTOCOL_PIN_READ_TOKEN || secrets.GH_PAT }}
         run: python3 scripts/lints/lint-cloud-protocol-pin.py
 
   # The relay contract is the relay_protocol crate. The committed OpenAPI file must be
@@ -272,15 +292,16 @@ jobs:
       OASDIFF_VERSION: 1.35.0
       OASDIFF_SHA256: a8023002fcb2eaa7f5758148a9303cb63d33b939886df312268bc0fc7b939140
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install Rust
         run: |
           rustup toolchain install --profile minimal
           rustup show active-toolchain
       - name: Cache cargo and target (relay_contract)
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: relay-contract
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -290,7 +311,7 @@ jobs:
             --bin relay-protocol-openapi >"$RUNNER_TEMP/relay-protocol.openapi.json"
       - name: Keep the generated contract
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: relay-protocol-openapi-${{ github.run_id }}
           path: ${{ runner.temp }}/relay-protocol.openapi.json
@@ -324,7 +345,7 @@ jobs:
   # Starts EdgeVector/people DEV sharing on people main against this LastDB
   # SHA (PR head, push SHA, or workflow_dispatch input). People keeps the
   # recipes and the DEV publisher secrets; this job only dispatches and waits.
-  # GH_PAT must be able to workflow_dispatch people `dev-sharing.yml`.
+  # PEOPLE_DISPATCH_TOKEN (fallback GH_PAT) needs workflow_dispatch on people `dev-sharing.yml`.
   people_dev_sharing:
     name: People DEV sharing proof
     runs-on: ubuntu-24.04
@@ -332,10 +353,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Dispatch People DEV sharing and wait
         env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
+          GH_TOKEN: ${{ secrets.PEOPLE_DISPATCH_TOKEN || secrets.GH_PAT }}
           LASTDB_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.lastdb_source_sha || github.event.pull_request.head.sha || github.sha }}
         run: python3 scripts/ci/people_dev_sharing_gate.py --sha "$LASTDB_SHA"
 
@@ -349,6 +372,7 @@ jobs:
       - secret_scan
       - supply_chain
       - record_home
+      - app_advisor
       - installed_apps
       - protocol_pin
       - relay_contract
@@ -365,7 +389,7 @@ jobs:
           echo "Required job results: $RESULTS"
           # Every non-test required job must succeed.
           # A skip is a failure.
-          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success" ]; then
+          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
             echo "A required job did not succeed"
             exit 1
           fi

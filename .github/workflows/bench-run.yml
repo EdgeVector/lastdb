@@ -72,14 +72,14 @@ jobs:
           echo "BENCH_BINARY_ROOT=$RUNNER_TEMP/benchmark-programs" >> "$GITHUB_ENV"
 
       - name: Checkout benchmark driver from the workflow revision
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.driver }}
           path: driver
           persist-credentials: false
 
       - name: Download programs from this run's successful build job
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: ${{ runner.temp }}/benchmark-build
@@ -101,7 +101,7 @@ jobs:
 
       - name: Reclaim disk space only when the corpus budget needs it
         if: steps.disk-measure.outputs.cleanup-required == 'true'
-        uses: jlumbroso/free-disk-space@v1.3.1
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
         with:
           tool-cache: false
           android: true
@@ -116,7 +116,7 @@ jobs:
 
       - name: Cache the relay build
         if: matrix.lane == 'capture'
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: driver -> ${{ runner.temp }}/relay-target
           key: capture-relay
@@ -295,7 +295,7 @@ jobs:
       - name: Upload measurements and build receipts
         id: upload
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lastdb-benchmarks-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.BENCH_OUTPUT }}/
@@ -318,7 +318,7 @@ jobs:
 
       - name: Retain the compact download receipt
         if: ${{ always() && steps.receipt.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lastdb-benchmark-receipt-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/benchmark-download-receipt/artifact.json
@@ -340,28 +340,28 @@ jobs:
           echo "CAPTURE_PROGRAMS=$RUNNER_TEMP/capture-programs" >> "$GITHUB_ENV"
 
       - name: Checkout benchmark driver from the workflow revision
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.driver }}
           path: driver
           persist-credentials: false
 
       - name: Checkout candidate
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.candidate }}
           path: candidate
           persist-credentials: false
 
       - name: Checkout baseline
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.baseline }}
           path: baseline
           persist-credentials: false
 
       - name: Cache the Mac builds
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             candidate -> ${{ runner.temp }}/capture-target-candidate
@@ -408,7 +408,7 @@ jobs:
 
       - name: Upload the measurement
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lastdb-capture-macos-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.CAPTURE_OUTPUT }}/

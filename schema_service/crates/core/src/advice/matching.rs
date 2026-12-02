@@ -40,7 +40,7 @@ pub(super) fn field_name(name: &str) -> FieldName {
         "contact_invite_code" | "contact_invitation_code" | "contact_invitation_token" => {
             "contact_code"
         }
-        "profile_display_name" | "profile_display_label" => "display_name",
+        "display_name" | "profile_display_name" | "profile_display_label" => "user_display_name",
         _ => &joined,
     }
     .to_owned();

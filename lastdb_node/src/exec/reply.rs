@@ -235,7 +235,7 @@ impl From<SchemaError> for HostError {
                 Self::new(413, or_empty(s.field_value_too_large_body()))
             }
             SchemaError::ReadResourceLimit { detail } => Self::new(
-                503,
+                400,
                 json!({
                     "error": "read_resource_limit", "retryable": false,
                     "message": detail, "hint": "request fewer records or fields",

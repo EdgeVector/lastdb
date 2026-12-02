@@ -145,7 +145,13 @@ def local_files(device):
 
 
 def by_path_bytes(device):
-    """The length of the files that records of this home hold by path (`local-file-refs.json`)."""
+    """The length of the files that records of this home hold by path."""
+    try:
+        native = device.node.call("/api/db/native-status")[0].get("native_disk", {})
+        if "local_file_ref_bytes" in native:
+            return int(native["local_file_ref_bytes"])
+    except Exception:  # noqa: BLE001 fall back to legacy plaintext sidecar if daemon is down
+        pass
     try:
         catalog = json.loads((device.store_dir() / "local-file-refs.json").read_text())
     except (OSError, ValueError):

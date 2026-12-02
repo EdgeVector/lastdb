@@ -279,10 +279,17 @@ fn activate(root: &Path, version: &Path, home: &Path, new: &ManagedReceipt) -> R
     };
     if let Err(error) = declared
         .and_then(|()| apply_links(root, home, new, &plan, &owned))
-        .and_then(|()| verify(root, Some(home), new))
         .and_then(|()| super::register_grant::register(home, new))
+        .and_then(|()| verify(root, Some(home), new))
     {
-        super::register_grant::undo_activation(root, home, old.as_deref(), &owned, &snap)?;
+        super::register_grant::undo_activation(
+            root,
+            home,
+            &new.app_id,
+            old.as_deref(),
+            &owned,
+            &snap,
+        )?;
         return Err(format!(
             "activation failed; restored prior version: {error}"
         ));

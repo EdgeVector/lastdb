@@ -67,7 +67,7 @@ pub(crate) fn place(
         own_schemas(&mut loaded, source, app_id, node, &wanted, &mut pending)?;
     }
     for item in pending {
-        post_one(&socket, item)?;
+        post_one(&socket, app_id, item)?;
     }
     Ok(())
 }
@@ -82,6 +82,8 @@ fn marks_differ(schema: &DeclarativeSchemaDefinition, held: Option<&Value>) -> b
 }
 
 /// The manifest entry of a schema the node holds at the signed id, when its marks differ.
+/// Only the owning app (`namespace == app_id`) may modify marks or retention of an
+/// already-installed schema.
 fn remarked(
     loaded: &mut Option<manifest::Catalog>,
     source: &Path,
@@ -90,6 +92,9 @@ fn remarked(
     signed_id: &str,
     marks: &BTreeMap<String, Value>,
 ) -> Option<Pending> {
+    if name.split_once('/').map(|(ns, _)| ns) != Some(app_id) {
+        return None;
+    }
     let catalog = cached_manifest(loaded, source, app_id).ok()?;
     let item = catalog.definition(name, signed_id).ok()?;
     marks_differ(&item.schema, marks.get(name)).then_some(Pending {
@@ -240,11 +245,17 @@ fn node_definitions(socket: &Path) -> Result<Held, String> {
     Ok((out, marks))
 }
 
-fn post_one(socket: &Path, item: Pending) -> Result<(), String> {
+fn post_one(socket: &Path, app_id: &str, item: Pending) -> Result<(), String> {
     let name = item.schema.name.clone();
     let namespace = name.split_once('/').map_or("", |(namespace, _)| namespace);
     let mut body = serde_json::json!({ "app_id": namespace, "schema": item.schema });
     if let Some(retention) = item.retention {
+        if namespace != app_id {
+            return Err(refused(
+                &name,
+                &format!("app '{app_id}' may not set retention on namespace '{namespace}'"),
+            ));
+        }
         body["retention"] = retention;
     }
     let raw = crate::uds_client::post_json_admin(socket, "/api/apps/declare-schema", &body)

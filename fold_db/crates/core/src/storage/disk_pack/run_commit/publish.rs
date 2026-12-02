@@ -96,13 +96,24 @@ impl PackRuntime {
             ..
         } = prepared;
         let (v2, before) = (&self.physical, self.physical.current_root().frontiers());
+        let sidecar = transaction::take_local_file_refs(reqs);
         let notes = transaction::take_accepted_notes(reqs);
         // The spool records of the captured writes go into the main home in this same commit, so
         // a write and its entry become durable together.
         mutations.extend(self.prepare_accepted(before, &notes)?);
         transaction::mark_turn(reqs, Mark::SpoolRecords);
+        let mut prune_refs = false;
         let result = (|| {
             cas_delete::require_clear(v2)?;
+            if !sidecar.is_empty() {
+                if mutations.iter().all(|op| op.collection == CAS_COLLECTION) {
+                    return Err(StorageError::invalid(
+                        "local file references require a main store commit",
+                    ));
+                }
+                prune_refs =
+                    crate::storage::local_file_ref::stage_for_commit(self, before.main, &sidecar)?;
+            }
             commit_split(v2, mutations)?;
             transaction::mark_turn(reqs, Mark::LogFlush);
             self.publish_accepted()
@@ -113,7 +124,11 @@ impl PackRuntime {
             *self.failed_write.lock().expect("native failed write owner") = Some(space);
             return Err(error);
         }
-        self.install_committed(v2.current_root(), hidden, reqs)?;
+        let next_root = v2.current_root();
+        if prune_refs {
+            crate::storage::local_file_ref::prune_if_empty(self, next_root.main.frontier());
+        }
+        self.install_committed(next_root, hidden, reqs)?;
         drop(space);
         self.failed.store(false, Ordering::Release);
         self.spawn_merges();

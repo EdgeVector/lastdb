@@ -59,7 +59,7 @@ pub(crate) struct RecordChange {
 pub(crate) struct RecordFormat {
     pub(in crate::storage) main: PackKvStore,
     pub(in crate::storage) runtime: Arc<PackRuntime>,
-    pub(in crate::storage) content_key: [u8; 32],
+    pub(in crate::storage) content_key: zeroize::Zeroizing<[u8; 32]>,
     pub(in crate::storage) issuer: FileWriteIssuer,
 }
 
@@ -209,7 +209,7 @@ impl RecordFormat {
             let retired_bytes: Vec<Vec<u8>> =
                 removals.iter().map(|s| s.as_bytes().to_vec()).collect();
             self.runtime.stage_record_file_deletes(&retired_bytes)?;
-            after_commit_sidecar(
+            transaction::stage_local_file_refs(
                 &self.runtime,
                 local_file_ref::SidecarPlan {
                     additions: Vec::new(),
@@ -244,7 +244,7 @@ impl RecordFormat {
             self.runtime.stage_record_file_deletes(&deletes)?;
         }
         self.runtime.stage_written_records(written);
-        after_commit_sidecar(&self.runtime, refs)
+        transaction::stage_local_file_refs(&self.runtime, refs).map_err(SchemaError::from)
     }
 
     /// The index row of one alternate address of one record: its key and its value.
@@ -302,24 +302,6 @@ struct ReleasedBatch {
     deletes: Vec<KvMutation>,
     retired: BTreeSet<String>,
     released: Vec<String>,
-}
-
-fn after_commit_sidecar(
-    runtime: &Arc<PackRuntime>,
-    refs: local_file_ref::SidecarPlan,
-) -> Result<(), SchemaError> {
-    if refs.is_empty() {
-        return Ok(());
-    }
-    let rt = Arc::clone(runtime);
-    transaction::after_commit(runtime, async move {
-        run_blocking(move || local_file_ref::apply(&rt, refs))
-            .await
-            .inspect_err(|error| {
-                tracing::error!(%error, "local file reference catalog update failed after commit");
-            })
-    })
-    .map_err(SchemaError::from)
 }
 
 fn collect_released_rows(

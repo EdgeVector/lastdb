@@ -34,7 +34,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -54,7 +54,7 @@ jobs:
       - name: Reuse Rust dependencies for build scripts and macros
         if: matrix.language == 'rust'
         id: rust-dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: . -> ${{ steps.rust-target.outputs.relative }}
           shared-key: codeql-rust-dependencies-v1-${{ runner.arch }}-ubuntu24
@@ -74,15 +74,27 @@ jobs:
         run: python3 scripts/harness.py clean-local-packages
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           dependency-caching: true
 
       - name: Analyze all source with the default security queries
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           category: /language:${{ matrix.language }}
           output: ${{ runner.temp }}/codeql-results
+
+  notify:
+    name: Notify on failure
+    needs: [analyze]
+    if: always() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/notify-scheduled-failure.yml
+    with:
+      workflow_file: codeql.yml
+      job_results: ${{ needs.analyze.result }}
 

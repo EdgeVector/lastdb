@@ -197,6 +197,10 @@ fn discard_exact(r: &mut impl Read, mut left: usize) -> Result<(), HttpErr> {
     Ok(())
 }
 
+/// Upper bound on discarding an oversize app-socket body so small overflows still get a clean
+/// JSON 413 reply without allowing multi-gigabyte `Content-Length` headers to pin worker threads.
+const MAX_OVERSIZE_DRAIN_BYTES: usize = 16 * 1024 * 1024;
+
 fn read_body(
     r: &mut impl Read,
     headers: &[(String, String)],
@@ -214,7 +218,7 @@ fn read_body(
         }
     }
     if len as u64 > max {
-        if policy.drain_oversize {
+        if policy.drain_oversize && len <= MAX_OVERSIZE_DRAIN_BYTES {
             discard_exact(r, len)?;
         }
         return Err(HttpErr::BodyLarge);

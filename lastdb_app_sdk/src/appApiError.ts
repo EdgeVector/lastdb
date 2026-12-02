@@ -19,18 +19,28 @@ export class AppApiError extends LastDbError {
   readonly index?: number;
   /** `exists`, `absent`, or `revision` when a write condition failed. */
   readonly reason?: ErrorReason;
+  /** Seconds from the `Retry-After` response header when the node sent one. */
+  readonly retryAfter?: number;
 
-  constructor(status: number, code: string, message: string, index?: number, reason?: ErrorReason) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    index?: number,
+    reason?: ErrorReason,
+    retryAfter?: number,
+  ) {
     super(message);
     this.status = status;
     this.code = code;
     this.index = index;
     this.reason = reason;
+    this.retryAfter = retryAfter;
   }
 }
 
 /** Build {@link AppApiError} from a non-200 app API body. */
-export function appApiFailure(status: number, body: unknown): AppApiError {
+export function appApiFailure(status: number, body: unknown, retryAfter?: number): AppApiError {
   const error = isObject(body) ? body['error'] : undefined;
   const text = (name: string): string | undefined =>
     isObject(error) && typeof error[name] === 'string' ? error[name] : undefined;
@@ -46,7 +56,7 @@ export function appApiFailure(status: number, body: unknown): AppApiError {
   }
   const rawCode = text('code');
   const code = rawCode && rawCode.length > 0 ? rawCode : status === 503 ? 'busy' : '';
-  return new AppApiError(status, code, message, index, reason);
+  return new AppApiError(status, code, message, index, reason, retryAfter);
 }
 
 /** `Error.properties.code` of a read through an alternate key that is still being filled. */

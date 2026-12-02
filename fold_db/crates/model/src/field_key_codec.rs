@@ -4,6 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use hmac::{Hmac, Mac};
 use schema_types::field_range_profile::FieldRangeProfile;
 use sha2::Sha256;
+use zeroize::Zeroizing;
 
 pub const BLIND_KEY_LABEL: &[u8] = b"lastdb-field-blind-key-v1";
 pub const STORAGE_HASH_PREFIX: &[u8] = b"hk|v1\0";
@@ -18,7 +19,7 @@ pub fn current_key_format(marker: &[u8]) -> bool {
 
 #[derive(Clone)]
 pub struct FieldKeyCodec {
-    blind_key: [u8; 32],
+    blind_key: Zeroizing<[u8; 32]>,
     range_profile: FieldRangeProfile,
 }
 
@@ -40,12 +41,13 @@ impl FieldKeyCodec {
         let mut extract =
             Hmac::<Sha256>::new_from_slice(BLIND_KEY_LABEL).expect("HMAC accepts any key length");
         extract.update(node_key);
-        let prk = extract.finalize().into_bytes();
-        let mut expand = Hmac::<Sha256>::new_from_slice(&prk).expect("HMAC accepts any key length");
+        let prk: Zeroizing<[u8; 32]> = Zeroizing::new(extract.finalize().into_bytes().into());
+        let mut expand =
+            Hmac::<Sha256>::new_from_slice(prk.as_slice()).expect("HMAC accepts any key length");
         expand.update(field_key_id.as_bytes());
         expand.update(&[1u8]);
         Self {
-            blind_key: expand.finalize().into_bytes().into(),
+            blind_key: Zeroizing::new(expand.finalize().into_bytes().into()),
             range_profile,
         }
     }
@@ -64,8 +66,8 @@ impl FieldKeyCodec {
         if api_hash.is_empty() {
             return Ok(String::new());
         }
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(&self.blind_key).expect("HMAC accepts any key length");
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.blind_key.as_slice())
+            .expect("HMAC accepts any key length");
         mac.update(STORAGE_HASH_PREFIX);
         mac.update(field_key_id.as_bytes());
         mac.update(b"\0");

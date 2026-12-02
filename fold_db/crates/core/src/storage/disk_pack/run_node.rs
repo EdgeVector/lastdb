@@ -180,6 +180,10 @@ pub(in crate::storage) fn cas_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8
     derive_key(node_key, CAS_KEY_LABEL)
 }
 
+pub(in crate::storage) fn local_refs_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8; 32]> {
+    derive_key(node_key, b"lastdb-local-file-refs-v1")
+}
+
 fn derive_key(node_key: &[u8; 32], label: &[u8]) -> zeroize::Zeroizing<[u8; 32]> {
     let mut key = zeroize::Zeroizing::new([0u8; 32]);
     hkdf::Hkdf::<sha2::Sha256>::new(None, node_key)
@@ -355,6 +359,7 @@ impl PackNamespacedStore {
             accepted,
             capture_author: std::sync::OnceLock::new(),
             local_file_refs_lock: Mutex::default(),
+            local_file_refs_key: local_refs_key(node_key),
             view: Arc::new(RwLock::new(view)),
             prepare_gate: Arc::default(),
             write_gate: Arc::default(),

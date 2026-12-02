@@ -56,7 +56,7 @@ pub mod factory {
                 "refusing to open a store with an accepted spool without capture_accepted".into(),
             ));
         }
-        let key = e2e_keys.encryption_key();
+        let key = zeroize::Zeroizing::new(e2e_keys.encryption_key());
         let store =
             PackNamespacedStore::open_keyed(&config.path, Some(&key), options.capture_accepted)?;
         let writer_id = signer.public_key_base64();

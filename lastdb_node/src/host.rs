@@ -22,6 +22,7 @@ mod recovery;
 mod select;
 
 pub use logging::init_daemon_logging;
+pub use recovery::{lock_home, HomeLock};
 pub(crate) use select::NoDatabase;
 
 const SHUTDOWN_FLUSH_READY_FILE: &str = ".shutdown_flush_ready";
@@ -43,10 +44,16 @@ pub fn write_shutdown_flush_receipt(home: &Path, pid: u32, start_ts: u64) -> std
         "version": 1u32, "pid": pid, "start_ts": start_ts, "flush_ok": true,
     }))
     .map_err(std::io::Error::other)?;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    let mut f = opts.open(&tmp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
     f.write_all(&bytes).and_then(|()| f.sync_all())?;
     std::fs::rename(&tmp, home.join(SHUTDOWN_FLUSH_READY_FILE))?;
     std::fs::File::open(home)?.sync_all()

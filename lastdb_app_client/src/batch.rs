@@ -131,20 +131,28 @@ impl Client {
         retry: Retry,
     ) -> std::result::Result<SplitWritten, Box<SplitWriteError>> {
         let mut done = SplitWritten::default();
+        let mut single_only = false;
         for batch in plan(mutations) {
+            if single_only {
+                send_single_mutations(self, mutations, batch, retry, &mut done)?;
+                continue;
+            }
+            let (start, end) = (batch.start, batch.end);
             let key = idempotency_key();
-            let result = retry_busy(retry, || {
-                self.write(&mutations[batch.clone()], key.as_deref())
-            });
+            let result = retry_busy(retry, || self.write(&mutations[start..end], key.as_deref()));
             match result {
                 Ok(written) => done.batches.push(WrittenBatch {
                     mutations: batch,
                     written,
                 }),
+                Err(error) if batch.len() > 1 && is_single_mutation_proposal_refusal(&error) => {
+                    single_only = true;
+                    send_single_mutations(self, mutations, batch, retry, &mut done)?;
+                }
                 Err(error) => {
                     return Err(Box::new(SplitWriteError {
                         written: done.batches,
-                        not_attempted: batch.end..mutations.len(),
+                        not_attempted: end..mutations.len(),
                         failed: batch,
                         error,
                     }))
@@ -153,6 +161,44 @@ impl Client {
         }
         Ok(done)
     }
+}
+
+fn is_single_mutation_proposal_refusal(error: &Error) -> bool {
+    error.api().is_some_and(|api| {
+        api.status == 400
+            && api.code == "invalid_request"
+            && api.message.contains("send one mutation")
+    })
+}
+
+fn send_single_mutations(
+    client: &Client,
+    mutations: &[Write],
+    range: Range<usize>,
+    retry: Retry,
+    done: &mut SplitWritten,
+) -> std::result::Result<(), Box<SplitWriteError>> {
+    for index in range {
+        let key = idempotency_key();
+        let result = retry_busy(retry, || {
+            client.write(&mutations[index..=index], key.as_deref())
+        });
+        match result {
+            Ok(written) => done.batches.push(WrittenBatch {
+                mutations: index..index + 1,
+                written,
+            }),
+            Err(error) => {
+                return Err(Box::new(SplitWriteError {
+                    written: std::mem::take(&mut done.batches),
+                    not_attempted: (index + 1)..mutations.len(),
+                    failed: index..index + 1,
+                    error,
+                }));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The batches of a list: runs of mutations, each at most [`MUTATIONS_PER_BATCH`] mutations and

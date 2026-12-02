@@ -82,23 +82,21 @@ pub(in crate::exec) async fn execute_apps_declare_schema_route(
         retention: Option<ManifestRetention>,
     }
     let res = async {
-        let raw = serde_json::from_slice::<Value>(&req.body).ok();
-        if raw
-            .as_ref()
-            .is_some_and(|r| r.pointer("/schema/retention").is_some())
-        {
+        let mut raw = serde_json::from_slice::<Value>(&req.body).map_err(|e| {
+            HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
+        })?;
+        if raw.pointer("/schema/retention").is_some() {
             return Err(HostError::new(
                 400,
                 "retention must sit beside `schema` in the declare body, not inside it",
             ));
         }
-        // The reader of a schema drops a named key it finds in stored bytes; a
-        // declaration that names one is refused.
-        if let Some(schema) = raw.as_ref().and_then(|r| r.get("schema")) {
-            schema_types::record_keys::refuse_named_keys(schema)
-                .map_err(|e| HostError::new(400, e))?;
+        // Expand field-object manifest syntax and refuse removed named keys
+        // before deserializing into the stored declaration shape.
+        if let Some(schema) = raw.get_mut("schema") {
+            schema_types::expand_manifest_schema(schema).map_err(|e| HostError::new(400, e))?;
         }
-        let b: Req = serde_json::from_slice(&req.body).map_err(|e| {
+        let b: Req = serde_json::from_value(raw).map_err(|e| {
             HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
         })?;
         if let Some(ret) = b.retention {

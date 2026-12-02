@@ -25,10 +25,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: schema-node-operations-debug
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -41,7 +41,7 @@ jobs:
             --cli "$PWD/target/debug/lastdb" \
             --revision "$GITHUB_SHA" \
             --output "$RUNNER_TEMP/record-home" 2>&1 | tee "$RUNNER_TEMP/record-home.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         id: evidence
         if: always()
         with:
