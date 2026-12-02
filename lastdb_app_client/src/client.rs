@@ -1,0 +1,266 @@
+//! The client: one blocking call for each app API call.
+
+use std::env;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::discover;
+use crate::error::{ApiError, Error, Result};
+use crate::http::{self, Request, Response};
+use crate::wire::{read_body, write_body, Answer, Changes, ChangesReply, Read, Write, Written};
+
+/// The most reads one `read` list holds (`x-lastdb-limits.reads_per_request`).
+pub const READS_PER_REQUEST: usize = 64;
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The node's answer to `GET /api/version`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    pub api_version: u32,
+    pub min_supported_api_version: Option<u32>,
+    pub build: Option<String>,
+}
+
+/// A connection to a node's Unix socket. Each call opens the socket, sends one request and reads
+/// the reply, so a `Client` is cheap to clone and share between threads.
+#[derive(Debug, Clone)]
+pub struct Client {
+    socket: PathBuf,
+    client_name: String,
+    app: Option<String>,
+    timeout: Duration,
+}
+
+impl Client {
+    /// Find the socket by [`discover::socket_path`] and name this client. `client_name` goes in
+    /// `X-LastDB-Client`, the name `lastdb ops` groups load by. When the launcher set `LASTDB_APP`,
+    /// each request also names that app in `X-LastDB-App`.
+    ///
+    /// # Errors
+    /// [`Error::NoSocket`] when the path is unknown or no socket is there.
+    pub fn connect(client_name: &str) -> Result<Self> {
+        let socket = discover::socket_path()?;
+        if !socket.exists() {
+            return Err(Error::NoSocket(format!(
+                "nothing at {}; set LASTDB_SOCKET_PATH",
+                socket.display()
+            )));
+        }
+        Ok(Self::at(&socket, client_name))
+    }
+
+    /// A client for the socket at `socket`. Nothing is checked until the first call.
+    #[must_use]
+    pub fn at(socket: &Path, client_name: &str) -> Self {
+        Self {
+            socket: socket.to_path_buf(),
+            client_name: client_name.to_owned(),
+            app: env::var("LASTDB_APP").ok().filter(|app| !app.is_empty()),
+            timeout: DEFAULT_TIMEOUT,
+        }
+    }
+
+    /// The time one call waits for the node. The default is 30 seconds.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// The socket this client talks to.
+    #[must_use]
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    /// `GET /api/version`, an owner-socket call. The app socket does not serve it: the launcher
+    /// already refuses to start an app on a node that is too old.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply with no `api_version`.
+    pub fn version(&self) -> Result<Version> {
+        let reply = self.call("GET", "/api/version", None, &[])?;
+        let body = json(&reply)?;
+        let number = |name: &str| {
+            body.get(name)
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+        };
+        let api_version = number("api_version").ok_or_else(|| {
+            Error::Unexpected(format!("the version reply has no api_version: {body}"))
+        })?;
+        Ok(Version {
+            api_version,
+            min_supported_api_version: number("min_supported_api_version"),
+            build: body.get("build").and_then(Value::as_str).map(str::to_owned),
+        })
+    }
+
+    /// [`Client::version`], and [`Error::NodeTooOld`] when the node reports less than `required`.
+    /// This crate's own number is [`crate::API_VERSION`].
+    ///
+    /// # Errors
+    /// [`Error::NodeTooOld`], or what [`Client::version`] returns.
+    pub fn require_api_version(&self, required: u32) -> Result<Version> {
+        let version = self.version()?;
+        if version.api_version < required {
+            return Err(Error::NodeTooOld {
+                required,
+                reported: version.api_version,
+                build: version.build,
+            });
+        }
+        Ok(version)
+    }
+
+    /// `POST /v1/read`: one answer for each read, in order. At most [`READS_PER_REQUEST`] reads.
+    /// A read that fails is an [`Answer::Error`]; the others in the list are good.
+    ///
+    /// # Errors
+    /// [`Error::Request`] for an empty list or more than 64 reads; a transport failure or a
+    /// refusal of the whole list.
+    pub fn read(&self, reads: &[Read]) -> Result<Vec<Answer>> {
+        if reads.is_empty() || reads.len() > READS_PER_REQUEST {
+            return Err(Error::Request(format!(
+                "a read list holds 1 to {READS_PER_REQUEST} reads, not {}",
+                reads.len()
+            )));
+        }
+        let reply = self.app_call("/v1/read", &read_body(reads), &[])?;
+        let body = json(&reply)?;
+        let results = body
+            .get("results")
+            .and_then(Value::as_array)
+            .filter(|results| results.len() == reads.len())
+            .ok_or_else(|| {
+                Error::Unexpected(format!("the read reply does not answer each read: {body}"))
+            })?;
+        results.iter().map(Answer::parse).collect()
+    }
+
+    /// `POST /v1/write`: the list commits all or nothing. `idempotency_key`, a lowercase UUID,
+    /// names a proposal: a retry with the same key and body finds the one already signed.
+    ///
+    /// # Errors
+    /// [`Error::Request`] for an empty list; [`Error::Conflict`] when a condition did not hold
+    /// (`reason` `exists`, `absent` or `revision`, and the `index` of the mutation); other refusals
+    /// as [`Error::Api`].
+    pub fn write(&self, mutations: &[Write], idempotency_key: Option<&str>) -> Result<Written> {
+        if mutations.is_empty() {
+            return Err(Error::Request(
+                "a write list holds at least one mutation".into(),
+            ));
+        }
+        let headers: Vec<(&str, String)> = idempotency_key
+            .map(|key| ("Idempotency-Key", key.to_owned()))
+            .into_iter()
+            .collect();
+        let reply = self.app_call("/v1/write", &write_body(mutations), &headers)?;
+        Written::parse(reply.status, &json(&reply)?)
+    }
+
+    /// `POST /v1/x/changes`: the changed record keys after a saved position.
+    ///
+    /// # Errors
+    /// A transport failure or the node's refusal.
+    pub fn changes(&self, request: &Changes) -> Result<ChangesReply> {
+        let body = serde_json::to_value(request)
+            .map_err(|error| Error::Request(format!("the changes request: {error}")))?;
+        let reply = self.app_call("/v1/x/changes", &body, &[])?;
+        serde_json::from_value(json(&reply)?)
+            .map_err(|error| Error::Unexpected(format!("the changes reply: {error}")))
+    }
+
+    /// `POST /v1/x/databases`: one action of the databases extension (`list`, `create`, `grant`,
+    /// `write_status`, and so on). `request` and the reply are the JSON of `app-api.json`.
+    ///
+    /// # Errors
+    /// A transport failure or the node's refusal.
+    pub fn databases(&self, request: &Value) -> Result<Value> {
+        json(&self.app_call("/v1/x/databases", request, &[])?)
+    }
+
+    fn app_call(&self, path: &str, body: &Value, extra: &[(&str, String)]) -> Result<Response> {
+        let payload = serde_json::to_vec(body)
+            .map_err(|error| Error::Request(format!("the request body: {error}")))?;
+        self.call("POST", path, Some(&payload), extra)
+    }
+
+    /// One request. 200 and 202 are answers; any other status is the node's refusal.
+    fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        extra: &[(&str, String)],
+    ) -> Result<Response> {
+        let mut headers: Vec<(&str, String)> = vec![("X-LastDB-Client", self.client_name.clone())];
+        if let Some(app) = &self.app {
+            headers.push(("X-LastDB-App", app.clone()));
+        }
+        headers.extend(extra.iter().cloned());
+        let request = Request {
+            method,
+            path,
+            headers: &headers,
+            body,
+        };
+        let reply = http::send(&self.socket, self.timeout, &request)?;
+        if reply.status == 200 || reply.status == 202 {
+            return Ok(reply);
+        }
+        Err(refusal(&reply))
+    }
+}
+
+fn json(reply: &Response) -> Result<Value> {
+    serde_json::from_slice(&reply.body).map_err(|error| {
+        Error::Unexpected(format!(
+            "the reply (HTTP {}) is not JSON: {error}",
+            reply.status
+        ))
+    })
+}
+
+/// The refusal in a non-200 reply: `{ "error": { "code", "message", "index", "reason" } }`. A
+/// reply that is not that shape (plain text) keeps its first 300 characters as the message.
+fn refusal(reply: &Response) -> Error {
+    let parsed = serde_json::from_slice::<Value>(&reply.body).unwrap_or(Value::Null);
+    let mut api = api_error(
+        reply.status,
+        parsed.get("error").unwrap_or(&Value::Null),
+        reply.retry_after,
+    );
+    let text = String::from_utf8_lossy(&reply.body);
+    if parsed.get("error").is_none() && !text.trim().is_empty() {
+        api.message = text.chars().take(300).collect();
+    }
+    api.into()
+}
+
+/// An `Error` object of `app-api.json`. A 503 with no code is `busy`.
+pub(crate) fn api_error(status: u16, error: &Value, retry_after: Option<u64>) -> ApiError {
+    let text = |name: &str| error.get(name).and_then(Value::as_str).map(str::to_owned);
+    let code = text("code").unwrap_or_else(|| {
+        if status == 503 {
+            "busy".into()
+        } else {
+            String::new()
+        }
+    });
+    ApiError {
+        status,
+        code,
+        message: text("message")
+            .unwrap_or_else(|| format!("app API request returned status {status}")),
+        index: error
+            .get("index")
+            .and_then(Value::as_u64)
+            .and_then(|index| usize::try_from(index).ok()),
+        reason: text("reason"),
+        retry_after,
+    }
+}

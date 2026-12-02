@@ -18,12 +18,13 @@ The check fails when:
   * a call of the interface file has no row (a call without a function);
   * a row names a call the interface file no longer has (a function for a dead call);
   * a row names a function that the SDK source does not define;
-  * (TypeScript) the request type of an action is not exported by the package, or
-    the SDK source names a `/v1/` path that the interface file does not have.
+  * the SDK source names a `/v1/` path that the interface file does not have;
+  * (TypeScript) the request type of an action is not exported by the package;
+  * the SDKs differ in version (`package.json` and `lastdb_app_client/Cargo.toml`).
 
 A pull request that adds or removes a call therefore fails until each SDK table, and
 the function it names, change with it. Another SDK plugs in by adding one entry to
-`SDKS`. No third-party packages.
+`SDKS`: TypeScript (lastdb_app_sdk) and Rust (lastdb_app_client). No third-party packages.
 """
 
 import json
@@ -39,21 +40,19 @@ ROW = re.compile(r"""^\s*\(?\s*['"]([a-z_.]+)['"]\s*[:,]\s*['"]([A-Za-z_]+(?:\.|
 
 
 def typescript_exports(sdk, calls):
-    """Every request type is exported, and no `/v1/` path of the SDK is dead."""
+    """Every request type of the databases actions is exported by the package."""
     index = (ROOT / "lastdb_app_sdk/src/index.ts").read_text()
     spec = json.loads((ROOT / APP_API).read_text())
     errors = []
-    served = set(spec["paths"])
-    for path in sorted((ROOT / "lastdb_app_sdk/src").glob("*.ts")):
-        if path.name.endswith(".generated.ts"):
-            continue
-        for route in sorted(set(re.findall(r"'(/v1/[A-Za-z0-9_/-]*)'", path.read_text())) - served):
-            errors.append(f"{sdk['name']}: {path.relative_to(ROOT)} names {route}, which {APP_API} does not have")
     for member in spec["components"]["schemas"]["DatabasesRequest"]["oneOf"]:
         name = member["$ref"].rsplit("/", 1)[-1]
         if not re.search(rf"\b{name}\b", index):
             errors.append(f"{sdk['name']}: lastdb_app_sdk/src/index.ts does not export the request type {name}")
     return errors
+
+
+def nothing(sdk, calls):
+    return []
 
 
 SDKS = [
@@ -63,7 +62,21 @@ SDKS = [
         "source": ["lastdb_app_sdk/src/client.ts"],
         "class": r"class {owner}\b",
         "method": r"^\s+(?:async\s+)?{method}\s*[<(]",
+        "sources": "lastdb_app_sdk/src/*.ts",
+        "route": r"'(/v1/[A-Za-z0-9_/-]*)'",
+        "version": ("lastdb_app_sdk/package.json", r'^\s*"version":\s*"([^"]+)"'),
         "extra": typescript_exports,
+    },
+    {
+        "name": "Rust",
+        "table": "lastdb_app_client/src/interface.rs",
+        "source": ["lastdb_app_client/src/client.rs"],
+        "class": r"impl {owner}\b",
+        "method": r"^\s+(?:pub\s+)?fn {method}\s*[<(]",
+        "sources": "lastdb_app_client/src/*.rs",
+        "route": r'"(/v1/[A-Za-z0-9_/-]*)"',
+        "version": ("lastdb_app_client/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
+        "extra": nothing,
     },
 ]
 
@@ -115,12 +128,39 @@ def check(sdk, calls):
                for call in sorted(rows.keys() - calls)]
     errors += [f"{name}: {table} names {symbol} for {call}, but the SDK source does not define it"
                for call, symbol in sorted(rows.items()) if call in calls and not defined(sdk, symbol)]
+    errors += dead_paths(sdk)
     return errors + sdk["extra"](sdk, calls)
+
+
+def dead_paths(sdk):
+    """No hand-written source of the SDK names a `/v1/` path the interface file lacks."""
+    served = set(json.loads((ROOT / APP_API).read_text())["paths"])
+    errors = []
+    for path in sorted(ROOT.glob(sdk["sources"])):
+        if ".generated." in path.name:
+            continue
+        for route in sorted(set(re.findall(sdk["route"], path.read_text())) - served):
+            errors.append(f"{sdk['name']}: {path.relative_to(ROOT)} names {route}, which {APP_API} does not have")
+    return errors
+
+
+def version_errors():
+    """The SDKs carry one version number."""
+    found = {}
+    for sdk in SDKS:
+        path, pattern = sdk["version"]
+        match = re.search(pattern, (ROOT / path).read_text(), re.M)
+        if match is None:
+            raise SystemExit(f"sdk-interface: {path} has no version")
+        found[sdk["name"]] = match[1]
+    if len(set(found.values())) > 1:
+        return ["the SDKs differ in version: " + ", ".join(f"{name} {version}" for name, version in found.items())]
+    return []
 
 
 def main():
     calls = interface_calls()
-    errors = []
+    errors = version_errors()
     for sdk in SDKS:
         errors += check(sdk, calls)
     if errors:
