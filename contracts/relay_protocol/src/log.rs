@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(feature = "schema")]
+type SignedEntryList = Option<Vec<mutation_log::SignedEntry>>;
+
 /// `log.append`: signed entries on the caller's streams, or one log segment on the caller's
 /// stream. Exactly one of `entries` and `segment` (else 400 `invalid_request`, field `segment`);
 /// [`LogAppendRequest::body`] reads which.
@@ -16,6 +19,7 @@ pub struct LogAppendRequest {
     pub database_id: String,
     /// Signed entries, each the JSON of a `mutation_log::SignedEntry`, in stream order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "SignedEntryList"))]
     pub entries: Option<Vec<Value>>,
     /// A log segment: entries whose bytes the caller put on the relay as one blob.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -160,7 +164,7 @@ pub enum ReadItem {
         segment: SegmentRef,
     },
     /// One signed entry, the JSON of a `mutation_log::SignedEntry`.
-    Entry(Value),
+    Entry(#[cfg_attr(feature = "schema", schemars(with = "mutation_log::SignedEntry"))] Value),
 }
 
 /// A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The

@@ -10,6 +10,7 @@ pub use crate::snapshot_body::{SnapshotBody, SnapshotThrough};
 
 /// Common header fields shared by every signed entry (OpenAPI).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EntryHeader {
     /// Self-certifying database id.
     pub database_id: DatabaseId,
@@ -34,6 +35,7 @@ pub struct EntryHeader {
 
 /// File attachment on a data entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationFileRef {
     /// Opaque file handle (1..=256 UTF-8 bytes).
     pub file_handle: String,
@@ -43,6 +45,7 @@ pub struct MutationFileRef {
 
 /// Publisher incorporation of a proposal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct IncorporatedFrom {
     /// Proposal writer node key.
     pub node_key: NodeKey,
@@ -78,6 +81,7 @@ impl IncorporatedFrom {
 
 /// Per-device tip cited in a `heads` entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DeviceHead {
     /// Device id of the tip stream (same publisher node).
     pub device_id: DeviceId,
@@ -89,6 +93,7 @@ pub struct DeviceHead {
 
 /// Birth body fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BirthBody {
     /// Owner node key (from birth).
     pub owner: NodeKey,
@@ -100,6 +105,7 @@ pub struct BirthBody {
 
 /// Bundle body fields (encrypted blob uploaded before append).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BundleBody {
     /// SHA-256 of encrypted bundle blob bytes.
     pub blob_sha256: Hex32,
@@ -117,6 +123,7 @@ pub struct BundleBody {
 
 /// Data body fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DataBody {
     /// Direct vs proposal.
     pub stream: StreamKind,
@@ -124,6 +131,7 @@ pub struct DataBody {
     pub namespace: String,
     /// Payload bytes (wire `payload_b64`); see [`crate::payload`].
     #[serde(rename = "payload_b64", with = "payload_b64_serde")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub payload: Vec<u8>,
     /// Optional file ref.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,6 +166,7 @@ mod payload_b64_serde {
 
 /// Grant body fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GrantBody {
     /// Grantee (`any` or member key).
     pub grantee: Grantee,
@@ -177,16 +186,19 @@ pub struct GrantBody {
 
 /// Schema declaration body fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SchemaBody {
     /// FoldDB schema name (history namespace).
     pub namespace: String,
     /// UTF-8 JSON schema definition (wire `definition_b64`).
     #[serde(rename = "definition_b64", with = "payload_b64_serde")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub definition: Vec<u8>,
 }
 
 /// Blob-delete body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BlobDeleteBody {
     /// Blob content hash.
     pub sha256: Hex32,
@@ -194,6 +206,7 @@ pub struct BlobDeleteBody {
 
 /// Heads attestation body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HeadsBody {
     /// Publisher tip vector.
     pub publisher_heads: Vec<DeviceHead>,
@@ -201,6 +214,7 @@ pub struct HeadsBody {
 
 /// Relays body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RelaysBody {
     /// Relay URLs.
     pub relays: Vec<RelayUrl>,
@@ -208,6 +222,7 @@ pub struct RelaysBody {
 
 /// One relay URL object (OpenAPI).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RelayUrl {
     /// Relay base URL.
     pub url: String,
@@ -215,6 +230,7 @@ pub struct RelayUrl {
 
 /// Full signed entry (OpenAPI `SignedEntry` oneOf).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SignedEntry {
     /// Birth.

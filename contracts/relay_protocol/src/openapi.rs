@@ -1,12 +1,12 @@
 //! The OpenAPI document of the protocol, built from the types (feature `schema`). It is what
-//! `docs/designs/relay-protocol.openapi.json` holds; nothing else writes that file.
+//! `contracts/snapshots/exemem-relay.openapi.json` holds; nothing else writes that file.
 
 use schemars::JsonSchema;
 use serde_json::{json, Map, Value};
 
 use crate::{
     answer_headers, headers, revision, BlobDrop, BlobGet, BlobList, BlobPut, Endpoint, ErrorAnswer,
-    LogAppend, LogRead, LogStreams, LogTrim,
+    LogAppend, LogRead, LogStreams, LogTrim, PROTOCOL,
 };
 
 /// Every request and answer type, so one schema run collects them all as named definitions.
@@ -69,11 +69,15 @@ pub fn document() -> Value {
         "info": {
             "title": "LastDB relay protocol",
             "version": revision(),
-            "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types. Behavior: docs/designs/relay-protocol.md."
+            "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md."
         },
         "paths": paths,
         "components": { "schemas": schemas },
     })
+}
+
+fn header_param(name: &str, schema: &Value) -> Value {
+    json!({ "name": name, "in": "header", "required": true, "schema": schema })
 }
 
 fn operation<E: Endpoint>(id: &str, summary: &str) -> (String, Value)
@@ -81,11 +85,12 @@ where
     E::Request: JsonSchema,
     E::Answer: JsonSchema,
 {
+    let revision_pattern = format!("^{PROTOCOL}\\.[0-9]+$");
     let announced = json!({
         (answer_headers::REVISION): {
             "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
             "required": true,
-            "schema": { "type": "string", "pattern": "^1\\.[0-9]+$" }
+            "schema": { "type": "string", "pattern": revision_pattern }
         }
     });
     let mut responses = Map::new();
@@ -107,18 +112,25 @@ where
             }),
         );
     }
-    let parameters: Vec<Value> = [
-        headers::PROTOCOL,
-        headers::NODE_KEY,
-        headers::DATABASE_ID,
-        headers::DEVICE_ID,
-        headers::ISSUED_AT,
-        headers::NONCE,
-        headers::SIGNATURE,
-    ]
-    .into_iter()
-    .map(|name| json!({ "name": name, "in": "header", "required": true, "schema": { "type": "string" } }))
-    .collect();
+    let hex64 = json!({ "type": "string", "pattern": "^[0-9a-f]{64}$" });
+    let parameters = vec![
+        header_param(
+            headers::PROTOCOL,
+            &json!({ "type": "string", "const": PROTOCOL }),
+        ),
+        header_param(headers::NODE_KEY, &hex64),
+        header_param(headers::DATABASE_ID, &hex64),
+        header_param(headers::DEVICE_ID, &hex64),
+        header_param(
+            headers::ISSUED_AT,
+            &json!({ "type": "string", "pattern": "^[0-9]+$" }),
+        ),
+        header_param(headers::NONCE, &hex64),
+        header_param(
+            headers::SIGNATURE,
+            &json!({ "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }),
+        ),
+    ];
     (
         E::ROUTE.path().to_owned(),
         json!({

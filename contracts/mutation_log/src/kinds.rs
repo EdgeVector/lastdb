@@ -26,6 +26,7 @@ pub mod domain {
 
 /// Wire kind discriminant (OpenAPI `kind` field).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     /// First publisher-device chain entry.
@@ -83,6 +84,7 @@ impl EntryKind {
 
 /// Data stream flag: direct mutation vs proposal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StreamKind {
     /// Applied content (publisher or granted write).
@@ -104,6 +106,7 @@ impl StreamKind {
 
 /// Grant role (OpenAPI `GrantRole`), weakest first: the derived order is strength.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// Read-only.
@@ -183,5 +186,24 @@ impl<'de> Deserialize<'de> for Grantee {
         super::ids::Hex32::from_hex(&s)
             .map(Self::Member)
             .map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for Grantee {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Grantee".into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        concat!(module_path!(), "::Grantee").into()
+    }
+
+    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "pattern": "^(any|[0-9a-f]{64})$",
+            "description": "Public read (`any`) or a 64-character lowercase hex member node key."
+        })
     }
 }

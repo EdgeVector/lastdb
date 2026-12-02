@@ -304,18 +304,18 @@ jobs:
       - name: Generate the contract from the crate
         run: |
           cargo run --locked --quiet -p relay_protocol --features schema \
-            --bin relay-protocol-openapi >"$RUNNER_TEMP/relay-protocol.openapi.json"
+            --bin relay-protocol-openapi >"$RUNNER_TEMP/exemem-relay.openapi.json"
       - name: Keep the generated contract
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: relay-protocol-openapi-${{ github.run_id }}
-          path: ${{ runner.temp }}/relay-protocol.openapi.json
+          name: exemem-relay-openapi-${{ github.run_id }}
+          path: ${{ runner.temp }}/exemem-relay.openapi.json
           retention-days: 14
       - name: The committed contract is the generated one
         run: |
-          if ! diff -u docs/designs/relay-protocol.openapi.json "$RUNNER_TEMP/relay-protocol.openapi.json"; then
-            echo "::error::docs/designs/relay-protocol.openapi.json is not what relay_protocol generates. Run: cargo run -p relay_protocol --features schema --bin relay-protocol-openapi > docs/designs/relay-protocol.openapi.json (or take the artifact of this run)."
+          if ! diff -u contracts/snapshots/exemem-relay.openapi.json "$RUNNER_TEMP/exemem-relay.openapi.json"; then
+            echo "::error::contracts/snapshots/exemem-relay.openapi.json is not what relay_protocol generates. Run: cargo run -p relay_protocol --features schema --bin relay-protocol-openapi > contracts/snapshots/exemem-relay.openapi.json (or take the artifact of this run)."
             exit 1
           fi
       - name: Install oasdiff (pinned, checksum checked)
@@ -335,7 +335,7 @@ jobs:
           approved=()
           if [ "$BREAK_APPROVED" = "true" ]; then approved=(--break-approved); fi
           python3 scripts/ci/relay_contract_breaking.py --base "$BASE_SHA" \
-            --head-file "$RUNNER_TEMP/relay-protocol.openapi.json" \
+            --head-file "$RUNNER_TEMP/exemem-relay.openapi.json" \
             --oasdiff "$RUNNER_TEMP/oasdiff/oasdiff" "${approved[@]}"
 
   # Starts EdgeVector/people DEV sharing on people main against this LastDB

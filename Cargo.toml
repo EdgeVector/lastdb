@@ -21,12 +21,13 @@ members = [
 
     # Canonical native cloud backup wire contract; no runtime activation.
     "cloud_backup_protocol",
+    # Canonical contracts under contracts/ (no I/O).
     # The relay protocol: the one definition of every relay route, request, answer and error. No I/O.
-    "relay_protocol",
+    "contracts/relay_protocol",
     # Presigned blob uploads and downloads: the one uploader of the node and the relay probe.
     "relay_transfer",
     # The signed log: entry wire format, signing, AcceptEntry and the grant book. No state, no I/O.
-    "mutation_log",
+    "contracts/mutation_log",
     # In-repo grant-gating reference relay for the CI proofs.
     "reference_relay",
     # Shared record values and keys against the store (proposals and incorporation).
@@ -60,8 +61,8 @@ default-members = [
     "app_identity_crypto",
     "lastdb_app_client",
     "cloud_backup_protocol",
-    "relay_protocol",
-    "mutation_log",
+    "contracts/relay_protocol",
+    "contracts/mutation_log",
     "reference_relay",
     "shared_record",
     "relay_probe",

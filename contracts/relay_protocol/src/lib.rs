@@ -3,7 +3,7 @@
 //!
 //! The node's relay client, the reference relay and the Exemem relay (through its `fold/`
 //! submodule) all send and parse only these types, so a route or field that is not here cannot be
-//! sent or answered. `docs/designs/relay-protocol.openapi.json` is generated from them
+//! sent or answered. `contracts/snapshots/exemem-relay.openapi.json` is generated from them
 //! (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`), and CI refuses a
 //! committed file that differs and any breaking change under `/relay/v1/`. The behavior behind the
 //! shapes (what a relay stores, trims, drops and charges) is in `docs/designs/relay-protocol.md`.
@@ -21,8 +21,8 @@
 //! every relay serves only where [`supports`] says the relay does. A breaking change is protocol 2,
 //! under `/relay/v2/`.
 //!
-//! Signed log entries are not defined here: an entry is the JSON of `mutation_log::SignedEntry`,
-//! carried as a JSON value, and `mutation_log` is its one definition. There is no `lease` kind:
+//! Signed log entries are defined in `contracts/mutation_log` (`mutation_log::SignedEntry`) and
+//! included in the generated OpenAPI document under feature `schema`. There is no `lease` kind:
 //! `mutation_log` does not decode one, so a relay that decodes entries refuses it.
 
 mod blob;
@@ -47,7 +47,9 @@ pub const PROTOCOL: &str = "1";
 /// uses an addition only where [`supports`] says the relay serves it.
 ///
 /// Revision 3 adds publisher-wide stream listings and writer-qualified snapshot positions.
-pub const REVISION: u32 = 3;
+/// Revision 4 types `SignedEntry` in the generated OpenAPI document, tightens header patterns,
+/// and omits the never-sent `unknown` error sentinel from the schema.
+pub const REVISION: u32 = 4;
 
 /// The revision as a relay announces it and the OpenAPI document names it:
 /// `<PROTOCOL>.<REVISION>`, for example `1.1`.
@@ -167,7 +169,7 @@ pub enum Route {
     LogRead,
     /// List one writer's device streams and how far each reaches.
     LogStreams,
-    /// Drop what a snapshot entry covers (personal database, publisher only).
+    /// Drop what a snapshot entry covers (publisher only).
     LogTrim,
     /// Begin or commit the upload of one blob.
     BlobPut,
@@ -175,7 +177,7 @@ pub enum Route {
     BlobGet,
     /// List the committed blobs of a database.
     BlobList,
-    /// Drop named blobs (personal database, publisher only).
+    /// Drop named blobs (publisher only).
     BlobDrop,
 }
 

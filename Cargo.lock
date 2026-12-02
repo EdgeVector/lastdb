@@ -1494,6 +1494,7 @@ version = "0.1.0"
 dependencies = [
  "app_identity_crypto",
  "base64",
+ "schemars",
  "serde",
  "sha2",
  "thiserror 1.0.69",
@@ -1907,6 +1908,7 @@ dependencies = [
 name = "relay_protocol"
 version = "0.1.0"
 dependencies = [
+ "mutation_log",
  "schemars",
  "serde",
  "serde_json",
