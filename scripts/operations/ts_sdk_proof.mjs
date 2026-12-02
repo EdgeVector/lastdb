@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+const sdkUrl = pathToFileURL(process.env.TS_SDK_ENTRY).href;
+const {
+  AppApiError,
+  LASTDB_SDK_API_VERSION,
+  connect,
+  isKeyFilling,
+  isSchemaAbsent,
+} = await import(sdkUrl);
+
+const ownerSock = process.env.TS_SDK_OWNER_SOCK;
+const appSock = process.env.TS_SDK_APP_SOCK;
+const appId = process.env.TS_SDK_APP_ID;
+const schema = process.env.TS_SDK_SCHEMA;
+const deniedSchema = process.env.TS_SDK_DENIED_SCHEMA;
+const inlinePath = process.env.TS_SDK_INLINE_PATH;
+
+function ok(label) {
+  console.log(`ok: ${label}`);
+}
+
+const owner = await connect({ appId, socketPath: ownerSock });
+const ver = await owner.requireApiVersion(LASTDB_SDK_API_VERSION);
+assert.ok(ver.apiVersion >= LASTDB_SDK_API_VERSION);
+ok('connect + requireApiVersion on owner socket');
+
+const created = await owner.write([
+  {
+    schema,
+    op: 'create',
+    key: { hash: 'a' },
+    record: { id: 'a', state: 'open', n: 1 },
+    inline_file: { path: inlinePath, name: 'thumb.bin', media_type: 'application/octet-stream' },
+  },
+]);
+assert.equal(created.status, 'applied');
+assert.equal(created.written, 1);
+const rev1 = created.revisions[0];
+ok('write create with inline_file');
+
+const [point] = await owner.read([{ schema, key: { hash: 'a' } }]);
+assert.ok('records' in point && point.records.length === 1);
+const rec = point.records[0];
+assert.equal(rec.revision, rev1);
+assert.deepEqual(rec.record, { id: 'a', state: 'open', n: 1 });
+assert.ok(rec.inline_file !== null);
+assert.equal(
+  Buffer.from(rec.inline_file.bytes_b64, 'base64').toString('utf8'),
+  readFileSync(inlinePath, 'utf8'),
+);
+ok('read point returns record and inline_file bytes_b64');
+
+const [keysOnly] = await owner.read([{ schema, keys_only: true }]);
+assert.ok('keys' in keysOnly && !('records' in keysOnly));
+assert.equal(keysOnly.keys.length, 1);
+assert.equal(keysOnly.keys[0].hash, 'a');
+ok('keys_only read lists primary keys');
+
+await assert.rejects(
+  () =>
+    owner.write([
+      {
+        schema,
+        op: 'replace',
+        key: { hash: 'a' },
+        revision: '0'.repeat(rev1.length),
+        record: { id: 'a', state: 'open', n: 99 },
+      },
+    ]),
+  (err) => {
+    assert.ok(err instanceof AppApiError);
+    assert.equal(err.status, 409);
+    assert.equal(err.code, 'conflict');
+    assert.equal(err.reason, 'revision');
+    assert.equal(err.index, 0);
+    return true;
+  },
+);
+ok('stale replace throws typed AppApiError conflict');
+
+const replaced = await owner.write([
+  {
+    schema,
+    op: 'replace',
+    key: { hash: 'a' },
+    revision: rev1,
+    record: { id: 'a', state: 'done', n: 2 },
+  },
+]);
+assert.equal(replaced.status, 'applied');
+ok('replace at read revision succeeds');
+
+let viaPage;
+for (let attempt = 0; attempt < 20; attempt += 1) {
+  [viaPage] = await owner.read([{ schema, via: 'state', range: { hash: 'done' } }]);
+  if ('error' in viaPage && isKeyFilling(viaPage)) {
+    await new Promise((r) => setTimeout(r, 250));
+    continue;
+  }
+  break;
+}
+assert.ok('records' in viaPage && viaPage.records.length === 1);
+assert.equal(viaPage.records[0].key.hash, 'a');
+ok('marked-field read returns updated record');
+
+const [absentRead] = await owner.read([{ schema: `${appId}/NoSuchSchema`, key: { hash: 'a' } }]);
+assert.ok('error' in absentRead && isSchemaAbsent(absentRead));
+ok('absent schema read returns schema_absent');
+
+const feed = await owner.changes({ after: 0, schemas: [schema] });
+assert.ok(feed.changes.some((entry) => entry.schema === schema && entry.key.hash === 'a'));
+ok('changes feed lists mutated key');
+
+const listed = await owner.databases({ action: 'schemas' });
+assert.ok(listed.schemas.some((s) => s.name === schema));
+ok('databases.schemas lists declared schema');
+
+// App socket WITHOUT LASTDB_APP set: verifies options.appId forwards X-LastDB-App.
+assert.equal(process.env.LASTDB_APP, undefined);
+const appClient = await connect({ appId, socketPath: appSock, requireApiVersion: 0 });
+const [appRead] = await appClient.read([{ schema, key: { hash: 'a' } }]);
+assert.ok('records' in appRead && appRead.records.length === 1);
+const [deniedRead] = await appClient.read([{ schema: deniedSchema, key: { hash: 'a' } }]);
+assert.ok('error' in deniedRead && deniedRead.error.code === 'permission_denied');
+ok('app socket forwards options.appId as X-LastDB-App and enforces grant isolation');

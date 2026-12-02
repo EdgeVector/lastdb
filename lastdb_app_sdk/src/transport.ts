@@ -28,6 +28,8 @@ export const REQUEST_ID_HEADER = 'x-lastdb-request-id';
 export interface RawResponse {
   status: number;
   body: unknown;
+  /** Seconds from the `Retry-After` response header when sent as a non-negative integer. */
+  retryAfter?: number;
 }
 
 /** A binary HTTP response from routes that stream `application/octet-stream`. */
@@ -153,6 +155,15 @@ function hasHeader(headers: Record<string, string>, lowerName: string): boolean 
   return Object.keys(headers).some((k) => k.toLowerCase() === lowerName);
 }
 
+function parseRetryAfter(header: string | string[] | undefined): number | undefined {
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const seconds = Number(trimmed);
+  return Number.isSafeInteger(seconds) ? seconds : undefined;
+}
+
 class NodeHttpTransport implements Transport {
   private readonly timeoutMs: number;
 
@@ -176,11 +187,17 @@ class NodeHttpTransport implements Transport {
     path: string,
     options: TransportSendOptions = {},
   ): Promise<RawResponse> {
-    const { status, buf } = await this.execute(method, path, 'application/json', options);
-    if (buf.byteLength === 0) return { status, body: null };
+    const { status, retryAfter, buf } = await this.execute(
+      method,
+      path,
+      'application/json',
+      options,
+    );
+    const meta = retryAfter !== undefined ? { retryAfter } : {};
+    if (buf.byteLength === 0) return { status, ...meta, body: null };
     const text = buf.toString('utf8');
     try {
-      return { status, body: JSON.parse(text) };
+      return { status, ...meta, body: JSON.parse(text) };
     } catch {
       if (status >= 200 && status < 300) {
         throw new TransportError(
@@ -189,7 +206,7 @@ class NodeHttpTransport implements Transport {
           { status },
         );
       }
-      return { status, body: text };
+      return { status, ...meta, body: text };
     }
   }
 
@@ -198,7 +215,7 @@ class NodeHttpTransport implements Transport {
     path: string,
     defaultAccept: string,
     options: TransportSendOptions,
-  ): Promise<{ status: number; buf: Buffer }> {
+  ): Promise<{ status: number; retryAfter?: number; buf: Buffer }> {
     const timeoutMs = options.timeoutMs ?? this.timeoutMs;
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
       return Promise.reject(
@@ -215,14 +232,42 @@ class NodeHttpTransport implements Transport {
     const payload = encodeRequestBody(options.body, headers);
 
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (value: { status: number; retryAfter?: number; buf: Buffer }): void => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const fail = (err: Error): void => {
+        if (settled) return;
+        settled = true;
+        reject(
+          err instanceof TransportError
+            ? err
+            : new TransportError(`request to ${this.target}${path} failed: ${err.message}`, 'connect'),
+        );
+      };
       const req = httpRequest(
         { socketPath: this.socketPath, method, path, headers, timeout: timeoutMs },
         (res: IncomingMessage) => {
           const chunks: Buffer[] = [];
+          const retryAfter = parseRetryAfter(res.headers['retry-after']);
           res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('error', fail);
+          res.on('close', () => {
+            if (!settled && !res.complete) {
+              fail(
+                new TransportError(
+                  `response from ${this.target}${path} closed before completion`,
+                  'connect',
+                ),
+              );
+            }
+          });
           res.on('end', () => {
-            resolve({
+            finish({
               status: res.statusCode ?? 0,
+              ...(retryAfter !== undefined ? { retryAfter } : {}),
               buf: Buffer.concat(chunks),
             });
           });
@@ -236,13 +281,7 @@ class NodeHttpTransport implements Transport {
           ),
         );
       });
-      req.on('error', (err: Error) => {
-        reject(
-          err instanceof TransportError
-            ? err
-            : new TransportError(`request to ${this.target}${path} failed: ${err.message}`, 'connect'),
-        );
-      });
+      req.on('error', fail);
       if (payload !== undefined) req.write(payload);
       req.end();
     });

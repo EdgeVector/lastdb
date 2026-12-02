@@ -18,7 +18,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@0.26.0
+bun add --exact @lastdb/app-sdk@0.27.0
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
@@ -200,7 +200,7 @@ database ID.
 
 Every database is read with `read` and written with `write`, with `database`
 set to its ID. The node does what the grants of the database let its key do.
-A key that may write directly gets `{ written, revisions }`: the record is on
+A key that may write directly gets `{ status: 'applied', written, revisions }`: the record is on
 disk. A key that may only propose gets `{ status: 'pending', mutation_id,
 submission_sequence }`: the node signed a proposal of the one mutation and
 wrote no record, and the database changes only when a node that may decide the
@@ -231,7 +231,7 @@ const answer = await recipient.write([{
   key: { hash: 'photo-7', range: idempotencyKey },
   record: { social_comment_text: 'Great photo', created_at: new Date().toISOString() },
 }], { idempotencyKey });
-if ('status' in answer) {
+if (answer.status === 'pending') {
   const { status } = await recipient.select(albumDatabaseId).getWriteStatus(answer.mutation_id);
   console.log(`The write waits: ${status}`);
 }
@@ -251,8 +251,9 @@ if ('status' in answer) {
 
 An app started by the LastDB launcher runs on the app socket. The launcher sets
 `LASTDB_SOCKET_PATH` to that socket and `LASTDB_APP` to the app id.
-`read`, `write`, `changes`, and `databases` send that value as `X-LastDB-App`
-with every request. The app socket serves only these methods.
+`read`, `write`, `changes`, and `databases` send `LASTDB_APP` (or the client's
+`appId` when `LASTDB_APP` is unset) as `X-LastDB-App` with every request. The
+app socket serves only these methods.
 
 Pass `database` on a read, a mutation, or `changes` to name a database. These
 methods do not copy the database chosen by `select`. An omitted `database`
@@ -268,14 +269,15 @@ addresses the default database.
   `next_cursor` for the next page. `range` is one of three forms: hash alone,
   hash plus `prefix`, or hash plus `start` and `end`. On the owner socket,
   `file: true` with `file_dir` set to an existing directory asks the node to
-  name the file. `file_dir` is refused on the app socket.
+  name the file. `file_dir` is refused on the app socket. Inline file bytes
+  (`inline_file`) are returned inline with each record on non-`keys_only` reads.
 - `write(mutations, options?)` posts `{ mutations }` to `POST /v1/write` and returns
-  `{ written, revisions }` after the write is on disk, or the `pending` answer
-  where this node's key may only propose. `create` carries
-  `record` and optional `file`, and no `revision`. `replace`
-  adds `revision`. `delete` carries `revision` and no `record` and no `file`.
-  `file` is `{ path, name?, media_type? }`, a path on disk. On `replace`,
-  JSON `null` clears the record's file. Omitting `file` keeps it. Every
+  `{ status: 'applied', written, revisions }` after the write is on disk, or the
+  `pending` answer where this node's key may only propose. `create` carries
+  `record` and optional `file` / `inline_file`, and no `revision`. `replace`
+  adds `revision`. `delete` carries `revision` and no `record`, `file`, or `inline_file`.
+  `file` and `inline_file` are `{ path, name?, media_type? }`, a path on disk. On `replace`,
+  JSON `null` clears the record's file or inline file. Omitting it keeps it. Every
   mutation in one list names the same database.
 - `changes({ after?, limit?, schemas?, database? })` posts that object to
   `POST /v1/x/changes` and returns `{ id, head, through, gap, changes }`.
@@ -303,7 +305,7 @@ CI runs the same script with `--check` and fails when the committed file differs
 `src/interface.ts` lists each app API call and the function that makes it; `scripts/lints/sdk_interface.py` fails in CI when a call of that file has no function, or a function names a call the node no longer serves.
 Use the schema names: `ReadItem`, `WriteItem`, `ChangesRequest`, `ChangesReply`,
 `ChangeEntry`, `ReadResult`, `WriteResult`, `Record`, `FileInfo`, `FileLink`,
-`Range`, `ErrorEnvelope`, `WriteCreate`, `WriteReplace`, `WriteDelete`,
+`InlineFileInfo`, `Range`, `ErrorEnvelope`, `WriteCreate`, `WriteReplace`, `WriteDelete`,
 `DatabasesRequest`, and `DatabasesReplyFor`.
 `AppApiError` is the class for a refused reply. `databases` accepts 200 and 202.
 
@@ -317,7 +319,8 @@ are `APP_API_READS_PER_REQUEST`, `APP_API_READ_PAGE_DEFAULT`,
 `APP_API_MANIFEST_ACCESS_ENTRIES`, and `APP_API_MAX_BODY_BYTES`.
 
 A non-200 reply throws `AppApiError` with `status`, `code`, and `message`
-from `{ "error": { "code", "message" } }`. A refusal that names one mutation
+from `{ "error": { "code", "message" } }`, plus `retryAfter` (in seconds) when
+the node sends a `Retry-After` header. A refusal that names one mutation
 also sets `index`. A write whose condition failed also sets `reason`:
 `exists`, `absent`, or `revision`.
 
@@ -334,7 +337,7 @@ Install or declare the schema; a retry does not help.
 
 The node refuses with `busy`, `upgrading` or `birth_pending` (`BUSY_CODES`; HTTP 503) before it
 changes anything when it is loaded or not ready. `isBusy(failure)` is true for those codes. The same
-call can succeed a little later; wait for `Retry-After` when it is sent. Never send a write
+call can succeed a little later; wait for `AppApiError.retryAfter` when it is sent. Never send a write
 again after a timeout (the outcome is unknown) or a `conflict`. A `create`, `replace` or `delete` carries
 a condition, so a write sent again after a busy refusal cannot apply twice.
 
@@ -358,7 +361,9 @@ if (page !== undefined && 'records' in page) {
         record: { ...current.record, title: 'updated' },
       },
     ]);
-    console.log(saved.written, saved.revisions);
+    if (saved.status === 'applied') {
+      console.log(saved.written, saved.revisions);
+    }
   }
 }
 const feed = await db.changes({ after: 1200, schemas: ['notes/Note'] });
@@ -375,8 +380,8 @@ console.log(feed.head, feed.gap, feed.changes);
   target rejection with `.kind`, `.status`, and `.body`.
 - `PermissionDeniedError` — `403` posture or namespace denial with `.category`.
 - `AuthenticationRequiredError` — `401` credential failure.
-- `AppApiError` — non-200 reply from `read`, `write`, or `changes`, with
-  `.status`, `.code`, and `.message`. A refusal that names one mutation also
+- `AppApiError` — non-200 reply from `read`, `write`, `changes`, or `databases`, with
+  `.status`, `.code`, `.message`, and optional `.retryAfter`. A refusal that names one mutation also
   sets `.index`. A failed write condition also sets `.reason` (`exists`,
   `absent`, or `revision`). A per-item read error is a result, not this class.
 - `TransportError` / `UnexpectedResponseError` — socket or timeout failure, or

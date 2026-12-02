@@ -83,6 +83,7 @@ fn parse(raw: &[u8]) -> Result<Response> {
         .and_then(|code| code.parse::<u16>().ok())
         .ok_or_else(|| Error::Unexpected(format!("no status line in the reply: {head}")))?;
     let mut chunked = false;
+    let mut content_length: Option<usize> = None;
     let mut retry_after = None;
     for line in lines {
         let Some((name, value)) = line.split_once(':') else {
@@ -91,12 +92,30 @@ fn parse(raw: &[u8]) -> Result<Response> {
         let (name, value) = (name.trim().to_ascii_lowercase(), value.trim());
         if name == "transfer-encoding" && value.to_ascii_lowercase().contains("chunked") {
             chunked = true;
+        } else if name == "content-length" {
+            let parsed = value.parse::<usize>().map_err(|_| {
+                Error::Unexpected(format!("invalid Content-Length header: {value}"))
+            })?;
+            if content_length.is_some_and(|prev| prev != parsed) {
+                return Err(Error::Unexpected(
+                    "conflicting Content-Length headers in reply".into(),
+                ));
+            }
+            content_length = Some(parsed);
         } else if name == "retry-after" {
             retry_after = value.parse::<u64>().ok();
         }
     }
     let body = if chunked {
         decode_chunked(body)?
+    } else if let Some(expected) = content_length {
+        if body.len() != expected {
+            return Err(Error::Unexpected(format!(
+                "reply body length {} differs from Content-Length {expected}",
+                body.len()
+            )));
+        }
+        body.to_vec()
     } else {
         body.to_vec()
     };
@@ -123,10 +142,16 @@ fn decode_chunked(mut rest: &[u8]) -> Result<Vec<u8>> {
         if size == 0 {
             return Ok(out);
         }
-        if rest.len() < size + 2 {
+        let next = size
+            .checked_add(2)
+            .ok_or_else(|| bad("not valid: chunk size overflow"))?;
+        if rest.len() < next {
             return Err(bad("cut off in a chunk"));
         }
+        if &rest[size..next] != b"\r\n" {
+            return Err(bad("not valid: missing CRLF after chunk"));
+        }
         out.extend_from_slice(&rest[..size]);
-        rest = &rest[size + 2..];
+        rest = &rest[next..];
     }
 }
