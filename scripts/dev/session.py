@@ -22,11 +22,14 @@ def node_environment(home, relay):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("LASTDB_", "FOLDDB_", "EXEMEM_", "LAST_STACK_", "BRAIN_", "FKANBAN_"))}
     env.update(LASTDB_HOME=str(home), LASTDB_DEV_ACTIVE="1",
-               LASTDB_APPS_ROOT=str(home.parent / "apps" / home.name), LASTDB_RELAY_URL=relay)
-    # Only the publisher is enrolled for local sharing. Ordinary recipients
-    # sync over the explicit relay as they would with no hosted account.
-    if home.name == "owner":
-        env["LASTDB_DEV_LOCAL_RELAY"] = "1"
+               LASTDB_APPS_ROOT=str(home.parent / "apps" / home.name))
+    # With no relay address the node uses the ExeMem API its saved credentials name.
+    if relay:
+        env["LASTDB_RELAY_URL"] = relay
+        # Only the publisher is enrolled for local sharing. Ordinary recipients
+        # sync over the explicit relay as they would with no hosted account.
+        if home.name == "owner":
+            env["LASTDB_DEV_LOCAL_RELAY"] = "1"
     return env
 
 
@@ -78,10 +81,16 @@ class Session:
     def persist(self):
         write_state(self.file, self.state)
 
-    def configure(self, preset, people):
+    def relay_url(self):
+        """The loopback relay of a local session. None for ExeMem DEV: the saved credentials name it."""
+        return None if self.state.get("env") else f"http://127.0.0.1:{self.state['port']}"
+
+    def configure(self, preset, people, env=None):
         if self.state:
             if preset and preset != self.state["preset"]:
                 raise ValueError("select a fresh --session for a different preset")
+            if env and env != self.state.get("env"):
+                raise ValueError("select a fresh --session for a different relay")
             return
         preset = preset or "single"
         nodes = {"owner": "owner"}
@@ -93,7 +102,7 @@ class Session:
             if nodes.get("owner") != "owner" or any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,23}", n) or n == "relay" for n in nodes):
                 raise ValueError("invalid member name in People preset")
         self.state = dict(project=self.project, name=self.name, preset=preset, nodes=nodes,
-                          people=str(people), database=None)
+                          people=str(people), database=None, env=env, connected={})
         self.persist()
 
     def home(self, name):
@@ -102,6 +111,8 @@ class Session:
         return private_dir(self.root / name)
 
     def start_relay(self):
+        if self.state.get("env"):
+            return
         directory = private_dir(self.root / "relay")
         address = directory / "address"
         # The program announces the address only after binding. Keep the chosen port across restarts.
@@ -126,7 +137,7 @@ class Session:
 
     def env(self, name):
         home = self.home(name)
-        env = node_environment(home, f"http://127.0.0.1:{self.state['port']}")
+        env = node_environment(home, self.relay_url())
         env["LASTDB_SOCKET_PATH"] = str(owner_socket(home))
         if self.state.get("database"):
             env["LASTDB_DEV_DATABASE_ID"] = self.state["database"]
@@ -134,8 +145,24 @@ class Session:
 
     def start_node(self, name):
         home = self.home(name)
-        env = node_environment(home, f"http://127.0.0.1:{self.state['port']}")
+        env = node_environment(home, self.relay_url())
         start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(home))
+        if self.state.get("env"):
+            self.connect_node(name, env)
+
+    def connect_node(self, name, env):
+        """Enroll the node's own fresh identity on the ExeMem DEV relay, once: `lastdb cloud connect --dev`."""
+        if name in self.state["connected"]:
+            return
+        home = self.home(name)
+        result = subprocess.run([str(self.cli), "--data-dir", str(home), "cloud", "connect", "--dev", "--json"],
+                                env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True, timeout=120)
+        report = json.loads(result.stdout)
+        self.state["connected"][name] = report["account_id"]
+        self.persist()
+        if report.get("restart_required"):
+            stop_process(home)
+            start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(home))
 
     def org(self):
         source = Path(self.state["people"])
@@ -167,9 +194,10 @@ class Session:
         running = owned_process(home) is not None
         default = next((row["id"] for row in (report.get("databases") or {}).get("all", []) if row.get("default")), None)
         return {"name": name, "role": role, "home": report["home"], "socket": report["socket"],
-                "app_socket": report["app_socket"], "database": self.state["database"] or default,
+                "app_socket": report["app_socket"], "account": self.state.get("connected", {}).get(name), "database": self.state["database"] or default,
                 "default_database": default, "running": running,
-                "ready": running and bool(report.get("running")), "build": report.get("daemon_build")}
+                "ready": running and bool(report.get("running")), "build": report.get("daemon_build"),
+                "relay_url": report.get("relay_url")}
 
     def install_app(self, name, directory):
         """The installer's steps for a checkout: place its schemas, register its grant."""
@@ -192,7 +220,11 @@ class Session:
                    LASTDB_APP=app, LASTDB_APP_DATA=str(data), TMPDIR=str(data / "tmp"))
         return env
 
-    def relay_report(self):
+    def relay_report(self, rows=()):
+        if self.state.get("env"):
+            urls = [row["relay_url"] for row in rows if row["relay_url"]]
+            return {"kind": "exemem-dev", "url": urls[0] if urls else None,
+                    "running": bool(rows) and all(row["account"] for row in rows)}
         port = self.state.get("port")
         return {"kind": "local", "url": f"http://127.0.0.1:{port}" if port else None,
                 "running": owned_process(self.root / "relay") is not None}
@@ -200,7 +232,7 @@ class Session:
     def status(self):
         rows = [self.node_report(name, role) for name, role in self.state["nodes"].items()]
         return {"session": self.name, "directory": str(self.root), "preset": self.state["preset"],
-                "database": self.state["database"], "relay": self.relay_report(), "nodes": rows}
+                "database": self.state["database"], "relay": self.relay_report(rows), "nodes": rows}
 
     def stop_all(self):
         for name in reversed(list(self.state.get("nodes", {}))):

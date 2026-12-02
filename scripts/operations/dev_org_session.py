@@ -34,7 +34,7 @@ def participant(action, argument=None):
                                                      "mutation_id": argument})["status"]
 
 
-def exercise(cli, source):
+def exercise(cli, source, env=None):
     def dev(*args, **options):
         return subprocess.run([cli, "dev", *args], text=True, check=True, **options)
 
@@ -44,7 +44,7 @@ def exercise(cli, source):
         return json.loads(result.stdout)
 
     def wait(description, condition):
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + (300 if env else 120)
         while time.monotonic() < deadline:
             try:
                 if condition():
@@ -55,8 +55,14 @@ def exercise(cli, source):
         raise RuntimeError("timed out waiting for " + description)
 
     try:
-        dev("up", "--preset", "org", "--people-source", source)
+        dev("up", "--preset", "org", "--people-source", source, *(["--env", env] if env else []))
         first = json.loads(dev("status", "--json", stdout=subprocess.PIPE).stdout)
+        if env:
+            # Each node enrolled its own fresh DEV account and syncs through the ExeMem DEV relay.
+            accounts = [node["account"] for node in first["nodes"]]
+            if first["relay"]["kind"] != "exemem-dev" or not first["relay"]["url"] or not all(accounts) \
+                    or len(set(accounts)) != len(accounts):
+                raise RuntimeError(f"nodes are not on separate DEV accounts: {first['relay']} {accounts}")
         app("owner", "declare")
         wait("the writer and reader to receive the schema",
              lambda: app("writer", "read") == [] and app("reader", "read") == [])
@@ -74,9 +80,13 @@ def exercise(cli, source):
         again = json.loads(dev("status", "--json", stdout=subprocess.PIPE).stdout)
         if again["database"] != first["database"] or not app("reader", "read"):
             raise RuntimeError("the session did not resume its org and record")
+        directory = Path(again["directory"])
+        dev("down", "--delete")
+        if directory.exists():
+            raise RuntimeError("down --delete left the session directory")
         print("The writer proposed offline. The owner published, the reader received, and the org resumed.")
     finally:
-        dev("down")
+        dev("down", "--delete")
 
 
 if __name__ == "__main__":

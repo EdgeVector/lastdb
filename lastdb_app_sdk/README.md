@@ -122,6 +122,14 @@ with the status of its command.
   serves only an app the node has a grant for, and only the schemas of that grant. To compare two versions of
   an app, use two sessions (`--session before`, `--session after`) or two nodes of an org session, each with its own
   checkout; one node holds one version of an app.
+- `lastdb dev up --env dev` makes the session sync through the ExeMem DEV relay and not the loopback relay.
+  Each node enrolls its own fresh identity as a new DEV account with `lastdb cloud connect --dev` (the node
+  restarts if the command asks it to), so every node is its own account. `--env prod` is refused for a session.
+  `status --json` then reports `relay.kind` `exemem-dev`, the relay URL the node's saved credentials name, and each
+  node's `account`. These accounts are unpaid: they carry personal sync and org sharing, but a developer API key
+  (publishing to the registry) needs a paid DEV account, which `lastdb dev` does not make. `down --delete` removes the
+  homes, which holds the only copy of each node key, so the accounts cannot be used again. ExeMem DEV offers no
+  account deletion route, so the relay data expires on the relay's own retention.
 - `lastdb dev down --delete` stops the session and removes its directory: the node homes,
   the relay and the app state, which are all it created. It refuses a directory that is not a
   session directory of this working directory, or one that holds files no session recorded.
