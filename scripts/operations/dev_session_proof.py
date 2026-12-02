@@ -111,8 +111,8 @@ def app_proof(dev, cli, status, parent):
     check(subprocess.run([cli, "dev", "exec", "--as-app", "nobody", "owner", "--", "true"]).returncode != 0,
           "exec --as-app ran an app that is not installed")
     plain = {k: v for k, v in os.environ.items() if not k.startswith("LASTDB_")}
-    refused = subprocess.run([cli, "--data-dir", node["home"], "app", "dev-install", str(mine)], env=plain)
-    check(refused.returncode != 0, "dev-install ran outside a dev session")
+    outside = subprocess.run([cli, "--data-dir", node["home"], "app", "dev-install", str(mine)], env=plain)
+    check(outside.returncode != 0, "dev-install ran outside a dev session")
 
 
 def check(condition, message):
