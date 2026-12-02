@@ -28,9 +28,11 @@ pub struct HomeLock {
 
 const HOME_LOCK_FILE: &str = "lastdbd.lock";
 
-/// Ensure `home` exists with private permissions (`0700`) and acquire an exclusive non-blocking
-/// lock on `<home>/lastdbd.lock` before any boot mutations run.
+/// Verify the existing home format (read-only), ensure `home` exists with private permissions
+/// (`0700`), and acquire an exclusive non-blocking lock on `<home>/lastdbd.lock` before any boot
+/// mutations run.
 pub fn lock_home(home: &Path) -> Result<HomeLock, String> {
+    super::owned::preflight_home(home)?;
     ensure_node_home(home)
         .map_err(|e| format!("failed to create node home {}: {e}", home.display()))?;
     let lock_path = home.join(HOME_LOCK_FILE);
