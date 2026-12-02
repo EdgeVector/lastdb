@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '23 10 * * *'
   workflow_dispatch:
+    inputs:
+      exemem_relay_url:
+        description: "Optional override for the deployed DEV relay origin"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -13,12 +18,15 @@ concurrency:
   cancel-in-progress: false
 
 # Unsigned mutation-log DEV load and snapshot roundtrip are retired.
-# The DEV gate is log-sync-proofs.yml (AcceptEntry + reference_relay).
+# This workflow opts into live DEV functional checks on the accepted main branch.
 jobs:
   log_sync_proofs:
     name: Log sync proofs
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/log-sync-proofs.yml
+    with:
+      run_deployed_relay: true
+      exemem_relay_url: ${{ inputs.exemem_relay_url || '' }}
 
   notify:
     name: Notify on failure
