@@ -15,6 +15,10 @@ members = [
     # shared Ed25519 + JCS + signed registry-list helpers
     "app_identity_crypto",
 
+    # Blocking Rust client for the app API (the twin of lastdb_app_sdk). Two dependencies; no
+    # workspace crate. Apps take it as a git dependency until it is published.
+    "lastdb_app_client",
+
     # Canonical native cloud backup wire contract; no runtime activation.
     "cloud_backup_protocol",
     # The relay protocol: the one definition of every relay route, request, answer and error. No I/O.
@@ -54,6 +58,7 @@ default-members = [
     "schema_service/crates/schema_types",
     "schema_service/crates/core",
     "app_identity_crypto",
+    "lastdb_app_client",
     "cloud_backup_protocol",
     "relay_protocol",
     "mutation_log",

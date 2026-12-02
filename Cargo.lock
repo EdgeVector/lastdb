@@ -1325,6 +1325,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lastdb_app_client"
+version = "0.23.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lastdb_model"
 version = "0.1.0"
 dependencies = [

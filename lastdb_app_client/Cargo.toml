@@ -1,0 +1,27 @@
+[package]
+autotests = false
+name = "lastdb_app_client"
+# The same number as `lastdb_app_sdk/package.json`; scripts/lints/sdk_interface.py keeps them equal.
+version = "0.23.0"
+edition.workspace = true
+publish = false
+license = "Apache-2.0"
+description = "Blocking Rust client for the LastDB app API over the node's Unix socket: read, write, changes, typed errors. The Rust twin of @lastdb/app-sdk."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+# The proof program of scripts/operations/app_client_proof.py: it runs against a real node.
+[[example]]
+name = "live_proof"
+path = "examples/live_proof.rs"
+test = false
