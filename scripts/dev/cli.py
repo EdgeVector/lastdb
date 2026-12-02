@@ -10,19 +10,28 @@ def main():
     up = actions.add_parser("up", help="create or resume a session")
     up.add_argument("--preset", choices=("single", "org"))
     up.add_argument("--people-source", type=Path, help="People checkout or installed source for Org")
+    up.add_argument("--json", action="store_true", help="print the session facts as JSON")
     actions.add_parser("status", help="show node roles, readiness and database ID").add_argument("--json", action="store_true")
     for verb in ("start", "stop"):
         actions.add_parser(verb).add_argument("node")
     run = actions.add_parser("exec", help="run an app on the selected node")
     run.add_argument("node")
     run.add_argument("command", nargs=argparse.REMAINDER)
-    actions.add_parser("down", help="stop the session and keep its data")
+    down = actions.add_parser("down", help="stop the session; keep its data unless --delete")
+    down.add_argument("--delete", action="store_true", help="also remove the session directory (homes, relay, apps)")
     args = parser.parse_args(sys.argv[2:])
     session = Session(cli, args.session)
     with (session.root / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         # Reload after taking the lock, since another command can have completed setup.
         session = Session(cli, args.session)
+        created = not session.state
+        if args.action == "down" and created:
+            # Nothing to stop. A cleanup step in a workflow can always call this.
+            print("No session here.")
+            if args.delete:
+                session.delete()
+            return
         if args.action == "up":
             source = Path(session.state.get("people", session.root))
             if args.preset == "org" and not session.state:
@@ -36,9 +45,11 @@ def main():
         elif not session.state:
             raise ValueError("no session here; use lastdb dev up")
         elif args.action == "down":
-            for name in reversed(session.state["nodes"]):
-                stop_process(session.home(name))
-            stop_process(session.root / "relay")
+            if args.delete:
+                session.delete()
+                print(f"Deleted session {session.name} ({session.root})")
+            else:
+                session.stop_all()
             return
         elif args.action == "stop":
             stop_process(session.home(args.node))
@@ -61,15 +72,20 @@ def main():
             env["PATH"] = str(cli.parent) + os.pathsep + env.get("PATH", os.defpath)
         if args.action != "exec":
             status = session.status()
+            if args.action == "up":
+                status["action"] = "created" if created else "resumed"
             if getattr(args, "json", False):
                 print(json.dumps(status))
             else:
+                if args.action == "up":
+                    print(("Created" if created else "Resumed") + " session " + session.name)
                 print(f"Session {session.name} in {session.root}")
-                print("Relay", "running" if status["relay"] else "stopped")
+                print("Relay", status["relay"]["kind"], "running" if status["relay"]["running"] else "stopped")
                 if status["database"]:
                     print("Database", status["database"])
                 for row in status["nodes"]:
-                    print(row["name"], row["role"], "running" if row["running"] else "stopped", sep="\t")
+                    print(row["name"], row["role"], "ready" if row["ready"] else "running" if row["running"] else "stopped",
+                          row["socket"], sep="\t")
             return
     os.umask(original_umask)
     os.execvpe(command[0], command, env)

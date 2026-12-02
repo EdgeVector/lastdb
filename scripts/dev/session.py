@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import hashlib
 import re
+import shutil
 import tempfile
 import sys
 
@@ -151,11 +152,47 @@ class Session:
         self.state["database"] = database
         self.persist()
 
+    def node_report(self, name, role):
+        """Paths and build come from the running build's own `lastdb status --json`."""
+        home = self.home(name)
+        env = {key: value for key, value in os.environ.items() if not key.startswith(("LASTDB_", "FOLDDB_"))}
+        result = subprocess.run([str(self.cli), "--data-dir", str(home), "status", "--json", "--timeout", "10"],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env,
+                                timeout=60, check=False)
+        try:
+            report = json.loads(result.stdout)
+        except ValueError:
+            raise RuntimeError(f"lastdb status gave no report for {name}") from None
+        # A stopped node exits 1 but still prints its paths.
+        running = owned_process(home) is not None
+        default = next((row["id"] for row in (report.get("databases") or {}).get("all", []) if row.get("default")), None)
+        return {"name": name, "role": role, "home": report["home"], "socket": report["socket"],
+                "app_socket": report["app_socket"], "database": self.state["database"] or default,
+                "default_database": default, "running": running,
+                "ready": running and bool(report.get("running")), "build": report.get("daemon_build")}
+
+    def relay_report(self):
+        port = self.state.get("port")
+        return {"kind": "local", "url": f"http://127.0.0.1:{port}" if port else None,
+                "running": owned_process(self.root / "relay") is not None}
+
     def status(self):
-        rows = []
-        for name, role in self.state["nodes"].items():
-            home = self.home(name)
-            rows.append({"name": name, "role": role,
-                         "running": owned_process(home) is not None and ready_node(home)})
-        return {"session": self.name, "directory": str(self.root), "database": self.state["database"],
-                "relay": owned_process(self.root / "relay") is not None, "nodes": rows}
+        rows = [self.node_report(name, role) for name, role in self.state["nodes"].items()]
+        return {"session": self.name, "directory": str(self.root), "preset": self.state["preset"],
+                "database": self.state["database"], "relay": self.relay_report(), "nodes": rows}
+
+    def stop_all(self):
+        for name in reversed(list(self.state.get("nodes", {}))):
+            stop_process(self.home(name))
+        stop_process(self.root / "relay")
+
+    def delete(self):
+        """Remove the session directory this command created, and nothing else."""
+        sessions = Path.home().resolve() / ".local/state/lastdb/sessions"
+        root = self.root
+        if root.parent != sessions or not re.fullmatch(r"[0-9a-f]{16}", root.name) or root.is_symlink():
+            raise ValueError(f"refusing to delete {root}: not a session directory")
+        if not self.state and any(entry.name != "lock" for entry in root.iterdir()):
+            raise ValueError(f"refusing to delete {root}: it holds files that no session recorded")
+        self.stop_all()
+        shutil.rmtree(root)
