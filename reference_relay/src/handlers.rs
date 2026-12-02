@@ -254,7 +254,7 @@ fn json_bytes<T: Serialize>(value: &T) -> ApiResult<usize> {
 /// Decode a request body whose signature was already verified. Its size is bound by
 /// `PLATFORM_PAYLOAD_MAX_BYTES`, which the server applies to every request.
 pub(crate) fn parse_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> ApiResult<T> {
-    serde_json::from_slice(body).map_err(|_| ApiError::invalid(error_fields::BODY))
+    serde_json::from_slice(body).map_err(|_| ApiError::invalid("body"))
 }
 
 /// Parse an already-authenticated request body as `E::Request` and check that the signed
