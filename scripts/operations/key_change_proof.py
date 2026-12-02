@@ -85,12 +85,35 @@ def row(n):
                  "bucket": f"b{n % BUCKETS}"}
 
 
+class KeyFilling(RuntimeError):
+    """A read refused because its key is still filling after the node's wait."""
+
+
+REFUSALS = []
+
+
+def page_of(node, read):
+    """One read. A refusal for a fill must carry the code `key_filling` and keep its message."""
+    page = v1.read_items(node, [read], strict=False)[0]
+    error = page.get("error") if isinstance(page, dict) else None
+    if error:
+        filling = "alternate key filling" in str(error.get("message"))
+        require(not filling or error.get("code") == "key_filling",
+                f"the refusal for a key that is filling has no code `key_filling`: {error!r}")
+        if error.get("code") == "key_filling":
+            require(filling, f"the code `key_filling` came without its message: {error!r}")
+            REFUSALS.append(error)
+            raise KeyFilling(f"item 0: {error}")
+        raise RuntimeError(f"/v1/read item 0: {error}")
+    return page
+
+
 def through(node, via, hash_value):
     """Every key under one value through one alternate key, in order, 1000 to a page."""
     found, cursor = [], None
     while True:
         read = v1.range_read(SCHEMA, {"hash": hash_value}, via=via, limit=1000, cursor=cursor)
-        page = v1.read_items(node, [read])[0]
+        page = page_of(node, read)
         found.extend(item["key"]["hash"] for item in page["records"])
         cursor = page.get("next_cursor")
         if cursor is None:
@@ -150,8 +173,8 @@ def answered(node, via, value):
     while True:
         try:
             return through(node, via, value)
-        except RuntimeError as error:
-            if "alternate key filling" not in str(error) or time.monotonic() > deadline:
+        except KeyFilling:
+            if time.monotonic() > deadline:
                 raise
 
 
@@ -283,7 +306,8 @@ def main():
         f"key answered in {gained['other_ms']} ms meanwhile. After a change of `order_by` the node was killed "
         f"with the fill at {killed['killed_at']} of {killed['total']} records; it resumed and finished. A removed "
         "mark is refused as an undeclared key. After every case the index check was clean and the "
-        f"store had no key work left; at the end {report['rows']} rows for {report['records']} records.\n")
+        f"store had no key work left; at the end {report['rows']} rows for {report['records']} records. "
+        f"Reads refused because a key was still filling: {len(REFUSALS)}, each with the code `key_filling`.\n")
     print("Key change proof passed", flush=True)
 
 

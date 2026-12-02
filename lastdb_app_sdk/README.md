@@ -246,6 +246,12 @@ from `{ "error": { "code", "message" } }`. A refusal that names one mutation
 also sets `index`. A write whose condition failed also sets `reason`:
 `exists`, `absent`, or `revision`.
 
+A read through an alternate key that the node is still filling waits up to
+10 seconds and is then refused with the code `key_filling` (`KEY_FILLING_CODE`).
+`isKeyFilling(failure)` is true for that refusal, whether it is a thrown
+`AppApiError` or one failed item of a `read()` list (`{ error: { code } }`).
+Read again; do not match the message text.
+
 ```ts
 const [page] = await db.read([
   { schema: 'notes/Note', key: { hash: 'n1', range: null } },

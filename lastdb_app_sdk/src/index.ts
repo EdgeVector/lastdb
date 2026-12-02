@@ -9,7 +9,7 @@
 export { connect, LastDbClient, ownerClient } from './client.js';
 export type { LastDbClientOptions, OwnerClientOptions } from './client.js';
 
-export { AppApiError } from './appApi.js';
+export { AppApiError, isKeyFilling, KEY_FILLING_CODE } from './appApi.js';
 export type { AppRegistration, DatabasesReplyFor } from './appApi.js';
 export type {
   ChangeEntry,
