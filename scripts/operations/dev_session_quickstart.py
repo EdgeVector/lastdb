@@ -1,5 +1,6 @@
 """Run the documented starter through a signed local registry install in CI."""
 
+import argparse
 import base64
 from datetime import datetime, timezone
 import hashlib
@@ -82,10 +83,9 @@ def json_bytes(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
 
-def local_catalog(directory, listing):
+def local_catalog(directory, listing, catalog):
     entry = {key: value for key, value in listing.items() if key != "description"}
     publisher = Ed25519PrivateKey.generate()
-    catalog = Ed25519PrivateKey.generate()
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     entry.update(publisher_sig=encode(publisher.sign(json_bytes(entry))),
                  publisher_key=encode(publisher.public_key().public_bytes_raw()),
@@ -102,7 +102,6 @@ def local_catalog(directory, listing):
         "alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
         "payload_sha256": digest, "sig": encode(catalog.sign(digest.encode("ascii"))),
     }))
-    return encode(public)
 
 
 def preview(source, rev):
@@ -122,13 +121,13 @@ def preview(source, rev):
     return report["listing"]
 
 
-def install_and_open(source, rev, index, trust):
+def install_and_open(source, rev, index):
     prefix = ["lastdb", "dev", "--session", "registry-proof"]
     run(source, *prefix, "up")
     try:
         exec_node = [*prefix, "exec", "owner", "--", "lastdb", "app"]
-        run(source, *exec_node, "install", APP, "--channel", "next", "--index", str(index),
-            "--trust-key", trust, "--accept-install", "--json")
+        run(source, *exec_node, "install", APP, "--env", "prod", "--channel", "next",
+            "--index", str(index), "--accept-install", "--json")
         status = json.loads(run(source, *exec_node, "status", APP, "--check", "--json"))
         require(status[0]["installed_release"] == rev, "the installed commit differs from the dry run")
         reopened = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB")
@@ -137,7 +136,7 @@ def install_and_open(source, rev, index, trust):
         run(source, *prefix, "down", "--delete")
 
 
-def proof(directory):
+def proof(directory, catalog):
     source = directory / APP
     (commands,) = guide_block("## Create an app and write a record", "sh", 1)
     try:
@@ -149,11 +148,11 @@ def proof(directory):
         rev = commit(source)
         listing = preview(source, rev)
         index = directory / "index"
-        trust = local_catalog(index, listing)
+        local_catalog(index, listing, catalog)
         # Map only the generated app's declared HTTPS origin to its local Git
         # checkout. The installer still clones, verifies the SHA and runs the plan.
         run(directory, "git", "config", "--global", f"url.{source.as_uri()}.insteadOf", ORIGIN)
-        install_and_open(source, rev, index, trust)
+        install_and_open(source, rev, index)
         print(f"Quickstart created, edited, checked, previewed and installed {APP} at {rev}.")
         print("The signed local registry install ran the app and read back its title and text.")
     finally:
@@ -161,10 +160,30 @@ def proof(directory):
             run(source, "lastdb", "dev", "down", "--delete")
 
 
+def configure_catalog(environments, key_file):
+    """Pin an ephemeral public key in the CI-only build's registry configuration."""
+    catalog = Ed25519PrivateKey.generate()
+    with os.fdopen(os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+        stream.write(catalog.private_bytes_raw())
+    config = json.loads(environments.read_text())
+    config["environments"]["prod"]["registry_list_key"] = encode(catalog.public_key().public_bytes_raw())
+    environments.write_text(json.dumps(config, indent=2) + "\n")
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Run the developer quickstart operation in GitHub Actions.")
-    cli = Path(sys.argv[1]).resolve(strict=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--catalog-key", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--configure", type=Path, metavar="ENVIRONMENTS")
+    mode.add_argument("--cli", type=Path)
+    args = parser.parse_args()
+    if args.configure:
+        configure_catalog(args.configure, args.catalog_key)
+        return
+    cli = args.cli.resolve(strict=True)
+    catalog = Ed25519PrivateKey.from_private_bytes(args.catalog_key.read_bytes())
     # The session app and owner sockets must fit macOS's Unix socket path limit.
     with tempfile.TemporaryDirectory(prefix="ldb-", dir="/tmp") as temporary:
         directory = Path(temporary).resolve()
@@ -174,7 +193,7 @@ def main():
         (launchers / "lastdb").symlink_to(cli)
         os.environ.update(HOME=str(home), GIT_CONFIG_GLOBAL=str(home / ".gitconfig"), GIT_CONFIG_NOSYSTEM="1",
                           PATH=str(cli.parent) + os.pathsep + os.environ["PATH"])
-        proof(directory)
+        proof(directory, catalog)
 
 
 if __name__ == "__main__":
