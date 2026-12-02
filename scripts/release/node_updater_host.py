@@ -108,7 +108,22 @@ class Host:
         self.home.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LASTDB", "FOLD", "EXEMEM"))}
         self.env.update(LASTDB_HOME=str(self.home), LASTDB_ENV="dev", RUST_LOG="off")
-        self.sock = self.home / "folddb.sock"
+        self.sock = self.home / "folddb.sock"  # the current layout; `locate_socket` asks the build instead
+
+    def locate_socket(self, folder):
+        """The owner socket of the build in `folder`, as that build reports it in `lastdb status --json`.
+
+        The path depends on the home layout of the build, so it is never built by hand.
+        """
+        done = subprocess.run([str(folder / "lastdb"), "status", "--json"], env=self.env, capture_output=True,
+                              text=True, timeout=120, check=False)
+        try:
+            socket_path = json.loads(done.stdout).get("socket")
+        except ValueError:
+            socket_path = None
+        require(socket_path, f"{folder}/lastdb status --json (exit {done.returncode}) names no socket: {done.stdout[:200]!r}")
+        self.sock = Path(socket_path)
+        return self.sock
 
     def manager(self, *args):
         return subprocess.run(args, capture_output=True, text=True, timeout=120, check=False)
