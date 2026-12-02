@@ -59,7 +59,9 @@ impl Retry {
     fn wait(self, run: u32, error: &crate::Error) -> Duration {
         match error.api().and_then(|api| api.retry_after) {
             Some(seconds) => Duration::from_secs(seconds).min(MAX_RETRY_AFTER),
-            None => self.delay * 2u32.pow(run.saturating_sub(1).min(3)),
+            None => self
+                .delay
+                .saturating_mul(1u32 << run.saturating_sub(1).min(3)),
         }
     }
 }
