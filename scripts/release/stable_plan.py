@@ -119,7 +119,20 @@ def source_for(node, plan, app, output, environment, cli):
     return source, False
 
 
+def install_candidate_launcher(node):
+    """Give the isolated HOME the exact verified candidate CLI used by this proof."""
+    candidate = (node.binaries / "lastdb").resolve(strict=True)
+    if not candidate.is_file() or not os.access(candidate, os.X_OK):
+        raise ValueError("The packaged candidate launcher is not an executable file")
+    launcher = Path(node.environment["HOME"]) / ".local/bin/lastdb"
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    if launcher.exists() or launcher.is_symlink():
+        raise ValueError("The isolated HOME already has a LastDB launcher")
+    launcher.symlink_to(candidate)
+
+
 def prove_apps(node, plan, output, declare=True):
+    install_candidate_launcher(node)
     observed = node.call("/api/version")
     environment = {**os.environ, **node.environment,
                    "PATH": os.pathsep.join((str(node.binaries), str(node.root / "os-home/.local/bin"), os.environ["PATH"])),
