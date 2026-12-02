@@ -121,7 +121,9 @@ jobs:
   proof:
     name: Updater proof (${{ matrix.target }})
     needs: plan
-    if: needs.plan.outputs.targets != '[]'
+    # `!cancelled()`: with proof_only the DEV listing job is skipped, and a skip would otherwise
+    # reach this job through plan.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.targets != '[]' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     permissions:
