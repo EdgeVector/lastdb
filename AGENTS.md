@@ -130,7 +130,8 @@ notarized bundle on a macOS arm64 runner.
 
 This authorizes the release smoke test and app compatibility operations in
 `.github/workflows/stable-release.yml`, `.github/workflows/app-install-smoke.yml`,
-`scripts/release/stable_plan.py`, `scripts/release/stable_publish.py`,
+`scripts/release/stable_plan.py`, `scripts/release/stable_plan_apps.py`,
+`scripts/release/stable_publish.py`,
 `scripts/release/nightly_package.py`, and its packaged-program helper
 `scripts/release/nightly_probe.py`. They use only fresh generated CI homes and public packaged
 programs.
@@ -158,6 +159,23 @@ can still publish over one of those listings with the owner key. That rule is
 `authorized_transition` in
 `lastdb_node/src/bin/lastdb/app_registry_index/transition.rs`, and the pinned CI
 publisher keys stay in `lastdb_node/environments.json`.
+
+### Scoped extension: app dependencies rank proof (Tom, 2026-12-01)
+
+Tom approved ranking from signed app manifests only and required: no unit
+tests; proof is an operations proof script run against Exemem DEV with
+synthetic data, under the existing proof scripts, that publishes a throwaway
+app with dependencies to DEV next and verifies the signed rank file.
+
+This authorizes only:
+
+- `scripts/operations/app_dependencies_rank_proof.py`
+- `scripts/operations/app_dependencies_rank_http.py`
+
+Fresh generated homes and synthetic DEV listings only. No primary data.
+No unit tests. Keep every other test target retired. This does not add a
+recurring CI workflow; run the script with the standing DEV node identity
+seed on stdin when a proof of the publish/rank path is needed.
 
 ### Scoped extension: signed snapshot round trip — RETIRED (cloud API v3)
 

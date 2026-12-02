@@ -2,6 +2,7 @@
 //! schema advice for LastDB apps (consumed by EdgeVector/schema-advisor).
 
 pub mod advice;
+pub mod ranking;
 
 use schema_types::FieldValueType;
 use serde::{Deserialize, Serialize};
@@ -155,6 +156,12 @@ impl SchemaServiceState {
     #[must_use]
     pub const fn canonical_vocabulary(&self) -> &Value {
         &self.vocabulary_json
+    }
+
+    /// Canonical field names in the built-in vocabulary.
+    #[must_use]
+    pub fn canonical_field_names(&self) -> std::collections::HashSet<&str> {
+        self.canonical_fields.keys().map(String::as_str).collect()
     }
 }
 

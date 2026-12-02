@@ -5,14 +5,18 @@
 //! matches, names that mean something else here, near names, name policy
 //! problems, missing types, and usual classifications.
 
+use crate::ranking::RankLinks;
 use crate::DataClassification;
-use schema_types::{DeclarativeSchemaDefinition, FieldValueType};
+use schema_types::FieldValueType;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
+mod catalog;
 mod findings;
 mod matching;
+
+pub use catalog::CatalogSchema;
 
 /// Maximum fields one draft may name before advice refuses it.
 const MAX_ADVICE_FIELDS: usize = 512;
@@ -35,6 +39,8 @@ pub enum AdviceKind {
     MissingType,
     SuggestedClassification,
     SimilarSchema,
+    /// A widely used non-canonical name; never auto-promoted.
+    PromotionCandidate,
 }
 
 /// Signed registry listing behind a catalog suggestion.
@@ -62,6 +68,12 @@ pub struct AdviceEvidence {
     pub suggested_classification: Option<DataClassification>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema: Option<SchemaProvenance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank_score: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank_links: Option<RankLinks>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank_apps: Option<Vec<String>>,
 }
 
 /// One suggestion. No finding blocks anything.
@@ -77,135 +89,6 @@ pub struct AdviceFinding {
 #[derive(Debug, Serialize)]
 pub struct SchemaAdviceResponse {
     pub findings: Vec<AdviceFinding>,
-}
-
-/// One normalized definition from a publisher schema push, with the listing that push was checked against.
-pub struct CatalogSchema<'a> {
-    pub definition: &'a DeclarativeSchemaDefinition,
-    pub app_id: &'a str,
-    pub source: &'a str,
-    pub sha: &'a str,
-    pub channel: &'a str,
-    pub api_version: u32,
-}
-
-impl SchemaAdviceResponse {
-    /// Add up to three schema examples using distinctly named matching fields.
-    pub fn add_catalog_examples<'a>(
-        &mut self,
-        request: &SchemaAdviceRequest,
-        catalog: impl IntoIterator<Item = CatalogSchema<'a>>,
-    ) {
-        let Ok(draft) = draft(&request.schema) else {
-            return;
-        };
-        let fields: BTreeSet<_> = draft.fields.iter().map(String::as_str).collect();
-        if fields.len() < 2 {
-            return;
-        }
-        let normalized: Vec<_> = fields
-            .iter()
-            .map(|&field| (field, matching::field_name(field)))
-            .collect();
-
-        let mut matches = Vec::new();
-        for row in catalog {
-            if request.app_id.as_deref() == Some(row.app_id) {
-                continue;
-            }
-            let Some(id) = row.definition.identity_hash.as_deref() else {
-                continue;
-            };
-            let candidate: BTreeSet<_> = row
-                .definition
-                .fields
-                .iter()
-                .flatten()
-                .map(String::as_str)
-                .collect();
-            let shared = shared_fields(&draft, &normalized, &candidate, row.definition);
-            if shared >= 2 && shared * 2 >= fields.len() {
-                let score = shared * 1024 / (fields.len() + candidate.len() - shared);
-                matches.push((score, shared, id, row));
-            }
-        }
-        matches.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then_with(|| b.1.cmp(&a.1))
-                .then_with(|| (&a.3.definition.name, a.2).cmp(&(&b.3.definition.name, b.2)))
-        });
-        let mut seen = HashSet::new();
-        self.findings.extend(
-            matches
-                .into_iter()
-                .filter(|(_, _, id, row)| seen.insert((*id, row.definition.name.as_str())))
-                .take(3)
-                .map(|(_, shared, id, row)| similar_finding(&row, id, shared, fields.len())),
-        );
-    }
-}
-
-fn shared_fields(
-    draft: &Draft,
-    fields: &[(&str, matching::FieldName)],
-    candidate: &BTreeSet<&str>,
-    definition: &DeclarativeSchemaDefinition,
-) -> usize {
-    let mut by_name = BTreeMap::<_, Vec<_>>::new();
-    for &field in candidate {
-        by_name
-            .entry(matching::field_name(field).normalized)
-            .or_default()
-            .push(field);
-    }
-    let mut matched = BTreeSet::new();
-    for (field, name) in fields {
-        let Some(candidates) = by_name.get(name.normalized.as_str()) else {
-            continue;
-        };
-        let agrees = candidates.iter().any(|&other| {
-            draft
-                .types
-                .get(*field)
-                .is_none_or(|expected| definition.field_types.get(other) == Some(expected))
-                && matching::descriptions_compatible(
-                    draft.descriptions.get(*field).map(String::as_str),
-                    definition.field_descriptions.get(other).map(String::as_str),
-                )
-        });
-        if agrees {
-            matched.insert(name.normalized.as_str());
-        }
-    }
-    matched.len()
-}
-
-fn similar_finding(
-    row: &CatalogSchema<'_>,
-    id: &str,
-    shared: usize,
-    total: usize,
-) -> AdviceFinding {
-    AdviceFinding {
-        kind: AdviceKind::SimilarSchema,
-        field: None,
-        message: format!(
-            "`{}` from `{}` matches {shared} of {total} draft fields.",
-            row.definition.name, row.app_id
-        ),
-        evidence: AdviceEvidence {
-            schema: Some(SchemaProvenance {
-                app_id: row.app_id.to_owned(),
-                schema_name: row.definition.name.clone(),
-                identity_hash: id.to_owned(),
-                source: row.source.to_owned(),
-                sha: row.sha.to_owned(),
-                channel: row.channel.to_owned(),
-                api_version: row.api_version,
-            }),
-            ..AdviceEvidence::default()
-        },
-    }
 }
 
 struct Draft {

@@ -208,6 +208,12 @@ on the public list, without storing raw private URLs in install receipts. Run
 `lastdb app show <app>` (or `--save` to omit the raw URL) to inspect an owned app
 and its list location.
 
+Every manifest must declare `dependencies`: a list of app ids this app depends
+on (empty when there are none). Publish copies that list into the signed body.
+A missing field, a self-reference, or a repeated id is an error at prepare and
+publish time. The registry ranks public apps from these signed dependencies
+(and from access) and publishes `v1/rank/{channel}/api/1.json`.
+
 Write each schema field once. In `schemas`, `fields` is an object from the
 field name to an object with a required `type` and optional `description`,
 `classifications`, `interest_category`, `version`, `declaration`, and `hash`.
