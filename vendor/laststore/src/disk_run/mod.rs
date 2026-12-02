@@ -216,9 +216,10 @@ pub(crate) mod footer {
         at: &mut usize,
         max: u64,
     ) -> Result<(Vec<BlockRef>, u64)> {
-        let mut refs: Vec<BlockRef> = try_vec(get_len(b, at, MAX_INDEX_ENTRIES)?)?;
-        let count = refs.capacity();
-        let sz = count
+        let count = get_len(b, at, MAX_INDEX_ENTRIES)?;
+        let mut refs: Vec<BlockRef> = try_vec(count)?;
+        let sz = refs
+            .capacity()
             .checked_mul(std::mem::size_of::<BlockRef>())
             .ok_or(Error::ReadBudgetExceeded)?;
         let mut used = admit(admit(0, b.len(), max)?, sz, max)?;

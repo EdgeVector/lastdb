@@ -226,12 +226,14 @@ impl SchemaCore {
         }
         let name = schema.name.clone();
         self.db_ops.schemas().store_schema(&name, &schema).await?;
+        let records = self.db_ops.records();
         if let Some(stored) = &existing {
             // Every alternate key this update adds, changes or removes gets a
             // work row in this transaction; the worker of the store fills or
             // removes its entries (`key_work`).
-            let records = self.db_ops.records();
             records.stage_key_changes(stored, &schema).await?;
+        } else {
+            records.clear_declared_removals(&schema).await?;
         }
         let state = if refresh {
             match self.db_ops.schemas().get_schema_state(&name).await? {

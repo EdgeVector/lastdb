@@ -25,8 +25,7 @@ impl SchemaCore {
             return Ok(KeyWorkStep::Idle);
         };
         if !work.is_fill() {
-            records.remove_step(&work).await?;
-            return Ok(KeyWorkStep::Worked);
+            return self.remove_key_work(&work).await;
         }
         let current = self
             .schema_and_state(&work.schema)?
@@ -38,6 +37,33 @@ impl SchemaCore {
             return Ok(KeyWorkStep::Worked);
         }
         self.drop_stale_fill(&work).await
+    }
+
+    /// Execute one removal step unless the stored schema now declares this key
+    /// under the same id (for example, after a drop and recreate in an older snapshot).
+    async fn remove_key_work(&self, work: &KeyWork) -> Result<KeyWorkStep, SchemaError> {
+        let schemas = self.db_ops.schemas();
+        let still_declared = transaction::scope(self.db_ops.native_runtime(), async {
+            let stored = schemas.get_schema(&work.schema).await?;
+            let blocked =
+                schemas.get_schema_state(&work.schema).await? == Some(SchemaState::Blocked);
+            if !blocked && stored.is_some_and(|schema| RecordStore::declares(&schema, work)) {
+                tracing::info!(
+                    target: "fold_node::database",
+                    schema = %work.schema, alternate_key = %work.name,
+                    "the removal of an alternate key is dropped: the schema declares the key"
+                );
+                self.db_ops.records().replace_key_work(work, None).await?;
+                return Ok::<_, SchemaError>(true);
+            }
+            Ok(false)
+        })
+        .await?;
+        if still_declared {
+            return Ok(KeyWorkStep::Worked);
+        }
+        self.db_ops.records().remove_step(work).await?;
+        Ok(KeyWorkStep::Worked)
     }
 
     /// The catalog does not declare the key of this fill. Delete the row when

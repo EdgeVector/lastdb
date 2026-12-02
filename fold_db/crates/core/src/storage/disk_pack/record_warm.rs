@@ -92,15 +92,18 @@ impl PackRuntime {
         read: &WarmRecordRead,
         records: Vec<(usize, Arc<StoredRecord>, usize)>,
     ) {
-        if !records.is_empty()
-            && self.view.read().expect("native record warm view").revision == read.revision
-        {
-            let items = records
-                .into_iter()
-                .map(|(at, rec, bytes)| (read.coordinates[at].clone(), rec, bytes))
-                .collect();
-            unpoison(&self.core).admit_records(items);
+        if records.is_empty() {
+            return;
         }
+        let view = self.view.read().expect("native record warm view");
+        if view.revision != read.revision {
+            return;
+        }
+        let items = records
+            .into_iter()
+            .map(|(at, rec, bytes)| (read.coordinates[at].clone(), rec, bytes))
+            .collect();
+        unpoison(&self.core).admit_records(items);
     }
 
     pub(crate) fn stage_written_records(&self, records: Vec<WrittenRecord>) {

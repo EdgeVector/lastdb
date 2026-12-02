@@ -281,17 +281,27 @@ fn record_charge(coord: &RecordCoordinate, record: &StoredRecord) -> usize {
         .saturating_mul(ROUND)
 }
 
-fn json_heap_bytes(value: &Value) -> usize {
-    match value {
-        Value::Null | Value::Bool(_) | Value::Number(_) => 0,
-        Value::String(s) => s.capacity(),
-        Value::Array(a) => {
-            a.capacity() * std::mem::size_of::<Value>()
-                + a.iter().map(json_heap_bytes).sum::<usize>()
+fn json_heap_bytes(root: &Value) -> usize {
+    let mut total = 0usize;
+    let mut stack = vec![root];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+            Value::String(s) => total = total.saturating_add(s.capacity()),
+            Value::Array(a) => {
+                total =
+                    total.saturating_add(a.capacity().saturating_mul(std::mem::size_of::<Value>()));
+                stack.extend(a);
+            }
+            Value::Object(m) => {
+                for (k, v) in m {
+                    total = total
+                        .saturating_add(JSON_MAP_ENTRY)
+                        .saturating_add(k.capacity());
+                    stack.push(v);
+                }
+            }
         }
-        Value::Object(m) => m
-            .iter()
-            .map(|(k, v)| JSON_MAP_ENTRY + k.capacity() + json_heap_bytes(v))
-            .sum(),
     }
+    total
 }
