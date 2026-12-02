@@ -86,3 +86,15 @@ jobs:
           category: /language:${{ matrix.language }}
           output: ${{ runner.temp }}/codeql-results
 
+  notify:
+    name: Notify on failure
+    needs: [analyze]
+    if: always() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/notify-scheduled-failure.yml
+    with:
+      workflow_file: codeql.yml
+      job_results: ${{ needs.analyze.result }}
+

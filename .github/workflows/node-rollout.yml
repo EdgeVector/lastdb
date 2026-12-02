@@ -47,3 +47,15 @@ jobs:
         env:
           ENV_NAME: ${{ matrix.env }}
         run: python3 scripts/release/node_list.py advance --env "$ENV_NAME"
+
+  notify:
+    name: Notify on failure
+    needs: [advance]
+    if: always() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/notify-scheduled-failure.yml
+    with:
+      workflow_file: node-rollout.yml
+      job_results: ${{ needs.advance.result }}
