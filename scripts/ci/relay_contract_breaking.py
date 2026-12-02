@@ -25,18 +25,14 @@ import tempfile
 from pathlib import Path
 
 CONTRACT = "contracts/snapshots/exemem-relay.openapi.json"
-LEGACY_CONTRACT = "docs/designs/relay-protocol.openapi.json"
 GENERATED_MARK = "Generated from the relay_protocol crate"
 
 
 def base_file(base: str) -> str | None:
-    for path in (CONTRACT, LEGACY_CONTRACT):
-        shown = subprocess.run(
-            ["git", "show", f"{base}:{path}"], capture_output=True, text=True, check=False
-        )
-        if shown.returncode == 0:
-            return shown.stdout
-    return None
+    shown = subprocess.run(
+        ["git", "show", f"{base}:{CONTRACT}"], capture_output=True, text=True, check=False
+    )
+    return shown.stdout if shown.returncode == 0 else None
 
 
 def revision_of(document: dict) -> tuple[str, int] | None:
