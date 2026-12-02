@@ -8,6 +8,8 @@ const SCRIPT: &str = concat!(
     "\n",
     include_str!("../../../../scripts/dev/session.py"),
     "\n",
+    include_str!("../../../../scripts/dev/scaffold.py"),
+    "\n",
     include_str!("../../../../scripts/dev/cli.py"),
 );
 
