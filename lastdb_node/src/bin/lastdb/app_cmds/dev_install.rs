@@ -9,7 +9,7 @@ use super::interface_publish::{declared_access, listed_schemas};
 use super::*;
 use serde_json::{json, Value};
 
-pub(super) fn install(home: &Path, dir: &Path) -> Result<(), String> {
+pub(super) fn install(home: &Path, dir: &Path, plan: bool) -> Result<(), String> {
     if std::env::var("LASTDB_DEV_ACTIVE").as_deref() != Ok("1") {
         return Err(
             "install from a checkout works only on a node of a lastdb dev session; start the command with lastdb dev exec"
@@ -33,6 +33,10 @@ pub(super) fn install(home: &Path, dir: &Path) -> Result<(), String> {
     let listed = listed_schemas(&manifest, app_id)?;
     let access: app_identity_crypto::Access =
         serde_json::from_value(declared_access(&listed, declared)?).map_err(|e| e.to_string())?;
+    if plan {
+        print_pretty_json(&registry::local_install_plan(dir, app_id)?);
+        return Ok(());
+    }
     registry::place_manifest_schemas(dir, app_id, home, &access)?;
     registry::register_access(home, app_id, &access)?;
     let data = host::app_root(app_id)?.join("data");

@@ -115,6 +115,52 @@ def app_proof(dev, cli, status, parent):
     check(outside.returncode != 0, "dev-install ran outside a dev session")
 
 
+def dev_check_proof(cli, parent):
+    """The single command prepares a checkout, probes its grants and tears down."""
+    directory = checkout(parent, "checkproof", "Note")
+    manifest = directory / "lastdb-app.json"
+    declaration = json.loads(manifest.read_text())
+    (directory / "launcher").write_text("#!/bin/sh\nexit 0\n")
+    prepare = {"argv": [sys.executable, "-c",
+                        "from pathlib import Path; Path('prepared').touch(); raise SystemExit(3)"],
+               "accept_exit": [3]}
+    probe = {"argv": [sys.executable, str(Path(__file__).resolve()), "check-app"]}
+    declaration["install"] = {"prepare": [prepare], "probe": [probe],
+                              "links": [{"source": "launcher", "command": "checkproof"}]}
+
+    def run():
+        manifest.write_text(json.dumps(declaration))
+        command = subprocess.run([cli, "dev", "check", "--json"], cwd=directory,
+                                 stdout=subprocess.PIPE, text=True, timeout=180)
+        return command.returncode, json.loads(command.stdout)
+
+    status, report = run()
+    check(status == 0 and report["ok"] and report["app"] == "checkproof", f"check failed: {report}")
+    check([row["stage"] for row in report["checks"]] == ["checkout", "node", "prepare", "install", "probe", "cleanup"],
+          f"check skipped a stage: {report}")
+    data = Path((directory / "checked-data").read_text())
+    check(not data.exists(), "check left app data after success")
+
+    probe["argv"] = [sys.executable, "-c", "print('probe stdout'); raise SystemExit(9)"]
+    status, report = run()
+    check(status != 0 and not report["ok"] and report["checks"][-2]["stage"] == "probe"
+          and report["checks"][-2]["status"] == "failed" and report["checks"][-1]["status"] == "passed",
+          f"check did not report probe failure and cleanup: {report}")
+    print("dev check --json prepares and probes as the app, names failures, and cleans up")
+
+
+def check_app_identity():
+    app, path = os.environ["LASTDB_APP"], os.environ["LASTDB_SOCKET_PATH"]
+    check(app == "checkproof" and Path(path).name == "apps.sock", "check used the wrong socket or app")
+    check(Path("prepared").is_file(), "probe ran before prepare")
+    data = Path(os.environ["LASTDB_APP_DATA"])
+    check(data.is_dir() and Path(os.environ["TMPDIR"]) == data / "tmp", "probe data paths are incorrect")
+    item = {"schema": "checkproof/Note", "key": {"hash": "proof"}}
+    status, body = post(path, "/v1/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
+    check(not refused(status, body), f"probe could not use its installed grant: {status} {body}")
+    Path("checked-data").write_text(str(data))
+
+
 def post_install_proof(dev, cli, status, parent):
     """`lastdb app remove` refuses an app whose install ran post_install steps, and takes the owner's flag.
 
@@ -230,6 +276,7 @@ def main(cli):
         status = status_proof(dev)
         app_proof(dev, cli, status, Path(root))
         post_install_proof(dev, cli, status, Path(root))
+        dev_check_proof(cli, Path(root))
         directory = Path(status["directory"])
         dev("down")
         stopped = facts(dev, "status")
@@ -249,5 +296,7 @@ def main(cli):
 if __name__ == "__main__":
     if sys.argv[1] == "app":
         print(json.dumps(as_app(sys.argv[2], sys.argv[3])))
+    elif sys.argv[1] == "check-app":
+        check_app_identity()
     else:
         main(sys.argv[1])
