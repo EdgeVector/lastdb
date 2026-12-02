@@ -130,19 +130,13 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
         b"a file that no stored entry names after the snapshot",
     )
     .await?;
-    let manifest_dto = relay_protocol::SnapshotManifest {
-        version: None,
-        upload_id: "relay-probe-trim".to_owned(),
-        files: Vec::new(),
-    };
-    let manifest =
-        serde_json::to_vec(&manifest_dto).map_err(|e| format!("encode snapshot manifest: {e}"))?;
-    let manifest_digest = put_blob(&owner_client, &manifest).await?;
+    let (manifest_digest, manifest_bytes) =
+        put_empty_manifest(&owner_client, "relay-probe-trim").await?;
 
     // One owner snapshot names every writer's streams.
     let body = SnapshotBody {
         manifest_sha256: manifest_digest,
-        manifest_bytes: manifest.len() as u64,
+        manifest_bytes,
         through: vec![
             root.through(publisher)?,
             work_stream.through(publisher)?,
@@ -193,6 +187,18 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
         ));
     }
     Ok(())
+}
+
+async fn put_empty_manifest(client: &RelayClient, upload_id: &str) -> Result<(Hex32, u64), String> {
+    let manifest = relay_protocol::SnapshotManifest {
+        version: None,
+        upload_id: upload_id.to_owned(),
+        files: Vec::new(),
+    };
+    let bytes =
+        serde_json::to_vec(&manifest).map_err(|e| format!("encode snapshot manifest: {e}"))?;
+    let digest = put_blob(client, &bytes).await?;
+    Ok((digest, bytes.len() as u64))
 }
 
 /// A read of `stream` from sequence 1 after the trim must be 410 `trimmed`.
