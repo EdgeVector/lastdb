@@ -52,7 +52,10 @@ fn file_key(
 ) -> Result<(Zeroizing<[u8; 32]>, [u8; NONCE_SIZE]), FoldDbError> {
     let hash = hex_decode_array::<32>(sha256)
         .ok_or_else(|| crypto_err("the file hash is not 64 hex digits"))?;
-    let (mut key, mut nonce) = (Zeroizing::new([0u8; 32]), [0u8; NONCE_SIZE]);
+    let mut key = Zeroizing::new(hash);
+    let mut nonce: [u8; NONCE_SIZE] = hash[..NONCE_SIZE]
+        .try_into()
+        .map_err(|_| crypto_err("nonce length"))?;
     Hkdf::<Sha256>::new(Some(b"lastdb-file-blob-account-v2"), content_key)
         .expand(&[b"file-dek\0", hash.as_slice()].concat(), key.as_mut())
         .map_err(crypto_err)?;
