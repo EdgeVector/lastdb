@@ -136,7 +136,7 @@ async fn run_turn_and_pause(
     cached: &mut Option<(String, RelayClient)>,
 ) {
     let _ = wake::consume_wake(&host.home);
-    if !cached.as_ref().is_some_and(|(url, _)| url == base) {
+    if cached.as_ref().is_some_and(|(url, _)| url != base) {
         *cached = None;
     }
     if cached.is_none() {
