@@ -194,20 +194,20 @@ pub(crate) enum AppCommand {
     },
     /// Remove one installed app.
     ///
-    /// Drops the app's grant and deletes the command links this app installed,
-    /// every version directory, the current and previous links, and the install
-    /// receipt. Schemas and records stay. The app data folder stays unless
-    /// `--delete-data` is set. There is no flag that deletes schemas or records.
-    /// An app that is not installed is an error, except a later run that only
-    /// has a grant left to drop. If the node is not running, the files are still
-    /// removed and the command says the grant was not. Run it again when the
-    /// node is up. An app whose install ran `post_install` steps is refused:
-    /// the manifest has no uninstall step. Prints JSON.
+    /// Drops the app's grant and deletes its command links, version directories,
+    /// links and receipt. Schemas and records stay; the app data folder stays
+    /// unless `--delete-data` is set. A not installed app is an error, except a
+    /// later run that only has a grant left. If the node is not running, the
+    /// files go and the grant stays: run it again when the node is up. An app
+    /// whose install ran `post_install` steps is refused (no uninstall step):
+    /// stop what they started, then pass `--post-install-stopped`. Prints JSON.
     Remove {
         app_id: String,
         /// Also remove the app data folder. Schemas and records stay.
         #[arg(long)]
         delete_data: bool,
+        #[arg(long)]
+        post_install_stopped: bool,
         #[arg(long)]
         json: bool,
     },

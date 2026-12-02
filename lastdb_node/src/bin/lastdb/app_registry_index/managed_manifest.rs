@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command as ProcessCommand;
 
@@ -198,6 +200,33 @@ fn link_target(src: &Path, bin: &Path, link: &InstallLink, restricted: bool) -> 
     }
 }
 
+/// A restricted app enters through the installed `lastdb` launcher. Resolve it
+/// before writing a command link so a fresh home cannot receive a broken link.
+fn validate_launcher_target(bin: &Path) -> Result<(), String> {
+    let launcher = bin.join("lastdb");
+    let target = fs::canonicalize(&launcher).map_err(|error| {
+        format!(
+            "restricted app commands require an installed launcher at {}: {error}",
+            launcher.display()
+        )
+    })?;
+    let metadata = fs::metadata(&target).map_err(str_err)?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "restricted app launcher must resolve to a file: {}",
+            target.display()
+        ));
+    }
+    #[cfg(unix)]
+    if metadata.permissions().mode() & 0o111 == 0 {
+        return Err(format!(
+            "restricted app launcher is not executable: {}",
+            target.display()
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn install(
     root: &Path,
     plan: &InstallPlan,
@@ -207,6 +236,9 @@ pub(super) fn install(
     let (src, bin) = (root.join("current/source"), bin_root()?);
     validate_sources(&src, plan)?;
     fs::create_dir_all(&bin).map_err(str_err)?;
+    if restricted {
+        validate_launcher_target(&bin)?;
+    }
     for l in &plan.links {
         super::command_names::ensure_replaceable(&bin, root, &l.command, restricted, owned)?;
         flip(
@@ -220,6 +252,9 @@ pub(super) fn install(
 pub(super) fn verify(root: &Path, plan: &InstallPlan, restricted: bool) -> Result<(), String> {
     let (src, bin) = (root.join("current/source"), bin_root()?);
     validate_sources(&src, plan)?;
+    if restricted {
+        validate_launcher_target(&bin)?;
+    }
     for l in &plan.links {
         if fs::read_link(bin.join(&l.command)).map_err(str_err)?
             != link_target(&src, &bin, l, restricted)

@@ -44,6 +44,13 @@
 //! [`node_status`] and [`node_ops`] run `lastdb status --json` and `lastdb ops --json` and return
 //! the JSON. An app does not call a route of the owner socket, and does not look for that socket.
 //!
+//! # The node's schemas
+//!
+//! [`Client::list_schemas`] (and [`Client::list_schemas_in`] for a named database) lists the schemas
+//! the node holds, through the `schemas` action of `POST /v1/x/databases` on the app socket. It is
+//! the twin of `listSchemas()` in `@lastdb/app-sdk`. An app does not call `GET /api/schemas`: that
+//! route belongs to the owner socket.
+//!
 //! # Async programs
 //!
 //! Calls block. A tokio app keeps one small async facade over the client (one file) and runs
@@ -79,6 +86,7 @@ mod http;
 pub mod interface;
 mod node_cli;
 mod retry;
+mod schemas;
 mod wire;
 
 pub use api_version::{API_VERSION, MIN_SUPPORTED_API_VERSION};
@@ -88,6 +96,7 @@ pub use discover::socket_path;
 pub use error::{ApiError, Error, Result, BUSY_CODES, KEY_FILLING_CODE, SCHEMA_ABSENT_CODE};
 pub use node_cli::{node_ops, node_status};
 pub use retry::{fail_on_busy, retry_busy, retry_key_filling, Retry};
+pub use schemas::LoadedSchema;
 pub use wire::{
     Answer, ChangeEntry, Changes, ChangesReply, Key, KeysPage, Read, Record, RecordsPage, Write,
     Written,

@@ -258,7 +258,11 @@ pub(crate) async fn scope<T, E: From<StorageError>>(
                 row.body.as_ref()?.len(),
             ))
         });
-        require_final_record_sizes(data.max_body_bytes, rows)?;
+        require_final_record_sizes(
+            data.max_body_bytes,
+            crate::storage::disk_backup::accepted::is_replaying(&runtime),
+            rows,
+        )?;
     }
     let staged = Instant::now();
     if pending.is_empty()? {

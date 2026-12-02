@@ -523,9 +523,12 @@ jobs:
           base="$(jq -er '.index | select(startswith("https://"))' "$receipt")"
           api="$(jq -er '.listing.api_version' "$receipt")"
           path="$REGISTRY_CHANNEL/api/$api.json"
-          mkdir -p "$root/index/$REGISTRY_CHANNEL/api" "$root/user"
+          mkdir -p "$root/index/$REGISTRY_CHANNEL/api" "$root/user/.local/bin"
           curl -fsS --proto '=https' "$base/$path" -o "$root/index/$path"
           curl -fsS --proto '=https' "$base/$path.sig" -o "$root/index/$path.sig"
+          # Isolated HOME still needs the lastdb launcher: a restricted install
+          # refuses to write command links when ~/.local/bin/lastdb is missing.
+          ln -sf "$(command -v lastdb)" "$root/user/.local/bin/lastdb"
           export HOME="$root/user" LASTDB_APPS_ROOT="$root/apps" XDG_STATE_HOME="$root/install-state"
           lastdb app install brain --channel "$REGISTRY_CHANNEL" --index "$root/index" --accept-install --inactive --json > "$root/brain-install.json"
           channel=stable

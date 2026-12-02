@@ -143,9 +143,15 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         AppCommand::Remove {
             app_id,
             delete_data,
+            post_install_stopped,
             ..
         } => {
-            print_pretty_json(&registry::remove::remove(&app_id, &home, delete_data)?);
+            print_pretty_json(&registry::remove::remove(
+                &app_id,
+                &home,
+                delete_data,
+                post_install_stopped,
+            )?);
             Ok(())
         }
         AppCommand::Review(args) => {

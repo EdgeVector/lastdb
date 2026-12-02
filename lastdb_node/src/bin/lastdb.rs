@@ -89,10 +89,30 @@ pub(crate) fn write_new_private_file(out: &Path, bytes: &[u8], label: &str) -> R
         .map_err(|e| format!("cannot sync {label}: {e}"))
 }
 
+fn telemetry_home_from_args() -> Option<std::path::PathBuf> {
+    let mut args = std::env::args_os().skip(1);
+    let mut data_dir = None;
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--data-dir" {
+            data_dir = args.next().map(std::path::PathBuf::from);
+            break;
+        }
+        if let Some(raw) = arg.to_str().and_then(|s| s.strip_prefix("--data-dir=")) {
+            data_dir = Some(std::path::PathBuf::from(raw));
+            break;
+        }
+    }
+    lastdb_node::host::resolve_home(data_dir).ok()
+}
+
 fn main() {
     observability::set_service_name("lastdb");
+    let telemetry_home = telemetry_home_from_args();
     let _sentry =
-        match observability::layers::error::init_sentry_client(observability::FaultSurface::User) {
+        match observability::layers::error::init_user_sentry_client(telemetry_home.as_deref()) {
             Ok(guard) => guard,
             Err(error) => {
                 eprintln!("lastdb: {error}");

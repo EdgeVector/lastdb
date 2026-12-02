@@ -14,13 +14,15 @@ are generated from the node source.
 
 ## Install
 
+For a new app, start with [Build and publish a LastDB app](https://github.com/EdgeVector/lastdb/blob/main/docs/develop-app.md).
+For an existing app, install the pinned GitHub release tarball and commit the lockfile.
+
 ```bash
-npm install @lastdb/app-sdk   # after the first npm release; see the runbook for the tarball until then
+bun add https://github.com/EdgeVector/lastdb/releases/download/sdk-v0.26.0/lastdb-app-sdk-0.26.0.tgz
 ```
 
-The package is released by `.github/workflows/sdk-release.yml`; see `docs/runbooks/app-sdk-release.md`
-for the release steps and for what to use until the first npm version exists.
-To build a tarball yourself, run `npm ci`, `npm run build`, and `npm pack --ignore-scripts` in this directory.
+See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
+for how the package is built and released.
 
 ## Schema design
 
@@ -281,7 +283,11 @@ addresses the default database.
 - `databases(body, timeoutMs?)` posts one action to `POST /v1/x/databases`.
   The reply type follows `body.action`. The body is the owner route's JSON.
 
-Version 0.25.0 follows node API 52 and adds the code `schema_absent` (`SCHEMA_ABSENT_CODE`, `isSchemaAbsent()`) and
+Version 0.26.0 follows node API 52. The TypeScript SDK is unchanged. The Rust client crate gains
+`Client::list_schemas()` and `list_schemas_in(database)`, the twin of `listSchemas()`: they use the `schemas`
+action of `POST /v1/x/databases` on the app socket, so an app does not call `GET /api/schemas` or look for
+the owner socket.
+Version 0.25.0 followed node API 52 and added the code `schema_absent` (`SCHEMA_ABSENT_CODE`, `isSchemaAbsent()`) and
 `BUSY_CODES` with `isBusy()`. The Rust client crate gains `retry_busy`, `read_many`, `write_many`, `node_status` and `node_ops`.
 Version 0.24.0 followed node API 52: the `sharingMode` member of `CreateDatabaseRequest` and of `ListedDatabase`, the `spec` member of `ListedDatabase` and the type `DatabaseSpec` are removed.
 Version 0.23.0 followed node API 52: `bindDatabaseSpec()` is removed (a node keeps no sharing spec), and

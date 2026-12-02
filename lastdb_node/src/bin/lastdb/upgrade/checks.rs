@@ -216,7 +216,11 @@ fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
 /// error reading a marker is refused: the check is never skipped on a home that has one.
 pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageError> {
     let markers = collect_markers(home)?;
-    if markers.is_empty() {
+    let received = home
+        .join("received-databases")
+        .try_exists()
+        .map_err(|e| refused(format!("cannot inspect the old received databases: {e}")))?;
+    if markers.is_empty() && !received {
         return Ok(());
     }
     let out = procs::run(
@@ -234,6 +238,17 @@ pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageErro
         if out.stdout != have {
             return Err(refused(
                 "this build opens a different home format than this home holds. A release with a new home format is never an upgrade. Make the one-time copy: start the new build on a new home and copy the data across, as the upgrade documentation describes",
+            ));
+        }
+    }
+    // 0.23.62 wrote format 16 before the default store and its key moved.
+    // Equal format markers alone would let the updater stop a working home.
+    if out.stdout.starts_with(b"format=16\n") {
+        let interim_home = read_marker(&home.join("data").join(NODE_MARKER))?.is_some();
+        let target = procs::version_word(&dir.join("lastdbd")).map_err(StageError::Refused)?;
+        if received || interim_home || build_matches(&target, "0.23.62") {
+            return Err(refused(
+                "incompatible 0.23.62 home layout. Keep the working installation. Choose 0.23.63 or later for a unified home. For a 0.23.62 home, copy into a separate fresh home and verify the records and files before switching. See https://thelastdb.com/docs/upgrade",
             ));
         }
     }

@@ -1,0 +1,106 @@
+# Build and publish a LastDB app
+
+LastDB includes `lastdb dev`. It starts isolated nodes, installs the app's
+manifest, and launches the app with the same identity and access it gets from
+the App Registry. The SDK is the library the app uses to read and write data
+over that connection.
+
+## Create an app and write a record
+
+Install a [LastDB release](../README.md#install-on-an-apple-silicon-mac) with
+`lastdb dev init`, Python 3, and [Bun](https://bun.sh/) 1.2 or newer. Use Bun to
+resolve the SDK and commit the resulting `bun.lock` with the app.
+
+```sh
+lastdb dev init notes-demo
+cd notes-demo
+bun install
+lastdb dev up
+lastdb dev install owner .
+lastdb dev exec --as-app notes-demo owner -- ./bin/notes-demo roundtrip 'Hello LastDB'
+```
+
+The app prints `Hello LastDB` after reading back the exact record it created.
+The starter leaves the record in the session. `lastdb dev down` stops the
+session and keeps its data. Use `lastdb dev up` from the same checkout to
+resume it. Local development uses a loopback relay and needs no account.
+
+The app ID and permissions come from `lastdb-app.json`. Update the declared
+schema and the app code together, then rerun `lastdb dev install owner .`.
+`lastdb dev exec --as-app` supplies `LASTDB_APP`, `LASTDB_SOCKET_PATH` and
+`LASTDB_APP_DATA`. The starter connects with the supplied app ID and socket.
+Run the app on each LastDB release you intend to support. The round trip
+exercises the actual app API and the manifest's grants on that build.
+
+### Add the SDK to an existing app
+
+Keep the dependency pin and lockfile in the app checkout. These are the
+install paths for SDK version 0.26.0.
+
+**TypeScript** uses the built release tarball.
+
+```sh
+bun add https://github.com/EdgeVector/lastdb/releases/download/sdk-v0.26.0/lastdb-app-sdk-0.26.0.tgz
+```
+
+**Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
+
+```toml
+lastdb_app_client = { git = "https://github.com/EdgeVector/lastdb", rev = "50b54ac99d1ff219306491308cd54326c41d709f" }
+```
+
+Commit `Cargo.lock` for a Rust app. See the
+[TypeScript SDK](../lastdb_app_sdk/README.md) and
+[Rust client](../lastdb_app_client/src/lib.rs) for the request and result
+types. Both speak the [same app API](app-api.md). To exercise sharing, see
+the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
+
+## Publish a release
+
+1. Commit the manifest, code, executable launcher and lockfile. Push the
+   commit to a public GitHub repository with an HTTPS `origin` URL ending in
+   `.git`. Set the manifest's version and review its audience, access and
+   dependencies. The listing names the exact source commit.
+2. Preview the declaration from the checkout using the running dev session.
+   This validates the checkout and writes the unsigned payload outside it.
+
+   ```sh
+   preview_dir=$(mktemp -d)
+   lastdb dev exec owner -- lastdb app publish --manifest lastdb-app.json \
+     --channel next --prepare "$preview_dir/listing.json"
+   ```
+
+3. Publish from a running LastDB home connected to your paid ExeMem account.
+   The node signs the listing and ExeMem supplies the publisher credential.
+
+   ```sh
+   lastdb app publish --manifest lastdb-app.json --env prod --channel next
+   ```
+
+4. Install from `next` in a fresh dev session. Inspect the plan, then consent.
+   The registry installer fetches the source commit, installs from the lockfile,
+   places the manifest's schemas, runs the probe and registers the app's access.
+
+   ```sh
+   lastdb dev --session registry-proof up
+   lastdb dev --session registry-proof exec owner -- lastdb app install notes-demo --env prod --channel next
+   lastdb dev --session registry-proof exec owner -- lastdb app install notes-demo --env prod --channel next --accept-install
+   lastdb dev --session registry-proof exec owner -- lastdb app status notes-demo --check --json
+   lastdb dev --session registry-proof exec owner -- lastdb app run notes-demo notes-demo roundtrip 'From the registry'
+   lastdb dev --session registry-proof down
+   ```
+
+   The starter's probe checks the launcher and SDK load without writing a
+   record. It leaves read/write verification to the explicit `roundtrip` command.
+   Verify the installed revision matches `git rev-parse HEAD`. Publishers can
+   also use the [stable qualification workflow](https://github.com/EdgeVector/lastdb-app-registry/blob/main/README.md#qualify-an-app-for-stable).
+5. Publish that same commit to `stable` when the registry install passes.
+
+   ```sh
+   lastdb app publish --manifest lastdb-app.json --env prod --channel stable
+   ```
+
+`lastdb dev up --env dev` provisions fresh accounts for testing relay behavior
+against ExeMem DEV. Public publisher credentials and registry channels are
+managed by `lastdb app publish`. See [the publish reference](../README.md#publish-an-app)
+for DEV publication and private listings.

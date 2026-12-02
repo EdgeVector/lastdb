@@ -32,7 +32,7 @@ pub(crate) struct Fields {
 
 impl Fields {
     pub(crate) fn record_str(&mut self, name: &str, value: &str) {
-        let Some(clean) = sanitize(name, value.trim()) else {
+        let Some(clean) = sanitize(name, value.trim(), crate::fault::is_lambda_surface()) else {
             return;
         };
         self.tags.insert(name.to_owned(), clean);
@@ -70,21 +70,22 @@ impl Fields {
 
 /// Keep accepted tags from `src` when `finalize` rebuilds the event.
 pub(crate) fn retain(src: &Event<'_>, out: &mut Event<'_>) {
+    let allow_lambda_tags = crate::fault::is_lambda_surface();
     for (key, value) in &src.tags {
-        let Some(clean) = sanitize(key, value.trim()) else {
+        let Some(clean) = sanitize(key, value.trim(), allow_lambda_tags) else {
             continue;
         };
         out.tags.insert(key.clone(), clean);
     }
 }
 
-fn sanitize(name: &str, value: &str) -> Option<String> {
+fn sanitize(name: &str, value: &str, allow_lambda_tags: bool) -> Option<String> {
     match name {
-        REASON => bounded(value, REASON_MAX, reason_char),
-        OBJECT_KEY => object_key(value),
-        ERROR_FIELD => bounded(value, ERROR_FIELD_MAX, token_char),
-        ROUTE => route(value),
         STATUS_CODE => status_code_text(value),
+        REASON if allow_lambda_tags => bounded(value, REASON_MAX, reason_char),
+        OBJECT_KEY if allow_lambda_tags => object_key(value),
+        ERROR_FIELD if allow_lambda_tags => bounded(value, ERROR_FIELD_MAX, token_char),
+        ROUTE if allow_lambda_tags => route(value),
         _ => None,
     }
 }
