@@ -256,14 +256,13 @@ pub mod endpoints {
                     );
                     return None;
                 };
-                match Self::try_from_str(raw.trim()) {
-                    Ok(env) => Some(env),
-                    Err(_) => {
-                        tracing::error!(
-                            "LASTDB_ENV/EXEMEM_ENV has an unrecognized value; ignoring override"
-                        );
-                        None
-                    }
+                if let Ok(env) = Self::try_from_str(raw.trim()) {
+                    Some(env)
+                } else {
+                    tracing::error!(
+                        "LASTDB_ENV/EXEMEM_ENV has an unrecognized value; ignoring override"
+                    );
+                    None
                 }
             })
         }
