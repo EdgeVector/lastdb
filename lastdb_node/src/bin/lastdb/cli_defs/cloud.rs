@@ -118,9 +118,12 @@ pub(crate) struct BackupRestoreArgs {
     /// the option for several. The default database, the one the phrase names, is always restored.
     #[arg(long = "database")]
     pub(crate) databases: Vec<String>,
-    /// Relay origin. Falls back to `LASTDB_RELAY_URL`, then the LastDB Cloud API in the saved cloud credentials under `--data-dir` when that is given.
+    /// Relay origin override. Conflicts with `--env`.
     #[arg(long)]
     pub(crate) relay_url: Option<String>,
+    /// Cloud environment (`prod` or `dev`). Defaults to `prod` when no `--relay-url`, `LASTDB_RELAY_URL`, or saved credentials apply.
+    #[arg(long, value_parser = ["dev", "prod"], conflicts_with = "relay_url")]
+    pub(crate) env: Option<String>,
     /// A home that does not exist yet. It signs on a new device stream.
     #[arg(long)]
     pub(crate) into: PathBuf,

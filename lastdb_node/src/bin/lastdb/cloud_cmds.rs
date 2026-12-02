@@ -158,6 +158,20 @@ pub(super) fn print_backup(value: &Value, json: bool) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn print_connect_guidance(restart_required: bool, json: bool) {
+    if json {
+        return;
+    }
+    println!(
+        "Important: save your 24-word recovery phrase offline ('lastdb identity recovery-phrase') — it is required to restore this account on a new Mac."
+    );
+    if restart_required {
+        println!(
+            "Note: the running daemon started before cloud sync was connected. Restart it ('lastdb service restart' or restart lastdbd) so new writes are captured to LastDB Cloud."
+        );
+    }
+}
+
 pub(super) fn read_stdin_no_control(
     limit: usize,
     label: &str,

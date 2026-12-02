@@ -101,6 +101,9 @@ pub(super) enum Command {
     /// Connect to LastDB Cloud, manage backups, and handle billing and developer keys.
     #[command(subcommand)]
     Cloud(CloudCommand),
+    /// Inspect this home's cryptographic identity and recovery phrase.
+    #[command(subcommand)]
+    Identity(crate::identity_cmds::IdentityCommand),
     #[command(subcommand)]
     Share(ShareCommand),
     #[command(subcommand)]

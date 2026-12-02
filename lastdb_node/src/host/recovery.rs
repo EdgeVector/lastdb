@@ -11,11 +11,13 @@ pub(super) fn emit_fresh_recovery_phrase(mnemonic: &str) {
         || std::env::var_os("LASTDB_SUPPRESS_RECOVERY_PHRASE").is_some();
     if io::stderr().is_terminal() && !suppress {
         eprint!(
-            "\n=== LastDB recovery phrase (save this; only shown once) ===\n{mnemonic}\n===========================================================\nThis phrase is your account root: identity, content encryption, and HashKey blinding. Enabling cloud later reuses it — no re-encryption of field keys.\n"
+            "\n=== LastDB recovery phrase (save this; view again with 'lastdb identity recovery-phrase') ===\n{mnemonic}\n=============================================================================================\nThis phrase is your account root: identity, content encryption, and HashKey blinding. Enabling cloud later reuses it — no re-encryption of field keys.\n"
         );
         tracing::info!("fresh identity generated; recovery phrase printed on stderr");
     } else {
-        eprintln!("=== LastDB recovery phrase generated (redacted; not printed in CI/non-TTY) ===");
+        eprintln!(
+            "=== LastDB recovery phrase generated (redacted; run 'lastdb identity recovery-phrase' in a terminal to view and save it) ==="
+        );
         tracing::info!("fresh identity generated; recovery phrase redacted (CI/non-TTY)");
     }
 }
