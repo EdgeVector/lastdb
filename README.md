@@ -32,6 +32,8 @@ deleted the desktop node on **2026-07-12**.
 
 ## Install on an Apple Silicon Mac
 
+> **Alpha platform support:** LastDB alpha is supported on **Apple Silicon macOS (`aarch64-apple-darwin`) only**. Intel Macs, Linux, and Windows are not supported in alpha.
+
 With Homebrew on your PATH, run this as your login user:
 
 ```sh
@@ -51,6 +53,27 @@ its own requirements and checks. The result includes the selected app's exact
 revision. On failure the exit status is nonzero and `error.stage` and
 `error.detail` explain where setup stopped. If the app needs a dependency,
 install it and repeat the same command. A running database can be reused.
+
+## Telemetry and crash reporting (opt-in)
+
+Error and panic reporting to Sentry is **off by default**. Unless you explicitly
+opt in, `lastdb` and `lastdbd` do not initialize a Sentry client and send zero
+telemetry or crash traffic.
+
+- **Opt in per command or session:** set `LASTDB_TELEMETRY=1` (accepts `1`, `true`, `yes`, `on`).
+- **Opt in persistently for a home:** create an empty marker file at `${LASTDB_HOME:-$HOME/.lastdb}/telemetry-opt-in` and restart `lastdbd`.
+- **Opt out:** remove `telemetry-opt-in`, or set `LASTDB_TELEMETRY=0` (takes precedence over the marker file).
+
+When opted in, outbound events pass a double allowlist (`fold_db/crates/observability`)
+and include **only**: the compile-time git release SHA, `environment=user`, OS name,
+binary name (`lastdb` or `lastdbd`), sanitized `fault_code` and callsite location
+(`module::file:line`), optional numeric HTTP `status_code`, code-only stack frames
+restricted to LastDB crate prefixes (without absolute paths, local variables, or
+source lines), and for panics only compile-time string literals.
+
+**Never sent:** record data, keys, schema names, file contents or paths, usernames,
+hostnames, credentials, breadcrumbs, environment variables, or free-form error text.
+See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting) for details.
 
 ## Layout
 

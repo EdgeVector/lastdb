@@ -24,10 +24,50 @@ mod event_tags;
 #[cfg(feature = "sentry")]
 mod error_imp;
 
+/// Environment variable that opts user-device binaries in (`1`/`true`/`yes`/`on`)
+/// or explicitly out (`0`/`false`/`no`/`off`) of Sentry fault reporting.
+pub const USER_TELEMETRY_ENV: &str = "LASTDB_TELEMETRY";
+
+/// Marker file inside a LastDB home directory that opts that home into
+/// Sentry fault reporting across restarts (never stored in snapshots).
+pub const USER_TELEMETRY_OPT_IN_FILE: &str = "telemetry-opt-in";
+
+/// Return whether user-device Sentry fault reporting is opted in.
+///
+/// Default is `false` (off). `LASTDB_TELEMETRY` takes precedence when set:
+/// `1`/`true`/`yes`/`on` enables reporting and `0`/`false`/`no`/`off`
+/// disables it even when `<home>/telemetry-opt-in` exists. Otherwise reporting
+/// is enabled only when `home` contains a regular non-symlink
+/// `telemetry-opt-in` file.
+#[must_use]
+pub fn user_telemetry_opted_in(home: Option<&std::path::Path>) -> bool {
+    if let Ok(raw) = std::env::var(USER_TELEMETRY_ENV) {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("1")
+            || trimmed.eq_ignore_ascii_case("true")
+            || trimmed.eq_ignore_ascii_case("yes")
+            || trimmed.eq_ignore_ascii_case("on")
+        {
+            return true;
+        }
+        if trimmed.eq_ignore_ascii_case("0")
+            || trimmed.eq_ignore_ascii_case("false")
+            || trimmed.eq_ignore_ascii_case("no")
+            || trimmed.eq_ignore_ascii_case("off")
+        {
+            return false;
+        }
+    }
+    home.is_some_and(|dir| {
+        std::fs::symlink_metadata(dir.join(USER_TELEMETRY_OPT_IN_FILE))
+            .is_ok_and(|meta| meta.is_file())
+    })
+}
+
 /// Where fault events are reported from. Environment is derived here, never from a toggle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FaultSurface {
-    /// Installed lastdbd / CLI / People: environment is always `user`.
+    /// Installed lastdbd / CLI / People: environment is always `user` and opt-in only.
     User,
     /// Cloud Lambda: environment is the deploy stage (`dev` or `prod`).
     Lambda { environment: &'static str },
@@ -38,17 +78,45 @@ pub mod layers {
         #[must_use = "SentryGuard must be held for the lifetime of the binary or buffered events may be dropped"]
         pub struct SentryGuard {
             #[cfg(feature = "sentry")]
-            pub(crate) _client: sentry::ClientInitGuard,
+            pub(crate) _client: Option<sentry::ClientInitGuard>,
+        }
+
+        impl SentryGuard {
+            /// Construct a disabled guard when fault reporting is opted out.
+            pub const fn disabled() -> Self {
+                Self {
+                    #[cfg(feature = "sentry")]
+                    _client: None,
+                }
+            }
+
+            /// Return whether a live Sentry client is installed behind this guard.
+            #[must_use]
+            pub const fn is_enabled(&self) -> bool {
+                #[cfg(feature = "sentry")]
+                {
+                    self._client.is_some()
+                }
+                #[cfg(not(feature = "sentry"))]
+                {
+                    false
+                }
+            }
         }
 
         impl std::fmt::Debug for SentryGuard {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.debug_struct("SentryGuard").finish_non_exhaustive()
+                f.debug_struct("SentryGuard")
+                    .field("enabled", &self.is_enabled())
+                    .finish_non_exhaustive()
             }
         }
 
         #[cfg(feature = "sentry")]
-        pub use crate::error_imp::{build_error_layer, init_sentry_client, ErrorLayer};
+        pub use crate::error_imp::{
+            build_error_layer, build_user_error_layer, init_sentry_client, init_user_sentry_client,
+            ErrorLayer,
+        };
 
         #[cfg(not(feature = "sentry"))]
         pub type ErrorLayer<S> = FilteredNoop<S>;
@@ -61,16 +129,47 @@ pub mod layers {
 
         #[cfg(not(feature = "sentry"))]
         pub fn build_error_layer<S>(
-            _surface: crate::FaultSurface,
+            surface: crate::FaultSurface,
         ) -> Result<(ErrorLayer<S>, SentryGuard), crate::ObsError> {
-            Err(crate::ObsError::SentryRequired)
+            match surface {
+                crate::FaultSurface::User => build_user_error_layer(None),
+                crate::FaultSurface::Lambda { .. } => Err(crate::ObsError::SentryRequired),
+            }
+        }
+
+        #[cfg(not(feature = "sentry"))]
+        pub fn build_user_error_layer<S>(
+            home: Option<&std::path::Path>,
+        ) -> Result<(ErrorLayer<S>, SentryGuard), crate::ObsError> {
+            if crate::user_telemetry_opted_in(home) {
+                Err(crate::ObsError::SentryRequired)
+            } else {
+                Ok((
+                    FilteredNoop(std::marker::PhantomData),
+                    SentryGuard::disabled(),
+                ))
+            }
         }
 
         #[cfg(not(feature = "sentry"))]
         pub fn init_sentry_client(
-            _surface: crate::FaultSurface,
+            surface: crate::FaultSurface,
         ) -> Result<SentryGuard, crate::ObsError> {
-            Err(crate::ObsError::SentryRequired)
+            match surface {
+                crate::FaultSurface::User => init_user_sentry_client(None),
+                crate::FaultSurface::Lambda { .. } => Err(crate::ObsError::SentryRequired),
+            }
+        }
+
+        #[cfg(not(feature = "sentry"))]
+        pub fn init_user_sentry_client(
+            home: Option<&std::path::Path>,
+        ) -> Result<SentryGuard, crate::ObsError> {
+            if crate::user_telemetry_opted_in(home) {
+                Err(crate::ObsError::SentryRequired)
+            } else {
+                Ok(SentryGuard::disabled())
+            }
         }
     }
 }
