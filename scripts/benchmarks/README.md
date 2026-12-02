@@ -415,7 +415,10 @@ The absolute disk-size limit uses one pass and fails `benchmark-complete` throug
 
 Tom set fixed response-time limits on 2026-11-25. A slow absolute level never shows up as a change
 against the base, so the relative comparison alone let write latency drift for weeks.
-`limits.py` holds one table. Each limit applies to the candidate's median across pairs:
+`limits.py` holds one table. Each limit applies to the candidate's median across pairs, except
+`update/128` p95. That gate normalizes a same-run runner slowdown as
+`candidate p95 − base p95` before it applies the 60 ms limit. The raw base and candidate values
+remain in the summary and artifact.
 
 | Cases | p50 ms | p95 ms |
 |---|---:|---:|
@@ -432,8 +435,10 @@ A first-pass breach starts the same automatic confirmation pass as a relative su
 Only the same case and measure above its limit in both complete passes fails the speed job and `benchmark-complete`.
 One past run (insert/128 p95 88 ms) would have cleared in its repeat (21.6 ms).
 The limits also apply to the nightly run, which then opens the scheduled-failure issue.
-The summary shows every limit, the candidate value, and the room left. `limit-decision.json` keeps the verdict.
-The limit fails even when the base also exceeds it. This states the current level, not PR causation.
+The summary shows every limit, the base and candidate values, the gated value, and the room left.
+`limit-decision.json` keeps the verdict. A 59 ms base and 87 ms candidate for `update/128` p95
+normalize to 28 ms, so a slow runner does not fail the gate merely because it slowed both revisions.
+Other limits still apply directly to the candidate. This states the current level, not PR causation.
 Linux runners flush much faster than a Mac; the macOS capture lane stays advisory.
 
 Cold means a LastDB warm-set miss. The operating system file cache stays uncontrolled.

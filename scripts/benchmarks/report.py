@@ -352,6 +352,8 @@ def main():
     failed = [row for row in limit_rows if row["failed"]]
     for row in failed:
         print(f"::error title=Absolute response-time limit::{row['case']} {row['metric']} "
+              f"base/candidate {row['first_baseline']:.3f}/{row['first_candidate']:.3f} then "
+              f"{row['repeat_baseline']:.3f}/{row['repeat_candidate']:.3f} ms; gated "
               f"{row['first']:.3f} then {row['repeat']:.3f} ms; limit {row['limit']:.1f} ms in both passes.")
     if complete:
         notices(decision)
