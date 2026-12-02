@@ -178,16 +178,29 @@ class Host:
 
     def diagnostics(self):
         print("---- diagnostics ----")
-        for name in ("upgrade/history.jsonl", "logs/lastdbd.err.log", "logs/lastdbd.out.log"):
+        names = ["upgrade/history.jsonl"]
+        logs = self.home / "logs"
+        names += sorted(f"logs/{p.name}" for p in logs.iterdir()) if logs.is_dir() else []
+        for name in names:
             path = self.home / name
-            if path.exists():
+            if path.is_file():
                 print(f"== {name}")
                 print("\n".join(path.read_text(errors="replace").splitlines()[-40:]))
+        print("== home top level:", sorted(p.name for p in self.home.iterdir()) if self.home.is_dir() else "missing")
+        done = self.manager("launchctl", "print", f"gui/{os.getuid()}/{LABEL}")
+        print("== launchctl print:\n" + "\n".join((done.stdout or done.stderr).splitlines()[:40]))
 
     def cleanup(self):
         """Stop and remove what this proof installed. The runner is a throwaway machine, but a rerun is not."""
         home = Path(os.environ["HOME"])
-        self.manager("launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}")
+        target = f"gui/{os.getuid()}/{LABEL}"
+        self.manager("launchctl", "bootout", target)
+        # `bootout` can return while launchd is still tearing the job down. A second proof that installs the
+        # same label right after would then lose its new job to the old teardown, so wait until it is gone.
+        for _ in range(60):
+            if self.manager("launchctl", "print", target).returncode != 0:
+                break
+            time.sleep(1)
         (home / "Library/LaunchAgents" / f"{LABEL}.plist").unlink(missing_ok=True)
         for name in ("LASTDB_ISOLATED_COPY", "LASTDB_SUPPRESS_RECOVERY_PHRASE", "LASTDB_ENV", "RUST_MIN_STACK"):
             self.manager("launchctl", "unsetenv", name)
