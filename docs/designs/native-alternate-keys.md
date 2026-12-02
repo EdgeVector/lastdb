@@ -252,7 +252,7 @@ How step 2 is built:
   update.
 - **Reads.** A schema update marks its new keys as filling in memory before its transaction
   commits, and the mark goes after the commit that ends the fill. A read through a marked key
-  waits, at most 10 seconds, then is refused with `alternate key filling; ... read again`. A read
+  waits, at most 10 seconds, then is refused with the code `key_filling` and the message `alternate key filling; ... read again`. A read
   whose view was taken while any fill of the store began or ended is taken again.
 - **The limit of 10 seconds.** The CI proof prints the time of a fill of 8000 records on a debug
   build. A fill commits about 128 entries at a time, so most schemas fill well inside the limit

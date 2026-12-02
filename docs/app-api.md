@@ -234,7 +234,7 @@ A refusal that concerns one mutation also sends `index`, the zero-based position
 
 | Status | Code |
 |---|---|
-| 400 | `invalid_request` |
+| 400 | `invalid_request`, or `key_filling` for a read through an alternate key that is still being filled after the node's 10 second wait (retryable: read again) |
 | 403 | `permission_denied`, or `not_record_creator` when this node refuses a `submit` member's change to a record another node created |
 | 404 | `not_found` |
 | 409 | `conflict`, or `no_cloud_account` on a share or grant call with no cloud account, or `expected_state_mismatch` when this node refuses a proposal whose expected record state its replica does not have |
@@ -516,9 +516,12 @@ the stored form it is the field's entry in the map `field_keys`.
   or changed one. Writes during a fill keep the entries of the records they
   touch correct.
 - A read through a key that is being filled waits for the fill, for at most
-  10 seconds, and is then refused with HTTP 400 `alternate key filling;
-  LastDB is computing this key from the records, read again`. Read again:
-  the read answers once the fill ends. Reads through other keys and by
+  10 seconds, and is then refused with HTTP 400, the code `key_filling`
+  and the message `alternate key filling; LastDB is computing this key from
+  the records, read again`. Read again: the read answers once the fill ends.
+  A refusal of the whole request carries `Retry-After: 1`; a refused item of a
+  `/v1/read` list carries the code only, because the list answers 200.
+  Match the code, not the message. Reads through other keys and by
   primary key do not wait. A read through a field whose mark was removed is
   refused as an undeclared key.
 - `GET /api/schemas` and `GET /api/schema/<name>` report `key_states` for a
