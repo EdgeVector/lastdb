@@ -178,11 +178,17 @@ class Host:
 
     def diagnostics(self):
         print("---- diagnostics ----")
-        for name in ("upgrade/history.jsonl", "logs/lastdbd.err.log", "logs/lastdbd.out.log"):
+        names = ["upgrade/history.jsonl"]
+        logs = self.home / "logs"
+        names += sorted(f"logs/{p.name}" for p in logs.iterdir()) if logs.is_dir() else []
+        for name in names:
             path = self.home / name
-            if path.exists():
+            if path.is_file():
                 print(f"== {name}")
                 print("\n".join(path.read_text(errors="replace").splitlines()[-40:]))
+        print("== home top level:", sorted(p.name for p in self.home.iterdir()) if self.home.is_dir() else "missing")
+        done = self.manager("launchctl", "print", f"gui/{os.getuid()}/{LABEL}")
+        print("== launchctl print:\n" + "\n".join((done.stdout or done.stderr).splitlines()[:40]))
 
     def cleanup(self):
         """Stop and remove what this proof installed. The runner is a throwaway machine, but a rerun is not."""
