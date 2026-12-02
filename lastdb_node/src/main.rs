@@ -267,8 +267,9 @@ fn serve_node(
         "uds worker pool enabled"
     );
     let server = UdsServer::new(Arc::clone(&host), rt.handle().clone(), pool.clone());
-    let tasks = spawn_background(&rt, &host, &stop);
     let app_server = server.for_apps();
+    let server = server.with_app_bindings(&app_server, Arc::clone(&stop));
+    let tasks = spawn_background(&rt, &host, &stop);
     let app_pool = app_server.worker_pool();
     let _ = host.app_uds_workers.set(app_pool.clone());
     let app_snap = app_pool.snapshot();
@@ -292,6 +293,7 @@ fn serve_node(
     let owner_err = server.serve(&socket, &stop);
     stop.store(true, Ordering::Release);
     let accept_err = combine_accept_errors(owner_err, app_thread.join());
+    server.stop_app_bindings();
     shutdown::stage_since_stop("accept loops closed, since the stop signal");
     signal_task.abort();
     finish_shutdown(rt, home, &host, &pool, &app_pool, tasks, accept_err)?;

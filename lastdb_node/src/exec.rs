@@ -38,6 +38,7 @@ macro_rules! heap_route {
 mod admin_routes;
 mod alternate_index_route;
 mod app_api;
+mod app_bindings;
 mod app_data;
 mod calling_app;
 mod database_owned;

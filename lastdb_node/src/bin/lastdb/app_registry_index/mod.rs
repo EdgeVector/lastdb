@@ -43,6 +43,7 @@ pub use app_identity_crypto::{
 };
 pub use fetch_cache::fetch_supported;
 pub(crate) use place_schemas::place as place_manifest_schemas;
+pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;
 pub(crate) use register_grant::register_access;
 pub(crate) use transition::check_publisher;

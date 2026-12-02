@@ -123,7 +123,7 @@ pub(in crate::exec) enum Written {
 
 async fn write(req: &UdsRequest, host: &Host) -> Result<Written, HostError> {
     let started = Instant::now();
-    let items = parse(req)?;
+    let items = parse(req, host)?;
     let key = super::propose::idempotency_key(req)?;
     let mut times = WriteTimes {
         parse: started.elapsed(),
@@ -264,8 +264,8 @@ fn located_keys(items: &[WriteItem]) -> Vec<WrittenKey> {
 
 const MAX_MUTATIONS: usize = 1024;
 
-fn parse(req: &UdsRequest) -> Result<Vec<WriteItem>, HostError> {
-    let parsed: WriteBody = serde_json::from_slice(&req.body)
+fn parse(req: &UdsRequest, host: &Host) -> Result<Vec<WriteItem>, HostError> {
+    let mut parsed: WriteBody = serde_json::from_slice(&req.body)
         .map_err(|error| bad(format!("invalid /v1/write body: {error}")))?;
     if parsed.mutations.is_empty() {
         return Err(bad("mutations must hold at least one mutation"));
@@ -275,6 +275,14 @@ fn parse(req: &UdsRequest) -> Result<Vec<WriteItem>, HostError> {
             "mutations holds {} mutations; the limit is {MAX_MUTATIONS}",
             parsed.mutations.len()
         )));
+    }
+    if crate::exec::calling_app::active_database().is_some() {
+        for (index, item) in parsed.mutations.iter_mut().enumerate() {
+            item.database = Some(
+                super::database::selected_id(item.database.as_deref(), host)
+                    .map_err(|error| error.at(index))?,
+            );
+        }
     }
     for index in 0..parsed.mutations.len() {
         if parsed.mutations[index].database != parsed.mutations[0].database {

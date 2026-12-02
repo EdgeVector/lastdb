@@ -143,6 +143,13 @@ pub(crate) enum AppCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<std::ffi::OsString>,
     },
+    /// Place an installed app's schemas in the database selected by --db.
+    Prepare {
+        app_id: String,
+        /// Also confirm this installed command exists.
+        #[arg(long)]
+        command: Option<String>,
+    },
     Publish(PublishArgs),
     /// Install an app from a checkout (a directory with `lastdb-app.json`) on a `lastdb dev` node. No registry.
     DevInstall(super::super::dev::InstallArgs),

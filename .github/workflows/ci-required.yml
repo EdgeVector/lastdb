@@ -356,7 +356,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PEOPLE_DISPATCH_TOKEN || secrets.GH_PAT }}
           LASTDB_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.lastdb_source_sha || github.event.pull_request.head.sha || github.sha }}
-        run: python3 scripts/ci/people_dev_sharing_gate.py --sha "$LASTDB_SHA"
+        # The direct flow uses a fixed set of participants and records. The
+        # all-modes run includes a 3,000-grant scale workload against DEV.
+        run: python3 scripts/ci/people_dev_sharing_gate.py --sha "$LASTDB_SHA" --mode people-direct
 
   ci-required:
     name: ci-required

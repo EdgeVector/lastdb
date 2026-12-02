@@ -15,7 +15,7 @@ from benchmarks.node import Node  # noqa: E402
 from harness import HOME_FORMAT, marker_format, poll_until  # noqa: E402
 import v1_records as v1  # noqa: E402
 import record_app_api, record_inline_files, record_named_databases, record_runs  # noqa: E401,E402
-import record_app_api_databases, record_commit_log  # noqa: E401,E402
+import record_app_api_databases, record_app_binding, record_commit_log  # noqa: E401,E402
 from record_runs import (  # noqa: E402
     BY_BUCKET, FIELDS, definition, held, ids, ledger, listed_hashes, refused, require, system_seed,
 )
@@ -324,6 +324,7 @@ def main():
         acknowledged = v1.write_items(node, [retry])["revisions"][0]
         record_named_databases.prepare(node, args.cli.resolve(strict=True), output)
         record_app_api.named_database(node, "work")
+        record_app_binding.exercise(node)
         node.stop()
         record_commit_log.check_stopped(node)
         record_inline_files.exercise_format_refusal(node)

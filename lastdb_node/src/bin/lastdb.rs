@@ -44,7 +44,6 @@ mod v1_records;
 pub(crate) use admin_cmds::DatabaseTarget;
 use admin_cmds::*;
 use alternate_index_cmd::alternate_index;
-use app_cmds::*;
 use clap::Parser;
 use cli_defs::*;
 use cloud_cmds::*;
@@ -153,10 +152,13 @@ fn run(cli: Cli) -> Result<(), String> {
     });
     let db_scoped = matches!(
         &cmd,
-        Command::Get { .. } | Command::GetKeys(_) | Command::Mutate { .. }
+        Command::Get { .. }
+            | Command::GetKeys(_)
+            | Command::Mutate { .. }
+            | Command::App(AppCommand::Run { .. } | AppCommand::Prepare { .. })
     );
     if cli.db.is_some() && !db_scoped {
-        return Err("--db requires a record command".into());
+        return Err("--db requires a record command, app run, or app prepare".into());
     }
     match cmd {
         Command::Status { json, timeout } => {
@@ -177,7 +179,7 @@ fn run(cli: Cli) -> Result<(), String> {
             create_database(cli.data_dir, &name, json)
         }
         Command::Admin(a) => run_admin(cli.data_dir, a),
-        Command::App(a) => app_command(cli.data_dir, a),
+        Command::App(a) => app_run::dispatch(cli.data_dir, a, cli.db.as_deref()),
         Command::Dev { args } => dev::run(cli.data_dir.as_deref(), args),
         Command::DevRelay { store, port } => {
             block_on("local relay", reference_relay::serve_local(store, port))

@@ -91,11 +91,9 @@ fn missing_app_error(app: &str, (min_api, api): (u32, u32), explicit_index: bool
 pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Result<(), String> {
     let home = lastdb_node::host::resolve_home(data_dir)?;
     match action {
-        AppCommand::Run {
-            app_id,
-            command,
-            args,
-        } => Err(crate::app_run::run(&home, &app_id, &command, args)),
+        AppCommand::Run { .. } | AppCommand::Prepare { .. } => {
+            unreachable!("app launch commands are dispatched before registry commands")
+        }
         AppCommand::Rollback { app_id, .. } => {
             print_pretty_json(&host::rollback(&app_id, &home)?);
             Ok(())

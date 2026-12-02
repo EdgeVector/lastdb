@@ -10,6 +10,7 @@ use fold_db::access::AccessContext;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::Instrument;
 
+use super::app_bindings::{AppBinding, AppBindings};
 use super::{app_api, block_on_data_route, block_on_route, calling_app, database_routes};
 use crate::host::{ops, Host};
 use crate::lastdb_uds::uds_http::{self, UdsRequest, UdsResponse};
@@ -43,6 +44,8 @@ pub struct UdsServer {
     read_policy: uds_http::ReadPolicy,
     /// True for the server of the app socket.
     apps: bool,
+    binding: Option<Arc<AppBinding>>,
+    app_bindings: Option<Arc<AppBindings>>,
 }
 
 impl UdsServer {
@@ -64,6 +67,23 @@ impl UdsServer {
             APP_MAX_BODY_LEN,
             true,
         )
+    }
+
+    #[must_use]
+    pub fn with_app_bindings(mut self, app_server: &Self, stop: Arc<AtomicBool>) -> Self {
+        self.app_bindings = Some(Arc::new(AppBindings::new(app_server.clone(), stop)));
+        self
+    }
+
+    pub fn stop_app_bindings(&self) {
+        if let Some(bindings) = &self.app_bindings {
+            bindings.stop();
+        }
+    }
+
+    pub(super) fn bound_to(mut self, binding: Arc<AppBinding>) -> Self {
+        self.binding = Some(binding);
+        self
     }
 
     #[must_use]
@@ -98,6 +118,8 @@ impl UdsServer {
             parse_permits: budget as u32,
             read_policy,
             apps,
+            binding: None,
+            app_bindings: None,
         }
     }
 
@@ -176,7 +198,13 @@ impl UdsServer {
         };
         let call = ops::call_of(&req.target);
         if self.apps {
-            let response = calling_app::serve(&self.handle, &req, &ctx, &self.host);
+            let response = calling_app::serve(
+                &self.handle,
+                &req,
+                &ctx,
+                &self.host,
+                self.binding.as_deref(),
+            );
             return self.finish(&mut stream, &req, call, &response, started);
         }
         let routed = uds_router::route(&req);
@@ -210,6 +238,10 @@ impl UdsServer {
                     .is_ok_and(|store| store.db_ops().native_runtime().requires_recovery()),
             ),
             ControlRoute::Version => uds_router::version_response(),
+            ControlRoute::AppBind => match &self.app_bindings {
+                Some(bindings) => bindings.bind_route(&req, &ctx, &self.host),
+                None => app_api::refuse(503, "app database bindings are unavailable"),
+            },
             ControlRoute::Database => block_on_route(
                 &self.handle,
                 &ctx,

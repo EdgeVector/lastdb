@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::app_api;
+use super::app_bindings::AppBinding;
 use super::reply::{render, HostError};
 use crate::host::app_grants::{AppGrant, RegisterError, SchemaGrant};
 use crate::host::Host;
@@ -20,13 +21,25 @@ use crate::lastdb_uds::uds_router::{self, ControlRoute, DataRoute};
 const HEADER: &str = "X-LastDB-App";
 const MAX_REGISTER_BODY: usize = 256 * 1024;
 
+struct AppCall {
+    grant: Arc<AppGrant>,
+    database: Option<Arc<str>>,
+}
+
 tokio::task_local! {
-    static ACTIVE_APP: Arc<AppGrant>;
+    static ACTIVE_APP: AppCall;
 }
 
 /// The app a request belongs to. `None` on the owner socket, which is not limited.
 pub(in crate::exec) fn active_app() -> Option<Arc<AppGrant>> {
-    ACTIVE_APP.try_with(Arc::clone).ok()
+    ACTIVE_APP.try_with(|call| Arc::clone(&call.grant)).ok()
+}
+
+pub(in crate::exec) fn active_database() -> Option<Arc<str>> {
+    ACTIVE_APP
+        .try_with(|call| call.database.clone())
+        .ok()
+        .flatten()
 }
 
 #[derive(Deserialize)]
@@ -172,6 +185,7 @@ pub(in crate::exec) fn serve(
     req: &UdsRequest,
     ctx: &AccessContext,
     host: &Host,
+    binding: Option<&AppBinding>,
 ) -> UdsResponse {
     let Some(grant) = req
         .header(HEADER)
@@ -188,8 +202,21 @@ pub(in crate::exec) fn serve(
     else {
         return app_api::refuse(404, "the app socket serves only the app API");
     };
+    let call = match binding {
+        Some(binding) => match binding.grant(&grant) {
+            Ok(scoped) => AppCall {
+                grant: Arc::new(scoped),
+                database: Some(Arc::clone(&binding.database)),
+            },
+            Err(error) => return app_api::fail(&error),
+        },
+        None => AppCall {
+            grant,
+            database: None,
+        },
+    };
     handle.block_on(ACTIVE_APP.scope(
-        grant,
+        call,
         super::execute_data_route_with_timeout(route, req, ctx, host),
     ))
 }
