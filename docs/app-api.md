@@ -236,13 +236,24 @@ A refusal that concerns one mutation also sends `index`, the zero-based position
 |---|---|
 | 400 | `invalid_request`, or `key_filling` for a read through an alternate key that is still being filled after the node's 10 second wait (retryable: read again) |
 | 403 | `permission_denied`, or `not_record_creator` when this node refuses a `submit` member's change to a record another node created |
-| 404 | `not_found` |
+| 404 | `not_found`, or `schema_absent` when no schema of that exact name is on this node (the schema is not installed or not loaded here) |
 | 409 | `conflict`, or `no_cloud_account` on a share or grant call with no cloud account, or `expected_state_mismatch` when this node refuses a proposal whose expected record state its replica does not have |
 | 413 | `too_large` |
 | 503 | `busy`, or `enrolling` on a share or grant call for a database that is still enrolling |
 | 500, 507 | `internal` |
 
 The code is for the program. The message is for people and can change.
+
+Sending a call again. A read is always safe to send again. A refusal with the code `busy`, `enrolling` or
+`birth_pending` (HTTP 503, `Retry-After` when the node knows the wait) is made before the node changes anything,
+so a read or a write can be sent again after the wait. A write list is `create`, `replace` and `delete`
+mutations that each carry a condition (absent, or the revision read), so a second send that finds the first
+one applied is a 409 `conflict`, never a second change. A write that may become a proposal is sent again
+with the same `Idempotency-Key`. Do not send a write again after a timeout or a broken connection (the outcome is
+unknown: read the records), after a `conflict`, or after any code that is not in this paragraph. `key_filling`
+is the one 400 to read again. `schema_absent` and `not_found` are not sent again. The Rust crate
+`lastdb_app_client` does this in `retry_busy`, `read_many` and `write_many`; `write_many` splits a list of
+mutations into batches and a split list is not atomic.
 
 A cloud share call has three answers. The node owns the wait. An app does not guess which failure it saw.
 

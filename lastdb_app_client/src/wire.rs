@@ -187,6 +187,15 @@ impl Answer {
             .map_err(unexpected)
     }
 
+    /// The refusal of this read, when it failed.
+    #[must_use]
+    pub fn refusal(&self) -> Option<&ApiError> {
+        match self {
+            Self::Error(error) => Some(error),
+            _ => None,
+        }
+    }
+
     /// The page of records, or the failure of the read.
     ///
     /// # Errors

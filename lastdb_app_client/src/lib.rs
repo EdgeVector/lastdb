@@ -15,23 +15,79 @@
 //! let answers = client.read(&[Read::key("my/Note", Key::hash("n1"))])?;
 //! ```
 //!
-//! Calls block. An async program calls them in `spawn_blocking`. No call matches on message
-//! text: a failure is an [`Error`] variant with an [`ApiError::code`].
+//! # Retries
+//!
+//! [`retry_busy`] runs a call again when the node refuses it as busy (`busy`, `enrolling`,
+//! `birth_pending`, or HTTP 503), a few times with a short wait. It never runs a call again after a
+//! conflict, another refusal, or a transport error such as a timeout: a timeout leaves the outcome
+//! of a write unknown. A read through a key that is still filling has its own, longer budget:
+//! [`retry_key_filling`]. What is safe to send twice is written on [`retry_busy`].
+//!
+//! ```ignore
+//! let page = retry_busy(Retry::default(), || client.read(&[read.clone()])?.remove(0).into_records())?;
+//! ```
+//!
+//! # Long lists
+//!
+//! [`Client::read_many`] splits reads into calls of at most 64 and returns the answers in order.
+//! [`Client::write_many`] splits mutations into batches: each batch commits all or nothing, THE
+//! LIST DOES NOT. A failure returns a [`SplitWriteError`] naming the batches already written.
+//!
+//! # A missing schema
+//!
+//! A request that names a schema this node does not hold fails with the code `schema_absent`:
+//! [`Error::is_schema_absent`] (for a failed item of a read list, [`ApiError::is_schema_absent`]).
+//! Install or declare the app's schemas; do not read the message text.
+//!
+//! # Node status and request counts
+//!
+//! [`node_status`] and [`node_ops`] run `lastdb status --json` and `lastdb ops --json` and return
+//! the JSON. An app does not call a route of the owner socket, and does not look for that socket.
+//!
+//! # Async programs
+//!
+//! Calls block. A tokio app keeps one small async facade over the client (one file) and runs
+//! each call in `spawn_blocking`. `Client` is `Clone` and cheap, so clone it into the closure:
+//!
+//! ```ignore
+//! #[derive(Clone)]
+//! pub struct Db(lastdb_app_client::Client);
+//!
+//! impl Db {
+//!     pub async fn read_many(&self, reads: Vec<Read>) -> Result<Vec<Answer>, lastdb_app_client::Error> {
+//!         let client = self.0.clone();
+//!         tokio::task::spawn_blocking(move || client.read_many(&reads, Retry::default()))
+//!             .await
+//!             .expect("the blocking task panicked")
+//!     }
+//! }
+//! ```
+//!
+//! No async feature exists: the retry sleeps and the socket calls are blocking, and one facade
+//! per app is the only place that needs `spawn_blocking`. Do not call the client from an async
+//! task directly: a call can wait up to the client's timeout and would hold a runtime thread.
+//!
+//! No call matches on message text: a failure is an [`Error`] variant with an [`ApiError::code`].
+//! The timeout of a client is [`Client::with_timeout`]: how long one socket read or write waits.
 
 mod api_version;
+mod batch;
 mod client;
 mod discover;
 mod error;
 mod http;
 pub mod interface;
+mod node_cli;
 mod retry;
 mod wire;
 
 pub use api_version::{API_VERSION, MIN_SUPPORTED_API_VERSION};
+pub use batch::{SplitWriteError, SplitWritten, WrittenBatch, BATCH_BYTES, MUTATIONS_PER_BATCH};
 pub use client::{Client, Version, READS_PER_REQUEST};
 pub use discover::socket_path;
-pub use error::{ApiError, Error, Result, KEY_FILLING_CODE};
-pub use retry::retry_key_filling;
+pub use error::{ApiError, Error, Result, BUSY_CODES, KEY_FILLING_CODE, SCHEMA_ABSENT_CODE};
+pub use node_cli::{node_ops, node_status};
+pub use retry::{fail_on_busy, retry_busy, retry_key_filling, Retry};
 pub use wire::{
     Answer, ChangeEntry, Changes, ChangesReply, Key, KeysPage, Read, Record, RecordsPage, Write,
     Written,

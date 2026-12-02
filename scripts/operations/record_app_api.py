@@ -285,8 +285,10 @@ def app_socket(node):
             "no loose form of the seeded schema resolves on the owner socket: " + repr(page))
     folded = register_app([loose], [], [])
     status, reply = call(folded, "/v1/read", {"reads": [{"schema": loose, "key": {"hash": "dup"}}]})
-    require(status == 200 and reply["results"][0].get("error", {}).get("code") == "not_found",
-            f"a loose schema name on the app socket was not not_found: {status} {reply!r}")
+    require(status == 200 and "schema_absent" == reply["results"][0].get("error", {}).get("code"),
+            f"a loose schema name on the app socket was not schema_absent: {status} {reply!r}")
+    refused(register_app([BY_ID + "Absent"], [BY_ID + "Absent"], []), "/v1/write", {"mutations": [{
+        "schema": BY_ID + "Absent", "op": "create", "key": {"hash": "x"}, "record": {}}]}, 404, "schema_absent")
     print("App socket: only the app API, only with a registered app, only the declared "
           "schemas and extensions, and only an exact schema name", flush=True)
 

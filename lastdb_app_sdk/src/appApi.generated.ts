@@ -39,6 +39,7 @@ export const APP_API_ERROR_CODES = [
   'enrolling',
   'birth_pending',
   'key_filling',
+  'schema_absent',
   'not_record_creator',
   'expected_state_mismatch',
   'internal',

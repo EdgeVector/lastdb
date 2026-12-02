@@ -156,7 +156,9 @@ fn require_exact_name(host: &Host, name: &str) -> Result<(), HostError> {
     match resolve_schema_name(host, name) {
         Ok(Some(found)) if found == name => Ok(()),
         Err(error) if error.status >= 500 => Err(error),
-        _ => Err(HostError::new(404, format!("no schema is named {name}"))),
+        _ => Err(HostError::schema_absent(format!(
+            "no schema is named {name}"
+        ))),
     }
 }
 

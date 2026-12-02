@@ -9,6 +9,16 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// after its own wait. Read again: the same read answers when the fill ends.
 pub const KEY_FILLING_CODE: &str = "key_filling";
 
+/// `Error.properties.code` of a request that names a schema no schema on this node has. The
+/// schema is not installed or not loaded here. Declare or install it; a retry does not help.
+pub const SCHEMA_ABSENT_CODE: &str = "schema_absent";
+
+/// The codes of a refusal made before the node changed anything, for a node that is loaded
+/// (`busy`), still enrolling a database with the cloud (`enrolling`), or still waiting for a
+/// database's birth (`birth_pending`). HTTP 503 with no code is `busy`. The same call, sent again
+/// after `Retry-After`, can succeed. See [`crate::retry_busy`].
+pub const BUSY_CODES: [&str; 3] = ["busy", "enrolling", "birth_pending"];
+
 /// A refusal of the node, from `{ "error": { "code", "message", "index", "reason" } }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiError {
@@ -28,6 +38,19 @@ pub struct ApiError {
 }
 
 impl ApiError {
+    /// No schema of that exact name is on this node. Declare or install it first.
+    #[must_use]
+    pub fn is_schema_absent(&self) -> bool {
+        self.code == SCHEMA_ABSENT_CODE
+    }
+
+    /// The node refused because it is loaded or not ready yet: HTTP 503, or a code of
+    /// [`BUSY_CODES`]. This also holds for one failed item of a read list (status 200).
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        self.status == 503 || BUSY_CODES.contains(&self.code.as_str())
+    }
+
     /// The read went through a key that is still being filled. Read again.
     #[must_use]
     pub fn is_key_filling(&self) -> bool {
@@ -92,10 +115,17 @@ impl Error {
         matches!(self, Self::Conflict(_))
     }
 
-    /// The node is busy or restarting: HTTP 503, codes `busy`, `enrolling`, `birth_pending`.
+    /// The node is busy or not ready: HTTP 503, or a code of [`BUSY_CODES`] (`busy`, `enrolling`,
+    /// `birth_pending`). The node refused before it changed anything. See [`crate::retry_busy`].
     #[must_use]
     pub fn is_busy(&self) -> bool {
-        self.api().is_some_and(|error| error.status == 503)
+        self.api().is_some_and(ApiError::is_busy)
+    }
+
+    /// The request names a schema that is not on this node (code `schema_absent`).
+    #[must_use]
+    pub fn is_schema_absent(&self) -> bool {
+        self.api().is_some_and(ApiError::is_schema_absent)
     }
 }
 

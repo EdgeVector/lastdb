@@ -1,0 +1,244 @@
+//! The proof of the schema-absent code, the retry, and reads and writes longer than one call.
+//! Part of `live_proof`; a function here returns the first failed check as its message.
+
+use std::time::Duration;
+
+use lastdb_app_client::{
+    fail_on_busy, retry_busy, Answer, ApiError, Client, Error, Key, Read, Retry, Write, Written,
+    SCHEMA_ABSENT_CODE,
+};
+
+use super::{check, item, text, SCHEMA};
+
+pub fn schema_absent(client: &Client) -> Result<(), String> {
+    let missing = "clientproof/Missing";
+    let mut answers = client
+        .read(&[
+            Read::key_list(missing),
+            Read::key(missing, Key::hash("a")),
+            Read::key(SCHEMA, Key::hash("a")),
+        ])
+        .map_err(|e| text(&e))?;
+    let absent: Vec<bool> = answers
+        .iter()
+        .map(|answer| answer.refusal().is_some_and(ApiError::is_schema_absent))
+        .collect();
+    check(
+        absent == [true, true, false],
+        "a key list and a key read of a schema this node lacks fail with is_schema_absent; a schema it has does not",
+    )?;
+    let code = answers[0].refusal().map(|refusal| refusal.code.clone());
+    check(
+        code.as_deref() == Some(SCHEMA_ABSENT_CODE),
+        "the code of that refusal is schema_absent",
+    )?;
+    let first = answers.remove(0).into_keys();
+    check(
+        first.is_err_and(|error| error.is_schema_absent() && !error.is_busy()),
+        "the same refusal as an Error is_schema_absent and not busy",
+    )
+}
+
+fn busy_api(status: u16, code: &str, retry_after: Option<u64>) -> ApiError {
+    ApiError {
+        status,
+        code: code.into(),
+        message: "a busy refusal made by the proof program, not by the node".into(),
+        index: None,
+        reason: None,
+        retry_after,
+    }
+}
+
+fn busy_error(retry_after: Option<u64>) -> Error {
+    Error::Api(busy_api(503, "busy", retry_after))
+}
+
+/// The node is not made busy here: no cheap way exists to make a real node answer `busy`. The loop
+/// runs against real answers (success, a real conflict, a real schema_absent) and against busy
+/// refusals the program makes itself, so what is proved is the count of runs and the codes.
+pub fn retries(client: &Client) -> Result<(), String> {
+    let fast = Retry::new(5, Duration::from_millis(1));
+    let read = || -> Result<_, Error> {
+        client
+            .read(&[Read::key(SCHEMA, Key::hash("a"))])?
+            .remove(0)
+            .into_records()
+    };
+    let mut runs = 0;
+    let page = retry_busy(fast, || {
+        runs += 1;
+        if runs < 3 {
+            return Err(busy_error(if runs == 1 { Some(0) } else { None }));
+        }
+        read()
+    })
+    .map_err(|e| text(&e))?;
+    check(
+        runs == 3 && page.records.len() == 1,
+        "retry_busy runs a call again after two busy refusals and returns the real read",
+    )?;
+    let mut spent = 0;
+    let out: Result<(), Error> = retry_busy(Retry::new(3, Duration::from_millis(1)), || {
+        spent += 1;
+        Err(busy_error(None))
+    });
+    check(
+        spent == 3 && out.is_err_and(|error| error.is_busy()),
+        "retry_busy stops at its attempts and returns the busy refusal",
+    )?;
+    let mut writes = 0;
+    let conflict = retry_busy(fast, || {
+        writes += 1;
+        client.write(
+            &[Write::create(SCHEMA, Key::hash("a"), item("a", "open", 9))],
+            None,
+        )
+    });
+    check(
+        writes == 1 && matches!(&conflict, Err(error) if error.is_conflict() && !error.is_busy()),
+        "a real conflict is returned at once: one run, never resent",
+    )?;
+    let mut absent = 0;
+    let refused = retry_busy(fast, || {
+        absent += 1;
+        client
+            .read(&[Read::key_list("clientproof/Missing")])?
+            .remove(0)
+            .into_keys()
+    });
+    check(
+        absent == 1 && refused.is_err_and(|error| error.is_schema_absent()),
+        "a real schema_absent refusal is returned at once: one run",
+    )?;
+    let items = vec![Answer::Error(busy_api(200, "enrolling", None))];
+    check(
+        fail_on_busy(items).is_err_and(|error| error.is_busy())
+            && fail_on_busy(
+                client
+                    .read(&[Read::key(SCHEMA, Key::hash("a"))])
+                    .map_err(|e| text(&e))?,
+            )
+            .is_ok(),
+        "fail_on_busy turns a busy item of a read list into an error and passes real answers",
+    )
+}
+
+fn holds(answer: &Answer, id: &str) -> bool {
+    match answer {
+        Answer::Records(page) if id == "nobody" => page.records.is_empty(),
+        Answer::Records(page) => {
+            page.records.len() == 1 && page.records[0].key.hash.as_deref() == Some(id)
+        }
+        _ => false,
+    }
+}
+
+pub fn split_reads(client: &Client) -> Result<(), String> {
+    let ids = ["a", "b", "nobody"];
+    let reads: Vec<Read> = (0..150)
+        .map(|at| Read::key(SCHEMA, Key::hash(ids[at % 3])))
+        .collect();
+    let answers = client
+        .read_many(&reads, Retry::default())
+        .map_err(|e| text(&e))?;
+    check(
+        answers.len() == 150
+            && answers
+                .iter()
+                .enumerate()
+                .all(|(at, answer)| holds(answer, ids[at % 3])),
+        "read_many splits 150 reads into calls of 64, 64 and 22 and returns the answers in order",
+    )?;
+    check(
+        client
+            .read_many(&[], Retry::default())
+            .is_ok_and(|none| none.is_empty()),
+        "read_many of an empty list is an empty list",
+    )
+}
+
+fn bulk(prefix: &str, state: &str, count: u32) -> Vec<Write> {
+    (0..count)
+        .map(|at| {
+            let id = format!("{prefix}-{at:03}");
+            Write::create(SCHEMA, Key::hash(&id), item(&id, state, at))
+        })
+        .collect()
+}
+
+fn present(client: &Client, prefix: &str, count: u32) -> Result<Vec<bool>, String> {
+    let reads: Vec<Read> = (0..count)
+        .map(|at| Read::key(SCHEMA, Key::hash(&format!("{prefix}-{at:03}"))))
+        .collect();
+    let answers = client
+        .read_many(&reads, Retry::default())
+        .map_err(|e| text(&e))?;
+    Ok(answers
+        .iter()
+        .map(|answer| matches!(answer, Answer::Records(page) if !page.records.is_empty()))
+        .collect())
+}
+
+pub fn split_writes(client: &Client) -> Result<(), String> {
+    let done = client
+        .write_many(&bulk("bulk", "bulk", 100), Retry::default())
+        .map_err(|e| e.to_string())?;
+    check(
+        done.batches.len() == 2
+            && done.batches[0].mutations == (0..64)
+            && done.batches[1].mutations == (64..100),
+        "write_many splits 100 mutations into batches 0..64 and 64..100",
+    )?;
+    let revisions = done.revisions();
+    let reads: Vec<Read> = (0..100)
+        .map(|at| Read::key(SCHEMA, Key::hash(&format!("bulk-{at:03}"))))
+        .collect();
+    let back: Vec<Option<String>> = client
+        .read_many(&reads, Retry::default())
+        .map_err(|e| text(&e))?
+        .into_iter()
+        .map(|answer| {
+            let page = answer.into_records().ok()?;
+            Some(page.records.into_iter().next()?.revision)
+        })
+        .collect();
+    check(
+        revisions.len() == 100 && back == revisions.iter().cloned().map(Some).collect::<Vec<_>>(),
+        "the 100 revisions of the split write are one for each mutation, in list order",
+    )?;
+    let mut second = bulk("part", "part", 100);
+    second[70] = Write::create(SCHEMA, Key::hash("bulk-005"), item("bulk-005", "part", 5));
+    let Err(stopped) = client.write_many(&second, Retry::default()) else {
+        return Err("the split write over an existing key did not fail".into());
+    };
+    check(
+        stopped.written.len() == 1
+            && stopped.written[0].mutations == (0..64)
+            && stopped.failed == (64..100)
+            && stopped.not_attempted == (100..100)
+            && stopped.error.is_conflict()
+            && stopped.conflict_index() == Some(70),
+        "a failed split write reports batch 0..64 written, 64..100 failed, a conflict at mutation 70",
+    )?;
+    let there = present(client, "part", 100)?;
+    check(
+        there.iter().take(64).all(|one| *one) && there.iter().skip(64).all(|one| !*one),
+        "the split list is not atomic: the 64 written stay, the failed batch wrote none",
+    )?;
+    let Written::Applied { revisions: kept } = &stopped.written[0].written else {
+        return Err("the written batch was not applied".into());
+    };
+    let deletes: Vec<Write> = (0..100)
+        .map(|at| (format!("bulk-{at:03}"), revisions[at as usize].clone()))
+        .chain((0..64).map(|at| (format!("part-{at:03}"), kept[at as usize].clone())))
+        .map(|(id, revision)| Write::delete(SCHEMA, Key::hash(&id), &revision))
+        .collect();
+    let cleaned = client
+        .write_many(&deletes, Retry::default())
+        .map_err(|e| e.to_string())?;
+    check(
+        cleaned.batches.len() == 3 && cleaned.revisions().len() == 164,
+        "write_many deletes the 164 records in three batches",
+    )
+}

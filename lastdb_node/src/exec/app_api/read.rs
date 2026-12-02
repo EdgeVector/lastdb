@@ -166,7 +166,7 @@ async fn list_keys(host: &Host, item: ReadItem) -> Result<Value, HostError> {
     database::run_in(item.database.as_deref(), host, async {
         require_exact_name(host, &schema)?;
         let canonical = resolve_schema_name(host, &schema)?
-            .ok_or_else(|| HostError::new(404, format!("no schema is named {schema}")))?;
+            .ok_or_else(|| HostError::schema_absent(format!("no schema is named {schema}")))?;
         let report = host
             .records()?
             .list_schema_record_keys(&schema, &canonical, limit, cursor.as_deref(), None)

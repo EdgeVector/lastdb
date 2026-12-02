@@ -481,8 +481,8 @@ jobs:
           if-no-files-found: warn
 
   app_client:
-    # The Rust app client against one real node. It builds the node and the proof program only, so
-    # it stays far under ten minutes.
+    # The Rust app client against one real node. It builds the node, the `lastdb` command and the proof
+    # program only, so it stays far under ten minutes.
     name: Rust app client on a real node
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
@@ -503,9 +503,9 @@ jobs:
       - name: Build lastdbd and the proof program of lastdb_app_client
         run: |
           set -euo pipefail
-          cargo build --locked -p lastdb_node --bin lastdbd
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           cargo build --locked -p lastdb_app_client --example live_proof
-      - name: The crate writes, reads, conflicts, reads through a marked field and follows the changes feed
+      - name: The crate writes, reads, conflicts, reads through a marked field, follows the changes feed, retries, splits long lists and runs the status command
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/app-client"

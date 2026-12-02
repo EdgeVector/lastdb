@@ -59,8 +59,42 @@ export const KEY_FILLING_CODE = 'key_filling';
  * a reply, or one failed item of a `read()` list (`{ error: { code } }`).
  */
 export function isKeyFilling(failure: unknown): boolean {
+  return hasCode(failure, [KEY_FILLING_CODE]);
+}
+
+/** `Error.properties.code` of a request that names a schema no schema on this node has. */
+export const SCHEMA_ABSENT_CODE = 'schema_absent';
+
+/**
+ * True for a request refused because no schema of that exact name is on this node: the schema
+ * is not installed or not loaded here (HTTP 404). Install or declare it; a retry does not help.
+ * Takes the same shapes as {@link isKeyFilling}. Do not match the message text.
+ */
+export function isSchemaAbsent(failure: unknown): boolean {
+  return hasCode(failure, [SCHEMA_ABSENT_CODE]);
+}
+
+/**
+ * The codes of a refusal the node makes before it changes anything, for a node that is loaded
+ * (`busy`), still enrolling a database with the cloud (`enrolling`), or still waiting for a
+ * database's birth (`birth_pending`). The same call can succeed a little later.
+ */
+export const BUSY_CODES = ['busy', 'enrolling', 'birth_pending'] as const;
+
+/**
+ * True for a refusal with one of {@link BUSY_CODES} (HTTP 503 has `busy` when the node sent no
+ * code). Takes the same shapes as {@link isKeyFilling}.
+ */
+export function isBusy(failure: unknown): boolean {
+  return hasCode(failure, BUSY_CODES);
+}
+
+function hasCode(failure: unknown, codes: readonly string[]): boolean {
   if (!isObject(failure)) return false;
-  if (failure['code'] === KEY_FILLING_CODE) return true;
+  const own = failure['code'];
+  if (typeof own === 'string' && codes.includes(own)) return true;
   const inner = failure['error'];
-  return isObject(inner) && inner['code'] === KEY_FILLING_CODE;
+  if (!isObject(inner)) return false;
+  const code = inner['code'];
+  return typeof code === 'string' && codes.includes(code);
 }
