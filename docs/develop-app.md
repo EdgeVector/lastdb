@@ -29,7 +29,8 @@ The app ID and permissions come from `lastdb-app.json`. Update the declared
 schema and the app code together, then rerun `lastdb dev install owner .`.
 `lastdb dev exec --as-app` supplies `LASTDB_APP`, `LASTDB_SOCKET_PATH` and
 `LASTDB_APP_DATA`. The starter connects with the supplied app ID and socket.
-The SDK checks protocol compatibility when it connects.
+Run the app on each LastDB release you intend to support. The round trip
+exercises the actual app API and the manifest's grants on that build.
 
 ### Add the SDK to an existing app
 
