@@ -28,12 +28,13 @@ pub(crate) fn print_publish_notes(
             .map_err(|error| error.to_string())?;
     let app_id = manifest["app_id"].as_str().unwrap_or("");
     let messages = advice_messages_for_manifest(&manifest, env, channel);
+    // stderr so `--json` / piped publish responses stay machine-readable on stdout.
     if messages.is_empty() {
-        println!("Schema advice: no findings");
+        eprintln!("Schema advice: no findings");
     } else {
-        println!("Schema advice:");
+        eprintln!("Schema advice:");
         for message in &messages {
-            println!("  {message}");
+            eprintln!("  {message}");
         }
     }
     print_listing_links(&listing_links(&manifest, app_id));
@@ -90,14 +91,14 @@ fn access_reads(manifest: &Value) -> Vec<&str> {
 
 fn print_listing_links(links: &[ListingLink]) {
     if links.is_empty() {
-        println!("Listing links: none");
+        eprintln!("Listing links: none");
         return;
     }
-    println!("Listing links:");
+    eprintln!("Listing links:");
     for link in links {
         match &link.detail {
-            Some(detail) => println!("  {}: {} ({detail})", link.kind, link.target),
-            None => println!("  {}: {}", link.kind, link.target),
+            Some(detail) => eprintln!("  {}: {} ({detail})", link.kind, link.target),
+            None => eprintln!("  {}: {}", link.kind, link.target),
         }
     }
 }
