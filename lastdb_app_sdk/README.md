@@ -113,6 +113,15 @@ with the status of its command.
 
   `database` is the org database of an org session, otherwise the node's default database.
   A stopped node still reports its paths, with `ready: false` and `build: null`.
+- `lastdb dev install NODE DIR` installs an app from a checkout (a directory with `lastdb-app.json`) on a node.
+  It places the schemas the manifest declares and registers the access the manifest declares: the same two steps
+  the registry installer takes (`lastdb app dev-install`, which refuses to run outside a dev session). Nothing is
+  signed or listed, so no registry or signature check is involved or weakened. The manifest must declare `access`.
+- `lastdb dev exec --as-app APP NODE -- COMMAND` runs a command as that installed app: `LASTDB_SOCKET_PATH` is the
+  node's app socket, with `LASTDB_APP`, `LASTDB_APP_DATA` and `TMPDIR` set as the app launcher sets them. The app socket
+  serves only an app the node has a grant for, and only the schemas of that grant. To compare two versions of
+  an app, use two sessions (`--session before`, `--session after`) or two nodes of an org session, each with its own
+  checkout; one node holds one version of an app.
 - `lastdb dev down --delete` stops the session and removes its directory: the node homes,
   the relay and the app state, which are all it created. It refuses a directory that is not a
   session directory of this working directory, or one that holds files no session recorded.
@@ -126,12 +135,10 @@ each. A row says what this node's key may do there (`may`: `read`, `write`,
 `propose`, `attach_files`, `grant`, `snapshot`, `cleanup`), the role the birth
 and the grants give it (`role`), and whether a call that names no database
 reaches it (`default`). It names no kind of database. `createDatabase` calls
-`POST /api/databases`. Every database is made the same way: send no `sharingMode` (it is read and
-ignored in this release, and the next one refuses it). `databaseId` joins a database
+`POST /api/databases`. Every database is made the same way. `databaseId` joins a database
 that another device of the same owner created; its writes answer 503
 `birth_pending` until the birth arrives from the relay. A node keeps no sharing spec, so
-there is no `bindDatabaseSpec`; the row members `sharingMode` and `spec` stay for one release and
-then go. `select` returns a new
+there is no `bindDatabaseSpec`, and a row has no `sharingMode` or `spec`. `select` returns a new
 client bound to one database ID or alias without mutating the existing client.
 That selection is the database for schema list, schema get, and `getWriteStatus`.
 
@@ -245,7 +252,8 @@ addresses the default database.
 - `databases(body, timeoutMs?)` posts one action to `POST /v1/x/databases`.
   The reply type follows `body.action`. The body is the owner route's JSON.
 
-Version 0.23.0 follows node API 52: `bindDatabaseSpec()` is removed (a node keeps no sharing spec), and
+Version 0.24.0 follows node API 52: the `sharingMode` member of `CreateDatabaseRequest` and of `ListedDatabase`, the `spec` member of `ListedDatabase` and the type `DatabaseSpec` are removed.
+Version 0.23.0 followed node API 52: `bindDatabaseSpec()` is removed (a node keeps no sharing spec), and
 `databaseId` on a create no longer needs `sharingMode`.
 Version 0.22.0 followed node API 51: `write()` takes no `alternates`; the types `Alternates` and
 `AlternateValue` are removed. Mark a field as an alternate key in the schema instead.

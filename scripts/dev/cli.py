@@ -14,7 +14,11 @@ def main():
     actions.add_parser("status", help="show node roles, readiness and database ID").add_argument("--json", action="store_true")
     for verb in ("start", "stop"):
         actions.add_parser(verb).add_argument("node")
-    run = actions.add_parser("exec", help="run an app on the selected node")
+    install = actions.add_parser("install", help="install an app from a checkout on a node")
+    install.add_argument("node")
+    install.add_argument("directory", type=Path, help="a directory that holds lastdb-app.json")
+    run = actions.add_parser("exec", help="run a command on the selected node")
+    run.add_argument("--as-app", metavar="APP", help="run as this installed app: its app socket, id and folder")
     run.add_argument("node")
     run.add_argument("command", nargs=argparse.REMAINDER)
     down = actions.add_parser("down", help="stop the session; keep its data unless --delete")
@@ -59,6 +63,11 @@ def main():
             session.start_relay()
             session.start_node(args.node)
             return
+        elif args.action == "install":
+            if not owned_process(session.home(args.node)) or not ready_node(session.home(args.node)):
+                raise ValueError(f"{args.node} is offline")
+            session.install_app(args.node, args.directory)
+            return
         elif args.action == "exec":
             home = session.home(args.node)
             if not owned_process(home) or not ready_node(home):
@@ -68,7 +77,7 @@ def main():
                 command = command[1:]
             if not command:
                 raise ValueError("exec needs a command")
-            env = session.env(args.node)
+            env = session.app_env(args.node, args.as_app) if args.as_app else session.env(args.node)
             env["PATH"] = str(cli.parent) + os.pathsep + env.get("PATH", os.defpath)
         if args.action != "exec":
             status = session.status()

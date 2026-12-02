@@ -844,11 +844,10 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action", "name"],
-        "description": "POST /api/databases. Every database is made the same way. sharingMode is read for one release and means nothing: send none, and the next release refuses it. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.",
+        "description": "POST /api/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.",
         "properties": {
           "action": {"const": "create"},
           "name": {"type": "string"},
-          "sharingMode": {"const": "whole_database", "description": "Means nothing. Send none. The next release refuses it."},
           "databaseId": {"type": "string", "description": "A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After."}
         }
       },

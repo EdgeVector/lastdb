@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -28,6 +29,90 @@ def http_status(path, route):
         return connection.getresponse().status
     finally:
         connection.close()
+
+
+def post(path, route, body, app):
+    """One app API call on a socket, as an app does: the app id in X-LastDB-App."""
+    connection = http.client.HTTPConnection("localhost", timeout=30)
+    connection.sock = socket.socket(socket.AF_UNIX)
+    connection.sock.settimeout(30)
+    connection.sock.connect(str(path))
+    try:
+        connection.request("POST", route, body=json.dumps(body),
+                           headers={"Content-Type": "application/json", "X-LastDB-App": app})
+        response = connection.getresponse()
+        data = response.read()
+        return response.status, json.loads(data) if data else {}
+    finally:
+        connection.close()
+
+
+def refused(status, body):
+    """A call is refused by its HTTP status or by an error on one of its items."""
+    return status >= 400 or any("error" in item for item in (body.get("results") or []) if isinstance(item, dict))
+
+
+def checkout(parent, app, name):
+    """A synthetic app checkout: one schema and an access block that names only it."""
+    directory = parent / app
+    directory.mkdir()
+    field = {"text": "String"}
+    schema = {"name": name, "owner_app_id": app, "descriptive_name": name, "purpose_statement": "Proof note.",
+              "schema_type": "Hash", "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+              "fields": ["text"], "field_types": field, "field_descriptions": {"text": "Note text."},
+              "field_classifications": {},
+              "field_data_classifications": {"text": {"sensitivity_level": 0, "data_domain": "general"}},
+              "field_versions": {"text": 1}}
+    names = [f"{app}/{name}"]
+    (directory / "lastdb-app.json").write_text(json.dumps({
+        "app_id": app, "version": "0.1.0", "dependencies": [], "schemas": [schema],
+        "access": {"read": names, "write": names, "extensions": []}}))
+    return directory
+
+
+def as_app(action, database):
+    """Runs inside `lastdb dev exec --as-app`: only what the launcher gives an app."""
+    app, socket_path = os.environ["LASTDB_APP"], os.environ["LASTDB_SOCKET_PATH"]
+    if action == "env":
+        return {"app": app, "socket": socket_path, "data": os.environ["LASTDB_APP_DATA"]}
+    schema = "devother/Note" if action == "read-other" else f"{app}/Note"
+    item = {"database": database, "schema": schema, "key": {"hash": "k1"}}
+    if action == "write":
+        status, body = post(socket_path, "/v1/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
+    else:
+        status, body = post(socket_path, "/v1/read", {"reads": [item]}, app)
+    return {"status": status, "body": body, "refused": refused(status, body)}
+
+
+def app_proof(dev, cli, status, parent):
+    node = status["nodes"][0]
+    database = node["database"]
+    mine, other = checkout(parent, "devproof", "Note"), checkout(parent, "devother", "Note")
+    dev("install", "owner", str(mine))
+    dev("install", "owner", str(other))
+
+    def run(action, app="devproof"):
+        out = dev("exec", "--as-app", app, "owner", "--", sys.executable, str(Path(__file__).resolve()),
+                  "app", action, database, stdout=subprocess.PIPE)
+        return json.loads(out.stdout)
+
+    seen = run("env")
+    check(seen["app"] == "devproof" and seen["socket"] == node["app_socket"], f"launcher environment {seen}")
+    check(Path(seen["data"]).is_dir(), "the app folder is missing")
+    write = run("write")
+    check(not write["refused"], f"a granted write was refused: {write}")
+    read = run("read")
+    check(not read["refused"] and "hi" in json.dumps(read["body"]), f"a granted read failed: {read}")
+    other = run("read-other")
+    check(other["refused"], f"a schema outside the grant was served: {other}")
+    status_code, answer = post(node["app_socket"], "/v1/read", {"reads": [{"database": database, "schema": "devproof/Note",
+                          "key": {"hash": "k1"}}]}, "nobody")
+    check(refused(status_code, answer), f"an ungranted app id was served: {status_code} {answer}")
+    check(subprocess.run([cli, "dev", "exec", "--as-app", "nobody", "owner", "--", "true"]).returncode != 0,
+          "exec --as-app ran an app that is not installed")
+    plain = {k: v for k, v in os.environ.items() if not k.startswith("LASTDB_")}
+    outside = subprocess.run([cli, "--data-dir", node["home"], "app", "dev-install", str(mine)], env=plain)
+    check(outside.returncode != 0, "dev-install ran outside a dev session")
 
 
 def check(condition, message):
@@ -70,6 +155,7 @@ def main(cli):
 
     try:
         status = status_proof(dev)
+        app_proof(dev, cli, status, Path(root))
         directory = Path(status["directory"])
         dev("down")
         stopped = facts(dev, "status")
@@ -83,8 +169,11 @@ def main(cli):
         print("status --json, resume, down and down --delete behave as documented")
     finally:
         subprocess.run([cli, "dev", "down", "--delete"], check=False)
-        subprocess.run(["rmdir", root], check=False)
+        shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[1] == "app":
+        print(json.dumps(as_app(sys.argv[2], sys.argv[3])))
+    else:
+        main(sys.argv[1])

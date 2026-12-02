@@ -93,12 +93,6 @@ export interface DatabasePermissions {
   cleanup: boolean;
 }
 
-/** The `spec` member of a row. The node keeps no spec: it is `{ name: 'whole-database', version: 1 }` on every database but the default one, and `null` there. Removed in the next release. */
-export interface DatabaseSpec {
-  name: string;
-  version: number;
-}
-
 export type PublishOutcome = 'confirmed' | 'refused' | 'unconfirmed';
 
 export interface PublishAttempt {
@@ -116,11 +110,7 @@ export interface ReceivedPublish {
 export interface ListedDatabase {
   id: string;
   name: string | null;
-  /** Removed in the next release. */
-  spec: DatabaseSpec | null;
   state: string;
-  /** `'whole_database'` on every database but the default one. Removed in the next release. */
-  sharingMode?: 'whole_database';
   /** True for the one database a call reaches when it names none. */
   default?: boolean;
   /** What this node's key may do in the database. Absent while its store is not open. */
@@ -135,8 +125,6 @@ export interface ListedDatabase {
 /** Body of `POST /api/databases`. */
 export interface CreateDatabaseRequest {
   name: string;
-  /** Means nothing: every database is made the same way. Send none. The next release refuses it. */
-  sharingMode?: 'whole_database';
   /** Join a database another device of this owner created (64-hex id). Its birth comes from the relay. */
   databaseId?: string;
 }
@@ -175,14 +163,7 @@ function buildCreateBody(request: CreateDatabaseRequest): CreateDatabaseRequest 
   if (!isValidDatabaseSelector(name) || name.toLowerCase() === 'personal' || isUuidName(name)) {
     throw new RequestRejectedError('invalid_request', 'invalid database name');
   }
-  const sharingMode = request.sharingMode;
-  if (sharingMode !== undefined && sharingMode !== 'whole_database') {
-    throw new RequestRejectedError('invalid_request', 'invalid database sharing mode');
-  }
   const body: CreateDatabaseRequest = { name };
-  if (sharingMode !== undefined) {
-    body.sharingMode = sharingMode;
-  }
   if (request.databaseId !== undefined) {
     if (!/^[0-9a-f]{64}$/.test(request.databaseId)) {
       throw new RequestRejectedError('invalid_request', 'databaseId is a 64-hex database id');
@@ -210,14 +191,10 @@ function parseListedDatabase(value: unknown): ListedDatabase {
   const listed: ListedDatabase = {
     id: value['id'],
     name,
-    spec: parseSpec(value['spec']),
     state: value['state'],
   };
   if (typeof value['publisher'] === 'string') {
     listed.publisher = value['publisher'];
-  }
-  if (value['sharingMode'] === 'whole_database') {
-    listed.sharingMode = value['sharingMode'];
   }
   if (typeof value['default'] === 'boolean') {
     listed.default = value['default'];
@@ -287,20 +264,6 @@ function publishStatus(value: unknown): value is number | string | null {
 
 function publishOutcome(value: unknown): value is PublishOutcome {
   return value === 'confirmed' || value === 'refused' || value === 'unconfirmed';
-}
-
-function parseSpec(value: unknown): DatabaseSpec | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  if (
-    !isObject(value) ||
-    typeof value['name'] !== 'string' ||
-    typeof value['version'] !== 'number'
-  ) {
-    throw new UnexpectedResponseError('database list returned an invalid spec binding', 200, value);
-  }
-  return { name: value['name'], version: value['version'] };
 }
 
 const PERMISSIONS = [

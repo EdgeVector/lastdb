@@ -410,7 +410,6 @@ export interface DatabasesSchema {
 export interface DatabasesListRequest {
   action: 'list';
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   database?: never;
@@ -428,12 +427,10 @@ export interface DatabasesListRequest {
   mutation_id?: never;
 }
 
-/** POST /api/databases. Every database is made the same way. sharingMode is read for one release and means nothing: send none, and the next release refuses it. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. */
+/** POST /api/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. */
 export interface DatabasesCreateRequest {
   action: 'create';
   name: string;
-  /** Means nothing. Send none. The next release refuses it. */
-  sharingMode?: 'whole_database';
   /** A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After. */
   databaseId?: string;
   link?: never;
@@ -458,7 +455,6 @@ export interface DatabasesAcceptLinkRequest {
   /** Opaque lastdb-read-v1 token. */
   link: string;
   name?: string;
-  sharingMode?: never;
   databaseId?: never;
   database?: never;
   include_full?: never;
@@ -481,7 +477,6 @@ export interface DatabasesSchemasRequest {
   include_full?: boolean;
   include_definition_ids?: boolean;
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   schema?: never;
@@ -506,7 +501,6 @@ export interface DatabasesDeclareRequest {
   /** Schema namespace. On the app socket, omit it to use the calling app id. On the owner socket it is required. */
   app_id?: string;
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   include_full?: never;
@@ -533,7 +527,6 @@ export interface DatabasesGrantRequest {
   /** Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts. Integer. Minimum 1. */
   renew_until_ms?: number;
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   include_full?: never;
@@ -552,7 +545,6 @@ export interface DatabasesRemoveMemberRequest {
   /** 64 lowercase hex characters (a node key), or any. */
   grantee: string;
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   include_full?: never;
@@ -573,7 +565,6 @@ export interface DatabasesGrantsRequest {
   action: 'grants';
   database?: DatabaseSelector;
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   include_full?: never;
@@ -595,7 +586,6 @@ export interface DatabasesHeadsRequest {
   action: 'heads';
   database?: DatabaseSelector;
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   include_full?: never;
@@ -617,7 +607,6 @@ export interface DatabasesRelaysRequest {
   action: 'relays';
   database?: DatabaseSelector;
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   include_full?: never;
@@ -639,7 +628,6 @@ export interface DatabasesBootstrapRelayRequest {
   action: 'bootstrap_relay';
   database?: DatabaseSelector;
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   include_full?: never;
@@ -661,7 +649,6 @@ export interface DatabasesShareLinkRequest {
   action: 'share_link';
   database?: DatabaseSelector;
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   include_full?: never;
@@ -685,7 +672,6 @@ export interface DatabasesWriteStatusRequest {
   /** The mutation_id of the pending answer: a non-nil lowercase UUID. */
   mutation_id: string;
   name?: never;
-  sharingMode?: never;
   databaseId?: never;
   link?: never;
   include_full?: never;

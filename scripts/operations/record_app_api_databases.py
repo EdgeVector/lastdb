@@ -94,15 +94,16 @@ def without_extension(sock):
 
 
 def create_database(node, sock):
-    status, reply = app_post(sock, {"action": "create", "name": NAME, "sharingMode": "whole_database"})
+    status, reply = app_post(sock, {"action": "create", "name": NAME})
     require(status == 200, f"create failed: {status} {reply.get('error')!r}")
     row = reply["database"]
-    require(row["name"] == NAME and row["sharingMode"] == "whole_database"
-            and not {"kind", "access", "selfAccess"} & set(row) and row["default"] is False
+    require(row["name"] == NAME and not {"kind", "access", "selfAccess", "sharingMode", "spec"} & set(row) and row["default"] is False
             and row["may"]["write"] is True and row["state"] == "ready",
             "create returned another row: " + repr(row))
     refused(sock, {"action": "create", "name": "kinded", "kind": "shareable"},
             400, "invalid_request", "unknown field kind")
+    refused(sock, {"action": "create", "name": "moded", "sharingMode": "whole_database"},
+            400, "invalid_request", "unknown field sharingMode")
     require_hex32_id(row["id"], label="app create")
     listed = same_list(node, sock)
     owned_rows_omit_publish(listed)

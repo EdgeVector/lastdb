@@ -37,7 +37,7 @@ def ready_node(home):
         return False
 
 
-PEOPLE_PRESET_REVISION = "d55837f1d57200652412062da96db459bf36f432"
+PEOPLE_PRESET_REVISION = "bb3a01458775ad4dffea9e2a5ff0cfd564fc8dbe"
 
 
 def people_source(directory, explicit):
@@ -170,6 +170,27 @@ class Session:
                 "app_socket": report["app_socket"], "database": self.state["database"] or default,
                 "default_database": default, "running": running,
                 "ready": running and bool(report.get("running")), "build": report.get("daemon_build")}
+
+    def install_app(self, name, directory):
+        """The installer's steps for a checkout: place its schemas, register its grant."""
+        directory = directory.resolve(strict=True)
+        if not (directory / "lastdb-app.json").is_file():
+            raise ValueError(f"{directory} holds no lastdb-app.json")
+        subprocess.run([str(self.cli), "--data-dir", str(self.home(name)), "app", "dev-install", str(directory)],
+                       env=self.env(name), stdin=subprocess.DEVNULL, check=True)
+
+    def app_env(self, name, app):
+        """What the app launcher gives an installed app: the app socket, its id and its own folder."""
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", app):
+            raise ValueError(f"invalid app id {app}")
+        env = self.env(name)
+        data = Path(env["LASTDB_APPS_ROOT"]) / app / "data"
+        if not (data / "tmp").is_dir():
+            raise ValueError(f"{app} is not installed on {name}; run lastdb dev install {name} <checkout>")
+        env.pop("FOLDDB_SOCKET_PATH", None)
+        env.update(LASTDB_SOCKET_PATH=self.node_report(name, self.state["nodes"][name])["app_socket"],
+                   LASTDB_APP=app, LASTDB_APP_DATA=str(data), TMPDIR=str(data / "tmp"))
+        return env
 
     def relay_report(self):
         port = self.state.get("port")
