@@ -12,12 +12,12 @@ use super::managed_manifest::InstallPlan;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Register `receipt`'s access. An app that declares none is left unchanged.
+/// Register `receipt`'s access, then refresh indexer opt-in grants.
 pub(super) fn register(home: &Path, receipt: &ManagedReceipt) -> Result<(), String> {
-    let Some(access) = receipt.listing.access.as_ref() else {
-        return Ok(());
-    };
-    register_access(home, &receipt.app_id, access)
+    if let Some(access) = receipt.listing.access.as_ref() {
+        register_access(home, &receipt.app_id, access)?;
+    }
+    super::indexer_grants::sync(home)
 }
 
 /// Register one app's access with the node, as the installer does after it places the schemas.
@@ -86,7 +86,7 @@ pub(super) fn undo_activation(
     register(home, &old_receipt)
 }
 
-fn app_data_dir(app: &str) -> Result<String, String> {
+pub(super) fn app_data_dir(app: &str) -> Result<String, String> {
     let app_data = super::managed::app_root(app)?.join("data");
     let data_text = app_data
         .to_str()

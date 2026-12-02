@@ -176,11 +176,7 @@ fn stage_version(
         );
         return Err("review install instructions and repeat with --accept-install".into());
     }
-    for app in &plan.requires {
-        if !app_root(app)?.join("current").exists() {
-            return Err(format!("install required app '{app}' first"));
-        }
-    }
+    require_installed_deps(entry)?;
     let restricted = entry.access.is_some();
     steps(&source, home, &entry.app_id, &plan.prepare, restricted)?;
     managed_manifest::validate_sources(&source, &plan)?;
@@ -214,6 +210,30 @@ fn stage_version(
     let raw = serde_json::to_vec_pretty(&new).map_err(str_err)?;
     fs::write(stage.join(RECEIPT_FILE), raw).map_err(str_err)?;
     Ok(new)
+}
+
+/// Signed listing `dependencies`: absent means none. Each named app must
+/// already be installed. Named `indexers` that are installed must declare
+/// `indexer: true`.
+fn require_installed_deps(entry: &ListEntry) -> Result<(), String> {
+    let empty = Vec::new();
+    let deps = entry.dependencies.as_ref().unwrap_or(&empty);
+    for app in deps {
+        if !app_root(app)?.join("current").exists() {
+            return Err(format!("install required app '{app}' first"));
+        }
+    }
+    for indexer in entry.indexers.as_deref().unwrap_or(&[]) {
+        let path = app_root(indexer)?.join("current");
+        if !path.exists() {
+            continue;
+        }
+        let named = receipt(&path)?;
+        if named.listing.indexer != Some(true) {
+            return Err(format!("app '{indexer}' is not an indexer"));
+        }
+    }
+    Ok(())
 }
 
 pub fn verify(

@@ -273,12 +273,23 @@ issues that key only to an active paid account. The README section "Publish an
 app" names the two options that replace the key or the credential.
 
 An app published to the registry states the LastDB access it asks for and the
-apps it depends on. The developer writes both in the manifest. `dependencies` is
-required (an empty list when there are none). Publish copies it into the signed
-body with no inference and no default. Self-references and repeats are refused.
+apps it depends on. The developer writes both in the manifest. `access` and
+`dependencies` are required on publish (`dependencies` may be `[]`). Publish
+copies `dependencies` into the signed body with no inference and no default.
+On a signed listing, absent `dependencies` means the same as an empty list: no
+required apps. Install refuses until each named dependency is installed. There
+is no `install.requires`. Publish also checks each dependency is listed on the
+target channel and rejects a mutual require. Self-references and repeats are
+refused.
+
+A schema-owning app may set `indexers: ["search"]`. An indexer declares
+`"indexer": true` and does not redeclare foreign schemas. When both are
+installed, the node grants the indexer read access to the schemas the owner
+writes.
 
 ```
 "dependencies": ["contacts"],
+"indexers": [],
 "access": { "read": ["notes/Note", "notes/Tag"], "write": ["notes/Note"], "extensions": ["changes"] }
 ```
 
@@ -293,7 +304,8 @@ the list, for `read`, for `write`, or for both:
 `lastdb app publish` replaces each named schema with a pair: the name and the
 definition ID of the manifest's own declaration of that schema. It computes the ID
 the way the node does when it stores the schema, so the node does not need to hold
-the new version yet. A name that the manifest does not declare is refused. When the
+the new version yet. A name that the manifest does not declare is refused, except
+for an indexer, which may take definition ids from the running node. When the
 node holds an older definition of a schema, publish prints a note and goes on.
 `"*"` stays `"*"`. The result
 goes into the listing, under the publisher signature:

@@ -36,6 +36,7 @@ pub(crate) fn place(
     if wanted.is_empty() && !wide {
         return Ok(());
     }
+    let indexer = source_is_indexer(source);
     let socket = lastdb_node::lastdb_uds::socket_path(home);
     let (held, marks) = node_definitions(&socket)?;
     let mut loaded = None;
@@ -53,14 +54,11 @@ pub(crate) fn place(
             continue;
         }
         let node = node_state(&held, name);
-        pending.push(resolve_named(
-            &mut loaded,
-            source,
-            app_id,
-            name,
-            signed_id,
-            &node,
-        )?);
+        if let Some(item) =
+            resolve_named(&mut loaded, source, app_id, name, signed_id, &node, indexer)?
+        {
+            pending.push(item);
+        }
     }
     if wide {
         let node = (&held, &marks);
@@ -174,18 +172,33 @@ fn resolve_named(
     name: &str,
     signed_id: &str,
     node: &str,
-) -> Result<Pending, String> {
+    indexer: bool,
+) -> Result<Option<Pending>, String> {
     let catalog = match cached_manifest(loaded, source, app_id) {
         Ok(catalog) => catalog,
+        Err(_) if indexer => return Ok(None),
         Err(error) => return Err(not_placed(name, signed_id, node, &error)),
     };
     match catalog.definition(name, signed_id) {
-        Ok(item) => Ok(Pending {
+        Ok(item) => Ok(Some(Pending {
             schema: item.schema,
             retention: item.retention,
-        }),
+        })),
+        // An indexer may name foreign schemas without declaring them. The
+        // owning app places those schemas; this install only registers access.
+        Err(_) if indexer => Ok(None),
         Err(manifest) => Err(not_placed(name, signed_id, node, &manifest)),
     }
+}
+
+fn source_is_indexer(source: &Path) -> bool {
+    let Ok(raw) = std::fs::read(source.join("lastdb-app.json")) else {
+        return false;
+    };
+    let Ok(manifest) = serde_json::from_slice::<Value>(&raw) else {
+        return false;
+    };
+    manifest.get("indexer") == Some(&Value::Bool(true))
 }
 
 fn cached_manifest<'a>(

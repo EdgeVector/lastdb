@@ -13,6 +13,8 @@ mod lifecycle;
 mod owner_app;
 #[path = "app_cmds/publish_credentials.rs"]
 mod publish_credentials;
+#[path = "app_cmds/publish_fields.rs"]
+mod publish_fields;
 
 /// The apps the running node can install, with where and how they were read.
 struct Catalog {
