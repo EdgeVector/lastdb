@@ -45,10 +45,6 @@ pub(super) struct InstallPlan {
     pub post_install: Vec<InstallStep>,
     pub probe: Vec<InstallStep>,
     pub links: Vec<InstallLink>,
-    /// Legacy manifest field. Accepted so today's listed apps still install;
-    /// install enforces signed listing `dependencies` instead.
-    #[serde(default)]
-    pub requires: Vec<String>,
 }
 
 fn relative(path: &str) -> Result<PathBuf, String> {
@@ -110,9 +106,6 @@ impl InstallPlan {
             {
                 return Err("invalid install step or timeout (1..600 seconds)".into());
             }
-        }
-        if !plan.requires.iter().all(|a| super::valid_app_id(a)) {
-            return Err("invalid required app".into());
         }
         Ok(plan)
     }

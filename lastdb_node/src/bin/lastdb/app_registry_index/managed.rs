@@ -212,9 +212,8 @@ fn stage_version(
     Ok(new)
 }
 
-/// Signed `dependencies` that are present must already be installed. A missing
-/// field is treated as empty so today's listings (published before dependencies
-/// were signed) still install. Named `indexers` that are installed must declare
+/// Signed listing `dependencies`: absent means none. Each named app must
+/// already be installed. Named `indexers` that are installed must declare
 /// `indexer: true`.
 fn require_installed_deps(entry: &ListEntry) -> Result<(), String> {
     let empty = Vec::new();
