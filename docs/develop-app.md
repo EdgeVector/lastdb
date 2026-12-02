@@ -25,28 +25,70 @@ The starter leaves the record in the session. `lastdb dev down` stops the
 session and keeps its data. Use `lastdb dev up` from the same checkout to
 resume it. Local development uses a loopback relay and needs no account.
 
-The app ID and permissions come from `lastdb-app.json`. Update the declared
-schema and the app code together, then rerun `lastdb dev install owner .`.
+The app ID and permissions come from `lastdb-app.json`.
 `lastdb dev exec --as-app` supplies `LASTDB_APP`, `LASTDB_SOCKET_PATH` and
 `LASTDB_APP_DATA`. The starter connects with the supplied app ID and socket.
 Run the app on each LastDB release you intend to support. The round trip
 exercises the actual app API and the manifest's grants on that build.
+
+### Add a title field
+
+In `lastdb-app.json`, add `note_title` to the `Note` schema's `fields`
+object and keep `note_text`.
+
+```json
+"fields": {
+  "note_text": { "type": "String", "description": "Text of the note." },
+  "note_title": { "type": "String", "description": "Title of the note." }
+}
+```
+
+In `app.ts`, replace the `db.write` line with a write that includes both
+fields.
+
+```ts
+const title = 'My first note';
+const write = await db.write([{
+  schema, op: 'create', key, record: { note_text: text, note_title: title },
+}]);
+```
+
+Extend the readback check and print the title and text from the returned
+record.
+
+```ts
+if (note === undefined || note.record.note_text !== text || note.record.note_title !== title) {
+  throw new Error('The note read by key differs from the note just written.');
+}
+console.log(`${note.record.note_title}: ${note.record.note_text}`);
+```
+
+Reinstall the manifest in the running dev session and rerun the app.
+Adding a field is a compatible schema change. The round trip creates a new
+record with both fields and reads it by key.
+
+```sh
+lastdb dev install owner .
+lastdb dev exec --as-app notes-demo owner -- ./bin/notes-demo roundtrip 'Hello LastDB'
+```
+
+The app prints `My first note: Hello LastDB`.
 
 ### Add the SDK to an existing app
 
 Keep the dependency pin and lockfile in the app checkout. These are the
 install paths for SDK version 0.26.0.
 
-**TypeScript** uses the built release tarball.
+**TypeScript** uses the published npm package.
 
 ```sh
-bun add https://github.com/EdgeVector/lastdb/releases/download/sdk-v0.26.0/lastdb-app-sdk-0.26.0.tgz
+bun add --exact @lastdb/app-sdk@0.26.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = { git = "https://github.com/EdgeVector/lastdb", rev = "50b54ac99d1ff219306491308cd54326c41d709f" }
+lastdb_app_client = "=0.26.0"
 ```
 
 Commit `Cargo.lock` for a Rust app. See the
