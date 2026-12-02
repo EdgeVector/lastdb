@@ -19,7 +19,8 @@ import tempfile
 import time
 
 from nightly_package import write_json
-from nightly_plan import RELEASE_GATE_WAIT_SECONDS, _capture, wait_gates
+from nightly_gates import RELEASE_GATE_WAIT_SECONDS, choose_source, wait_gates
+from nightly_plan import _capture
 from stable_place import place_manifest_schemas
 from stable_plan_apps import (
     APPS,
@@ -53,6 +54,9 @@ def make(output):
         raise ValueError("Stable publication only runs from main")
     if _capture(["git", "status", "--porcelain"]).strip():
         raise ValueError("Release source must be clean")
+    if publish:
+        # Stop at once when a gate of this source was cancelled or failed; wait only for running gates.
+        choose_source(source)
     formula = api(f"repos/{TAP}/contents/Formula/lastdb.rb?ref=main")
     match = re.search(r'^\s*version "(\d+)\.(\d+)\.(\d+)"', base64.b64decode(formula["content"]).decode(), re.M)
     if match is None:

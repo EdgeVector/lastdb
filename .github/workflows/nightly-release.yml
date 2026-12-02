@@ -16,6 +16,10 @@ on:
       - 'Cargo.toml'
       - '.cargo/config.toml'
 
+# Source rule: a nightly releases the commit its run started on (the main tip at dispatch, so it holds the
+# merge just made). It waits only for gates that are running, stops at once when a gate of that commit was
+# cancelled, failed or skipped (naming the gate, run and remedy, and the newest all-green main commit), and
+# prints the choice in the job summary. See docs/runbooks/nightly-release.md.
 permissions:
   contents: read
 
@@ -73,6 +77,29 @@ jobs:
           path: ${{ runner.temp }}/nightly-plan.json
           if-no-files-found: error
           retention-days: 14
+
+  # Pull requests only: run the gate logic against this head, a commit whose ci-required run was cancelled
+  # (it must fail at once), and a commit whose gates all passed. The script asserts the answers.
+  gate-dry-run:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Classify the gates of three commits and assert the answers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/nightly_plan.py dry-run --pr-head "${{ github.event.pull_request.head.sha }}"
 
   source-gates:
     needs: plan
@@ -347,13 +374,14 @@ jobs:
 
   nightly-complete:
     if: always() && needs.plan.result != 'skipped'
-    needs: [plan, source-gates, build, assemble, attest, publish]
+    needs: [plan, gate-dry-run, source-gates, build, assemble, attest, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require complete package validation and the selected publication path
         env:
           PLAN: ${{ needs.plan.result }}
+          DRY_RUN: ${{ needs.gate-dry-run.result }}
           SKIP: ${{ needs.plan.outputs.skip }}
           GATES: ${{ needs.source-gates.result }}
           BUILD: ${{ needs.build.result }}
@@ -364,6 +392,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$PLAN" = success
+          if [ "${{ github.event_name }}" = pull_request ]; then test "$DRY_RUN" = success; fi
           if [ "$SKIP" = true ]; then exit 0; fi
           test "$GATES" = success
           test "$BUILD" = success

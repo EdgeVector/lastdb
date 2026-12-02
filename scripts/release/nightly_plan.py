@@ -24,6 +24,8 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 CORE_VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 MAX_API_BYTES, MAX_ERROR_BYTES, MAX_PLAN_BYTES = 4 * 1024 ** 2, 64 * 1024, 16 * 1024
 MAX_CHECK_PAGES, CHECKS_PER_PAGE = 10, 100
+# Keep the release gate wait within the 7200s cap in nightly_gates.wait_gates.
+RELEASE_GATE_WAIT_SECONDS = 5400
 
 
 class MetadataError(RuntimeError):
@@ -187,6 +189,8 @@ def make_plan(output):
     publish = event != "pull_request" and os.environ.get("GITHUB_REF") == "refs/heads/main"
     if publish:
         _git("merge-base", "--is-ancestor", source, "refs/remotes/origin/main")
+        from nightly_gates import choose_source
+        choose_source(source)
     if event == "pull_request":
         data = _read_json(os.environ["GITHUB_EVENT_PATH"], maximum=1024 ** 2)
         request = data["pull_request"]
@@ -258,41 +262,6 @@ def _latest_checks(source):
     raise ValueError("The exact-source check list did not finish within its bound")
 
 
-# Keep the release wait within the 7200s cap below.
-RELEASE_GATE_WAIT_SECONDS = 5400
-
-
-def wait_gates(plan, wait_seconds=RELEASE_GATE_WAIT_SECONDS):
-    """Require current Actions successes for every named context at one source."""
-    if (not isinstance(plan, dict) or plan.get("repository") != REPOSITORY
-            or plan.get("event_name") not in {"pull_request", "workflow_dispatch", "schedule", "push"}):
-        raise ValueError("The nightly gate plan identity is invalid")
-    source = _sha(plan.get("source"), "source")
-    if type(wait_seconds) is not int or not 0 <= wait_seconds <= 7200:
-        raise ValueError("The nightly gate wait must be between 0 and 7200 seconds")
-    if plan["event_name"] == "pull_request":
-        return {"skipped": True, "reason": "PR builds do not publish releases", "source": source}
-    deadline = time.monotonic() + wait_seconds
-    while True:
-        latest = _latest_checks(source)
-        pending = []
-        for name in CHECKS:
-            check = latest.get(name)
-            if check is None or check.get("status") != "completed":
-                pending.append(name)
-            elif check.get("conclusion") != "success":
-                raise RuntimeError(f"The exact-source gate {name} did not succeed")
-        if not pending:
-            return {"skipped": False, "source": source,
-                    "checks": {name: {"id": latest[name]["id"], "url": latest[name]["html_url"]}
-                               for name in CHECKS}}
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise RuntimeError("The exact-source gates remain unavailable: " + ", ".join(pending))
-        print("Exact-source gates pending: " + ", ".join(pending), flush=True)
-        time.sleep(min(30, remaining))
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -301,9 +270,15 @@ def main():
     gates = commands.add_parser("gates")
     gates.add_argument("--plan", type=Path, required=True)
     gates.add_argument("--wait-seconds", type=int, default=RELEASE_GATE_WAIT_SECONDS)
+    dry = commands.add_parser("dry-run")
+    dry.add_argument("--pr-head", required=True)
     args = parser.parse_args()
-    result = (make_plan(args.output) if args.command == "plan"
-              else wait_gates(load_plan(args.plan), args.wait_seconds))
+    if args.command == "plan":
+        result = make_plan(args.output)
+    else:
+        from nightly_gates import dry_run, wait_gates
+        result = (dry_run(args.pr_head) if args.command == "dry-run"
+                  else wait_gates(load_plan(args.plan), args.wait_seconds))
     print(json.dumps(result, sort_keys=True))
 
 

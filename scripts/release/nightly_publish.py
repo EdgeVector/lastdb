@@ -13,7 +13,8 @@ import subprocess
 import tempfile
 
 from nightly_package import INDEX, MAX_FILE, digest, document, names, prepare, validate
-from nightly_plan import MetadataError, REPOSITORY, SHA, _capture, gh_json, load_plan, wait_gates
+from nightly_gates import wait_gates
+from nightly_plan import MetadataError, REPOSITORY, SHA, _capture, gh_json, load_plan
 
 WORKFLOW = f"{REPOSITORY}/.github/workflows/nightly-release.yml"
 
