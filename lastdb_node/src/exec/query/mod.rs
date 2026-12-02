@@ -89,13 +89,10 @@ async fn execute_query_scoped(host: &Host, mut req: QueryRequest) -> Result<Valu
         .split_once('/')
         .is_some_and(|(a, l)| !a.is_empty() && !l.is_empty() && !l.contains('/'))
     {
-        return Err(HostError::new(
-            404,
-            format!(
-                "App schema not loaded: {}; declare or load the app schema before querying",
-                req.query.schema_name
-            ),
-        ));
+        return Err(HostError::schema_absent(format!(
+            "App schema not loaded: {}; declare or load the app schema before querying",
+            req.query.schema_name
+        )));
     }
     if req.query.filter.is_none() {
         return Err(HostError::new(400, "a query requires a key filter"));

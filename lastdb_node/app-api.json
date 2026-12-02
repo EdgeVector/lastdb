@@ -550,7 +550,7 @@
         "x-lastdb-status-codes": {
           "400": "invalid_request. Status 422 is returned as 400. A read through an alternate key that is still being filled, after the node's 10 second wait, is key_filling with the same status; read again (Retry-After says 1 second on a whole-request refusal; an item of a /v1/read list carries the code only).",
           "403": "permission_denied. Status 401 is returned as 403. A submit member's change to a record another node created, refused by this node before it is sent, is not_record_creator.",
-          "404": "not_found",
+          "404": "not_found. A schema name that no schema on this node has (a read, a write or a changes request naming a schema that is not loaded) is schema_absent with the same status.",
           "409": "conflict. A share call with no cloud account is no_cloud_account. A proposal whose expected record state this node's replica does not have, refused before it is sent, is expected_state_mismatch.",
           "413": "too_large",
           "500": "internal. message is replaced with \"internal error\".",
@@ -571,6 +571,7 @@
               "enrolling",
               "birth_pending",
               "key_filling",
+              "schema_absent",
               "not_record_creator",
               "expected_state_mismatch",
               "internal"

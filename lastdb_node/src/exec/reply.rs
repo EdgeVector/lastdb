@@ -21,6 +21,10 @@ const BIRTH_PENDING_RETRY_SECS: u64 = 5;
 /// The app API code of a read through an alternate key that is still being
 /// filled after the wait. The message keeps its text; the code is for programs.
 pub(in crate::exec) const KEY_FILLING_CODE: &str = "key_filling";
+/// The app API code of a schema the node does not hold: the app declared it, but no schema of
+/// that exact name is on this node (a missing install, or another node). Status 404 as before;
+/// the message keeps its text, the code is for programs.
+pub(in crate::exec) const SCHEMA_ABSENT_CODE: &str = "schema_absent";
 /// Seconds a caller waits before it reads again through a `key_filling` key.
 const KEY_FILLING_RETRY_SECS: u64 = 1;
 
@@ -157,6 +161,12 @@ impl HostError {
         Self::new(400, FILLING)
             .with_code(KEY_FILLING_CODE)
             .with_retry_after(KEY_FILLING_RETRY_SECS)
+    }
+
+    /// The refusal for a schema name that no schema on this node has. HTTP 404 and `message` are
+    /// as they were; the code says it is the schema, not a database or a file, that is absent.
+    pub(in crate::exec) fn schema_absent(message: impl Into<String>) -> Self {
+        Self::new(404, message).with_code(SCHEMA_ABSENT_CODE)
     }
 
     /// The body that a refusal carries as it is, when it has one.

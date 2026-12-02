@@ -1,0 +1,95 @@
+//! The node's own facts, through the `lastdb` command. An app that needs the node's status or its
+//! request counts runs the command and reads its JSON. It does not call a route of the owner
+//! socket, and it does not find that socket: the command resolves the node home itself.
+
+use std::env;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::error::{Error, Result};
+
+/// `lastdb status --json`: the daemon, its build, the cloud sync state, the databases, the
+/// upgrade state. The keys are those of the command; `running` says whether a node answered.
+///
+/// # Errors
+/// [`Error::Transport`] when the command cannot start, does not end in `timeout`, or prints no JSON.
+pub fn node_status(timeout: Duration) -> Result<Value> {
+    run_json(&["status", "--json"], timeout)
+}
+
+/// `lastdb ops --json`: the requests the node completed since it started, by caller and by
+/// schema (`calls`, `schemas`, `write_phases`).
+///
+/// # Errors
+/// As [`node_status`]; the command also fails when no node is running.
+pub fn node_ops(timeout: Duration) -> Result<Value> {
+    run_json(&["ops", "--json"], timeout)
+}
+
+/// Run `lastdb <args>` and parse its standard output as JSON. The command runs without the app
+/// socket variables, so it finds the OWNER socket from the node home, not the app socket the
+/// launcher gave this process. `~/.local/bin`, where installed commands live, is put on the PATH.
+fn run_json(args: &[&str], timeout: Duration) -> Result<Value> {
+    let label = format!("lastdb {}", args.join(" "));
+    let fail = |what: String| Error::Transport(format!("{label}: {what}"));
+    let mut command = Command::new("lastdb");
+    command
+        .args(args)
+        .env_remove("LASTDB_SOCKET_PATH")
+        .env_remove("FOLDDB_SOCKET_PATH")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(home) = env::var_os("HOME") {
+        let mut path = std::path::PathBuf::from(home)
+            .join(".local/bin")
+            .into_os_string();
+        if let Some(old) = env::var_os("PATH") {
+            path.push(":");
+            path.push(old);
+        }
+        command.env("PATH", path);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| fail(format!("cannot start: {error}")))?;
+    let out = child.stdout.take().map(drain);
+    let err = child.stderr.take().map(drain);
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(fail(format!(
+                    "did not end within {} ms",
+                    timeout.as_millis()
+                )));
+            }
+            Err(error) => return Err(fail(format!("cannot wait for it: {error}"))),
+        }
+    };
+    let stdout = out.map_or_else(Vec::new, |reader| reader.join().unwrap_or_default());
+    let stderr = err.map_or_else(Vec::new, |reader| reader.join().unwrap_or_default());
+    serde_json::from_slice(&stdout).map_err(|_| {
+        let text = String::from_utf8_lossy(if stderr.is_empty() { &stdout } else { &stderr });
+        fail(format!(
+            "{status}, no JSON on stdout: {}",
+            text.trim().chars().take(300).collect::<String>()
+        ))
+    })
+}
+
+fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        bytes
+    })
+}

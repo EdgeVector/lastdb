@@ -262,7 +262,9 @@ addresses the default database.
 - `databases(body, timeoutMs?)` posts one action to `POST /v1/x/databases`.
   The reply type follows `body.action`. The body is the owner route's JSON.
 
-Version 0.24.0 follows node API 52: the `sharingMode` member of `CreateDatabaseRequest` and of `ListedDatabase`, the `spec` member of `ListedDatabase` and the type `DatabaseSpec` are removed.
+Version 0.25.0 follows node API 52 and adds the code `schema_absent` (`SCHEMA_ABSENT_CODE`, `isSchemaAbsent()`) and
+`BUSY_CODES` with `isBusy()`. The Rust client crate gains `retry_busy`, `read_many`, `write_many`, `node_status` and `node_ops`.
+Version 0.24.0 followed node API 52: the `sharingMode` member of `CreateDatabaseRequest` and of `ListedDatabase`, the `spec` member of `ListedDatabase` and the type `DatabaseSpec` are removed.
 Version 0.23.0 followed node API 52: `bindDatabaseSpec()` is removed (a node keeps no sharing spec), and
 `databaseId` on a create no longer needs `sharingMode`.
 Version 0.22.0 followed node API 51: `write()` takes no `alternates`; the types `Alternates` and
@@ -299,6 +301,21 @@ A read through an alternate key that the node is still filling waits up to
 `isKeyFilling(failure)` is true for that refusal, whether it is a thrown
 `AppApiError` or one failed item of a `read()` list (`{ error: { code } }`).
 Read again; do not match the message text.
+
+A request that names a schema this node does not hold (the app's schema is not installed or
+not loaded here) is refused with HTTP 404 and the code `schema_absent`
+(`SCHEMA_ABSENT_CODE`). `isSchemaAbsent(failure)` takes the same shapes as `isKeyFilling`.
+Install or declare the schema; a retry does not help.
+
+The node refuses with `busy`, `enrolling` or `birth_pending` (`BUSY_CODES`; HTTP 503) before it
+changes anything when it is loaded or not ready. `isBusy(failure)` is true for those codes. The same
+call can succeed a little later; wait for `Retry-After` when it is sent. Never send a write
+again after a timeout (the outcome is unknown) or a `conflict`. A `create`, `replace` or `delete` carries
+a condition, so a write sent again after a busy refusal cannot apply twice.
+
+This SDK has the predicates and the codes. The Rust crate `lastdb_app_client` also has
+convenience helpers (`retry_busy`, `read_many`, `write_many`, `node_status`, `node_ops`); this SDK has no
+retry or splitting helper, and its client takes `timeoutMs`.
 
 ```ts
 const [page] = await db.read([

@@ -63,7 +63,9 @@ impl Client {
         }
     }
 
-    /// The time one call waits for the node. The default is 30 seconds.
+    /// The longest one socket read or write of a call waits for the node. The default is 30
+    /// seconds. A call that times out leaves the outcome of a write unknown: read the records
+    /// before a write is sent again (the retry helpers never resend after a timeout).
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;

@@ -285,8 +285,15 @@ def app_socket(node):
             "no loose form of the seeded schema resolves on the owner socket: " + repr(page))
     folded = register_app([loose], [], [])
     status, reply = call(folded, "/v1/read", {"reads": [{"schema": loose, "key": {"hash": "dup"}}]})
-    require(status == 200 and reply["results"][0].get("error", {}).get("code") == "not_found",
-            f"a loose schema name on the app socket was not not_found: {status} {reply!r}")
+    refusal = reply["results"][0].get("error", {})
+    require(status == 200 and refusal.get("code") == "schema_absent" and "no schema is named" in refusal.get("message", ""),
+            f"a loose schema name on the app socket was not schema_absent: {status} {reply!r}")
+    absent = BY_ID + "Absent"
+    gone = register_app([absent], [absent], ["changes"])
+    status, reply = call(gone, "/v1/write", {"mutations": [{"schema": absent, "op": "create", "key": {"hash": "x"}, "record": {"id": "x"}}]})
+    require(status == 404 and reply["error"]["code"] == "schema_absent" and reply["error"].get("index") == 0,
+            f"a write to a declared schema this node lacks was not schema_absent at index 0: {status} {reply!r}")
+    refused(gone, "/v1/x/changes", {"schemas": [absent]}, 404, "schema_absent")
     print("App socket: only the app API, only with a registered app, only the declared "
           "schemas and extensions, and only an exact schema name", flush=True)
 

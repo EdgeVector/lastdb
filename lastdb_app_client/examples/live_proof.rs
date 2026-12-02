@@ -1,15 +1,23 @@
 //! The proof program of `scripts/operations/app_client_proof.py`. It runs against a real node.
 //!
-//! `live_proof discover` only finds the socket and checks the API version. `live_proof full`
-//! (the default) writes, reads, conflicts, reads through a marked field, lists keys and follows
-//! the changes feed. A failed check exits with a non-zero status and a message.
+//! `live_proof discover` only finds the socket and checks the API version. `live_proof cli` runs
+//! `lastdb status --json` and `lastdb ops --json` through the crate with a wrong app socket in the
+//! environment. `live_proof full` (the default) writes, reads, conflicts, reads through a marked
+//! field, lists keys and follows the changes feed, then the schema-absent code, the retry, and
+//! reads and writes that are longer than one call. A failed check exits with a non-zero status
+//! and a message.
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use lastdb_app_client::{
-    retry_key_filling, Answer, Changes, Client, Error, Key, Read, Write, Written, API_VERSION,
+    node_ops, node_status, retry_key_filling, Answer, Changes, Client, Error, Key, Read, Write,
+    Written, API_VERSION,
 };
 use serde_json::{json, Value};
+
+#[path = "live_proof/extras.rs"]
+mod extras;
 
 const SCHEMA: &str = "clientproof/Item";
 
@@ -52,6 +60,9 @@ fn main() -> ExitCode {
 }
 
 fn run(mode: &str) -> Result<(), String> {
+    if mode == "cli" {
+        return node_facts();
+    }
     let client = Client::connect("app-client-proof").map_err(|e| text(&e))?;
     println!("socket: {}", client.socket().display());
     let version = client
@@ -69,7 +80,27 @@ fn run(mode: &str) -> Result<(), String> {
     conflicts(&client, &revisions)?;
     marked_field(&client)?;
     key_list_pages(&client)?;
-    changes_and_delete(&client, &revisions)
+    changes_and_delete(&client, &revisions)?;
+    extras::schema_absent(&client)?;
+    extras::retries(&client)?;
+    extras::split_reads(&client)?;
+    extras::split_writes(&client)
+}
+
+fn node_facts() -> Result<(), String> {
+    let wait = Duration::from_secs(30);
+    let status = node_status(wait).map_err(|e| text(&e))?;
+    check(
+        status["running"] == true && status["daemon_build"].is_string(),
+        "node_status runs `lastdb status --json` and finds the node with a wrong app socket set",
+    )?;
+    let ops = node_ops(wait).map_err(|e| text(&e))?;
+    check(
+        ops["calls"]
+            .as_array()
+            .is_some_and(|calls| !calls.is_empty()),
+        "node_ops runs `lastdb ops --json` and returns the call table",
+    )
 }
 
 fn refuses_a_long_list(client: &Client) -> Result<(), String> {
