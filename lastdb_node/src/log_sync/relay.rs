@@ -95,8 +95,10 @@ impl RelayClient {
             .pool_max_idle_per_host(4)
             .build()
             .map_err(|e| format!("relay http client: {e}"))?;
-        let transfer = relay_transfer::upload_client()?;
-        let download = relay_transfer::download_client()?;
+        let resolver = super::blob_transfer::dns_resolver(base);
+        let transfer =
+            relay_transfer::upload_client_with_resolver(Some(std::sync::Arc::clone(&resolver)))?;
+        let download = relay_transfer::download_client_with_resolver(Some(resolver))?;
         Ok(Self {
             base: base.trim_end_matches('/').to_owned(),
             signing_key,
