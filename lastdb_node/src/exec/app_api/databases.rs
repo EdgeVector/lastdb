@@ -187,6 +187,17 @@ fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
     // govern /v1/read and /v1/write. A missing or empty name is the owner
     // handler's refusal, and that handler requires the namespace to match app_id.
     let app_id = declared_app_id(body)?;
+    if let Some(app) = active_app() {
+        if app_id != app.app && body.get("retention").is_some_and(|v| !v.is_null()) {
+            return Err(HostError::new(
+                403,
+                format!(
+                    "app '{}' may not configure retention on namespace '{app_id}'",
+                    app.app
+                ),
+            ));
+        }
+    }
     let id = database_id(body, host)?;
     let mut owner = Map::new();
     owner.insert("app_id".into(), Value::String(app_id));

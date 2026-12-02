@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::changes::{Changes, ChangesReply};
 use crate::discover;
 use crate::error::{ApiError, Error, Result};
 use crate::http::{self, Request, Response};
 use crate::schemas::LoadedSchema;
-use crate::wire::{read_body, write_body, Answer, Changes, ChangesReply, Read, Write, Written};
+use crate::wire::{read_body, write_body, Answer, Read, Write, Written};
 
 /// The most reads one `read` list holds (`x-lastdb-limits.reads_per_request`).
 pub const READS_PER_REQUEST: usize = 64;

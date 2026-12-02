@@ -91,7 +91,7 @@ pub(super) fn version_word(program: &Path) -> Result<String, String> {
 
 /// Whether the process `pid` still exists.
 pub(super) fn alive(pid: u32) -> bool {
-    Command::new("kill")
+    Command::new("/bin/kill")
         .args(["-0", &pid.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -101,7 +101,7 @@ pub(super) fn alive(pid: u32) -> bool {
 
 /// Resident memory of `pid` in megabytes, or `None` when `ps` cannot tell.
 pub(super) fn rss_mb(pid: u32) -> Option<u64> {
-    let out = Command::new("ps")
+    let out = Command::new("/bin/ps")
         .args(["-o", "rss=", "-p", &pid.to_string()])
         .output()
         .ok()?;

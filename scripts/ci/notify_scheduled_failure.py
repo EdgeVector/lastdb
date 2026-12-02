@@ -20,6 +20,7 @@ WORKFLOWS = {
     "bench.yml": "LastDB benchmarks",
     "cloud-backup-daily.yml": "Daily signed private recovery",
     "nightly-release.yml": "Nightly LastDB release",
+    "node-rollout.yml": "Node release rollout",
 }
 RESULTS = {"success", "failure", "cancelled", "skipped"}
 MAX_BODY = 1024 * 1024

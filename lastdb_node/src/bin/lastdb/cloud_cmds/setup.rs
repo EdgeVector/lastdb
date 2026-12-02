@@ -1,6 +1,8 @@
 //! Native backup home initialization, self-serve cloud enrollment, and existing connections.
 use super::enrollment_home::{resolve_existing_home_path, FreshHome, PreparedHome, PENDING_FILE};
-use super::{print_backup, read_stdin_no_control, BackupConnectArgs, BackupInitArgs};
+use super::{
+    print_backup, print_connect_guidance, read_stdin_no_control, BackupConnectArgs, BackupInitArgs,
+};
 use cloud_backup_protocol::{AccountId, Id};
 use fold_db::security::Ed25519KeyPair;
 use lastdb_node::cloud::{
@@ -221,7 +223,9 @@ fn connect(
             out["restart_required"] = serde_json::json!(true);
         }
         attach_prod_payment_guidance(env, &account_id, api_key, &mut out, json);
-        print_backup(&out, json)
+        print_backup(&out, json)?;
+        print_connect_guidance(restart_required, json);
+        Ok(())
     };
     if dir.finish_saved_credentials(env, &account_id)? {
         let saved_key = lastdb_node::cloud::load_saved_credentials(home)
@@ -309,7 +313,9 @@ fn connect_existing(
         out["restart_required"] = serde_json::json!(true);
     }
     attach_prod_payment_guidance(env, &account_id, Some(api_key), &mut out, json);
-    print_backup(&out, json)
+    print_backup(&out, json)?;
+    print_connect_guidance(restart_required, json);
+    Ok(())
 }
 
 fn attach_prod_payment_guidance(

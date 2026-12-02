@@ -1,8 +1,10 @@
-//! Where a record's file is on this device, for one `/v1/read` reply.
+//! Where a record's file is on this device and the bytes of any inline file,
+//! for one `/v1/read` reply.
 //!
 //! Reporting `local` does not create a file. Asking for `path` writes a file
 //! only when LastDB holds the bytes: into the calling app's data folder, or
-//! into the folder the owner named with `file_dir`.
+//! into the folder the owner named with `file_dir`. An `inline_file` is fetched
+//! along with the record as standard base64 `data` and is not written to disk.
 
 use std::path::Path;
 
@@ -47,11 +49,39 @@ pub(super) async fn attach(
         with_paths,
     };
     for (row, record) in rows.iter().zip(records.iter_mut()) {
-        if record["file"].is_null() {
-            continue;
+        if !record["file"].is_null() {
+            place_one(host, &canonical, &folders, row, record).await?;
         }
-        place_one(host, &canonical, &folders, row, record).await?;
+        if !record["inline_file"].is_null() {
+            attach_inline(host, &canonical, row, record).await?;
+        }
     }
+    Ok(())
+}
+
+async fn attach_inline(
+    host: &Host,
+    schema: &str,
+    row: &Value,
+    record: &mut Value,
+) -> Result<(), HostError> {
+    let key: KeyValue = serde_json::from_value(record["key"].clone())
+        .map_err(|_| HostError::internal("read returned an invalid key"))?;
+    let expected_hash = row["metadata"]["inline_file"]["sha256"]
+        .as_str()
+        .ok_or_else(|| HostError::internal("read returned an invalid inline file hash"))?;
+    let expected_size = record["inline_file"]["size"]
+        .as_u64()
+        .ok_or_else(|| HostError::internal("read returned an invalid inline file size"))?;
+    let Some(file) = host.records()?.record_inline_file(schema, &key).await? else {
+        return Err(HostError::internal("inline file is missing for record"));
+    };
+    if file.marker.sha256 != expected_hash || file.marker.size_bytes != expected_size {
+        return Err(HostError::internal(
+            "inline file differs from its record marker",
+        ));
+    }
+    record["inline_file"]["data"] = Value::String(file.data);
     Ok(())
 }
 

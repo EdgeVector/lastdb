@@ -2,17 +2,19 @@
 """Read one running node and write another, through the normal calls (step 8.6).
 
 `precheck` (source only) counts records with a file or an inline file. `plan` counts. `copy` declares each schema of the source on the target, then copies every record
-(keys listed, reads of 64, creates in batches) and every file. `verify` compares both nodes.
+(keys listed, reads of 64, creates in batches), every file, and every inline file whose read returns bytes. `verify` compares both nodes.
 Only the default database is copied. The source is never written. Both nodes are named by their
-owner sockets. Records that hold an inline file are refused: a read gives only its checksum.
+owner sockets. Records whose inline file carries no `data` (older source builds) are refused unless `--skip-inline` is set.
 """
 import argparse
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
-import urllib.parse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harness import send_unix_request  # noqa: E402
@@ -82,39 +84,69 @@ def read_records(sock, schema, keys, files=None):
     return out
 
 
+def stage_inline(stage_dir, index, inline, schema, key):
+    raw = base64.b64decode(inline["data"], validate=True)
+    if len(raw) != inline.get("size") or hashlib.sha256(raw).hexdigest() != inline.get("sha256"):
+        raise RuntimeError(f"{schema} {key}: inline file data differs from its marker")
+    path = stage_dir / f"inline-{index}.bin"
+    path.write_bytes(raw)
+    link = {"path": str(path)}
+    for field in ("name", "media_type"):
+        if inline.get(field) is not None:
+            link[field] = inline[field]
+    return link
+
+
 def write_all(sock, schema, rows):
     batch, size = [], 0
-    for key, (record, info, _) in rows.items():
-        item = {"schema": schema, "op": "create", "key": key_input(key), "record": record}
-        if info:
-            item["file"] = {k: v for k, v in info.items() if v}
-        cost = len(json.dumps(item))
-        if batch and (len(batch) >= WRITE_BATCH or size + cost > WRITE_BYTES):
+    with tempfile.TemporaryDirectory(prefix="lastdb-home-copy-inline-") as stage:
+        stage_dir = Path(stage)
+        for index, (key, (record, info, inline)) in enumerate(rows.items()):
+            item = {"schema": schema, "op": "create", "key": key_input(key), "record": record}
+            if info:
+                item["file"] = {k: v for k, v in info.items() if v}
+            if inline and "data" in inline:
+                item["inline_file"] = stage_inline(stage_dir, index, inline, schema, key)
+            cost = len(json.dumps(item))
+            if batch and (len(batch) >= WRITE_BATCH or size + cost > WRITE_BYTES):
+                call(sock, "/v1/write", {"mutations": batch})
+                batch, size = [], 0
+            batch.append(item)
+            size += cost
+        if batch:
             call(sock, "/v1/write", {"mutations": batch})
-            batch, size = [], 0
-        batch.append(item)
-        size += cost
-    if batch:
-        call(sock, "/v1/write", {"mutations": batch})
+
+
+def inline_matches(a, b):
+    if (a is None) != (b is None):
+        return False
+    if a is None:
+        return True
+    keys = ("name", "media_type", "size", "sha256")
+    if any(a.get(k) != b.get(k) for k in keys):
+        return False
+    return ("data" not in a) or ("data" not in b) or (a["data"] == b["data"])
 
 
 def precheck(src):
     """Read-only: count the records that hold a file or an inline file, schema by schema."""
-    total = {"records": 0, "files": 0, "inline_files": 0}
+    total = {"records": 0, "files": 0, "inline_files": 0, "inline_files_without_data": 0}
     for name in sorted(catalog(src)):
         keys = keys_of(src, name)
-        found = {"files": 0, "inline_files": 0}
+        found = {"files": 0, "inline_files": 0, "without_data": 0}
         for start in range(0, len(keys), 640):
             for _, info, inline in read_records(src, name, keys[start:start + 640]).values():
                 found["files"] += bool(info)
                 found["inline_files"] += bool(inline)
+                found["without_data"] += bool(inline and "data" not in inline)
         total["records"] += len(keys)
         total["files"] += found["files"]
         total["inline_files"] += found["inline_files"]
+        total["inline_files_without_data"] += found["without_data"]
         if found["files"] or found["inline_files"]:
             print(f"{name}: {len(keys)} records, {found['files']} with a file, {found['inline_files']} with an inline file", flush=True)
     print(json.dumps(total, sort_keys=True), flush=True)
-    return 1 if total["inline_files"] else 0
+    return 1 if total["inline_files_without_data"] else 0
 
 
 def run(args):
@@ -153,8 +185,8 @@ def run(args):
             todo = [k for k in keys if k not in have]
             for start in range(0, len(todo), 640):
                 rows = read_records(src, name, todo[start:start + 640], files)
-                if any(inline for _, _, inline in rows.values()) and not args.skip_inline:
-                    raise RuntimeError(f"{name}: records hold an inline file; the read gives no bytes")
+                if any(inline and "data" not in inline for _, _, inline in rows.values()) and not args.skip_inline:
+                    raise RuntimeError(f"{name}: records hold an inline file; the source read gave no bytes")
                 write_all(dst, name, rows)
                 moved += len(rows)
             entry["copied"] = len(todo)
@@ -167,7 +199,8 @@ def run(args):
                 part = keys[start:start + 640]
                 a, b = read_records(src, name, part), read_records(dst, name, part)
                 for key in part:
-                    if a[key][0] != b[key][0] or bool(a[key][1]) != bool(b[key][1]):
+                    if (a[key][0] != b[key][0] or bool(a[key][1]) != bool(b[key][1])
+                            or not inline_matches(a[key][2], b[key][2])):
                         problems.append(f"{name} {key}: record differs")
     report.update(records_total=sum(s["source"] for s in report["schemas"].values()), records_copied=moved,
                   seconds=round(time.monotonic() - started, 2), problems=problems)

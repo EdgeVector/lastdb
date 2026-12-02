@@ -75,7 +75,7 @@ fn private_child(parent: &Path, name: &str) -> Result<PathBuf, HostError> {
     }
 }
 
-/// The export path when a regular file of `size` is already there. Creates nothing.
+/// The export path when a regular file matching `hash` and `size` is already there. Creates nothing.
 pub(in crate::exec) fn existing_export(
     data: &Path,
     home: &Path,
@@ -88,11 +88,10 @@ pub(in crate::exec) fn existing_export(
     if !real_dir(files) {
         return None;
     }
-    let meta = regular_file(&dest)?;
-    (meta.len() == size).then_some(dest)
+    regular_file_matches(&dest, hash, size).then_some(dest)
 }
 
-/// Write `bytes` to `<data>/files/<hash>`. A regular file of the same size is reused.
+/// Write `bytes` to `<data>/files/<hash>`. A regular file with matching digest is reused.
 pub(in crate::exec) fn write_export(
     data: &Path,
     home: &Path,
@@ -105,23 +104,22 @@ pub(in crate::exec) fn write_export(
     if dest.parent() != Some(files.as_path()) {
         return Err(HostError::internal("file export left the app data folder"));
     }
-    if regular_file(&dest).is_some_and(|meta| meta.len() == bytes.len() as u64) {
+    if regular_file_matches(&dest, hash, bytes.len() as u64) {
         return Ok(dest);
     }
     write_new(&files, &dest, hash, bytes)
 }
 
-/// The path when a regular file of `size` is already named `hash` in `dir`.
+/// The path when a regular file matching `hash` and `size` is already named `hash` in `dir`.
 pub(in crate::exec) fn existing_named(dir: &Path, hash: &str, size: u64) -> Option<PathBuf> {
     let dest = named_path(dir, hash).ok()?;
     if !real_dir(dir) {
         return None;
     }
-    let meta = regular_file(&dest)?;
-    (meta.len() == size).then_some(dest)
+    regular_file_matches(&dest, hash, size).then_some(dest)
 }
 
-/// Write `bytes` to `<dir>/<hash>`. A regular file of the same size is reused.
+/// Write `bytes` to `<dir>/<hash>`. A regular file with matching digest is reused.
 /// `dir` must already exist. This does not create it.
 pub(in crate::exec) fn write_named(
     dir: &Path,
@@ -134,7 +132,7 @@ pub(in crate::exec) fn write_named(
         ));
     }
     let dest = named_path(dir, hash)?;
-    if regular_file(&dest).is_some_and(|meta| meta.len() == bytes.len() as u64) {
+    if regular_file_matches(&dest, hash, bytes.len() as u64) {
         return Ok(dest);
     }
     write_new(dir, &dest, hash, bytes)
@@ -281,7 +279,7 @@ fn write_new(files: &Path, dest: &Path, hash: &str, bytes: &[u8]) -> Result<Path
             error.kind()
         )));
     }
-    if regular_file(dest).is_some_and(|meta| meta.len() == bytes.len() as u64) {
+    if regular_file_matches(dest, hash, bytes.len() as u64) {
         let _ = fs::remove_file(&temporary);
         return Ok(dest.to_path_buf());
     }
@@ -292,20 +290,49 @@ fn write_new(files: &Path, dest: &Path, hash: &str, bytes: &[u8]) -> Result<Path
             error.kind()
         )));
     }
-    let placed = regular_file(dest).is_some_and(|meta| meta.len() == bytes.len() as u64);
-    if !placed {
+    if !regular_file_matches(dest, hash, bytes.len() as u64) {
         let _ = fs::remove_file(dest);
         return Err(HostError::internal(
-            "the record file was not a regular file after it was placed",
+            "the record file failed verification after it was placed",
         ));
     }
     sync_dir(files)?;
     Ok(dest.to_path_buf())
 }
 
-fn regular_file(path: &Path) -> Option<fs::Metadata> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    (meta.is_file() && !meta.file_type().is_symlink()).then_some(meta)
+fn regular_file_matches(path: &Path, expected_hash: &str, expected_size: u64) -> bool {
+    use io::Read as _;
+    use sha2::{Digest as _, Sha256};
+    let Ok(mut file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != expected_size {
+        return false;
+    }
+    let mut hasher = Sha256::new();
+    let mut total = 0u64;
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        };
+        total = total.saturating_add(n as u64);
+        if total > expected_size {
+            return false;
+        }
+        hasher.update(&buf[..n]);
+    }
+    total == expected_size && app_identity_crypto::hex_lower(&hasher.finalize()) == expected_hash
 }
 
 fn open_dir(path: &Path) -> Result<fs::File, HostError> {

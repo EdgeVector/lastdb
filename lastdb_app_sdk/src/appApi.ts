@@ -59,11 +59,20 @@ function listed(value: string, options: readonly string[]): boolean {
   return options.includes(value);
 }
 
+function appHeaders(
+  ctx: ClientContext,
+  extra?: Record<string, string>,
+): Record<string, string> | undefined {
+  const app = process.env.LASTDB_APP || ctx.appId.trim();
+  if (!app && !extra) return undefined;
+  return app ? { ...(extra ?? {}), 'X-LastDB-App': app } : extra;
+}
+
 async function postAppApi(ctx: ClientContext, path: string, body: unknown): Promise<unknown> {
-  const app = process.env.LASTDB_APP; // the app id, set by the launcher
-  const opts = app ? { body, headers: { 'X-LastDB-App': app } } : { body };
+  const headers = appHeaders(ctx);
+  const opts = headers ? { body, headers } : { body };
   const res = await ctx.transport.send('POST', path, opts);
-  if (res.status !== 200) throw appApiFailure(res.status, res.body);
+  if (res.status !== 200) throw appApiFailure(res.status, res.body, res.retryAfter);
   return res.body;
 }
 
@@ -313,16 +322,15 @@ export async function executeAppWrite(
   mutations: readonly Api.WriteItem[],
   idempotencyKey?: string,
 ): Promise<Api.WriteResult | Api.WritePending> {
-  const app = process.env.LASTDB_APP; // the app id, set by the launcher
   const body = { mutations: mutations.map(mutationBody) };
-  const headers: Record<string, string> = app ? { 'X-LastDB-App': app } : {};
   // The id of the proposal, where the write becomes one. A write the node applies does not read it.
-  if (idempotencyKey !== undefined) headers['Idempotency-Key'] = idempotencyKey;
-  const opts = { body, headers };
+  const extra = idempotencyKey !== undefined ? { 'Idempotency-Key': idempotencyKey } : undefined;
+  const headers = appHeaders(ctx, extra);
+  const opts = headers ? { body, headers } : { body };
   const res = await ctx.transport.send('POST', WRITE_PATH, opts);
   // 202: this node may only propose changes to the database. The write is a proposal now.
   if (res.status === 202) return parseWritePending(res.body);
-  if (res.status !== 200) throw appApiFailure(res.status, res.body);
+  if (res.status !== 200) throw appApiFailure(res.status, res.body, res.retryAfter);
   return parseWriteResult(res.body, mutations.length);
 }
 
@@ -340,10 +348,11 @@ export async function executeAppDatabases<T extends Api.DatabasesRequest>(
   body: T,
   timeoutMs?: number,
 ): Promise<DatabasesReplyFor<T>> {
-  const app = process.env.LASTDB_APP; // the app id, set by the launcher
-  const headers = app ? { 'X-LastDB-App': app } : undefined;
+  const headers = appHeaders(ctx);
   const res = await ctx.transport.send('POST', DATABASES_PATH, { body, headers, timeoutMs });
-  if (res.status !== 200 && res.status !== 202) throw appApiFailure(res.status, res.body);
+  if (res.status !== 200 && res.status !== 202) {
+    throw appApiFailure(res.status, res.body, res.retryAfter);
+  }
   if (!isObject(res.body)) {
     throw new UnexpectedResponseError(
       'app API databases returned a reply that is not an object',

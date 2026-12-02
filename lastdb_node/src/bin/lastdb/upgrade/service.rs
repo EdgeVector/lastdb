@@ -57,6 +57,9 @@ pub(super) fn definition_path(label: &str) -> Result<PathBuf, String> {
     }
 }
 
+const LAUNCHCTL: &str = "/bin/launchctl";
+const SYSTEMCTL: &str = "/usr/bin/systemctl";
+
 pub(super) fn ctl(program: &str, args: &[&str]) -> Result<procs::Captured, String> {
     procs::run(Path::new(program), args, TOOL_LIMIT)
 }
@@ -65,7 +68,7 @@ pub(super) fn ctl(program: &str, args: &[&str]) -> Result<procs::Captured, Strin
 pub(super) fn service_pid(label: &str) -> Result<Option<u32>, String> {
     if is_mac() {
         let target = format!("{}/{label}", domain());
-        let out = ctl("launchctl", &["print", &target])?;
+        let out = ctl(LAUNCHCTL, &["print", &target])?;
         if !out.ok {
             return Ok(None);
         }
@@ -77,7 +80,7 @@ pub(super) fn service_pid(label: &str) -> Result<Option<u32>, String> {
     }
     let unit = unit_name(label);
     let out = ctl(
-        "systemctl",
+        SYSTEMCTL,
         &["--user", "show", "-p", "MainPID", "--value", &unit],
     )?;
     Ok(out
@@ -92,29 +95,52 @@ pub(super) fn service_pid(label: &str) -> Result<Option<u32>, String> {
 pub(super) fn is_loaded(label: &str) -> Result<bool, String> {
     if is_mac() {
         let target = format!("{}/{label}", domain());
-        return Ok(ctl("launchctl", &["print", &target])?.ok);
+        return Ok(ctl(LAUNCHCTL, &["print", &target])?.ok);
     }
     let unit = unit_name(label);
-    let out = ctl("systemctl", &["--user", "is-active", &unit])?;
+    let out = ctl(SYSTEMCTL, &["--user", "is-active", &unit])?;
     Ok(out.stdout_text().trim() == "active")
 }
 
 /// The time a stop may take beyond the service manager's own stop window.
 const STOP_MARGIN_SECS: u64 = 120;
 
+/// The longest `ExitTimeOut` that launchd grants a user agent. It prints "ExitTimeOut is larger
+/// than the maximum allowed. Changing it to 60." and `launchctl print` then shows `exit timeout = 60`
+/// although the plist file says more (measured 2026-12-02).
+pub(super) const LAUNCHD_EXIT_TIMEOUT_MAX: u64 = 60;
+
+/// The `exit timeout` of a loaded job, from the text of `launchctl print`.
+fn parse_exit_timeout(text: &str) -> Option<u64> {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("exit timeout = "))
+        .find_map(|rest| rest.trim().parse::<u64>().ok())
+}
+
 /// How long the service manager lets the daemon exit after a stop before it would end it
-/// by force: `ExitTimeOut` on macOS (launchd's default is 20 s), `TimeoutStopSec` on Linux
-/// (systemd's default is 90 s). `None` when it never forces (`infinity`).
+/// by force. On macOS this is what launchd granted the loaded job (`exit timeout` of
+/// `launchctl print`), because the plist file can say more than launchd honours; when the job
+/// cannot be read it is the `ExitTimeOut` of the file (launchd's default is 20 s), at most
+/// [`LAUNCHD_EXIT_TIMEOUT_MAX`]. On Linux it is `TimeoutStopSec` (systemd's default is 90 s).
+/// `None` when it never forces (`infinity`).
 fn force_window(label: &str) -> Result<Option<u64>, String> {
     let path = definition_path(label)?;
     if is_mac() {
+        let target = format!("{}/{label}", domain());
+        if let Ok(out) = ctl("launchctl", &["print", &target]) {
+            if out.ok {
+                if let Some(granted) = parse_exit_timeout(&out.stdout_text()) {
+                    return Ok(Some(granted));
+                }
+            }
+        }
         let out = plist_buddy(&path, "Print :ExitTimeOut")?;
         let have = if out.ok {
             out.stdout_text().trim().parse::<u64>().unwrap_or(20)
         } else {
             20
         };
-        return Ok(Some(have));
+        return Ok(Some(have.min(LAUNCHD_EXIT_TIMEOUT_MAX)));
     }
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -134,6 +160,27 @@ fn force_window(label: &str) -> Result<Option<u64>, String> {
             .parse::<u64>()
             .unwrap_or(0)
     }))
+}
+
+/// The stop window of the job for `--status`, and the time a clean stop of the node needs.
+pub(super) fn stop_window_report(label: &str, stop_timeout_secs: u64) -> serde_json::Value {
+    let window = force_window(label).ok().flatten();
+    serde_json::json!({
+        "granted_secs": window,
+        "needed_secs": needed_stop_secs(Some(stop_timeout_secs)),
+        "source": if is_mac() { "launchd exit timeout" } else { "systemd TimeoutStopSec" },
+    })
+}
+
+/// The seconds a clean stop needs. On macOS the node closes inside its own budget, so this is
+/// the same for every config; `stop_timeout_secs` (`None`: not given) only sets it on systemd,
+/// where the window can be longer.
+fn needed_stop_secs(stop_timeout_secs: Option<u64>) -> u64 {
+    if is_mac() {
+        lastdb_node::shutdown::NEEDED_STOP_SECS
+    } else {
+        stop_timeout_secs.unwrap_or(lastdb_node::shutdown::NEEDED_STOP_SECS)
+    }
 }
 
 /// The bound on one stop: the longer of `stop_timeout_secs` and the service manager's own
@@ -156,10 +203,10 @@ pub(super) fn stop_wait_secs(label: &str, stop_timeout_secs: u64) -> u64 {
 pub(super) fn stop(label: &str, limit: Duration) -> Result<(), String> {
     let out = if is_mac() {
         let target = format!("{}/{label}", domain());
-        procs::run(Path::new("launchctl"), &["bootout", &target], limit)?
+        procs::run(Path::new(LAUNCHCTL), &["bootout", &target], limit)?
     } else {
         let unit = unit_name(label);
-        procs::run(Path::new("systemctl"), &["--user", "stop", &unit], limit)?
+        procs::run(Path::new(SYSTEMCTL), &["--user", "stop", &unit], limit)?
     };
     if out.ok {
         Ok(())
@@ -175,7 +222,7 @@ pub(super) fn start_queued(label: &str) -> Result<(), String> {
         return Err("launchd cannot queue a start while the job is still stopping".into());
     }
     let unit = unit_name(label);
-    let out = ctl("systemctl", &["--user", "start", "--no-block", &unit])?;
+    let out = ctl(SYSTEMCTL, &["--user", "start", "--no-block", &unit])?;
     if out.ok {
         Ok(())
     } else {
@@ -208,7 +255,7 @@ pub(super) fn start(label: &str) -> Result<(), String> {
     let out = if is_mac() {
         let plist = plist_path(label)?;
         let text = plist.to_str().ok_or("plist path is not UTF-8")?;
-        let boot = ctl("launchctl", &["bootstrap", &domain(), text])?;
+        let boot = ctl(LAUNCHCTL, &["bootstrap", &domain(), text])?;
         // A job that is loaded already makes `bootstrap` fail; the kickstart still runs it.
         if !boot.ok && !is_loaded(label)? {
             return Err(format!("the service did not load: {}", boot.stderr.trim()));
@@ -216,7 +263,7 @@ pub(super) fn start(label: &str) -> Result<(), String> {
         return kickstart(label);
     } else {
         let unit = unit_name(label);
-        ctl("systemctl", &["--user", "start", &unit])?
+        ctl(SYSTEMCTL, &["--user", "start", &unit])?
     };
     if out.ok {
         Ok(())
@@ -231,7 +278,7 @@ pub(super) fn start(label: &str) -> Result<(), String> {
 pub(super) fn kickstart(label: &str) -> Result<(), String> {
     let out = if is_mac() {
         let target = format!("{}/{label}", domain());
-        let out = ctl("launchctl", &["kickstart", &target])?;
+        let out = ctl(LAUNCHCTL, &["kickstart", &target])?;
         // A job that launchd spawned already counts as started; the verify checks it.
         if out.ok || service_pid(label)?.is_some_and(procs::alive) {
             return Ok(());
@@ -239,7 +286,7 @@ pub(super) fn kickstart(label: &str) -> Result<(), String> {
         return Err(format!("the service did not start: {}", out.stderr.trim()));
     } else {
         let unit = unit_name(label);
-        ctl("systemctl", &["--user", "start", &unit])?
+        ctl(SYSTEMCTL, &["--user", "start", &unit])?
     };
     if out.ok {
         Ok(())
@@ -285,16 +332,19 @@ pub(super) fn home_of(label: &str) -> Option<PathBuf> {
         .map(|rest| PathBuf::from(rest.trim_matches('"')))
 }
 
-/// The service waits at least `need` seconds for the daemon to exit before it stops it
-/// by force. A shorter wait could end a clean shutdown with SIGKILL, so it is refused.
-pub(super) fn stop_time_ok(label: &str, need: u64) -> Result<(), String> {
+/// The service waits at least as long as a clean stop needs before it stops the daemon by
+/// force. A shorter wait could end a clean shutdown with SIGKILL, so it is refused. On macOS
+/// the need is the node's own shutdown budget plus a margin, and the wait is what launchd
+/// granted the loaded job. On Linux the need is `stop_timeout_secs`.
+pub(super) fn stop_time_ok(label: &str, stop_timeout_secs: u64) -> Result<(), String> {
+    let need = needed_stop_secs(Some(stop_timeout_secs));
     let path = definition_path(label)?;
     let Some(have) = force_window(label)?.filter(|have| *have < need) else {
         return Ok(());
     };
     Err(if is_mac() {
         format!(
-            "the job {label} lets the daemon exit for only {have} seconds (ExitTimeOut) and then sends SIGKILL; set ExitTimeOut to at least {need} in {} and reload the job, or set stop_timeout_secs to at most {have} in the home's upgrade/config.toml",
+            "launchd lets the job {label} exit for only {have} seconds (exit timeout) and then sends SIGKILL; a clean stop of the node needs up to {need} seconds. Set ExitTimeOut to between {need} and {LAUNCHD_EXIT_TIMEOUT_MAX} in {} and reload the job",
             path.display()
         )
     } else {
@@ -338,7 +388,7 @@ pub(super) fn write_definition(label: &str, home: &Path, stop_secs: u64) -> Resu
     }
     let path = definition_path(label)?;
     let text = if is_mac() {
-        render_plist(label, home, stop_secs + 60)
+        render_plist(label, home, (stop_secs + 60).min(LAUNCHD_EXIT_TIMEOUT_MAX))
     } else {
         render_unit(home, stop_secs + 60)?
     };
@@ -346,7 +396,7 @@ pub(super) fn write_definition(label: &str, home: &Path, stop_secs: u64) -> Resu
         .map_err(|e| format!("cannot create the logs folder: {e}"))?;
     super::state::atomic_write(&path, text.as_bytes(), 0o644)?;
     if !is_mac() {
-        ctl("systemctl", &["--user", "daemon-reload"])?;
+        ctl(SYSTEMCTL, &["--user", "daemon-reload"])?;
     }
     Ok(())
 }

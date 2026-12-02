@@ -219,7 +219,17 @@ pub(super) async fn start(
             own,
             base: Some(base),
         }) => {
-            return adopt_and_apply(&ctx, client, &base, own).await;
+            if let Err(error) = adopt_and_apply(&ctx, client, &base, own).await {
+                if matches!(read_mark(home, &id), Ok(Some(Mark::Replacing { .. }))) {
+                    let mark = Mark::Behind {
+                        cause: Some(error.clone()),
+                        at_ms: now_ms(),
+                    };
+                    let _ = write_mark(host, &id, &mark);
+                }
+                return Err(error);
+            }
+            return Ok(());
         }
         Some(Mark::Replacing { .. } | Mark::Behind { .. }) => {}
         None => {

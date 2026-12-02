@@ -56,6 +56,14 @@ impl RelayClient {
             .remove(database_id)
     }
 
+    /// A non-transient 4xx refusal status observed for `database_id` during the last turn.
+    pub(in crate::log_sync) fn take_permanent(&self, database_id: &str) -> Option<u16> {
+        self.permanent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(database_id)
+    }
+
     /// Send `request` to the route of `E` and parse its 200 answer.
     pub(in crate::log_sync) async fn call<E: Endpoint>(
         &self,
@@ -173,9 +181,19 @@ impl RelayClient {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(database_id.to_owned(), refusal.message.clone());
+        } else if is_permanent_refusal(status.as_u16(), refusal.answer.as_ref()) {
+            self.permanent
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(database_id.to_owned(), status.as_u16());
         }
         refusal
     }
+}
+
+fn is_permanent_refusal(status: u16, answer: Option<&ErrorAnswer>) -> bool {
+    matches!(status, 400 | 401 | 403 | 404 | 409 | 422)
+        || (status == 429 && !is_transient(status, answer))
 }
 
 async fn read_bounded_text(

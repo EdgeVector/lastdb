@@ -15,6 +15,7 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 const TAIL_BYTES: usize = 512;
 const MAX_MEMO_ENTRIES: usize = 64;
@@ -85,7 +86,7 @@ impl MetadataMemo {
 
 pub(crate) struct RunReader {
     file: File,
-    data_key: [u8; 32],
+    data_key: Zeroizing<[u8; 32]>,
     cipher: Aes256Gcm,
     pub(crate) footer: Footer,
     pub(crate) top: Top,
@@ -129,7 +130,7 @@ impl RunReader {
         let cipher = new_cipher(key, footer.run_id)?;
         let mut reader = Self {
             file,
-            data_key: *key,
+            data_key: Zeroizing::new(*key),
             cipher,
             footer,
             top: Top::default(),

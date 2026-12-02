@@ -101,6 +101,41 @@ pub(super) enum ApplyOutcome {
     InvalidEntry(&'static str),
 }
 
+/// A verified, opened direct record entry ready to stage in a replay batch.
+pub(super) struct ReplayRecord {
+    pub(super) stamp: ReplayStamp,
+    pub(super) mutation: Mutation,
+}
+
+/// Apply consecutive plain record entries and advance their stream once.  The
+/// caller has already checked signatures and chain order for every entry.
+pub(super) async fn records_at_head(
+    ctx: &Ctx<'_>,
+    stream: &str,
+    first_seq: u64,
+    next: &ReplayStreamHead,
+    records: Vec<ReplayRecord>,
+) -> Result<(), String> {
+    for record in &records {
+        ctx.store
+            .schema_manager()
+            .ensure_unblocked(&record.mutation.schema_name)
+            .await
+            .map_err(|error| failed("a record of another device could not be applied", &error))?;
+    }
+    let manager = ctx.store.mutation_manager();
+    manager
+        .write_replay_batch_at_head(stream, first_seq, next, async {
+            for record in records {
+                apply_record(ctx, &record.stamp, record.mutation, &[]).await?;
+            }
+            Ok(())
+        })
+        .await
+        .map(|_| ())
+        .map_err(|error| failed("entries of another stream could not be applied", &error))
+}
+
 /// Apply an entry of another device. The record write, its winner row, the
 /// signed-log `rows` and the head row of the stream are one transaction, so a
 /// restart replays nothing. Only a record write carries rows.

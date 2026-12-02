@@ -59,22 +59,7 @@ pub(super) fn link_inline(
     media_type: Option<String>,
 ) -> Result<(), HostError> {
     let real = outside_home(host, path)?;
-    let meta = std::fs::metadata(&real).map_err(|_| bad(UNUSABLE_FILE))?;
-    if !meta.is_file() {
-        return Err(bad(UNUSABLE_FILE));
-    }
-    if meta.len() > MAX_INLINE_FILE_BYTES as u64 {
-        return Err(bad(format!(
-            "the inline file is {} bytes; an inline file holds at most {MAX_INLINE_FILE_BYTES} bytes",
-            meta.len()
-        )));
-    }
-    let plain = read_at_most(&real, MAX_INLINE_FILE_BYTES)?;
-    if plain.len() > MAX_INLINE_FILE_BYTES {
-        return Err(bad(format!(
-            "the inline file is more than {MAX_INLINE_FILE_BYTES} bytes; an inline file holds at most {MAX_INLINE_FILE_BYTES} bytes"
-        )));
-    }
+    let plain = read_inline_nofollow(&real, MAX_INLINE_FILE_BYTES)?;
     let marker = FileMarker {
         name,
         media_type,
@@ -92,16 +77,36 @@ pub(super) fn link_inline(
     Ok(())
 }
 
-/// Read at most `limit` bytes, plus one more to detect overflow, without
-/// loading an unbounded file into memory.
-fn read_at_most(path: &std::path::Path, limit: usize) -> Result<Vec<u8>, HostError> {
+/// Open `path` without following a final symlink (`O_NOFOLLOW`), verify via
+/// `fstat` that it is a bounded regular file, and read from that same handle.
+fn read_inline_nofollow(path: &std::path::Path, limit: usize) -> Result<Vec<u8>, HostError> {
     use std::io::Read;
-    let mut file = std::fs::File::open(path).map_err(|_| bad(UNUSABLE_FILE))?;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| bad(UNUSABLE_FILE))?;
+    let meta = file.metadata().map_err(|_| bad(UNUSABLE_FILE))?;
+    if !meta.is_file() {
+        return Err(bad(UNUSABLE_FILE));
+    }
+    if meta.len() > limit as u64 {
+        return Err(bad(format!(
+            "the inline file is {} bytes; an inline file holds at most {limit} bytes",
+            meta.len()
+        )));
+    }
     let mut buf = Vec::new();
     file.by_ref()
         .take((limit as u64).saturating_add(1))
         .read_to_end(&mut buf)
         .map_err(|_| bad(UNUSABLE_FILE))?;
+    if buf.len() > limit {
+        return Err(bad(format!(
+            "the inline file is more than {limit} bytes; an inline file holds at most {limit} bytes"
+        )));
+    }
     Ok(buf)
 }
 

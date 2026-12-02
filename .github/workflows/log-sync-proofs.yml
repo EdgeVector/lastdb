@@ -99,7 +99,7 @@ jobs:
       run: ${{ steps.scope.outputs.run }}
       deployed: ${{ steps.scope.outputs.deployed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -116,7 +116,7 @@ jobs:
           workflow_path="${WORKFLOW_REF#"$GITHUB_REPOSITORY/"}"
           workflow_path="${workflow_path%@*}"
           # The source files the proofs depend on. Workflow self-changes are selected below.
-          proofs='^(scripts/dev/|lastdb_app_client/|scripts/operations/app_client_proof\.py$|scripts/operations/dev_(org|session)_[a-z]*\.py$|mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|relay_probe/|shared_record/|app_identity_crypto/|cloud_backup_protocol/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops)\.py$|scripts/release/stable_place\.py$|schema_service/crates/schema_types/|lastdb_node/src/exec/(schema_routes|key_states|alternate_index_route|schema_declare/[^/]*)\.rs$|fold_db/crates/core/src/fold_db_core/(key_fill\.rs$|query/)|lastdb_node/src/exec/app_api/read(\.rs$|/)|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|db_operations/record_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/(soft_restart|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|lastdb_node/src/bin/lastdb/(app_cmds/(interface_publish|dev_install)|app_registry_index/(place_schemas/[^/]*|register_grant|remove/[^/]*))\.rs$)'
+          proofs='^(scripts/dev/|lastdb_app_client/|lastdb_app_sdk/|scripts/operations/app_client_proof\.py$|scripts/operations/ts_sdk_proof\.(py|mjs)$|scripts/operations/dev_(org|session)_[a-z]*\.py$|mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|relay_probe/|shared_record/|app_identity_crypto/|cloud_backup_protocol/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops)\.py$|scripts/release/stable_place\.py$|schema_service/crates/schema_types/|lastdb_node/src/exec/(schema_routes|key_states|alternate_index_route|schema_declare/[^/]*)\.rs$|fold_db/crates/core/src/fold_db_core/(key_fill\.rs$|query/)|lastdb_node/src/exec/app_api/read(\.rs$|/)|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|db_operations/record_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/(main|shutdown|soft_restart|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/bin/lastdb/upgrade/(service|service_jobfile|status)\.rs$|lastdb_node/src/exec/admin_routes\.rs$|lastdb_node/src/bin/lastdb/(app_cmds/(interface_publish|dev_install)|app_registry_index/(place_schemas/[^/]*|register_grant|remove/[^/]*))\.rs$)'
           # Dispatch and the daily call run the reference proofs without a path filter.
           run=true
           base=""
@@ -157,10 +157,10 @@ jobs:
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
       DEPLOYED: ${{ needs.scope.outputs.deployed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: relay-probe-release
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -222,7 +222,7 @@ jobs:
           ./target/release/relay_probe | tee "$OUT/exemem.stdout"
           python3 scripts/relay_proofs/check_relay_probe.py "$OUT/exemem.stdout" exemem --expect-streams \
             --expect-cleanup
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: relay-probe-${{ github.sha }}
@@ -277,10 +277,10 @@ jobs:
       BLOB_FILE_BYTES: "536870912"
       MAX_RELAY_PEAK_BYTES: "134217728"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: relay-probe-release
           save-if: false
@@ -317,7 +317,7 @@ jobs:
             --expect-line 'route=blob/put status=200$' \
             --expect-line 'route=blob/upload status=200$' \
             --expect-line 'route=blob/bytes status=200$' | tee "$OUT/process.txt"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-blob-stream-${{ github.sha }}
@@ -357,10 +357,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -370,7 +370,7 @@ jobs:
           cargo build --locked -p reference_relay --bin reference_relay
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: Get the People developer preset
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: EdgeVector/people
           ref: bb3a01458775ad4dffea9e2a5ff0cfd564fc8dbe
@@ -398,7 +398,7 @@ jobs:
             --relay-url "http://${ADDR}" --revision "$GITHUB_SHA" \
             --relay-data "$OUT/relay-data" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-shared-nodes-${{ github.sha }}
@@ -437,10 +437,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: false
@@ -464,7 +464,7 @@ jobs:
           python3 scripts/operations/key_change_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-alternate-keys-${{ github.sha }}
@@ -487,18 +487,22 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: false
-      - name: Build lastdbd and the proof program of lastdb_app_client
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Build lastdbd, the proof program of lastdb_app_client, and @lastdb/app-sdk
         run: |
           set -euo pipefail
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           cargo build --locked -p lastdb_app_client --example live_proof
+          (cd lastdb_app_sdk && npm ci --no-audit --no-fund && npm run build)
       - name: The crate writes, reads, conflicts, reads through a marked field, follows the changes feed, retries, splits long lists and runs the status command
         run: |
           set -euo pipefail
@@ -507,11 +511,21 @@ jobs:
           python3 scripts/operations/app_client_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --program "$PWD/target/debug/examples/live_proof" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - name: The TypeScript SDK writes, reads, handles inline files, conflicts, marked fields, changes, databases, and app-socket isolation
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/app-client"
+          mkdir -p "$OUT"
+          python3 scripts/operations/ts_sdk_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --sdk "$PWD/lastdb_app_sdk" \
+            --revision "$GITHUB_SHA" --output "$OUT/ts-nodes" 2>&1 | tee "$OUT/ts-proof.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-app-client-${{ github.sha }}
-          path: ${{ runner.temp }}/app-client/proof.log
+          path: |
+            ${{ runner.temp }}/app-client/proof.log
+            ${{ runner.temp }}/app-client/ts-proof.log
           retention-days: 7
           if-no-files-found: warn
 
@@ -538,10 +552,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -559,7 +573,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-personal-nodes-${{ matrix.part }}-${{ github.sha }}
@@ -597,10 +611,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -618,7 +632,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-existing-home-${{ github.sha }}
@@ -651,13 +665,13 @@ jobs:
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-upgrade-macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -665,10 +679,6 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install
-          # The release build links Homebrew openssl@3 on macOS; this debug build uses the same.
-          brew list --versions openssl@3 > /dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
-          OPENSSL_DIR="$(brew --prefix openssl@3)"
-          export OPENSSL_DIR
           cargo build --locked -p reference_relay --bin reference_relay
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: The previous nightly makes a home, the build under test continues it, and a restore equals it
@@ -692,7 +702,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-upgrade-${{ github.sha }}
@@ -715,10 +725,10 @@ jobs:
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -744,7 +754,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-url "$RELAY_URL" --entry-audit "$PWD/target/debug/entry_audit" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-deployed-relay-${{ github.sha }}
@@ -770,10 +780,10 @@ jobs:
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: false
@@ -798,7 +808,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-url "$RELAY_URL" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-shared-deployed-${{ github.sha }}
@@ -835,10 +845,10 @@ jobs:
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: false
@@ -859,7 +869,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-url "${url%/}" --revision "$GITHUB_SHA" --period-ms 60000 \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-grant-renewal-${{ github.sha }}
@@ -892,10 +902,10 @@ jobs:
     env:
       CARGO_BUILD_JOBS: "2"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-relay-timeout-probe
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -922,8 +932,10 @@ jobs:
           echo "hung peer timed out as required (RELAY_URL=$RELAY_URL)" >> "$GITHUB_STEP_SUMMARY"
 
   macos_service:
-    # The soft restart of a node that launchd runs (`macos_soft_restart_proof.py`). It is in the
-    # needs of `complete`: it runs in about two and a half minutes.
+    # The soft restart of a node that launchd runs (`macos_soft_restart_proof.py`), and its stop by
+    # `launchctl bootout` while the relay holds every call and clients keep calling: it exits by itself
+    # inside 60 s with its flush receipt, and the updater reports the 60 s window. It is in the
+    # needs of `complete`: it runs in about five minutes.
     name: soft restart of a LaunchAgent (macOS, reference_relay)
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
@@ -933,10 +945,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-macos-service
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -954,7 +966,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-macos-service-${{ github.sha }}
@@ -969,7 +981,7 @@ jobs:
           {
             echo "## Soft restart of a LaunchAgent (macOS)"
             echo "Source: $GITHUB_SHA"
-            echo "Device B is installed with lastdb service install as the LaunchAgent com.edgevector.lastdbd on a synthetic home. It falls behind a snapshot of device A, reads behind and restarts in place. launchd reports the same job, running, with the same process id; the daemon reports the same process id and start time; both sockets answer."
+            echo "Device B is installed with lastdb service install as the LaunchAgent com.edgevector.lastdbd on a synthetic home. It falls behind a snapshot of device A, reads behind and restarts in place. launchd reports the same job, running, with the same process id; the daemon reports the same process id and start time; both sockets answer. Then launchctl bootout stops it while the relay holds every call and clients keep calling: it exits by itself with its flush receipt, prints one line per shutdown stage, and sends its spool after the next start. lastdb upgrade --status reports the 60 s stop window."
             if [[ -f "${RUNNER_TEMP}/macos-service/nodes/summary.json" ]]; then
               echo '```json'
               cat "${RUNNER_TEMP}/macos-service/nodes/summary.json"
@@ -989,10 +1001,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-macos-service
           save-if: ${{ github.ref == 'refs/heads/main' }}

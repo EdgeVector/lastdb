@@ -76,13 +76,13 @@ pub struct RecordStore {
     main_store: ReadStore,
     pub(crate) format: Arc<RecordFormat>,
     pub(super) runtime: Arc<PackRuntime>,
-    pub(super) node_key: [u8; 32],
+    pub(super) node_key: zeroize::Zeroizing<[u8; 32]>,
     /// The alternate keys this store is filling from its records.
     pub(super) fills: Arc<KeyFills>,
 }
 
 impl RecordStore {
-    pub(crate) fn new(format: RecordFormat, node_key: [u8; 32]) -> Self {
+    pub(crate) fn new(format: RecordFormat, node_key: zeroize::Zeroizing<[u8; 32]>) -> Self {
         Self {
             main_store: format.reader(),
             runtime: format.runtime(),

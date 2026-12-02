@@ -85,6 +85,42 @@ impl MutationManager {
             .await
     }
 
+    /// Apply consecutive entries of one stream in one durable transaction.
+    ///
+    /// The caller verifies every entry before this call.  Advancing only to
+    /// `next` is safe because the records and final head commit together: a
+    /// restart observes either the old head or the complete consecutive run.
+    pub async fn write_replay_batch_at_head<T>(
+        &self,
+        stream: &str,
+        first_seq: u64,
+        next: &ReplayStreamHead,
+        replay: impl Future<Output = Result<T, SchemaError>>,
+    ) -> Result<Option<T>, SchemaError> {
+        let runtime = self.db_ops.native_runtime();
+        let metadata = self.db_ops.metadata();
+        runtime
+            .replay_accepted(transaction::scope(Arc::clone(&runtime), async {
+                let held = metadata.replay_stream_head(stream).await?;
+                if held.as_ref().is_some_and(|head| head.frozen) {
+                    return Err(SchemaError::Blocked("the stream is frozen".into()));
+                }
+                let held_seq = held.map_or(0, |head| head.seq);
+                if next.seq <= held_seq {
+                    return Ok(None);
+                }
+                if first_seq != held_seq + 1 || next.seq < first_seq {
+                    return Err(SchemaError::InvalidData(
+                        "a replay batch skips a stream sequence number".into(),
+                    ));
+                }
+                let applied = replay.await?;
+                metadata.stage_replay_stream_head(stream, next).await?;
+                Ok(Some(applied))
+            }))
+            .await
+    }
+
     /// Run `fut` in one native read scope, reusing an open batch when one exists.
     ///
     /// Personal replay classifies a schema put against winner rows and the

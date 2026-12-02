@@ -308,6 +308,8 @@ fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
     {
         payload["description"] = d.clone();
     }
+    let env = input.env.as_deref().unwrap_or("prod");
+    super::advisor::print_publish_notes(&input.manifest, env, channel)?;
     Ok(payload)
 }
 

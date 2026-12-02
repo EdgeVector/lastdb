@@ -179,11 +179,12 @@ async fn apply(
     let commit = async {
         for (index, item) in items.iter_mut().enumerate() {
             require_exact_name(host, &item.schema).map_err(|error| error.at(index))?;
-            if let Some(canonical) =
-                resolve_schema_name(host, &item.schema).map_err(|error| error.at(index))?
-            {
-                item.schema = canonical;
-            }
+            item.schema = resolve_schema_name(host, &item.schema)
+                .map_err(|error| error.at(index))?
+                .ok_or_else(|| {
+                    HostError::schema_absent(format!("no schema is named {}", item.schema))
+                        .at(index)
+                })?;
         }
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
@@ -261,11 +262,19 @@ fn located_keys(items: &[WriteItem]) -> Vec<WrittenKey> {
         .collect()
 }
 
+const MAX_MUTATIONS: usize = 1024;
+
 fn parse(req: &UdsRequest, host: &Host) -> Result<Vec<WriteItem>, HostError> {
     let mut parsed: WriteBody = serde_json::from_slice(&req.body)
         .map_err(|error| bad(format!("invalid /v1/write body: {error}")))?;
     if parsed.mutations.is_empty() {
         return Err(bad("mutations must hold at least one mutation"));
+    }
+    if parsed.mutations.len() > MAX_MUTATIONS {
+        return Err(bad(format!(
+            "mutations holds {} mutations; the limit is {MAX_MUTATIONS}",
+            parsed.mutations.len()
+        )));
     }
     if crate::exec::calling_app::active_database().is_some() {
         for (index, item) in parsed.mutations.iter_mut().enumerate() {

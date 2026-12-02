@@ -96,7 +96,7 @@ pub(super) async fn run(
         return Ok(());
     }
     // While a snapshot uploads, nothing names its files yet. The sweep runs when it is named.
-    if lane::busy_for(home) {
+    if lane::busy_for(&lane::key_for(home, database_id)) {
         return Ok(());
     }
     let outcome = sweep(ctx, client, due.as_ref(), request.is_some()).await;
@@ -245,12 +245,16 @@ async fn trim_before_sweep(
     Ok(false)
 }
 
+/// Only the publisher's own streams are fenced by `blob.drop` (`BlobDropRequest::fenced`).
+/// Member streams do not fence blob drops and must not count toward `DROP_HEADS` (32).
 fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Vec<HeadAt> {
     streams
         .iter()
-        .filter(|stream| !stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex))
+        .filter(|stream| {
+            stream.writer == ctx.publisher_hex && stream.device_id != ctx.snapshot_device_hex
+        })
         .map(|stream| HeadAt {
-            writer_key: (stream.writer != ctx.publisher_hex).then(|| stream.writer.clone()),
+            writer_key: None,
             device_id: stream.device_id.clone(),
             writer_seq: stream.head_seq,
         })

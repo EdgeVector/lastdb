@@ -29,16 +29,29 @@ const RECOVERY_ERRS: [&str; 4] = [
 pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), String> {
     let phrase = read_stdin_secret(4096, "recovery phrase")?;
     let relay_override = args.relay_url;
+    let env_override = args
+        .env
+        .as_deref()
+        .map(|raw| {
+            Environment::try_from_str(raw)
+                .map_err(|_| "restore environment must be dev or prod".to_owned())
+        })
+        .transpose()?;
     let destination = args.into;
     let json = args.json;
     let parent = destination.parent().ok_or("missing recovery parent")?;
     FreshHome::preflight_empty(&destination)?;
     let relay_url = relay_override
+        .or_else(|| {
+            env_override.map(|env| exemem_api_url_for(env).trim_end_matches('/').to_owned())
+        })
         .or_else(lastdb_node::log_sync::explicit_relay_url)
         .or_else(|| home.and_then(lastdb_node::log_sync::relay_base_url))
-        .ok_or(
-            "signed restore requires --relay-url, LASTDB_RELAY_URL, or saved cloud credentials under --data-dir",
-        )?;
+        .unwrap_or_else(|| {
+            exemem_api_url_for(Environment::Prod)
+                .trim_end_matches('/')
+                .to_owned()
+        });
     let plan = SignedRestorePlan {
         phrase: &phrase,
         relay_url: &relay_url,
@@ -75,7 +88,14 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
             "destination": destination,
         }),
         json,
-    )
+    )?;
+    if !json {
+        let env_flag = env_override.unwrap_or(Environment::Prod).as_str();
+        println!(
+            "Next: start LastDB ('lastdb setup') and run 'lastdb cloud connect --env {env_flag}' to resume cloud sync."
+        );
+    }
+    Ok(())
 }
 
 /// The peak resident memory of this process (`VmHWM`), where the system reports it.

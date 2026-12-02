@@ -43,7 +43,8 @@ fn edit_definition(label: &str, home: &Path, stop_secs: u64) -> Result<(), Strin
                 set.stderr.trim()
             ));
         }
-        let timeout = stop_secs + 60;
+        // launchd grants a user agent at most this long, so the file says what it honours.
+        let timeout = (stop_secs + 60).min(super::service::LAUNCHD_EXIT_TIMEOUT_MAX);
         let have = plist_buddy(&path, "Print :ExitTimeOut")?;
         let command = if have.ok {
             format!("Set :ExitTimeOut {timeout}")

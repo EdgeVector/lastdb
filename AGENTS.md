@@ -37,7 +37,7 @@ Before designing or planning anything against LastDB, read the brain records:
 - `concepts-lastdb-agent-access-model` — day-to-day do / don't rules.
 
 The docs folders were removed on 2026-11-02. `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the format 15 home on disk as
+API contract. `docs/home-format.md` describes the format 16 home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
@@ -176,6 +176,20 @@ Fresh generated homes and synthetic DEV listings only. No primary data.
 No unit tests. Keep every other test target retired. This does not add a
 recurring CI workflow; run the script with the standing DEV node identity
 seed on stdin when a proof of the publish/rank path is needed.
+
+### Scoped extension: Schema Advisor in the lastdb CLI (Tom, 2026-12-02)
+
+Tom decided Schema Advisor is built into the lastdb CLI rather than shipped as
+a separate registry app. This authorizes `lastdb app review|plan|recommend|rank|new`,
+publish-time advice/links printing, the README/SDK pointers, and the CI proof:
+
+- `scripts/operations/app_advisor_proof.py`
+- `.github/workflows/app-advisor.yml`
+- the `app_advisor` job in `.github/workflows/ci-required.yml`
+- `examples/schema-advisor/`
+
+The proof runs the CI-built CLI against the signed DEV rank file and the
+bundled examples. No unit tests. No primary data.
 
 ### Scoped extension: signed snapshot round trip — RETIRED (cloud API v3)
 

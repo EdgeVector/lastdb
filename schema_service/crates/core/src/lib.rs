@@ -1,5 +1,5 @@
 //! Offline advice core: curated canonical vocabulary and deterministic draft
-//! schema advice for LastDB apps (consumed by EdgeVector/schema-advisor).
+//! schema advice for LastDB apps (consumed by `lastdb app review`).
 
 pub mod advice;
 pub mod ranking;

@@ -309,9 +309,9 @@ impl PackRuntime {
         if let Some(prepared) = prepared {
             self.commit_prepared(prepared, &hidden, &requests)?;
         } else {
-            if transaction::has_accepted(&requests) {
+            if transaction::has_accepted(&requests) || transaction::has_local_file_refs(&requests) {
                 return Err(StorageError::invalid(
-                    "accepted notes require a native commit",
+                    "accepted notes and local file references require a native commit",
                 ));
             }
             if let Some(log) = &self.accepted {

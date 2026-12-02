@@ -66,7 +66,7 @@ class Proof:
             "TMPDIR": str(self.tmp),
             "LASTDB_HOME": str(self.home),
             "LASTDB_APPS_ROOT": str(self.root / "apps"),
-            "ENVIRONMENT": "dev",
+            "LASTDB_ENV": "dev",
             "EXEMEM_ENV": "dev",
             "LAST_STACK_APPS_OFF": "1",
             "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1",
