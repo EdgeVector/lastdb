@@ -60,8 +60,8 @@ def prove_cross_format(_relay, previous, args, summary):
         say(f"1. install previous build ({prev_version}) as a service and write a known record")
         done = host.lastdb(prev_pair, "service", "install", "--json")
         require(done.returncode == 0, f"service install of {prev_version} exited {done.returncode}")
-        # The previous build may be from before the one folder shape, whose socket is in `data/`.
-        host.sock = host.home / "folddb.sock" if (host.home / "folddb.sock").exists() else host.home / "data" / "folddb.sock"
+        # The socket path depends on the home layout of the build that serves it: ask that build.
+        host.locate_socket(prev_pair)
         host.set_soak(5)
         note = f"cross-format-{os.urandom(6).hex()}"
         seed_and_write(host.sock, note)
