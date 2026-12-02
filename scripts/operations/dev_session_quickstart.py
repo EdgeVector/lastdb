@@ -165,12 +165,12 @@ def main():
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Run the developer quickstart operation in GitHub Actions.")
     cli = Path(sys.argv[1]).resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="lastdb-quickstart-", dir="/tmp") as temporary:
+    # The session app and owner sockets must fit macOS's Unix socket path limit.
+    with tempfile.TemporaryDirectory(prefix="ldb-", dir="/tmp") as temporary:
         directory = Path(temporary).resolve()
-        home = directory / "home"
+        home = directory / "h"
         home.mkdir()
-        os.environ.update(HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"),
-                          GIT_CONFIG_GLOBAL=str(home / ".gitconfig"), GIT_CONFIG_NOSYSTEM="1",
+        os.environ.update(HOME=str(home), GIT_CONFIG_GLOBAL=str(home / ".gitconfig"), GIT_CONFIG_NOSYSTEM="1",
                           PATH=str(cli.parent) + os.pathsep + os.environ["PATH"])
         proof(directory)
 
