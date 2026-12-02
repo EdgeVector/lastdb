@@ -18,8 +18,8 @@ pub(crate) enum IdentityCommand {
     },
 }
 
-pub(crate) fn run(data_dir: Option<PathBuf>, cmd: IdentityCommand) -> Result<(), String> {
-    match cmd {
+pub(crate) fn run(data_dir: Option<PathBuf>, cmd: &IdentityCommand) -> Result<(), String> {
+    match *cmd {
         IdentityCommand::RecoveryPhrase { yes } => show_recovery_phrase(data_dir, yes),
     }
 }
