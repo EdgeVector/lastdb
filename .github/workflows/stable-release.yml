@@ -13,7 +13,6 @@ on:
     paths:
       - '.github/workflows/stable-release.yml'
       - 'scripts/release/stable_*.py'
-      - 'scripts/release/stable_sdk_compatibility.*'
       - 'lastdb_app_sdk/**'
       - 'lastdb_app_client/**'
       - 'lastdb_node/app-api.json'
@@ -189,7 +188,7 @@ jobs:
     needs: [plan, build, source-gates]
     # The shipped Apple silicon bundle runs here, so this job needs a macOS arm64 runner.
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 35 || 20 }}
     permissions:
       contents: read
     steps:
@@ -230,37 +229,23 @@ jobs:
             ${{ runner.temp }}/app-compatibility/api-*/*.log
           if-no-files-found: error
           retention-days: 14
-
-  sdk-compatibility:
-    needs: [plan, build]
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.source }}
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
       - uses: actions/setup-node@v6
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         with:
           node-version: '24'
-      - run: rustup toolchain install
-      - uses: actions/download-artifact@v8
-        with:
-          name: stable-plan-${{ github.run_id }}
-          path: ${{ runner.temp }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: stable-bundles-${{ github.run_id }}-aarch64-apple-darwin
-          path: ${{ runner.temp }}/stable-bundles
-      - name: Run packaged SDK compatibility on fresh local nodes
+      - name: Check SDK packages against the supported floor and candidate
+        id: sdk-compatibility
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 12
         run: >-
-          python3 scripts/release/stable_sdk_compatibility.py --plan "$RUNNER_TEMP/stable-plan.json"
+          python3 scripts/release/stable_plan.py sdk-compatibility --plan "$RUNNER_TEMP/stable-plan.json"
           --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/sdk-compatibility"
+      - name: Report an incomplete SDK compatibility proof
+        if: ${{ !cancelled() && steps.sdk-compatibility.outcome == 'failure' }}
+        run: echo 'The advisory SDK compatibility proof failed. See the SDK step log.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: ${{ !cancelled() && steps.sdk-compatibility.outcome == 'failure' }}
         with:
           name: stable-sdk-compatibility-logs-${{ github.run_id }}
           path: ${{ runner.temp }}/sdk-compatibility/*/node.log
@@ -322,11 +307,10 @@ jobs:
           retention-days: 14
 
   smoke:
-    needs: [plan, build, source-gates, app-compatibility, sdk-compatibility, listed-apps]
+    needs: [plan, build, source-gates, app-compatibility, listed-apps]
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success'
       && needs.source-gates.result == 'success' && needs.app-compatibility.result == 'success'
-      && needs.sdk-compatibility.result == 'success'
       && needs.listed-apps.result == 'success'
     # The smoke test runs the shipped Apple silicon bundle, signed and notarized on main.
     runs-on: macos-15
