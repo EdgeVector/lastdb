@@ -100,6 +100,53 @@ impl RecordStore {
         Ok(())
     }
 
+    /// Delete every pending alternate-key work row belonging to `schema_name`
+    /// when that schema is dropped.
+    pub(crate) async fn clear_schema_key_work(&self, schema_name: &str) -> Result<(), SchemaError> {
+        self.in_write_scope(async {
+            let rows = self.format.key_work_rows().await?;
+            let stale: Vec<String> = rows
+                .iter()
+                .filter(|work| work.schema == schema_name)
+                .map(|work| work.id.clone())
+                .collect();
+            if !stale.is_empty() {
+                self.format.stage_key_work(&[], &stale).await?;
+                let remaining: Vec<KeyWork> = rows
+                    .into_iter()
+                    .filter(|work| work.schema != schema_name)
+                    .collect();
+                self.fills.reconcile(&remaining);
+            }
+            Ok::<_, SchemaError>(())
+        })
+        .await
+    }
+
+    /// Delete any lingering removal work rows for alternate keys declared by a
+    /// newly created schema, in the caller's write scope.
+    pub(crate) async fn clear_declared_removals(&self, schema: &Schema) -> Result<(), SchemaError> {
+        let declared = key_ids(schema);
+        if declared.is_empty() {
+            return Ok(());
+        }
+        let mut stale = Vec::new();
+        for id in declared.values() {
+            if self
+                .format
+                .key_work(id)
+                .await?
+                .is_some_and(|work| !work.is_fill())
+            {
+                stale.push(id.clone());
+            }
+        }
+        if !stale.is_empty() {
+            self.format.stage_key_work(&[], &stale).await?;
+        }
+        Ok(())
+    }
+
     /// The work rows of the store in one read view: keys being filled, and
     /// keys whose entries are being removed.
     pub(crate) async fn key_work_rows(&self) -> Result<Vec<KeyWork>, SchemaError> {

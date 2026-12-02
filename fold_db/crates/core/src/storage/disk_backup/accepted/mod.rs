@@ -18,7 +18,9 @@ mod disk;
 mod entry;
 
 pub use author::{CaptureAuthor, LocalEntry, SignedLocal};
-pub(crate) use capture::{capture_enabled, stage_records, stage_schema_drop, stage_schema_put};
+pub(crate) use capture::{
+    capture_enabled, is_replaying, stage_records, stage_schema_drop, stage_schema_put,
+};
 pub use disk::upload::{UploadIdentity, UploadPosition};
 pub(in crate::storage) use disk::{Change, Log, Note};
 pub(crate) use entry::stage_log_entry;
@@ -333,11 +335,17 @@ impl PackRuntime {
     }
 
     /// The commit of [`Self::prepare_accepted`] failed. Its spool records are durable exactly
-    /// when the main home moved past `before`.
+    /// when the main home moved past `before`. When the main home is poisoned, durability of
+    /// any commit-log frame is unknown until reopen, so the sealed files must remain on disk
+    /// and the spool enters a gap.
     pub(in crate::storage) fn fail_accepted(&self, before: Frontiers) {
         let Some(log) = &self.accepted else {
             return;
         };
+        if self.physical.home.is_poisoned() {
+            let _ = log.force_gap();
+            return;
+        }
         let after = self.physical.current_root().frontiers();
         if after.main == before.main {
             let _ = log.abort();
