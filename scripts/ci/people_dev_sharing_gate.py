@@ -7,7 +7,7 @@ that workflow on people main with `lastdb_source_sha` and fails when any
 sharing leg fails. It uses `secrets.GH_PAT` for the cross-repo workflow
 dispatch.
 
-Correlation is the People `run-name` only: exact
+Use the ID returned by dispatch. Require the exact People run name
 `DEV sharing (<40-hex SHA>)` on `head_branch=main` (case-insensitive on the
 title/`name` fields). There is no “newest dispatch” fallback and no adoption
 of a concurrent run for a different LastDB SHA or ref.
@@ -74,14 +74,14 @@ def require_token() -> None:
     sys.exit(2)
 
 
-def dispatch(sha: str, mode: str) -> None:
-    # workflow_dispatch returns 204 with an empty body.
+def dispatch(sha: str, mode: str) -> int:
     # Only mode + lastdb_source_sha: leave lastdb_release and relay_url unset.
     result = gh_api(
         f"repos/{PEOPLE}/actions/workflows/{WORKFLOW}/dispatches",
         method="POST",
         body={
             "ref": "main",
+            "return_run_details": True,
             "inputs": {
                 "lastdb_source_sha": sha,
                 "mode": mode,
@@ -89,8 +89,11 @@ def dispatch(sha: str, mode: str) -> None:
         },
     )
     if result.returncode == 0:
-        print(f"people-dev-sharing-gate: dispatched {WORKFLOW} for {sha}", flush=True)
-        return
+        run_id = json.loads(result.stdout).get("workflow_run_id")
+        if type(run_id) is not int or run_id <= 0:
+            sys.exit("people-dev-sharing-gate: dispatch returned no valid run ID")
+        print(f"people-dev-sharing-gate: dispatched {WORKFLOW} run {run_id} for {sha}", flush=True)
+        return run_id
     detail = (result.stderr or result.stdout or "").strip()[:500]
     print(
         "people-dev-sharing-gate: FAIL dispatching People DEV sharing "
@@ -141,27 +144,25 @@ def run_title(run: dict) -> str:
 
 def run_identity_matches(run: dict, sha: str) -> bool:
     """True only for people main workflow_dispatch of this exact LastDB SHA."""
-    if (run.get("head_branch") or "") != "main":
+    if run.get("head_branch") != "main" or run.get("event") != "workflow_dispatch":
         return False
     # Compare case-insensitively: GitHub may normalize display casing.
     title = run_title(run).lower()
     return title == expected_run_name(sha).lower()
 
 
-def find_run(sha: str, not_before: datetime) -> dict | None:
-    """Return the run whose run-name is exactly DEV sharing (<sha>) on main."""
-    floor = not_before - timedelta(seconds=5)
-    matches = []
-    for run in list_runs():
-        created_at = parse_created(run)
-        if created_at is None or created_at < floor:
-            continue
-        if not run_identity_matches(run, sha):
-            continue
-        matches.append(run)
-    if not matches:
+def find_run(run_id: int, sha: str, not_before: datetime) -> dict | None:
+    """A delayed workflow index must neither hide this run nor supply a different one."""
+    result = gh_api(f"repos/{PEOPLE}/actions/runs/{run_id}")
+    if result.returncode:
         return None
-    return max(matches, key=lambda run: run["id"])
+    run = json.loads(result.stdout)
+    created = parse_created(run)
+    if created is None or created < not_before - timedelta(seconds=5):
+        return None
+    if run.get("id") != run_id or not run_identity_matches(run, sha):
+        return None
+    return run
 
 
 def job_rows(run_id: int) -> list[dict]:
@@ -208,6 +209,7 @@ def print_recent_dispatch_titles(sha: str) -> None:
 
 
 def wait_for_run(
+    run_id: int,
     sha: str,
     not_before: datetime,
     find_seconds: int,
@@ -217,7 +219,7 @@ def wait_for_run(
     total_deadline = time.monotonic() + wait_seconds
     run = None
     while time.monotonic() < find_deadline:
-        run = find_run(sha, not_before)
+        run = find_run(run_id, sha, not_before)
         if run is not None:
             break
         print(
@@ -236,7 +238,6 @@ def wait_for_run(
             file=sys.stderr,
         )
         sys.exit(1)
-    run_id = run["id"]
     html_url = run.get("html_url", "")
     title = run_title(run)
     print(
@@ -255,7 +256,7 @@ def wait_for_run(
             continue
         run = json.loads(result.stdout)
         # Re-check identity so a watched id can never authorize another SHA/ref.
-        if not run_identity_matches(run, sha):
+        if run.get("id") != run_id or not run_identity_matches(run, sha):
             print(
                 f"people-dev-sharing-gate: FAIL watched run {run_id} identity "
                 f"title={run_title(run)!r} head_branch={run.get('head_branch')!r} "
@@ -310,8 +311,8 @@ def main() -> int:
         return 2
     require_token()
     not_before = datetime.now(timezone.utc)
-    dispatch(sha, args.mode)
-    run = wait_for_run(sha, not_before, args.find_seconds, args.wait_seconds)
+    run_id = dispatch(sha, args.mode)
+    run = wait_for_run(run_id, sha, not_before, args.find_seconds, args.wait_seconds)
     if not run_identity_matches(run, sha):
         print(
             f"people-dev-sharing-gate: FAIL completed run {run.get('id')} identity "
