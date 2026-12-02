@@ -47,10 +47,14 @@ def check_install(cli, directory, home, env, *, plan=False):
     argv = [str(cli), "--data-dir", str(home), "app", "dev-install", str(directory)]
     if plan:
         argv.append("--plan")
-    with check_process(argv, env, stdout=subprocess.PIPE) as child:
-        payload, _ = child.communicate(timeout=90)
+    with check_process(argv, env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        payload, errors = child.communicate(timeout=90)
+        diagnostics = errors.decode(errors="replace").strip()
+        if diagnostics:
+            print(diagnostics, file=sys.stderr)
         if child.returncode:
-            raise RuntimeError(f"app dev-install exited {child.returncode}; see stderr")
+            detail = diagnostics.splitlines()[-1] if diagnostics else f"exit {child.returncode}"
+            raise RuntimeError(f"app dev-install failed: {detail}")
     return json.loads(payload)
 
 
@@ -58,6 +62,12 @@ def check_hook_env(cli, directory, env, app, data):
     """Installer environment with no owner socket or owner credentials."""
     hook = {key: env[key] for key in ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LASTDB_APPS_ROOT") if key in env}
     hook["PATH"] = str(cli.parent) + os.pathsep + env.get("PATH", os.defpath)
+    # Rustup shims and Cargo keep their toolchains and registries under the real user home.
+    for variable, folder in (("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")):
+        configured = env.get(variable)
+        default = Path.home() / folder
+        if configured or default.is_dir():
+            hook[variable] = configured or str(default)
     hook.update(LASTDB_APP_ID=app, LASTDB_APP_SOURCE_DIR=str(directory),
                 LASTDB_APP_DATA=str(data), TMPDIR=str(data / "tmp"),
                 LAST_STACK_SETUP_PRESERVE_SERVICES="1")
@@ -131,7 +141,7 @@ def check_run(cli, directory, root, result):
 def dev_check(cli, as_json):
     result = CheckResult()
     temporary = None
-    previous = signal.signal(signal.SIGTERM, signal.getsignal(signal.SIGINT))
+    previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         with result.stage("checkout"):
             directory = Path.cwd()
