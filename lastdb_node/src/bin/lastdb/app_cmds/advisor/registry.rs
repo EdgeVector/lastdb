@@ -240,7 +240,15 @@ fn prepare_definition(app_id: &str, entry: &Value) -> Result<DeclarativeSchemaDe
     expand_manifest_schema(&mut raw)?;
     let mut schema: DeclarativeSchemaDefinition = serde_json::from_value(raw)
         .map_err(|error| format!("not a schema declaration: {error}"))?;
-    schema.normalize_owned_declaration("app_id", app_id)?;
+    // Same namespace rule as `normalize_app_manifest_schema` (publish/install):
+    // an explicit `owner/Name` keeps that owner; a bare name is owned by the
+    // listing app. Catalog advice uses `schema_types`, so call that rule here
+    // instead of the fold_db helper of the same name.
+    let namespace = match schema.name.trim().split_once('/') {
+        Some((namespace, _)) => namespace.to_owned(),
+        None => app_id.to_owned(),
+    };
+    schema.normalize_owned_declaration("app_id", &namespace)?;
     Ok(schema)
 }
 
