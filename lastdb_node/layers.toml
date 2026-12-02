@@ -23,6 +23,7 @@ modules = [
   "prepare_stop",
   "snapshot_move",
   "soft_restart",
+  "shutdown",
   "profile",
 ]
 
