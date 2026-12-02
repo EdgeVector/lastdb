@@ -15,7 +15,7 @@ use tokio::fs;
 use crate::error::{ApiError, ApiResult};
 use crate::heads::{FloorFile, FLOOR_FILE};
 use crate::segment;
-use crate::store::{atomic_write, read_json, Store};
+use crate::store::{atomic_write, LogStream, Store};
 
 pub(crate) struct TrimScope<'a> {
     pub(crate) store: &'a Store,
@@ -24,10 +24,12 @@ pub(crate) struct TrimScope<'a> {
 }
 
 impl TrimScope<'_> {
-    pub(crate) fn stream_dir(&self, device: &str) -> PathBuf {
-        let mut p = self.store.root.join("logs");
-        p.extend([self.database_id, self.writer, device]);
-        p
+    pub(crate) fn stream<'a>(&'a self, device: &'a str) -> LogStream<'a> {
+        LogStream {
+            database: self.database_id,
+            writer: self.writer,
+            device,
+        }
     }
 
     pub(crate) fn floor(&self, device: &str) -> u64 {
@@ -40,7 +42,6 @@ impl TrimScope<'_> {
 pub(crate) struct Plan {
     writer: String,
     device: String,
-    dir: PathBuf,
     floor: Option<(u64, String)>,
     covered: Vec<u64>,
 }
@@ -56,7 +57,7 @@ pub(crate) async fn plan(
     expect: Option<&str>,
     is_snapshot: bool,
 ) -> ApiResult<Plan> {
-    let dir = scope.stream_dir(device);
+    let stream = scope.stream(device);
     let current_floor = scope.floor(device);
     if through < current_floor {
         return Err(ApiError::invalid("through"));
@@ -65,7 +66,6 @@ pub(crate) async fn plan(
         return Ok(Plan {
             writer: scope.writer.to_owned(),
             device: device.to_owned(),
-            dir,
             floor: None,
             covered: Vec::new(),
         });
@@ -78,8 +78,8 @@ pub(crate) async fn plan(
         return Err(ApiError::invalid("through"));
     }
     let floor = if through > current_floor {
-        match fs::read(dir.join(format!("{through}.json"))).await {
-            Ok(bytes) => {
+        match scope.store.read_item(stream, through).await? {
+            Some(bytes) => {
                 let last: Value =
                     serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid("through"))?;
                 let hash = segment::last_hash(&last)?;
@@ -92,18 +92,14 @@ pub(crate) async fn plan(
                 trim_stop(through, expect, Some(holder))?;
                 Some((through, hash))
             }
-            Err(err) if err.kind() == ErrorKind::NotFound => {
-                inside_segment(&dir, current_floor, through).await?
-            }
-            Err(_) => return Err(ApiError::invalid("data_dir")),
+            None => inside_segment(scope.store, stream, current_floor, through).await?,
         }
     } else if let Some(want) = expect {
-        let raw = fs::read(dir.join(FLOOR_FILE))
-            .await
-            .map_err(|_| ApiError::invalid("through"))?;
-        let rec: FloorFile =
-            serde_json::from_slice(&raw).map_err(|_| ApiError::invalid("through"))?;
-        if rec.seq != through || rec.hash != want {
+        let (_, hash) = scope
+            .store
+            .heads
+            .floor_info(stream.database, stream.writer, stream.device);
+        if hash.as_deref() != Some(want) {
             return Err(ApiError::invalid("through"));
         }
         None
@@ -111,12 +107,12 @@ pub(crate) async fn plan(
         None
     };
     let dropped_through = floor.as_ref().map_or(current_floor, |(seq, _)| *seq);
-    let covered = stored_seqs(&dir, 1, dropped_through).await?;
+    let covered = scope.store.item_seqs(stream, 1, dropped_through).await?;
     // The birth stays. A stream that holds only the birth is left as it is (no floor, so a
     // read from 1 still finds it); a stream where the birth would go with later entries is
     // refused, because the floor would hide it.
     let first = if covered.first() == Some(&1) {
-        Some(read_json(&dir.join("1.json")).await?)
+        Some(scope.store.item(stream, 1).await?)
     } else {
         None
     };
@@ -124,13 +120,12 @@ pub(crate) async fn plan(
         return Ok(Plan {
             writer: scope.writer.to_owned(),
             device: device.to_owned(),
-            dir,
             floor: None,
             covered: Vec::new(),
         });
     }
     for seq in &covered {
-        let item = read_json(&dir.join(format!("{seq}.json"))).await?;
+        let item = scope.store.item(stream, *seq).await?;
         if !trim_permits(is_snapshot, TrimItem::of(&item)) {
             return Err(trim_refused().into());
         }
@@ -138,7 +133,6 @@ pub(crate) async fn plan(
     Ok(Plan {
         writer: scope.writer.to_owned(),
         device: device.to_owned(),
-        dir,
         floor,
         covered,
     })
@@ -148,14 +142,15 @@ pub(crate) async fn plan(
 /// segment, which stays whole. The floor is the last item before that segment, `None` when there
 /// is none above the current floor. No stored item holding `through` is 400 `through`.
 async fn inside_segment(
-    dir: &Path,
+    store: &Store,
+    stream: LogStream<'_>,
     current_floor: u64,
     through: u64,
 ) -> ApiResult<Option<(u64, String)>> {
-    let above = stored_seqs(dir, through + 1, u64::MAX).await?;
+    let above = store.item_seqs(stream, through + 1, u64::MAX).await?;
     let holder = match above.first() {
         Some(key) => {
-            let item = read_json(&dir.join(format!("{key}.json"))).await?;
+            let item = store.item(stream, *key).await?;
             let (first_seq, last_seq) = segment::covers(*key, &item)?;
             Some(Holder {
                 first_seq,
@@ -166,11 +161,11 @@ async fn inside_segment(
         None => None,
     };
     trim_stop(through, None, holder)?;
-    let below = stored_seqs(dir, current_floor + 1, through).await?;
+    let below = store.item_seqs(stream, current_floor + 1, through).await?;
     let Some(last) = below.last() else {
         return Ok(None);
     };
-    let item = read_json(&dir.join(format!("{last}.json"))).await?;
+    let item = store.item(stream, *last).await?;
     Ok(Some((*last, segment::last_hash(&item)?)))
 }
 
@@ -182,13 +177,22 @@ pub(crate) async fn apply(
     plan: &Plan,
     done: &mut (u64, u64),
 ) -> ApiResult<()> {
+    let stream = LogStream {
+        database: scope.database_id,
+        writer: &plan.writer,
+        device: &plan.device,
+    };
+    if let Some(log) = &scope.store.lastdb {
+        return apply_lastdb(&scope.store.heads, log, stream, &plan.covered, done).await;
+    }
+    let dir = scope.store.stream_dir(stream);
     if let Some((seq, hash)) = &plan.floor {
         let rec = FloorFile {
             seq: *seq,
             hash: hash.clone(),
         };
         let bytes = serde_json::to_vec(&rec).map_err(|_| ApiError::invalid("floor"))?;
-        atomic_write(&plan.dir.join(FLOOR_FILE), &bytes).await?;
+        atomic_write(&dir.join(FLOOR_FILE), &bytes).await?;
         let heads = &scope.store.heads;
         heads.set_floor(
             scope.database_id,
@@ -199,12 +203,12 @@ pub(crate) async fn apply(
         );
     }
     let covered = if let Some((through, _)) = &plan.floor {
-        stored_seqs(&plan.dir, 1, *through).await?
+        scope.store.item_seqs(stream, 1, *through).await?
     } else {
         plan.covered.clone()
     };
     for seq in &covered {
-        let file = plan.dir.join(format!("{seq}.json"));
+        let file = dir.join(format!("{seq}.json"));
         let (entries, length) = match fs::read(&file).await {
             Ok(bytes) => {
                 let item = serde_json::from_slice::<Value>(&bytes).ok();
@@ -248,25 +252,57 @@ async fn keep_grant(scope: &TrimScope<'_>, grant: &Value) -> ApiResult<()> {
     atomic_write(&dir.join(format!("{hash}.json")), &bytes).await
 }
 
-async fn stored_seqs(dir: &Path, min: u64, max: u64) -> ApiResult<Vec<u64>> {
-    let mut found = Vec::new();
-    let mut files = fs::read_dir(dir)
-        .await
-        .map_err(|_| ApiError::invalid("data_dir"))?;
-    while let Some(file) = files
-        .next_entry()
-        .await
-        .map_err(|_| ApiError::invalid("data_dir"))?
-    {
-        let seq = file
-            .file_name()
-            .to_str()
-            .and_then(|name| name.strip_suffix(".json"))
-            .and_then(|name| name.parse::<u64>().ok());
-        if let Some(seq) = seq.filter(|s| *s >= min && *s <= max) {
-            found.push(seq);
+async fn apply_lastdb(
+    heads: &crate::heads::Heads,
+    log: &crate::lastdb_log::LastdbLog,
+    stream: LogStream<'_>,
+    covered: &[u64],
+    done: &mut (u64, u64),
+) -> ApiResult<()> {
+    // A grant may take two mutations (retain and delete); the floor takes one.
+    for batch in covered.chunks((lastdb_app_client::MUTATIONS_PER_BATCH - 1) / 2) {
+        let (mut entries, mut released) = (0, 0);
+        let mut floor = None;
+        let mut grants = Vec::new();
+        let mut spilled = Vec::new();
+        for seq in batch {
+            let bytes = log
+                .item(stream, *seq)
+                .await?
+                .ok_or_else(|| ApiError::not_found("entries"))?;
+            let item: Value =
+                serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid("entries"))?;
+            let hash = segment::last_hash(&item)?;
+            match segment::span(&item)? {
+                Some(span) => entries += span.last_seq - span.first_seq + 1,
+                None => {
+                    entries += 1;
+                    released += bytes.len() as u64;
+                }
+            }
+            if let Some(digest) = crate::lastdb_log::spilled_digest(&bytes) {
+                spilled.push(digest);
+            }
+            if is_grant(&item) {
+                grants.push((hash.clone(), bytes));
+            }
+            floor = Some(FloorFile { seq: *seq, hash });
+        }
+        if let Some(floor) = floor {
+            log.trim(stream, &floor, batch, &grants).await?;
+            heads.set_floor(
+                stream.database,
+                stream.writer,
+                stream.device,
+                floor.seq,
+                floor.hash,
+            );
+            done.0 += entries;
+            done.1 += released;
+            for digest in spilled {
+                log.remove_spill(&digest).await;
+            }
         }
     }
-    found.sort_unstable();
-    Ok(found)
+    Ok(())
 }

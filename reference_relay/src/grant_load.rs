@@ -40,6 +40,15 @@ async fn load_database(index: &mut GrantIndex, db: &DatabaseId, dir: &Path, root
     }
 }
 
+pub(crate) fn apply_verified_grant(index: &mut GrantIndex, entry: &SignedEntry) {
+    let db = &entry.header().database_id;
+    if let Some(birth) = index.birth(db) {
+        if verify_publisher_grant(db, &birth.owner, entry).is_ok() {
+            index.apply_grant(db, entry);
+        }
+    }
+}
+
 async fn find_birth(index: &mut GrantIndex, db: &DatabaseId, dir: &Path) -> Option<NodeKey> {
     for node_dir in sorted_dirs(dir).await {
         let Some(node_key) = dir_id(&node_dir) else {

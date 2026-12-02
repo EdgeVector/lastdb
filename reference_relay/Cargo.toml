@@ -33,6 +33,7 @@ base64 = { workspace = true }
 clap = { workspace = true }
 futures = { workspace = true }
 hmac = { workspace = true }
+lastdb_app_client = { path = "../lastdb_app_client" }
 mutation_log = { path = "../mutation_log" }
 relay_protocol = { path = "../relay_protocol" }
 serde = { workspace = true }

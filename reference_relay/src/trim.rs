@@ -20,7 +20,7 @@ use relay_protocol::{trim_permits, LogTrim, LogTrimAnswer, TrimItem};
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
 use crate::handlers::{authenticate, AppState};
-use crate::store::{read_json, require_hex64, Store};
+use crate::store::{require_hex64, Store};
 use crate::trim_plan::{apply, plan, TrimScope};
 
 pub(crate) async fn log_trim(
@@ -37,6 +37,7 @@ pub(crate) async fn log_trim(
     }
     let _trim_guard = state.trim_lock.lock().await;
     let grants = state.grants.lock().await;
+    state.store.check_log()?;
     gate::admit(&grants, &db, &verified.node_key, Operation::Trim)?;
     let publisher = verified.node_key;
     let writer = publisher.to_hex();
@@ -47,10 +48,9 @@ pub(crate) async fn log_trim(
     };
     let snap_floor = scope.floor(&req.device_id);
     if req.writer_seq <= snap_floor {
-        let retained = scope
-            .stream_dir(&req.device_id)
-            .join(format!("{}.json", snap_floor + 1));
-        let entry = read_json(&retained)
+        let entry = scope
+            .store
+            .item(scope.stream(&req.device_id), snap_floor + 1)
             .await
             .map_err(|_| ApiError::invalid("kind"))?;
         if entry.get("segment").is_some() {

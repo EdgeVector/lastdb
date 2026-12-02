@@ -17,6 +17,8 @@ mod grant_index;
 mod grant_load;
 mod handlers;
 mod heads;
+mod lastdb_log;
+mod log_items;
 mod presign;
 mod refusal;
 mod request_log;
@@ -66,6 +68,9 @@ struct Cli {
     /// Durable store root for logs, blobs, and the presign secret.
     #[arg(long)]
     data_dir: PathBuf,
+    /// Experimental log backend: the private socket of a dedicated LastDB node.
+    #[arg(long)]
+    lastdb_log_socket: Option<PathBuf>,
     /// Refuse a `blob.put` begin for a blob larger than this many bytes, the way the Exemem
     /// relay does (HTTP 400, `invalid_request`, field `bytes`). No limit when absent.
     #[arg(long)]
@@ -152,9 +157,12 @@ pub async fn serve_local(data_dir: PathBuf, port: u16) -> Result<(), String> {
 
 async fn serve(cli: Cli, announce_file: bool) -> Result<(), String> {
     let announced = announced_revision(cli.announce_revision.as_deref())?;
-    let store = Store::open(cli.data_dir.clone())
+    if cli.lastdb_log_socket.is_some() && !cli.listen.ip().is_loopback() {
+        return Err("the experimental LastDB log backend requires a loopback listener".into());
+    }
+    let (store, grants) = Store::open(cli.data_dir.clone(), cli.lastdb_log_socket.as_deref())
         .await
-        .map_err(|e| format!("open data-dir: {e:?}"))?;
+        .map_err(|e| format!("open relay store: {e:?}"))?;
     let secret = load_or_create_secret(store.root()).await?;
     let listener = TcpListener::bind(cli.listen)
         .await
@@ -172,7 +180,6 @@ async fn serve(cli: Cli, announce_file: bool) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     println!("{addr}");
-    let grants = grant_load::rebuild(store.root()).await;
     let state = Arc::new(AppState {
         store,
         listen_addr: addr,

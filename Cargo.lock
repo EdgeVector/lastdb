@@ -1844,6 +1844,7 @@ dependencies = [
  "clap",
  "futures",
  "hmac",
+ "lastdb_app_client",
  "mutation_log",
  "relay_protocol",
  "serde",

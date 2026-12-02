@@ -7,7 +7,7 @@ use serde_json::Value;
 use tokio::fs;
 
 use crate::error::{ApiError, ApiResult};
-use crate::store::{is_hex64, require_hex64, EntryKey, Store, MAX_BATCH};
+use crate::store::{is_hex64, require_hex64, LogStream, Store, MAX_BATCH};
 
 impl Store {
     /// Read a device chain from `from_seq`, returning opaque JSON values.
@@ -19,6 +19,7 @@ impl Store {
         from_seq: u64,
         limit: usize,
     ) -> ApiResult<(Vec<Value>, Option<String>)> {
+        self.check_log()?;
         require_hex64(device_id, "entries.device_id")?;
         let limit = limit.clamp(1, MAX_BATCH);
         let mut seq = from_seq.max(1);
@@ -50,40 +51,34 @@ impl Store {
         seq: &mut u64,
         limit: usize,
     ) -> ApiResult<Vec<Value>> {
-        let dir = self
-            .root
-            .join(format!("logs/{database_id}/{node_key}/{device_id}"));
-        let path_at = |writer_seq: u64| {
-            self.entry_path(&EntryKey {
-                database_id: database_id.to_owned(),
-                node_key: node_key.to_owned(),
-                device_id: device_id.to_owned(),
-                writer_seq,
-            })
+        let stream = LogStream {
+            database: database_id,
+            writer: node_key,
+            device: device_id,
         };
+        if let Some(log) = &self.lastdb {
+            return log.read_contiguous(stream, seq, limit).await;
+        }
         let mut items = Vec::new();
         // An inline entry is stored at its own seq and is read directly. Only a segment, stored at
         // its last seq, needs the listing of the stream, made at most once per page.
         let mut listed: Option<std::vec::IntoIter<u64>> = None;
         while items.len() < limit {
-            let (key, bytes) = match fs::read(path_at(*seq)).await {
-                Ok(bytes) => (*seq, bytes),
-                Err(err) if err.kind() == ErrorKind::NotFound => {
+            let (key, bytes) = match self.read_item(stream, *seq).await? {
+                Some(bytes) => (*seq, bytes),
+                None => {
                     if listed.is_none() {
-                        listed = Some(stored_keys(&dir, *seq).await?.into_iter());
+                        listed = Some(self.item_seqs(stream, *seq, u64::MAX).await?.into_iter());
                     }
                     let next = listed
                         .as_mut()
                         .and_then(|keys| keys.find(|key| *key >= *seq));
                     let Some(key) = next else { break };
-                    match fs::read(path_at(key)).await {
-                        Ok(bytes) => (key, bytes),
-                        // A trim removed it after the listing.
-                        Err(err) if err.kind() == ErrorKind::NotFound => break,
-                        Err(_) => return Err(ApiError::invalid("data_dir")),
-                    }
+                    let Some(bytes) = self.read_item(stream, key).await? else {
+                        break;
+                    };
+                    (key, bytes)
                 }
-                Err(_) => return Err(ApiError::invalid("data_dir")),
             };
             let item: Value =
                 serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid("entries"))?;
@@ -109,6 +104,7 @@ impl Store {
         from_seq: u64,
         limit: usize,
     ) -> ApiResult<(Vec<Value>, Option<String>)> {
+        self.check_log()?;
         require_hex64(writer_key, "writer_key")?;
         if let Some(device) = from_device {
             require_hex64(device, "cursor")?;
@@ -140,6 +136,14 @@ impl Store {
     }
 
     async fn list_devices(&self, database_id: &str, writer_key: &str) -> ApiResult<Vec<String>> {
+        if self.lastdb.is_some() {
+            return Ok(self
+                .heads
+                .stored_streams(database_id)
+                .into_iter()
+                .filter_map(|(writer, device)| (writer == writer_key).then_some(device))
+                .collect());
+        }
         let dir = self.root.join(format!("logs/{database_id}/{writer_key}"));
         let mut rd = match fs::read_dir(&dir).await {
             Ok(rd) => rd,
@@ -168,34 +172,6 @@ impl Store {
         devices.sort();
         Ok(devices)
     }
-}
-
-/// The keys of the items stored in a stream directory, at or above `min`, ascending. The key of
-/// an entry is its sequence number and the key of a segment its last one, so the first key at or
-/// above a sequence number is the item that holds it when one does.
-pub(crate) async fn stored_keys(dir: &std::path::Path, min: u64) -> ApiResult<Vec<u64>> {
-    let mut rd = match fs::read_dir(dir).await {
-        Ok(rd) => rd,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err(ApiError::invalid("data_dir")),
-    };
-    let mut keys = Vec::new();
-    while let Some(ent) = rd
-        .next_entry()
-        .await
-        .map_err(|_| ApiError::invalid("data_dir"))?
-    {
-        let key = ent
-            .file_name()
-            .to_str()
-            .and_then(|name| name.strip_suffix(".json"))
-            .and_then(|name| name.parse::<u64>().ok());
-        if let Some(key) = key.filter(|key| *key >= min) {
-            keys.push(key);
-        }
-    }
-    keys.sort_unstable();
-    Ok(keys)
 }
 
 pub(crate) fn read_limit(limit: Option<u32>) -> ApiResult<usize> {

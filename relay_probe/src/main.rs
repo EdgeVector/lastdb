@@ -93,6 +93,9 @@ struct Cli {
     /// `slow_upload.rs`) on relay processes of its own.
     #[arg(long, env = "LASTDB_RELAY_PROBE_RELAY_BIN")]
     relay_bin: Option<PathBuf>,
+    /// Dedicated LastDB socket for the shared-trim relay exercise.
+    #[arg(long, requires = "relay_bin")]
+    trim_lastdb_socket: Option<PathBuf>,
 }
 
 struct Outcome {
@@ -293,7 +296,7 @@ async fn own_relay_steps(
     let Some(relay_bin) = cli.relay_bin.as_deref() else {
         return Ok((None, None, None));
     };
-    trim::prove(http, relay_bin, work).await?;
+    trim::prove(http, relay_bin, work, cli.trim_lastdb_socket.as_deref()).await?;
     let slow_download = slow_download::prove(http, relay_bin, work).await?;
     // Last: it leaves this process with the verdict that its uplink is slow.
     let slow_upload = slow_upload::prove(http, relay_bin, work).await?;

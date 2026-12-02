@@ -25,6 +25,10 @@ impl ApiError {
         Self::new(ErrorCode::InvalidRequest, field)
     }
 
+    pub(crate) fn unavailable(field: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Unavailable, field)
+    }
+
     pub(crate) fn not_found(field: impl Into<String>) -> Self {
         Self::new(ErrorCode::NotFound, field)
     }

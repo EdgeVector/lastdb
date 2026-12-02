@@ -178,6 +178,7 @@ pub(crate) async fn log_streams(
     require_hex64(&req.database_id, "database_id")?;
     let caller = verified.node_key;
     let db = gate::parse_id(&req.database_id, "database_id")?;
+    state.store.check_log()?;
     let streams = if let Some(writer) = req.writer_key.as_deref() {
         require_hex64(writer, "writer_key")?;
         state.check_read(&db, &caller).await?;

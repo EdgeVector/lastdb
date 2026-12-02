@@ -1,7 +1,6 @@
 //! Filesystem store for opaque log entries and content-addressed blobs.
 
 use std::collections::HashMap;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -9,8 +8,11 @@ use serde_json::Value;
 use tokio::fs;
 
 use crate::error::{ApiError, ApiResult};
+use crate::grant_index::GrantIndex;
 use crate::heads::{self, Heads};
+use crate::lastdb_log::LastdbLog;
 
+pub(crate) use crate::log_items::LogStream;
 pub(crate) use relay_protocol::is_hex64;
 
 pub(crate) const MAX_BATCH: usize = 90;
@@ -21,17 +23,52 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct Store {
     pub(crate) root: PathBuf,
     pub(crate) heads: Heads,
+    pub(crate) lastdb: Option<LastdbLog>,
 }
 
 impl Store {
-    pub(crate) async fn open(root: PathBuf) -> ApiResult<Self> {
+    pub(crate) async fn open(
+        root: PathBuf,
+        socket: Option<&Path>,
+    ) -> ApiResult<(Self, GrantIndex)> {
         for sub in ["logs", "blobs", "staging"] {
             fs::create_dir_all(root.join(sub))
                 .await
                 .map_err(|_| ApiError::invalid("data_dir"))?;
         }
-        let heads = Heads::scan(&root.join("logs")).await?;
-        Ok(Self { root, heads })
+        let (heads, grants, lastdb) = match socket {
+            Some(socket) => {
+                let mut files = fs::read_dir(root.join("logs"))
+                    .await
+                    .map_err(|_| ApiError::invalid("data_dir"))?;
+                if files
+                    .next_entry()
+                    .await
+                    .map_err(|_| ApiError::invalid("data_dir"))?
+                    .is_some()
+                {
+                    return Err(ApiError::invalid("data_dir"));
+                }
+                let lastdb = LastdbLog::open(socket, &root).await?;
+                let (heads, grants) = lastdb.restore().await?;
+                (heads, grants, Some(lastdb))
+            }
+            None => {
+                if root.join("large-log-items").exists() {
+                    return Err(ApiError::invalid("lastdb_log_socket"));
+                }
+                let heads = Heads::scan(&root.join("logs")).await?;
+                (heads, crate::grant_load::rebuild(&root).await, None)
+            }
+        };
+        Ok((
+            Self {
+                root,
+                heads,
+                lastdb,
+            },
+            grants,
+        ))
     }
 
     /// The streams of one writer with their contiguous heads, sorted by device id.
@@ -54,6 +91,7 @@ impl Store {
         database_id: &str,
         entries: &[Value],
     ) -> ApiResult<(u32, bool)> {
+        self.check_log()?;
         if entries.is_empty() {
             return Err(ApiError::invalid("entries"));
         }
@@ -114,9 +152,8 @@ impl Store {
         entry: &Value,
         hash: &str,
     ) -> ApiResult<PreparedEntry> {
-        let path = self.entry_path(meta);
-        match fs::read(&path).await {
-            Ok(raw) => {
+        match self.read_item(meta.stream(), meta.writer_seq).await? {
+            Some(raw) => {
                 let existing: Value =
                     serde_json::from_slice(&raw).map_err(|_| ApiError::invalid("entries"))?;
                 // A segment that ends here holds the entry: a repeat, as on the Exemem relay.
@@ -131,7 +168,7 @@ impl Store {
                     hash: hash.to_owned(),
                 })
             }
-            Err(err) if err.kind() == ErrorKind::NotFound => {
+            None => {
                 if self.check_floor_admission(meta, hash)? {
                     return Ok(PreparedEntry::BatchDuplicate);
                 }
@@ -146,11 +183,9 @@ impl Store {
                 Ok(PreparedEntry::Write {
                     meta: meta.clone(),
                     hash: hash.to_owned(),
-                    path,
                     bytes,
                 })
             }
-            Err(_) => Err(ApiError::invalid("data_dir")),
         }
     }
 
@@ -182,22 +217,9 @@ impl Store {
                 );
                 Ok(AppendOutcome::Duplicate)
             }
-            PreparedEntry::Write {
-                meta,
-                hash,
-                path,
-                bytes,
-            } => {
-                if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent)
-                        .await
-                        .map_err(|_| ApiError::invalid("entries"))?;
-                }
-                atomic_write(&path, &bytes).await?;
-                if self.check_floor_admission(&meta, &hash)? {
-                    let _ = fs::remove_file(&path).await;
-                    return Ok(AppendOutcome::Duplicate);
-                }
+            PreparedEntry::Write { meta, hash, bytes } => {
+                self.put_item(meta.stream(), meta.writer_seq, &bytes)
+                    .await?;
                 self.heads.record(
                     &meta.database_id,
                     &meta.node_key,
@@ -208,13 +230,6 @@ impl Store {
                 Ok(AppendOutcome::Stored)
             }
         }
-    }
-
-    pub(crate) fn entry_path(&self, meta: &EntryKey) -> PathBuf {
-        self.root.join(format!(
-            "logs/{}/{}/{}/{}.json",
-            meta.database_id, meta.node_key, meta.device_id, meta.writer_seq
-        ))
     }
 }
 
@@ -232,7 +247,6 @@ enum PreparedEntry {
     Write {
         meta: EntryKey,
         hash: String,
-        path: PathBuf,
         bytes: Vec<u8>,
     },
 }
@@ -246,6 +260,14 @@ pub(crate) struct EntryKey {
 }
 
 impl EntryKey {
+    fn stream(&self) -> LogStream<'_> {
+        LogStream {
+            database: &self.database_id,
+            writer: &self.node_key,
+            device: &self.device_id,
+        }
+    }
+
     fn from_value(entry: &Value) -> ApiResult<Self> {
         let database_id = str_field(entry, "database_id")?;
         let node_key = str_field(entry, "node_key")?;

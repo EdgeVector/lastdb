@@ -6,14 +6,12 @@
 //! the entries. A read returns the item in its place in the stream, with the presigned URL of the
 //! blob, and the reader checks the entries it fetches.
 
-use std::path::PathBuf;
-
 use relay_protocol::SegmentAppend;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
-use crate::store::{atomic_write, is_hex64, EntryKey, Store};
+use crate::store::{is_hex64, LogStream, Store};
 
 /// Check the fields of the `segment` of a `log.append`, each with its own error field.
 pub(crate) fn check(segment: &SegmentAppend, max_blob_bytes: Option<u64>) -> ApiResult<()> {
@@ -124,6 +122,7 @@ impl Store {
         node_key: &str,
         segment: &SegmentAppend,
     ) -> ApiResult<Appended> {
+        self.check_log()?;
         let device = segment.device_id.as_str();
         let head = self
             .heads
@@ -133,13 +132,16 @@ impl Store {
         if head >= segment.last_seq || floor >= segment.last_seq {
             return Ok(Appended::Duplicate);
         }
-        let path = self.item_path(database_id, node_key, device, segment.last_seq);
+        let stream = LogStream {
+            database: database_id,
+            writer: node_key,
+            device,
+        };
         // An entry stored beyond the gap that the segment would fill: the items would overlap.
-        let dir = path.parent().unwrap_or(&path);
-        let overlaps = crate::store_read::stored_keys(dir, segment.first_seq)
+        let overlaps = !self
+            .item_seqs(stream, segment.first_seq, segment.last_seq)
             .await?
-            .first()
-            .is_some_and(|key| *key <= segment.last_seq);
+            .is_empty();
         if head + 1 != segment.first_seq || floor >= segment.first_seq || overlaps {
             return Err(ApiError::conflict("segment.first_seq"));
         }
@@ -150,14 +152,9 @@ impl Store {
         if bytes != segment.bytes {
             return Err(ApiError::not_found("segment.sha256"));
         }
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|_| ApiError::invalid("data_dir"))?;
-        }
         let item = json!({ "segment": StoredSegment::new(node_key, segment) });
         let item = serde_json::to_vec(&item).map_err(|_| ApiError::invalid("segment"))?;
-        atomic_write(&path, &item).await?;
+        self.put_item(stream, segment.last_seq, &item).await?;
         let span = Span {
             first_seq: segment.first_seq,
             last_seq: segment.last_seq,
@@ -166,21 +163,5 @@ impl Store {
         self.heads
             .record_segment(database_id, node_key, device, span);
         Ok(Appended::Stored)
-    }
-
-    /// The file of the item stored at `seq`.
-    pub(crate) fn item_path(
-        &self,
-        database_id: &str,
-        node_key: &str,
-        device: &str,
-        seq: u64,
-    ) -> PathBuf {
-        self.entry_path(&EntryKey {
-            database_id: database_id.to_owned(),
-            node_key: node_key.to_owned(),
-            device_id: device.to_owned(),
-            writer_seq: seq,
-        })
     }
 }

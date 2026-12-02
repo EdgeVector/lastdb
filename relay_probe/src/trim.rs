@@ -19,7 +19,7 @@ use mutation_log::{
     data_record, Hex32, NodeKey, Role, SignedEntry, SnapshotBody, SnapshotThrough, StreamId,
     StreamKind, SEALED_NAMESPACE,
 };
-use relay_protocol::{BlobDrop, BlobDropRequest, StreamPosition};
+use relay_protocol::{BlobDrop, BlobDropRequest, LogAppend, LogAppendRequest, StreamPosition};
 use sha2::{Digest, Sha256};
 
 use crate::chain::{Chain, Publisher};
@@ -90,8 +90,20 @@ impl Stream {
     }
 }
 
-pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Result<(), String> {
-    let mut relay = SpawnedRelay::spawn(relay_bin, work.join("trim-relay"))?;
+pub async fn prove(
+    http: &reqwest::Client,
+    relay_bin: &Path,
+    work: &Path,
+    lastdb_socket: Option<&Path>,
+) -> Result<(), String> {
+    let data = work.join("trim-relay");
+    let mut relay = match lastdb_socket {
+        Some(socket) => {
+            let socket = socket.to_str().ok_or("non-UTF-8 LastDB socket")?;
+            SpawnedRelay::spawn_with(relay_bin, data, &["--lastdb-log-socket", socket])?
+        }
+        None => SpawnedRelay::spawn(relay_bin, data)?,
+    };
     let owner = Actor::generate();
     let birth = DbBirth::generate(owner.node_key);
     let db = birth.database_id;
@@ -108,7 +120,14 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
         Role::Write,
         now_ms() + 3_600_000,
     )?;
-    let write = work_stream.sealed(StreamKind::Direct, "row")?;
+    let write = if lastdb_socket.is_some() {
+        let opaque = vec![42; 96 * 1024];
+        let body = data_record(StreamKind::Direct, SEALED_NAMESPACE, "row", &opaque);
+        work_stream.signer.data(&mut work_stream.chain, body)?
+    } else {
+        work_stream.sealed(StreamKind::Direct, "row")?
+    };
+    let initial_write = write.clone();
     let tips = work_stream.chain.tip().into_iter().collect();
     let heads = work_stream.signer.heads(&mut work_stream.chain, tips)?;
     let proposals = [
@@ -123,6 +142,10 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
         .client(http, &relay.base_url)
         .append(&proposals)
         .await?;
+
+    if lastdb_socket.is_some() {
+        prove_duplicate(&owner_client, &work_stream, &initial_write).await?;
+    }
 
     // A file and the manifest of the snapshot, as blobs.
     let file_digest = put_blob(
@@ -146,44 +169,129 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
     let snapshot = snap.signer.snapshot(&mut snap.chain, body)?;
     owner_client.append(std::slice::from_ref(&snapshot)).await?;
 
-    let trimmed = owner_client.trim(&snap.chain.device_id.to_hex(), 1).await?;
-    if !trimmed.done || trimmed.entries_deleted != 5 {
-        return Err(format!(
-            "trim answered done={} entries_deleted={}, expected true and 5 (grant, write, heads, two proposals)",
-            trimmed.done, trimmed.entries_deleted
-        ));
+    let snapshot_device = snap.chain.device_id.to_hex();
+    let trimmed = if lastdb_socket.is_some() {
+        trim_racing_append(&owner_client, &mut work_stream, &snapshot_device).await?
+    } else {
+        owner_client.trim(&snapshot_device, 1).await?
+    };
+    check_trim(trimmed, &owner_client, &root, &work_stream, &member).await?;
+
+    relay.restart()?;
+    prove_after_restart(
+        &relay,
+        http,
+        &root,
+        &work_stream,
+        &snap,
+        &mut member,
+        file_digest,
+    )
+    .await
+}
+
+async fn trim_racing_append(
+    owner: &RelayClient,
+    work: &mut Stream,
+    snapshot_device: &str,
+) -> Result<relay_protocol::LogTrimAnswer, String> {
+    let tail = work.sealed(StreamKind::Direct, "tail-during-trim")?;
+    let (trimmed, appended) = tokio::join!(
+        owner.trim(snapshot_device, 1),
+        owner.append(std::slice::from_ref(&tail)),
+    );
+    appended?;
+    let h = tail.header();
+    let items = owner
+        .read(&h.node_key.to_hex(), &h.device_id.to_hex(), h.writer_seq)
+        .await?;
+    if items.as_slice() != std::slice::from_ref(&tail) {
+        return Err("append racing trim did not survive at the next position".into());
     }
-    let births = owner_client
-        .read(&publisher.to_hex(), &root.chain.device_id.to_hex(), 1)
+    trimmed
+}
+
+async fn check_trim(
+    trimmed: relay_protocol::LogTrimAnswer,
+    owner: &RelayClient,
+    root: &Stream,
+    work: &Stream,
+    member: &Stream,
+) -> Result<(), String> {
+    if !trimmed.done || trimmed.entries_deleted != 5 {
+        return Err(format!("trim should remove five entries: {trimmed:?}"));
+    }
+    let births = owner
+        .read(
+            &root.signer.actor.node_key_hex(),
+            &root.chain.device_id.to_hex(),
+            1,
+        )
         .await?;
     if !matches!(births.as_slice(), [SignedEntry::Birth { .. }]) {
-        return Err(format!("the birth stream after the trim holds {births:?}"));
+        return Err("the birth stream changed after trim".into());
     }
-    expect_trimmed(&owner_client, &work_stream).await?;
-    expect_trimmed(&owner_client, &member).await?;
+    expect_trimmed(owner, work).await?;
+    expect_trimmed(owner, member).await
+}
 
+async fn prove_duplicate(
+    client: &RelayClient,
+    stream: &Stream,
+    entry: &SignedEntry,
+) -> Result<(), String> {
+    let raw = serde_json::to_value(entry).map_err(|e| e.to_string())?;
+    let database = stream.signer.database_id.to_hex();
+    let duplicate = client
+        .call::<LogAppend>(&LogAppendRequest::entries(database, vec![raw]))
+        .await?;
+    if !duplicate.duplicate || duplicate.stored != 1 {
+        return Err("identical oversized append was not acknowledged as a duplicate".into());
+    }
+    let writer = stream.signer.actor.node_key_hex();
+    let read = client
+        .read(
+            &writer,
+            &stream.chain.device_id.to_hex(),
+            entry.header().writer_seq,
+        )
+        .await?;
+    if read.first() != Some(entry) {
+        return Err("the oversized signed entry did not round-trip".into());
+    }
+    Ok(())
+}
+
+async fn prove_after_restart(
+    relay: &SpawnedRelay,
+    http: &reqwest::Client,
+    root: &Stream,
+    work: &Stream,
+    snap: &Stream,
+    member: &mut Stream,
+    file_digest: Hex32,
+) -> Result<(), String> {
+    let url = relay.base_url.as_str();
+    let owner_client = root.client(http, url);
+    expect_trimmed(&owner_client, work).await?;
+    expect_trimmed(&owner_client, member).await?;
     // Admission survives the dropped grant entry across a restart.
-    relay.restart()?;
     let late = member.sealed(StreamKind::Proposal, "row")?;
     member
-        .client(http, &relay.base_url)
+        .client(http, url)
         .append(std::slice::from_ref(&late))
         .await
-        .map_err(|e| format!("the member's append after the trim and a restart: {e}"))?;
-
-    // blob.drop names the publisher's streams, as for a personal database.
-    let owner_client = root.client(http, &relay.base_url);
+        .map_err(|e| format!("the member's append after the trim and restart: {e}"))?;
     let request = BlobDropRequest {
-        database_id: db.to_hex(),
+        database_id: work.signer.database_id.to_hex(),
         snapshot: snap.position()?,
-        heads: vec![root.position()?, work_stream.position()?],
+        heads: vec![root.position()?, work.position()?],
         sha256: vec![file_digest.to_hex()],
     };
     let dropped = owner_client.call::<BlobDrop>(&request).await?;
     if dropped.dropped != 1 || dropped.absent != 0 {
         return Err(format!(
-            "blob.drop answered dropped={} absent={}, expected 1 and 0",
-            dropped.dropped, dropped.absent
+            "blob.drop after restart expected one drop: {dropped:?}"
         ));
     }
     Ok(())

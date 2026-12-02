@@ -1,0 +1,55 @@
+name: LastDB-backed relay spike
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/relay-lastdb-spike.yml
+      - reference_relay/**
+      - relay_probe/**
+      - scripts/operations/relay_lastdb_spike.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lastdb-backed-relay-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  loopback:
+    name: Replay, trim and restore through a loopback LastDB relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lastdb-backed-relay
+      - name: Build the relay, probe and nodes
+        run: cargo build --locked -p reference_relay -p relay_probe -p lastdb_node --bin reference_relay --bin relay_probe --bin lastdb --bin lastdbd
+      - name: Run signed relay and real-node product operations on loopback
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/relay-lastdb-spike"
+          mkdir -p "$out"
+          python3 scripts/operations/relay_lastdb_spike.py \
+            --daemon target/debug/lastdbd --cli target/debug/lastdb \
+            --relay target/debug/reference_relay --probe target/debug/relay_probe \
+            --revision "$GITHUB_SHA" --output "$out" 2>&1 | tee "$out/proof.log"
+          grep '^LastDB relay:' "$out/proof.log" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: relay-lastdb-spike-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/relay-lastdb-spike/proof.log
+            ${{ runner.temp }}/relay-lastdb-spike/**/relay.log
+            ${{ runner.temp }}/relay-lastdb-spike/**/node.log
+          retention-days: 7
