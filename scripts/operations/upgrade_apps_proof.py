@@ -12,7 +12,8 @@ Each home is a fresh synthetic one under /tmp of a CI runner. Brain is installed
 registry with `lastdb app install`, and its manifest marks fields as alternate keys.
 
   refuse   edit the checked-out source so the next build is the bad one
-  run      1. a home that the bad build serves (a plain process): `lastdb app status --check`
+  run      0. upgrade a home written by the pinned Homebrew release and read its known record
+           1. a home that the bad build serves (a plain process): `lastdb app status --check`
               is red and names the app, a schema, a key and the refusal
            2. a home whose service runs base, with Brain installed: the status is current
            3. `lastdb upgrade --pair bad`: exit 3, step `apps`, the reason names the app and the
@@ -26,6 +27,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
@@ -35,7 +38,13 @@ import installed_apps_generic as generic  # noqa: E402
 from node_updater_host import (Fail, Host, call, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 from upgrade_format_proof import prove_format_guard  # noqa: E402
+from upgrade_cross_format import accepted_format  # noqa: E402
+from node_updater_proof import prove_refusal, sha256, step_install  # noqa: E402
 
+# First stable release with the final format-16 layout and sealing (homebrew-lastdb#218).
+# Keep the writer fixed even after it ages out of the signed release lists.
+HOME_WRITER = "0.23.63"
+HOME_WRITER_SHA256 = "3d716cd02ae23785ae318427b7ae44721cfdfd92ff31e4b47a0a40bcc8232132"
 APP = "brain"
 READ_SOURCE = Path("lastdb_node/src/exec/app_api/read.rs")
 ANCHOR = "    let owner_dir = file_dir(host, &item)?;\n"
@@ -221,10 +230,54 @@ def new_host():
     return host
 
 
+def step_published_home(candidate, results):
+    """A build that claims the published format must read a home made by that release."""
+    url = (f"https://github.com/EdgeVector/homebrew-lastdb/releases/download/v{HOME_WRITER}/"
+           "lastdb-aarch64-apple-darwin.tar.gz")
+    say(f"0. prove compatibility with the home written by {HOME_WRITER}")
+    with tempfile.TemporaryDirectory() as tmp:
+        writer = Path(tmp)
+        archive = writer / "release.tar.gz"
+        subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
+                        "--output", str(archive), url], check=True, timeout=180)
+        require(sha256(archive) == HOME_WRITER_SHA256, f"{HOME_WRITER} archive checksum mismatch")
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(writer, filter="data")
+        published = accepted_format(writer / "lastdbd")
+        proposed = accepted_format(candidate / "lastdbd")
+        base = {"version": HOME_WRITER}
+        host = new_host()
+        try:
+            version = version_of(host, candidate)
+            if proposed != published:
+                old = re.match(rb"format=(\d+)\n", published)
+                new = re.match(rb"format=(\d+)\n", proposed)
+                require(old and new and int(new[1]) > int(old[1]),
+                        "a changed home marker must raise the home format number")
+                prove_refusal(host, base, writer, {"version": version}, candidate, results)
+                return
+            host.prepare()
+            note = step_install(host, base, writer, False, "stable", results)
+            done = host.lastdb(writer, "upgrade", "--pair", str(candidate), "--json")
+            require(done.returncode == 0,
+                    f"{version} claims the same home format as {HOME_WRITER} but upgrade failed")
+            host.locate_socket(candidate)
+            require(running_build(host.sock) == version, "the candidate did not take over the published home")
+            require(read_record(host.sock)["note"] == note,
+                    f"{version} could not read the record written by {HOME_WRITER}")
+            results.append(f"{version} opened the {HOME_WRITER} home and read its encrypted record: ok")
+        except BaseException:
+            host.diagnostics()
+            raise
+        finally:
+            host.cleanup()
+
+
 def cmd_run(args):
     require(os.environ.get("GITHUB_ACTIONS") == "true", "run this product exercise in CI")
     results = []
     try:
+        step_published_home(args.base, results)
         step_red(args.bad, results)
     except BaseException:
         summary("### Upgrade and installed apps: FAILED\n\n" + "\n".join(f"- {r}" for r in results))

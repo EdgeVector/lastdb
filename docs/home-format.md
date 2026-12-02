@@ -549,6 +549,27 @@ a separate format number, a distinct marker and an explicit release decision.
 No runtime setting changes the format. The migration and rollback policy
 must be agreed before enabling a new writer.
 
+## Compatibility after distribution
+
+Once a build is distributed, a later build that reports the same home format
+must be able to open and decrypt homes written by supported builds of that
+format. If a layout, codec or key derivation change breaks that promise, raise
+`HOME_FORMAT` and the number in `RECORD_NODE_BYTES` together before distributing
+the change. Record the supported copy procedure here.
+
+The format-16 exception is [Homebrew 0.23.62](https://github.com/EdgeVector/homebrew-lastdb/pull/217).
+It used the earlier default-store path and encryption keys with the same marker.
+It reached Homebrew and the DEV update list. The PROD update list excluded it.
+The fixed compatibility baseline is [Homebrew 0.23.63](https://github.com/EdgeVector/homebrew-lastdb/pull/218).
+
+Required CI uses `scripts/operations/upgrade_apps_proof.py` to write a known
+record with that pinned release on a fresh synthetic home. A candidate with
+the same marker must take over the service and read the record. For a higher
+format number, the previous updater must refuse the switch and preserve the
+home. Keep the baseline fixed for the life of the format. When a new format
+ships, pin its first supported release. The previous-nightly and release-list
+proofs continue to cover recent writers.
+
 ## Older descriptions
 
 These describe earlier designs and are history:

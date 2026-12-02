@@ -132,7 +132,6 @@ pub(crate) enum OwnedError {
     InvalidName,
     SelectorInUse,
     AlreadyRegistered,
-    PersonalNeverShared,
     Unavailable,
 }
 
@@ -143,7 +142,6 @@ impl OwnedError {
             Self::InvalidName => fixed(400, "invalid database name"),
             Self::SelectorInUse => fixed(400, "database selector already in use"),
             Self::AlreadyRegistered => fixed(409, "database name is already registered"),
-            Self::PersonalNeverShared => fixed(403, crate::share_link::PERSONAL_NEVER_SHARED),
             Self::Unavailable => fixed(503, "database registry is unavailable"),
         }
     }
