@@ -1,0 +1,185 @@
+name: SDK release
+
+# Releases the TypeScript SDK `@lastdb/app-sdk` (lastdb_app_sdk/) to the public npm registry.
+# Runbook: docs/runbooks/app-sdk-release.md.
+#
+# - pull_request (SDK or this file changed): everything except the publish. Builds, checks, runs
+#   `npm pack --dry-run` and lists the tarball files in the job summary.
+# - push of a tag `sdk-v<version>`: the same checks, then the publish. The tag must name the
+#   version in lastdb_app_sdk/package.json and the commit must be on main.
+# - workflow_dispatch: run from main. With `publish` unset it is a dry run; with `publish` set it
+#   publishes the version in package.json.
+# A version that npm already holds is never published again.
+# A tag push also attaches the tarball and its sha256 to a GitHub release of the same name, so an
+# app can depend on the tarball URL until (or without) the npm package.
+#
+# Credentials (owner-created, see the runbook): either npm "trusted publishing" for this
+# repository and workflow (no secret), or the repository secret NPM_TOKEN. The workflow uses
+# NPM_TOKEN when it exists and the GitHub OIDC token otherwise.
+on:
+  pull_request:
+    paths:
+      - 'lastdb_app_sdk/**'
+      - 'scripts/release/sdk_package_check.py'
+      - '.github/workflows/sdk-release.yml'
+  push:
+    tags: ['sdk-v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish to npm (run from main). Unset is a dry run.'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: SDK build, checks, pack dry run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Toolchain
+        run: |
+          node --version
+          npm --version
+      - name: npm ci
+        working-directory: lastdb_app_sdk
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck, lint, build
+        working-directory: lastdb_app_sdk
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run build
+      - name: Pack dry run
+        working-directory: lastdb_app_sdk
+        run: npm pack --dry-run --json --ignore-scripts > "$RUNNER_TEMP/pack.json"
+      - name: Check versions and tarball files
+        run: |
+          tag=""
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag="$GITHUB_REF_NAME"; fi
+          python3 scripts/release/sdk_package_check.py --pack "$RUNNER_TEMP/pack.json" --tag "$tag"
+
+  publish:
+    name: Publish to npm
+    needs: check
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      (github.ref_type == 'tag' ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # npm provenance and trusted publishing
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Require a commit on main
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main; the SDK is published from main only"
+            exit 1
+          fi
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24' # npm 11.5.1 or later is required for trusted publishing
+      - name: npm ci and build
+        working-directory: lastdb_app_sdk
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Refuse a version that already exists
+        working-directory: lastdb_app_sdk
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          out="$RUNNER_TEMP/npm-view.out"
+          err="$RUNNER_TEMP/npm-view.err"
+          if npm view "$name@$version" version > "$out" 2> "$err" && [ -s "$out" ]; then
+            echo "::error::$name@$version is already on npm; raise the version in lastdb_app_sdk/package.json"
+            exit 1
+          fi
+          if ! grep -q "E404" "$err"; then
+            echo "::error::npm view failed for a reason other than 'not found':"
+            cat "$err"
+            exit 1
+          fi
+          echo "$name@$version is not on npm yet"
+      - name: Publish
+        working-directory: lastdb_app_sdk
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/npmrc"
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc"
+            echo "Publishing with the NPM_TOKEN secret"
+          else
+            echo "Publishing with trusted publishing (GitHub OIDC)"
+          fi
+          npm publish --provenance --access public
+      - name: Summary
+        working-directory: lastdb_app_sdk
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          echo "Published $name@$version: https://www.npmjs.com/package/$name/v/$version" >> "$GITHUB_STEP_SUMMARY"
+
+  release-asset:
+    name: GitHub release with the tarball
+    needs: check
+    if: github.repository == 'EdgeVector/lastdb' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Require a commit on main
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main; the SDK is released from main only"
+            exit 1
+          fi
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Build the tarball
+        working-directory: lastdb_app_sdk
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          mkdir -p "$RUNNER_TEMP/sdk"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/sdk"
+          cd "$RUNNER_TEMP/sdk"
+          shasum -a 256 ./*.tgz > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "::error::release $GITHUB_REF_NAME already exists; a release is never overwritten"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/sdk/*.tgz "$RUNNER_TEMP/sdk/SHA256SUMS" \
+            --title "@lastdb/app-sdk ${GITHUB_REF_NAME#sdk-v}" \
+            --notes "TypeScript SDK tarball. The npm package of the same version is published by the same workflow run." \
+            --latest=false --verify-tag

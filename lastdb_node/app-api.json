@@ -548,7 +548,7 @@
         "required": ["code", "message"],
         "description": "code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is \"this node has no cloud account\"; do not retry. A database that is still enrolling is 503 enrolling, the message is \"the database is still enrolling with the cloud; retry\", and Retry-After says when to retry. The message \"share configuration is not confirmed\" is 503 busy when the database is enrolled, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict.",
         "x-lastdb-status-codes": {
-          "400": "invalid_request. Status 422 is returned as 400.",
+          "400": "invalid_request. Status 422 is returned as 400. A read through an alternate key that is still being filled, after the node's 10 second wait, is key_filling with the same status; read again (Retry-After says 1 second on a whole-request refusal; an item of a /v1/read list carries the code only).",
           "403": "permission_denied. Status 401 is returned as 403. A submit member's change to a record another node created, refused by this node before it is sent, is not_record_creator.",
           "404": "not_found",
           "409": "conflict. A share call with no cloud account is no_cloud_account. A proposal whose expected record state this node's replica does not have, refused before it is sent, is expected_state_mismatch.",
@@ -570,6 +570,7 @@
               "busy",
               "enrolling",
               "birth_pending",
+              "key_filling",
               "not_record_creator",
               "expected_state_mismatch",
               "internal"

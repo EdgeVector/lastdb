@@ -12,14 +12,15 @@ databases, and the status of a write that waits.
 `LASTDB_SDK_API_VERSION` and `LASTDB_MIN_SUPPORTED_API_VERSION`
 are generated from the node source.
 
-## Install a build of the SDK
+## Install
 
 ```bash
-npm install /path/to/lastdb-app-sdk-0.22.0.tgz
+npm install @lastdb/app-sdk   # after the first npm release; see the runbook for the tarball until then
 ```
 
-Build a tarball from this directory with `npm ci`, `npm run build`, and
-`npm pack --ignore-scripts`.
+The package is released by `.github/workflows/sdk-release.yml`; see `docs/runbooks/app-sdk-release.md`
+for the release steps and for what to use until the first npm version exists.
+To build a tarball yourself, run `npm ci`, `npm run build`, and `npm pack --ignore-scripts` in this directory.
 
 ## Quickstart
 
@@ -87,8 +88,36 @@ change after sync. `exec` fails for a stopped node.
 `lastdb dev down` stops the processes. Run `lastdb dev up` in the same working
 directory to resume the same nodes, database and relay. `lastdb dev up` in a
 new session creates a single owner. Add `--session NAME` before the subcommand
-to operate a second session from the same directory. `status --json` includes
-the session directory and database ID.
+to operate a second session from the same directory.
+
+### Scripts and CI
+
+`lastdb dev` never prompts and needs no terminal. It exits 0 on success, 1 with
+`lastdb dev: <reason>` on stderr on failure, and 2 for a usage error. `exec` exits
+with the status of its command.
+
+- `lastdb dev up [--preset single|org] [--json]` creates the session, or resumes
+  it when one exists in this directory and `--session` (the same nodes, database and
+  relay, with their data). It prints `Created` or `Resumed`; `--json` adds
+  `"action": "created"` or `"resumed"`. A different preset for an existing session is an error.
+- `lastdb dev status --json` reports the facts a script needs. Paths come from the
+  running build's own `lastdb status --json`, so a script never builds them:
+
+  ```json
+  {"session": "default", "directory": "...", "preset": "single", "database": "<id>",
+   "relay": {"kind": "local", "url": "http://127.0.0.1:PORT", "running": true},
+   "nodes": [{"name": "owner", "role": "owner", "home": "...", "socket": "...owner socket...",
+              "app_socket": "...app socket...", "database": "<id>", "default_database": "<id>",
+              "running": true, "ready": true, "build": "<version>"}]}
+  ```
+
+  `database` is the org database of an org session, otherwise the node's default database.
+  A stopped node still reports its paths, with `ready: false` and `build: null`.
+- `lastdb dev down --delete` stops the session and removes its directory: the node homes,
+  the relay and the app state, which are all it created. It refuses a directory that is not a
+  session directory of this working directory, or one that holds files no session recorded.
+  A People checkout passed with `--people-source` is never touched. With no session it
+  prints `No session here.` and exits 0, so a cleanup step can always call it.
 
 ## Named databases
 
@@ -226,6 +255,7 @@ their work on every database), and a database row has `may`, `role` and
 `default` and no `kind`, `access` or `selfAccess`. Version 0.19.0 added `databases()` and takes the app API types from `lastdb_node/app-api.json`.
 Regenerate them with `python3 scripts/lints/app_api_types.py --write`.
 CI runs the same script with `--check` and fails when the committed file differs.
+`src/interface.ts` lists each app API call and the function that makes it; `scripts/lints/sdk_interface.py` fails in CI when a call of that file has no function, or a function names a call the node no longer serves.
 Use the schema names: `ReadItem`, `WriteItem`, `ChangesRequest`, `ChangesReply`,
 `ChangeEntry`, `ReadResult`, `WriteResult`, `Record`, `FileInfo`, `FileLink`,
 `Range`, `ErrorEnvelope`, `WriteCreate`, `WriteReplace`, `WriteDelete`,
@@ -245,6 +275,12 @@ A non-200 reply throws `AppApiError` with `status`, `code`, and `message`
 from `{ "error": { "code", "message" } }`. A refusal that names one mutation
 also sets `index`. A write whose condition failed also sets `reason`:
 `exists`, `absent`, or `revision`.
+
+A read through an alternate key that the node is still filling waits up to
+10 seconds and is then refused with the code `key_filling` (`KEY_FILLING_CODE`).
+`isKeyFilling(failure)` is true for that refusal, whether it is a thrown
+`AppApiError` or one failed item of a `read()` list (`{ error: { code } }`).
+Read again; do not match the message text.
 
 ```ts
 const [page] = await db.read([

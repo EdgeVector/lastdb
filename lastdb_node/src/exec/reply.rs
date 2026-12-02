@@ -2,6 +2,7 @@
 
 use fold_db::access::AccessContext;
 use fold_db::error::FoldDbError;
+use fold_db::fold_db_core::query::fill_wait::FILLING;
 use fold_db::schema::SchemaError;
 use fold_db::storage::StorageError;
 use serde::Serialize;
@@ -17,6 +18,11 @@ pub(in crate::exec) const UPGRADING_CODE: &str = "upgrading";
 pub(in crate::exec) const BIRTH_PENDING_CODE: &str = "birth_pending";
 /// Seconds a caller waits before it retries a `birth_pending` write.
 const BIRTH_PENDING_RETRY_SECS: u64 = 5;
+/// The app API code of a read through an alternate key that is still being
+/// filled after the wait. The message keeps its text; the code is for programs.
+pub(in crate::exec) const KEY_FILLING_CODE: &str = "key_filling";
+/// Seconds a caller waits before it reads again through a `key_filling` key.
+const KEY_FILLING_RETRY_SECS: u64 = 1;
 
 const OWNER_VISIBLE_STATUSES: &[u16] = &[400, 401, 402, 403, 404, 409, 413, 422, 423, 503, 507];
 
@@ -143,6 +149,16 @@ impl HostError {
         .with_retry_after(BIRTH_PENDING_RETRY_SECS)
     }
 
+    /// The refusal of a read through an alternate key that is still being
+    /// filled once the node's wait is over. HTTP 400 and the message are as
+    /// they were; the code and `Retry-After` say that the same read answers
+    /// when the fill ends.
+    pub(in crate::exec) fn key_filling() -> Self {
+        Self::new(400, FILLING)
+            .with_code(KEY_FILLING_CODE)
+            .with_retry_after(KEY_FILLING_RETRY_SECS)
+    }
+
     /// The body that a refusal carries as it is, when it has one.
     pub(in crate::exec) fn structured_body(&self) -> Option<&Value> {
         self.structured_body.as_deref()
@@ -207,6 +223,7 @@ impl From<SchemaError> for HostError {
         match &err {
             SchemaError::NotFound(m) => Self::new(404, m.clone()),
             SchemaError::StorageRead { .. } => Self::internal(err.to_string()),
+            SchemaError::Blocked(m) if m == FILLING => Self::key_filling(),
             SchemaError::Blocked(m) | SchemaError::InvalidCursor(m) => Self::new(400, m.clone()),
             s @ SchemaError::CasConflict { .. } => Self::new(409, or_empty(s.cas_conflict_body())),
             s @ SchemaError::RecordTooLarge { .. } => {

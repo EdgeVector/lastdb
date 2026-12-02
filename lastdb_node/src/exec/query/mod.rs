@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use fold_db::fold_db_core::query::fill_wait::FILLING;
 use fold_db::schema::types::field::KeyWindow;
 use fold_db::schema::types::key_comparison::KeyComparisonContext;
 use fold_db::schema::types::{KeyValue, Query, QueryCursor};
@@ -60,7 +59,7 @@ pub(in crate::exec) async fn execute_query(
             return Ok(page);
         }
     }
-    Err(HostError::new(400, FILLING))
+    Err(HostError::key_filling())
 }
 
 /// Run one query in one read view of the store.
