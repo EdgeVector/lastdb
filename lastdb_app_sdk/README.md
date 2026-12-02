@@ -87,8 +87,36 @@ change after sync. `exec` fails for a stopped node.
 `lastdb dev down` stops the processes. Run `lastdb dev up` in the same working
 directory to resume the same nodes, database and relay. `lastdb dev up` in a
 new session creates a single owner. Add `--session NAME` before the subcommand
-to operate a second session from the same directory. `status --json` includes
-the session directory and database ID.
+to operate a second session from the same directory.
+
+### Scripts and CI
+
+`lastdb dev` never prompts and needs no terminal. It exits 0 on success, 1 with
+`lastdb dev: <reason>` on stderr on failure, and 2 for a usage error. `exec` exits
+with the status of its command.
+
+- `lastdb dev up [--preset single|org] [--json]` creates the session, or resumes
+  it when one exists in this directory and `--session` (the same nodes, database and
+  relay, with their data). It prints `Created` or `Resumed`; `--json` adds
+  `"action": "created"` or `"resumed"`. A different preset for an existing session is an error.
+- `lastdb dev status --json` reports the facts a script needs. Paths come from the
+  running build's own `lastdb status --json`, so a script never builds them:
+
+  ```json
+  {"session": "default", "directory": "...", "preset": "single", "database": "<id>",
+   "relay": {"kind": "local", "url": "http://127.0.0.1:PORT", "running": true},
+   "nodes": [{"name": "owner", "role": "owner", "home": "...", "socket": "...owner socket...",
+              "app_socket": "...app socket...", "database": "<id>", "default_database": "<id>",
+              "running": true, "ready": true, "build": "<version>"}]}
+  ```
+
+  `database` is the org database of an org session, otherwise the node's default database.
+  A stopped node still reports its paths, with `ready: false` and `build: null`.
+- `lastdb dev down --delete` stops the session and removes its directory: the node homes,
+  the relay and the app state, which are all it created. It refuses a directory that is not a
+  session directory of this working directory, or one that holds files no session recorded.
+  A People checkout passed with `--people-source` is never touched. With no session it
+  prints `No session here.` and exits 0, so a cleanup step can always call it.
 
 ## Named databases
 
