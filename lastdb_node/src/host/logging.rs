@@ -103,6 +103,7 @@ where
 }
 
 pub fn init_daemon_logging(
+    home: &Path,
 ) -> Result<observability::layers::error::SentryGuard, observability::ObsError> {
     let rot_on = !matches!(
         std::env::var("LASTDBD_STDIO_LOG_ROTATION").ok().as_deref(),
@@ -128,8 +129,7 @@ pub fn init_daemon_logging(
         .ok()
         .and_then(|v| tracing_subscriber::EnvFilter::try_new(v.trim()).ok())
         .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info"));
-    let (err_layer, guard) =
-        observability::layers::error::build_error_layer(observability::FaultSurface::User)?;
+    let (err_layer, guard) = observability::layers::error::build_user_error_layer(Some(home))?;
     let fmt = tracing_subscriber::fmt::layer()
         .with_writer(io::stderr)
         .with_ansi(false)

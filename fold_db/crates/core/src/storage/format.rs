@@ -211,20 +211,25 @@ pub(in crate::storage::format) mod inline_files {
     }
 }
 
+/// Extra bytes allowed when replaying a remote signed record whose relay stream name,
+/// multi-digit sequence, or author metadata (`created_by` / `updated_by`) exceeds the
+/// local author stamp length on the originating device.
+const REPLAY_RECORD_HEADROOM_BYTES: usize = 1024;
+
 pub(in crate::storage) fn require_final_record_sizes<'a>(
     max_body_bytes: usize,
+    replaying: bool,
     records: impl Iterator<Item = (&'a str, &'a str, usize)>,
 ) -> StorageResult<()> {
-    if max_body_bytes > MAX_RECORD_BYTES {
+    let limit = if replaying {
+        MAX_RECORD_BYTES + REPLAY_RECORD_HEADROOM_BYTES
+    } else {
+        MAX_RECORD_BYTES
+    };
+    if max_body_bytes > limit {
         for (collection, key, size) in records {
-            if collection == RECORDS_COLLECTION
-                && key.starts_with(RECORD_PREFIX)
-                && size > MAX_RECORD_BYTES
-            {
-                return Err(StorageError::RecordTooLarge {
-                    size,
-                    limit: MAX_RECORD_BYTES,
-                });
+            if collection == RECORDS_COLLECTION && key.starts_with(RECORD_PREFIX) && size > limit {
+                return Err(StorageError::RecordTooLarge { size, limit });
             }
         }
     }

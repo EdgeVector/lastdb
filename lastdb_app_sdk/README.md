@@ -14,13 +14,15 @@ are generated from the node source.
 
 ## Install
 
+For a new app, start with [Build and publish a LastDB app](https://github.com/EdgeVector/lastdb/blob/main/docs/develop-app.md).
+For an existing app, install the pinned GitHub release tarball and commit the lockfile.
+
 ```bash
-npm install @lastdb/app-sdk   # after the first npm release; see the runbook for the tarball until then
+bun add https://github.com/EdgeVector/lastdb/releases/download/sdk-v0.26.0/lastdb-app-sdk-0.26.0.tgz
 ```
 
-The package is released by `.github/workflows/sdk-release.yml`; see `docs/runbooks/app-sdk-release.md`
-for the release steps and for what to use until the first npm version exists.
-To build a tarball yourself, run `npm ci`, `npm run build`, and `npm pack --ignore-scripts` in this directory.
+See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
+for how the package is built and released.
 
 ## Quickstart
 

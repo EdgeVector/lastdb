@@ -77,6 +77,7 @@ not decided (`designs/one-database-type.md`, section 9).
   identity.key               the node seed, 32 bytes. Never leaves the device.
   cloud-credentials.json     the saved relay connection (Exemem)
   app-grants.json            local app grants (a node file, not a database file)
+  telemetry-opt-in           optional empty marker file opting this home into Sentry fault reporting (not in a snapshot)
   folddb.sock, apps.sock     the daemon's sockets (node files)
   programs/<version>/        the program pairs of `lastdb upgrade` (lastdb, lastdbd). Inside the home, not a database file
   current, previous          links to a folder of programs/; the service runs <home>/current/lastdbd

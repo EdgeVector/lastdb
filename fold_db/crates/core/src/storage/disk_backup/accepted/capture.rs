@@ -33,12 +33,14 @@ tokio::task_local! {
     pub(super) static REPLAY_STORE: Arc<PackRuntime>;
 }
 
+pub(crate) fn is_replaying(runtime: &PackRuntime) -> bool {
+    REPLAY_STORE
+        .try_with(|store| std::ptr::eq(store.as_ref(), runtime))
+        .unwrap_or(false)
+}
+
 pub(crate) fn capture_enabled(runtime: &PackRuntime) -> bool {
-    runtime.captures_accepted()
-        && !runtime.fresh_initialization_pending()
-        && !REPLAY_STORE
-            .try_with(|store| std::ptr::eq(store.as_ref(), runtime))
-            .unwrap_or(false)
+    runtime.captures_accepted() && !runtime.fresh_initialization_pending() && !is_replaying(runtime)
 }
 
 fn author_of(runtime: &PackRuntime) -> StorageResult<&Arc<dyn CaptureAuthor>> {

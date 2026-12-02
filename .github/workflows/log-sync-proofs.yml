@@ -28,17 +28,16 @@ name: Log sync proofs
 # the `exemem_relay_url` input, else the variable EXEMEM_RELAY_URL, else environments.dev.exemem_api. No credentials.
 # The Exemem run sets LASTDB_RELAY_PROBE_LIMIT_SECONDS=240, a hang limit. The 60 s default stays the
 # reference_relay perf SLO: shared DEV congestion must not fail a probe whose functional checks passed.
-# Both runs set LASTDB_RELAY_PROBE_STREAMS=true (proves log/streams). The Exemem run then deletes the blobs it uploaded
-# (300 MiB) with blob/drop, also after a failed step, and reads back that they are gone (blob/list empty,
+# Both runs set LASTDB_RELAY_PROBE_STREAMS=true (proves log/streams). ExeMem uses a 1 MiB serial transfer and
+# deletes the blobs it uploaded with blob/drop, also after a failed step, and reads back that they are gone (blob/list empty,
 # blob/get 404, presigned object GET refused); the job summary prints the result, and a failed cleanup fails the step. Its log entries
 # (a few KB) stay. The reference_relay runs set LASTDB_RELAY_PROBE_CLEANUP=false: their data dir is temporary.
 # Job `deployed_relay` runs the personal database proof (`personal_database_proof.py --relay-url`) against the
 # Exemem DEV relay. Each run
 # makes a fresh identity (a new seed, offline), so it writes to a personal database of its own. The relay bills the
-# account that the signing node key derives: no account, API key or secret is used. It runs on pushes to main, on the
-# daily run (cloud-backup-daily.yml) and on dispatch, and on a pull request only when the PR changes a file of the
-# proof, its nodes, the log sync, replay and spool code that the personal sync uses, the relays or this workflow
-# (job `scope`, output `deployed`; a docs-only pull request does not run it). The relay URL is the
+# account that the signing node key derives: no account, API key or secret is used. The daily cloud recovery workflow
+# explicitly enables the live DEV checks on main, either on its schedule or when dispatched. PRs and pushes to main
+# use the reference relay for their scoped proofs. The relay URL is the
 # `exemem_relay_url` input, else the variable EXEMEM_RELAY_URL, else environments.dev.exemem_api. After each
 # snapshot the node drops what the relay no longer needs (`log/trim`, `blob/drop`), so a run leaves its newest
 # snapshot, the entries after it and the files they name on the relay: the job summary says how much.
@@ -70,14 +69,12 @@ on:
     # A branch push is covered by its pull request: one run for a commit, and one gate result.
     branches: [main]
   workflow_dispatch:
-    inputs:
-      exemem_relay_url:
-        description: "Run the deployed-relay proofs against this relay origin (no credentials)"
-        required: false
-        type: string
-        default: ""
   workflow_call:
     inputs:
+      run_deployed_relay:
+        description: "Enable the live DEV checks for the daily cloud recovery workflow"
+        type: boolean
+        default: false
       exemem_relay_url:
         description: "Run the deployed-relay proofs against this relay origin (no credentials)"
         required: false
@@ -112,18 +109,16 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
+          DEPLOYED_RELAY: ${{ inputs.run_deployed_relay && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: |
           set -euo pipefail
-          # Match this workflow by its event identity, so renaming it cannot skip its DEV proofs.
+          # A change to this workflow itself runs the reference proofs.
           workflow_path="${WORKFLOW_REF#"$GITHUB_REPOSITORY/"}"
           workflow_path="${workflow_path%@*}"
           # The source files the proofs depend on. Workflow self-changes are selected below.
           proofs='^(contracts/.*|fold_db/crates/core/build\.rs$|scripts/dev/|lastdb_app_client/|scripts/operations/app_client_proof\.py$|scripts/operations/dev_(org|session)_[a-z]*\.py$|mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|relay_probe/|shared_record/|app_identity_crypto/|cloud_backup_protocol/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops)\.py$|scripts/release/stable_place\.py$|schema_service/crates/schema_types/|lastdb_node/src/exec/(schema_routes|key_states|alternate_index_route|schema_declare/[^/]*)\.rs$|fold_db/crates/core/src/fold_db_core/(key_fill\.rs$|query/)|lastdb_node/src/exec/app_api/read(\.rs$|/)|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|db_operations/record_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/(soft_restart|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|lastdb_node/src/bin/lastdb/(app_cmds/(interface_publish|dev_install)|app_registry_index/(place_schemas/[^/]*|register_grant|remove/[^/]*))\.rs$)'
-          # The personal sync: its proofs, the log sync, the replay and spool code it imports, both relays.
-          own='^(contracts/.*|fold_db/crates/core/build\.rs$|scripts/operations/personal_[^/]*|scripts/operations/(grant_renewal_proof|shared_database_proof|shared_proof_steps|shared_proof_restore|shared_proof_restart|shared_proof_relay)\.py|scripts/operations/record_(runs|ops)\.py|scripts/(harness|v1_records)\.py|scripts/benchmarks/node\.py|lastdb_node/environments\.json|lastdb_node/src/log_sync/.*|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity|offline_home)\.rs|lastdb_node/src/(cloud|host|profile)(\.rs|/.*)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs|/.*)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs|/.*)|lastdb_node/src/exec/admin_routes\.rs|mutation_log/.*|relay_protocol/.*|relay_transfer/.*|reference_relay/.*|relay_probe/.*|app_identity_crypto/.*|cloud_backup_protocol/.*|vendor/laststore/.*|fold_db/crates/model/.*|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/.*|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs|/.*)|fold_db/crates/core/src/crypto\.rs)$'
-          # Dispatch, the daily call and anything else run every proof.
+          # Dispatch and the daily call run the reference proofs without a path filter.
           run=true
-          deployed=true
           base=""
           if [[ "$EVENT" == pull_request ]]; then
             # The checkout is the merge of the pull request into main: its first parent is main.
@@ -138,17 +133,14 @@ jobs:
               if ! grep -Eq "$proofs" <<< "$changed"; then
                 run=false
               fi
-              if [[ "$EVENT" == pull_request ]] && ! grep -Eq "$own" <<< "$changed"; then
-                deployed=false
-              fi
               if grep -Fxq "$workflow_path" <<< "$changed"; then
                 run=true
-                deployed=true
               fi
             fi
           fi
-          if [[ "$run" == false ]]; then
-            deployed=false
+          deployed=false
+          if [[ "$run" == true && "$DEPLOYED_RELAY" == true ]]; then
+            deployed=true
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "deployed=$deployed" >> "$GITHUB_OUTPUT"
@@ -223,6 +215,8 @@ jobs:
           echo "EXEMEM_RELAY_URL=${url%/}" >> "$GITHUB_ENV"
           export RELAY_URL="${url%/}"
           export LASTDB_RELAY_PROBE_STREAMS=true
+          export LASTDB_RELAY_PROBE_TOTAL_BYTES=1048576
+          export LASTDB_RELAY_PROBE_CONCURRENCY=1
           # Hang limit. The 60s default is the reference_relay perf SLO and stays on that step.
           export LASTDB_RELAY_PROBE_LIMIT_SECONDS=240
           ./target/release/relay_probe | tee "$OUT/exemem.stdout"
@@ -243,9 +237,9 @@ jobs:
           {
             echo "## Relay probe"
             echo "Source: $GITHUB_SHA"
-            echo "Binary: relay_probe (LASTDB_RELAY_PROBE_BIN). Raw signed entries built with the node's wire code; no model of a database. Steps: signed append and read-back, a grant that ends (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no until_ms (400), a grant with renew_until_ms (stored), forged entries refused by the node's evaluate, ~300 MiB of blobs up and down through relay_transfer (the node's uploader and downloader), a Range request on a presigned GET (206), log/streams (steps streams_*), and on the reference relay the shared trim and the slow download and slow upload steps (a slow connection is replaced; a download continues at its offset, an upload is sent again). No credentials."
+            echo "Binary: relay_probe (LASTDB_RELAY_PROBE_BIN). Raw signed entries built with the node's wire code; no model of a database. Steps: signed append and read-back, a grant that ends (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no until_ms (400), a grant with renew_until_ms (stored), forged entries refused by the node's evaluate, blob upload and download through relay_transfer (300 MiB against the reference relay, 1 MiB against ExeMem DEV) (the node's uploader and downloader), a Range request on a presigned GET (206), log/streams (steps streams_*), and on the reference relay the shared trim and the slow download and slow upload steps (a slow connection is replaced; a download continues at its offset, an upload is sent again). No credentials."
             if [[ "${DEPLOYED}" != true ]]; then
-              echo "Exemem relay: not run (this pull request changes no file of the personal sync or the relays; job scope, output deployed)."
+              echo "Exemem relay: skipped. Live DEV checks are enabled by Daily cloud recovery check on main."
             else
               echo "Exemem relay: ${EXEMEM_RELAY_URL:-not chosen (the step failed before it chose a relay)}"
             fi

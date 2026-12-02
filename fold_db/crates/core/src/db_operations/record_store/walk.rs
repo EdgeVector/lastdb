@@ -150,6 +150,7 @@ impl RecordStore {
                 ReleaseKind::AppliedDeletes | ReleaseKind::InlineFiles => {}
             }
         }
+        self.clear_schema_key_work(&schema.name).await?;
         Ok(out)
     }
 
