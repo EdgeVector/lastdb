@@ -97,11 +97,12 @@ each. A row says what this node's key may do there (`may`: `read`, `write`,
 `propose`, `attach_files`, `grant`, `snapshot`, `cleanup`), the role the birth
 and the grants give it (`role`), and whether a call that names no database
 reaches it (`default`). It names no kind of database. `createDatabase` calls
-`POST /api/databases`. A database is shared as a whole (`sharingMode: 'whole_database'`);
-a filtered or app catalog `spec` is refused. `databaseId` joins a whole
-database that another device of the same owner created; its writes answer 503
-`birth_pending` until the birth arrives from the relay. `bindDatabaseSpec` can clear a
-binding (`null`); attaching a filtered spec is refused. `select` returns a new
+`POST /api/databases`. Every database is made the same way: send no `sharingMode` (it is read and
+ignored in this release, and the next one refuses it). `databaseId` joins a database
+that another device of the same owner created; its writes answer 503
+`birth_pending` until the birth arrives from the relay. A node keeps no sharing spec, so
+there is no `bindDatabaseSpec`; the row members `sharingMode` and `spec` stay for one release and
+then go. `select` returns a new
 client bound to one database ID or alias without mutating the existing client.
 That selection is the database for schema list, schema get, and `getWriteStatus`.
 
@@ -175,7 +176,7 @@ if ('status' in answer) {
 - `autoIdentity()` — `GET /api/system/auto-identity`.
 - `listSchemas()`, `getSchema(schemaName)`, `resolveSchema(descriptor)` —
   schema catalog.
-- `listDatabases()`, `createDatabase(req)`, `bindDatabaseSpec(id, spec)`,
+- `listDatabases()`, `createDatabase(req)`,
   `select(id)` — named databases.
 - `getWriteStatus(mutationId)` — what became of a write that answered `pending`.
 
@@ -215,7 +216,9 @@ addresses the default database.
 - `databases(body, timeoutMs?)` posts one action to `POST /v1/x/databases`.
   The reply type follows `body.action`. The body is the owner route's JSON.
 
-Version 0.22.0 follows node API 51: `write()` takes no `alternates`; the types `Alternates` and
+Version 0.23.0 follows node API 52: `bindDatabaseSpec()` is removed (a node keeps no sharing spec), and
+`databaseId` on a create no longer needs `sharingMode`.
+Version 0.22.0 followed node API 51: `write()` takes no `alternates`; the types `Alternates` and
 `AlternateValue` are removed. Mark a field as an alternate key in the schema instead.
 Version 0.21.0 followed node API 50: `submitProposal()`, `changeRecord()` and
 `getShareSubmissionStatus()` are removed (`write()` and `getWriteStatus()` do

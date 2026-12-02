@@ -60,7 +60,6 @@ install it and repeat the same command. A running database can be reused.
 ├── .github/workflows/          # CI gates and GitHub release train (tag push → Homebrew)
 ├── app_identity_crypto/        # Ed25519 + JCS + signed registry-list helpers
 ├── cloud_backup_protocol/      # canonical native cloud backup wire contract
-├── database_policy/            # spec catalog and share admission
 ├── fold_db/                    # core LastDB engine, pure model, and observability
 │   └── crates/{core,model,observability}
 ├── lastdb_app_sdk/             # TypeScript app SDK (data client)

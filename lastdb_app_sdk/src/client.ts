@@ -23,13 +23,11 @@ import type {
   WriteResult,
 } from './appApi.generated.js';
 import {
-  bindNodeDatabaseSpec,
   createNodeDatabase,
   databaseScope,
   listNodeDatabases,
   type ClientContext,
   type CreateDatabaseRequest,
-  type DatabaseSpec,
   type ListedDatabase,
 } from './databases.js';
 import { TransportError } from './errors.js';
@@ -195,11 +193,6 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
   /** `POST /api/databases` — create an owned database on this node. */
   createDatabase(request: CreateDatabaseRequest): Promise<ListedDatabase> {
     return createNodeDatabase(this.baseTransport, request, this.appId);
-  }
-
-  /** `POST /api/databases/spec` — clear an owned database's binding. Attaching a filtered spec is refused. */
-  bindDatabaseSpec(databaseId: string, spec: DatabaseSpec | null): Promise<ListedDatabase> {
-    return bindNodeDatabaseSpec(this.baseTransport, databaseId, spec, this.appId);
   }
 
   /**

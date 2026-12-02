@@ -11,7 +11,6 @@ use zeroize::Zeroizing;
 
 use super::{ensure_free, validate_create, Entry, OwnedError, ReadKey, Tables};
 use crate::host::databases;
-use crate::profile::PublicationSpec;
 use crate::share_link::OpenedLink;
 
 /// Domain for owned-database content keys (including the default database).
@@ -20,7 +19,6 @@ const OWNED_CONTENT_DOMAIN: &[u8] = b"lastdb:owned-database:content:v1";
 /// Inputs for [`Tables::create`] besides the home, signer, and birth mint.
 pub(crate) struct CreateArgs<'a> {
     pub name: &'a str,
-    pub spec: Option<PublicationSpec>,
     pub source: Source,
 }
 
@@ -53,13 +51,12 @@ impl Tables {
         args: CreateArgs<'_>,
         mint_birth: impl FnOnce(&str, &[u8; 32], Option<[u8; 32]>) -> Result<(), String>,
     ) -> Result<Entry, OwnedError> {
-        validate_create(args.name, args.spec.as_ref())?;
+        validate_create(args.name)?;
         let (id, birth) = self.resolve_source(&args, &host.keypair)?;
         let entry = Entry {
             id,
             name: Some(args.name.to_owned()),
             read_key: ReadKey::Derived,
-            spec: args.spec,
             relay: None,
         };
         if !matches!(args.source, Source::Fresh) {
@@ -138,7 +135,6 @@ impl Tables {
                 _ => Err(OwnedError::SelectorInUse),
             };
         }
-        let binding = database_policy::SpecBinding::whole_database();
         let entry = Entry {
             id: id.to_owned(),
             name: name.map(str::to_owned),
@@ -147,10 +143,6 @@ impl Tables {
                 owner: owner.to_owned(),
                 link: raw_link.to_owned(),
             },
-            spec: Some(PublicationSpec {
-                name: binding.name().to_owned(),
-                version: binding.version(),
-            }),
             relay: None,
         };
         self.commit_entry(home, &mut state, entry.clone())

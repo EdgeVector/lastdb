@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{Entry, OwnedError, ReadKey};
-use crate::profile::PublicationSpec;
 
 pub(super) const FORMAT: u32 = 2;
 const REGISTRY_DIR: &str = "databases";
@@ -22,7 +21,6 @@ const REGISTRY_LIMIT: usize = 1024 * 1024;
 pub(crate) struct RegisteredDatabase {
     pub id: String,
     pub name: Option<String>,
-    pub spec: Option<PublicationSpec>,
     pub default: bool,
 }
 
@@ -100,15 +98,9 @@ fn accept_registered(row: &Entry, default: bool) -> Option<RegisteredDatabase> {
     if !matches!(row.read_key, ReadKey::Derived) {
         return None;
     }
-    let spec = match &row.spec {
-        Some(spec) if validate_binding(Some(spec)).is_ok() => Some(spec.clone()),
-        Some(_) if !default => return None,
-        None | Some(_) => None,
-    };
     Some(RegisteredDatabase {
         id: row.id.clone(),
         name: row.name.clone(),
-        spec,
         default,
     })
 }
@@ -212,23 +204,12 @@ pub(super) fn fresh_db_key(
     Err(OwnedError::Unavailable)
 }
 
-pub(crate) fn validate_create(
-    name: &str,
-    spec: Option<&PublicationSpec>,
-) -> Result<(), OwnedError> {
-    if !crate::profile::valid_database_name(name) {
-        return Err(OwnedError::InvalidName);
+pub(crate) fn validate_create(name: &str) -> Result<(), OwnedError> {
+    if crate::profile::valid_database_name(name) {
+        Ok(())
+    } else {
+        Err(OwnedError::InvalidName)
     }
-    validate_binding(spec)
-}
-
-pub(super) fn validate_binding(spec: Option<&PublicationSpec>) -> Result<(), OwnedError> {
-    if let Some(spec) = spec {
-        if !crate::profile::valid_label_64(&spec.name) || spec.version == 0 {
-            return Err(OwnedError::InvalidSpec);
-        }
-    }
-    Ok(())
 }
 
 /// The row of the default database as the file holds it.
@@ -237,7 +218,6 @@ pub(super) fn default_row(id: String) -> Entry {
         id,
         name: Some("personal".to_owned()),
         read_key: ReadKey::Derived,
-        spec: None,
         relay: None,
     }
 }
@@ -270,7 +250,6 @@ fn check(file: RegistryFile, owner_id: &str) -> Result<RegistryFile, String> {
             saw_default = true;
             if entry.name.as_deref() != Some("personal")
                 || !matches!(entry.read_key, ReadKey::Derived)
-                || entry.spec.is_some()
             {
                 return Err("database registry owner is not the personal database".into());
             }
@@ -296,8 +275,6 @@ fn accept_entry(entry: &Entry, names: &mut HashSet<String>) -> Result<(), String
             return Err(format!("database {} has a duplicate identity", entry.id));
         }
     }
-    validate_binding(entry.spec.as_ref())
-        .map_err(|_| format!("database {} failed its spec binding check", entry.id))?;
     match &entry.read_key {
         ReadKey::Derived => {
             if entry.name.is_none() {

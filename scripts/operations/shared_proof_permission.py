@@ -7,8 +7,8 @@ the node signs on its own stream) are served on any database where the key may d
 where it may not, with a reason that names the key. The personal (default) database is never shared:
 issuing a link for it is refused with 403 `the personal database is never shared` on the owner socket
 and through the app socket's `databases` extension alike, and accepting a link that names it is
-refused the same way. A link of any other database still needs a whole-database spec binding. This
-step asks the same calls of a database with no grants (the default one), of a shared database the
+refused the same way. A link of any other database is decided by one rule: what the signed grants let this
+node's key do there. A node keeps no sharing spec. This step asks the same calls of a database with no grants (the default one), of a shared database the
 node owns and of one it received, and prints them side by side.
 """
 import base64

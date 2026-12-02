@@ -41,7 +41,7 @@ def prove_many_received(pub, member, wait, relay):
     one = timed_start(member)
     made = []
     for index in range(RECEIVED):
-        created = pub.act(action="create", name=f"many-{index}", sharingMode="whole_database")
+        created = pub.act(action="create", name=f"many-{index}")
         database = created["database"]["id"]
         link = pub.act(action="share_link", database=database)["link"]
         accepted = member.act(action="accept", link=link)["database"]

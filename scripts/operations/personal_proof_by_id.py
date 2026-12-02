@@ -9,8 +9,9 @@ call and the same code for each database, and it returns each one with its recor
     - Y reads every record of both databases, equal to A;
     - Y signs a new record in the shared database, and A reads it (Y owns the database as A does);
     - the grant A signed before the loss is in the restored database, and Y can still grant. A link of the
-      shared database is 200 on A and 403 on Y: no signed entry records the sharing spec of a database, so a
-      restore sets none, and no call sets one on an existing database;
+      shared database is 200 on A and 200 on Y: no row keeps a sharing spec, so what the signed grants let
+      Y's key do there decides it, as on A. A new device R accepts the link Y made, Y grants it read, and R
+      reads every record of the shared database. A link of the personal database is 403 on Y;
     - a restore that names a database the relay holds nothing of, such as one another node shared with
       this one, is refused with the cause and leaves no home.
 
@@ -25,12 +26,13 @@ import time
 
 from harness import send_unix_request
 from personal_proof_cleanup import cleanup_owned
+from personal_proof_deployed_trim import node_hex
 from personal_proof_nodes import FIELDS, Device, Relay, create, require, wait
 from record_runs import definition, system_seed
 
 APP = "byidproof"
 HOUR_MS = 3_600_000
-NO_SPEC = "share creation requires a spec binding"
+PERSONAL_NEVER_SHARED = "the personal database is never shared"
 SHARED = "proofmarkerbyid"
 NOT_HELD = "the relay holds no database"
 
@@ -85,18 +87,26 @@ def refused_restore(device, phrase, destination, database):
     require(not destination.exists(), "a refused restore left a home")
 
 
+def reads(device, database, expected):
+    """True when `device` reads every record of `database`, equal to `expected`. False while it cannot read yet."""
+    try:
+        return device.records(SHARED, database) == expected
+    except RuntimeError:
+        return False
+
+
 def prove_restore_by_id(args):
     out = args.output
     root = out / "relay-by-id"
     root.mkdir()
     relay = Relay(Path(args.relay_bin), root)
-    a, y = (Device(name, args, out, relay) for name in ("device-by-id-a", "device-by-id-y"))
+    a, y, r = (Device(name, args, out, relay) for name in ("device-by-id-a", "device-by-id-y", "device-by-id-r"))
     try:
         relay.start()
         phrase = a.init()
         a.start()
         credentials(a)
-        shared = a.node.call("/api/databases", {"name": "by-id-circle", "sharingMode": "whole_database"})[0]["database"]["id"]
+        shared = a.node.call("/api/databases", {"name": "by-id-circle"})[0]["database"]["id"]
         require(shared != a.database and len(shared) == 64, f"the shared database id is {shared!r}")
         # The grant of the shared database is signed after its snapshot, so its tail holds one entry more.
         for database in (a.database, shared):
@@ -134,25 +144,37 @@ def prove_restore_by_id(args):
              lambda: "pdp-key-from-y" in a.records(SHARED, shared))
         require(a.records(SHARED, shared)["pdp-key-from-y"]["note"].endswith("restored"), "A read another value")
 
-        # The grant signed before the loss is in the restored database; the owner can still grant. A link is
-        # refused: the restored row has no sharing spec, because no signed entry records one.
+        # The grant signed before the loss is in the restored database; the owner can still grant, and can
+        # make a link: no row keeps a sharing spec, so the grants decide, as they do on A.
         held = act(y, action="grants", database=shared)["members"]
         require(any(member["nodeKey"] == before for member in held), f"the grant before the loss is gone: {held!r}")
         act(y, action="grant", database=shared, grantee=secrets.token_hex(32), role="read",
             until_ms=int(time.time() * 1000) + HOUR_MS)
-        link = act(y, expect=403, action="share_link", database=shared)
-        require(NO_SPEC in json.dumps(link), f"the link of a restored database answered {link!r}")
+        link = act(y, action="share_link", database=shared).get("link")
+        require(link, "Y, which signed the birth of the restored database, made no link of it")
+        personal = act(y, expect=403, action="share_link", database=y.database)
+        require(PERSONAL_NEVER_SHARED in json.dumps(personal), f"the link of the personal database answered {personal!r}")
+        # A new device accepts the link Y made, Y grants it read, and it reads the restored database.
+        r.init()
+        r.start()
+        credentials(r)
+        act(y, action="grant", database=shared, grantee=node_hex(r), role="read",
+            until_ms=int(time.time() * 1000) + HOUR_MS)
+        wait("the grant of the reader to be acknowledged", uploaded(y, shared))
+        act(r, action="accept", link=link, name="by-id-circle")
+        wait("R to read the records of the restored database", lambda: reads(r, shared, expected[shared]))
         refused_restore(a, phrase, root / "refused-home", secrets.token_hex(32))
         print(f"24. one restore call named the default database and a shared one: Y installed both snapshots, "
               f"replayed {sorted(one['replayed'] for one in found.values())} tail entries, holds every record of both, "
-              "keeps the grant signed before the loss and can grant; a link of the shared database is 200 on A and 403 "
-              "(no spec) on Y; Y's writes in the shared database reach A; a database the relay does not hold is "
+              "keeps the grant signed before the loss and can grant; a link of the shared database is 200 on A and 200 "
+              "on Y, a new device accepts Y's link and reads every record, and a link of the personal database is 403 on "
+              "Y; Y's writes in the shared database reach A; a database the relay does not hold is "
               "refused with its cause", flush=True)
         return {"databases": [{key: one[key] for key in ("replayed", "through", "devices")} for one in found.values()]}
     except Exception:
-        for device in (a, y):
+        for device in (a, y, r):
             print(f"{device.name} sync status: {device.sync_status()}", flush=True)
             print("\n".join(device.warnings()), flush=True)
         raise
     finally:
-        cleanup_owned((a, y), (relay,))
+        cleanup_owned((a, y, r), (relay,))

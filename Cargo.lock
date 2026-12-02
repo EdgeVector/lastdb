@@ -550,10 +550,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "database_policy"
-version = "0.1.0"
-
-[[package]]
 name = "debugid"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1350,7 +1346,6 @@ dependencies = [
  "chrono",
  "clap",
  "cloud_backup_protocol",
- "database_policy",
  "fold_db",
  "futures",
  "hkdf",

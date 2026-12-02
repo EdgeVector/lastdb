@@ -225,8 +225,7 @@ def copy_identity_key(source, target):
 def prove_keyed_create(pub, schema):
     """A create with a retry key derives its database and birth; a retry returns the same one."""
     key = f"proof-retry-{secrets.token_hex(8)}"
-    keyed, again = (pub.act(headers={"Idempotency-Key": key}, action="create", name="keyed",
-                            sharingMode="whole_database")["database"]["id"] for _ in range(2))
+    keyed, again = (pub.act(headers={"Idempotency-Key": key}, action="create", name="keyed")["database"]["id"] for _ in range(2))
     require(again == keyed, f"a retried keyed create made another database: {keyed} {again}")
     require((pub.node.home / "log-sync" / keyed / "birth.json").is_file(), "a keyed create must mint a birth")
     pub.act(action="declare_schema", database=keyed, schema=schema)
@@ -239,7 +238,7 @@ def prove_keyed_create(pub, schema):
 
 def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     members, all_nodes = (pub, a, b, c), (pub, pub2, a, b, c)
-    pub.db = pub.act(action="create", name="circles", sharingMode="whole_database")["database"]["id"]
+    pub.db = pub.act(action="create", name="circles")["database"]["id"]
     # `note` is marked as an alternate key: LastDB computes its entries on every node (step 2).
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ",
                         field_keys={"note": {"alternate_key": True}})
@@ -300,7 +299,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     require(pub2.key == pub.key, "second publisher device must share the publisher node key")
     enroll_publisher(pub2)
     pub2.db = pub.db
-    pub2.act(action="create", name="circles", sharingMode="whole_database", databaseId=pub.db)
+    pub2.act(action="create", name="circles", databaseId=pub.db)
     require(not (pub2.node.home / "log-sync" / pub.db / "birth.json").exists(),
             "second publisher device must not mint a local birth.json")
     converge((pub2,), "seed", "seed", pub.key, pub.key)

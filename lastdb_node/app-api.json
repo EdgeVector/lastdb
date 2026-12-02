@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LastDB app API",
-    "version": "51",
+    "version": "52",
     "description": "The app API lastdbd serves today: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version. Extensions carry no version: adding one does not change api_version, and removing one is refused. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. On the app socket a whole-request refusal uses the error object. A read that fails one item returns HTTP 200 and puts the same error object in that item."
   },
   "x-lastdb-extensions-carry-version": false,
@@ -843,12 +843,12 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["action", "name"],
-        "description": "POST /api/databases. A database is shared as a whole (sharingMode whole_database) only. A filtered or app catalog spec is refused. A present Idempotency-Key header is forwarded. On a whole_database create it is a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. A key on any other create is invalid_request.",
+        "description": "POST /api/databases. Every database is made the same way. sharingMode is read for one release and means nothing: send none, and the next release refuses it. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.",
         "properties": {
           "action": {"const": "create"},
           "name": {"type": "string"},
-          "sharingMode": {"const": "whole_database"},
-          "databaseId": {"type": "string", "description": "A 64-character lowercase hex database id. Join a whole_database database another device of this owner created. Requires sharingMode whole_database and no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After."}
+          "sharingMode": {"const": "whole_database", "description": "Means nothing. Send none. The next release refuses it."},
+          "databaseId": {"type": "string", "description": "A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After."}
         }
       },
       "DatabasesAcceptLinkRequest": {
