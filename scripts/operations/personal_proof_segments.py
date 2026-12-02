@@ -10,10 +10,25 @@ import urllib.request
 
 from record_runs import require
 
-# Presigned segment GETs can answer a bare 5xx from the store; relay_post only retries signed
-# routes, so the download itself asks again the same way (at most four times after the first).
-_STORE_RETRIES = 4
+# Presigned store GETs (segment blobs, manifests, named files) can answer a bare 5xx; relay_post
+# only retries signed routes, so the download itself asks again (at most eight times after the first).
+_STORE_RETRIES = 8
 _STORE_RETRY = (500, 502, 503, 504)
+
+
+def store_download(url, headers, label, timeout=120):
+    """Bytes of a presigned store object, retrying bare 5xx the way signed relay routes already do."""
+    for tried in range(_STORE_RETRIES + 1):
+        request = urllib.request.Request(url, headers=headers or {})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as answer:
+                return answer.read()
+        except urllib.error.HTTPError as error:
+            if tried == _STORE_RETRIES or error.code not in _STORE_RETRY:
+                raise
+            print(f"   {label} download answered {error.code}; asking again", flush=True)
+            time.sleep(min(16.0, 0.5 * 2 ** tried))
+    raise AssertionError("unreachable")
 
 
 def segment_lines(blob):
@@ -24,17 +39,8 @@ def segment_lines(blob):
 def segment_blob(segment):
     """The bytes of a segment item's blob, fetched from its `url` with its `headers`."""
     digest = segment["sha256"]
-    for tried in range(_STORE_RETRIES + 1):
-        request = urllib.request.Request(segment["url"], headers=segment.get("headers") or {})
-        try:
-            with urllib.request.urlopen(request, timeout=60) as answer:
-                return answer.read()
-        except urllib.error.HTTPError as error:
-            if tried == _STORE_RETRIES or error.code not in _STORE_RETRY:
-                raise
-            print(f"   segment blob {digest[:12]} download answered {error.code}; asking again", flush=True)
-            time.sleep(0.5 * 2 ** tried)
-    raise AssertionError("unreachable")
+    return store_download(segment["url"], segment.get("headers") or {},
+                          f"segment blob {digest[:12]}", timeout=60)
 
 
 def stored_items(directory):

@@ -281,13 +281,13 @@ def read_stream(relay, a, database, node, device_id, head):
 
 def get_blob(relay, a, database, node, digest, length, what):
     """`blob.get`, then the download: it must be `length` bytes with SHA-256 `digest`."""
+    from personal_proof_segments import store_download
     status, answer = relay_post(relay, a, database, node, "/relay/v1/blob/get",
                                 {"database_id": database, "sha256": digest})
     require(status == 200, f"blob.get of {what} {digest[:12]}: {status} {answer!r}")
-    request = urllib.request.Request(answer["url"], headers=answer.get("headers") or {})
     try:
-        with urllib.request.urlopen(request, timeout=120) as body:
-            data = body.read()
+        data = store_download(answer["url"], answer.get("headers") or {},
+                              f"download of {what} {digest[:12]}")
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"download of {what} {digest[:12]}: HTTP {error.code}") from error
     require(len(data) == length, f"{what} {digest[:12]} is {len(data)} bytes, named as {length}")
