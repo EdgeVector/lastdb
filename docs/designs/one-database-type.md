@@ -404,6 +404,7 @@ format number**, and existing homes move once, at the end.
   signed or sent, so no permission is asked. The refusal dated from the lazy open of a received
   store, which step 4 deleted.
 - ~~Why removing a schema is refused only on shared databases.~~ It is not refused since 7.3a: a drop is a write of the node's own stream.
+- ~~Whether a published build can print format 16 and still not open a later format-16 home.~~ It can. Builds between 8.1 (#2067) and 8.2/8.3 (#2070, #2072) print the same marker bytes as later builds (`format=16`, `home=disk-run`, `cas=disk-cas`) but use another layout and sealing, so they are not compatible with later format-16 builds. Stable 0.23.62 was the only one listed (DEV only; its updater proof failed, so PROD never held it) and was withdrawn from DEV on 2026-12-02 (seq 29). The proof cannot tell these builds apart by what it reads, so a withdrawal is the guard.
 - What opening every received database at startup costs, and why the limit is 32.
 - Who uses the local-only databases.
 - ~~Whether the personal store can be sealed with its read key without the copy of step 8.~~ It cannot: step 8.3 seals the default store with its read key, and a home sealed the old way is moved by the one copy of step 8.6.
