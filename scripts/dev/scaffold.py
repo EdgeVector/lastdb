@@ -61,6 +61,7 @@ def starter_manifest(app_id):
         "access": {"read": [schema], "write": [schema], "extensions": []},
         "schemas": [{
             "name": "Note",
+            "schema_type": "Hash",
             "purpose_statement": "A note created by this app.",
             "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
             "fields": {"note_text": {"type": "String", "description": "Text of the note."}},
