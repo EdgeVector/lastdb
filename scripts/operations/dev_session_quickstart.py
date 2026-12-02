@@ -34,7 +34,7 @@ def require(value, message):
 
 def guide_block(heading, language, count):
     section = GUIDE.read_text().split(heading + "\n", 1)[1].split("\n##", 1)[0]
-    blocks = re.findall(r"^```" + language + r"\n(.*?)^```$", section, re.M | re.S)
+    blocks = re.findall(r"^[ \t]*```" + language + r"\n(.*?)^[ \t]*```$", section, re.M | re.S)
     require(len(blocks) == count, f"unexpected number of {language} blocks in {heading}")
     return blocks
 
@@ -169,7 +169,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ldb-", dir="/tmp") as temporary:
         directory = Path(temporary).resolve()
         home = directory / "h"
-        home.mkdir()
+        launchers = home / ".local/bin"
+        launchers.mkdir(parents=True)
+        (launchers / "lastdb").symlink_to(cli)
         os.environ.update(HOME=str(home), GIT_CONFIG_GLOBAL=str(home / ".gitconfig"), GIT_CONFIG_NOSYSTEM="1",
                           PATH=str(cli.parent) + os.pathsep + os.environ["PATH"])
         proof(directory)
