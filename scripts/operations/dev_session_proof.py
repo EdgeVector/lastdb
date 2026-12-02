@@ -47,6 +47,11 @@ def post(path, route, body, app):
         connection.close()
 
 
+def refused(status, body):
+    """A call is refused by its HTTP status or by an error on one of its items."""
+    return status >= 400 or any("error" in item for item in (body.get("results") or []) if isinstance(item, dict))
+
+
 def checkout(parent, app, name):
     """A synthetic app checkout: one schema and an access block that names only it."""
     directory = parent / app
@@ -76,7 +81,7 @@ def as_app(action, database):
         status, body = post(socket_path, "/v1/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
     else:
         status, body = post(socket_path, "/v1/read", {"reads": [item]}, app)
-    return {"status": status, "body": body}
+    return {"status": status, "body": body, "refused": refused(status, body)}
 
 
 def app_proof(dev, cli, status, parent):
@@ -94,13 +99,15 @@ def app_proof(dev, cli, status, parent):
     seen = run("env")
     check(seen["app"] == "devproof" and seen["socket"] == node["app_socket"], f"launcher environment {seen}")
     check(Path(seen["data"]).is_dir(), "the app folder is missing")
-    check(run("write")["status"] == 200, "a granted write was refused")
+    write = run("write")
+    check(not write["refused"], f"a granted write was refused: {write}")
     read = run("read")
-    check(read["status"] == 200 and "hi" in json.dumps(read["body"]), f"a granted read failed: {read}")
-    check(400 <= run("read-other")["status"] < 500, "a schema outside the grant was served")
-    status_code, _ = post(node["app_socket"], "/v1/read", {"reads": [{"database": database, "schema": "devproof/Note",
+    check(not read["refused"] and "hi" in json.dumps(read["body"]), f"a granted read failed: {read}")
+    other = run("read-other")
+    check(other["refused"], f"a schema outside the grant was served: {other}")
+    status_code, answer = post(node["app_socket"], "/v1/read", {"reads": [{"database": database, "schema": "devproof/Note",
                           "key": {"hash": "k1"}}]}, "nobody")
-    check(400 <= status_code < 500, f"an ungranted app id was served: {status_code}")
+    check(refused(status_code, answer), f"an ungranted app id was served: {status_code} {answer}")
     check(subprocess.run([cli, "dev", "exec", "--as-app", "nobody", "owner", "--", "true"]).returncode != 0,
           "exec --as-app ran an app that is not installed")
     plain = {k: v for k, v in os.environ.items() if not k.startswith("LASTDB_")}
