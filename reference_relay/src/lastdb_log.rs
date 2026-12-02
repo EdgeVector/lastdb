@@ -190,15 +190,14 @@ impl LastdbLog {
     }
 
     async fn decode(&self, row: &Value) -> ApiResult<Vec<u8>> {
-        match row.get("value").and_then(Value::as_str) {
-            Some(value) => STANDARD.decode(value).map_err(|_| storage_error()),
-            None => {
-                let digest = row
-                    .get("file_sha256")
-                    .and_then(Value::as_str)
-                    .ok_or_else(storage_error)?;
-                spill::read(&self.spill, digest).await
-            }
+        if let Some(value) = row.get("value").and_then(Value::as_str) {
+            STANDARD.decode(value).map_err(|_| storage_error())
+        } else {
+            let digest = row
+                .get("file_sha256")
+                .and_then(Value::as_str)
+                .ok_or_else(storage_error)?;
+            spill::read(&self.spill, digest).await
         }
     }
 

@@ -64,21 +64,20 @@ impl Store {
         // its last seq, needs the listing of the stream, made at most once per page.
         let mut listed: Option<std::vec::IntoIter<u64>> = None;
         while items.len() < limit {
-            let (key, bytes) = match self.read_item(stream, *seq).await? {
-                Some(bytes) => (*seq, bytes),
-                None => {
-                    if listed.is_none() {
-                        listed = Some(self.item_seqs(stream, *seq, u64::MAX).await?.into_iter());
-                    }
-                    let next = listed
-                        .as_mut()
-                        .and_then(|keys| keys.find(|key| *key >= *seq));
-                    let Some(key) = next else { break };
-                    let Some(bytes) = self.read_item(stream, key).await? else {
-                        break;
-                    };
-                    (key, bytes)
+            let (key, bytes) = if let Some(bytes) = self.read_item(stream, *seq).await? {
+                (*seq, bytes)
+            } else {
+                if listed.is_none() {
+                    listed = Some(self.item_seqs(stream, *seq, u64::MAX).await?.into_iter());
                 }
+                let next = listed
+                    .as_mut()
+                    .and_then(|keys| keys.find(|key| *key >= *seq));
+                let Some(key) = next else { break };
+                let Some(bytes) = self.read_item(stream, key).await? else {
+                    break;
+                };
+                (key, bytes)
             };
             let item: Value =
                 serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid("entries"))?;

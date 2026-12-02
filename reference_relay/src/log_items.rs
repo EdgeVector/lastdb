@@ -7,6 +7,7 @@ use serde_json::Value;
 use tokio::fs;
 
 use crate::error::{ApiError, ApiResult};
+use crate::lastdb_log::LastdbLog;
 use crate::store::{atomic_write, Store};
 
 #[derive(Clone, Copy)]
@@ -26,7 +27,7 @@ impl Store {
     }
 
     pub(crate) fn check_log(&self) -> ApiResult<()> {
-        self.lastdb.as_ref().map_or(Ok(()), |log| log.check())
+        self.lastdb.as_ref().map_or(Ok(()), LastdbLog::check)
     }
 
     pub(crate) async fn read_item(

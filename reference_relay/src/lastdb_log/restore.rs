@@ -11,7 +11,7 @@ use crate::grant_index::GrantIndex;
 use crate::grant_load;
 use crate::heads::{self, FloorFile, Heads};
 use crate::segment;
-use crate::store::{is_hex64, LogStream};
+use crate::store::is_hex64;
 
 impl LastdbLog {
     pub(crate) async fn restore(&self) -> ApiResult<(Heads, GrantIndex)> {
@@ -91,7 +91,7 @@ impl LastdbLog {
                         grants.install_birth(db, birth);
                     }
                     Some("grant") => {
-                        pending.push(serde_json::from_value(value).map_err(|_| storage_error())?)
+                        pending.push(serde_json::from_value(value).map_err(|_| storage_error())?);
                     }
                     _ => {}
                 }

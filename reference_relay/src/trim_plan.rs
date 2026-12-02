@@ -273,12 +273,11 @@ async fn apply_lastdb(
             let item: Value =
                 serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid("entries"))?;
             let hash = segment::last_hash(&item)?;
-            match segment::span(&item)? {
-                Some(span) => entries += span.last_seq - span.first_seq + 1,
-                None => {
-                    entries += 1;
-                    released += bytes.len() as u64;
-                }
+            if let Some(span) = segment::span(&item)? {
+                entries += span.last_seq - span.first_seq + 1;
+            } else {
+                entries += 1;
+                released += bytes.len() as u64;
             }
             if let Some(digest) = crate::lastdb_log::spilled_digest(&bytes) {
                 spilled.push(digest);

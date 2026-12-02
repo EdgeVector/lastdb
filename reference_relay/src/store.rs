@@ -36,30 +36,27 @@ impl Store {
                 .await
                 .map_err(|_| ApiError::invalid("data_dir"))?;
         }
-        let (heads, grants, lastdb) = match socket {
-            Some(socket) => {
-                let mut files = fs::read_dir(root.join("logs"))
-                    .await
-                    .map_err(|_| ApiError::invalid("data_dir"))?;
-                if files
-                    .next_entry()
-                    .await
-                    .map_err(|_| ApiError::invalid("data_dir"))?
-                    .is_some()
-                {
-                    return Err(ApiError::invalid("data_dir"));
-                }
-                let lastdb = LastdbLog::open(socket, &root).await?;
-                let (heads, grants) = lastdb.restore().await?;
-                (heads, grants, Some(lastdb))
+        let (heads, grants, lastdb) = if let Some(socket) = socket {
+            let mut files = fs::read_dir(root.join("logs"))
+                .await
+                .map_err(|_| ApiError::invalid("data_dir"))?;
+            if files
+                .next_entry()
+                .await
+                .map_err(|_| ApiError::invalid("data_dir"))?
+                .is_some()
+            {
+                return Err(ApiError::invalid("data_dir"));
             }
-            None => {
-                if root.join("large-log-items").exists() {
-                    return Err(ApiError::invalid("lastdb_log_socket"));
-                }
-                let heads = Heads::scan(&root.join("logs")).await?;
-                (heads, crate::grant_load::rebuild(&root).await, None)
+            let lastdb = LastdbLog::open(socket, &root).await?;
+            let (heads, grants) = lastdb.restore().await?;
+            (heads, grants, Some(lastdb))
+        } else {
+            if root.join("large-log-items").exists() {
+                return Err(ApiError::invalid("lastdb_log_socket"));
             }
+            let heads = Heads::scan(&root.join("logs")).await?;
+            (heads, crate::grant_load::rebuild(&root).await, None)
         };
         Ok((
             Self {
@@ -152,40 +149,37 @@ impl Store {
         entry: &Value,
         hash: &str,
     ) -> ApiResult<PreparedEntry> {
-        match self.read_item(meta.stream(), meta.writer_seq).await? {
-            Some(raw) => {
-                let existing: Value =
-                    serde_json::from_slice(&raw).map_err(|_| ApiError::invalid("entries"))?;
-                // A segment that ends here holds the entry: a repeat, as on the Exemem relay.
-                if existing.get("segment").is_some() {
-                    return Ok(PreparedEntry::BatchDuplicate);
-                }
-                if &existing != entry {
-                    return Err(ApiError::conflict("entries.writer_seq"));
-                }
-                Ok(PreparedEntry::DiskDuplicate {
-                    meta: meta.clone(),
-                    hash: hash.to_owned(),
-                })
+        if let Some(raw) = self.read_item(meta.stream(), meta.writer_seq).await? {
+            let existing: Value =
+                serde_json::from_slice(&raw).map_err(|_| ApiError::invalid("entries"))?;
+            // A segment that ends here holds the entry: a repeat, as on the Exemem relay.
+            if existing.get("segment").is_some() {
+                return Ok(PreparedEntry::BatchDuplicate);
             }
-            None => {
-                if self.check_floor_admission(meta, hash)? {
-                    return Ok(PreparedEntry::BatchDuplicate);
-                }
-                // Absent at or below the contiguous head: a segment holds it. A repeat.
-                let head = self
-                    .heads
-                    .head_seq(&meta.database_id, &meta.node_key, &meta.device_id);
-                if head.is_some_and(|head| head >= meta.writer_seq) {
-                    return Ok(PreparedEntry::BatchDuplicate);
-                }
-                let bytes = serde_json::to_vec(entry).map_err(|_| ApiError::invalid("entries"))?;
-                Ok(PreparedEntry::Write {
-                    meta: meta.clone(),
-                    hash: hash.to_owned(),
-                    bytes,
-                })
+            if &existing != entry {
+                return Err(ApiError::conflict("entries.writer_seq"));
             }
+            Ok(PreparedEntry::DiskDuplicate {
+                meta: meta.clone(),
+                hash: hash.to_owned(),
+            })
+        } else {
+            if self.check_floor_admission(meta, hash)? {
+                return Ok(PreparedEntry::BatchDuplicate);
+            }
+            // Absent at or below the contiguous head: a segment holds it. A repeat.
+            let head = self
+                .heads
+                .head_seq(&meta.database_id, &meta.node_key, &meta.device_id);
+            if head.is_some_and(|head| head >= meta.writer_seq) {
+                return Ok(PreparedEntry::BatchDuplicate);
+            }
+            let bytes = serde_json::to_vec(entry).map_err(|_| ApiError::invalid("entries"))?;
+            Ok(PreparedEntry::Write {
+                meta: meta.clone(),
+                hash: hash.to_owned(),
+                bytes,
+            })
         }
     }
 
