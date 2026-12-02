@@ -13,56 +13,10 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
 use fold_db::storage::disk_pack::{snapshot::DatabaseSnapshot, CAS_DIR, NODE_MARKER, RUN_DIR};
-use serde::{Deserialize, Serialize};
+pub(super) use relay_protocol::{
+    SnapshotFileEntry as FileEntry, SnapshotManifest as Manifest, MANIFEST_LIMIT,
+};
 use sha2::{Digest, Sha256};
-
-/// Supported snapshot manifest format version.
-const MANIFEST_VERSION: u32 = 1;
-/// A manifest is read whole, so a larger one is refused. It lists at most a few
-/// thousand files of about a hundred bytes each.
-pub(super) const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024;
-/// The most files one snapshot may list.
-const MAX_FILES: usize = 4096;
-
-/// One native file of the snapshot.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct FileEntry {
-    /// The path under the data directory, for example `disk-run/runs/<uuid>.ldrun`.
-    pub(super) path: String,
-    /// The length in bytes.
-    pub(super) bytes: u64,
-    /// The SHA-256 of the file, 64 lowercase hex characters.
-    pub(super) sha256: String,
-}
-
-/// The files of one snapshot.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Manifest {
-    /// Format version when present; omitted on legacy v1 manifests for rollout compatibility.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) version: Option<u32>,
-    /// Names this upload. Two manifests of equal files still differ by it.
-    pub(super) upload_id: String,
-    /// The files, ascending by path.
-    pub(super) files: Vec<FileEntry>,
-}
-
-impl Manifest {
-    /// The total length of the files.
-    pub(super) fn bytes(&self) -> u64 {
-        self.files.iter().map(|file| file.bytes).sum()
-    }
-
-    /// Check the manifest version (when present) and every listed file entry.
-    pub(super) fn validate(&self) -> Result<(), String> {
-        if let Some(version) = self.version.filter(|&version| version != MANIFEST_VERSION) {
-            return Err(format!("unsupported snapshot manifest version {version}"));
-        }
-        validate(&self.files)
-    }
-}
 
 /// Hash every file of the frozen database, one at a time and in chunks.
 pub(super) fn inventory(cut: &DatabaseSnapshot) -> Result<Vec<FileEntry>, String> {
@@ -85,31 +39,28 @@ pub(super) fn inventory(cut: &DatabaseSnapshot) -> Result<Vec<FileEntry>, String
         });
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
-    validate(&entries)?;
+    validate_files(&entries)?;
     Ok(entries)
 }
 
+/// Check the manifest structure (version, counts, digests) and native store completeness.
+pub(super) fn validate_native(manifest: &Manifest) -> Result<(), String> {
+    manifest.validate_structure()?;
+    validate_native_paths(&manifest.files)
+}
+
+/// Refuse a file list that is not structurally valid or not exactly the native files of a store.
+fn validate_files(files: &[FileEntry]) -> Result<(), String> {
+    relay_protocol::validate_entries_structure(files)?;
+    validate_native_paths(files)
+}
+
 /// Refuse a file list that is not exactly the native files of a store.
-fn validate(files: &[FileEntry]) -> Result<(), String> {
-    if files.len() > MAX_FILES {
-        return Err("a snapshot lists too many files".into());
-    }
+fn validate_native_paths(files: &[FileEntry]) -> Result<(), String> {
     let mut paths = BTreeSet::new();
     for entry in files {
         if !native_path(&entry.path) || !paths.insert(entry.path.as_str()) {
             return Err("a snapshot lists an unexpected or repeated file".into());
-        }
-        let hex = entry.sha256.len() == 64
-            && entry
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        if !hex {
-            return Err("a snapshot lists a file with a bad digest".into());
-        }
-        // The relay does not store an empty blob.
-        if entry.bytes == 0 {
-            return Err("a snapshot lists an empty file".into());
         }
     }
     let complete = paths.contains(NODE_MARKER)

@@ -11,9 +11,12 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::{BlobDropRequest, ErrorCode, StreamPosition};
+use crate::{
+    BlobDropRequest, ErrorAnswer, ErrorCode, StreamPosition, MAX_DROP_DIGESTS, MAX_DROP_HEADS,
+    MINIMUM_PROTOCOL_VERSION,
+};
 
-/// A refusal by a cleanup rule: the code and the field of the error answer.
+/// A refusal by a protocol rule: the code and the field of the error answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refusal {
     /// The error code.
@@ -23,18 +26,49 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    const fn invalid(field: &'static str) -> Self {
+    pub(crate) const fn invalid(field: &'static str) -> Self {
         Self {
             code: ErrorCode::InvalidRequest,
             field,
         }
     }
 
-    const fn forbidden(field: &'static str) -> Self {
+    pub(crate) const fn batch_too_large(field: &'static str) -> Self {
+        Self {
+            code: ErrorCode::BatchTooLarge,
+            field,
+        }
+    }
+
+    pub(crate) const fn unauthorized(field: &'static str) -> Self {
+        Self {
+            code: ErrorCode::Unauthorized,
+            field,
+        }
+    }
+
+    pub(crate) const fn forbidden(field: &'static str) -> Self {
         Self {
             code: ErrorCode::Forbidden,
             field,
         }
+    }
+
+    pub(crate) const fn upgrade_required(field: &'static str) -> Self {
+        Self {
+            code: ErrorCode::UpgradeRequired,
+            field,
+        }
+    }
+}
+
+impl From<Refusal> for ErrorAnswer {
+    fn from(refusal: Refusal) -> Self {
+        let mut answer = Self::new(refusal.code, refusal.field);
+        if refusal.code == ErrorCode::UpgradeRequired {
+            answer.minimum_version = Some(MINIMUM_PROTOCOL_VERSION);
+        }
+        answer
     }
 }
 
@@ -186,11 +220,6 @@ pub fn trim_keeps_birth(first: Option<TrimItem<'_>>, stop: u64) -> Result<bool, 
     }
     Ok(true)
 }
-
-/// The most stream heads one `blob.drop` may name, the snapshot stream not counted.
-pub const MAX_DROP_HEADS: usize = 32;
-/// The most digests one `blob.drop` may name.
-pub const MAX_DROP_DIGESTS: usize = 25;
 
 impl BlobDropRequest {
     /// The form of a `blob.drop` of the publisher `publisher` (its node key, 64 hex), before a

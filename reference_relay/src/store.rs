@@ -11,9 +11,8 @@ use tokio::fs;
 use crate::error::{ApiError, ApiResult};
 use crate::heads::{self, Heads};
 
-pub(crate) use relay_protocol::is_hex64;
+pub(crate) use relay_protocol::{is_hex64, MAX_BATCH};
 
-pub(crate) const MAX_BATCH: usize = 90;
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// On-disk relay state under `--data-dir`.
@@ -28,7 +27,7 @@ impl Store {
         for sub in ["logs", "blobs", "staging"] {
             fs::create_dir_all(root.join(sub))
                 .await
-                .map_err(|_| ApiError::invalid("data_dir"))?;
+                .map_err(|_| ApiError::unavailable("data_dir"))?;
         }
         let heads = Heads::scan(&root.join("logs")).await?;
         Ok(Self { root, heads })
@@ -150,7 +149,7 @@ impl Store {
                     bytes,
                 })
             }
-            Err(_) => Err(ApiError::invalid("data_dir")),
+            Err(_) => Err(ApiError::unavailable("data_dir")),
         }
     }
 
@@ -191,7 +190,7 @@ impl Store {
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent)
                         .await
-                        .map_err(|_| ApiError::invalid("entries"))?;
+                        .map_err(|_| ApiError::unavailable("data_dir"))?;
                 }
                 atomic_write(&path, &bytes).await?;
                 if self.check_floor_admission(&meta, &hash)? {
@@ -296,11 +295,11 @@ pub(crate) async fn atomic_write(path: &Path, bytes: &[u8]) -> ApiResult<()> {
     let tmp = path.with_file_name(format!(".{name}.{id}.tmp"));
     if fs::write(&tmp, bytes).await.is_err() {
         let _ = fs::remove_file(&tmp).await;
-        return Err(ApiError::invalid("data_dir"));
+        return Err(ApiError::unavailable("data_dir"));
     }
     if fs::rename(&tmp, path).await.is_err() {
         let _ = fs::remove_file(&tmp).await;
-        return Err(ApiError::invalid("data_dir"));
+        return Err(ApiError::unavailable("data_dir"));
     }
     Ok(())
 }

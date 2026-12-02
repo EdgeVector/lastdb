@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use super::relay::RelayClient;
 use mutation_log::{DeviceId, NodeKey, SignedEntry};
 
-const PAGE: u32 = 90;
+const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 const EMPTY_PAGE_LIMIT: usize = 256;
 
 pub(super) struct StreamReader {

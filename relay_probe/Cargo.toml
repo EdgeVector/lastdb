@@ -17,7 +17,6 @@ path = "src/main.rs"
 
 [dependencies]
 app_identity_crypto = { workspace = true }
-base64 = { workspace = true }
 bytes = "1"
 clap = { workspace = true, features = ["env"] }
 futures = { workspace = true }

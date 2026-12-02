@@ -38,10 +38,11 @@ use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::log_sync::send::{self, Transport};
 
 /// The spool is read this many entries at a time.
-const PAGE: u32 = 90;
-/// A batch stops at 2 MiB of entries and files. The entries of a batch go up as one segment,
-/// held in memory while it is written, and one spool confirmation covers the batch.
-const BATCH_BYTES: u64 = 2 * 1024 * 1024;
+const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
+/// A batch stops at [`relay_protocol::BATCH_BYTES`] of entries and files. The entries of a batch
+/// go up as one segment, held in memory while it is written, and one spool confirmation covers the
+/// batch.
+const BATCH_BYTES: u64 = relay_protocol::BATCH_BYTES;
 
 /// The entries of one send, with the spool range they cover and the files they name.
 pub(super) struct Batch {

@@ -3,8 +3,8 @@
 
 use mutation_log::SignedEntry;
 use relay_protocol::{
-    LogAppend, LogAppendRequest, LogRead, LogReadAnswer, LogReadRequest, ReadItem, SegmentAppend,
-    SegmentRef,
+    decode_segment, LogAppend, LogAppendRequest, LogRead, LogReadAnswer, LogReadRequest, ReadItem,
+    SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES,
 };
 
 use futures::{FutureExt, StreamExt, TryStreamExt};
@@ -15,8 +15,6 @@ use super::{append_counts, RelayClient, BEHIND_THE_TRIM};
 /// page of one-entry segments fetched one after another costs a round trip and a handshake per
 /// entry; a sweep that reads the entries after an old snapshot reads thousands of them.
 const SEGMENT_FETCHES: usize = 8;
-/// Maximum byte length of a single log segment blob (`outgoing` caps batches at ~8 MiB).
-const MAX_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
 
 /// One entry returned by [`RelayClient::read_page`].
 pub(in crate::log_sync) struct ReadEntry {
@@ -189,34 +187,6 @@ impl RelayClient {
                 segment.bytes,
             )
             .await?;
-        if bytes.last() != Some(&b'\n') {
-            return Err(bad("not a list of entries"));
-        }
-        let mut entries = Vec::new();
-        for (offset, line) in bytes[..bytes.len() - 1]
-            .split(|byte| *byte == b'\n')
-            .enumerate()
-        {
-            let entry: SignedEntry =
-                serde_json::from_slice(line).map_err(|_| bad("holds an invalid entry"))?;
-            let header = entry.header();
-            if header.node_key.to_hex() != segment.node_key
-                || header.device_id.to_hex() != segment.device_id
-                || Some(header.writer_seq) != segment.first_seq.checked_add(offset as u64)
-            {
-                return Err(bad("holds another entry than the relay named"));
-            }
-            entries.push(entry);
-        }
-        let last = entries.last().ok_or_else(|| bad("is empty"))?;
-        if last.header().writer_seq != segment.last_seq
-            || mutation_log::entry_hash(last)
-                .map(|hash| hash.to_hex())
-                .ok()
-                != Some(segment.last_hash.clone())
-        {
-            return Err(bad("does not end at the entry the relay named"));
-        }
-        Ok(entries)
+        decode_segment(segment, &bytes)
     }
 }

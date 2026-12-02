@@ -11,30 +11,26 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::extract::{Extension, State};
 use axum::Json;
 use mutation_log::{verify_named_snapshot, NodeKey, Operation, SignedEntry, SnapshotBody};
-use relay_protocol::{trim_permits, LogTrim, LogTrimAnswer, TrimItem};
+use relay_protocol::{error_fields, trim_permits, LogTrim, LogTrimAnswer, TrimItem};
 
+use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
-use crate::handlers::{authenticate, AppState};
-use crate::store::{read_json, require_hex64, Store};
+use crate::handlers::{parse_verified, AppState};
+use crate::store::{read_json, Store};
 use crate::trim_plan::{apply, plan, TrimScope};
 
 pub(crate) async fn log_trim(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(verified): Extension<Caller>,
     body: Bytes,
 ) -> ApiResult<Json<LogTrimAnswer>> {
-    let (verified, req) = authenticate::<LogTrim>(&headers, &body)?;
-    require_hex64(&req.database_id, "database_id")?;
-    let db = gate::parse_id(&req.database_id, "database_id")?;
-    require_hex64(&req.device_id, "device_id")?;
-    if req.writer_seq == 0 {
-        return Err(ApiError::invalid("writer_seq"));
-    }
+    let req = parse_verified::<LogTrim>(&verified, &body)?;
+    req.check()?;
+    let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     let _trim_guard = state.trim_lock.lock().await;
     let grants = state.grants.lock().await;
     gate::admit(&grants, &db, &verified.node_key, Operation::Trim)?;

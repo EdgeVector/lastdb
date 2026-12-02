@@ -145,13 +145,15 @@ async fn get_blob(
 pub async fn range_get(client: &RelayClient, up: &UploadReport) -> Result<Value, String> {
     let (sha256, size) = up.blobs.first().ok_or("the upload wrote no blob")?;
     let meta = client.blob_get_meta(&sha256.to_hex()).await?;
+    relay_transfer::validate_presigned_url(&client.base, &meta.url)?;
+    let headers = relay_transfer::presigned_headers(&meta.headers, false)?;
     let start = size.saturating_sub(RANGE_TAIL_BYTES);
     let mut request = client
         .http
         .get(&meta.url)
         .header(reqwest::header::RANGE, format!("bytes={start}-"));
-    for (name, value) in &meta.headers {
-        request = request.header(name.as_str(), value.as_str());
+    for (name, value) in headers {
+        request = request.header(name, value);
     }
     let mut response = request
         .send()

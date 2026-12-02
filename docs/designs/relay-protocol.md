@@ -7,13 +7,12 @@ and `blob.drop` on 2026-11-24.
 Companion to `docs/designs/cloud-api.md`. What a node keeps on disk is in
 `docs/home-format.md`.
 
-**The wire has one definition: the `relay_protocol` crate** (Tom, 2026-11-26). Its types
-are every route, request, answer, header, error code and the signed message. The node, the
-reference relay and the Exemem relay use only those types; none of them writes its own copy
-of a request or answer shape. `docs/designs/relay-protocol.openapi.json` is generated from
-the crate (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`)
-and is never edited by hand. This document says what the routes do; the crate says what
-they carry. See "Contract rule" below.
+> **Non-normative behavioral guide.** The canonical wire contract lives in code under
+> `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.4`).
+> `contracts/snapshots/exemem-relay.openapi.json` is generated from those crates
+> (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`) and is never
+> edited by hand. If this prose ever disagrees with the crates or generated OpenAPI snapshot,
+> the code wins. See "Contract rule" below.
 
 **Goal:** smallest open protocol so anyone can stand up a relay if ExeMem
 goes down. Signed data is relay-independent. ExeMem = conforming relay +
@@ -106,27 +105,28 @@ version that caused it.
 
 ### Request signature (`nodeSignature`)
 
-Minimal signed request (Ed25519 over the node key). Companion headers
-carry the fields; the signature covers:
+Every request carries the 7 required headers from `relay_protocol::headers` (`X-LastDB-Relay-Protocol`,
+`X-LastDB-Node-Key`, `X-LastDB-Database-Id`, `X-LastDB-Device-Id`, `X-LastDB-Issued-At`,
+`X-LastDB-Nonce`, `X-LastDB-Signature`). The Ed25519 signature (86-character unpadded base64url)
+is computed by `relay_protocol::sign_request_headers` and verified by `relay_protocol::verify_request`:
 
-| Field | Role |
+| Header | Role |
 |---|---|
-| `method` + path | e.g. `POST` and `/relay/v1/log/append` |
-| `node_key` | caller’s Ed25519 public key (hex) |
-| `database_id` | target database |
-| `body_sha256` | SHA-256 of the raw request body |
-| `issued_at` | unix seconds (skew ±60s) |
-| `nonce` | replay protection (≥2× skew retention) |
+| `X-LastDB-Relay-Protocol` | `"1"` (`relay_protocol::PROTOCOL`); any other value → **426** `upgrade_required` |
+| `X-LastDB-Node-Key` | caller’s non-weak Ed25519 public key (64 lowercase hex) |
+| `X-LastDB-Database-Id` | target database id (64 lowercase hex, must match body `database_id`) |
+| `X-LastDB-Device-Id` | caller’s device stream id (64 lowercase hex; required header, not signed or grant-gated) |
+| `X-LastDB-Issued-At` | unix seconds (skew ±`relay_protocol::SKEW_SECS`, 60 s) |
+| `X-LastDB-Nonce` | 32 random bytes as 64 lowercase hex (replay protection ≥2× skew retention) |
+| `X-LastDB-Signature` | 86-char unpadded base64url Ed25519 signature over `signed_message` |
 
-Wire lines (big-endian / hex as elsewhere):
+Wire lines (`relay_protocol::signed_message`):
 
 ```
 POST\n<path>\n<protocol>\n<node_key>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>
 ```
 
-Bad or missing signature → **401** `unauthorized`. Device id may still
-appear as a companion header for append stream identity; it is **not**
-part of the grant gate (grants are by `node_key`).
+Bad, replayed, weak-key, out-of-skew, or missing signature headers → **401** `unauthorized`.
 
 ### Relay-side access gating (from grant entries)
 
@@ -209,9 +209,11 @@ far does each reach?" so a node can ask once, then read each stream only from
 the entry after the last one it already holds, instead of rereading every
 stream from seq 1. An idle sync costs one listing and reads no entries.
 
-Request `{ "database_id", "writer_key" }`. Response
-`{ "streams": [ { "device_id", "head_seq", "head_hash" } ] }`, sorted by
-`device_id` (ascending, lowercase hex). `head_seq` is the **contiguous head**:
+Request `{ "database_id", "writer_key"? }` (`writer_key` may be omitted by the publisher to list
+every writer's streams, Revision 3+). Response
+`{ "streams": [ { "writer_key"?, "device_id", "head_seq", "head_hash" } ] }`, sorted by
+`(writer_key, device_id)` (ascending, lowercase hex; `writer_key` is populated on whole-database
+listings). `head_seq` is the **contiguous head**:
 the highest `writer_seq` such that every sequence number from 1 up to it is
 stored on that stream. **No relay refuses an entry beyond a gap**: this is the
 one rule about gaps, for the reference relay and for Exemem. A stream
@@ -437,21 +439,18 @@ the entry is appended).
 - **JSON body fields** (beside the common header: `database_id`, `node_key`,
   `device_id`, `writer_seq`, `prev_hash`, `authored_at_ms`, `lamport`,
   `seen_heads`, `signature`): `manifest_sha256` (64 hex, the SHA-256 of the
-  manifest blob), `manifest_bytes` (integer, its length, at most 16 MiB),
-  `through` (array, at most 1024, strictly ascending by `device_id`) of
-  `{ "device_id", "writer_seq", "entry_hash", "order" }`: the last entry of each
-  stream that the snapshot holds, its hash, and its order value (`lamport`).
-- **Signed bytes:** the common header (domain `lastdb-snapshot-v1` + `0x00`, then
-  `database_id`(32) `node_key`(32) `device_id`(32) `writer_seq`(u64)
-  `prev_hash`(32) `authored_at_ms`(u64) `lamport`(u64) `seen_heads`(u16 + hashes
-  ascending)), then `manifest_sha256`(32) `manifest_bytes`(u64) `through` count
-  (u16) and for each position `device_id`(32) `writer_seq`(u64) `entry_hash`(32)
-  `order`(u64). All integers big-endian. `entry_hash = SHA-256(signed_bytes ‖
-  signature_raw_64)` as for every kind.
+  manifest blob), `manifest_bytes` (integer, its length, at most `relay_protocol::MANIFEST_LIMIT`, 16 MiB),
+  `through` (array, at most 1024, strictly ascending by `(writer_key, device_id)`) of
+  `{ "writer_key"?, "device_id", "writer_seq", "entry_hash", "order" }` (`writer_key` omitted
+  for the publisher's own streams, present for member streams in a shared database): the last
+  entry of each stream that the snapshot holds, its hash, and its order value (`lamport`).
+- **Signed bytes:** defined canonically in `contracts/mutation_log` (`encode::snapshot_signed_bytes`).
+  All integers big-endian; `entry_hash = SHA-256(signed_bytes ‖ signature_raw_64)` as for every kind.
 - **Order value:** the normal rule, and above every `order` in `through`. A
   personal snapshot entry cites only the birth in `seen_heads`.
-- **The manifest** is JSON, `{ "upload_id": "<uuid>", "files": [ { "path",
-  "bytes", "sha256" } ] }`: the files under the data directory
+- **The manifest** is `relay_protocol::SnapshotManifest`, JSON `{ "version"?: 1, "upload_id":
+  "<uuid>", "files": [ { "path", "bytes", "sha256" } ] }` (`version` omitted on legacy v1
+  manifests for rollout compatibility): the files under the data directory
   (`laststore-pack-node-v1`, and `disk-run/` and `disk-cas/` with `CURRENT`,
   `laststore-run-home-v2` and `runs/<uuid>.ldrun`). Each file is a blob named by
   its own SHA-256. The files are encrypted at rest by the store, so they travel
@@ -568,14 +567,16 @@ length, and asks again after it appended the `snapshot` entry.
   digest is the manifest that entry names (400 `invalid_request`, field `sha256`).
 - **`heads`** are the stream heads the node saw when it computed the list: every
   stream of the publisher that `log.streams` listed, the snapshot stream not among
-  them. At most 32, each stream once, each at an entry (400 field `heads` otherwise).
-  The list is empty only when the publisher has no other stream. A stream of the
-  publisher that the call names neither as the snapshot stream nor in `heads` is
-  refused like a head that moved (409 `heads`, field `heads`). The same in a shared
-  database: members' streams are not part of the fence, and the relay asks no writer
-  whether it still needs a file. A file goes with the snapshot or log entry that owns
-  it; when a newer snapshot is accepted the covered entries go, and so do their files
-  unless the snapshot names them.
+  them (each `StreamPosition` may also carry an optional `writer_key` for a non-publisher
+  member stream, which is validated for form but is not a fencing condition). At most
+  `relay_protocol::MAX_DROP_HEADS` (32), each stream once, each at an entry (400 field
+  `heads` otherwise). The list is empty only when the publisher has no other stream. A
+  stream of the publisher that the call names neither as the snapshot stream nor in
+  `heads` is refused like a head that moved (409 `heads`, field `heads`). The same in a
+  shared database: members' streams are not part of the fence, and the relay asks no
+  writer whether it still needs a file. A file goes with the snapshot or log entry that
+  owns it; when a newer snapshot is accepted the covered entries go, and so do their
+  files unless the snapshot names them.
 - **`sha256`**: 1 to 25 digests, each once (400 field `sha256` otherwise).
 - **One step.** The relay reads the head of the snapshot stream and of each listed
   stream once. No head, another head than named, or an entry stored above the head
@@ -659,8 +660,8 @@ each at most 6 MB (6 × 1024 × 1024 bytes), and one stored entry is one DynamoD
 at most 400 KB. The reference relay holds requests and responses to the same 6 MB, so
 CI sees what the hosted relay does.
 
-- A sender sizes each `log.append` call to fit the request limit (the node sends at
-  most 3 MiB per call).
+- A sender sizes each `log.append` call to fit the request limit (the node caps each
+  outgoing batch at `relay_protocol::BATCH_BYTES`, 2 MiB).
 - A `log.read` page stops before its response would pass 6 MB and returns a cursor at
   the next entry, even when it holds fewer entries than `limit`. A reader follows the
   cursor (or the next `from_seq`) and never takes a short page as the end of a stream.
@@ -744,28 +745,36 @@ made required, a changed type or a removed route is a breaking change and needs 
   header is revision 0; another answer counts only when it names one, since a gateway can answer
   for the relay) and reports it with every feature and whether the relay serves it:
   `cloud_sync.relay` of `/api/status` and the `Relay contract:` line of `lastdb status`.
-- Revision 2 adds `Feature::ContractProbe` and nothing on the wire. It is a placeholder so the
-  revision check runs against real relays before a real addition needs it. The first real
-  feature takes revision 3 and removes it. The personal database proof restarts the reference
-  relay as revision 1.1 and as a relay from before revisions (`--announce-revision`) and
-  requires the node to follow; against the DEV relay it checks the revision DEV serves.
+- Revision 3 added `Feature::WriterQualifiedStreams` (publisher-wide `log.streams` and
+  writer-qualified snapshot/fence positions). Revision 4 typed `SignedEntry` in the generated
+  OpenAPI document, tightened header constraints, and omitted the never-sent `unknown` sentinel
+  from `ErrorCode`. The personal database proof restarts the reference relay at older revisions
+  (`--announce-revision`) and requires the node to follow; against the DEV relay it checks the
+  revision DEV serves.
 - An addition that every relay in use already serves needs no `Feature`: the relay adds first,
   as before.
-- `ci-required` job `relay_contract` regenerates the OpenAPI file and fails when the
-  committed file differs, fails when the contract changed but its revision did not rise, then
-  runs a pinned `oasdiff breaking` against the base commit's
-  file and fails on any WARN or ERR. The label `relay-contract-break-approved` lets a
-  reviewed break through (removing v1 once v2 serves every client).
-- Exemem builds its relay from the same crate through its `fold/` submodule, so the relay
-  it deploys carries the contract of that `fold/` commit.
-- The rules behind the shapes that every relay must apply the same way are compiled too, and
-  both relays call them; neither keeps a copy. `mutation_log` decodes a signed entry and
-  checks its signed bytes (`SignedEntry`, `verify_birth`, `verify_publisher_grant`,
-  `verify_named_snapshot`). `relay_protocol::cleanup` holds what a `log.trim` may drop
-  (`trim_permits`), where the trim of a stream ends (`trim_stop`), that the birth stays
-  (`trim_keeps_birth`), and the form and the conditions of a `blob.drop`
-  (`BlobDropRequest::check`, `fenced`). A relay keeps only what depends on its store: how it
-  reads a stream, writes a floor, batches deletes and releases bytes.
+- `ci-required` job `relay_contract` regenerates `contracts/snapshots/exemem-relay.openapi.json`
+  and fails when the committed file differs, fails when the contract changed but its revision did
+  not rise, then runs a pinned `oasdiff breaking` against the base commit's file and fails on any
+  WARN or ERR. The label `relay-contract-break-approved` lets a reviewed break through (removing
+  v1 once v2 serves every client).
+- Exemem builds its relay from the same crates through its `fold/` submodule (`contracts/relay_protocol`
+  and `contracts/mutation_log`), so the relay it deploys carries the contract of that `fold/` commit.
+- The rules behind the shapes that every relay and client must apply the same way are compiled in
+  `contracts/relay_protocol` and `contracts/mutation_log`; neither keeps a copy.
+  - `contracts/mutation_log` defines and verifies signed entries (`SignedEntry`, `verify_birth`,
+    `verify_publisher_grant`, `verify_named_snapshot`).
+  - `contracts/relay_protocol` defines request signing and verification (`sign_request_headers`,
+    `verify_request`), protocol caps (`MAX_BATCH`, `LIST_PAGE`, `PLATFORM_PAYLOAD_MAX_BYTES`,
+    `BATCH_BYTES`, `CURSOR_MAX_LEN`, `MAX_SEGMENT_BYTES`, `MAX_DROP_HEADS`, `MAX_DROP_DIGESTS`,
+    `CHECKSUM_SHA256_HEADER`), canonical `error_fields`, request validators (`LogReadRequest::check`,
+    `LogStreamsRequest::check`, `LogTrimRequest::check`, `BlobPutRequest::check`,
+    `BlobGetRequest::check`, `BlobListRequest::check`, `BlobDropRequest::check`,
+    `SegmentAppend::check`), NDJSON segment framing (`encode_segment`, `decode_segment`),
+    `SnapshotManifest`, presigned URL/header validation (`presigned`), and cleanup rules
+    (`trim_permits`, `trim_stop`, `trim_keeps_birth`, `BlobDropRequest::fenced`).
+  - A relay keeps only what depends on its store: how it reads a stream, writes a floor, batches
+    deletes and releases bytes.
 
 ## CI conformance
 

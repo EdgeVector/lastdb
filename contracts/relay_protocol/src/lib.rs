@@ -25,17 +25,29 @@
 //! included in the generated OpenAPI document under feature `schema`. There is no `lease` kind:
 //! `mutation_log` does not decode one, so a relay that decodes entries refuses it.
 
+mod auth;
 mod blob;
+mod caps;
 mod cleanup;
 mod error;
+mod fields;
 mod log;
+mod manifest;
 #[cfg(feature = "schema")]
 pub mod openapi;
+pub mod presigned;
+mod segment;
+mod validate;
 
+pub use auth::*;
 pub use blob::*;
+pub use caps::*;
 pub use cleanup::*;
 pub use error::*;
+pub use fields::*;
 pub use log::*;
+pub use manifest::*;
+pub use segment::*;
 
 /// The protocol version every request names in [`headers::PROTOCOL`].
 pub const PROTOCOL: &str = "1";

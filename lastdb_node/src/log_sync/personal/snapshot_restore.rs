@@ -186,7 +186,7 @@ pub(super) async fn fetch_manifest(
     }
     let raw = client.blob_get_bytes(database_id, sha256, bytes).await?;
     let list: Manifest = serde_json::from_slice(&raw).map_err(|_| "the manifest is invalid")?;
-    list.validate()?;
+    manifest::validate_native(&list)?;
     Ok(list)
 }
 
