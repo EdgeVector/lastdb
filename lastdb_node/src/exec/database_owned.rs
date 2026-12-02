@@ -6,8 +6,6 @@ use super::*;
 use crate::host::owned::{self, Entry, OwnedError, ReadKey};
 use crate::log_sync::Waited;
 
-/// The one value of `sharingMode` that a create still reads, and that a row still reports.
-const WHOLE_DATABASE: &str = "whole_database";
 pub(super) const ACCEPT_PATH: &str = "/api/databases/accept";
 const BODY_LIMIT: usize = 4 * 1024;
 
@@ -15,11 +13,6 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     let Some(body) = decode::<CreateBody>(req, BODY_LIMIT) else {
         return error_response(400, create_decode_message(req), ctx);
     };
-    // `sharingMode` is read for the one release in which an installed People still sends it.
-    // It means nothing: every database is made the same way. Any other value is refused.
-    if !matches!(body.sharing_mode.as_deref(), None | Some(WHOLE_DATABASE)) {
-        return error_response(400, "invalid database sharing mode", ctx);
-    }
     if let Err(error) = owned::validate_create(&body.name) {
         return fail(error, ctx);
     }
@@ -103,7 +96,6 @@ async fn describe_entry(host: &Host, entry: &Entry) -> Value {
 async fn described(host: &Host, id: &str, mut value: Value) -> Value {
     let default = id == host.owned.default_id();
     value["default"] = json!(default);
-    transitional_sharing_members(&mut value, default);
     let Some(database) = host.databases.get(id) else {
         return value;
     };
@@ -114,20 +106,6 @@ async fn described(host: &Host, id: &str, mut value: Value) -> Value {
         }
     }
     value
-}
-
-/// The members `sharingMode` and `spec` of a row, for the one release in which an installed People
-/// still reads them. They are fixed by the row alone: the node keeps no sharing spec, and whether
-/// it may make a link of a database is decided by the grants. Every database other than the
-/// default one reports a whole-database share. The next release removes both members.
-fn transitional_sharing_members(row: &mut Value, default: bool) {
-    if default {
-        row["sharingMode"] = Value::Null;
-        row["spec"] = Value::Null;
-    } else {
-        row["sharingMode"] = json!(WHOLE_DATABASE);
-        row["spec"] = json!({ "name": "whole-database", "version": 1 });
-    }
 }
 
 pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
@@ -213,9 +191,6 @@ fn create_decode_message(req: &UdsRequest) -> &'static str {
 #[serde(deny_unknown_fields)]
 struct CreateBody {
     name: String,
-    /// Read and ignored, for the one release in which an installed People still sends it.
-    #[serde(default, rename = "sharingMode")]
-    sharing_mode: Option<String>,
     /// Join a database another device of this owner created.
     #[serde(default, rename = "databaseId")]
     database_id: Option<String>,
