@@ -46,6 +46,7 @@ fold_db = { workspace = true }
 rustix = { version = "1", features = ["fs", "process"] }
 observability = { workspace = true }
 schema_types = { workspace = true }
+schema_service_core = { workspace = true }
 semver = { workspace = true }
 app_identity_crypto = { workspace = true }
 clap = { workspace = true }

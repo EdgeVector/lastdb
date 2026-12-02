@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""End-to-end CLI proof for the in-process Schema Advisor.
+
+Builds nothing. Expects `lastdb` on PATH or `--bin`. Fetches the signed DEV
+rank through the CLI, reviews/plans/recommends the bundled issue examples,
+scaffolds `lastdb app new`, and refuses an unverifiable rank channel.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLES = ROOT / "examples" / "schema-advisor"
+
+
+def run(bin_path: Path, args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env["LASTDB_HOME"] = str(Path(tempfile.mkdtemp(prefix="ldb-advisor-home-")))
+    cmd = [str(bin_path), *args]
+    result = subprocess.run(cmd, text=True, capture_output=True, env=env)
+    if check and result.returncode != 0:
+        sys.stderr.write(result.stdout)
+        sys.stderr.write(result.stderr)
+        raise SystemExit(f"command failed ({result.returncode}): {' '.join(cmd)}")
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", type=Path, default=Path("target/debug/lastdb"))
+    parser.add_argument("--output", type=Path, default=None)
+    args = parser.parse_args()
+    bin_path = args.bin.resolve(strict=True)
+    issue = EXAMPLES / "issue.json"
+    queries = EXAMPLES / "issue-queries.json"
+    if not issue.is_file() or not queries.is_file():
+        raise SystemExit(f"missing examples under {EXAMPLES}")
+
+    summary: dict[str, object] = {"bin": str(bin_path)}
+
+    rank = run(bin_path, ["app", "rank", "--env", "dev", "--channel", "stable", "--json"])
+    rank_doc = json.loads(rank.stdout)
+    if rank_doc.get("rank_version") != 1 or rank_doc.get("channel") != "stable":
+        raise SystemExit(f"unexpected rank document: {rank_doc!r}")
+    summary["rank_apps"] = len(rank_doc.get("apps") or [])
+    summary["rank_schemas"] = len(rank_doc.get("schemas") or [])
+
+    review = run(
+        bin_path,
+        ["app", "review", str(issue), "--json", "--env", "dev", "--channel", "stable"],
+    )
+    findings = json.loads(review.stdout)
+    if not isinstance(findings, list) or not findings or not findings[0].get("findings"):
+        raise SystemExit(f"review returned no findings: {review.stdout!r}")
+    summary["review_findings"] = len(findings[0]["findings"])
+
+    plan = run(
+        bin_path,
+        [
+            "app",
+            "plan",
+            str(issue),
+            "--id",
+            "issue_id",
+            "--ordered",
+            "project_id",
+            "issue_created_at",
+            "--env",
+            "dev",
+        ],
+    )
+    plan_doc = json.loads(plan.stdout)
+    order = (
+        plan_doc.get("declaration", {})
+        .get("field_keys", {})
+        .get("project_id", {})
+        .get("alternate_key", {})
+        .get("order_by")
+    )
+    if order != ["issue_created_at"]:
+        raise SystemExit(f"plan field_keys mismatch: {plan_doc!r}")
+    summary["plan_ok"] = True
+
+    recommend = run(
+        bin_path,
+        [
+            "app",
+            "recommend",
+            str(issue),
+            "--queries",
+            str(queries),
+            "--env",
+            "dev",
+        ],
+    )
+    rec = json.loads(recommend.stdout)
+    if rec.get("recommended", {}).get("primary_query") != "by_issue":
+        raise SystemExit(f"recommend primary mismatch: {rec!r}")
+    summary["recommend_ok"] = True
+
+    bad = run(
+        bin_path,
+        ["app", "rank", "--env", "dev", "--channel", "not-a-channel"],
+        check=False,
+    )
+    if bad.returncode == 0:
+        raise SystemExit("rank accepted an unsupported channel")
+    summary["bad_channel_refused"] = True
+
+    work = Path(tempfile.mkdtemp(prefix="ldb-advisor-new-"))
+    try:
+        new = run(bin_path, ["app", "new", "advisor-proof-app", "--dir", str(work / "app")])
+        manifest = work / "app" / "lastdb-app.json"
+        package = work / "app" / "package.json"
+        workflow = work / "app" / ".github" / "workflows" / "ci-required.yml"
+        for path in (manifest, package, workflow):
+            if not path.is_file():
+                raise SystemExit(f"scaffold missing {path}")
+        body = json.loads(manifest.read_text())
+        if body.get("app_id") != "advisor-proof-app" or body.get("dependencies") != []:
+            raise SystemExit(f"unexpected scaffold manifest: {body!r}")
+        if "registry-app-package.yml" not in workflow.read_text():
+            raise SystemExit("scaffold workflow does not call registry publish")
+        if "qualify:" not in workflow.read_text():
+            raise SystemExit("scaffold workflow has no qualify job")
+        pkg = json.loads(package.read_text())
+        if "@lastdb/app-sdk" not in pkg.get("dependencies", {}):
+            raise SystemExit(f"scaffold package.json missing SDK pin: {pkg!r}")
+        summary["new_ok"] = True
+        summary["new_stdout"] = new.stdout.strip()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    text = json.dumps(summary, indent=2, sort_keys=True)
+    print(text)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(text + "\n")
+    print("app advisor proof ok", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

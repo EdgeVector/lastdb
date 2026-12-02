@@ -3,6 +3,8 @@ use crate::app_registry_index::{self as registry, managed as host};
 use lastdb_node::profile::endpoints::Environment;
 use std::path::{Path, PathBuf};
 
+#[path = "app_cmds/advisor/mod.rs"]
+mod advisor;
 #[path = "app_cmds/dev_install.rs"]
 mod dev_install;
 #[path = "app_cmds/interface_publish.rs"]
@@ -146,6 +148,23 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             print_pretty_json(&registry::remove::remove(&app_id, &home, delete_data)?);
             Ok(())
         }
+        AppCommand::Review(args) => {
+            pin_app_env(&home, Some(&args.registry.env))?;
+            advisor::review(args)
+        }
+        AppCommand::Plan(args) => {
+            pin_app_env(&home, Some(&args.registry.env))?;
+            advisor::plan(args)
+        }
+        AppCommand::Recommend(args) => {
+            pin_app_env(&home, Some(&args.registry.env))?;
+            advisor::recommend(args)
+        }
+        AppCommand::Rank(args) => {
+            pin_app_env(&home, Some(&args.registry.env))?;
+            advisor::rank(args)
+        }
+        AppCommand::New(args) => advisor::new_app(args),
     }
 }
 

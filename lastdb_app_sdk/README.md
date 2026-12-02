@@ -22,6 +22,25 @@ The package is released by `.github/workflows/sdk-release.yml`; see `docs/runboo
 for the release steps and for what to use until the first npm version exists.
 To build a tarball yourself, run `npm ci`, `npm run build`, and `npm pack --ignore-scripts` in this directory.
 
+## Schema design
+
+Before you wire reads and writes, design the app's schemas with the built-in
+advisor:
+
+```sh
+lastdb app new my-app
+lastdb app review lastdb-app.json --env prod
+lastdb app plan examples/schema-advisor/issue.json --id issue_id \
+  --ordered project_id issue_created_at --env prod
+lastdb app recommend examples/schema-advisor/issue.json \
+  --queries examples/schema-advisor/issue-queries.json --env prod
+```
+
+`lastdb app review` fetches and verifies the signed registry rank file, then
+reviews field names and types against the canonical vocabulary. Put the
+resulting declaration in `lastdb-app.json`. Publish prints the same advice as
+warnings; it never blocks on them.
+
 ## Quickstart
 
 ```ts
