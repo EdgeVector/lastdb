@@ -97,12 +97,10 @@ each. A row says what this node's key may do there (`may`: `read`, `write`,
 `propose`, `attach_files`, `grant`, `snapshot`, `cleanup`), the role the birth
 and the grants give it (`role`), and whether a call that names no database
 reaches it (`default`). It names no kind of database. `createDatabase` calls
-`POST /api/databases`. Every database is made the same way: send no `sharingMode` (it is read and
-ignored in this release, and the next one refuses it). `databaseId` joins a database
+`POST /api/databases`. Every database is made the same way. `databaseId` joins a database
 that another device of the same owner created; its writes answer 503
 `birth_pending` until the birth arrives from the relay. A node keeps no sharing spec, so
-there is no `bindDatabaseSpec`; the row members `sharingMode` and `spec` stay for one release and
-then go. `select` returns a new
+there is no `bindDatabaseSpec`, and a row has no `sharingMode` or `spec`. `select` returns a new
 client bound to one database ID or alias without mutating the existing client.
 That selection is the database for schema list, schema get, and `getWriteStatus`.
 
@@ -216,7 +214,8 @@ addresses the default database.
 - `databases(body, timeoutMs?)` posts one action to `POST /v1/x/databases`.
   The reply type follows `body.action`. The body is the owner route's JSON.
 
-Version 0.23.0 follows node API 52: `bindDatabaseSpec()` is removed (a node keeps no sharing spec), and
+Version 0.24.0 follows node API 52: the `sharingMode` member of `CreateDatabaseRequest` and of `ListedDatabase`, the `spec` member of `ListedDatabase` and the type `DatabaseSpec` are removed.
+Version 0.23.0 followed node API 52: `bindDatabaseSpec()` is removed (a node keeps no sharing spec), and
 `databaseId` on a create no longer needs `sharingMode`.
 Version 0.22.0 followed node API 51: `write()` takes no `alternates`; the types `Alternates` and
 `AlternateValue` are removed. Mark a field as an alternate key in the schema instead.

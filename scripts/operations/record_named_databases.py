@@ -35,14 +35,15 @@ def prepare(node, cli, output):
     # A node keeps no sharing spec: a create takes none, and no route binds one.
     refuse(node, {"name": "notes", "spec": {"name": "notes", "version": 1}}, "unknown field spec")
     refuse(node, {"name": "social", "spec": None}, "unknown field spec")
-    refuse(node, {"name": "draft", "sharingMode": "filtered"}, "invalid database sharing mode")
+    # `sharingMode` is an unknown member of a create, whatever its value.
+    refuse(node, {"name": "draft", "sharingMode": "filtered"}, "invalid database name")
+    refuse(node, {"name": "draft", "sharingMode": "whole_database"}, "invalid database name")
     notes = create(node, "notes")
-    # `sharingMode: whole_database` is read and ignored for one release: the same database is made.
-    family = create(node, "family", sharing_mode="whole_database")
+    family = create(node, "family")
     alpha = create(node, "alpha")
-    work = create(node, "work", sharing_mode="whole_database")
+    work = create(node, "work")
     graph = create(node, "graph")
-    refuse(node, {"name": "family", "sharingMode": "whole_database"}, "already registered")
+    refuse(node, {"name": "family"}, "already registered")
     personal_id = owner_id(node)
     refused(lambda: node.call("/api/databases/spec", {"id": alpha["id"], "spec": None}), "HTTP 404")
     install(node, notes["id"])
@@ -101,19 +102,11 @@ def check(node, cli, output):
     print("Named databases survived restart with the same ids and isolated values", flush=True)
 
 
-def create(node, name, sharing_mode=None):
-    body = {"name": name}
-    if sharing_mode is not None:
-        body["sharingMode"] = sharing_mode
-    database = node.call("/api/databases", body)[0]["database"]
+def create(node, name):
+    database = node.call("/api/databases", {"name": name})[0]["database"]
     require(database["name"] == name and database["default"] is False, "create returned the wrong row")
     require(no_kind(database) and database["may"]["write"] is True and database["state"] == "ready",
             "create was not ready: " + repr(database))
-    # The members `sharingMode` and `spec` of a row are fixed by the row for one release: the same on
-    # every database but the default one, whatever the create sent. The node keeps nothing behind them.
-    require(database.get("sharingMode") == "whole_database"
-            and database["spec"] == {"name": "whole-database", "version": 1},
-            "a created row does not report the one sharing mode: " + repr(database))
     require_hex32_id(database["id"])
     return database
 
@@ -176,15 +169,14 @@ def read_value(node, database):
 def owner_id(node):
     rows = node.call("/api/databases")[0]["databases"]
     owner = rows[0]
-    require(owner["name"] == "personal" and owner["default"] is True and owner["spec"] is None
-            and owner["sharingMode"] is None,
+    require(owner["name"] == "personal" and owner["default"] is True,
             "the first row is no longer the default database")
     return owner["id"]
 
 
 def no_kind(row):
     """A row says what this node may do in the database. It names no kind of database."""
-    return not {"kind", "access", "selfAccess"} & set(row)
+    return not {"kind", "access", "selfAccess", "sharingMode", "spec"} & set(row)
 
 
 def check_list(node, saved):
@@ -192,19 +184,13 @@ def check_list(node, saved):
     by_name = {row["name"]: row for row in rows}
     require(by_name["personal"]["id"] == saved["personal_id"], "personal id changed")
     notes = by_name["notes"]
-    require(notes["id"] == saved["notes_id"] and notes["sharingMode"] == "whole_database", "notes lost its registration")
+    require(notes["id"] == saved["notes_id"], "notes lost its registration")
     require(all(no_kind(row) for row in rows) and [row["default"] for row in rows] == [True] + [False] * 5,
             "a row names a kind, or the default flag is not on the first row alone")
     require(by_name["family"]["id"] == saved["family_id"], "family id changed")
-    require(by_name["family"].get("sharingMode") == "whole_database",
-            "family lost whole-database sharing")
     require(by_name["alpha"]["id"] == saved["alpha_id"], "alpha id changed")
-    require(by_name["alpha"]["spec"] == {"name": "whole-database", "version": 1}, "alpha reports another spec")
     require(by_name["work"]["id"] == saved["work_id"], "work id changed")
-    require(by_name["work"].get("sharingMode") == "whole_database", "work lost whole-database sharing")
     require(by_name["graph"]["id"] == saved["graph_id"], "graph id changed")
-    require(by_name["graph"].get("sharingMode") == "whole_database",
-            "graph lost whole-database sharing")
     require(len(rows) == 6, "the database list has an unexpected row")
     require([row["name"] for row in rows] ==
             ["personal", "notes", "family", "alpha", "work", "graph"],
