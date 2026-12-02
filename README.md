@@ -207,13 +207,16 @@ on the public list, without storing raw private URLs in install receipts. Run
 `lastdb app show <app>` (or `--save` to omit the raw URL) to inspect an owned app
 and its list location.
 
-Every manifest must declare `access` and `dependencies`. `dependencies` is the
-hand-written list of required app ids (empty when there are none). Install
-refuses an app until those apps are installed (`install required app '…'
-first`). There is no separate `install.requires` field. Publish and
-`--prepare` copy `dependencies` into the signed body, require each id to be a
-listed app on the target channel, and reject a mutual required dependency.
-A missing `access` block, a self-reference, or a repeated id fails early.
+Every new publish must declare `access` and `dependencies`. `dependencies` is
+the hand-written list of required app ids (empty when there are none). Install
+enforces signed listing `dependencies` when that field is present (`install
+required app '…' first`). A listing published before `dependencies` was signed
+still installs: a missing field is treated as empty. Legacy `install.requires`
+in the source manifest is still accepted and ignored so today's listed apps
+load. Publish and `--prepare` copy `dependencies` into the signed body, require
+each id to be a listed app on the target channel, and reject a mutual required
+dependency. A missing `access` block, a self-reference, or a repeated id fails
+early.
 
 Schema dependencies are derived from signed `access`, plus an owner opt-in to
 indexers. A schema-owning app may set `indexers: ["<app id>"]`. An indexer

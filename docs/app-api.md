@@ -274,11 +274,13 @@ app" names the two options that replace the key or the credential.
 
 An app published to the registry states the LastDB access it asks for and the
 apps it depends on. The developer writes both in the manifest. `access` and
-`dependencies` are required (`dependencies` may be empty). Publish copies
-`dependencies` into the signed body with no inference and no default. Install
-refuses until each required app is installed. There is no `install.requires`.
-Publish also checks each dependency is listed on the target channel and rejects
-a mutual require. Self-references and repeats are refused.
+`dependencies` are required on publish (`dependencies` may be empty). Publish
+copies `dependencies` into the signed body with no inference and no default.
+Install enforces signed listing `dependencies` when present; a missing field
+(older listings) is treated as empty. Legacy `install.requires` in the source
+manifest is accepted and ignored so those apps still load. Publish also checks
+each dependency is listed on the target channel and rejects a mutual require.
+Self-references and repeats are refused.
 
 A schema-owning app may set `indexers: ["search"]`. An indexer declares
 `"indexer": true` and does not redeclare foreign schemas. When both are

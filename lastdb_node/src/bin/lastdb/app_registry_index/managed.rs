@@ -212,15 +212,13 @@ fn stage_version(
     Ok(new)
 }
 
-/// Signed `dependencies` must already be installed; named `indexers` that are
-/// installed must declare `indexer: true`.
+/// Signed `dependencies` that are present must already be installed. A missing
+/// field is treated as empty so today's listings (published before dependencies
+/// were signed) still install. Named `indexers` that are installed must declare
+/// `indexer: true`.
 fn require_installed_deps(entry: &ListEntry) -> Result<(), String> {
-    let deps = entry.dependencies.as_ref().ok_or_else(|| {
-        format!(
-            "app '{}' listing has no dependencies; republish the app with dependencies",
-            entry.app_id
-        )
-    })?;
+    let empty = Vec::new();
+    let deps = entry.dependencies.as_ref().unwrap_or(&empty);
     for app in deps {
         if !app_root(app)?.join("current").exists() {
             return Err(format!("install required app '{app}' first"));
