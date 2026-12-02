@@ -310,7 +310,7 @@ async fn stale_publisher_key_error(
     let Some(app_id) = payload.get("app_id").and_then(Value::as_str) else {
         return error;
     };
-    let Ok(owned) = get_owned_app(url, api_key, key_source, app_id).await else {
+    let Ok(owned) = Box::pin(get_owned_app(url, api_key, key_source, app_id)).await else {
         return error;
     };
     let Some(key) = owned
