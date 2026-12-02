@@ -34,7 +34,7 @@ def participant(action, argument=None):
                                                      "mutation_id": argument})["status"]
 
 
-def exercise(cli, source, env=None):
+def exercise(cli, source):
     def dev(*args, **options):
         return subprocess.run([cli, "dev", *args], text=True, check=True, **options)
 
@@ -44,7 +44,7 @@ def exercise(cli, source, env=None):
         return json.loads(result.stdout)
 
     def wait(description, condition):
-        deadline = time.monotonic() + (300 if env else 120)
+        deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             try:
                 if condition():
@@ -55,14 +55,8 @@ def exercise(cli, source, env=None):
         raise RuntimeError("timed out waiting for " + description)
 
     try:
-        dev("up", "--preset", "org", "--people-source", source, *(["--env", env] if env else []))
+        dev("up", "--preset", "org", "--people-source", source)
         first = json.loads(dev("status", "--json", stdout=subprocess.PIPE).stdout)
-        if env:
-            # Each node enrolled its own fresh DEV account and syncs through the ExeMem DEV relay.
-            accounts = [node["account"] for node in first["nodes"]]
-            if first["relay"]["kind"] != "exemem-dev" or not first["relay"]["url"] or not all(accounts) \
-                    or len(set(accounts)) != len(accounts):
-                raise RuntimeError(f"nodes are not on separate DEV accounts: {first['relay']} {accounts}")
         app("owner", "declare")
         wait("the writer and reader to receive the schema",
              lambda: app("writer", "read") == [] and app("reader", "read") == [])
@@ -80,17 +74,54 @@ def exercise(cli, source, env=None):
         again = json.loads(dev("status", "--json", stdout=subprocess.PIPE).stdout)
         if again["database"] != first["database"] or not app("reader", "read"):
             raise RuntimeError("the session did not resume its org and record")
-        directory = Path(again["directory"])
-        dev("down", "--delete")
-        if directory.exists():
-            raise RuntimeError("down --delete left the session directory")
         print("The writer proposed offline. The owner published, the reader received, and the org resumed.")
     finally:
+        dev("down")
+
+
+def exercise_dev(cli):
+    """One node on the ExeMem DEV relay: its own DEV account, a write the relay acknowledges, then deletion."""
+    def dev(*args, **options):
+        return subprocess.run([cli, "dev", *args], text=True, check=True, **options)
+
+    def facts(*args):
+        return json.loads(dev(*args, "--json", stdout=subprocess.PIPE).stdout)
+
+    directory = None
+    try:
+        status = facts("up", "--env", "dev")
+        directory = Path(status["directory"])
+        node = status["nodes"][0]
+        if status["relay"]["kind"] != "exemem-dev" or not status["relay"]["url"] or not node["account"] or not node["ready"]:
+            raise RuntimeError(f"the node is not enrolled on ExeMem DEV: {status['relay']} {node}")
+        database = node["database"]
+        participant_env = {"LASTDB_DEV_DATABASE_ID": database, "LASTDB_SOCKET_PATH": node["socket"]}
+        os.environ.update(participant_env)
+        participant("declare")
+        participant("write")
+        deadline = time.monotonic() + 180
+        while True:
+            report = json.loads(subprocess.run([cli, "--data-dir", node["home"], "status", "--json"], text=True,
+                                               stdout=subprocess.PIPE, check=True).stdout)
+            rows = [row for row in report["databases"]["all"] if row.get("default")]
+            if rows and rows[0]["spool_head"] > 0 and rows[0]["spool_acked"] >= rows[0]["spool_head"]:
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"the DEV relay did not acknowledge the write: {rows}")
+            time.sleep(2)
+        if facts("status")["nodes"][0]["account"] != node["account"]:
+            raise RuntimeError("the node changed its DEV account")
+        print("A session node enrolled its own DEV account and the ExeMem DEV relay acknowledged its write.")
+    finally:
         dev("down", "--delete")
+    if directory and directory.exists():
+        raise RuntimeError("down --delete left the session directory")
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "app":
+    if sys.argv[1] == "dev":
+        exercise_dev(sys.argv[2])
+    elif sys.argv[1] == "app":
         print(json.dumps(participant(*sys.argv[2:])))
     else:
         exercise(*sys.argv[1:])
