@@ -78,13 +78,15 @@ fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database)
         return error_response(400, "invalid sharing request", ctx);
     }
     let id = database.id.as_str();
-    let refused =
-        crate::database_author::of(&host.home, id).is_some_and(|author| !author.writes_directly());
-    if refused {
-        return error_response(403, MAY_NOT_SHARE, ctx);
-    }
     if id == host.owned.default_id() {
         return error_response(403, crate::share_link::PERSONAL_NEVER_SHARED, ctx);
+    }
+    // A link is made only where an author is registered here and it writes directly. No author
+    // registered means no answer from `admit`: refuse.
+    let may_share =
+        crate::database_author::of(&host.home, id).is_some_and(|author| author.writes_directly());
+    if !may_share {
+        return error_response(403, MAY_NOT_SHARE, ctx);
     }
     if let Err(error) = ensure_enrolled(host, id) {
         return render(Err(host_error(error)), ctx);
