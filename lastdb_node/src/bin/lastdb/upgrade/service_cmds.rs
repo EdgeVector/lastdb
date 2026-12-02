@@ -128,7 +128,11 @@ pub(super) fn install_update_check(home: &Path) -> Result<(), String> {
         &["--user", "daemon-reload"][..],
         &["--user", "enable", "--now", "lastdb-upgrade.timer"][..],
     ] {
-        let out = procs::run(Path::new("systemctl"), args, Duration::from_secs(60))?;
+        let out = procs::run(
+            Path::new("/usr/bin/systemctl"),
+            args,
+            Duration::from_secs(60),
+        )?;
         if !out.ok {
             return Err(format!(
                 "systemctl {}: {}",
@@ -165,16 +169,12 @@ pub(super) fn install(paths: &Paths) -> Result<Outcome, String> {
             paths.current().display()
         )));
     }
+    let env = Environment::for_upgrade()?;
     let staged = match stage::stage_pair(paths, &installer_dir()?, home) {
         Ok(staged) => staged,
         Err(e) => return Ok(map_stage(&e)),
     };
-    attach_release_record(
-        paths,
-        &staged,
-        Environment::from_env_or_prod(),
-        &cfg.channel,
-    );
+    attach_release_record(paths, &staged, env, &cfg.channel);
     atomic_symlink(
         &paths.current(),
         &PathBuf::from("programs").join(&staged.version),
@@ -268,16 +268,12 @@ fn adopt(paths: &Paths, label: &str, accept_behind: bool) -> Result<Outcome, Str
             "the running daemon reports a build that cannot name a folder.",
         ));
     }
+    let env = Environment::for_upgrade()?;
     let staged = match stage::stage_pair(paths, &installer_dir()?, home) {
         Ok(staged) => staged,
         Err(e) => return Ok(map_stage(&e)),
     };
-    attach_release_record(
-        paths,
-        &staged,
-        Environment::from_env_or_prod(),
-        &cfg.channel,
-    );
+    attach_release_record(paths, &staged, env, &cfg.channel);
     let outcome = Switch {
         paths,
         cfg: &cfg,

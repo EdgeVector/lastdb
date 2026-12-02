@@ -18,6 +18,7 @@ mod place_schemas;
 pub mod private_lists;
 mod register_grant;
 pub mod remove;
+mod reserved;
 mod transition;
 
 pub(crate) use crate::uds_client::running_node;

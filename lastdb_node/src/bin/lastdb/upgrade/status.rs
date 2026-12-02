@@ -69,7 +69,7 @@ pub(crate) fn status_line(home: &Path) -> String {
             running.version
         );
     };
-    let env = Environment::from_env_or_prod();
+    let env = Environment::for_upgrade().unwrap_or(Environment::Prod);
     let list = cached_list(&paths, env, &cfg.channel);
     let rejected = state::rejected(&paths);
     if let Some(list) = &list {
@@ -144,7 +144,7 @@ fn first_sentence(text: &str) -> String {
 pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> Value {
     let running = running_of(paths);
     let previous = paths.link_version(&paths.previous());
-    let env = Environment::from_env_or_prod();
+    let env = Environment::for_upgrade().unwrap_or(Environment::Prod);
     let rejected = state::rejected(paths);
     let list = cached_list(paths, env, &cfg.channel);
     let available = match (&list, &running) {

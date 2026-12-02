@@ -14,7 +14,6 @@ import sys
 import tempfile
 import time
 
-ENTITLEMENTS = Path(__file__).with_name("entitlements.plist")
 NOTARY_SECONDS = 3600
 
 
@@ -160,28 +159,48 @@ def notarize(paths, credentials):
             raise RuntimeError("Apple did not accept the notarization submission")
 
 
+def require_system_libraries(path):
+    """Assert that a macOS Mach-O links only Apple system libraries (required for Library Validation)."""
+    otool = subprocess.check_output(["/usr/bin/otool", "-L", str(path)], text=True, timeout=30)
+    non_system = [
+        line.strip().split()[0]
+        for line in otool.splitlines()[1:]
+        if line.strip() and not line.strip().startswith(("/usr/lib/", "/System/Library/"))
+    ]
+    if non_system:
+        raise RuntimeError(
+            f"{path.name} links non-system libraries that break Hardened Runtime Library Validation: {non_system}"
+        )
+
+
 def developer_id_sign(paths, credentials):
-    """Sign with the hardened runtime and a secure timestamp, then notarize the pair."""
+    """Sign with the hardened runtime (library validation enabled) and a secure timestamp, then notarize."""
+    for path in paths:
+        require_system_libraries(path)
     with signing_keychain(credentials) as keychain:
         for path in paths:
-            subprocess.run(["codesign", "--force", "--options", "runtime", "--timestamp",
-                            "--entitlements", str(ENTITLEMENTS), "--keychain", str(keychain),
+            subprocess.run(["/usr/bin/codesign", "--force", "--options", "runtime", "--timestamp",
+                            "--keychain", str(keychain),
                             "--sign", credentials["APPLE_SIGNING_IDENTITY"], str(path)],
                            check=True, timeout=300)
-            subprocess.run(["codesign", "--verify", "--strict", "--verbose=2", str(path)],
+            subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "--verbose=2", str(path)],
                            check=True, timeout=60)
-            details = subprocess.run(["codesign", "--display", "--verbose=4", str(path)],
+            details = subprocess.run(["/usr/bin/codesign", "--display", "--verbose=4", str(path)],
                                      capture_output=True, text=True, timeout=60).stderr
             if ("runtime" not in details or "Timestamp=" not in details
                     or f"TeamIdentifier={credentials['APPLE_TEAM_ID']}" not in details):
                 raise RuntimeError(f"{path.name} lacks the hardened runtime, a timestamp, or the team identity")
+            ent = subprocess.run(["/usr/bin/codesign", "--display", "--entitlements", "-", str(path)],
+                                 capture_output=True, text=True, timeout=60)
+            if "disable-library-validation" in (ent.stdout + ent.stderr):
+                raise RuntimeError(f"{path.name} must not carry disable-library-validation")
     notarize(paths, credentials)
     # Gatekeeper reads the notarization ticket online for a bare executable, which may lag a few seconds.
     # `--type execute` only assesses app bundles and always rejects a bare Mach-O ("does not seem to
     # be an app"); `--type open` with the primary-signature context assesses the binary itself.
     for path in paths:
         for attempt in range(6):
-            check = subprocess.run(["spctl", "--assess", "--type", "open", "--context",
+            check = subprocess.run(["/usr/sbin/spctl", "--assess", "--type", "open", "--context",
                                     "context:primary-signature", "-vv", str(path)],
                                    capture_output=True, text=True, timeout=120)
             print((check.stdout + check.stderr).strip())

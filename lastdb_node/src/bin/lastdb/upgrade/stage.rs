@@ -174,7 +174,7 @@ pub(super) fn stage_release(
         .to_str()
         .ok_or_else(|| refused("staging path is not UTF-8"))?;
     let out = procs::run(
-        Path::new("tar"),
+        Path::new("/usr/bin/tar"),
         &["-xzf", archive_text, "-C", pair_text],
         Duration::from_secs(120),
     )
