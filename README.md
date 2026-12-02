@@ -122,6 +122,11 @@ escape hatch if a project needs to bypass the wrapper.
 
 ## Local development
 
+### Build a LastDB app
+
+Use [the app developer guide](docs/develop-app.md) to scaffold a TypeScript app,
+run it on an isolated node, and publish the same checkout to the App Registry.
+
 ### Multi-node development
 
 `lastdb dev up --preset org` starts a local org. Use `lastdb dev exec writer -- <command>`
