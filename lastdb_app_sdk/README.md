@@ -255,6 +255,7 @@ their work on every database), and a database row has `may`, `role` and
 `default` and no `kind`, `access` or `selfAccess`. Version 0.19.0 added `databases()` and takes the app API types from `lastdb_node/app-api.json`.
 Regenerate them with `python3 scripts/lints/app_api_types.py --write`.
 CI runs the same script with `--check` and fails when the committed file differs.
+`src/interface.ts` lists each app API call and the function that makes it; `scripts/lints/sdk_interface.py` fails in CI when a call of that file has no function, or a function names a call the node no longer serves.
 Use the schema names: `ReadItem`, `WriteItem`, `ChangesRequest`, `ChangesReply`,
 `ChangeEntry`, `ReadResult`, `WriteResult`, `Record`, `FileInfo`, `FileLink`,
 `Range`, `ErrorEnvelope`, `WriteCreate`, `WriteReplace`, `WriteDelete`,

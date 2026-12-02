@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Check each app SDK against the interface file, in both directions.
+
+The interface file is `lastdb_node/app-api.json`. A call is an APP call when the app
+socket serves it: a path of that file. `api_surface.py` keeps the file equal to the
+node's `/v1/*` routes and `/v1/x/<extension>` extensions. Every `/api/*` route and
+`/health` is an OWNER call; an SDK names the few it uses in `LASTDB_API_ROUTES`, and
+`api_surface.py --check` already fails when one is not served. This check covers the
+other half, the app calls.
+
+The calls are `read`, `write`, `changes`, and `databases.<action>` for each action of
+the `databases` extension (the `action` constants of `DatabasesRequest.oneOf`).
+
+Each SDK holds one table between the lines `sdk-calls:begin` and `sdk-calls:end`. A row
+names one call and the SDK function that makes it, as two quoted strings on one line.
+The check fails when:
+
+  * a call of the interface file has no row (a call without a function);
+  * a row names a call the interface file no longer has (a function for a dead call);
+  * a row names a function that the SDK source does not define;
+  * (TypeScript) the request type of an action is not exported by the package, or
+    the SDK source names a `/v1/` path that the interface file does not have.
+
+A pull request that adds or removes a call therefore fails until each SDK table, and
+the function it names, change with it. Another SDK plugs in by adding one entry to
+`SDKS`. No third-party packages.
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+APP_API = "lastdb_node/app-api.json"
+EXTENSION_PREFIX = "/v1/x/"
+BEGIN, END = "sdk-calls:begin", "sdk-calls:end"
+ROW = re.compile(r"""^\s*\(?\s*['"]([a-z_.]+)['"]\s*[:,]\s*['"]([A-Za-z_]+(?:\.|::)[A-Za-z_]+)['"]""")
+
+
+def typescript_exports(sdk, calls):
+    """Every request type is exported, and no `/v1/` path of the SDK is dead."""
+    index = (ROOT / "lastdb_app_sdk/src/index.ts").read_text()
+    spec = json.loads((ROOT / APP_API).read_text())
+    errors = []
+    served = set(spec["paths"])
+    for path in sorted((ROOT / "lastdb_app_sdk/src").glob("*.ts")):
+        if path.name.endswith(".generated.ts"):
+            continue
+        for route in sorted(set(re.findall(r"'(/v1/[A-Za-z0-9_/-]*)'", path.read_text())) - served):
+            errors.append(f"{sdk['name']}: {path.relative_to(ROOT)} names {route}, which {APP_API} does not have")
+    for member in spec["components"]["schemas"]["DatabasesRequest"]["oneOf"]:
+        name = member["$ref"].rsplit("/", 1)[-1]
+        if not re.search(rf"\b{name}\b", index):
+            errors.append(f"{sdk['name']}: lastdb_app_sdk/src/index.ts does not export the request type {name}")
+    return errors
+
+
+SDKS = [
+    {
+        "name": "TypeScript",
+        "table": "lastdb_app_sdk/src/interface.ts",
+        "source": ["lastdb_app_sdk/src/client.ts"],
+        "class": r"class {owner}\b",
+        "method": r"^\s+(?:async\s+)?{method}\s*[<(]",
+        "extra": typescript_exports,
+    },
+]
+
+
+def interface_calls():
+    """The app calls of the interface file: operationId, or `databases.<action>`."""
+    spec = json.loads((ROOT / APP_API).read_text())
+    calls = set()
+    for path, item in spec["paths"].items():
+        for operation in item.values():
+            name = operation["operationId"]
+            if name == "databases":
+                members = spec["components"]["schemas"]["DatabasesRequest"]["oneOf"]
+                for member in members:
+                    schema = spec["components"]["schemas"][member["$ref"].rsplit("/", 1)[-1]]
+                    calls.add(f"databases.{schema['properties']['action']['const']}")
+            else:
+                calls.add(name)
+    return calls
+
+
+def table_rows(sdk):
+    text = (ROOT / sdk["table"]).read_text()
+    start, end = text.find(BEGIN), text.find(END)
+    if start < 0 or end < start:
+        raise SystemExit(f"sdk-interface: {sdk['table']} has no `{BEGIN}` ... `{END}` table")
+    rows = {}
+    for line in text[start:end].splitlines()[1:]:
+        found = ROW.match(line)
+        if found:
+            rows[found[1]] = found[2]
+    return rows
+
+
+def defined(sdk, symbol):
+    owner, method = re.split(r"\.|::", symbol)
+    source = "".join((ROOT / path).read_text() for path in sdk["source"])
+    if not re.search(sdk["class"].format(owner=owner), source):
+        return False
+    return re.search(sdk["method"].format(method=method), source, re.M) is not None
+
+
+def check(sdk, calls):
+    rows = table_rows(sdk)
+    name, table = sdk["name"], sdk["table"]
+    errors = [f"{name}: the call {call} has no function; add the function and a row to {table}"
+              for call in sorted(calls - rows.keys())]
+    errors += [f"{name}: {table} names the call {call}, which {APP_API} no longer has; remove the row and its function"
+               for call in sorted(rows.keys() - calls)]
+    errors += [f"{name}: {table} names {symbol} for {call}, but the SDK source does not define it"
+               for call, symbol in sorted(rows.items()) if call in calls and not defined(sdk, symbol)]
+    return errors + sdk["extra"](sdk, calls)
+
+
+def main():
+    calls = interface_calls()
+    errors = []
+    for sdk in SDKS:
+        errors += check(sdk, calls)
+    if errors:
+        for error in errors:
+            print(f"sdk-interface: FAIL {error}", file=sys.stderr)
+        return 1
+    print(f"sdk-interface: OK {len(calls)} app API calls, {len(SDKS)} SDK table(s): "
+          + ", ".join(sdk["name"] for sdk in SDKS))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
