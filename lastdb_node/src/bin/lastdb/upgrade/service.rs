@@ -57,6 +57,9 @@ pub(super) fn definition_path(label: &str) -> Result<PathBuf, String> {
     }
 }
 
+const LAUNCHCTL: &str = "/bin/launchctl";
+const SYSTEMCTL: &str = "/usr/bin/systemctl";
+
 pub(super) fn ctl(program: &str, args: &[&str]) -> Result<procs::Captured, String> {
     procs::run(Path::new(program), args, TOOL_LIMIT)
 }
@@ -65,7 +68,7 @@ pub(super) fn ctl(program: &str, args: &[&str]) -> Result<procs::Captured, Strin
 pub(super) fn service_pid(label: &str) -> Result<Option<u32>, String> {
     if is_mac() {
         let target = format!("{}/{label}", domain());
-        let out = ctl("launchctl", &["print", &target])?;
+        let out = ctl(LAUNCHCTL, &["print", &target])?;
         if !out.ok {
             return Ok(None);
         }
@@ -77,7 +80,7 @@ pub(super) fn service_pid(label: &str) -> Result<Option<u32>, String> {
     }
     let unit = unit_name(label);
     let out = ctl(
-        "systemctl",
+        SYSTEMCTL,
         &["--user", "show", "-p", "MainPID", "--value", &unit],
     )?;
     Ok(out
@@ -92,10 +95,10 @@ pub(super) fn service_pid(label: &str) -> Result<Option<u32>, String> {
 pub(super) fn is_loaded(label: &str) -> Result<bool, String> {
     if is_mac() {
         let target = format!("{}/{label}", domain());
-        return Ok(ctl("launchctl", &["print", &target])?.ok);
+        return Ok(ctl(LAUNCHCTL, &["print", &target])?.ok);
     }
     let unit = unit_name(label);
-    let out = ctl("systemctl", &["--user", "is-active", &unit])?;
+    let out = ctl(SYSTEMCTL, &["--user", "is-active", &unit])?;
     Ok(out.stdout_text().trim() == "active")
 }
 
@@ -156,10 +159,10 @@ pub(super) fn stop_wait_secs(label: &str, stop_timeout_secs: u64) -> u64 {
 pub(super) fn stop(label: &str, limit: Duration) -> Result<(), String> {
     let out = if is_mac() {
         let target = format!("{}/{label}", domain());
-        procs::run(Path::new("launchctl"), &["bootout", &target], limit)?
+        procs::run(Path::new(LAUNCHCTL), &["bootout", &target], limit)?
     } else {
         let unit = unit_name(label);
-        procs::run(Path::new("systemctl"), &["--user", "stop", &unit], limit)?
+        procs::run(Path::new(SYSTEMCTL), &["--user", "stop", &unit], limit)?
     };
     if out.ok {
         Ok(())
@@ -175,7 +178,7 @@ pub(super) fn start_queued(label: &str) -> Result<(), String> {
         return Err("launchd cannot queue a start while the job is still stopping".into());
     }
     let unit = unit_name(label);
-    let out = ctl("systemctl", &["--user", "start", "--no-block", &unit])?;
+    let out = ctl(SYSTEMCTL, &["--user", "start", "--no-block", &unit])?;
     if out.ok {
         Ok(())
     } else {
@@ -208,7 +211,7 @@ pub(super) fn start(label: &str) -> Result<(), String> {
     let out = if is_mac() {
         let plist = plist_path(label)?;
         let text = plist.to_str().ok_or("plist path is not UTF-8")?;
-        let boot = ctl("launchctl", &["bootstrap", &domain(), text])?;
+        let boot = ctl(LAUNCHCTL, &["bootstrap", &domain(), text])?;
         // A job that is loaded already makes `bootstrap` fail; the kickstart still runs it.
         if !boot.ok && !is_loaded(label)? {
             return Err(format!("the service did not load: {}", boot.stderr.trim()));
@@ -216,7 +219,7 @@ pub(super) fn start(label: &str) -> Result<(), String> {
         return kickstart(label);
     } else {
         let unit = unit_name(label);
-        ctl("systemctl", &["--user", "start", &unit])?
+        ctl(SYSTEMCTL, &["--user", "start", &unit])?
     };
     if out.ok {
         Ok(())
@@ -231,7 +234,7 @@ pub(super) fn start(label: &str) -> Result<(), String> {
 pub(super) fn kickstart(label: &str) -> Result<(), String> {
     let out = if is_mac() {
         let target = format!("{}/{label}", domain());
-        let out = ctl("launchctl", &["kickstart", &target])?;
+        let out = ctl(LAUNCHCTL, &["kickstart", &target])?;
         // A job that launchd spawned already counts as started; the verify checks it.
         if out.ok || service_pid(label)?.is_some_and(procs::alive) {
             return Ok(());
@@ -239,7 +242,7 @@ pub(super) fn kickstart(label: &str) -> Result<(), String> {
         return Err(format!("the service did not start: {}", out.stderr.trim()));
     } else {
         let unit = unit_name(label);
-        ctl("systemctl", &["--user", "start", &unit])?
+        ctl(SYSTEMCTL, &["--user", "start", &unit])?
     };
     if out.ok {
         Ok(())
@@ -346,7 +349,7 @@ pub(super) fn write_definition(label: &str, home: &Path, stop_secs: u64) -> Resu
         .map_err(|e| format!("cannot create the logs folder: {e}"))?;
     super::state::atomic_write(&path, text.as_bytes(), 0o644)?;
     if !is_mac() {
-        ctl("systemctl", &["--user", "daemon-reload"])?;
+        ctl(SYSTEMCTL, &["--user", "daemon-reload"])?;
     }
     Ok(())
 }

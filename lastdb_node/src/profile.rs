@@ -249,22 +249,40 @@ pub mod endpoints {
         pub fn explicit_from_env() -> Option<Self> {
             *EXPLICIT_ENV.get_or_init(|| {
                 let non_empty = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-                let Some(raw) = non_empty("LASTDB_ENV")
-                    .or_else(|| non_empty("ENVIRONMENT"))
-                    .or_else(|| non_empty("EXEMEM_ENV"))
-                else {
+                let Some(raw) = non_empty("LASTDB_ENV").or_else(|| non_empty("EXEMEM_ENV")) else {
                     tracing::info!(
-                        "LASTDB_ENV/ENVIRONMENT/EXEMEM_ENV not set; using pinned home env or build default ({})",
+                        "LASTDB_ENV/EXEMEM_ENV not set; using pinned home env or build default ({})",
                         Self::build_default()
                     );
                     return None;
                 };
-                Some(Self::try_from_str(raw.trim()).unwrap_or_else(|_| {
-                    tracing::error!(
-                        "LASTDB_ENV/ENVIRONMENT/EXEMEM_ENV has unknown value '{raw}', defaulting to dev"
-                    );
-                    Self::Dev
-                }))
+                match Self::try_from_str(raw.trim()) {
+                    Ok(env) => Some(env),
+                    Err(_) => {
+                        tracing::error!(
+                            "LASTDB_ENV/EXEMEM_ENV has an unrecognized value; ignoring override"
+                        );
+                        None
+                    }
+                }
+            })
+        }
+
+        /// Release-list environment for `lastdb upgrade` and `lastdb service`. Reads only
+        /// `LASTDB_ENV` (never generic `ENVIRONMENT`, `EXEMEM_ENV`, or the home cloud env)
+        /// and fails closed on any unrecognized value instead of falling back to `dev`.
+        pub fn for_upgrade() -> Result<Self, String> {
+            let Some(raw) = std::env::var("LASTDB_ENV")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+            else {
+                return Ok(Self::Prod);
+            };
+            Self::try_from_str(raw.trim()).map_err(|_| {
+                format!(
+                    "LASTDB_ENV has unrecognized value '{}'; expected 'prod' or 'dev'",
+                    raw.trim()
+                )
             })
         }
 

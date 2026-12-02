@@ -5,7 +5,6 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command as ProcessCommand;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -163,11 +162,11 @@ pub(super) fn validate_sources(source: &Path, plan: &InstallPlan) -> Result<(), 
     let source = fs::canonicalize(source).map_err(str_err)?;
     for link in &plan.links {
         plain_command_name(&link.command)?;
-        if matches!(
-            link.command.as_str(),
-            "lastdb" | "lastdbd" | "folddb" | "host-track"
-        ) {
-            return Err("app links cannot replace the primary program pair or host-track".into());
+        if super::reserved::is_reserved_command(&link.command) {
+            return Err(format!(
+                "app link '{}' uses a reserved system or LastDB command name",
+                link.command
+            ));
         }
         let path = fs::canonicalize(source.join(relative(&link.source)?)).map_err(str_err)?;
         if !path.starts_with(&source) || !path.is_file() {
@@ -287,7 +286,7 @@ pub(super) fn restore(snapshot: &[(PathBuf, Option<PathBuf>)]) -> Result<(), Str
 }
 
 fn git_ok(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = ProcessCommand::new("git")
+    let out = super::reserved::safe_git_command()
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -307,7 +306,7 @@ pub(super) fn clone_source(checkout: &Path, entry: &ListEntry) -> Result<(), Str
             entry.sha
         ));
     }
-    let mut c = ProcessCommand::new("git");
+    let mut c = super::reserved::safe_git_command();
     c.env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(std::io::stderr()))
