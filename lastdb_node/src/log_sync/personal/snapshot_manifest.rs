@@ -16,6 +16,8 @@ use fold_db::storage::disk_pack::{snapshot::DatabaseSnapshot, CAS_DIR, NODE_MARK
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+/// Supported snapshot manifest format version.
+const MANIFEST_VERSION: u32 = 1;
 /// A manifest is read whole, so a larger one is refused. It lists at most a few
 /// thousand files of about a hundred bytes each.
 pub(super) const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024;
@@ -38,6 +40,9 @@ pub(super) struct FileEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Manifest {
+    /// Format version when present; omitted on legacy v1 manifests for rollout compatibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) version: Option<u32>,
     /// Names this upload. Two manifests of equal files still differ by it.
     pub(super) upload_id: String,
     /// The files, ascending by path.
@@ -48,6 +53,14 @@ impl Manifest {
     /// The total length of the files.
     pub(super) fn bytes(&self) -> u64 {
         self.files.iter().map(|file| file.bytes).sum()
+    }
+
+    /// Check the manifest version (when present) and every listed file entry.
+    pub(super) fn validate(&self) -> Result<(), String> {
+        if let Some(version) = self.version.filter(|&version| version != MANIFEST_VERSION) {
+            return Err(format!("unsupported snapshot manifest version {version}"));
+        }
+        validate(&self.files)
     }
 }
 
@@ -77,7 +90,7 @@ pub(super) fn inventory(cut: &DatabaseSnapshot) -> Result<Vec<FileEntry>, String
 }
 
 /// Refuse a file list that is not exactly the native files of a store.
-pub(super) fn validate(files: &[FileEntry]) -> Result<(), String> {
+fn validate(files: &[FileEntry]) -> Result<(), String> {
     if files.len() > MAX_FILES {
         return Err("a snapshot lists too many files".into());
     }

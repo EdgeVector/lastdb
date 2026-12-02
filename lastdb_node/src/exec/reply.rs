@@ -12,7 +12,7 @@ use crate::host::owned::OwnedError;
 use crate::lastdb_uds::uds_http::UdsResponse;
 
 /// The app API code of a write refused by a prepare-stop hold.
-pub(in crate::exec) const UPGRADING_CODE: &str = "upgrading";
+const UPGRADING_CODE: &str = "upgrading";
 /// The app API code of a write to a joined shared database whose birth has not
 /// arrived from the relay yet.
 pub(in crate::exec) const BIRTH_PENDING_CODE: &str = "birth_pending";
@@ -125,7 +125,7 @@ impl HostError {
     pub(in crate::exec) fn upgrading() -> Self {
         Self::structured(
             503,
-            "upgrading",
+            "the node is upgrading; retry",
             json!({
                 "error": "upgrading",
                 "retry_after_ms": crate::prepare_stop::RETRY_AFTER_MS,
@@ -167,11 +167,6 @@ impl HostError {
     /// as they were; the code says it is the schema, not a database or a file, that is absent.
     pub(in crate::exec) fn schema_absent(message: impl Into<String>) -> Self {
         Self::new(404, message).with_code(SCHEMA_ABSENT_CODE)
-    }
-
-    /// The body that a refusal carries as it is, when it has one.
-    pub(in crate::exec) fn structured_body(&self) -> Option<&Value> {
-        self.structured_body.as_deref()
     }
 
     pub(in crate::exec) fn internal(message: impl Into<String>) -> Self {
