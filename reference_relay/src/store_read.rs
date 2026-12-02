@@ -80,10 +80,10 @@ impl Store {
                         Ok(bytes) => (key, bytes),
                         // A trim removed it after the listing.
                         Err(err) if err.kind() == ErrorKind::NotFound => break,
-                        Err(_) => return Err(ApiError::invalid("data_dir")),
+                        Err(_) => return Err(ApiError::unavailable("data_dir")),
                     }
                 }
-                Err(_) => return Err(ApiError::invalid("data_dir")),
+                Err(_) => return Err(ApiError::unavailable("data_dir")),
             };
             let item: Value =
                 serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid("entries"))?;
@@ -144,18 +144,18 @@ impl Store {
         let mut rd = match fs::read_dir(&dir).await {
             Ok(rd) => rd,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(_) => return Err(ApiError::invalid("writer_key")),
+            Err(_) => return Err(ApiError::unavailable("data_dir")),
         };
         let mut devices = Vec::new();
         while let Some(ent) = rd
             .next_entry()
             .await
-            .map_err(|_| ApiError::invalid("writer_key"))?
+            .map_err(|_| ApiError::unavailable("data_dir"))?
         {
             if !ent
                 .file_type()
                 .await
-                .map_err(|_| ApiError::invalid("writer_key"))?
+                .map_err(|_| ApiError::unavailable("data_dir"))?
                 .is_dir()
             {
                 continue;
@@ -177,13 +177,13 @@ pub(crate) async fn stored_keys(dir: &std::path::Path, min: u64) -> ApiResult<Ve
     let mut rd = match fs::read_dir(dir).await {
         Ok(rd) => rd,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err(ApiError::invalid("data_dir")),
+        Err(_) => return Err(ApiError::unavailable("data_dir")),
     };
     let mut keys = Vec::new();
     while let Some(ent) = rd
         .next_entry()
         .await
-        .map_err(|_| ApiError::invalid("data_dir"))?
+        .map_err(|_| ApiError::unavailable("data_dir"))?
     {
         let key = ent
             .file_name()
@@ -196,15 +196,6 @@ pub(crate) async fn stored_keys(dir: &std::path::Path, min: u64) -> ApiResult<Ve
     }
     keys.sort_unstable();
     Ok(keys)
-}
-
-pub(crate) fn read_limit(limit: Option<u32>) -> ApiResult<usize> {
-    match limit {
-        None => Ok(MAX_BATCH),
-        Some(0) => Err(ApiError::invalid("limit")),
-        Some(n) if u64::from(n) > MAX_BATCH as u64 => Err(ApiError::batch_too_large("limit")),
-        Some(n) => Ok(n as usize),
-    }
 }
 
 pub(crate) enum ReadPosition {
@@ -224,7 +215,10 @@ pub(crate) enum ReadPosition {
 
 pub(crate) fn read_position(req: &LogReadRequest) -> ApiResult<ReadPosition> {
     if let Some(cursor) = req.cursor.as_deref() {
-        if cursor.is_empty() || cursor.len() > 256 || req.from_seq.is_some() {
+        if cursor.is_empty()
+            || cursor.len() > relay_protocol::CURSOR_MAX_LEN
+            || req.from_seq.is_some()
+        {
             return Err(ApiError::invalid("cursor"));
         }
         let parsed = parse_cursor(cursor)?;

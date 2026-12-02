@@ -55,7 +55,7 @@ use trim::log_trim;
 /// (`docs/designs/relay-protocol.md`, "Sizes"), and this relay holds both to it so a node that
 /// works here works there. Blob bodies are not buffered and not bound by it; each upload is bound
 /// by the size its `blob.put` begin declared.
-pub(crate) const PLATFORM_PAYLOAD_MAX_BYTES: usize = 6 * 1024 * 1024;
+pub(crate) use relay_protocol::PLATFORM_PAYLOAD_MAX_BYTES;
 
 #[derive(Parser, Debug)]
 #[command(name = "reference_relay")]
@@ -73,8 +73,7 @@ struct Cli {
     /// `ROUTE=FIELD`, for example `log/streams=provider.dynamo.conflict`: answer the first request
     /// of that route with HTTP 429 `rate_limited` and that field, as the Exemem relay does when a
     /// transaction collides (`quota.bytes` for a quota refusal). Later requests are served. May be
-    /// repeated. With this option the relay also refuses a nonce it has seen, as Exemem does. Only
-    /// the retry proof uses it.
+    /// repeated. Only the retry proof uses it.
     #[arg(long, value_name = "ROUTE=FIELD")]
     refuse_first: Vec<String>,
     /// Read an upload body at most this many bytes a second (a slow uplink). Only the proof uses it.
@@ -192,7 +191,8 @@ async fn serve(cli: Cli, announce_file: bool) -> Result<(), String> {
         downloads_seen: std::sync::atomic::AtomicU64::new(0),
         download_ignore_range: cli.download_ignore_range,
     });
-    let mut app = Router::new()
+    let refusals = refusal::Refusals::parse(&cli.refuse_first)?;
+    let app = Router::new()
         .route(
             Route::LogAppend.path(),
             post(log_append).layer(middleware::from_fn(run_detached)),
@@ -222,11 +222,11 @@ async fn serve(cli: Cli, announce_file: bool) -> Result<(), String> {
             &format!("{BLOB_BYTES_PATH}/{{database_id}}/{{sha256}}"),
             get(blob_bytes),
         )
-        .layer(DefaultBodyLimit::max(PLATFORM_PAYLOAD_MAX_BYTES));
-    if let Some(refusals) = refusal::Refusals::parse(&cli.refuse_first)? {
-        app = app.layer(middleware::from_fn_with_state(refusals, refusal::refuse));
-    }
-    let app = app
+        .layer(DefaultBodyLimit::max(PLATFORM_PAYLOAD_MAX_BYTES))
+        .layer(middleware::from_fn_with_state(
+            refusals,
+            refusal::auth_and_refuse,
+        ))
         .layer(middleware::from_fn_with_state(announced, announce_revision))
         .layer(middleware::from_fn(request_log::log_request))
         .with_state(state);
@@ -243,9 +243,9 @@ async fn serve(cli: Cli, announce_file: bool) -> Result<(), String> {
 /// its connection that way. The spawned task finishes the handler, and its answer is dropped
 /// when nobody waits for it any more.
 async fn run_detached(request: Request, next: Next) -> Response {
-    tokio::spawn(next.run(request))
-        .await
-        .unwrap_or_else(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    tokio::spawn(next.run(request)).await.unwrap_or_else(|_| {
+        error::ApiError::unavailable(relay_protocol::error_fields::STORAGE).into_response()
+    })
 }
 
 /// Every answer of a protocol route, a refusal included, names the contract revision this relay

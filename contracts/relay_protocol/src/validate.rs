@@ -1,0 +1,166 @@
+//! Pure request form validators shared by relays.
+
+use crate::{
+    error_fields, is_hex64, BlobGetRequest, BlobListRequest, BlobPutRequest, BlobPutStage,
+    LogReadRequest, LogStreamsRequest, LogTrimRequest, Refusal, CURSOR_MAX_LEN, MAX_BATCH,
+};
+
+impl LogReadRequest {
+    /// Validate `limit` and return the effective page size (`1..=MAX_BATCH`).
+    ///
+    /// # Errors
+    ///
+    /// - 400 `invalid_request` (field `limit`) when `limit == Some(0)`
+    /// - 400 `batch_too_large` (field `limit`) when `limit > MAX_BATCH`
+    pub fn check_limit(&self) -> Result<usize, Refusal> {
+        match self.limit {
+            None => Ok(MAX_BATCH),
+            Some(0) => Err(Refusal::invalid(error_fields::LIMIT)),
+            Some(n) if u64::from(n) > MAX_BATCH as u64 => {
+                Err(Refusal::batch_too_large(error_fields::LIMIT))
+            }
+            Some(n) => Ok(n as usize),
+        }
+    }
+
+    /// Validate the relay-independent fields of a `log.read` request (everything except opaque
+    /// cursor decoding and `limit`).
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 `invalid_request` naming the offending field.
+    pub fn check_form(&self) -> Result<(), Refusal> {
+        if !is_hex64(&self.database_id) {
+            return Err(Refusal::invalid(error_fields::DATABASE_ID));
+        }
+        if let Some(cursor) = self.cursor.as_deref() {
+            if cursor.is_empty() || cursor.len() > CURSOR_MAX_LEN || self.from_seq.is_some() {
+                return Err(Refusal::invalid(error_fields::CURSOR));
+            }
+            if self.writer_key.as_deref().is_some_and(|k| !is_hex64(k)) {
+                return Err(Refusal::invalid(error_fields::WRITER_KEY));
+            }
+            if self.device_id.as_deref().is_some_and(|d| !is_hex64(d)) {
+                return Err(Refusal::invalid(error_fields::DEVICE_ID));
+            }
+            return Ok(());
+        }
+        if self.from_seq == Some(0) {
+            return Err(Refusal::invalid(error_fields::FROM_SEQ));
+        }
+        let Some(writer_key) = self.writer_key.as_deref() else {
+            return Err(Refusal::invalid(error_fields::WRITER_KEY));
+        };
+        if !is_hex64(writer_key) {
+            return Err(Refusal::invalid(error_fields::WRITER_KEY));
+        }
+        if self.device_id.as_deref().is_some_and(|d| !is_hex64(d)) {
+            return Err(Refusal::invalid(error_fields::DEVICE_ID));
+        }
+        Ok(())
+    }
+
+    /// Validate both form and limit of a `log.read` request.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first refusal from [`Self::check_form`] or [`Self::check_limit`].
+    pub fn check(&self) -> Result<usize, Refusal> {
+        self.check_form()?;
+        self.check_limit()
+    }
+}
+
+impl LogStreamsRequest {
+    /// Validate `database_id` and optional `writer_key`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 `invalid_request` naming `database_id` or `writer_key`.
+    pub fn check(&self) -> Result<(), Refusal> {
+        if !is_hex64(&self.database_id) {
+            return Err(Refusal::invalid(error_fields::DATABASE_ID));
+        }
+        if self.writer_key.as_deref().is_some_and(|k| !is_hex64(k)) {
+            return Err(Refusal::invalid(error_fields::WRITER_KEY));
+        }
+        Ok(())
+    }
+}
+
+impl LogTrimRequest {
+    /// Validate `database_id`, `device_id`, and `writer_seq >= 1`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 `invalid_request` naming `database_id`, `device_id`, or `writer_seq`.
+    pub fn check(&self) -> Result<(), Refusal> {
+        if !is_hex64(&self.database_id) {
+            return Err(Refusal::invalid(error_fields::DATABASE_ID));
+        }
+        if !is_hex64(&self.device_id) {
+            return Err(Refusal::invalid(error_fields::DEVICE_ID));
+        }
+        if self.writer_seq == 0 {
+            return Err(Refusal::invalid(error_fields::WRITER_SEQ));
+        }
+        Ok(())
+    }
+}
+
+impl BlobPutRequest {
+    /// Validate `database_id`, `sha256`, `bytes > 0`, and (on `Begin`) `max_blob_bytes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 `invalid_request` naming `database_id`, `sha256`, or `bytes`.
+    pub fn check(&self, max_blob_bytes: Option<u64>) -> Result<(), Refusal> {
+        if !is_hex64(&self.database_id) {
+            return Err(Refusal::invalid(error_fields::DATABASE_ID));
+        }
+        if !is_hex64(&self.sha256) {
+            return Err(Refusal::invalid(error_fields::SHA256));
+        }
+        if self.bytes == 0
+            || (self.stage == BlobPutStage::Begin
+                && max_blob_bytes.is_some_and(|limit| self.bytes > limit))
+        {
+            return Err(Refusal::invalid(error_fields::BYTES));
+        }
+        Ok(())
+    }
+}
+
+impl BlobGetRequest {
+    /// Validate `database_id` and `sha256`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 `invalid_request` naming `database_id` or `sha256`.
+    pub fn check(&self) -> Result<(), Refusal> {
+        if !is_hex64(&self.database_id) {
+            return Err(Refusal::invalid(error_fields::DATABASE_ID));
+        }
+        if !is_hex64(&self.sha256) {
+            return Err(Refusal::invalid(error_fields::SHA256));
+        }
+        Ok(())
+    }
+}
+
+impl BlobListRequest {
+    /// Validate `database_id` and optional `after` cursor digest.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 `invalid_request` naming `database_id` or `after`.
+    pub fn check(&self) -> Result<(), Refusal> {
+        if !is_hex64(&self.database_id) {
+            return Err(Refusal::invalid(error_fields::DATABASE_ID));
+        }
+        if self.after.as_deref().is_some_and(|a| !is_hex64(a)) {
+            return Err(Refusal::invalid(error_fields::AFTER));
+        }
+        Ok(())
+    }
+}

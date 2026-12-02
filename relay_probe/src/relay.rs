@@ -6,27 +6,25 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use app_identity_crypto::{hex_lower, sign, SigningKey};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine as _;
+use app_identity_crypto::SigningKey;
 use bytes::Bytes;
 use mutation_log::{DatabaseId, DeviceId, SignedEntry};
 use relay_protocol::{
-    headers, BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutRequest, BlobPutStage,
-    Endpoint, LogAppend, LogAppendRequest, LogRead, LogReadRequest, LogStreams, LogStreamsRequest,
-    LogTrim, LogTrimAnswer, LogTrimRequest, ReadItem,
+    sign_request_headers, BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutRequest,
+    BlobPutStage, Endpoint, LogAppend, LogAppendRequest, LogRead, LogReadRequest, LogStreams,
+    LogStreamsRequest, LogTrim, LogTrimAnswer, LogTrimRequest, ReadItem, SignInput, MAX_BATCH,
+    MAX_BATCH_U32,
 };
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use crate::identity::{nonce_hex, now_ms, Actor};
 use crate::transfer;
 pub use crate::transfer::{BlobGetTiming, BlobPutTiming};
 
 const ATTEMPTS: u32 = 4;
-const APPEND_BATCH: usize = 90;
+const APPEND_BATCH: usize = MAX_BATCH;
 /// Largest `log.read` page the relay protocol allows.
-pub const READ_LIMIT: u32 = 90;
+pub const READ_LIMIT: u32 = MAX_BATCH_U32;
 
 /// Shared HTTP client for relay calls. Presigned transfers use [`relay_transfer`] clients.
 pub fn http_client() -> Result<reqwest::Client, String> {
@@ -49,7 +47,7 @@ struct Failure {
 /// Signed relay client for one `(node_key, device_id)` caller and one database.
 #[derive(Clone)]
 pub struct RelayClient {
-    base: String,
+    pub(crate) base: String,
     pub(crate) http: reqwest::Client,
     signing_key: SigningKey,
     node_key_hex: String,
@@ -259,8 +257,15 @@ impl RelayClient {
             ));
         }
         let download_started = Instant::now();
-        let attempts =
-            transfer::download_file(&meta.url, &meta.headers, sha256, expect_size, dest).await?;
+        let attempts = transfer::download_file(
+            &self.base,
+            &meta.url,
+            &meta.headers,
+            sha256,
+            expect_size,
+            dest,
+        )
+        .await?;
         Ok(BlobGetTiming {
             get_seconds,
             download_seconds: download_started.elapsed().as_secs_f64(),
@@ -344,28 +349,19 @@ impl RelayClient {
 
     /// [`relay_protocol::signed_message`] signed by this client's node key.
     fn sign_headers(&self, path: &str, raw: &[u8]) -> [(&'static str, String); 8] {
-        let issued_at = (now_ms() / 1000).to_string();
         let nonce = nonce_hex();
-        let body_hash = hex_lower(&Sha256::digest(raw));
-        let message = relay_protocol::signed_message(
-            path,
-            &self.node_key_hex,
-            &self.database_hex,
-            &body_hash,
-            &issued_at,
-            &nonce,
-        );
-        let signature = URL_SAFE_NO_PAD.encode(sign(&self.signing_key, message.as_bytes()));
-        [
-            (headers::PROTOCOL, relay_protocol::PROTOCOL.to_owned()),
-            (headers::NODE_KEY, self.node_key_hex.clone()),
-            (headers::DATABASE_ID, self.database_hex.clone()),
-            (headers::DEVICE_ID, self.device_hex.clone()),
-            (headers::ISSUED_AT, issued_at),
-            (headers::NONCE, nonce),
-            (headers::SIGNATURE, signature),
-            ("content-type", "application/json".to_owned()),
-        ]
+        sign_request_headers(
+            &self.signing_key,
+            &SignInput {
+                node_key: &self.node_key_hex,
+                device_id: &self.device_hex,
+                database_id: &self.database_hex,
+                path,
+                body: raw,
+                issued_at_secs: now_ms() / 1000,
+                nonce: &nonce,
+            },
+        )
     }
 }
 

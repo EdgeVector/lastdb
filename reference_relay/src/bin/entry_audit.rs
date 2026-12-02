@@ -215,12 +215,24 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
 /// The item must be stored at its last seq, and the blob must hold exactly `first_seq..=last_seq`
 /// with the last entry hashing to `last_hash`. A problem names the item.
 fn expand_segment(data_dir: &Path, key: u64, segment: &Value) -> Result<Vec<(u64, Value)>, String> {
-    let (Some(first), Some(last), Some(sha256), Some(last_hash)) = (
+    let (
+        Some(node_key),
+        Some(device_id),
+        Some(first),
+        Some(last),
+        Some(sha256),
+        Some(last_hash),
+        Some(byte_len),
+    ) = (
+        segment["node_key"].as_str(),
+        segment["device_id"].as_str(),
         segment["first_seq"].as_u64(),
         segment["last_seq"].as_u64(),
         segment["sha256"].as_str(),
         segment["last_hash"].as_str(),
-    ) else {
+        segment["bytes"].as_u64(),
+    )
+    else {
         return Err(format!("the segment item at {key} lacks a field"));
     };
     if last != key || first == 0 || first > last {
@@ -228,40 +240,28 @@ fn expand_segment(data_dir: &Path, key: u64, segment: &Value) -> Result<Vec<(u64
     }
     let bytes = std::fs::read(data_dir.join("blobs").join(sha256))
         .map_err(|error| format!("the segment blob {sha256} of item {key}: {error}"))?;
-    if segment["bytes"].as_u64() != Some(bytes.len() as u64) {
-        return Err(format!(
-            "the segment blob {sha256} of item {key} has another length"
-        ));
-    }
-    let mut held = Vec::new();
-    for line in bytes
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-    {
-        let value: Value = serde_json::from_slice(line)
-            .map_err(|error| format!("an entry of segment {key} does not parse: {error}"))?;
-        let seq = value["writer_seq"]
-            .as_u64()
-            .ok_or_else(|| format!("an entry of segment {key} has no writer_seq"))?;
-        held.push((seq, value));
-    }
-    let seqs: Vec<u64> = held.iter().map(|(seq, _)| *seq).collect();
-    if seqs != (first..=last).collect::<Vec<u64>>() {
-        return Err(format!(
-            "segment {key} holds other entries than {first}..={last}"
-        ));
-    }
-    let hash = held
-        .last()
-        .and_then(|(_, value)| serde_json::from_value::<SignedEntry>(value.clone()).ok())
-        .and_then(|signed| entry_hash(&signed).ok())
-        .map(|hash| hash.to_hex());
-    if hash.as_deref() != Some(last_hash) {
-        return Err(format!(
-            "the last entry of segment {key} does not hash to its last_hash"
-        ));
-    }
-    Ok(held)
+    let seg_ref = relay_protocol::SegmentRef {
+        node_key: node_key.to_owned(),
+        device_id: device_id.to_owned(),
+        first_seq: first,
+        last_seq: last,
+        last_hash: last_hash.to_owned(),
+        sha256: sha256.to_owned(),
+        bytes: byte_len,
+        url: String::new(),
+        headers: std::collections::BTreeMap::new(),
+        expires_at_ms: 0,
+    };
+    let entries = relay_protocol::decode_segment(&seg_ref, &bytes)?;
+    entries
+        .into_iter()
+        .map(|entry| {
+            let seq = entry.header().writer_seq;
+            let value = serde_json::to_value(&entry)
+                .map_err(|error| format!("segment {key} entry encode: {error}"))?;
+            Ok((seq, value))
+        })
+        .collect()
 }
 
 fn floor_of(value: &Value) -> Result<Option<(u64, String)>, String> {

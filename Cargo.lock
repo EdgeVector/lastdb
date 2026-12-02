@@ -1890,7 +1890,6 @@ name = "relay_probe"
 version = "0.1.0"
 dependencies = [
  "app_identity_crypto",
- "base64",
  "bytes",
  "clap",
  "futures",
@@ -1908,10 +1907,14 @@ dependencies = [
 name = "relay_protocol"
 version = "0.1.0"
 dependencies = [
+ "app_identity_crypto",
+ "base64",
  "mutation_log",
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
+ "url",
 ]
 
 [[package]]
@@ -1920,6 +1923,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "rand 0.8.8",
+ "relay_protocol",
  "reqwest 0.12.28",
  "sha2",
  "tokio",

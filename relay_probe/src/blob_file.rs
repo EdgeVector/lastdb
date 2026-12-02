@@ -29,12 +29,14 @@ impl RelayClient {
             .await?;
         let upload = begin.upload.ok_or("blob.put begin has no upload.url")?;
         let url = upload.url;
+        relay_transfer::validate_presigned_url(&self.base, &url)?;
         let headers: Vec<(String, String)> = upload
             .headers
             .into_iter()
             .filter(|(name, _)| !name.eq_ignore_ascii_case("content-length"))
             .collect();
-        let is_checksum = |name: &str| name.eq_ignore_ascii_case("x-amz-checksum-sha256");
+        let is_checksum =
+            |name: &str| name.eq_ignore_ascii_case(relay_protocol::CHECKSUM_SHA256_HEADER);
         let checksum = headers
             .iter()
             .find(|(name, _)| is_checksum(name))

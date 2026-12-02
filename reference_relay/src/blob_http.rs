@@ -43,7 +43,7 @@ pub(crate) async fn blob_upload(
 ) -> ApiResult<StatusCode> {
     presign::check_put(&state.secret, &database_id, &token, q.e, &q.s, now_ms())?;
     let checksum = headers
-        .get("x-amz-checksum-sha256")
+        .get(relay_protocol::CHECKSUM_SHA256_HEADER)
         .and_then(|value| value.to_str().ok());
     let large = headers
         .get(header::CONTENT_LENGTH)

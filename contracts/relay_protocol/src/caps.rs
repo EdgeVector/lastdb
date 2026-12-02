@@ -1,0 +1,72 @@
+//! Protocol caps, bounds, and object-store checksum header helpers.
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+
+use crate::decode_hex32;
+
+/// Lowest protocol version served under `/relay/v1/`.
+pub const MINIMUM_PROTOCOL_VERSION: u32 = 1;
+
+/// Maximum clock skew accepted on `X-LastDB-Issued-At`, in seconds.
+pub const SKEW_SECS: u64 = 60;
+
+/// Minimum retention window for seen request nonces (`2 * SKEW_SECS`), in seconds.
+pub const NONCE_RETENTION_SECS: u64 = SKEW_SECS * 2;
+
+/// Maximum entries in one `log.append` batch or one `log.read` page.
+pub const MAX_BATCH: usize = 90;
+
+/// [`MAX_BATCH`] as `u32`, for `LogReadRequest::limit` and spool paging.
+pub const MAX_BATCH_U32: u32 = 90;
+
+/// Maximum committed blobs returned by one `blob.list` page.
+pub const LIST_PAGE: usize = 1_000;
+
+/// Platform payload cap for any `/relay/v1/*` JSON request or response body (6 MiB).
+pub const PLATFORM_PAYLOAD_MAX_BYTES: usize = 6 * 1024 * 1024;
+
+/// Maximum uncompressed byte budget for one outgoing log-segment batch (2 MiB).
+pub const BATCH_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Maximum byte length of a `log.read` cursor token.
+pub const CURSOR_MAX_LEN: usize = 256;
+
+/// Maximum byte length of a single log segment blob accepted on read (16 MiB).
+pub const MAX_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The most stream heads one `blob.drop` may name, the snapshot stream not counted.
+pub const MAX_DROP_HEADS: usize = 32;
+
+/// The most digests one `blob.drop` may name.
+pub const MAX_DROP_DIGESTS: usize = 25;
+
+/// Maximum number of relay-supplied headers on a presigned upload or download.
+pub const MAX_PRESIGNED_HEADERS: usize = 32;
+
+/// Maximum byte length of one presigned header name.
+pub const MAX_HEADER_NAME_BYTES: usize = 128;
+
+/// Maximum byte length of one presigned header value.
+pub const MAX_HEADER_VALUE_BYTES: usize = 1024;
+
+/// Presigned upload header enforcing the SHA-256 digest of the uploaded object.
+pub const CHECKSUM_SHA256_HEADER: &str = "x-amz-checksum-sha256";
+
+/// Supported snapshot manifest format version.
+pub const MANIFEST_VERSION: u32 = 1;
+
+/// Maximum byte length of a snapshot manifest blob read into memory (16 MiB).
+pub const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// Maximum number of files listed by one snapshot manifest.
+pub const MAX_MANIFEST_FILES: usize = 4096;
+
+/// Compute the `x-amz-checksum-sha256` header value (standard padded base64 of the 32 digest
+/// bytes) for a 64-character lowercase hex SHA-256 digest. Returns `None` if `sha256_hex` is not
+/// 64 lowercase hex characters.
+#[must_use]
+pub fn checksum_sha256_header(sha256_hex: &str) -> Option<String> {
+    let raw = decode_hex32(sha256_hex)?;
+    Some(STANDARD.encode(raw))
+}
