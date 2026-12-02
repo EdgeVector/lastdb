@@ -974,7 +974,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: EdgeVector/people
-          ref: d55837f1d57200652412062da96db459bf36f432
+          ref: bb3a01458775ad4dffea9e2a5ff0cfd564fc8dbe
           path: people-preset
           persist-credentials: false
       - name: A developer Org on the ExeMem DEV relay (lastdb dev up --env dev)
