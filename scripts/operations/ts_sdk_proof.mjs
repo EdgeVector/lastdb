@@ -47,11 +47,13 @@ const rec = point.records[0];
 assert.equal(rec.revision, rev1);
 assert.deepEqual(rec.record, { id: 'a', state: 'open', n: 1 });
 assert.ok(rec.inline_file !== null);
+assert.equal(rec.inline_file.name, 'thumb.bin');
+assert.equal(rec.inline_file.media_type, 'application/octet-stream');
 assert.equal(
-  Buffer.from(rec.inline_file.bytes_b64, 'base64').toString('utf8'),
+  Buffer.from(rec.inline_file.data, 'base64').toString('utf8'),
   readFileSync(inlinePath, 'utf8'),
 );
-ok('read point returns record and inline_file bytes_b64');
+ok('read point returns record and inline_file base64 data');
 
 const [keysOnly] = await owner.read([{ schema, keys_only: true }]);
 assert.ok('keys' in keysOnly && !('records' in keysOnly));
@@ -91,6 +93,7 @@ const replaced = await owner.write([
   },
 ]);
 assert.equal(replaced.status, 'applied');
+const rev2 = replaced.revisions[0];
 ok('replace at read revision succeeds');
 
 let viaPage;
@@ -126,3 +129,11 @@ assert.ok('records' in appRead && appRead.records.length === 1);
 const [deniedRead] = await appClient.read([{ schema: deniedSchema, key: { hash: 'a' } }]);
 assert.ok('error' in deniedRead && deniedRead.error.code === 'permission_denied');
 ok('app socket forwards options.appId as X-LastDB-App and enforces grant isolation');
+
+const deleted = await owner.write([
+  { schema, op: 'delete', key: { hash: 'a' }, revision: rev2 },
+]);
+assert.equal(deleted.status, 'applied');
+const [afterDelete] = await owner.read([{ schema, key: { hash: 'a' } }]);
+assert.ok('records' in afterDelete && afterDelete.records.length === 0);
+ok('delete at read revision removes record');
