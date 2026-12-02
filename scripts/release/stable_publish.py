@@ -13,7 +13,8 @@ import re
 import time
 
 from nightly_package import TARGETS, digest, document, validate_bundle
-from nightly_plan import _capture, wait_gates
+from nightly_gates import wait_gates
+from nightly_plan import _capture
 from stable_plan import APPS, TAP, TARGET, api, load
 
 # The formulas are written whole from these templates, so the tap never keeps a

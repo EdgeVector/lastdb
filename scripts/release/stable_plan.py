@@ -19,7 +19,8 @@ import tempfile
 import time
 
 from nightly_package import write_json
-from nightly_plan import RELEASE_GATE_WAIT_SECONDS, _capture, choose_source, wait_gates
+from nightly_gates import RELEASE_GATE_WAIT_SECONDS, choose_source, wait_gates
+from nightly_plan import _capture
 from stable_place import place_manifest_schemas
 from stable_plan_apps import (
     APPS,

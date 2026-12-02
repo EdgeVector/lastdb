@@ -10,7 +10,7 @@ says to dispatch again, which starts a run on the new main tip.
 
 ## How a gate is classified
 
-`scripts/release/nightly_plan.py` (`classify_gate`, used by both releases) reads, for the exact commit, the
+`scripts/release/nightly_gates.py` (`classify_gate`, used by both releases) reads, for the exact commit, the
 newest check run of each gate name and the newest workflow run of the workflow that produces it.
 
 | State | Meaning | Wait |
