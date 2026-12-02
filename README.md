@@ -164,7 +164,7 @@ From the workspace root:
 # release-shaped binaries (what Homebrew ships)
 cargo build --release -p lastdb_node --bin lastdb --bin lastdbd
 
-# point a throwaway home — never use Tom's live ~/.lastdb as a first proof surface
+# point at a throwaway home instead of your primary ~/.lastdb
 export LASTDB_HOME="$(mktemp -d /tmp/lastdb-dev-XXXXXX)"
 ./target/release/lastdbd
 # in another shell:
@@ -186,15 +186,19 @@ Use `lastdb --help` to see the commands in the installed release.
 
 | Command | Use |
 |---|---|
+| `setup` | Start or reuse your local database and optionally install a signed registry app. |
 | `status` | Check whether the daemon is reachable and inspect its health. |
-| `schema` | Inspect an installed schema and its keys. |
-| `get` | Read an exact record. Add `--hydrate FILE` to save its verified file. |
-| `get-keys` | Page through keys or list named alternate keys under a hash. |
-| `mutate` | Submit a conditional write and supply the record’s file when needed. |
-| `app` | Browse the signed registry and manage apps. |
-| `backup` | Configure backup and restore an accepted recovery point. |
-| `share` | Export contacts and manage invitations on a named database. |
-| `db` | List the local database and accepted shares. |
+| `ops` | Show completed request counts and latency by caller and schema (`--since` reads history). |
+| `get` | Read an exact record. Add `--hydrate DIR` to write its verified file into an existing folder. |
+| `get-keys` | Page through primary keys or list keys under a hash. |
+| `mutate` | Submit a conditional write (`--request-file`) and link the record's file when needed. |
+| `app` | Browse the signed registry and install, upgrade, inspect, or remove apps. |
+| `cloud` | Connect to LastDB Cloud, manage snapshots/reclaim/restore, billing, and developer keys (`backup` alias kept). |
+| `share` | Export contacts and manage grants and share links on any database. |
+| `db` | Create and list databases on this node. |
+| `upgrade` | Safely upgrade the installed LastDB release with verification and automatic rollback. |
+| `service` | Install or take over the macOS LaunchAgent service for `lastdbd`. |
+| `dev` | Run isolated local developer nodes and a loopback relay (`--preset single\|org`). |
 | `admin` | Diagnose or maintain a home. |
 
 Name a file by path in the same `mutate --request-file` operation as the record.
@@ -306,11 +310,6 @@ sweeps now). See the
 [signed log on the local machinery](docs/designs/signed-log-on-local-machinery.md),
 [cloud API](docs/designs/cloud-api.md) and
 [relay protocol](docs/designs/relay-protocol.md).
-
-Never restart Tom's primary `lastdbd` / brain from agent work. Never use
-the live `~/.lastdb` home as the first place a candidate binary is proven —
-use a fresh empty home with synthetic data (`lastdb-safe-upgrade --probe-only` /
-smoke helpers). Never copy `~/.lastdb`.
 
 ### Schema service deploys
 
