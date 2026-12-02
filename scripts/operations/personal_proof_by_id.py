@@ -162,7 +162,8 @@ def prove_restore_by_id(args):
             until_ms=int(time.time() * 1000) + HOUR_MS)
         wait("the grant of the reader to be acknowledged", uploaded(y, shared))
         act(r, action="accept", link=link, name="by-id-circle")
-        wait("R to read the records of the restored database", lambda: reads(r, shared, expected[shared]))
+        # Y wrote one record after the loss, so what R must read is what Y holds now.
+        wait("R to read the records of the restored database", lambda: reads(r, shared, y.records(SHARED, shared)))
         refused_restore(a, phrase, root / "refused-home", secrets.token_hex(32))
         print(f"24. one restore call named the default database and a shared one: Y installed both snapshots, "
               f"replayed {sorted(one['replayed'] for one in found.values())} tail entries, holds every record of both, "
