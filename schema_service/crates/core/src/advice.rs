@@ -110,10 +110,70 @@ fn members<'a>(
         .flatten()
 }
 
+fn draft_from_field_objects(
+    object: &serde_json::Map<String, Value>,
+    field_map: &serde_json::Map<String, Value>,
+) -> Result<Draft, String> {
+    if let Some(key) = object.keys().find(|key| key.starts_with("field_")) {
+        return Err(format!(
+            "schema uses the field object form and also sets '{key}'; write each field once, or keep the older field list and field_* maps"
+        ));
+    }
+    if field_map.len() > MAX_ADVICE_FIELDS {
+        return Err(format!(
+            "schema has {} fields; advice reads at most {MAX_ADVICE_FIELDS}",
+            field_map.len()
+        ));
+    }
+    let mut fields: Vec<String> = field_map.keys().cloned().collect();
+    fields.sort_unstable();
+    let mut types = HashMap::new();
+    let mut descriptions = HashMap::new();
+    let mut versions = HashMap::new();
+    let mut classified = BTreeSet::new();
+    for name in &fields {
+        let Some(spec) = field_map.get(name).and_then(Value::as_object) else {
+            continue;
+        };
+        if let Some(kind) = spec
+            .get("type")
+            .and_then(|value| serde_json::from_value::<FieldValueType>(value.clone()).ok())
+        {
+            types.insert(name.clone(), kind);
+        }
+        if let Some(text) = spec.get("description").and_then(Value::as_str) {
+            descriptions.insert(name.clone(), text.to_string());
+        }
+        if let Some(version) = spec
+            .get("version")
+            .and_then(Value::as_u64)
+            .and_then(|version| u32::try_from(version).ok())
+        {
+            versions.insert(name.clone(), version);
+        }
+        if spec
+            .get("classifications")
+            .is_some_and(|value| !value.is_null())
+        {
+            classified.insert(name.clone());
+        }
+    }
+    Ok(Draft {
+        fields,
+        types,
+        descriptions,
+        versions,
+        classified,
+    })
+}
+
 fn draft(schema: &Value) -> Result<Draft, String> {
     let object = schema
         .as_object()
         .ok_or("schema must be a JSON object, one entry of lastdb-app.json schemas")?;
+    if let Some(field_map) = object.get("fields").and_then(Value::as_object) {
+        return draft_from_field_objects(object, field_map);
+    }
     let fields: Vec<String> = object
         .get("fields")
         .and_then(Value::as_array)

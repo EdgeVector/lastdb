@@ -179,11 +179,12 @@ async fn apply(
     let commit = async {
         for (index, item) in items.iter_mut().enumerate() {
             require_exact_name(host, &item.schema).map_err(|error| error.at(index))?;
-            if let Some(canonical) =
-                resolve_schema_name(host, &item.schema).map_err(|error| error.at(index))?
-            {
-                item.schema = canonical;
-            }
+            item.schema = resolve_schema_name(host, &item.schema)
+                .map_err(|error| error.at(index))?
+                .ok_or_else(|| {
+                    HostError::schema_absent(format!("no schema is named {}", item.schema))
+                        .at(index)
+                })?;
         }
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
