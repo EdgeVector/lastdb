@@ -10,7 +10,7 @@ use super::*;
 use crate::dev::{CheckPhase, InstallArgs};
 use serde_json::{json, Value};
 
-pub(super) fn install(home: &Path, args: InstallArgs) -> Result<(), String> {
+pub(super) fn install(home: &Path, args: &InstallArgs) -> Result<(), String> {
     let dir = args.dir.as_path();
     if std::env::var("LASTDB_DEV_ACTIVE").as_deref() != Ok("1") {
         return Err(
