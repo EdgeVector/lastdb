@@ -96,7 +96,7 @@ pub(super) async fn run(
     host: &Arc<Host>,
 ) -> Result<(), String> {
     let home = &ctx.host.home;
-    let lane_key = home.join("log-sync").join(&ctx.database_id);
+    let lane_key = lane::key_for(home, &ctx.database_id);
     if lane::busy_for(&lane_key) {
         return Ok(());
     }

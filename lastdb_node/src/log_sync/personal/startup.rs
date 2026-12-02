@@ -35,22 +35,25 @@ async fn start(
 
 /// The startup step of the one database `database_id`, right after its store opened for the
 /// first time on the snapshot that [`catch_up::prepare_join`] installed: adopt the snapshot.
-/// The node serves, and nothing reached this store yet.
+/// The node serves, and nothing reached this store yet. Returns `Err` when adoption failed
+/// so the caller keeps the store closed instead of releasing an unadopted snapshot.
 pub(in crate::log_sync) async fn start_joined(
     host: &Host,
     client: &RelayClient,
     database_id: &str,
-) {
+) -> Result<(), String> {
     // Only the mark starts the catch-up here: the relay is not asked again.
     let mut ask = false;
     let started = match host.databases.get(database_id) {
         Some(database) => start(host, client, &database, &mut ask).await,
         None => Err("its store is not open on this node".to_owned()),
     };
+    catch_up::settle(host, database_id);
     if let Err(error) = started {
         tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "a database this node joined did not adopt its snapshot");
+        return Err(error);
     }
-    catch_up::settle(host, database_id);
+    Ok(())
 }
 
 /// Catch up every database of this node that is behind what the relay kept: the ones

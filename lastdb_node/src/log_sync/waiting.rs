@@ -84,8 +84,14 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
         return Waited::Failed(error);
     }
     if snapshot {
-        // Adopt the snapshot, as after any catch-up.
-        personal::start_joined(host, &client, database_id).await;
+        // Adopt the snapshot, as after any catch-up. Fail closed if adoption fails so an
+        // unadopted or wrong-birth snapshot never opens to live traffic.
+        if let Err(error) = personal::start_joined(host, &client, database_id).await {
+            if let Some(database) = host.databases.evict_held(database_id, error.clone()) {
+                let _ = database.store.shutdown().await;
+            }
+            return Waited::Failed(error);
+        }
     }
     host.databases.release(database_id);
     let _ = writeln!(
