@@ -26,6 +26,7 @@ from contracts_lib import (
     run_oasdiff_breaking,
     run_oasdiff_changelog,
 )
+from openapi_extra_checks import diff_lastdb_extensions, diff_unreferenced_schemas
 
 APP_CONTRACT = "contracts/snapshots/lastdb-app-api.openapi.json"
 OWNER_CONTRACT = "contracts/snapshots/lastdb-owner-api.openapi.json"
@@ -48,6 +49,9 @@ def check_surface_version(surface: dict, head_path: Path, label: str) -> str | N
     if not head_path.is_file():
         return f"{label}: missing generated file {head_path}"
     head = json.loads(head_path.read_text(encoding="utf-8"))
+    desc = str((head.get("info") or {}).get("description", ""))
+    if GENERATED_MARK not in desc:
+        return f"{label}: info.description is missing crate marker ({GENERATED_MARK!r})"
     want = str(surface["api_version"])
     got = str((head.get("info") or {}).get("version", ""))
     if got != want:
@@ -109,6 +113,10 @@ def check_openapi_breaking(
     if not head_file.is_file():
         print(f"::error::{label}: missing generated file {head_file}")
         return False, "missing file"
+    head_text = head_file.read_text(encoding="utf-8")
+    if GENERATED_MARK not in head_text:
+        print(f"::error::{label}: generated file is missing crate marker ({GENERATED_MARK!r})")
+        return False, "missing marker"
     text = git_show_base(base, rel_path)
     if text is None or GENERATED_MARK not in text:
         print(f"{label}: {base} has no generated {rel_path}; first baseline")
@@ -123,7 +131,15 @@ def check_openapi_breaking(
     if not tool_ok:
         print(f"::error::{label}: {report}")
         return False, "oasdiff error"
-    if not flagged:
+
+    base_doc, head_doc = json.loads(text), json.loads(head_text)
+    extra_b, _ = diff_unreferenced_schemas(base_doc, head_doc, rollback_safe=False)
+    ext_b, _ = diff_lastdb_extensions(base_doc, head_doc)
+    extra_breaking = extra_b + ext_b
+    for item in extra_breaking:
+        print(f"error [contract-extra]: {item}")
+
+    if not flagged and not extra_breaking:
         print(f"{label}: no breaking changes")
         return True, "compatible"
     if approved:

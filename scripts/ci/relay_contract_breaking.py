@@ -22,6 +22,7 @@ import tempfile
 from pathlib import Path
 
 from contracts_lib import ensure_base_commit, git_show_base, run_oasdiff_breaking, strip_doc_keys
+from openapi_extra_checks import diff_unreferenced_schemas
 
 CONTRACT = "contracts/snapshots/exemem-relay.openapi.json"
 GENERATED_MARK = "Generated from the relay_protocol crate"
@@ -67,6 +68,10 @@ def main() -> int:
     if not args.head_file.is_file():
         print(f"::error::relay contract: missing generated file {args.head_file}")
         return 1
+    head_text = args.head_file.read_text(encoding="utf-8")
+    if GENERATED_MARK not in head_text:
+        print(f"::error::relay contract: generated file is missing crate marker ({GENERATED_MARK!r})")
+        return 1
 
     try:
         has_base = ensure_base_commit(args.base)
@@ -88,7 +93,7 @@ def main() -> int:
         )
         return 0
 
-    revision_error = check_revision(text, args.head_file.read_text(encoding="utf-8"))
+    revision_error = check_revision(text, head_text)
     if revision_error:
         print(f"::error::relay contract: {revision_error}")
         return 1
@@ -104,7 +109,14 @@ def main() -> int:
     if not tool_ok:
         print(f"::error::relay contract: {report}")
         return 1
-    if not flagged:
+
+    extra_breaking, _ = diff_unreferenced_schemas(
+        json.loads(text), json.loads(head_text), rollback_safe=False
+    )
+    for item in extra_breaking:
+        print(f"error [contract-extra]: {item}")
+
+    if not flagged and not extra_breaking:
         print("relay contract: additions only")
         return 0
     if args.break_approved:
