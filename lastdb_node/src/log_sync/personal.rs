@@ -69,7 +69,7 @@ mod startup;
 mod turn;
 mod verify;
 
-pub(super) use catch_up::{abandon_join, is_replacing, prepare_join, Asked};
+pub(super) use catch_up::{abandon_join, prepare_join, Asked};
 pub(crate) use permission::{held, write_path, WritePath};
 pub(crate) use reclaim_state::last as last_reclaim;
 pub use restore::{restore_databases, RestoreReport};

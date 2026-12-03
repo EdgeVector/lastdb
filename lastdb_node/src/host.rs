@@ -131,7 +131,7 @@ impl Host {
         let listed = databases::entries(home, &owned, sent);
         let databases = databases::Table::new(owned.default_id(), None);
         for (id, entry) in listed {
-            let replacing = crate::log_sync::has_replacing_mark(home, &id);
+            let replacing = crate::snapshot_move::has_replacing_mark(home, &id);
             let opened = match entry {
                 // This node did not learn the birth of the database yet: its store opens in
                 // the turn that learns it.

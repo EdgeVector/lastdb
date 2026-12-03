@@ -322,10 +322,10 @@ pub(crate) async fn open(
                 ))
             })?;
     }
-    if capture && !crate::log_sync::has_replacing_mark(home, &id) {
+    if capture && !crate::snapshot_move::has_replacing_mark(home, &id) {
         if let Some(author) = crate::database_author::of(home, &id) {
             if author.birth().is_none() {
-                if let Ok(Some(birth)) = crate::log_sync::persisted_birth(&store).await {
+                if let Ok(Some(birth)) = crate::database_birth::persisted(&store).await {
                     let _ = author.bind_birth_entry(&birth);
                 }
             }

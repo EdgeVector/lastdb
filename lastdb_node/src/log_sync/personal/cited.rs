@@ -46,7 +46,7 @@ pub(super) use read::mine_rows;
 pub(in crate::log_sync) use read::{birth, decided, grant_book, heads, inbox, mine, relays};
 
 /// The row of the signed birth.
-pub(super) const BIRTH: &str = disk_format::kv::SIGNED_LOG_SHARE_BIRTH;
+pub(super) const BIRTH: &str = crate::database_birth::BIRTH_ROW;
 /// The row of the owner's relay list.
 pub(super) const RELAYS: &str = disk_format::kv::SIGNED_LOG_SHARE_RELAYS;
 /// The row of the owner's latest device heads.

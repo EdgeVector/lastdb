@@ -87,17 +87,6 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
         Err(errors.join("; "))
     }
 }
-/// True when `database_id` has a `Mark::Replacing` (or unreadable catch-up mark) on disk.
-pub(crate) fn has_replacing_mark(home: &Path, database_id: &str) -> bool {
-    !matches!(personal::is_replacing(home, database_id), Ok(false))
-}
-
-/// The verified signed birth persisted inside `store`, if any.
-pub(crate) async fn persisted_birth(
-    store: &FoldDB,
-) -> Result<Option<mutation_log::SignedEntry>, String> {
-    personal::cited::birth(store).await
-}
 
 /// The startup step of every database: one that is behind what the relay kept takes the
 /// newest snapshot and keeps its own stream (`personal::catch_up`). The daemon calls it after
