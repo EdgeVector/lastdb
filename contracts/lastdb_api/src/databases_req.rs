@@ -123,6 +123,10 @@ pub struct DatabasesListRequest {
 pub struct DatabasesCreateRequest {
     pub action: ActionCreate,
     pub name: String,
+    /// Create with member publishing. The omitted value uses the publisher's history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
+    pub multi_writer: Option<bool>,
     /// A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After.
     #[serde(
         rename = "databaseId",

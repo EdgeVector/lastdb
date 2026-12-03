@@ -7,7 +7,7 @@
 ///
 /// `ci-required` fails a change to the socket surface that leaves it unchanged;
 /// after an edit run `python3 scripts/lints/api_surface.py --write`.
-pub const API_VERSION: u32 = 53;
+pub const API_VERSION: u32 = 54;
 
 /// Minimum Unix-socket protocol `api_version` supported by `lastdbd`.
 pub const MIN_SUPPORTED_API_VERSION: u32 = 52;

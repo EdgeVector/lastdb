@@ -21,11 +21,13 @@
 //!   database are the owner's alone.
 //! - Before a birth is known, the only thing admitted is the birth itself, from its owner.
 
+use crate::auth::check_grant;
 use crate::entry::SignedEntry;
 use crate::grant_book::may_propose;
 use crate::grants::GrantState;
 use crate::ids::NodeKey;
 use crate::kinds::{Role, StreamKind};
+use crate::DatabasePolicy;
 
 /// What a caller asks to do in one database.
 #[derive(Clone, Copy, Debug)]
@@ -35,6 +37,8 @@ pub enum Operation<'a> {
     /// Deposit a proposal that the caller has not signed yet: what a node asks before it signs
     /// or sends one. The answer is the one `Deposit` gives for that proposal.
     Propose,
+    /// Commit and sign a record write on this device before it has an entry.
+    WriteDirect,
     /// Deposit a log segment (`log.append` of a segment).
     DepositSegment,
     /// Read the log or a blob (`log.read`, `log.streams` of one writer, `blob.get`, `blob.list`).
@@ -71,6 +75,25 @@ pub fn admit(
     at_ms: u64,
     operation: Operation<'_>,
 ) -> Result<(), Refused> {
+    admit_with_policy(
+        caller,
+        owner,
+        DatabasePolicy::Publisher,
+        grants,
+        at_ms,
+        operation,
+    )
+}
+
+/// Admission with the publication policy authenticated by the database's birth.
+pub fn admit_with_policy(
+    caller: &NodeKey,
+    owner: Option<&NodeKey>,
+    policy: DatabasePolicy,
+    grants: &GrantState,
+    at_ms: u64,
+    operation: Operation<'_>,
+) -> Result<(), Refused> {
     if let Operation::Deposit(entry) = operation {
         if entry.header().node_key != *caller {
             return Err(Refused::Signer);
@@ -83,15 +106,29 @@ pub fn admit(
         };
     };
     if owner == caller {
+        if matches!(operation, Operation::Deposit(SignedEntry::Grant { body, .. })
+            if check_grant(body, policy).is_some())
+        {
+            return Err(Refused::Role);
+        }
         return Ok(());
     }
     let role = grants.role_at(caller, at_ms);
     let admitted = match operation {
-        Operation::Deposit(SignedEntry::Data { body, .. }) => {
-            body.stream == StreamKind::Proposal && may_propose(role)
-        }
+        Operation::Deposit(SignedEntry::Data { body, .. }) => match policy {
+            DatabasePolicy::Publisher => body.stream == StreamKind::Proposal && may_propose(role),
+            DatabasePolicy::MultiWriter => {
+                body.stream == StreamKind::Direct && role == Some(Role::Write)
+            }
+        },
         Operation::Deposit(_) => false,
-        Operation::Propose => may_propose(role),
+        Operation::Propose => policy == DatabasePolicy::Publisher && may_propose(role),
+        Operation::WriteDirect => {
+            policy == DatabasePolicy::MultiWriter && role == Some(Role::Write)
+        }
+        Operation::ListStreams if policy == DatabasePolicy::MultiWriter => {
+            grants.role_at(caller, at_ms).is_some()
+        }
         Operation::Read => grants.may_read_at(caller, at_ms),
         Operation::BlobPut => role == Some(Role::Write),
         Operation::DepositSegment

@@ -5,6 +5,7 @@ use sha2::Digest as _;
 
 use crate::ids::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey};
 use crate::kinds::{EntryKind, Grantee, Role, StreamKind};
+use crate::DatabasePolicy;
 
 pub use crate::snapshot_body::{SnapshotBody, SnapshotThrough};
 
@@ -99,7 +100,10 @@ pub struct BirthBody {
     pub owner: NodeKey,
     /// Database salt (hex).
     pub db_salt: Hex32,
-    /// Db-key signature over `owner ‖ db_salt` (base64url 86).
+    /// Publication policy. Older births use the publisher's streams.
+    #[serde(default, skip_serializing_if = "DatabasePolicy::is_publisher")]
+    pub policy: DatabasePolicy,
+    /// Db-key signature over the owner, salt, and optional policy domain (base64url 86).
     pub birth_signature: String,
 }
 
@@ -332,6 +336,15 @@ pub enum SignedEntry {
 }
 
 impl SignedEntry {
+    /// Publication policy named by a signed birth. Only call this on a verified birth.
+    #[must_use]
+    pub fn database_policy(&self) -> DatabasePolicy {
+        match self {
+            Self::Birth { body, .. } => body.policy,
+            _ => DatabasePolicy::Publisher,
+        }
+    }
+
     /// Borrow the common header.
     #[must_use]
     pub fn header(&self) -> &EntryHeader {

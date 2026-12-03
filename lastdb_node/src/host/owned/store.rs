@@ -20,6 +20,7 @@ const OWNED_CONTENT_DOMAIN: &[u8] = disk_format::crypto::OWNED_CONTENT_DOMAIN;
 pub(crate) struct CreateArgs<'a> {
     pub name: &'a str,
     pub source: Source,
+    pub policy: mutation_log::DatabasePolicy,
 }
 
 /// Where the id of a new database comes from.
@@ -62,7 +63,14 @@ impl Tables {
         if !matches!(args.source, Source::Fresh) {
             let state = self.read()?;
             if let Some(existing) = state.rows.iter().find(|row| row.id == entry.id) {
-                return if existing == &entry {
+                let same_policy = if matches!(args.source, Source::Keyed(_)) {
+                    crate::database_birth::load(&host.home, &entry.id)
+                        .map_err(|_| OwnedError::Unavailable)?
+                        .is_some_and(|birth| birth.policy() == args.policy)
+                } else {
+                    true
+                };
+                return if existing == &entry && same_policy {
                     Ok(entry)
                 } else {
                     Err(OwnedError::AlreadyRegistered)

@@ -230,13 +230,22 @@ async fn apply_data(
             .await
             .map(|()| false);
     };
+    if header.node_key != ctx.owner_key() && !matches!(&change, Change::Record(_)) {
+        return freeze(ctx, cursor, "a member may publish only record changes")
+            .await
+            .map(|()| false);
+    }
     if let Some(reason) = invalid_file_reason(data, &change) {
         return freeze(ctx, cursor, reason).await.map(|()| false);
     }
     // An owner write that accepts a proposal names the proposer as the writer of
     // the record, as it does in the store of the owner device that signed it.
-    if let (Some(from), Change::Record(record)) = (&data.incorporated_from, &mut change) {
-        record.mutation.writer = Some(from.node_key.to_hex());
+    if let Change::Record(record) = &mut change {
+        if header.node_key != ctx.owner_key() {
+            record.mutation.writer = Some(header.node_key.to_hex());
+        } else if let Some(from) = &data.incorporated_from {
+            record.mutation.writer = Some(from.node_key.to_hex());
+        }
     }
     if apply::superseded(ctx, header, &change).await? {
         apply::at_head(ctx, &cursor.name, next, header, rows).await?;

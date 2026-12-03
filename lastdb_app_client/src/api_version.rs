@@ -2,7 +2,7 @@
 // Source: contracts/lastdb_api/src/version.rs.
 
 /// Current `lastdbd` Unix-socket protocol `API_VERSION`.
-pub const API_VERSION: u32 = 53;
+pub const API_VERSION: u32 = 54;
 
 /// Minimum protocol `api_version` supported by `lastdbd`.
 pub const MIN_SUPPORTED_API_VERSION: u32 = 52;

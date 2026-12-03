@@ -201,6 +201,10 @@
             "description": "A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After.",
             "type": "string"
           },
+          "multi_writer": {
+            "description": "Create with member publishing. The omitted value uses the publisher's history.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           }
@@ -577,6 +581,10 @@
           },
           "may": {
             "$ref": "#/components/schemas/DatabasesMay"
+          },
+          "policy": {
+            "description": "Signed policy when this database publishes member writes (multi_writer).",
+            "type": "string"
           },
           "publish": {
             "$ref": "#/components/schemas/DatabasesPublish"
@@ -2056,7 +2064,7 @@
   "info": {
     "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves today: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version. Extensions carry no version: adding one does not change api_version, and removing one is refused. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. On the app socket a whole-request refusal uses the error object. A read that fails one item returns HTTP 200 and puts the same error object in that item.",
     "title": "LastDB app API",
-    "version": "53"
+    "version": "54"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -13,7 +13,9 @@
 //! Nothing here states a rule of its own.
 
 use fold_db::fold_db_core::FoldDB;
-use mutation_log::{admit, GrantBook, GrantState, NodeKey, Operation, Role};
+use mutation_log::{admit_with_policy, GrantBook, GrantState, NodeKey, Operation, Role};
+
+use crate::database_author::MemberWrite;
 
 use super::{cited, SyncDatabase};
 use crate::log_sync::chain_grant::now_ms;
@@ -31,7 +33,15 @@ impl SyncDatabase {
     pub(in crate::log_sync) fn may(&self, operation: Operation<'_>) -> bool {
         let owner = self.owner_key();
         let node = self.identity.node_key;
-        admit(&node, Some(&owner), &GrantState::empty(), 0, operation).is_ok()
+        admit_with_policy(
+            &node,
+            Some(&owner),
+            self.birth_entry.database_policy(),
+            &GrantState::empty(),
+            0,
+            operation,
+        )
+        .is_ok()
     }
 
     /// Whether this node may do `operation` in this database now, by the birth and the grants
@@ -39,7 +49,15 @@ impl SyncDatabase {
     pub(in crate::log_sync) fn admits(&self, book: &GrantBook, operation: Operation<'_>) -> bool {
         let owner = self.owner_key();
         let node = self.identity.node_key;
-        admit(&node, Some(&owner), book.state(), now_ms(), operation).is_ok()
+        admit_with_policy(
+            &node,
+            Some(&owner),
+            self.birth_entry.database_policy(),
+            book.state(),
+            now_ms(),
+            operation,
+        )
+        .is_ok()
     }
 }
 
@@ -61,6 +79,8 @@ pub(in crate::log_sync) async fn role_in(
 pub(crate) enum WritePath {
     /// The node writes the record and signs the entry.
     Direct,
+    /// Commit a record as a member and cite the write grant.
+    MemberDirect(MemberWrite),
     /// The node signs a proposal, and a node that may decide it publishes it or does not.
     Propose,
     /// The node holds no permission to write.
@@ -83,7 +103,14 @@ pub(crate) async fn write_path(
         return Ok(WritePath::Direct);
     }
     let book = cited::grant_book(store).await?;
-    if author.admits(book.state(), now_ms(), Operation::Propose) {
+    let now = now_ms();
+    if author.admits(book.state(), now, Operation::WriteDirect) {
+        let grant = book
+            .write_grant_for(author.identity().node_key, now)
+            .and_then(MemberWrite::from_grant);
+        return Ok(grant.map_or(WritePath::Neither, WritePath::MemberDirect));
+    }
+    if author.admits(book.state(), now, Operation::Propose) {
         return Ok(WritePath::Propose);
     }
     Ok(WritePath::Neither)
@@ -141,7 +168,7 @@ pub(crate) async fn held(
     let own_stream = may(Operation::DepositSegment);
     let held = Held {
         read: may(Operation::Read),
-        write: own_stream,
+        write: may(Operation::WriteDirect),
         propose: may(Operation::Propose),
         attach_files: may(Operation::BlobPut),
         grant: own_stream,

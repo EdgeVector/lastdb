@@ -70,6 +70,10 @@ pub struct SchemaDetailReply {
 #[serde(deny_unknown_fields)]
 pub struct CreateDatabaseRequest {
     pub name: String,
+    /// Create with member publishing. The omitted value uses the publisher's history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
+    pub multi_writer: Option<bool>,
     #[serde(
         rename = "databaseId",
         default,

@@ -53,6 +53,13 @@ impl Store {
             && std::fs::metadata(self.blob_path(sha256)).is_ok_and(|meta| meta.len() == bytes)
     }
 
+    pub(crate) async fn record_file_exists(&self, database_id: &str, sha256: &str) -> bool {
+        fs::metadata(self.db_blob_marker(database_id, sha256))
+            .await
+            .is_ok()
+            && self.committed_len(sha256).await.is_some()
+    }
+
     async fn committed_len(&self, sha256: &str) -> Option<u64> {
         match fs::metadata(self.blob_path(sha256)).await {
             Ok(meta) if meta.len() > 0 => Some(meta.len()),

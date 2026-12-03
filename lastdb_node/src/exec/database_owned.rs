@@ -22,6 +22,21 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         Ok(source) => source,
         Err(message) => return error_response(400, message, ctx),
     };
+    let policy = if body.multi_writer == Some(true) {
+        if body.database_id.is_some() {
+            return error_response(
+                400,
+                "a joined database learns its policy from its birth",
+                ctx,
+            );
+        }
+        if let Err(message) = crate::log_sync::require_multi_writer_relay(host).await {
+            return error_response(503, &message, ctx);
+        }
+        mutation_log::DatabasePolicy::MultiWriter
+    } else {
+        mutation_log::DatabasePolicy::Publisher
+    };
     let creating = host.owned.lock_creating().await;
     let created = host
         .owned
@@ -31,10 +46,11 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
             owned::CreateArgs {
                 name: &body.name,
                 source,
+                policy,
             },
             |id, seed, keyed_salt| {
                 let owner = host.keypair.public_key_bytes();
-                crate::log_sync::birth::mint(&host.home, id, owner, seed, keyed_salt)
+                crate::log_sync::birth::mint(&host.home, id, owner, seed, keyed_salt, policy)
             },
         )
         .await;
@@ -106,6 +122,12 @@ async fn described(host: &Host, id: &str, mut value: Value) -> Value {
     };
     if let Ok((held, role)) = Box::pin(crate::log_sync::held(host, id, &database.store)).await {
         value["may"] = json!(held);
+        if let Some((_, _, policy)) = crate::database_author::of(&host.home, id)
+            .and_then(|author| author.birth())
+            .filter(|(_, _, policy)| !policy.is_publisher())
+        {
+            value["policy"] = json!(policy);
+        }
         if let Some(role) = role {
             value["role"] = json!(role);
         }

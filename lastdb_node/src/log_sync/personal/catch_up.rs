@@ -279,7 +279,12 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
     let staged = place.staging();
     manifest::remove_tree(&staged)
         .map_err(|error| format!("remove an earlier restore of this database: {error}"))?;
-    let mut streams = client.streams(id, &ctx.publisher_hex).await?;
+    let multi_writer = !ctx.birth_entry.database_policy().is_publisher();
+    let mut streams = if multi_writer {
+        client.all_streams(id).await?
+    } else {
+        client.streams(id, &ctx.publisher_hex).await?
+    };
     let Some(base) =
         install_database_snapshot(&staged, &SnapshotStream::from_ctx(ctx), client, &streams)
             .await?
@@ -289,7 +294,7 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
         ));
     };
     // A node that may not list every stream of the database asks for its own.
-    if !ctx.may(mutation_log::Operation::ListStreams) {
+    if !multi_writer && !ctx.may(mutation_log::Operation::ListStreams) {
         streams.extend(client.streams(id, &ctx.node_hex).await?);
     }
     let relay = streams

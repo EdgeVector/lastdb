@@ -7,7 +7,7 @@ use axum::extract::{Extension, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use mutation_log::{DatabaseId, NodeKey, Operation};
+use mutation_log::{DatabaseId, NodeKey, Operation, SignedEntry};
 use relay_protocol::{
     error_fields, AppendBody, Endpoint, LogAppend, LogAppendAnswer, LogReadAnswer, LogReadRequest,
     LogStreams, LogStreamsAnswer, ReadItem,
@@ -91,6 +91,24 @@ pub(crate) async fn log_append(
     let signed = gate::parse_entries(entries)?;
     let mut grants = state.grants.lock().await;
     let plan = gate::authorize_append(&grants, &db, &caller, &signed)?;
+    if grants
+        .birth(&db)
+        .is_some_and(|birth| !birth.policy.is_publisher())
+    {
+        for entry in &signed {
+            if let SignedEntry::Data { body, .. } = entry {
+                if let Some(file) = &body.file {
+                    if !state
+                        .store
+                        .record_file_exists(&req.database_id, &file.sha256.to_hex())
+                        .await
+                    {
+                        return Err(ApiError::not_found("entries.file"));
+                    }
+                }
+            }
+        }
+    }
     let (stored, duplicate) = state
         .store
         .append_entries(&req.database_id, entries)

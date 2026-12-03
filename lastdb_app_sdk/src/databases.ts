@@ -124,6 +124,7 @@ export interface ListedDatabase {
 
 /** Body of `POST /api/databases`. */
 export interface CreateDatabaseRequest {
+  multi_writer?: boolean;
   name: string;
   /** Join a database another device of this owner created (64-hex id). Its birth comes from the relay. */
   databaseId?: string;
@@ -169,6 +170,7 @@ function buildCreateBody(request: CreateDatabaseRequest): CreateDatabaseRequest 
     throw new RequestRejectedError('invalid_request', 'invalid database name');
   }
   const body: CreateDatabaseRequest = { name };
+  if (request.multi_writer !== undefined) body.multi_writer = request.multi_writer;
   if (request.databaseId !== undefined) {
     if (!/^[0-9a-f]{64}$/.test(request.databaseId)) {
       throw new RequestRejectedError('invalid_request', 'databaseId is a 64-hex database id');

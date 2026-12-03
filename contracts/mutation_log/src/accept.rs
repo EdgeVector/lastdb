@@ -16,6 +16,7 @@ use crate::payload::RecordPosition;
 use crate::wire::{
     decode_signature_b64url, entry_hash, verify_entry_signature, EncodeError, VerifyError,
 };
+use crate::DatabasePolicy;
 
 /// No entry may carry an order value at or past this. It is 2100-01-01 in
 /// milliseconds. An order value is a time in milliseconds, so a value that far
@@ -119,6 +120,8 @@ pub struct StreamHead {
 
 /// Inputs derived from S for the pure AcceptEntry checks (no mutation).
 pub struct AcceptContext<'a> {
+    /// Publication policy of the verified birth.
+    pub policy: DatabasePolicy,
     /// Database id of S.
     pub database_id: DatabaseId,
     /// Owner from birth, if birth accepted.
@@ -283,11 +286,13 @@ fn check_auth(entry: &SignedEntry, ctx: &AcceptContext<'_>) -> Option<RejectReas
     match kind {
         EntryKind::Birth => check_birth(entry, ctx),
         EntryKind::Grant => match entry {
-            SignedEntry::Grant { body, .. } => check_grant(body),
+            SignedEntry::Grant { body, .. } => check_grant(body, ctx.policy),
             _ => Some(RejectReason::Malformed("grant kind mismatch")),
         },
         EntryKind::Data => match entry {
-            SignedEntry::Data { body, .. } => authorize_data(entry, body, ctx.owner, ctx.lookup),
+            SignedEntry::Data { body, .. } => {
+                authorize_data(entry, body, ctx.owner, ctx.policy, ctx.lookup)
+            }
             _ => Some(RejectReason::Malformed("data kind mismatch")),
         },
         EntryKind::Bundle => match entry {
@@ -313,6 +318,7 @@ fn check_birth(entry: &SignedEntry, ctx: &AcceptContext<'_>) -> Option<RejectRea
                 body.owner,
                 body.db_salt,
                 &body.birth_signature,
+                body.policy,
             ) {
                 Ok(()) => None,
                 Err(_) => Some(RejectReason::Birth("birth_signature does not verify")),
@@ -332,14 +338,23 @@ pub fn birth_proof_bytes(owner: NodeKey, db_salt: Hex32) -> [u8; 64] {
     out
 }
 
+/// Birth proof with the policy domain added for policies introduced after publisher mode.
+#[must_use]
+pub fn birth_proof_for(owner: NodeKey, db_salt: Hex32, policy: DatabasePolicy) -> Vec<u8> {
+    let mut proof = birth_proof_bytes(owner, db_salt).to_vec();
+    proof.extend_from_slice(policy.proof_suffix());
+    proof
+}
+
 /// Verify `birth_signature` under `database_id` (db Ed25519 verifying key).
 pub fn verify_birth_signature(
     database_id: DatabaseId,
     owner: NodeKey,
     db_salt: Hex32,
     sig_b64: &str,
+    policy: DatabasePolicy,
 ) -> Result<(), VerifyError> {
-    let proof = birth_proof_bytes(owner, db_salt);
+    let proof = birth_proof_for(owner, db_salt, policy);
     let sig = decode_signature_b64url(sig_b64).map_err(VerifyError::Encode)?;
     let vk = app_identity_crypto::VerifyingKey::from_bytes(database_id.as_bytes())
         .map_err(|_| VerifyError::BadNodeKey)?;

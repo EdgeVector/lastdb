@@ -177,7 +177,17 @@ pub struct CloudUsageFile {
 pub struct BirthMaterialFile {
     pub db_salt: String,
     pub birth_signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<BirthPolicy>,
     pub authored_at_ms: u64,
+}
+
+/// Publication mode stored when a database is minted with member publishing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum BirthPolicy {
+    MultiWriter,
 }
 
 /// One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].

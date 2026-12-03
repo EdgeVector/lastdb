@@ -16,8 +16,8 @@
 use app_identity_crypto::SigningKey;
 use hkdf::Hkdf;
 use mutation_log::{
-    author_birth, birth_proof_bytes, encode_signature_b64url, AcceptedMeta, AuthorCtx, DatabaseId,
-    DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
+    author_birth, birth_proof_for, encode_signature_b64url, AcceptedMeta, AuthorCtx, DatabaseId,
+    DatabasePolicy, DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
 };
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -67,6 +67,14 @@ pub(crate) struct BirthMaterial {
     db_salt: Hex32,
     birth_signature: String,
     authored_at_ms: u64,
+    #[serde(default, skip_serializing_if = "DatabasePolicy::is_publisher")]
+    policy: DatabasePolicy,
+}
+
+impl BirthMaterial {
+    pub(crate) fn policy(&self) -> DatabasePolicy {
+        self.policy
+    }
 }
 
 fn path(home: &std::path::Path, database_id: &str) -> std::path::PathBuf {
@@ -83,6 +91,7 @@ pub(crate) fn mint(
     owner: [u8; 32],
     db_seed: &[u8; 32],
     keyed_salt: Option<[u8; 32]>,
+    policy: DatabasePolicy,
 ) -> Result<(), String> {
     let db_key = SigningKey::from_bytes(db_seed);
     if app_identity_crypto::hex_lower(&db_key.verifying_key().to_bytes()) != database_id {
@@ -96,11 +105,12 @@ pub(crate) fn mint(
         (salt, fold_db::clock::unix_millis())
     };
     let db_salt = Hex32::from_bytes(salt);
-    let proof = birth_proof_bytes(NodeKey::from_bytes(owner), db_salt);
+    let proof = birth_proof_for(NodeKey::from_bytes(owner), db_salt, policy);
     let material = BirthMaterial {
         db_salt,
         birth_signature: encode_signature_b64url(&app_identity_crypto::sign(&db_key, &proof)),
         authored_at_ms,
+        policy,
     };
     let bytes = serde_json::to_vec(&material).map_err(|_| "cannot encode birth material")?;
     disk::write_private(&path(home, database_id), &bytes)
@@ -114,11 +124,12 @@ pub(crate) fn derived(node_seed: &[u8; 32]) -> BirthMaterial {
     let db_key = SigningKey::from_bytes(&crate::personal_identity::database_key_seed(node_seed));
     let db_salt = Hex32::from_bytes(crate::personal_identity::birth_salt(node_seed));
     let owner = NodeKey::from_bytes(SigningKey::from_bytes(node_seed).verifying_key().to_bytes());
-    let proof = birth_proof_bytes(owner, db_salt);
+    let proof = birth_proof_for(owner, db_salt, DatabasePolicy::Publisher);
     BirthMaterial {
         db_salt,
         birth_signature: encode_signature_b64url(&app_identity_crypto::sign(&db_key, &proof)),
         authored_at_ms: 0,
+        policy: DatabasePolicy::Publisher,
     }
 }
 
@@ -152,6 +163,7 @@ pub(crate) fn entry(
         identity.node_key,
         material.db_salt,
         material.birth_signature.clone(),
+        material.policy,
     )
     .map_err(|error| error.to_string())
 }

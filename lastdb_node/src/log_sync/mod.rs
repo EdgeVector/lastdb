@@ -35,11 +35,13 @@ mod device {
 }
 mod incorporate;
 mod incorporate_publish;
+mod multi_writer;
 mod personal;
 mod proposal;
 mod publish_state;
 mod record_files;
 mod relay;
+pub(crate) use multi_writer::require_relay as require_multi_writer_relay;
 mod send;
 mod spawn;
 mod stream_reader;

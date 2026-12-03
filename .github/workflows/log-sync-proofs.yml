@@ -398,6 +398,10 @@ jobs:
             --relay-url "http://${ADDR}" --revision "$GITHUB_SHA" \
             --relay-data "$OUT/relay-data" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+          python3 scripts/operations/shared_proof_multi_writer.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --relay-url "http://${ADDR}" --relay-pid "$RELAY_PID" --revision "$GITHUB_SHA" \
+            --output "$OUT/org-nodes" 2>&1 | tee "$OUT/org.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -407,6 +411,8 @@ jobs:
             ${{ runner.temp }}/shared-nodes/relay.stderr
             ${{ runner.temp }}/shared-nodes/nodes/summary.json
             ${{ runner.temp }}/shared-nodes/nodes/*/node.log
+            ${{ runner.temp }}/shared-nodes/org.log
+            ${{ runner.temp }}/shared-nodes/org-nodes/*/node.log
           retention-days: 7
           if-no-files-found: warn
       - name: Publish summary

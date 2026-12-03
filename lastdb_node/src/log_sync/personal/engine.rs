@@ -237,7 +237,12 @@ pub(super) async fn list_streams(
     ctx: &Ctx<'_>,
     client: &RelayClient,
 ) -> Result<Option<Vec<RelayStream>>, String> {
-    match client.streams(&ctx.database_id, &ctx.node_hex).await {
+    let listing = if ctx.birth_entry.database_policy().is_publisher() {
+        client.streams(&ctx.database_id, &ctx.node_hex).await
+    } else {
+        client.all_streams(&ctx.database_id).await
+    };
+    match listing {
         Ok(streams) => Ok(Some(streams)),
         Err(error) => {
             if unborn(ctx, &error).await? {

@@ -26,9 +26,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use fold_db::storage::disk_backup::accepted::{CaptureAuthor, LocalEntry, SignedLocal};
 use mutation_log::{
-    admit, author_data, entry_hash, AuthorCtx, DataBody, DatabaseId, EntryHash, GrantState, Hex32,
-    MutationFileRef, NodeKey, Operation, SignedEntry, StreamHead, StreamKind, LAMPORT_LIMIT,
-    SEALED_NAMESPACE,
+    admit_with_policy, author_data, entry_hash, AuthorCtx, DataBody, DatabaseId, DatabasePolicy,
+    EntryHash, GrantState, Hex32, MutationFileRef, NodeKey, Operation, SignedEntry, StreamHead,
+    StreamKind, LAMPORT_LIMIT, SEALED_NAMESPACE,
 };
 use zeroize::Zeroizing;
 
@@ -36,8 +36,11 @@ use crate::author_identity::AuthorIdentity;
 use crate::personal_seal::Sealer;
 
 const NO_BIRTH: &str = "this database has no signed birth on this node; sync first";
-const NOT_OWNER: &str = "this node may not write records directly in this database: only the \
-                         owner's devices do; propose the change";
+const NOT_OWNER: &str = "this node may not publish records in this database";
+
+mod member;
+pub(crate) use member::MemberWrite;
+type Birth = (EntryHash, u64, DatabasePolicy);
 
 /// Seals and signs captured writes for a specific database and device.
 pub(crate) struct DatabaseAuthor {
@@ -49,7 +52,7 @@ pub(crate) struct DatabaseAuthor {
     owner: NodeKey,
     /// Every entry cites the birth: its hash and order value. A second device of
     /// the owner learns it from the relay, so it can be set after the store opens.
-    birth: OnceLock<(EntryHash, u64)>,
+    birth: OnceLock<Birth>,
     /// The signed birth of a shared database this node minted.
     birth_entry: Option<SignedEntry>,
 }
@@ -130,7 +133,7 @@ impl DatabaseAuthor {
             == crate::personal_identity::database_id(node_seed)
         {
             let (entry, birth, birth_hash) = crate::database_birth::personal(node_seed, &identity)?;
-            let _ = known.set((birth_hash, birth.position.lamport));
+            let _ = known.set((birth_hash, birth.position.lamport, entry.database_policy()));
             let owner = entry.header().node_key;
             (Some(entry), owner)
         } else {
@@ -138,7 +141,7 @@ impl DatabaseAuthor {
                 Some(material) => {
                     let (entry, hash) =
                         crate::database_birth::owned(&material, node_seed, database_id, &identity)?;
-                    let _ = known.set((hash, entry.header().lamport));
+                    let _ = known.set((hash, entry.header().lamport, entry.database_policy()));
                     Some(entry)
                 }
                 None => None,
@@ -180,7 +183,15 @@ impl DatabaseAuthor {
     /// grants `grants`. The birth names the owner; `admit` reads it as the owner's grant.
     pub(crate) fn admits(&self, grants: &GrantState, at_ms: u64, operation: Operation<'_>) -> bool {
         let node = self.identity.node_key;
-        admit(&node, Some(&self.owner), grants, at_ms, operation).is_ok()
+        admit_with_policy(
+            &node,
+            Some(&self.owner),
+            self.policy(),
+            grants,
+            at_ms,
+            operation,
+        )
+        .is_ok()
     }
 
     /// Whether this node may write records directly in the database: what `admit` answers.
@@ -194,13 +205,18 @@ impl DatabaseAuthor {
     }
 
     /// The birth that every entry cites, once it is known.
-    pub(crate) fn birth(&self) -> Option<(EntryHash, u64)> {
+    pub(crate) fn birth(&self) -> Option<Birth> {
         self.birth.get().copied()
     }
 
     /// Set the birth a second device of the owner pulled. A birth already set stays.
-    pub(crate) fn bind_birth(&self, hash: EntryHash, order: u64) {
-        let _ = self.birth.set((hash, order));
+    pub(crate) fn bind_birth(&self, hash: EntryHash, order: u64, policy: DatabasePolicy) {
+        let _ = self.birth.set((hash, order, policy));
+    }
+
+    pub(crate) fn policy(&self) -> DatabasePolicy {
+        self.birth()
+            .map_or(DatabasePolicy::Publisher, |birth| birth.2)
     }
 }
 
@@ -210,7 +226,9 @@ impl CaptureAuthor for DatabaseAuthor {
     }
 
     fn seal_file(&self, seq: u64, plain: &[u8]) -> Result<Vec<u8>, String> {
-        self.admitted()?;
+        if self.policy().is_publisher() {
+            self.admitted()?;
+        }
         self.sealer
             .seal(self.identity.node_key, self.identity.device_id, seq, plain)
     }
@@ -223,11 +241,7 @@ impl CaptureAuthor for DatabaseAuthor {
         file_sha256: Option<&str>,
         note: Option<&[u8]>,
     ) -> Result<SignedLocal, String> {
-        self.admitted()?;
-        // The owner decides the proposals: a note names the proposal that this write
-        // accepts. Only the inbox passes one.
-        let acceptance = note.map(Acceptance::decode).transpose()?;
-        let (birth_hash, birth_order) = self.birth.get().copied().ok_or(NO_BIRTH)?;
+        let (birth_hash, birth_order, _) = self.birth().ok_or(NO_BIRTH)?;
         if order >= LAMPORT_LIMIT {
             return Err("the order value of a write is at or past the lamport limit".into());
         }
@@ -257,10 +271,7 @@ impl CaptureAuthor for DatabaseAuthor {
             seen_lamports: vec![birth_order],
             authored_at_ms: order,
         };
-        let from = acceptance.map(|accepted| {
-            author.cite(accepted.proposal, accepted.lamport);
-            accepted.from
-        });
+        let from = self.cite_write_authority(&mut author, order, note)?;
         let entry = sign_direct(&author, &self.identity, &self.sealer, body, file, from)?;
         // The store stamped the write with this order value. An entry that could
         // only be signed under a higher one would disagree with its own record.
