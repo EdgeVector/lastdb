@@ -22,7 +22,7 @@ use super::Ctx;
 use crate::host::cloud_sync::{SnapshotState, SnapshotStatus};
 use crate::profile::private_fs as disk;
 
-const FILE: &str = "snapshot-known.json";
+const FILE: &str = disk_format::layout::LOG_SYNC_SNAPSHOT_KNOWN_FILE;
 const LIMIT: usize = 64 * 1024;
 /// How long a snapshot that a relay refused for size waits before the next automatic attempt.
 const RETRY: Duration = Duration::from_secs(10 * 60);

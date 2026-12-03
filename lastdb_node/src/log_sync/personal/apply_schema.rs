@@ -59,8 +59,11 @@ async fn put_schema(
     }
     let stamp = stamp_of(header);
     let name = definition.name.clone();
-    let (replace_id, replace_digest) =
-        schema_receipt(b"lastdb-personal-schema-replace-v1", header, next);
+    let (replace_id, replace_digest) = schema_receipt(
+        disk_format::crypto::REPLAY_SCHEMA_REPLACE_DOMAIN,
+        header,
+        next,
+    );
     for attempt in 0..2 {
         ctx.store
             .schema_manager()
@@ -249,7 +252,7 @@ async fn drop_schema(
 ) -> Result<(), String> {
     let manager = ctx.store.mutation_manager();
     let stamp = stamp_of(header);
-    let (id, digest) = schema_receipt(b"lastdb-personal-schema-drop-v1", header, next);
+    let (id, digest) = schema_receipt(disk_format::crypto::REPLAY_SCHEMA_DROP_DOMAIN, header, next);
     let done = async {
         ctx.store
             .schema_manager()

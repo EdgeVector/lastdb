@@ -13,7 +13,7 @@ pub use disk_format::dto_store::ReplayStreamHeadRow as ReplayStreamHead;
 type Res<T = ()> = Result<T, SchemaError>;
 
 fn head_key(stream: &str) -> String {
-    format!("signed-replay-head:{stream}")
+    format!("{}{stream}", disk_format::kv::REPLAY_HEAD_PREFIX)
 }
 
 impl Metadata {
@@ -31,7 +31,7 @@ impl Metadata {
     pub(crate) async fn has_replay_stream_head_beside(&self, stream: &str) -> Res<bool> {
         self.require_scope().map_err(read_err)?;
         let (lower, upper) =
-            lastdb_model::kind_partition::exact_prefix_bounds("signed-replay-head:");
+            lastdb_model::kind_partition::exact_prefix_bounds(disk_format::kv::REPLAY_HEAD_PREFIX);
         // Two rows are enough: at most one of them is the row of `stream`.
         let rows = self
             .store

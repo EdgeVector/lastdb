@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 
 use crate::profile::private_fs as disk;
 
-const WAKE_FILE: &str = "wake";
+const WAKE_FILE: &str = disk_format::layout::LOG_SYNC_WAKE_FILE;
 /// How often a sleeping sync turn checks for the marker of another process.
 const WAKE_POLL: Duration = Duration::from_millis(50);
 
@@ -48,18 +48,28 @@ pub fn request_wake(home: &Path) {
     let _ = disk::touch_marker(&wake_path(home));
 }
 
-/// Take every pending wake, from this process and from the marker. Returns true when an
-/// explicit wake (in-process [`wake_retry_now`] or cross-process [`request_wake`] marker)
-/// requested dropping timed backoff deadlines.
-pub(super) fn consume_wake(home: &Path) -> bool {
-    let _ = WOKEN.swap(false, Ordering::AcqRel);
+pub(super) enum Wake {
+    None,
+    Work,
+    Explicit,
+}
+
+/// Take every pending wake. Only explicit wakes may clear error backoff deadlines.
+pub(super) fn consume_wake(home: &Path) -> Wake {
+    let work = WOKEN.swap(false, Ordering::AcqRel);
     let retry = RETRY_NOW.swap(false, Ordering::AcqRel);
     let marked = std::fs::remove_file(wake_path(home)).is_ok();
-    retry || marked
+    if retry || marked {
+        Wake::Explicit
+    } else if work {
+        Wake::Work
+    } else {
+        Wake::None
+    }
 }
 
 fn wake_path(home: &Path) -> PathBuf {
-    home.join("log-sync").join(WAKE_FILE)
+    home.join(disk_format::layout::LOG_SYNC_DIR).join(WAKE_FILE)
 }
 
 fn wake_pending(home: &Path) -> bool {

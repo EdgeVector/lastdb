@@ -194,7 +194,6 @@ pub enum BirthPolicy {
 /// Mirrors `mutation_log::SnapshotThrough`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SnapshotThroughFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writer_key: Option<String>,
@@ -289,7 +288,7 @@ pub struct CatchUpOwnStreamFile {
 
 /// Persisted catch-up recovery mark in `<home>/log-sync/<id>/restore-pending`.
 /// Mirrors `lastdb_node::log_sync::personal::catch_up::mark::Mark`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "phase", rename_all = "snake_case")]
 pub enum CatchUpMarkFile {
@@ -303,6 +302,9 @@ pub enum CatchUpMarkFile {
         own: Option<CatchUpOwnStreamFile>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<Box<SnapshotBaseFile>>,
+        /// Verified birth entry learned during first-snapshot join, retained until stored in the DB.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        birth: Option<serde_json::Value>,
     },
     Applying {
         through: u64,

@@ -36,7 +36,7 @@ pub(super) async fn adopt_and_apply(
     }
     let stream = own
         .as_ref()
-        .map(|own| own.stream(&file_of(home, id, KEPT)))
+        .map(|own| super::mark::own_stream(own, &file_of(home, id, KEPT)))
         .transpose()?;
     adopt(ctx, base, stream).await?;
     tracing::info!(

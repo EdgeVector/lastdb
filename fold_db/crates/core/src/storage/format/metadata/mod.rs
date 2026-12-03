@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(in crate::storage) const LOCAL_AUTHOR_KEY: &str = "portable-local-author";
+pub(in crate::storage) const LOCAL_AUTHOR_KEY: &str = disk_format::kv::LOCAL_AUTHOR_KEY;
 const MAX_LOCAL_AUTHOR_BYTES: usize = 8192;
 
 fn schema_inv(msg: impl Into<String>) -> SchemaError {

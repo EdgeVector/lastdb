@@ -22,7 +22,7 @@ use crate::log_sync::blob_transfer::Dropped;
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
 
-const NAMED: &str = "reclaim-named.json";
+const NAMED: &str = disk_format::layout::LOG_SYNC_RECLAIM_NAMED_FILE;
 const LIMIT: usize = 1024 * 1024;
 
 use disk_format::dto_sync::ReclaimNamedFile as SavedCount;

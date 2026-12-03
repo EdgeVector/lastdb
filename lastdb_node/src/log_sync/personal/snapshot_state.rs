@@ -42,7 +42,8 @@ pub(super) struct Last {
 }
 
 fn dir(home: &Path, database_id: &str) -> std::path::PathBuf {
-    home.join("log-sync").join(database_id)
+    home.join(disk_format::layout::LOG_SYNC_DIR)
+        .join(database_id)
 }
 
 pub(super) fn file_of(home: &Path, database_id: &str, name: &str) -> std::path::PathBuf {
@@ -64,18 +65,18 @@ pub(super) struct RequestFiles {
 
 /// A request for a snapshot now (`lastdb backup snapshot`).
 pub(super) const SNAPSHOT: RequestFiles = RequestFiles {
-    request: "snapshot-request",
-    result: "snapshot-result",
-    error: "snapshot-error",
+    request: disk_format::layout::LOG_SYNC_SNAPSHOT_REQUEST_FILE,
+    result: disk_format::layout::LOG_SYNC_SNAPSHOT_RESULT_FILE,
+    error: disk_format::layout::LOG_SYNC_SNAPSHOT_ERROR_FILE,
     what: "snapshot",
     operation: Operation::DepositSegment,
 };
 
 /// A request for a sweep now (`lastdb backup reclaim`).
 pub(super) const RECLAIM: RequestFiles = RequestFiles {
-    request: "reclaim-request",
-    result: "reclaim-result",
-    error: "reclaim-error",
+    request: disk_format::layout::LOG_SYNC_RECLAIM_REQUEST_FILE,
+    result: disk_format::layout::LOG_SYNC_RECLAIM_RESULT_FILE,
+    error: disk_format::layout::LOG_SYNC_RECLAIM_ERROR_FILE,
     what: "reclaim",
     operation: Operation::Trim,
 };
@@ -257,7 +258,7 @@ pub(crate) fn reclaim_status(
 
 /// The mark that a `snapshot` entry of this device is on the relay and the check of its files
 /// has not ended.
-const UNVERIFIED: &str = "snapshot-unverified";
+const UNVERIFIED: &str = disk_format::layout::LOG_SYNC_SNAPSHOT_UNVERIFIED_FILE;
 
 /// A `snapshot` entry of this device is on the relay, and its files are not checked yet. A sweep
 /// of another device that ran before the entry was appended may have dropped one of them, and a
@@ -284,7 +285,11 @@ pub(super) fn unverified(home: &Path, database_id: &str) -> bool {
 
 pub(super) fn load_last(home: &Path, database_id: &str) -> Result<Option<Last>, String> {
     let Some(bytes) = disk::read_limited(
-        &file_of(home, database_id, "snapshot-last.json"),
+        &file_of(
+            home,
+            database_id,
+            disk_format::layout::LOG_SYNC_SNAPSHOT_LAST_FILE,
+        ),
         LAST_LIMIT,
     )
     .map_err(|_| "cannot read the last snapshot record".to_owned())?
@@ -337,7 +342,11 @@ pub(super) fn record_published(
     };
     let bytes = serde_json::to_vec(&last).map_err(|_| "cannot encode the snapshot record")?;
     disk::write_private(
-        &file_of(&ctx.host.home, &ctx.database_id, "snapshot-last.json"),
+        &file_of(
+            &ctx.host.home,
+            &ctx.database_id,
+            disk_format::layout::LOG_SYNC_SNAPSHOT_LAST_FILE,
+        ),
         &bytes,
     )
     .map_err(|_| "cannot save the snapshot record".to_owned())?;

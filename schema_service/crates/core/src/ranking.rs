@@ -7,50 +7,18 @@
 use app_identity_crypto::{
     verify_signed_bytes, IndexSignature, VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES,
 };
+use exemem_cloud_api::registry::{RankDocumentDto, RANK_DOCUMENT_VERSION};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Link counts from the dependency graph for one app or schema.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct RankLinks {
-    /// Direct manifest `dependencies` edges.
-    pub dependency: u64,
-    /// Reader → writer edges for a concrete schema.
-    pub reader_writer: u64,
-    /// Cross-publisher adoption of a schema owned by another app.
-    pub adoption: u64,
-}
-
-/// One app row in a verified rank document.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RankedApp {
-    /// Listed app id.
-    pub app_id: String,
-    /// Integer-scaled PageRank score.
-    pub score: u64,
-    /// Outbound link counts by kind.
-    pub links: RankLinks,
-}
-
-/// One schema row in a verified rank document.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RankedSchema {
-    /// Schema name (`owner/Schema`).
-    pub name: String,
-    /// Definition hash the rank document records for this name.
-    pub definition_hash: String,
-    /// Sum of contributor app scores.
-    pub score: u64,
-    /// Link counts that named this schema.
-    pub links: RankLinks,
-    /// Apps that read or write this schema in the ranked set.
-    pub apps: Vec<String>,
-}
+pub use exemem_cloud_api::registry::{
+    RankLinksDto as RankLinks, RankedAppDto as RankedApp, RankedSchemaDto as RankedSchema,
+};
 
 /// Verified `v1/rank/{channel}/api/1.json` document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RankDocument {
-    /// Rank grammar version. Only `1` is accepted.
+    /// Rank grammar version. Only [`RANK_DOCUMENT_VERSION`] is accepted.
     pub rank_version: u32,
     /// Channel this document covers.
     pub channel: String,
@@ -83,15 +51,25 @@ impl RankDocument {
         let signature: IndexSignature =
             serde_json::from_slice(signature_bytes).map_err(|e| e.to_string())?;
         verify_signed_bytes(trust, bytes, &signature)?;
-        let mut document: Self =
+        let wire: RankDocumentDto =
             serde_json::from_slice(bytes).map_err(|e| format!("invalid registry rank: {e}"))?;
-        document.validate(channel, api_version)?;
-        document.by_schema = document
+        let by_schema = wire
             .schemas
             .iter()
             .enumerate()
             .map(|(index, row)| (row.name.clone(), index))
             .collect();
+        let document = Self {
+            rank_version: wire.rank_version,
+            channel: wire.channel,
+            api_version: wire.api_version,
+            generated_at: wire.generated_at,
+            seq: wire.seq,
+            apps: wire.apps,
+            schemas: wire.schemas,
+            by_schema,
+        };
+        document.validate(channel, api_version)?;
         Ok(document)
     }
 
@@ -113,7 +91,7 @@ impl RankDocument {
     }
 
     fn validate(&self, channel: &str, api_version: u32) -> Result<(), String> {
-        if self.rank_version != 1
+        if self.rank_version != RANK_DOCUMENT_VERSION
             || self.channel != channel
             || self.api_version != api_version
             || api_version != 1

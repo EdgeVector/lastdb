@@ -1,0 +1,182 @@
+//! Canonical on-disk KV row DTOs for signed-log replay state, alternate-key work,
+//! schema catalog/retention tracking, and shared-database cited/proposal rows.
+//!
+//! All of these rows reside inside `disk-run` (`metadata`, `records`, `schema_states`)
+//! and travel in snapshots.
+
+use std::collections::BTreeMap;
+
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::dto_store::{InlineFileRow, KeyValueRow, RecordMetadataRow};
+
+/// Last-writer replay order stamp stored under `metadata/signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ReplayStampRow {
+    pub ordering_ms: u64,
+    pub writer_key: String,
+    pub writer_device: String,
+    pub writer_seq: u64,
+}
+
+/// First write of a record's current live epoch stored under `metadata/signed-replay-created:record:<hash>`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ReplayCreationRow {
+    pub stamp: ReplayStampRow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+}
+
+/// Winning record payload held under `metadata/signed-replay-fields:record:<hash>`
+/// while a `file_required` record awaits its file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SavedReplayFieldsRow {
+    pub fields: BTreeMap<String, Value>,
+    #[serde(
+        default,
+        rename = "alternates",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub old_alternates: Option<Value>,
+    pub writer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<RecordMetadataRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordering_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline_file: Option<InlineFileRow>,
+}
+
+/// Phase of an alternate-key background index work row (`records/ak:<WORK_ID>:<key_id>\0`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum KeyWorkPhaseRow {
+    /// Fill: count live records of the schema for progress reporting.
+    Count,
+    /// Fill: delete each entry that no record owns.
+    Rows,
+    /// Fill: write the entry of each record that lacks it.
+    Records,
+    /// Remove: delete every entry under the key id.
+    Remove,
+}
+
+/// Background alternate-key fill/remove work row stored under `records/ak:<WORK_ID>:<key_id>\0`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct KeyWorkRow {
+    pub id: String,
+    pub schema: String,
+    pub name: String,
+    pub phase: KeyWorkPhaseRow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    #[serde(default)]
+    pub done: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+}
+
+impl KeyWorkRow {
+    /// Create a fresh alternate-key fill work row starting at [`KeyWorkPhaseRow::Count`].
+    #[must_use]
+    pub fn fill(schema: &str, name: &str, id: String) -> Self {
+        Self::new(schema, name, id, KeyWorkPhaseRow::Count)
+    }
+
+    /// Create a fresh alternate-key removal work row starting at [`KeyWorkPhaseRow::Remove`].
+    #[must_use]
+    pub fn remove(schema: &str, name: &str, id: String) -> Self {
+        Self::new(schema, name, id, KeyWorkPhaseRow::Remove)
+    }
+
+    /// True when this work row is filling an alternate key rather than removing it.
+    #[must_use]
+    pub fn is_fill(&self) -> bool {
+        self.phase != KeyWorkPhaseRow::Remove
+    }
+
+    /// The `records` prefix of every alternate entry under this row's key id.
+    #[must_use]
+    pub fn entry_prefix(&self) -> String {
+        format!("{}{}:", crate::kv::ALTERNATE_ENTRY_PREFIX, self.id)
+    }
+
+    fn new(schema: &str, name: &str, id: String, phase: KeyWorkPhaseRow) -> Self {
+        Self {
+            id,
+            schema: schema.to_owned(),
+            name: name.to_owned(),
+            phase,
+            after: None,
+            done: 0,
+            total: None,
+        }
+    }
+}
+
+/// Availability state stored under `schema_states/<schema>`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub enum SchemaStateRow {
+    #[default]
+    Available,
+    Blocked,
+}
+
+/// Retention age tracking row stored under `schema_states/\0retention_age\0...`
+/// and `schema_states/\0retention_age_latest\0...`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct SchemaRetentionAgeRow {
+    pub key: KeyValueRow,
+    pub written_at: u64,
+}
+
+/// Retention hash-partition marker stored under `schema_states/\0retention_hash_partition\0...`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct SchemaRetentionHashPartitionRow {
+    pub hash: String,
+}
+
+/// Member proposal idempotency row stored under `metadata/signed-log:share/mine/<key>`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct ShareMineRow {
+    pub writer_seq: u64,
+    pub entry_hash: String,
+    pub body_sha256: String,
+}
+
+/// Cited entry stub stored under `metadata/signed-log:share/cited/<hash>`
+/// and `metadata/signed-log:share/grant/<grantee>/<hash>`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct ShareStubRow {
+    pub lamport: u64,
+    pub node_key: String,
+    pub device_id: String,
+    pub publisher: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authored_at_ms: Option<u64>,
+}

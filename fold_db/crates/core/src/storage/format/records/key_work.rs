@@ -18,79 +18,18 @@ use crate::schema::types::SchemaError;
 use crate::storage::KvMutation;
 use lastdb_model::field_key_id::ALTERNATE_ENTRY_PREFIX;
 use lastdb_model::kind_partition::exact_prefix_bounds;
-use serde::{Deserialize, Serialize};
 
 /// `sha256("lastdb:alternate-key-work:v1")`, in the form of a key id.
-pub(crate) const WORK_ID: &str = "48wzG0d8ZbXFyeaajru1tsIeSjp9km2J7hbtlfEwi5g";
+pub(crate) const WORK_ID: &str = disk_format::crypto::ALTERNATE_KEY_WORK_ID;
 /// Most work rows one store holds. A schema has at most 16 keys, and a row
 /// goes when its work is done, so a store is far below this.
 pub(crate) const MAX_WORK_ROWS: usize = 4096;
 
 /// What the worker does next for one key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum WorkPhase {
-    /// Fill: count the records of the schema, for the progress report.
-    Count,
-    /// Fill: delete each entry that no record owns.
-    Rows,
-    /// Fill: write the entry of each record that lacks it.
-    Records,
-    /// Remove: delete every entry under the id.
-    Remove,
-}
+pub(crate) use disk_format::dto_store_replay::KeyWorkPhaseRow as WorkPhase;
 
 /// One work row.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct KeyWork {
-    /// The id the entries of the key are addressed by.
-    pub id: String,
-    pub schema: String,
-    /// The name of the key in the schema: a marked field.
-    pub name: String,
-    pub phase: WorkPhase,
-    /// The last row or record of the phase that is done.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<String>,
-    /// Records walked by a fill, or entries deleted by a removal.
-    #[serde(default)]
-    pub done: u64,
-    /// Live records of the schema, counted when the fill began.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub total: Option<u64>,
-}
-
-impl KeyWork {
-    pub(crate) fn fill(schema: &str, name: &str, id: String) -> Self {
-        Self::new(schema, name, id, WorkPhase::Count)
-    }
-
-    pub(crate) fn remove(schema: &str, name: &str, id: String) -> Self {
-        Self::new(schema, name, id, WorkPhase::Remove)
-    }
-
-    fn new(schema: &str, name: &str, id: String, phase: WorkPhase) -> Self {
-        Self {
-            id,
-            schema: schema.to_owned(),
-            name: name.to_owned(),
-            phase,
-            after: None,
-            done: 0,
-            total: None,
-        }
-    }
-
-    pub(crate) fn is_fill(&self) -> bool {
-        self.phase != WorkPhase::Remove
-    }
-
-    /// The prefix of every entry under the id of this row.
-    pub(crate) fn entry_prefix(&self) -> String {
-        format!("{ALTERNATE_ENTRY_PREFIX}{}:", self.id)
-    }
-}
+pub(crate) use disk_format::dto_store_replay::KeyWorkRow as KeyWork;
 
 fn row_key(id: &str) -> String {
     format!("{ALTERNATE_ENTRY_PREFIX}{WORK_ID}:{id}\0")

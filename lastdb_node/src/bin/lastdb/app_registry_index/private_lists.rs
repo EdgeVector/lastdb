@@ -14,7 +14,7 @@ use lastdb_node::profile::private_fs::write_private;
 
 use super::{managed, str_err};
 
-const STORE_FILE: &str = "private-lists.json";
+const STORE_FILE: &str = disk_format::layout::PRIVATE_LISTS_FILE;
 const LOCK_FILE: &str = "private-lists.lock";
 const MAX_STORE_BYTES: u64 = 65_536;
 const PRIV_ERR: &str = "saved private registry lists file must be a private 0600 owner file";

@@ -7,12 +7,7 @@ pub mod catalog_types {
     use lastdb_model::schema::types::schema::DeclarativeSchemaType;
     use serde::{Deserialize, Serialize};
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-    pub enum SchemaState {
-        #[default]
-        Available,
-        Blocked,
-    }
+    pub use disk_format::dto_store_replay::SchemaStateRow as SchemaState;
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct SchemaRetentionPolicy {
@@ -170,7 +165,7 @@ pub mod key_comparison {
             let range = RangeKeyComparison::typed(rt).map_err(SchemaError::InvalidData)?;
             let profile = primary.range_profile().map_err(SchemaError::InvalidData)?;
             let bytes = serde_json::to_vec(&(
-                "lastdb-key-comparison-v2",
+                disk_format::crypto::KEY_COMPARISON_TAG,
                 &schema.name,
                 &schema.identity_hash,
                 &schema.owner_app_id,
@@ -185,7 +180,11 @@ pub mod key_comparison {
                 owner_app_id: schema.owner_app_id.clone(),
                 schema_type: schema.schema_type.clone(),
                 record_keys: keys.clone(),
-                identity: format!("kc1:{}", sha256_hex(bytes)),
+                identity: format!(
+                    "{}{}",
+                    disk_format::crypto::KEY_COMPARISON_PREFIX,
+                    sha256_hex(bytes)
+                ),
                 range,
                 profile,
             })
@@ -231,7 +230,11 @@ pub mod key_comparison {
             let bytes = serde_json::to_vec(&(&self.identity, request)).map_err(|_| {
                 SchemaError::InvalidData("cannot encode cursor comparison context".into())
             })?;
-            Ok(format!("qc1:{}", sha256_hex(bytes)))
+            Ok(format!(
+                "{}{}",
+                disk_format::crypto::QUERY_CURSOR_PREFIX,
+                sha256_hex(bytes)
+            ))
         }
 
         pub async fn run<T, E: From<SchemaError>>(

@@ -215,6 +215,9 @@ pub(super) async fn post_publish(
     key_source: &str,
     payload: &Value,
 ) -> Result<Value, String> {
+    let req: exemem_cloud_api::registry::PublishAppRequest =
+        serde_json::from_value(payload.clone())
+            .map_err(|e| format!("publish payload does not match contract: {e}"))?;
     let endpoint = reqwest::Url::parse(&format!(
         "{}{}",
         url.trim_end_matches('/'),
@@ -229,18 +232,21 @@ pub(super) async fn post_publish(
         .post(endpoint.clone())
         .timeout(Duration::from_secs(120))
         .bearer_auth(api_key)
-        .json(payload)
+        .json(&req)
         .send()
         .await
         .map_err(|e| format!("registry publish request failed: {}", e.without_url()))?;
-    read_registry_json(
+    let body = read_registry_json(
         "registry publish",
         resp,
         &endpoint,
         key_source,
         Some((url, api_key, payload)),
     )
-    .await
+    .await?;
+    let _: exemem_cloud_api::registry::PublishAppResponse = serde_json::from_value(body.clone())
+        .map_err(|e| format!("registry publish response did not match contract: {e}"))?;
+    Ok(body)
 }
 
 pub(super) async fn get_owned_app(
@@ -248,7 +254,7 @@ pub(super) async fn get_owned_app(
     api_key: &str,
     key_source: &str,
     app_id: &str,
-) -> Result<Value, String> {
+) -> Result<exemem_cloud_api::registry::OwnerAppResponse, String> {
     if !crate::app_registry_index::valid_app_id(app_id) {
         return Err("invalid app_id".into());
     }
@@ -269,7 +275,10 @@ pub(super) async fn get_owned_app(
         .send()
         .await
         .map_err(|e| format!("registry owner read failed: {}", e.without_url()))?;
-    read_registry_json("registry owner read", resp, &endpoint, key_source, None).await
+    let value =
+        read_registry_json("registry owner read", resp, &endpoint, key_source, None).await?;
+    serde_json::from_value(value)
+        .map_err(|e| format!("registry owner response did not match contract: {e}"))
 }
 
 async fn read_registry_json(
@@ -303,11 +312,11 @@ async fn read_registry_json(
 
 fn stale_publisher_key_response(code: u16, bytes: &[u8]) -> bool {
     code == 409
-        && serde_json::from_slice::<Value>(bytes)
+        && serde_json::from_slice::<exemem_cloud_api::auth::CloudApiError>(bytes)
             .ok()
             .is_some_and(|body| {
-                body.get("error").and_then(Value::as_str) == Some("Use the current publisher key")
-                    && body.get("check").and_then(Value::as_str) == Some("signature")
+                body.error.as_deref() == Some("Use the current publisher key")
+                    && body.check.as_deref() == Some("signature")
             })
 }
 
@@ -324,13 +333,10 @@ async fn stale_publisher_key_error(
     let Ok(owned) = Box::pin(get_owned_app(url, api_key, key_source, app_id)).await else {
         return error;
     };
-    let Some(key) = owned
-        .pointer("/metadata/publisher_key")
-        .and_then(Value::as_str)
-        .filter(|key| valid_publisher_key(key))
-    else {
+    let key = owned.metadata.publisher_key.as_str();
+    if !valid_publisher_key(key) {
         return error;
-    };
+    }
     format!("{error}; current publisher key: {key}")
 }
 
@@ -339,12 +345,12 @@ fn valid_publisher_key(key: &str) -> bool {
 }
 
 fn format_registry_error(action: &str, code: u16, bytes: &[u8], key_source: &str) -> String {
-    let parsed = serde_json::from_slice::<Value>(bytes).ok();
+    let parsed = serde_json::from_slice::<exemem_cloud_api::auth::CloudApiError>(bytes).ok();
     let is_payment = lastdb_node::cloud::is_payment_subscription_error(code, bytes)
         || (code == 403
             && parsed.as_ref().is_some_and(|v| {
-                v.get("code").and_then(Value::as_str) == Some("PAID_ACCOUNT_REQUIRED")
-                    || v.get("field").and_then(Value::as_str) == Some("payment.subscription")
+                v.code.as_deref() == Some(exemem_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
+                    || v.field.as_deref() == Some("payment.subscription")
             }));
     if is_payment {
         return format!(
@@ -353,12 +359,10 @@ fn format_registry_error(action: &str, code: u16, bytes: &[u8], key_source: &str
         );
     }
     let detail = parsed.and_then(|v| {
-        v.get("error")
-            .or_else(|| v.get("message"))
-            .and_then(Value::as_str)
-            .map(str::trim)
+        v.error
+            .or(v.message)
+            .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
-            .map(str::to_owned)
     });
     let auth_ctx = matches!(code, 401 | 403)
         .then(|| format!(", key from {key_source}"))

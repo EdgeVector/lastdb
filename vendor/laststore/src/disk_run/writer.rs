@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-const BLOCK_BYTES: usize = 16 * 1024;
-const INDEX_BYTES: usize = 16 * 1024;
-const BLOOM_BITS_PER_KEY: u32 = 10;
+const BLOCK_BYTES: usize = disk_format::binary::RUN_BLOCK_BYTES;
+const INDEX_BYTES: usize = disk_format::binary::RUN_INDEX_BYTES;
+const BLOOM_BITS_PER_KEY: u32 = disk_format::binary::BLOOM_BITS_PER_KEY as u32;
 const PUBLICATION_BYTES: u64 = 4096;
 const OUTPUT_CHUNK_BYTES: u64 = 1 << 20;
 
