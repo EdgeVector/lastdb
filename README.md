@@ -258,12 +258,14 @@ Declining leaves the app set unchanged. Other installed apps' requirements are
 checked before an upgrade, rollback or removal. Implicit downgrades and channel
 or publisher changes are refused.
 
-Versioned publications use the signed `<channel>/api/<n>/releases.json` catalogue
+Versioned publications use the signed `<channel>/api/<n>/releases.signed.json` catalogue
 with grammar version 2, under the existing public or private index. It includes
 current eligible release history. Versioned app releases bind an app version to
 one source commit and publisher. The old grammar-version-1 latest list retains
 legacy publications only, so older clients cannot ignore a new release's ranges.
 Dependency resolution requires a current signed catalogue, not cached history.
+The payload and signature arrive in one object, so a concurrent publication
+cannot mix the payload of one catalogue with the signature of another.
 
 Scaffold a new app with `lastdb app new <id>`. Design schemas with
 `lastdb app review` (and `plan` / `recommend` / `rank`): the CLI runs the

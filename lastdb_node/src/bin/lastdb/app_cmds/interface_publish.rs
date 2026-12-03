@@ -302,6 +302,7 @@ pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value,
         payload["audience"] = aud.clone();
     }
     payload["dependencies"] = json!(manifest_dependencies(&m, app_id)?);
+    super::publish_links::copy_relationships(&m, app_id, &mut payload)?;
     if let Some(d) = m
         .get("description")
         .or_else(|| m.pointer("/metadata/description"))

@@ -2,11 +2,21 @@
 
 use std::path::Path;
 
-use super::{fetch_url, registry_http_client, validate_channel, IndexLocation, ABSENT};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use serde::Deserialize;
+
+use super::{fetch_url_capped, registry_http_client, validate_channel, IndexLocation, ABSENT};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignedCatalogue {
+    payload: String,
+    signature: app_identity_crypto::IndexSignature,
+}
 
 impl IndexLocation {
     pub(super) fn releases_address(&self, channel: &str, api: u32) -> String {
-        let path = format!("{channel}/api/{api}/releases.json");
+        let path = format!("{channel}/api/{api}/releases.signed.json");
         match self {
             Self::Url { base, .. } => format!("{base}/{path}"),
             Self::Dir(dir) => dir.join(path).display().to_string(),
@@ -21,24 +31,30 @@ impl IndexLocation {
         validate_channel(channel)?;
         let address = self.releases_address(channel, api);
         let shown = format!("{} release history", self.describe_interface(channel, api));
-        let signature = format!("{address}.sig");
-        if matches!(self, Self::Dir(_)) {
+        let encoded = if matches!(self, Self::Dir(_)) {
             if !Path::new(&address).exists() {
                 return Err(format!("{ABSENT}: {shown}"));
             }
-            let bytes = std::fs::read(address).map_err(|e| format!("{shown}: {e}"))?;
-            let signature =
-                std::fs::read(signature).map_err(|e| format!("{shown} signature: {e}"))?;
-            return Ok((bytes, signature));
-        }
-        if !address.starts_with("https://") {
-            return Err("registry list URL must use HTTPS".into());
-        }
-        let client = registry_http_client()?;
-        let bytes = fetch_url(client, &address, &shown).await?;
-        let signature = fetch_url(client, &signature, &format!("{shown} signature"))
-            .await
-            .map_err(|e| e.replacen(ABSENT, "registry release signature is missing", 1))?;
+            if std::fs::metadata(&address)
+                .map_err(|e| format!("{shown}: {e}"))?
+                .len()
+                > 3_145_728
+            {
+                return Err("signed release catalogue exceeds 3 MiB".into());
+            }
+            std::fs::read(address).map_err(|e| format!("{shown}: {e}"))?
+        } else {
+            if !address.starts_with("https://") {
+                return Err("registry list URL must use HTTPS".into());
+            }
+            fetch_url_capped(registry_http_client()?, &address, &shown, 3_145_728).await?
+        };
+        let bundle: SignedCatalogue = serde_json::from_slice(&encoded)
+            .map_err(|e| format!("invalid signed release catalogue: {e}"))?;
+        let bytes = BASE64
+            .decode(bundle.payload)
+            .map_err(|_| "release catalogue payload is not base64")?;
+        let signature = serde_json::to_vec(&bundle.signature).map_err(|e| e.to_string())?;
         Ok((bytes, signature))
     }
 }

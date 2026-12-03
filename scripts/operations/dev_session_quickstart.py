@@ -98,10 +98,12 @@ def local_catalog(directory, listing, catalog):
     target = directory / "next" / "api" / str(api) / "releases.json"
     target.parent.mkdir(parents=True)
     target.write_bytes(payload)
-    target.with_suffix(".json.sig").write_bytes(json_bytes({
+    signature = {
         "alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
         "payload_sha256": digest, "sig": encode(catalog.sign(digest.encode("ascii"))),
-    }))
+    }
+    target.with_suffix(".json.sig").write_bytes(json_bytes(signature))
+    target.with_suffix(".signed.json").write_bytes(json_bytes({"payload": encode(payload), "signature": signature}))
 
 
 def preview(source, rev):

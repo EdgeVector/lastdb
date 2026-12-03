@@ -21,6 +21,8 @@ mod lifecycle;
 mod owner_app;
 #[path = "app_cmds/publish_credentials.rs"]
 mod publish_credentials;
+#[path = "app_cmds/publish_links.rs"]
+mod publish_links;
 #[path = "app_cmds/publish_preview.rs"]
 mod publish_preview;
 

@@ -408,7 +408,9 @@ A node reads the lists from `min_supported_app_api_version` through
 `api/1.json`.
 
 Dependency-aware clients first read the separately signed
-`<channel>/api/<n>/releases.json` catalogue (`list_version: 2`). Its `apps` array
+`<channel>/api/<n>/releases.signed.json` object. It holds the base64 exact bytes
+of the catalogue in `payload` and its signature envelope in `signature`, in one
+atomic read. The decoded catalogue has `list_version: 2`. Its `apps` array
 contains the latest entry per app, and `releases` contains currently eligible
 versions. Each entry retains its publisher signature. Withdrawals remove every
 selectable version in that interface. The client requires a live fetch and

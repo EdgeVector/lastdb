@@ -137,13 +137,31 @@ pub(crate) fn plan_document(
         .collect();
     let mut plan = json!({
         "changes": changes,
-        "selected": selected.iter().map(|r| &r.entry).collect::<Vec<_>>(),
-        "installed": installed,
+        "selected": selected.iter().map(|r| json!({
+            "listing": r.entry,
+            "index_hash": index_hash(&r.index),
+            "trust": r.trust,
+        })).collect::<Vec<_>>(),
+        "installed": installed.iter().map(|(app, r)| (app, json!({
+            "version": r.version,
+            "sha": r.sha,
+            "publisher": r.publisher,
+            "channel": r.channel,
+            "consent_hash": r.consent_hash,
+            "inactive": r.inactive,
+            "listing": r.listing,
+            "index_hash": index_hash(&r.index),
+            "trust": r.trust,
+        }))).collect::<BTreeMap<_,_>>(),
     });
     let bytes = app_identity_crypto::canonicalize(&plan).map_err(str_err)?;
     let hash = format!("{:x}", Sha256::digest(bytes));
     plan["plan_hash"] = json!(hash);
     Ok((plan, hash))
+}
+
+fn index_hash(index: &str) -> String {
+    format!("{:x}", Sha256::digest(index.as_bytes()))
 }
 
 fn journal_path() -> Result<PathBuf, String> {

@@ -46,8 +46,14 @@ pub(super) fn install(
             }
         }
     }
-    let (prepared, unchanged) =
-        prepare_selected(&selected, &installed, &roots, inactive, consent.publisher)?;
+    let (prepared, unchanged) = prepare_selected(
+        home,
+        &selected,
+        &installed,
+        &roots,
+        inactive,
+        consent.publisher,
+    )?;
     let (document, hash) =
         transaction::plan_document(&prepared, &selected, &installed, &approval_roots)?;
     let accepted = approve(&document, &hash, &prepared, &approval_roots, &consent)?;
@@ -86,6 +92,7 @@ pub(super) fn install(
 type PreparedSet = (Vec<transaction::Prepared>, Vec<host::ManagedReceipt>);
 
 fn prepare_selected(
+    home: &Path,
     selected: &[crate::app_registry_index::Resolution],
     installed: &BTreeMap<String, host::ManagedReceipt>,
     roots: &BTreeSet<String>,

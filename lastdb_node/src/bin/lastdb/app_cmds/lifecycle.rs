@@ -82,7 +82,9 @@ fn upgrade_one(
     )?;
     std::fs::write(&stamp, chrono::Utc::now().to_rfc3339()).map_err(|e| e.to_string())?;
     let changed = receipts.iter().any(|r| r.app_id == app && r.sha != cur.sha);
-    Ok((!polling || changed).then(|| json!({"app":app,"state":"current","receipts":receipts})))
+    let receipt = receipts.iter().find(|r| r.app_id == app);
+    Ok((!polling || changed)
+        .then(|| json!({"app":app,"state":"current","receipt":receipt,"receipts":receipts})))
 }
 
 /// `--accept-publisher` names one key, so it goes with exactly one app.

@@ -57,6 +57,12 @@ pub struct ListEntry {
     /// App ids this listing depends on. Absent on older listings that predate the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<crate::Dependencies>,
+    /// Indexer app ids explicitly selected by the publisher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexers: Option<Vec<String>>,
+    /// Whether the publisher declares this app to be an indexer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexer: Option<bool>,
 }
 
 impl ListEntry {
@@ -85,6 +91,12 @@ impl ListEntry {
         }
         if let Some(dependencies) = &self.dependencies {
             fields["dependencies"] = json!(dependencies);
+        }
+        if let Some(indexers) = &self.indexers {
+            fields["indexers"] = json!(indexers);
+        }
+        if let Some(indexer) = self.indexer {
+            fields["indexer"] = json!(indexer);
         }
         fields
     }
@@ -231,6 +243,14 @@ impl InterfaceList {
             return Err("registry list has an invalid app entry".into());
         }
         entry.dependency_requirements()?;
+        if entry.indexer == Some(false)
+            || entry
+                .indexers
+                .as_ref()
+                .is_some_and(|ids| !valid_dependencies(&entry.app_id, ids))
+        {
+            return Err("invalid signed indexer declaration".into());
+        }
         if self.list_version == 1
             && entry
                 .dependencies
