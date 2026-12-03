@@ -154,9 +154,15 @@ jobs:
           ulimit -n 8192 || true
           cargo clippy --workspace --lib --bins --locked \
             -- -D warnings
-      - name: cargo clippy (domain & schema libs)
+      - name: cargo clippy (domain & canonical contract libs)
         run: >-
-          cargo clippy --locked -p schema_service_core -p mutation_log --lib
+          cargo clippy --locked -p schema_service_core -p mutation_log -p disk_format
+          -p exemem_cloud_api -p lastdb_api -p relay_protocol --lib
+          -- -D warnings -D clippy::disallowed_methods -D clippy::disallowed_types
+      - name: cargo clippy (canonical contracts with schema feature)
+        run: >-
+          cargo clippy --locked -p disk_format -p exemem_cloud_api -p lastdb_api
+          -p mutation_log -p relay_protocol --features schema --lib --bins
           -- -D warnings -D clippy::disallowed_methods -D clippy::disallowed_types
 
   diff_file_size:
@@ -287,6 +293,9 @@ jobs:
     name: Canonical contracts (generated, breaking-change gated)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
     env:
       OASDIFF_VERSION: 1.35.0
       OASDIFF_SHA256: a8023002fcb2eaa7f5758148a9303cb63d33b939886df312268bc0fc7b939140
@@ -321,11 +330,13 @@ jobs:
             --bin exemem-cloud-openapi >"$out/exemem-cloud.openapi.json"
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: contracts-snapshots-${{ github.run_id }}
           path: ${{ runner.temp }}/contracts/
           retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
       - name: Install oasdiff (pinned, checksum checked)
         run: |
           set -euo pipefail
@@ -337,15 +348,22 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/oasdiff" oasdiff
       - name: Verify snapshots and run compatibility gates
         env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
           RELAY_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'relay-contract-break-approved') }}
           APP_API_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-app-api-break-approved') }}
+          OWNER_API_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-owner-api-break-approved') }}
           DISK_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'disk-format-break-approved') }}
+          CLOUD_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'exemem-cloud-api-break-approved') }}
         run: |
           flags=()
           if [ "$RELAY_APPROVED" = "true" ]; then flags+=(--relay-break-approved); fi
           if [ "$APP_API_APPROVED" = "true" ]; then flags+=(--app-api-break-approved); fi
+          if [ "$OWNER_API_APPROVED" = "true" ]; then flags+=(--owner-break-approved); fi
           if [ "$DISK_APPROVED" = "true" ]; then flags+=(--disk-format-break-approved); fi
+          if [ "$CLOUD_APPROVED" = "true" ]; then flags+=(--cloud-break-approved); fi
           python3 scripts/ci/check_contracts.py \
             --base "$BASE_SHA" \
             --generated-dir "$RUNNER_TEMP/contracts" \

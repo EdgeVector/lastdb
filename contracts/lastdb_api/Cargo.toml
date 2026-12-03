@@ -23,7 +23,8 @@ test = false
 doctest = false
 bench = false
 
-# Emits contracts/snapshots/lastdb-app-api.openapi.json from the Rust contract types.
+# Emits contracts/snapshots/lastdb-app-api.openapi.json (default) and
+# contracts/snapshots/lastdb-owner-api.openapi.json (--owner) from the Rust contract types.
 [[bin]]
 name = "lastdb-api-openapi"
 path = "src/bin/lastdb_api_openapi.rs"

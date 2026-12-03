@@ -193,10 +193,17 @@ def compare(base, now):
     errors = []
     api, base_api = now["api_version"], base["api_version"]
     low, base_low = now["min_supported_api_version"], base["min_supported_api_version"]
+    app_api, base_app_api = now["app_api_version"], base.get("app_api_version", now["app_api_version"])
+    app_low = now["min_supported_app_api_version"]
+    base_app_low = base.get("min_supported_app_api_version", app_low)
     if api < base_api:
         errors.append(f"API_VERSION went down: {base_api} -> {api}")
     if low < base_low:
         errors.append(f"MIN_SUPPORTED_API_VERSION went down: {base_low} -> {low}")
+    if app_api < base_app_api:
+        errors.append(f"APP_API_VERSION went down: {base_app_api} -> {app_api}")
+    if app_low < base_app_low:
+        errors.append(f"MIN_SUPPORTED_APP_API_VERSION went down: {base_app_low} -> {app_low}")
     changes = []
     for kind in ("routes", "capabilities"):
         old, new = set(base[kind]), set(now[kind])
@@ -208,10 +215,10 @@ def compare(base, now):
             f"set API_VERSION to {base_api + 1} in {VERSION}:\n    " + "\n    ".join(changes)
         )
     removed = sorted(set(base.get("extensions", [])) - set(now["extensions"]))
-    if removed and low <= base_low:
+    if removed and app_low <= base_app_low:
         errors.append(
             "an app API extension was removed; an installed app that names it can no longer run. "
-            "Keep serving it, or raise MIN_SUPPORTED_API_VERSION: " + ", ".join(removed)
+            "Keep serving it, or raise MIN_SUPPORTED_APP_API_VERSION: " + ", ".join(removed)
         )
     lost = set(base["routes"]) - set(now["routes"])
     gone = {r for r in base["app_routes"] if r in lost or scoped(r) in lost}
