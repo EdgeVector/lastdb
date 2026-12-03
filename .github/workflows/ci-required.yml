@@ -381,7 +381,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: EdgeVector/people
-          ref: 252fc203cbe163205d5e2213b4a58b3a730c8bd3
+          ref: 65dac7b1407afc5f8a09233974f88792e227ecb8
           path: people
           persist-credentials: false
       - uses: Swatinem/rust-cache@v2
