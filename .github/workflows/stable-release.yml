@@ -186,7 +186,9 @@ jobs:
           retention-days: 3
 
   app-compatibility:
-    needs: [plan, build, source-gates]
+    # The registry proof installs the same frozen apps. Finish it first so
+    # duplicate Bun dependency fetches do not contend with this declaration proof.
+    needs: [plan, build, source-gates, listed-apps]
     # The shipped Apple silicon bundle runs here, so this job needs a macOS arm64 runner.
     runs-on: macos-15
     timeout-minutes: 20
