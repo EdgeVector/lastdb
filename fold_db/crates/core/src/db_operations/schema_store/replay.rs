@@ -85,16 +85,18 @@ impl SchemaStore {
                     Err(error) => return Err(error),
                 };
                 let count = scan.rows.len();
-                let keys: Vec<String> = scan
+                let keys: Vec<(String, u64)> = scan
                     .rows
                     .into_iter()
-                    .map(|(k, _)| {
-                        String::from_utf8(k).map_err(|e| SchemaError::InvalidData(e.to_string()))
+                    .map(|(k, v)| {
+                        let key = String::from_utf8(k)
+                            .map_err(|e| SchemaError::InvalidData(e.to_string()))?;
+                        Ok((key, v.len() as u64))
                     })
-                    .collect::<Result<_, _>>()?;
+                    .collect::<Result<_, SchemaError>>()?;
                 if !keys.is_empty() {
                     self.format
-                        .delete_states(vec![StateDelete::Selected {
+                        .delete_states(vec![StateDelete::Trimmed {
                             schema: schema_name,
                             kind,
                             keys,

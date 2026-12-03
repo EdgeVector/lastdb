@@ -17,7 +17,9 @@ use super::{read_err, Metadata};
 use crate::schema::types::SchemaError;
 use crate::storage::disk_backup::accepted::LocalEntry;
 use crate::storage::disk_pack::{transaction, PackRuntime};
+use crate::storage::{KvMutation, StorageError};
 use lastdb_model::hex::{hex_decode_array, hex_lower, sha256_hex};
+use lastdb_model::kind_partition::exact_prefix_bounds;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -332,28 +334,61 @@ impl Metadata {
             .transpose()
     }
 
+    /// Record replay slots that currently hold at least one row in this store.
+    /// Probing once after a schema is blocked skips absent optional slots across
+    /// every release batch of that schema.
+    pub(in crate::storage::format) async fn active_record_replay_slots(
+        runtime: &Arc<PackRuntime>,
+        file_required: bool,
+    ) -> Res<Vec<&'static str>> {
+        let store = runtime.open_store(super::METADATA_NAMESPACE);
+        let mut candidates = vec!["winner", FILE_SLOT, INLINE_SLOT, DELETE_SLOT, CREATED_CTX];
+        if file_required {
+            candidates.push(SAVED_FIELDS_CTX);
+        }
+        let mut active = Vec::with_capacity(candidates.len());
+        for slot in candidates {
+            let (start, end) = exact_prefix_bounds(&format!("signed-replay-{slot}:record:"));
+            match store
+                .scan_range_yielding(start.as_bytes(), end.as_bytes(), 1, 1)
+                .await
+            {
+                Ok(scan) if scan.rows.is_empty() && scan.resume.is_none() => {}
+                Ok(_) | Err(StorageError::ReadResourceLimit { .. }) => active.push(slot),
+                Err(error) => return Err(read_err(error)),
+            }
+        }
+        Ok(active)
+    }
+
     pub(in crate::storage::format) async fn clear_released_record_replay(
         runtime: &Arc<PackRuntime>,
         record_keys: &[String],
-        file_required: bool,
+        slots: &[&'static str],
     ) -> Res {
-        if record_keys.is_empty() {
+        const STAMP_HIDES_BYTES: u64 = 160;
+        if record_keys.is_empty() || slots.is_empty() {
             return Ok(());
         }
         let store = runtime.open_store(super::METADATA_NAMESPACE);
         let meta = Self::new(store, Arc::clone(runtime));
-        let slots_per_record = if file_required { 6 } else { 5 };
-        let mut staged = Vec::with_capacity(record_keys.len() * slots_per_record);
+        meta.require_scope().map_err(read_err)?;
+        let mut ops = Vec::with_capacity(record_keys.len() * slots.len());
         for addr in record_keys {
-            let target = ReplayTarget::Record(addr);
-            for slot in ["winner", FILE_SLOT, INLINE_SLOT, DELETE_SLOT, CREATED_CTX] {
-                staged.push((target.key(slot), None));
-            }
-            if file_required {
-                staged.push((target.key(SAVED_FIELDS_CTX), None));
+            let digest = sha256_hex(addr);
+            for &slot in slots {
+                let hides = if matches!(slot, "winner" | CREATED_CTX) {
+                    STAMP_HIDES_BYTES
+                } else {
+                    0
+                };
+                ops.push(KvMutation::trim(
+                    format!("signed-replay-{slot}:record:{digest}"),
+                    hides,
+                ));
             }
         }
-        meta.stage(staged).await.map_err(read_err)
+        meta.store.batch_mutate(ops).await.map_err(read_err)
     }
 }
 

@@ -180,11 +180,18 @@ impl RecordFormat {
             .map_err(|e| inv(format!("stage erase audit: {e}")))
     }
 
+    pub(crate) async fn active_record_replay_slots(
+        &self,
+        file_required: bool,
+    ) -> Result<Vec<&'static str>, SchemaError> {
+        Metadata::active_record_replay_slots(&self.runtime, file_required).await
+    }
+
     pub(crate) async fn release_schema_batch(
         &self,
         keys: Vec<Vec<u8>>,
         family: &ReleaseFamily,
-        file_required: bool,
+        replay_slots: &[&'static str],
     ) -> Result<u64, SchemaError> {
         self.require_scope()?;
         if keys.len() > SCHEMA_RELEASE_ROWS {
@@ -206,7 +213,7 @@ impl RecordFormat {
         }
         let count = batch.deletes.len() as u64;
         self.main.batch_mutate(batch.deletes).await?;
-        Metadata::clear_released_record_replay(&self.runtime, &batch.released, file_required)
+        Metadata::clear_released_record_replay(&self.runtime, &batch.released, replay_slots)
             .await?;
         if !batch.retired.is_empty() {
             let removals: Vec<String> = batch.retired.into_iter().collect();
@@ -318,6 +325,7 @@ fn collect_released_rows(
     let mut out = ReleasedBatch::default();
     for (key_bytes, value) in keys.into_iter().zip(stored) {
         let Some(value) = value else { continue };
+        let hides = value.len() as u64;
         match kind {
             ReleaseKind::Records => {
                 let key =
@@ -343,7 +351,7 @@ fn collect_released_rows(
             }
             ReleaseKind::Alternates | ReleaseKind::InlineFiles => {}
         }
-        out.deletes.push(KvMutation::delete(key_bytes));
+        out.deletes.push(KvMutation::trim(key_bytes, hides));
     }
     Ok(out)
 }
