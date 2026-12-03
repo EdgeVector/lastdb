@@ -16,12 +16,12 @@ exclude = ["target/", ".git/"]
 crc32fast = "1.5"
 disk_format = { workspace = true }
 serde.workspace = true
-aes-gcm = { version = "0.10", features = ["zeroize"] }
+aes-gcm = { version = "0.11", features = ["zeroize"] }
 hkdf = "0.12"
 sha2 = { workspace = true }
 rustix = { version = "1", features = ["fs", "process"] }
 uuid = { workspace = true, features = ["v4"] }
-zstd = "0.13"
+zstd = "0.14"
 zeroize.workspace = true
 
 # The ordered write of a commit (`F_BARRIERFSYNC`) has no safe wrapper.
