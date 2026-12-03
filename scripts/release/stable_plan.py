@@ -99,8 +99,14 @@ def source_for(node, plan, app, output, environment, cli):
     resolved = subprocess.run([*prefix, "list", app, *registry, "--json"],
                               env=environment, capture_output=True, text=True, timeout=60)
     if resolved.returncode == 0 and json.loads(resolved.stdout).get("sha") == plan["apps"][app]:
-        command([*prefix, "install", app, *registry, "--accept-install"],
-                environment, output, output, app + "-registry-install", timeout=600)
+        install = [*prefix, "install", app, *registry, "--accept-install"]
+        try:
+            command(install, environment, output, output, app + "-registry-install", timeout=600)
+        except RuntimeError:
+            # Managed installs discard their staging tree on failure, so a transient Bun fetch can retry cleanly.
+            if "install step bun exceeded" not in (output / (app + "-registry-install.log")).read_text():
+                raise
+            command(install, environment, output, output, app + "-registry-install-retry", timeout=600)
         active = Path(environment["LASTDB_APPS_ROOT"]) / app / "current"
         receipt = json.loads((active / "lastdb-app-install.json").read_text())
         if receipt["sha"] != plan["apps"][app] or receipt.get("inactive") is not False:
