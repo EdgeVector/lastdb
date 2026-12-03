@@ -52,7 +52,9 @@ impl Retries {
                 let Some(database) = host.databases.get(id) else {
                     return false;
                 };
-                if database.read_active(now) {
+                // A read since this check can wake its database even if another
+                // database kept the loop busy longer than the activity window.
+                if database.last_read().is_some_and(|at| at > poll.checked_at) {
                     poll.at = poll.at.min(poll.checked_at + READ_ACTIVITY_WINDOW);
                 }
                 return true;

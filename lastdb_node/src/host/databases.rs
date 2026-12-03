@@ -162,11 +162,15 @@ impl Database {
         last.replace(now).is_none_or(|at| !recent_read(at, now))
     }
 
-    pub(crate) fn read_active(&self, now: Instant) -> bool {
-        self.last_read
+    pub(crate) fn last_read(&self) -> Option<Instant> {
+        *self
+            .last_read
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .is_some_and(|at| recent_read(at, now))
+    }
+
+    pub(crate) fn read_active(&self, now: Instant) -> bool {
+        self.last_read().is_some_and(|at| recent_read(at, now))
     }
 }
 
