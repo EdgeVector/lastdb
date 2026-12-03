@@ -178,11 +178,16 @@ def install(home, app, source, channel):
                  else ["--app", app, "--non-interactive"])
     arguments += ["--env", "prod", "--channel", channel, "--json"]
     started = time.monotonic()
-    code, out = home.lastdb(f"{app}-install", arguments, private=source == "private", timeout=INSTALL_SECONDS, group=group)
+    name = f"{app}-install"
+    code, out = home.lastdb(name, arguments, private=source == "private", timeout=INSTALL_SECONDS, group=group)
+    # Managed installs remove their staging tree on failure, so a cold runner can retry a timed-out Bun fetch cleanly.
+    if code != 0 and "install step bun exceeded" in home.tail(name):
+        name += "-retry"
+        code, out = home.lastdb(name, arguments, private=source == "private", timeout=INSTALL_SECONDS, group=group)
     seconds = round(time.monotonic() - started, 1)
     current = home.apps / app / "current"
     if code != 0 or not (current / RECEIPT).is_file():
-        return seconds, f"lastdb {group} exited {code}: {home.tail(app + '-install')}"
+        return seconds, f"lastdb {group} exited {code}: {home.tail(name)}"
     if group == "setup":
         result = json.loads(out)
         receipt = json.loads((current / RECEIPT).read_text())
