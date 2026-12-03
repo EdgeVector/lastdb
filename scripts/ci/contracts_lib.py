@@ -69,6 +69,16 @@ def _normalize_changelog_text(raw: str) -> str:
     return text
 
 
+def _is_breaking_item(item: dict) -> bool:
+    """True for oasdiff WARN/ERR items (numeric WARN=2/ERR=3, or string), fail-closed."""
+    lvl = item.get("level")
+    if isinstance(lvl, int) and not isinstance(lvl, bool):
+        return lvl >= 2
+    if isinstance(lvl, str):
+        return lvl.strip().upper() not in {"INFO", "1", "0"}
+    return True
+
+
 def run_oasdiff_breaking(
     oasdiff: str, base_path: Path, head_path: Path
 ) -> tuple[bool, list[dict], str]:
@@ -78,7 +88,7 @@ def run_oasdiff_breaking(
     - `tool_ok` is False when `oasdiff` fails to load/parse either OpenAPI
       document or crashes; callers MUST fail closed and NEVER allow
       `--break-approved` to override `tool_ok == False`.
-    - `flagged_items` lists findings with level `ERR` or `WARN`.
+    - `flagged_items` lists findings with level `ERR` (3) or `WARN` (2).
     """
     raw = subprocess.run(
         [oasdiff, "breaking", str(base_path), str(head_path), "--format", "json"],
@@ -96,10 +106,7 @@ def run_oasdiff_breaking(
     if not isinstance(items, list):
         return False, [], f"oasdiff breaking returned unexpected payload type: {type(items).__name__}"
 
-    flagged = [
-        item for item in items
-        if isinstance(item, dict) and str(item.get("level", "")).upper() in {"ERR", "WARN"}
-    ]
+    flagged = [item for item in items if not isinstance(item, dict) or _is_breaking_item(item)]
     if not flagged:
         return True, [], ""
 

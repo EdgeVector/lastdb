@@ -98,7 +98,7 @@ where
         "200".to_owned(),
         json!({
             "description": "OK",
-            "headers": announced.clone(),
+            "headers": announced,
             "content": { "application/json": { "schema": reference::<E::Answer>() } }
         }),
     );
@@ -107,7 +107,7 @@ where
             status.to_string(),
             json!({
                 "description": "Refused",
-                "headers": announced.clone(),
+                "headers": announced,
                 "content": { "application/json": { "schema": reference::<ErrorAnswer>() } }
             }),
         );
