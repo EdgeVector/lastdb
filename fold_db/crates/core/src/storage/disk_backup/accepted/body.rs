@@ -163,7 +163,7 @@ pub fn schema_plain(id: &str, name: &str, definition: &Value) -> StorageResult<V
 
 pub(super) fn record_body<'a>(mutation: &'a Mutation, parts: &'a RecordParts<'a>) -> Body<'a> {
     Body {
-        version: 1,
+        version: disk_format::versions::ACCEPTED_BODY_VERSION,
         mutation_id: Cow::Borrowed(mutation.uuid.as_str()),
         kind: Cow::Borrowed(parts.kind),
         schema: Cow::Borrowed(mutation.schema_name.as_str()),
@@ -186,7 +186,7 @@ pub(super) fn schema_body<'a>(
     definition: Option<&'a Value>,
 ) -> Body<'a> {
     Body {
-        version: 1,
+        version: disk_format::versions::ACCEPTED_BODY_VERSION,
         mutation_id: Cow::Borrowed(mutation_id),
         kind: Cow::Borrowed("schema"),
         schema: Cow::Borrowed(name),

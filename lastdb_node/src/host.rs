@@ -40,13 +40,13 @@ pub fn write_shutdown_flush_receipt(home: &Path, pid: u32, start_ts: u64) -> std
         "{SHUTDOWN_FLUSH_READY_FILE}.tmp.{pid}.{}",
         fold_db::clock::unix_nanos_wide()
     ));
-    let bytes = serde_json::to_vec(&serde_json::json!({
-        "version": disk_format::versions::SHUTDOWN_FLUSH_READY_VERSION,
-        "pid": pid,
-        "start_ts": start_ts,
-        "flush_ok": true,
-    }))
-    .map_err(std::io::Error::other)?;
+    let receipt = disk_format::dto_ops::ShutdownFlushReceipt {
+        version: disk_format::versions::SHUTDOWN_FLUSH_READY_VERSION,
+        pid,
+        start_ts,
+        flush_ok: true,
+    };
+    let bytes = serde_json::to_vec(&receipt).map_err(std::io::Error::other)?;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]

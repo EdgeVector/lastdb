@@ -144,13 +144,13 @@ impl PhaseTotals {
     }
 
     /// The writes and phase times since the previous sample, in the shape of [`Self::value`],
-    /// with the slowest value since then. Null when no write committed since then.
-    pub(super) fn sample(&self) -> Value {
+    /// with the slowest value since then. `None` when no write committed since then.
+    pub(super) fn sample(&self) -> Option<disk_format::dto_ops::OpsWritePhasesSample> {
         let (added, snap) = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let added = inner.writes.saturating_sub(inner.mark_writes);
             if added == 0 {
-                return Value::Null;
+                return None;
             }
             inner.mark_writes = inner.writes;
             let snap: [(u64, u64); PHASES] = std::array::from_fn(|index| {
@@ -162,7 +162,21 @@ impl PhaseTotals {
             });
             (added, snap)
         };
-        phases_json(added, &snap)
+        let phases = NAMES
+            .iter()
+            .zip(snap)
+            .map(
+                |(name, (total_ns, slowest_ns))| disk_format::dto_ops::OpsPhaseSample {
+                    phase: (*name).to_owned(),
+                    total_ns,
+                    slowest_ns,
+                },
+            )
+            .collect();
+        Some(disk_format::dto_ops::OpsWritePhasesSample {
+            writes: added,
+            phases,
+        })
     }
 
     pub(super) fn value(&self) -> Value {

@@ -109,7 +109,12 @@ pub(super) async fn run(
             state::record_last(ctx, &status);
             tracing::info!(target: "lastdbd::log_sync", snapshot_seq = ?status.snapshot_seq, files = ?status.cloud_files, dropped = ?status.dropped_files, "sweep done");
             match &request {
-                Some(nonce) => RECLAIM.finish(home, database_id, nonce, &status),
+                Some(nonce) => RECLAIM.finish(
+                    home,
+                    database_id,
+                    nonce,
+                    &disk_format::dto_sync::ReclaimLastFile::from(status.as_ref()),
+                ),
                 None => Ok(()),
             }
         }

@@ -6,20 +6,9 @@
 //! them changes nothing. The store does not know the signed log. The host
 //! gives it this author, which holds the keys and builds the entry.
 
-use serde::{Deserialize, Serialize};
-
 /// One entry of the device stream that this store signs: its place and its hash.
 /// The next entry names it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LocalEntry {
-    /// Sequence number. The first entry of a stream is 1.
-    pub seq: u64,
-    /// Hash of the entry, 64 lowercase hex characters.
-    pub hash: String,
-    /// Order value of the entry.
-    pub order: u64,
-}
+pub use disk_format::dto_sync::LocalEntryFile as LocalEntry;
 
 /// A signed entry: the bytes the relay stores, and the hash the next entry names.
 pub struct SignedLocal {

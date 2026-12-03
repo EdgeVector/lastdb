@@ -63,13 +63,7 @@ pub(super) struct Own {
     pub(super) mine: Vec<(String, Vec<u8>)>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Unsent {
-    pub(super) sequence: u64,
-    /// SHA-256 and length of the sealed file the entry names.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) file: Option<(String, u64)>,
-}
+pub(super) use disk_format::dto_sync::CatchUpUnsentEntryFile as Unsent;
 
 impl Own {
     /// The stream as the store takes it: the kept entries with their bytes.

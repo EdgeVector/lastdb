@@ -56,6 +56,7 @@ pub(crate) const SCHEMA_RELEASE_ROWS: usize = 512;
 pub const MAX_ALTERNATE_ENTRIES: usize = disk_format::versions::MAX_ALTERNATE_ENTRIES;
 pub(in crate::storage) use lastdb_model::field_key_codec::KEY_FORMAT as CURRENT_KEY_FORMAT_VALUE;
 
+/// Mirrors `disk_format::dto_store::RecordDeleteLedgerRow`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecordDeleteLedgerEntry {
     pub verb: String,

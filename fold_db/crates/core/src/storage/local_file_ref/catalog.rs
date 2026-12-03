@@ -4,42 +4,19 @@ use super::invalid;
 use crate::crypto::envelope::{decrypt_envelope_with_aad, encrypt_envelope_with_aad};
 use crate::storage::disk_pack::admit;
 use crate::storage::error::StorageResult;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use zeroize::Zeroizing;
 
+pub(super) use disk_format::dto_ops::{
+    LocalFileRefEntryFile as Entry, LocalFileRefsCatalogFile as Catalog,
+};
+
 const CATALOG_FILE: &str = disk_format::layout::LOCAL_FILE_REFS_FILE;
 const LEGACY_CATALOG_FILE: &str = disk_format::layout::LEGACY_LOCAL_FILE_REFS_FILE;
 const CATALOG_AAD: &[u8] = disk_format::crypto::LOCAL_FILE_REFS_AAD;
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Entry {
-    pub(super) path: String,
-    pub(super) sha256: String,
-    pub(super) size_bytes: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) added_after_frontier: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) removed_after_frontier: Option<u64>,
-}
-
-impl Entry {
-    pub(super) fn is_live_at(&self, frontier: u64) -> bool {
-        self.added_after_frontier.is_none_or(|f| frontier > f)
-            && self.removed_after_frontier.is_none_or(|f| frontier <= f)
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Catalog {
-    pub(super) version: u32,
-    pub(super) files: BTreeMap<String, Entry>,
-}
 
 fn parse_catalog(bytes: &[u8]) -> StorageResult<Catalog> {
     let catalog: Catalog = serde_json::from_slice(bytes)

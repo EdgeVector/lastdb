@@ -3,6 +3,7 @@
 //! Upload, download, snapshot, cleanup, and turn-wide errors are tracked independently so a
 //! successful pull never overwrites or clears an unresolved upload failure or blocked queue.
 
+mod disk_convert;
 pub(crate) mod types;
 
 pub(crate) use types::{

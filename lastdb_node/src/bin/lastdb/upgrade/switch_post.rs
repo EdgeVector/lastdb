@@ -75,16 +75,19 @@ impl Switch<'_> {
         if let Err(e) = gone {
             return Err(StopFail::StillRunning(format!("{e}; it was not killed")));
         }
-        let receipt = self.paths.home.join(".shutdown_flush_ready");
+        let receipt = self
+            .paths
+            .home
+            .join(disk_format::layout::SHUTDOWN_FLUSH_READY_FILE);
         let text = std::fs::read_to_string(&receipt).map_err(|e| {
             StopFail::NoReceipt(format!("the stopped node left no flush receipt: {e}"))
         })?;
-        let v: serde_json::Value = serde_json::from_str(&text)
+        let parsed: disk_format::dto_ops::ShutdownFlushReceipt = serde_json::from_str(&text)
             .map_err(|_| StopFail::NoReceipt("the flush receipt is not valid JSON".into()))?;
-        let exact = v["version"].as_u64() == Some(1)
-            && v["pid"].as_u64() == Some(u64::from(snap.pid))
-            && v["start_ts"].as_u64() == Some(snap.start_ts)
-            && v["flush_ok"].as_bool() == Some(true);
+        let exact = parsed.version == disk_format::versions::SHUTDOWN_FLUSH_READY_VERSION
+            && parsed.pid == snap.pid
+            && parsed.start_ts == snap.start_ts
+            && parsed.flush_ok;
         if exact {
             Ok(())
         } else {
