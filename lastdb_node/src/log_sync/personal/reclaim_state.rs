@@ -9,7 +9,8 @@
 
 use std::path::Path;
 
-use disk_format::dto_sync::{ReclaimDueFile as Due, ReclaimLastFile};
+pub(super) use disk_format::dto_sync::ReclaimDueFile as Due;
+use disk_format::dto_sync::ReclaimLastFile;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 

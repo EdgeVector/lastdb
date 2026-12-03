@@ -42,6 +42,24 @@ pub struct SnapshotReportFile {
     pub upload_ms: u64,
 }
 
+/// Persisted result file at `<home>/log-sync/<id>/snapshot-result`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct SnapshotResultFile {
+    pub request: String,
+    #[serde(flatten)]
+    pub report: SnapshotReportFile,
+}
+
+/// Persisted result file at `<home>/log-sync/<id>/reclaim-result`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct ReclaimResultFile {
+    pub request: String,
+    #[serde(flatten)]
+    pub report: ReclaimLastFile,
+}
+
 /// Persisted state tag in `<home>/log-sync/<id>/snapshot-known.json`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

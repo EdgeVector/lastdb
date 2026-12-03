@@ -62,10 +62,11 @@ fn call_change(row: &mut CallRow) -> Option<OpsCallSampleRow> {
             refused.insert(CODES[index].to_owned(), added);
         }
     }
+    let client = row.client.as_str();
     let sample = OpsCallSampleRow {
-        caller: row.caller.clone(),
-        client: (!row.client.is_empty()).then(|| row.client.clone()),
-        call: row.call.clone(),
+        caller: row.caller.as_str().to_owned(),
+        client: (!client.is_empty()).then(|| client.to_owned()),
+        call: row.call.as_str().to_owned(),
         count,
         total_ns: row.total_ns.saturating_sub(row.mark.total_ns),
         slowest_ns: row.mark.recent_slowest_ns,
@@ -87,11 +88,12 @@ fn schema_change(row: &mut SchemaRow) -> Option<OpsSchemaSampleRow> {
     if items == 0 {
         return None;
     }
+    let client = row.client.as_str();
     let sample = OpsSchemaSampleRow {
-        caller: row.caller.clone(),
-        client: (!row.client.is_empty()).then(|| row.client.clone()),
-        schema: row.schema.clone(),
-        op: row.op.clone(),
+        caller: row.caller.as_str().to_owned(),
+        client: (!client.is_empty()).then(|| client.to_owned()),
+        schema: row.schema.as_str().to_owned(),
+        op: row.op.as_str().to_owned(),
         items,
         total_ns: row.total_ns.saturating_sub(row.mark.1),
     };

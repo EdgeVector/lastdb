@@ -20,8 +20,8 @@ struct DiskFormatSchemas {
 
     // Sync, snapshot, reclaim, and usage sidecar files (`dto_sync`)
     async_op_error_file: dto_sync::AsyncOpErrorFile,
-    snapshot_result_file: dto_sync::AsyncOpResultFile<dto_sync::SnapshotReportFile>,
-    reclaim_result_file: dto_sync::AsyncOpResultFile<dto_sync::ReclaimLastFile>,
+    snapshot_result_file: dto_sync::SnapshotResultFile,
+    reclaim_result_file: dto_sync::ReclaimResultFile,
     snapshot_known_file: dto_sync::SnapshotKnownFile,
     reclaim_last_file: dto_sync::ReclaimLastFile,
     reclaim_due_file: dto_sync::ReclaimDueFile,
