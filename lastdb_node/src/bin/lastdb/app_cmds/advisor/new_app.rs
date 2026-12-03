@@ -1,4 +1,4 @@
-//! `lastdb app new` — scaffold a minimal LastDB app checkout.
+//! `lastdb app new` — scaffold a minimal, public-safe LastDB app checkout.
 
 use crate::cli_defs::AppNewArgs;
 use app_identity_crypto::valid_app_id;
@@ -6,7 +6,7 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SDK_VERSION: &str = "0.25.0";
+const SDK_VERSION: &str = "0.27.0";
 
 pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
     if !valid_app_id(&args.app_id) {
@@ -20,7 +20,7 @@ pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
         ));
     }
     fs::create_dir_all(root.join(".github/workflows")).map_err(|e| e.to_string())?;
-    fs::create_dir_all(root.join(".last-stack")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(root.join("bin")).map_err(|e| e.to_string())?;
     write_file(
         &root.join("lastdb-app.json"),
         &serde_json::to_vec_pretty(&manifest(&args.app_id)).map_err(|e| e.to_string())?,
@@ -29,21 +29,27 @@ pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
         &root.join("package.json"),
         &serde_json::to_vec_pretty(&package_json(&args.app_id)).map_err(|e| e.to_string())?,
     )?;
-    write_file(
-        &root.join(".last-stack/package.json"),
-        &serde_json::to_vec_pretty(&stack_package(&args.app_id)).map_err(|e| e.to_string())?,
-    )?;
+    write_file(&root.join("app.ts"), starter_app().as_bytes())?;
+    write_file(&root.join(".gitignore"), b"node_modules/\n")?;
+    let launcher = root.join("bin").join(&args.app_id);
+    write_executable(&launcher, starter_launcher().as_bytes())?;
     write_file(
         &root.join(".github/workflows/ci-required.yml"),
-        workflow_yaml().as_bytes(),
+        workflow_yaml(&args.app_id).as_bytes(),
     )?;
     println!("Created LastDB app scaffold at {}", root.display());
-    println!("Next: design schemas with `lastdb app review`, then publish.");
+    println!("Next:");
+    println!("  cd {}", root.display());
+    println!("  bun install");
+    println!("  lastdb app review lastdb-app.json");
+    println!("  lastdb dev check");
+    println!("  lastdb app publish");
     Ok(())
 }
 
 fn manifest(app_id: &str) -> serde_json::Value {
     let schema = format!("{app_id}/Note");
+    let launcher = format!("bin/{app_id}");
     json!({
         "app_id": app_id,
         "version": "0.1.0",
@@ -61,6 +67,7 @@ fn manifest(app_id: &str) -> serde_json::Value {
         "schemas": [{
             "name": "Note",
             "purpose_statement": "A short note owned by this app.",
+            "schema_type": "Hash",
             "record_keys": { "primary": { "kind": "hash" }, "alternates": {} },
             "fields": {
                 "note_id": {
@@ -72,7 +79,12 @@ fn manifest(app_id: &str) -> serde_json::Value {
                     "description": "Body of the note."
                 }
             }
-        }]
+        }],
+        "install": {
+            "prepare": [{ "argv": ["bun", "install", "--frozen-lockfile"], "timeout_s": 300 }],
+            "links": [{ "source": launcher, "command": app_id }],
+            "probe": [{ "argv": [format!("./{launcher}"), "--version"], "timeout_s": 10 }]
+        }
     })
 }
 
@@ -88,20 +100,56 @@ fn package_json(app_id: &str) -> serde_json::Value {
     })
 }
 
-fn stack_package(app_id: &str) -> serde_json::Value {
-    json!({
-        "artifacts": [{
-            "app": app_id,
-            "paths": ["lastdb-app.json", "package.json"],
-            "platform": "any"
-        }]
-    })
+fn starter_app() -> &'static str {
+    r#"import { randomUUID } from 'node:crypto';
+import { connect } from '@lastdb/app-sdk';
+import manifest from './lastdb-app.json';
+
+const appId = manifest.app_id;
+const schema = `${appId}/Note`;
+const [command, text] = process.argv.slice(2);
+
+if (command === '--version') {
+  console.log(`${appId} ${manifest.version}`);
+} else if (command === 'roundtrip' && text !== undefined) {
+  const socketPath = process.env.LASTDB_SOCKET_PATH;
+  if (!socketPath || process.env.LASTDB_APP !== appId) {
+    throw new Error(`Run as ${appId} through lastdb dev exec or install it from the registry.`);
+  }
+
+  const db = await connect({ appId, socketPath });
+  const id = randomUUID();
+  const key = { hash: id };
+  const write = await db.write([
+    { schema, op: 'create', key, record: { note_id: id, note_text: text } },
+  ]);
+  if (write.status !== 'applied') {
+    throw new Error(`Expected a local write to apply, received ${write.status}.`);
+  }
+
+  const [result] = await db.read([{ schema, key }]);
+  if (result && 'error' in result) {
+    throw new Error(`${result.error.code}: ${result.error.message}`);
+  }
+  const note = result && 'records' in result ? result.records[0] : undefined;
+  if (note === undefined || note.record.note_text !== text) {
+    throw new Error('The note read by key differs from the note just written.');
+  }
+  console.log(note.record.note_text);
+} else {
+  console.error(`Usage: ${appId} --version | roundtrip <text>`);
+  process.exitCode = 2;
+}
+"#
 }
 
-fn workflow_yaml() -> String {
-    // Existing apps call last-stack's registry package job for publish and
-    // EdgeVector/.github app-ci-rules as the qualify gate on every PR.
-    r#"name: ci-required
+fn starter_launcher() -> &'static str {
+    "#!/bin/sh\nset -eu\ncd \"$(dirname \"$0\")/..\"\nexec bun ./app.ts \"$@\"\n"
+}
+
+fn workflow_yaml(app_id: &str) -> String {
+    format!(
+        r#"name: ci-required
 
 on:
   pull_request:
@@ -119,43 +167,42 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: "22"
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: Install dependencies
-        run: npm install
-      - name: App CI rules
-        uses: EdgeVector/.github/app-ci-rules@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
-        with:
-          fail-on-findings: "true"
+        run: bun install
       - name: Manifest is JSON
         run: python3 -m json.tool lastdb-app.json > /dev/null
+      - name: Probe starter command
+        run: ./bin/{app_id} --version
 
   ci-required:
     name: ci-required
-    if: ${{ always() }}
+    if: ${{{{ always() }}}}
     needs: [qualify]
     runs-on: ubuntu-24.04
     steps:
       - name: Require qualify to succeed
         env:
-          RESULT: ${{ needs.qualify.result }}
+          RESULT: ${{{{ needs.qualify.result }}}}
         run: test "$RESULT" = success
-
-  publish:
-    name: publish
-    needs: [ci-required]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    permissions:
-      contents: read
-    uses: EdgeVector/last-stack/.github/workflows/registry-app-package.yml@main
-    with:
-      config: .last-stack/package.json
 "#
-    .to_owned()
+    )
 }
 
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_file(path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("cannot chmod {}: {e}", path.display()))?;
+    }
+    Ok(())
 }
