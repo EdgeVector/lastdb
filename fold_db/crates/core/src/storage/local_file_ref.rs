@@ -19,9 +19,7 @@ use zeroize::{Zeroize, Zeroizing};
 ///
 /// A sealed file row adds `1 + NONCE_SIZE + TAG_SIZE` (29 bytes) and must fit
 /// inside a single `laststore::disk_run::MAX_RUN_VALUE_BYTES` (32 MiB) run value.
-pub const MAX_RECORD_FILE_BYTES: u64 = (laststore::disk_run::MAX_RUN_VALUE_BYTES
-    - (1 + crate::crypto::envelope::NONCE_SIZE + crate::crypto::envelope::TAG_SIZE))
-    as u64;
+pub const MAX_RECORD_FILE_BYTES: u64 = disk_format::versions::MAX_RECORD_FILE_BYTES;
 
 pub(crate) type DescribedFile = (PathBuf, Option<String>, u64, String);
 

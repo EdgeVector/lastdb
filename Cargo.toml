@@ -22,6 +22,8 @@ members = [
     # Canonical native cloud backup wire contract; no runtime activation.
     "cloud_backup_protocol",
     # Canonical contracts under contracts/ (no I/O).
+    # The LastDB Disk Format contract: versions, binary layouts, crypto domains, layout, snapshot whitelist, and KV prefixes. No I/O.
+    "contracts/disk_format",
     # The LastDB Unix-socket API contract: versions, capabilities, extensions, limits, and DTOs. No I/O.
     "contracts/lastdb_api",
     # The relay protocol: the one definition of every relay route, request, answer and error. No I/O.
@@ -63,6 +65,7 @@ default-members = [
     "app_identity_crypto",
     "lastdb_app_client",
     "cloud_backup_protocol",
+    "contracts/disk_format",
     "contracts/lastdb_api",
     "contracts/relay_protocol",
     "contracts/mutation_log",
@@ -342,6 +345,7 @@ observability = { path = "fold_db/crates/observability", default-features = fals
 schema_types = { path = "schema_service/crates/schema_types" }
 schema_service_core = { path = "schema_service/crates/core" }
 app_identity_crypto = { path = "app_identity_crypto" }
+disk_format = { path = "contracts/disk_format" }
 laststore = { path = "vendor/laststore" }
 
 tracing = "0.1"

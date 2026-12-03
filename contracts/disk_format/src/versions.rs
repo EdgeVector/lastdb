@@ -1,0 +1,87 @@
+//! Canonical on-disk format versions, markers, envelope constants, and storage caps.
+
+/// Current LastDB home disk format version.
+pub const HOME_FORMAT: u32 = 16;
+
+/// Exact contents of `<id>/data/laststore-pack-node-v1` for [`HOME_FORMAT`].
+pub const RECORD_NODE_BYTES: &[u8] = b"format=16\nhome=disk-run\ncas=disk-cas\n";
+
+/// Retired shared-store marker refused on open.
+pub const RETIRED_SHARED_NODE_BYTES: &[u8] =
+    b"format=15\nhome=disk-run\ncas=disk-cas\nscope=shared\n";
+
+/// Compile-time guard tying `RECORD_NODE_BYTES` to `HOME_FORMAT`.
+const _: () = {
+    assert!(HOME_FORMAT == 16);
+    assert!(RECORD_NODE_BYTES.len() == 37);
+    assert!(RECORD_NODE_BYTES[0] == b'f' && RECORD_NODE_BYTES[6] == b'=');
+    assert!(RECORD_NODE_BYTES[7] == b'1' && RECORD_NODE_BYTES[8] == b'6');
+    assert!(RECORD_NODE_BYTES[9] == b'\n');
+};
+
+/// Record profile number recorded in format metadata.
+pub const RECORD_PROFILE: u16 = 14;
+
+/// Value stored under `layout:keys` in the `records` collection.
+pub const KEY_FORMAT_VALUE: &[u8] = b"typed-ranges";
+
+/// Binary/JSON record value container version (`fold_db/crates/model/src/record_value.rs`).
+pub const RECORD_VALUE_VERSION: u8 = 3;
+
+/// Current schema identity hash algorithm version (`schema_types`).
+pub const IDENTITY_HASH_ALGO_VERSION: u32 = 4;
+
+/// Spool state row version in `accepted_state/state`.
+pub const SPOOL_STATE_VERSION: u16 = 2;
+
+/// Spool `AcceptedBody` JSON version.
+pub const ACCEPTED_BODY_VERSION: u16 = 1;
+
+/// Owned-databases `databases/registry.json` format version.
+pub const REGISTRY_FORMAT: u32 = 2;
+
+/// Installed-app grants `app-grants.json` format version.
+pub const APP_GRANTS_VERSION: u32 = 1;
+
+/// Encrypted `local-file-refs.enc` catalog format version.
+pub const LOCAL_FILE_REFS_VERSION: u32 = 1;
+
+/// `CAS_DELETE` checkpoint JSON intent version.
+pub const CAS_DELETE_INTENT_VERSION: u16 = 1;
+
+/// `NODE_CLEANUP` checkpoint JSON status version.
+pub const NODE_CLEANUP_VERSION: u32 = 1;
+
+/// `.shutdown_flush_ready` marker JSON version.
+pub const SHUTDOWN_FLUSH_READY_VERSION: u32 = 1;
+
+/// At-rest AES-256-GCM envelope version byte (`0x01`).
+pub const ENVELOPE_VERSION: u8 = 0x01;
+/// AES-256-GCM nonce length in bytes.
+pub const ENVELOPE_NONCE_SIZE: usize = 12;
+/// AES-256-GCM authentication tag length in bytes.
+pub const ENVELOPE_TAG_SIZE: usize = 16;
+/// Minimum encoded envelope size (`1 + 12 + 16 = 29` bytes).
+pub const MIN_ENVELOPE_SIZE: usize = 1 + ENVELOPE_NONCE_SIZE + ENVELOPE_TAG_SIZE;
+/// Per-file envelope overhead in bytes (`u64` form of [`MIN_ENVELOPE_SIZE`]).
+pub const ENVELOPE_OVERHEAD: u64 = MIN_ENVELOPE_SIZE as u64;
+
+/// Prefix of encrypted KV values (`b"ENB:" || flags(0u8) || envelope`).
+pub const AT_REST_ENC_BINARY_PREFIX: &str = "ENB:";
+
+/// Maximum plaintext size of a record-attached file (`32 MiB - 29` bytes).
+pub const MAX_RECORD_FILE_BYTES: u64 = 32 * 1024 * 1024 - ENVELOPE_OVERHEAD;
+/// Maximum serialized JSON byte size of one record's field map (64 KiB).
+pub const MAX_RECORD_BYTES: usize = 64 * 1024;
+/// Maximum raw byte length of an inline file attached to a record (64 KiB).
+pub const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
+/// Maximum byte length of an inline file's `name` or `media_type` label.
+pub const MAX_INLINE_LABEL_BYTES: usize = 255;
+/// Maximum stored byte length of an inline file JSON envelope (`fi:` row).
+pub const MAX_INLINE_STORED_BYTES: usize = MAX_INLINE_FILE_BYTES.div_ceil(3) * 4 + 4096;
+/// Headroom above `MAX_RECORD_BYTES` allowed when replaying stored records.
+pub const REPLAY_RECORD_HEADROOM_BYTES: usize = 1024;
+/// Maximum alternate-key index entries emitted per record.
+pub const MAX_ALTERNATE_ENTRIES: usize = 4096;
+/// Number of newest change-log entries kept per database in `metadata`.
+pub const CHANGES_KEEP: u64 = 250_000;

@@ -56,11 +56,14 @@ fn file_key(
     let mut nonce: [u8; NONCE_SIZE] = hash[..NONCE_SIZE]
         .try_into()
         .map_err(|_| crypto_err("nonce length"))?;
-    Hkdf::<Sha256>::new(Some(b"lastdb-file-blob-account-v2"), content_key)
-        .expand(&[b"file-dek\0", hash.as_slice()].concat(), key.as_mut())
+    Hkdf::<Sha256>::new(Some(disk_format::crypto::FILE_DEK_SALT), content_key)
+        .expand(
+            &[disk_format::crypto::FILE_DEK_INFO_PREFIX, hash.as_slice()].concat(),
+            key.as_mut(),
+        )
         .map_err(crypto_err)?;
-    Hkdf::<Sha256>::new(Some(b"lastdb-file-blob-account-v2:nonce"), key.as_slice())
-        .expand(b"aes-256-gcm-nonce", &mut nonce)
+    Hkdf::<Sha256>::new(Some(disk_format::crypto::FILE_NONCE_SALT), key.as_slice())
+        .expand(disk_format::crypto::FILE_NONCE_INFO, &mut nonce)
         .map_err(crypto_err)?;
     Ok((key, nonce))
 }

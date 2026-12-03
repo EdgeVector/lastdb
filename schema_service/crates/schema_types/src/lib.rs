@@ -17,7 +17,7 @@ pub use range_profile::{
     compute_field_hash, field_range_profile, key_comparison, PortableSchemaId,
 };
 
-pub const IDENTITY_HASH_ALGO_VERSION: u32 = 4;
+pub const IDENTITY_HASH_ALGO_VERSION: u32 = disk_format::versions::IDENTITY_HASH_ALGO_VERSION;
 
 pub(crate) fn is_false(value: &bool) -> bool {
     !*value

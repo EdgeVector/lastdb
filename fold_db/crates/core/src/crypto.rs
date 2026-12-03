@@ -40,9 +40,9 @@ impl E2eKeys {
         secret[0] &= 248;
         secret[31] &= 63;
         secret[31] |= 64;
-        let hk = Hkdf::<Sha256>::new(Some(b"fold:e2e:v1"), &*secret);
+        let hk = Hkdf::<Sha256>::new(Some(disk_format::crypto::CONTENT_KEY_SALT), &*secret);
         let mut encryption_key = [0u8; 32];
-        hk.expand(b"fold:content-key", &mut encryption_key)
+        hk.expand(disk_format::crypto::CONTENT_KEY_INFO, &mut encryption_key)
             .expect("32 bytes is a valid HKDF-SHA256 output length");
         Ok(Self { encryption_key })
     }
@@ -65,10 +65,10 @@ pub mod envelope {
         Aes256Gcm, Nonce,
     };
 
-    pub const ENVELOPE_VERSION: u8 = 0x01;
-    pub(crate) const NONCE_SIZE: usize = 12;
-    pub(crate) const TAG_SIZE: usize = 16;
-    const MIN_ENVELOPE_SIZE: usize = 1 + NONCE_SIZE + TAG_SIZE;
+    pub const ENVELOPE_VERSION: u8 = disk_format::versions::ENVELOPE_VERSION;
+    pub(crate) const NONCE_SIZE: usize = disk_format::versions::ENVELOPE_NONCE_SIZE;
+    pub(crate) const TAG_SIZE: usize = disk_format::versions::ENVELOPE_TAG_SIZE;
+    const MIN_ENVELOPE_SIZE: usize = disk_format::versions::MIN_ENVELOPE_SIZE;
 
     pub fn encrypt_envelope(key: &[u8; 32], plaintext: &[u8]) -> CryptoResult<Vec<u8>> {
         encrypt_envelope_with_aad(key, b"", plaintext)
@@ -128,7 +128,7 @@ pub mod at_rest {
     use super::envelope::{decrypt_envelope, encrypt_envelope};
     use super::{CryptoError, CryptoResult};
 
-    pub const AT_REST_ENC_BINARY_PREFIX: &str = "ENB:";
+    pub const AT_REST_ENC_BINARY_PREFIX: &str = disk_format::versions::AT_REST_ENC_BINARY_PREFIX;
 
     pub fn seal_at_rest_raw(key: &[u8; 32], plaintext: &[u8]) -> CryptoResult<Vec<u8>> {
         let ct = encrypt_envelope(key, plaintext)?;

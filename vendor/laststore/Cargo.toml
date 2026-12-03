@@ -14,6 +14,7 @@ exclude = ["target/", ".git/"]
 
 [dependencies]
 crc32fast = "1.5"
+disk_format = { workspace = true }
 serde.workspace = true
 aes-gcm = { version = "0.10", features = ["zeroize"] }
 hkdf = "0.12"

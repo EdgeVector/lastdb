@@ -3,7 +3,7 @@
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
-pub const IDENTITY_KEY_FILE: &str = "identity.key";
+pub const IDENTITY_KEY_FILE: &str = disk_format::layout::IDENTITY_KEY_FILE;
 
 pub fn user_hash_from_pubkey(pubkey_b64: &str) -> Result<String, String> {
     let raw = base64::engine::general_purpose::STANDARD
