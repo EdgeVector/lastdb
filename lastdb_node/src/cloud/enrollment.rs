@@ -144,10 +144,16 @@ pub async fn register_native_device(
     let sig = fold_db::security::KeyUtils::signature_to_base64(
         &keypair.sign(format!("{pub_hex}:{ts}").as_bytes()),
     );
-    let body = serde_json::json!({ "public_key": pub_hex, "timestamp": ts, "signature": sig, "device_id": device_id });
+    let body = exemem_cloud_api::auth::CliRegisterRequest {
+        public_key: pub_hex,
+        timestamp: ts,
+        signature: sig,
+        device_id: device_id.to_owned(),
+    };
     let url = https(&format!(
-        "{}/api/auth/cli/register",
-        exemem_api_url_for(environment)
+        "{}{}",
+        exemem_api_url_for(environment),
+        exemem_cloud_api::auth::CLI_REGISTER_PATH
     ))
     .map_err(|_| "Invalid Exemem API URL for register".to_owned())?;
     let expected = user_hash_from_pubkey(&keypair.public_key_base64())
@@ -169,22 +175,22 @@ pub async fn register_native_device(
             resp.status().as_u16()
         ));
     }
-    let bytes = read_bounded_bytes(resp, 65_536)
+    let bytes = read_bounded_bytes(resp, exemem_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64)
         .await
         .map_err(|_| "cannot read native registration response")?;
-    let json: serde_json::Value =
+    let parsed: exemem_cloud_api::auth::CliRegisterResponse =
         serde_json::from_slice(&bytes).map_err(|_| "Register response was not valid JSON")?;
-    if json.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+    if !parsed.ok {
         return Err("Register request was rejected".into());
     }
-    let field = |name: &str| {
-        json.get(name)
-            .and_then(serde_json::Value::as_str)
-            .filter(|v| !v.trim().is_empty())
-            .map(str::to_owned)
+    let nonempty = |raw: Option<String>, name: &str| {
+        raw.filter(|v| !v.trim().is_empty())
             .ok_or_else(|| format!("Register response missing nonempty {name}"))
     };
-    let (api_key, user_hash) = (field("api_key")?, field("user_hash")?);
+    let (api_key, user_hash) = (
+        nonempty(parsed.api_key, "api_key")?,
+        nonempty(parsed.user_hash, "user_hash")?,
+    );
     (user_hash == expected)
         .then_some((api_key, user_hash))
         .ok_or_else(|| "Register returned credentials for another signed account".into())

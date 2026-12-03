@@ -1,0 +1,1867 @@
+{
+  "components": {
+    "schemas": {
+      "Binary": {
+        "additionalProperties": false,
+        "description": "One packaged executable verified inside a release archive (`lastdb` or `lastdbd`).",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "sha256",
+          "size"
+        ],
+        "type": "object"
+      },
+      "CliRegisterRequest": {
+        "description": "Request body for `POST /api/auth/cli/register`.",
+        "properties": {
+          "device_id": {
+            "description": "Random UUIDv4 identifying this device.",
+            "type": "string"
+          },
+          "public_key": {
+            "description": "64 lowercase hex Ed25519 verifying key of the node identity.",
+            "type": "string"
+          },
+          "signature": {
+            "description": "Standard base64 64-byte Ed25519 signature over `\"{public_key}:{timestamp}\"`.",
+            "type": "string"
+          },
+          "timestamp": {
+            "description": "UTC Unix timestamp in seconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "public_key",
+          "timestamp",
+          "signature",
+          "device_id"
+        ],
+        "type": "object"
+      },
+      "CliRegisterResponse": {
+        "description": "2xx response body for `POST /api/auth/cli/register`.",
+        "properties": {
+          "api_key": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "user_hash": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "CloudApiError": {
+        "description": "Shared non-2xx / refusal JSON error envelope returned by Exemem account and registry APIs.",
+        "properties": {
+          "check": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "DeveloperKeyCreateResponse": {
+        "description": "2xx response body for `POST /api/developer/api-keys`.",
+        "properties": {
+          "created_at": {
+            "description": "UTC Unix timestamp in seconds when the key was created.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "description": "Full newly minted developer API key (`em_<48 hex>`).",
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "prefix": {
+            "description": "Non-secret key prefix (`em_<10 hex>...`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "key",
+          "prefix",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "DeveloperKeyListResponse": {
+        "description": "2xx response body for `GET /api/developer/api-keys`.",
+        "properties": {
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/DeveloperKeyRow"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "keys"
+        ],
+        "type": "object"
+      },
+      "DeveloperKeyRevokeRequest": {
+        "description": "Request body for `DELETE /api/developer/api-keys`.",
+        "properties": {
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "prefix"
+        ],
+        "type": "object"
+      },
+      "DeveloperKeyRevokeResponse": {
+        "description": "2xx response body for `DELETE /api/developer/api-keys`.",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "DeveloperKeyRow": {
+        "description": "One key metadata row inside [`DeveloperKeyListResponse`].",
+        "properties": {
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "last_used_at": {
+            "default": null,
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "prefix",
+          "created_at",
+          "is_active"
+        ],
+        "type": "object"
+      },
+      "EmptyRequest": {
+        "description": "Empty JSON object body (`{}`) sent to POST endpoints with no parameters.",
+        "type": "object"
+      },
+      "IndexSignatureEnvelope": {
+        "additionalProperties": false,
+        "description": "Detached KMS Ed25519 signature envelope (`.json.sig`) authenticating signed index,\nrank, and node release objects.",
+        "properties": {
+          "alg": {
+            "description": "Signature algorithm (`\"ed25519\"`).",
+            "type": "string"
+          },
+          "key_id": {
+            "description": "SHA-256 hex digest of the 32-byte raw Ed25519 verifying key.",
+            "type": "string"
+          },
+          "payload_sha256": {
+            "description": "SHA-256 hex digest of the exact signed JSON bytes.",
+            "type": "string"
+          },
+          "sig": {
+            "description": "Standard base64 64-byte Ed25519 signature over `payload_sha256` ASCII bytes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alg",
+          "key_id",
+          "payload_sha256",
+          "sig"
+        ],
+        "type": "object"
+      },
+      "InterfaceAccess": {
+        "additionalProperties": false,
+        "description": "Signed access declaration carried in publish requests and interface listings.",
+        "properties": {
+          "extensions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "read": {
+            "$ref": "#/components/schemas/InterfaceSchemaSet"
+          },
+          "write": {
+            "$ref": "#/components/schemas/InterfaceSchemaSet"
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "extensions"
+        ],
+        "type": "object"
+      },
+      "InterfaceListDoc": {
+        "description": "Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`\nand `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.",
+        "properties": {
+          "api_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/InterfaceListEntry"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "list_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "list_version",
+          "channel",
+          "api_version",
+          "generated_at",
+          "seq",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "InterfaceListEntry": {
+        "description": "One publisher-signed entry inside [`InterfaceListDoc`].",
+        "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InterfaceAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "outbox_format_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "publisher_account": {
+            "type": "string"
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "channel",
+          "app_version",
+          "source",
+          "sha",
+          "api_version",
+          "lastdb_build",
+          "publisher_account",
+          "publisher_key",
+          "publisher_sig",
+          "status",
+          "published_at"
+        ],
+        "type": "object"
+      },
+      "InterfaceSchemaSet": {
+        "anyOf": [
+          {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Either an explicit schema-name-to-definition-id map or `\"*\"`."
+      },
+      "NodeList": {
+        "additionalProperties": false,
+        "description": "Signed node release list served at `GET /v1/node/{channel}/{target}.json`.",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "list_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/Release"
+            },
+            "type": "array"
+          },
+          "seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "list_version",
+          "kind",
+          "channel",
+          "target",
+          "generated_at",
+          "seq",
+          "releases"
+        ],
+        "type": "object"
+      },
+      "OwnerAppInterface": {
+        "description": "One listed interface row returned by `GET /v1/apps/{app_id}`.",
+        "properties": {
+          "api_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "api_version",
+          "app_version",
+          "sha",
+          "status",
+          "published_at"
+        ],
+        "type": "object"
+      },
+      "OwnerAppMetadata": {
+        "description": "Owner metadata block returned by `GET /v1/apps/{app_id}`.",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "private_prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "status",
+          "publisher_key"
+        ],
+        "type": "object"
+      },
+      "OwnerAppResponse": {
+        "description": "2xx response body for `GET /v1/apps/{app_id}`.",
+        "properties": {
+          "interfaces": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OwnerAppInterface"
+            },
+            "type": "array"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/OwnerAppMetadata"
+          }
+        },
+        "required": [
+          "metadata"
+        ],
+        "type": "object"
+      },
+      "PaymentHostedUrlResponse": {
+        "description": "2xx response body for `POST /api/auth/payments/checkout` and `POST /api/auth/payments/portal`.",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "url"
+        ],
+        "type": "object"
+      },
+      "PaymentStatusResponse": {
+        "description": "2xx response body for `GET /api/auth/payments/status`.",
+        "properties": {
+          "can_checkout": {
+            "type": "boolean"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "review_required": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "configured",
+          "status",
+          "can_checkout",
+          "can_manage",
+          "review_required"
+        ],
+        "type": "object"
+      },
+      "PublishAppRequest": {
+        "description": "Request body for `POST /v1/apps`.",
+        "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InterfaceAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "outbox_format_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "app_version",
+          "source",
+          "sha",
+          "channel",
+          "api_version",
+          "lastdb_build",
+          "publisher_key",
+          "publisher_sig"
+        ],
+        "type": "object"
+      },
+      "PublishAppResponse": {
+        "description": "2xx response body for `POST /v1/apps`.",
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "RankDocumentDto": {
+        "description": "Signed rank document served at `GET /v1/rank/{channel}/api/{api_version}.json`.",
+        "properties": {
+          "api_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/RankedAppDto"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "rank_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schemas": {
+            "items": {
+              "$ref": "#/components/schemas/RankedSchemaDto"
+            },
+            "type": "array"
+          },
+          "seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank_version",
+          "channel",
+          "api_version",
+          "generated_at",
+          "seq",
+          "apps",
+          "schemas"
+        ],
+        "type": "object"
+      },
+      "RankLinksDto": {
+        "description": "Link counts in a signed rank document.",
+        "properties": {
+          "adoption": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dependency": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reader_writer": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dependency",
+          "reader_writer",
+          "adoption"
+        ],
+        "type": "object"
+      },
+      "RankedAppDto": {
+        "description": "One ranked app row inside [`RankDocumentDto`].",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "links": {
+            "$ref": "#/components/schemas/RankLinksDto"
+          },
+          "score": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app_id",
+          "score",
+          "links"
+        ],
+        "type": "object"
+      },
+      "RankedSchemaDto": {
+        "description": "One ranked schema row inside [`RankDocumentDto`].",
+        "properties": {
+          "apps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "definition_hash": {
+            "type": "string"
+          },
+          "links": {
+            "$ref": "#/components/schemas/RankLinksDto"
+          },
+          "name": {
+            "type": "string"
+          },
+          "score": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "definition_hash",
+          "score",
+          "links",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "RegistryHealthResponse": {
+        "description": "2xx response body for `GET /v1/health`.",
+        "properties": {
+          "environment": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "environment"
+        ],
+        "type": "object"
+      },
+      "Release": {
+        "additionalProperties": false,
+        "description": "One candidate or withdrawn LastDB node release inside [`NodeList`].",
+        "properties": {
+          "archive_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "archive_sha256": {
+            "type": "string"
+          },
+          "archive_url": {
+            "type": "string"
+          },
+          "binaries": {
+            "items": {
+              "$ref": "#/components/schemas/Binary"
+            },
+            "type": "array"
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "rollout": {
+            "$ref": "#/components/schemas/Rollout"
+          },
+          "signing": {
+            "type": "string"
+          },
+          "source_git_oid": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "withdrawn_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "withdrawn_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "version",
+          "source_git_oid",
+          "published_at",
+          "archive_url",
+          "archive_sha256",
+          "archive_bytes",
+          "binaries",
+          "signing",
+          "rollout",
+          "status"
+        ],
+        "type": "object"
+      },
+      "Rollout": {
+        "additionalProperties": false,
+        "description": "Staged rollout window inside [`Release`].",
+        "properties": {
+          "percent": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "percent",
+          "started_at"
+        ],
+        "type": "object"
+      },
+      "WithdrawAppRequest": {
+        "description": "Request body for `POST /v1/apps/{app_id}/withdraw`.",
+        "properties": {
+          "api_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "channel": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "api_version"
+        ],
+        "type": "object"
+      },
+      "WithdrawAppResponse": {
+        "description": "2xx response body for `POST /v1/apps/{app_id}/withdraw`.",
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "description": "Account API key (from /api/auth/cli/register) or developer API key (em_<48 hex>)",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, and signed static index, rank, and node release documents. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`.",
+    "title": "Exemem Cloud API (non-relay)",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/auth/cli/register": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CliRegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliRegisterResponse"
+                }
+              }
+            },
+            "description": "Registered account API key and user_hash"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid Ed25519 signature, timestamp, or device_id"
+          }
+        },
+        "summary": "Self-register a node identity and issue an account API key"
+      }
+    },
+    "/api/auth/payments/checkout": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentHostedUrlResponse"
+                }
+              }
+            },
+            "description": "Hosted checkout URL"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create a hosted Stripe Checkout session URL"
+      }
+    },
+    "/api/auth/payments/portal": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentHostedUrlResponse"
+                }
+              }
+            },
+            "description": "Hosted billing portal URL"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create a hosted Stripe Billing Portal session URL"
+      }
+    },
+    "/api/auth/payments/status": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentStatusResponse"
+                }
+              }
+            },
+            "description": "Account payment status"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Inspect cloud subscription and billing state for the authenticated account"
+      }
+    },
+    "/api/developer/api-keys": {
+      "delete": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeveloperKeyRevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperKeyRevokeResponse"
+                }
+              }
+            },
+            "description": "Revoked confirmation"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Revoke a developer API key by prefix"
+      },
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperKeyListResponse"
+                }
+              }
+            },
+            "description": "Developer API key metadata rows"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List developer API key prefixes for the authenticated account"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperKeyCreateResponse"
+                }
+              }
+            },
+            "description": "Newly created developer API key"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Paid subscription required (code: PAID_ACCOUNT_REQUIRED)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Issue a new developer API key for app registry publication"
+      }
+    },
+    "/v1/apps": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishAppRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishAppResponse"
+                }
+              }
+            },
+            "description": "App release listed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Paid subscription required"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Stale publisher key or conflicting listing"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Publish a signed app interface release to the registry"
+      }
+    },
+    "/v1/apps/{app_id}": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerAppResponse"
+                }
+              }
+            },
+            "description": "Owner app metadata and interfaces"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not found or not owned by caller"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Inspect owned app metadata, private list prefix, and published interfaces"
+      }
+    },
+    "/v1/apps/{app_id}/withdraw": {
+      "post": {
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithdrawAppRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithdrawAppResponse"
+                }
+              }
+            },
+            "description": "Withdrawal confirmation"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Listing not found"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Withdraw a published app release from a channel and API version"
+      }
+    },
+    "/v1/health": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryHealthResponse"
+                }
+              }
+            },
+            "description": "Registry environment identity"
+          }
+        },
+        "summary": "Check app registry API health and active environment"
+      }
+    },
+    "/v1/lists/private/{prefix}/{channel}/api/{api_version}.json": {
+      "get": {
+        "parameters": [
+          {
+            "description": "32-character lowercase hex owner private list prefix",
+            "in": "path",
+            "name": "prefix",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterfaceListDoc"
+                }
+              }
+            },
+            "description": "Fetch signed private app interface list"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch signed private app interface list"
+      }
+    },
+    "/v1/lists/private/{prefix}/{channel}/api/{api_version}.json.sig": {
+      "get": {
+        "parameters": [
+          {
+            "description": "32-character lowercase hex owner private list prefix",
+            "in": "path",
+            "name": "prefix",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
+                }
+              }
+            },
+            "description": "Fetch Ed25519 signature envelope for private app interface list"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch Ed25519 signature envelope for private app interface list"
+      }
+    },
+    "/v1/lists/{channel}/api/{api_version}.json": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterfaceListDoc"
+                }
+              }
+            },
+            "description": "Fetch signed public app interface list"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch signed public app interface list"
+      }
+    },
+    "/v1/lists/{channel}/api/{api_version}.json.sig": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
+                }
+              }
+            },
+            "description": "Fetch Ed25519 signature envelope for public app interface list"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch Ed25519 signature envelope for public app interface list"
+      }
+    },
+    "/v1/node/{channel}/{target}.json": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Node release channel (stable | nightly)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target triple (e.g. aarch64-apple-darwin)",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeList"
+                }
+              }
+            },
+            "description": "Fetch signed LastDB node release list"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch signed LastDB node release list"
+      }
+    },
+    "/v1/node/{channel}/{target}.json.sig": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Node release channel (stable | nightly)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target triple (e.g. aarch64-apple-darwin)",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
+                }
+              }
+            },
+            "description": "Fetch Ed25519 signature envelope for node release list"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch Ed25519 signature envelope for node release list"
+      }
+    },
+    "/v1/rank/{channel}/api/{api_version}.json": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RankDocumentDto"
+                }
+              }
+            },
+            "description": "Fetch signed app and schema dependency rank document"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch signed app and schema dependency rank document"
+      }
+    },
+    "/v1/rank/{channel}/api/{api_version}.json.sig": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
+                }
+              }
+            },
+            "description": "Fetch Ed25519 signature envelope for rank document"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch Ed25519 signature envelope for rank document"
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "Exemem account, payments, and developer API-key origin (environments.json: exemem_api)",
+      "url": "https://{exemem_api_host}",
+      "variables": {
+        "exemem_api_host": {
+          "default": "api.exemem.example"
+        }
+      }
+    },
+    {
+      "description": "App registry write/owner API origin (environments.json: registry_api)",
+      "url": "https://{registry_api_host}",
+      "variables": {
+        "registry_api_host": {
+          "default": "registry-api.exemem.example"
+        }
+      }
+    },
+    {
+      "description": "Signed static app list, rank, and node release index origin (environments.json: registry_index / node_index)",
+      "url": "https://{index_host}",
+      "variables": {
+        "index_host": {
+          "default": "index.exemem.example"
+        }
+      }
+    }
+  ]
+}

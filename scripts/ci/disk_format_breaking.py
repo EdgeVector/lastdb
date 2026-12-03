@@ -2,7 +2,7 @@
 """Refuse unapproved breaking changes to the LastDB Disk Format manifest.
 
 `contracts/snapshots/disk-format.manifest.json` is generated from `contracts/disk_format`
-(`disk_format_contract` verifies byte-for-byte equality first). This compares the base
+(`contracts` verifies byte-for-byte equality first via `scripts/ci/check_contracts.py`). This compares the base
 revision's manifest with the candidate:
 - Any removal or value change of an existing version constant, binary format descriptor,
   crypto domain, layout path, snapshot whitelist entry, collection, or KV prefix is

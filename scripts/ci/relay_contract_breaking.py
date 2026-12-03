@@ -2,8 +2,8 @@
 """Refuse a breaking change to the relay contract.
 
 contracts/snapshots/exemem-relay.openapi.json is generated from the relay_protocol crate (the
-`relay_contract` job checks that first). This compares the base commit's file with the
-generated one using a pinned oasdiff and fails on any change it rates WARN or ERR: within
+`contracts` job checks that first via `scripts/ci/check_contracts.py`). This compares the base
+commit's file with the generated one using a pinned oasdiff and fails on any change it rates WARN or ERR: within
 protocol 1 a change may only add. The label `relay-contract-break-approved` lets a reviewed
 break through, for example removing /relay/v1/ once /relay/v2/ serves every client.
 

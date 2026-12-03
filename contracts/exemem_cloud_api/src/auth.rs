@@ -1,0 +1,138 @@
+//! Wire DTOs and path constants for Exemem account auth, billing, and developer API keys.
+
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// Device self-registration endpoint (`POST`).
+pub const CLI_REGISTER_PATH: &str = "/api/auth/cli/register";
+/// Subscription status endpoint (`GET`).
+pub const PAYMENTS_STATUS_PATH: &str = "/api/auth/payments/status";
+/// Stripe hosted checkout session endpoint (`POST`).
+pub const PAYMENTS_CHECKOUT_PATH: &str = "/api/auth/payments/checkout";
+/// Stripe hosted billing portal endpoint (`POST`).
+pub const PAYMENTS_PORTAL_PATH: &str = "/api/auth/payments/portal";
+/// Developer API keys CRUD endpoint (`POST`, `GET`, `DELETE`).
+pub const DEVELOPER_API_KEYS_PATH: &str = "/api/developer/api-keys";
+
+/// Machine-readable error code returned on HTTP 403 when a paid subscription is required.
+pub const PAID_ACCOUNT_REQUIRED_CODE: &str = "PAID_ACCOUNT_REQUIRED";
+/// Subscription status value denoting an active paid plan.
+pub const PAYMENT_ACTIVE_STATUS: &str = "active";
+/// Bounded response byte limit enforced by clients on account/billing JSON responses (64 KiB).
+pub const MAX_AUTH_JSON_BYTES: usize = 65_536;
+
+/// Empty JSON object body (`{}`) sent to POST endpoints with no parameters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct EmptyRequest {}
+
+/// Request body for `POST /api/auth/cli/register`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct CliRegisterRequest {
+    /// 64 lowercase hex Ed25519 verifying key of the node identity.
+    pub public_key: String,
+    /// UTC Unix timestamp in seconds.
+    pub timestamp: i64,
+    /// Standard base64 64-byte Ed25519 signature over `"{public_key}:{timestamp}"`.
+    pub signature: String,
+    /// Random UUIDv4 identifying this device.
+    pub device_id: String,
+}
+
+/// 2xx response body for `POST /api/auth/cli/register`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct CliRegisterResponse {
+    pub ok: bool,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub user_hash: Option<String>,
+}
+
+/// 2xx response body for `GET /api/auth/payments/status`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct PaymentStatusResponse {
+    pub ok: bool,
+    pub user_hash: String,
+    pub configured: bool,
+    pub status: String,
+    pub can_checkout: bool,
+    pub can_manage: bool,
+    pub review_required: bool,
+}
+
+/// 2xx response body for `POST /api/auth/payments/checkout` and `POST /api/auth/payments/portal`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct PaymentHostedUrlResponse {
+    pub ok: bool,
+    pub url: String,
+}
+
+/// 2xx response body for `POST /api/developer/api-keys`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DeveloperKeyCreateResponse {
+    pub ok: bool,
+    /// Full newly minted developer API key (`em_<48 hex>`).
+    pub key: String,
+    /// Non-secret key prefix (`em_<10 hex>...`).
+    pub prefix: String,
+    /// UTC Unix timestamp in seconds when the key was created.
+    pub created_at: i64,
+}
+
+/// One key metadata row inside [`DeveloperKeyListResponse`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DeveloperKeyRow {
+    pub prefix: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub last_used_at: Option<i64>,
+    pub is_active: bool,
+}
+
+/// 2xx response body for `GET /api/developer/api-keys`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DeveloperKeyListResponse {
+    pub ok: bool,
+    pub keys: Vec<DeveloperKeyRow>,
+}
+
+/// Request body for `DELETE /api/developer/api-keys`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DeveloperKeyRevokeRequest {
+    pub prefix: String,
+}
+
+/// 2xx response body for `DELETE /api/developer/api-keys`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DeveloperKeyRevokeResponse {
+    pub ok: bool,
+}
+
+/// Shared non-2xx / refusal JSON error envelope returned by Exemem account and registry APIs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct CloudApiError {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+}

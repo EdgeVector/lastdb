@@ -753,7 +753,7 @@ made required, a changed type or a removed route is a breaking change and needs 
   revision DEV serves.
 - An addition that every relay in use already serves needs no `Feature`: the relay adds first,
   as before.
-- `ci-required` job `relay_contract` regenerates `contracts/snapshots/exemem-relay.openapi.json`
+- `ci-required` job `contracts` regenerates `contracts/snapshots/exemem-relay.openapi.json`
   and fails when the committed file differs, fails when the contract changed but its revision did
   not rise, then runs a pinned `oasdiff breaking` against the base commit's file and fails on any
   WARN or ERR. The label `relay-contract-break-approved` lets a reviewed break through (removing
