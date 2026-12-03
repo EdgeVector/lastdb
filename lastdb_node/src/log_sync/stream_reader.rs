@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use super::relay::RelayClient;
 use mutation_log::{DeviceId, NodeKey, SignedEntry};
 
-const PAGE: u32 = 90;
+const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 const EMPTY_PAGE_LIMIT: usize = 256;
 
 pub(super) struct StreamReader {
@@ -64,6 +64,19 @@ impl StreamReader {
 
     pub(super) fn pop(&mut self) -> Option<SignedEntry> {
         self.buffered.pop_front()
+    }
+
+    pub(super) fn peek_batch(
+        &self,
+        limit: usize,
+        pred: impl Fn(&SignedEntry) -> bool,
+    ) -> Vec<SignedEntry> {
+        self.buffered
+            .iter()
+            .take(limit)
+            .take_while(|entry| pred(entry))
+            .cloned()
+            .collect()
     }
 
     pub(super) async fn fill(

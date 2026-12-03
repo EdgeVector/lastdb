@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""End-to-end CLI proof for the in-process Schema Advisor.
+
+Builds nothing. Expects `lastdb` on PATH or `--bin`. Fetches the signed DEV
+rank through the CLI, reviews/plans/recommends the bundled issue examples,
+scaffolds `lastdb app new`, and refuses an unverifiable rank channel.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLES = ROOT / "examples" / "schema-advisor"
+
+
+def run(bin_path: Path, args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env["LASTDB_HOME"] = str(Path(tempfile.mkdtemp(prefix="ldb-advisor-home-")))
+    cmd = [str(bin_path), *args]
+    result = subprocess.run(cmd, text=True, capture_output=True, env=env)
+    if check and result.returncode != 0:
+        sys.stderr.write(result.stdout)
+        sys.stderr.write(result.stderr)
+        raise SystemExit(f"command failed ({result.returncode}): {' '.join(cmd)}")
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", type=Path, default=Path("target/debug/lastdb"))
+    parser.add_argument("--output", type=Path, default=None)
+    args = parser.parse_args()
+    bin_path = args.bin.resolve(strict=True)
+    issue = EXAMPLES / "issue.json"
+    queries = EXAMPLES / "issue-queries.json"
+    if not issue.is_file() or not queries.is_file():
+        raise SystemExit(f"missing examples under {EXAMPLES}")
+
+    summary: dict[str, object] = {"bin": str(bin_path)}
+
+    rank = run(bin_path, ["app", "rank", "--env", "dev", "--channel", "stable", "--json"])
+    rank_doc = json.loads(rank.stdout)
+    if rank_doc.get("rank_version") != 1 or rank_doc.get("channel") != "stable":
+        raise SystemExit(f"unexpected rank document: {rank_doc!r}")
+    summary["rank_apps"] = len(rank_doc.get("apps") or [])
+    summary["rank_schemas"] = len(rank_doc.get("schemas") or [])
+
+    review = run(
+        bin_path,
+        ["app", "review", str(issue), "--json", "--env", "dev", "--channel", "stable"],
+    )
+    findings = json.loads(review.stdout)
+    if not isinstance(findings, list) or not findings or not findings[0].get("findings"):
+        raise SystemExit(f"review returned no findings: {review.stdout!r}")
+    summary["review_findings"] = len(findings[0]["findings"])
+
+    plan = run(
+        bin_path,
+        [
+            "app",
+            "plan",
+            str(issue),
+            "--id",
+            "issue_id",
+            "--ordered",
+            "project_id",
+            "issue_created_at",
+            "--env",
+            "dev",
+        ],
+    )
+    plan_doc = json.loads(plan.stdout)
+    order = (
+        plan_doc.get("declaration", {})
+        .get("field_keys", {})
+        .get("project_id", {})
+        .get("alternate_key", {})
+        .get("order_by")
+    )
+    if order != ["issue_created_at"]:
+        raise SystemExit(f"plan field_keys mismatch: {plan_doc!r}")
+    summary["plan_ok"] = True
+
+    recommend = run(
+        bin_path,
+        [
+            "app",
+            "recommend",
+            str(issue),
+            "--queries",
+            str(queries),
+            "--env",
+            "dev",
+        ],
+    )
+    rec = json.loads(recommend.stdout)
+    if rec.get("recommended", {}).get("primary_query") != "by_issue":
+        raise SystemExit(f"recommend primary mismatch: {rec!r}")
+    summary["recommend_ok"] = True
+
+    bad = run(
+        bin_path,
+        ["app", "rank", "--env", "dev", "--channel", "not-a-channel"],
+        check=False,
+    )
+    if bad.returncode == 0:
+        raise SystemExit("rank accepted an unsupported channel")
+    summary["bad_channel_refused"] = True
+
+    check_scaffold(bin_path, summary)
+
+    text = json.dumps(summary, indent=2, sort_keys=True)
+    print(text)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(text + "\n")
+    print("app advisor proof ok", flush=True)
+    return 0
+
+
+def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
+    work = Path(tempfile.mkdtemp(prefix="ldb-advisor-new-"))
+    try:
+        new = run(bin_path, ["app", "new", "advisor-proof-app", "--dir", str(work / "app")])
+        app_dir = work / "app"
+        manifest = app_dir / "lastdb-app.json"
+        package = app_dir / "package.json"
+        starter = app_dir / "app.ts"
+        launcher = app_dir / "bin" / "advisor-proof-app"
+        gitignore = app_dir / ".gitignore"
+        workflow = app_dir / ".github" / "workflows" / "ci-required.yml"
+        for path in (manifest, package, starter, launcher, gitignore, workflow):
+            if not path.is_file():
+                raise SystemExit(f"scaffold missing {path}")
+        if (app_dir / ".last-stack").exists():
+            raise SystemExit("scaffold must not emit internal .last-stack directory")
+        body = json.loads(manifest.read_text())
+        if body.get("app_id") != "advisor-proof-app" or body.get("dependencies") != {}:
+            raise SystemExit(f"unexpected scaffold manifest: {body!r}")
+        install = body.get("install") or {}
+        if not (install.get("prepare") and install.get("links") and install.get("probe")):
+            raise SystemExit(f"scaffold manifest missing complete install block: {install!r}")
+        workflow_text = workflow.read_text()
+        if "qualify:" not in workflow_text or "persist-credentials: false" not in workflow_text:
+            raise SystemExit("scaffold workflow missing qualify job or persist-credentials: false")
+        if "EdgeVector/last-stack" in workflow_text or "@v4" in workflow_text:
+            raise SystemExit("scaffold workflow contains internal or unpinned action references")
+        pkg = json.loads(package.read_text())
+        sdk_version = json.loads((ROOT / "lastdb_app_sdk" / "package.json").read_text())["version"]
+        if pkg.get("dependencies", {}).get("@lastdb/app-sdk") != sdk_version:
+            raise SystemExit(f"scaffold package.json SDK pin mismatch: {pkg!r} vs {sdk_version}")
+        # Object-form `fields` (scaffold / README) must plan after expansion.
+        note = body["schemas"][0]
+        if not isinstance(note.get("fields"), dict):
+            raise SystemExit(f"scaffold schema fields must be an object: {note!r}")
+        note_path = work / "note.json"
+        note_path.write_text(json.dumps(note))
+        note_plan = run(
+            bin_path,
+            ["app", "plan", str(note_path), "--id", "note_id", "--env", "dev"],
+        )
+        note_doc = json.loads(note_plan.stdout)
+        declared_types = note_doc.get("declaration", {}).get("field_types") or {}
+        if declared_types.get("note_id") != "String" or declared_types.get("note_text") != "String":
+            raise SystemExit(f"object-fields plan lost types: {note_doc!r}")
+        summary["object_fields_plan_ok"] = True
+        summary["new_ok"] = True
+        summary["new_stdout"] = new.stdout.strip()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

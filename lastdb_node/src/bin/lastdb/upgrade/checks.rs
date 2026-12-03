@@ -59,7 +59,7 @@ pub(super) fn check_archive_listing(archive: &Path) -> Result<(), StageError> {
         .to_str()
         .ok_or_else(|| refused("archive path is not UTF-8"))?;
     let out = procs::run(
-        Path::new("tar"),
+        Path::new("/usr/bin/tar"),
         &["-tzf", archive_text],
         Duration::from_secs(120),
     )
@@ -83,17 +83,80 @@ pub(super) fn check_archive_listing(archive: &Path) -> Result<(), StageError> {
     Ok(())
 }
 
-/// Developer ID signature, then notarization. A `--pair` is only code-sign verified:
-/// a local build is not notarized.
+fn team_identifier(detail: &str) -> Option<&str> {
+    detail
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("TeamIdentifier="))
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "not set")
+}
+
+fn expected_team_identifier() -> Option<String> {
+    if let Some(pinned) = option_env!("LASTDB_APPLE_TEAM_ID")
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        return Some(pinned.to_owned());
+    }
+    let exe = std::env::current_exe().ok()?;
+    let text = exe.to_str()?;
+    let detail = procs::run(
+        Path::new("/usr/bin/codesign"),
+        &["-dvv", text],
+        Duration::from_secs(15),
+    )
+    .ok()?;
+    if !detail.ok || !detail.stderr.contains("Authority=Developer ID Application") {
+        return None;
+    }
+    team_identifier(&detail.stderr).map(str::to_owned)
+}
+
+fn verify_team(
+    name: &str,
+    detail: &str,
+    expected_team: Option<&str>,
+    pair_team: &mut Option<String>,
+) -> Result<(), StageError> {
+    let Some(team) = team_identifier(detail) else {
+        return Err(refused(format!("{name} has no Apple TeamIdentifier")));
+    };
+    if let Some(expected) = expected_team {
+        if team != expected {
+            return Err(refused(format!(
+                "{name} is signed by Apple team {team}, expected {expected}"
+            )));
+        }
+    }
+    if let Some(prev) = pair_team.as_deref() {
+        if prev != team {
+            return Err(refused(format!(
+                "lastdb and lastdbd are signed by different Apple teams ({prev} vs {team})"
+            )));
+        }
+    } else {
+        *pair_team = Some(team.to_owned());
+    }
+    Ok(())
+}
+
+/// Developer ID signature, Apple TeamIdentifier pin, then notarization. A `--pair` is only
+/// code-sign verified: a local build is not notarized.
 pub(super) fn check_code_signature(dir: &Path, notarized: bool) -> Result<(), StageError> {
     if !cfg!(target_os = "macos") {
         return Ok(());
     }
+    let expected_team = if notarized {
+        expected_team_identifier()
+    } else {
+        None
+    };
+    let mut pair_team: Option<String> = None;
     for name in ["lastdb", "lastdbd"] {
         let path = dir.join(name);
         let text = path.to_str().ok_or_else(|| refused("path is not UTF-8"))?;
         let verify = procs::run(
-            Path::new("codesign"),
+            Path::new("/usr/bin/codesign"),
             &["--verify", "--strict", text],
             Duration::from_secs(60),
         )
@@ -105,7 +168,7 @@ pub(super) fn check_code_signature(dir: &Path, notarized: bool) -> Result<(), St
             continue;
         }
         let detail = procs::run(
-            Path::new("codesign"),
+            Path::new("/usr/bin/codesign"),
             &["-dvv", text],
             Duration::from_secs(60),
         )
@@ -113,11 +176,17 @@ pub(super) fn check_code_signature(dir: &Path, notarized: bool) -> Result<(), St
         if !detail.stderr.contains("Authority=Developer ID Application") {
             return Err(refused(format!("{name} is not signed with a Developer ID")));
         }
+        verify_team(
+            name,
+            &detail.stderr,
+            expected_team.as_deref(),
+            &mut pair_team,
+        )?;
         // `--type execute` only assesses app bundles and rejects every bare Mach-O ("does
         // not seem to be an app"); `--type open` with the primary-signature context assesses
         // the binary itself and names the notarization as its source.
         let assess = procs::run(
-            Path::new("spctl"),
+            Path::new("/usr/sbin/spctl"),
             &[
                 "--assess",
                 "--type",
@@ -216,7 +285,11 @@ fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
 /// error reading a marker is refused: the check is never skipped on a home that has one.
 pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageError> {
     let markers = collect_markers(home)?;
-    if markers.is_empty() {
+    let received = home
+        .join("received-databases")
+        .try_exists()
+        .map_err(|e| refused(format!("cannot inspect the old received databases: {e}")))?;
+    if markers.is_empty() && !received {
         return Ok(());
     }
     let out = procs::run(
@@ -234,6 +307,17 @@ pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageErro
         if out.stdout != have {
             return Err(refused(
                 "this build opens a different home format than this home holds. A release with a new home format is never an upgrade. Make the one-time copy: start the new build on a new home and copy the data across, as the upgrade documentation describes",
+            ));
+        }
+    }
+    // 0.23.62 wrote format 16 before the default store and its key moved.
+    // Equal format markers alone would let the updater stop a working home.
+    if out.stdout.starts_with(b"format=16\n") {
+        let interim_home = read_marker(&home.join("data").join(NODE_MARKER))?.is_some();
+        let target = procs::version_word(&dir.join("lastdbd")).map_err(StageError::Refused)?;
+        if received || interim_home || build_matches(&target, "0.23.62") {
+            return Err(refused(
+                "incompatible 0.23.62 home layout. Keep the working installation. Choose 0.23.63 or later for a unified home. For a 0.23.62 home, copy into a separate fresh home and verify the records and files before switching. See https://thelastdb.com/docs/upgrade",
             ));
         }
     }

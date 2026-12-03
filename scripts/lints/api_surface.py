@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Tie the lastdbd socket surface to API_VERSION.
 
-The Rust constants are the only hand-edited interface version numbers:
+The Rust constants in `contracts/lastdb_api/src/version.rs` are the only hand-edited
+interface version numbers (`API_VERSION`, `MIN_SUPPORTED_API_VERSION`, `APP_API_VERSION`,
+`MIN_SUPPORTED_APP_API_VERSION`, `CAPABILITIES_JSON`, `EXTENSIONS_JSON`).
 
-  lastdb_node/src/lastdb_uds/uds_router.rs   API_VERSION, CAPABILITIES_JSON, EXTENSIONS_JSON
-  lastdb_node/src/version.rs                 MIN_SUPPORTED_API_VERSION,
-                                             APP_API_VERSION, MIN_SUPPORTED_APP_API_VERSION
+This script derives three committed files from the source:
 
-This script derives two committed files from the source:
-
-  lastdb_node/api-surface.json                 routes, capabilities, versions
+  contracts/snapshots/lastdb-api-surface.json  routes, capabilities, versions
   lastdb_app_sdk/src/apiVersion.generated.ts   the SDK's copy of the versions
   lastdb_app_client/src/api_version.rs         the Rust client's copy of the versions
 
@@ -32,12 +30,13 @@ change:
 
 Limit: this is a source check of route strings and capability names. It does
 not see a change in request keys or in the meaning of a reply. It does check
-that lastdb_node/app-api.json lists exactly the app API paths this node
-serves: every route in `routes` that starts with `/v1/`, and `/v1/x/<name>`
-for each name in `extensions`. `app_routes` is the SDK `/api` list and is not
-part of that file. `info.version` must equal `api_version`. The record-home
-operation checks the bodies. The SDK types for those bodies are generated
-and checked by scripts/lints/app_api_types.py.
+that `contracts/snapshots/lastdb-app-api.openapi.json` lists exactly the app API
+paths this node serves: every route in `routes` that starts with `/v1/`, and
+`/v1/x/<name>` for each name in `extensions`. `app_routes` is the SDK `/api` list
+and is not part of that file. `info.version` must equal `api_version`. The
+record-home operation checks the bodies. The SDK types for those bodies are
+generated and checked by `scripts/lints/app_api_types.py` and
+`scripts/lints/app_client_types.py`.
 """
 
 import argparse
@@ -48,14 +47,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ROUTER = "lastdb_node/src/lastdb_uds/uds_router.rs"
-VERSION = "lastdb_node/src/version.rs"
-# The socket server: the router and the request executors. Other trees hold
-# client paths for the cloud service, which are not this node's surface.
+VERSION = "contracts/lastdb_api/src/version.rs"
+LIMITS = "contracts/lastdb_api/src/limits.rs"
+# The socket server: the router, request executors, and contract route constants.
+# Other trees hold client paths for the cloud service, which are not this node's surface.
 SERVER_DIRS = ("lastdb_node/src/lastdb_uds", "lastdb_node/src/exec")
 SDK_ROUTES = "lastdb_app_sdk/src/databases.ts"
-SURFACE = "lastdb_node/api-surface.json"
-APP_API = "lastdb_node/app-api.json"
+SURFACE = "contracts/snapshots/lastdb-api-surface.json"
+LEGACY_SURFACE = "lastdb_node/api-surface.json"
+APP_API = "contracts/snapshots/lastdb-app-api.openapi.json"
 SDK_GENERATED = "lastdb_app_sdk/src/apiVersion.generated.ts"
 CLIENT_GENERATED = "lastdb_app_client/src/api_version.rs"
 
@@ -72,22 +72,22 @@ def constant(path, name):
 
 
 def capabilities():
-    text = (ROOT / ROUTER).read_text()
-    match = re.search(r'const CAPABILITIES_JSON: &str = r#"(.*?)"#;', text, re.S)
+    text = (ROOT / VERSION).read_text()
+    match = re.search(r'pub const CAPABILITIES_JSON: &str = r#"(.*?)"#;', text, re.S)
     if match is None:
-        raise SystemExit(f"api-surface: {ROUTER} has no CAPABILITIES_JSON raw string")
+        raise SystemExit(f"api-surface: {VERSION} has no CAPABILITIES_JSON raw string")
     return sorted(name for name, on in json.loads(match[1]).items() if on is True)
 
 
 def extensions_json():
     """The names in `EXTENSIONS_JSON`, in the order the node reports them."""
-    text = (ROOT / ROUTER).read_text()
-    match = re.search(r'const EXTENSIONS_JSON: &str = r#"(.*?)"#;', text, re.S)
+    text = (ROOT / VERSION).read_text()
+    match = re.search(r'pub const EXTENSIONS_JSON: &str = r#"(.*?)"#;', text, re.S)
     if match is None:
-        raise SystemExit(f"api-surface: {ROUTER} has no EXTENSIONS_JSON raw string")
+        raise SystemExit(f"api-surface: {VERSION} has no EXTENSIONS_JSON raw string")
     names = json.loads(match[1])
     if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
-        raise SystemExit(f"api-surface: EXTENSIONS_JSON in {ROUTER} is not a JSON array of names")
+        raise SystemExit(f"api-surface: EXTENSIONS_JSON in {VERSION} is not a JSON array of names")
     return names
 
 
@@ -110,7 +110,7 @@ def served(route, routes, extensions=()):
 
 def node_routes(app_routes):
     """The served routes, and the names of the app API extensions."""
-    routes, source = set(), ""
+    routes, source = set(), (ROOT / LIMITS).read_text()
     for directory in SERVER_DIRS:
         for path in sorted((ROOT / directory).rglob("*.rs")):  # walk-ok: two repo source dirs
             source += path.read_text()
@@ -137,7 +137,7 @@ def current_surface():
     app_routes = sdk_routes()
     routes, extensions = node_routes(app_routes)
     return {
-        "api_version": constant(ROUTER, "API_VERSION"),
+        "api_version": constant(VERSION, "API_VERSION"),
         "min_supported_api_version": constant(VERSION, "MIN_SUPPORTED_API_VERSION"),
         "app_api_version": constant(VERSION, "APP_API_VERSION"),
         "min_supported_app_api_version": constant(VERSION, "MIN_SUPPORTED_APP_API_VERSION"),
@@ -155,7 +155,7 @@ def surface_text(surface):
 def sdk_text(surface):
     return (
         "// GENERATED by scripts/lints/api_surface.py --write. Do not edit.\n"
-        "// Source: lastdb_node/src/lastdb_uds/uds_router.rs and lastdb_node/src/version.rs.\n"
+        "// Source: contracts/lastdb_api/src/version.rs.\n"
         "\n"
         "/** Current `lastdbd` Unix-socket protocol `API_VERSION`. */\n"
         f"export const LASTDB_SDK_API_VERSION = {surface['api_version']};\n"
@@ -168,7 +168,7 @@ def sdk_text(surface):
 def client_text(surface):
     return (
         "// GENERATED by scripts/lints/api_surface.py --write. Do not edit.\n"
-        "// Source: lastdb_node/src/lastdb_uds/uds_router.rs and lastdb_node/src/version.rs.\n"
+        "// Source: contracts/lastdb_api/src/version.rs.\n"
         "\n"
         "/// Current `lastdbd` Unix-socket protocol `API_VERSION`.\n"
         f"pub const API_VERSION: u32 = {surface['api_version']};\n"
@@ -179,23 +179,31 @@ def client_text(surface):
 
 
 def base_surface(rev):
-    shown = subprocess.run(
-        ["git", "-C", str(ROOT), "show", f"{rev}:{SURFACE}"],
-        capture_output=True, text=True, check=False,
-    )
-    if shown.returncode != 0:
-        return None
-    return json.loads(shown.stdout)
+    for path in (SURFACE, LEGACY_SURFACE):
+        shown = subprocess.run(
+            ["git", "-C", str(ROOT), "show", f"{rev}:{path}"],
+            capture_output=True, text=True, check=False,
+        )
+        if shown.returncode == 0:
+            return json.loads(shown.stdout)
+    return None
 
 
 def compare(base, now):
     errors = []
     api, base_api = now["api_version"], base["api_version"]
     low, base_low = now["min_supported_api_version"], base["min_supported_api_version"]
+    app_api, base_app_api = now["app_api_version"], base.get("app_api_version", now["app_api_version"])
+    app_low = now["min_supported_app_api_version"]
+    base_app_low = base.get("min_supported_app_api_version", app_low)
     if api < base_api:
         errors.append(f"API_VERSION went down: {base_api} -> {api}")
     if low < base_low:
         errors.append(f"MIN_SUPPORTED_API_VERSION went down: {base_low} -> {low}")
+    if app_api < base_app_api:
+        errors.append(f"APP_API_VERSION went down: {base_app_api} -> {app_api}")
+    if app_low < base_app_low:
+        errors.append(f"MIN_SUPPORTED_APP_API_VERSION went down: {base_app_low} -> {app_low}")
     changes = []
     for kind in ("routes", "capabilities"):
         old, new = set(base[kind]), set(now[kind])
@@ -204,13 +212,13 @@ def compare(base, now):
     if changes and api <= base_api:
         errors.append(
             f"the socket surface changed but API_VERSION is still {api}; "
-            f"set API_VERSION to {base_api + 1} in {ROUTER}:\n    " + "\n    ".join(changes)
+            f"set API_VERSION to {base_api + 1} in {VERSION}:\n    " + "\n    ".join(changes)
         )
     removed = sorted(set(base.get("extensions", [])) - set(now["extensions"]))
-    if removed and low <= base_low:
+    if removed and app_low <= base_app_low:
         errors.append(
             "an app API extension was removed; an installed app that names it can no longer run. "
-            "Keep serving it, or raise MIN_SUPPORTED_API_VERSION: " + ", ".join(removed)
+            "Keep serving it, or raise MIN_SUPPORTED_APP_API_VERSION: " + ", ".join(removed)
         )
     lost = set(base["routes"]) - set(now["routes"])
     gone = {r for r in base["app_routes"] if r in lost or scoped(r) in lost}
@@ -301,7 +309,7 @@ def main():
     if reported != surface["extensions"]:
         errors.append(
             "EXTENSIONS_JSON does not name exactly the served /v1/x/ routes "
-            f"{json.dumps(surface['extensions'])}; edit EXTENSIONS_JSON in {ROUTER}"
+            f"{json.dumps(surface['extensions'])}; edit EXTENSIONS_JSON in {VERSION}"
         )
     for path, text in outputs.items():
         file = ROOT / path

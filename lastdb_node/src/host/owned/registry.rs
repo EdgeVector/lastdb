@@ -6,13 +6,14 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use disk_format::dto_home::{DatabaseRegistryFile, RegistryEntryFile};
+use serde::Deserialize;
 
 use super::{Entry, OwnedError, ReadKey};
 
-pub(super) const FORMAT: u32 = 2;
-const REGISTRY_DIR: &str = "databases";
-const REGISTRY_FILE: &str = "registry.json";
+pub(super) const FORMAT: u32 = disk_format::versions::REGISTRY_FORMAT;
+const REGISTRY_DIR: &str = disk_format::layout::DATABASES_DIR;
+const REGISTRY_FILE: &str = disk_format::layout::REGISTRY_FILE;
 const REGISTRY_LIMIT: usize = 1024 * 1024;
 
 /// One database of this node's registry. `default`: it is the one a request reaches when
@@ -24,8 +25,6 @@ pub(crate) struct RegisteredDatabase {
     pub default: bool,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct RegistryFile {
     pub format: u32,
     pub default_id: String,
@@ -40,10 +39,12 @@ struct FormatHeader {
 /// Read-only check that an existing home matches this build's layout and registry format.
 pub(crate) fn preflight_home(home: &Path) -> Result<(), String> {
     if home
-        .join("data")
+        .join(disk_format::layout::DATABASE_DATA_DIR)
         .join(fold_db::storage::disk_pack::NODE_MARKER)
         .exists()
-        || home.join("received-databases").exists()
+        || home
+            .join(disk_format::layout::RETIRED_RECEIVED_DATABASES_DIR)
+            .exists()
     {
         return Err("unsupported home layout: start a fresh home and copy the data once".into());
     }
@@ -117,9 +118,22 @@ pub(super) fn read(home: &Path) -> Result<Option<RegistryFile>, String> {
     if header.format != FORMAT {
         return Err("unsupported database registry format".into());
     }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|error| format!("invalid database registry: {error}"))
+    let wire: DatabaseRegistryFile = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("invalid database registry: {error}"))?;
+    Ok(Some(RegistryFile {
+        format: wire.format,
+        default_id: wire.default_id,
+        databases: wire
+            .databases
+            .into_iter()
+            .map(|row| Entry {
+                id: row.id,
+                name: row.name,
+                read_key: row.read_key,
+                relay: row.relay,
+            })
+            .collect(),
+    }))
 }
 
 pub(super) struct WriteError {
@@ -138,8 +152,23 @@ pub(super) fn write(home: &Path, registry: &RegistryFile) -> Result<(), WriteErr
     std::fs::create_dir_all(&dir)
         .map_err(|error| WriteError::unchanged(format!("create database registry dir: {error}")))?;
     let path = dir.join(REGISTRY_FILE);
-    let temporary = dir.join(format!("registry.json.tmp.{}", std::process::id()));
-    let bytes = serde_json::to_vec_pretty(registry)
+    let temporary = dir.join(format!("{REGISTRY_FILE}.tmp.{}", std::process::id()));
+    let wire = DatabaseRegistryFile {
+        format: registry.format,
+        default_id: registry.default_id.clone(),
+        databases: registry
+            .databases
+            .iter()
+            .map(|row| RegistryEntryFile {
+                id: row.id.clone(),
+                name: row.name.clone(),
+                read_key: row.read_key.clone(),
+                spec: None,
+                relay: row.relay.clone(),
+            })
+            .collect(),
+    };
+    let bytes = serde_json::to_vec_pretty(&wire)
         .map_err(|error| WriteError::unchanged(format!("encode database registry: {error}")))?;
     if let Err(error) = write_temp(&temporary, &bytes) {
         let _ = std::fs::remove_file(&temporary);
@@ -161,7 +190,7 @@ fn write_temp(temporary: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
-    opts.mode(0o600);
+    opts.mode(disk_format::layout::PRIVATE_FILE_MODE);
     let mut file = opts
         .open(temporary)
         .map_err(|error| format!("write database registry: {error}"))?;

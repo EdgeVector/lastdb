@@ -51,7 +51,8 @@ pub(super) fn capture(
         .path()
         .parent()
         .ok_or_else(|| StorageError::invalid("snapshot data root"))?;
-    let Some(bytes) = local_file_ref::snapshot_budget(data)? else {
+    let main_frontier = physical.home.current_root().frontier();
+    let Some(bytes) = local_file_ref::snapshot_budget(data, content_key, main_frontier)? else {
         return Ok(None);
     };
     let stage = Stage::create(data, bytes)?;
@@ -59,7 +60,7 @@ pub(super) fn capture(
     let home = RunHome::open(stage.path(), &run_node::cas_key(content_key)).map_err(map)?;
     let mut pending = Vec::new();
     let mut bytes = 0;
-    local_file_ref::snapshot_rows(data, content_key, |path, row| {
+    local_file_ref::snapshot_rows(data, content_key, main_frontier, |path, row| {
         if !pending.is_empty() && bytes + row.len() > BATCH_BYTES {
             home.commit(std::mem::take(&mut pending)).map_err(map)?;
             bytes = 0;

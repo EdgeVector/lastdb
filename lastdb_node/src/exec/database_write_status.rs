@@ -14,15 +14,11 @@ pub(super) async fn write_status(
     host: &Host,
     selector: &str,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct StatusRequest {
-        mutation_id: String,
-    }
     if req.body.len() > 256 {
         return error_response(400, "invalid write status request", ctx);
     }
-    let Ok(body) = serde_json::from_slice::<StatusRequest>(&req.body) else {
+    let Ok(body) = serde_json::from_slice::<lastdb_api::DatabaseWriteStatusRequest>(&req.body)
+    else {
         return error_response(400, "invalid write status request", ctx);
     };
     let Some(id) = mutation_id(&body.mutation_id) else {
@@ -33,9 +29,11 @@ pub(super) async fn write_status(
         Err(error) => return render(Err(error), ctx),
     };
     match crate::log_sync::write_status(host, &target.id, &id).await {
-        Ok(status) => {
-            json_ok(&json!({"ok": true, "mutation_id": body.mutation_id, "status": status}))
-        }
+        Ok(status) => json_ok(&lastdb_api::DatabasesStatusReply {
+            ok: lastdb_api::tags::ConstTrue,
+            mutation_id: body.mutation_id,
+            status: status.to_owned(),
+        }),
         Err(_) => error_response(503, "write status is unavailable", ctx),
     }
 }

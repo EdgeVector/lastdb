@@ -1,11 +1,11 @@
 //! `POST /api/db/alternate-index`: check or rebuild the alternate-key index of a store.
 
 use fold_db::access::AccessContext;
-use serde::Deserialize;
+use lastdb_api::{AlternateIndexBody, DbAlternateIndexReply, DbAlternateIndexRequest};
 use serde_json::json;
 
 use super::admin_routes::require_owner;
-use super::reply::{map_host_err, render, HostError};
+use super::reply::{json_ok, map_host_err, render, HostError};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
@@ -20,19 +20,12 @@ pub(super) async fn db_alternate_index(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Body {
-        action: String,
-        #[serde(default)]
-        schema: Option<String>,
-    }
     let res = async {
         require_owner(
             ctx,
             "the alternate-key index check and rebuild are owner-only",
         )?;
-        let b: Body = serde_json::from_slice(&req.body).map_err(|e| {
+        let b: DbAlternateIndexRequest = serde_json::from_slice(&req.body).map_err(|e| {
             HostError::new(400, format!("invalid /api/db/alternate-index body: {e}"))
         })?;
         let rebuild = match b.action.as_str() {
@@ -53,12 +46,11 @@ pub(super) async fn db_alternate_index(
         };
         let mut reports = Vec::with_capacity(names.len());
         for name in &names {
-            reports.push(
-                schemas
-                    .alternate_index(name, rebuild)
-                    .await
-                    .map_err(|e| map_host_err("alternate-key index failed", e.into()))?,
-            );
+            let report = schemas
+                .alternate_index(name, rebuild)
+                .await
+                .map_err(|e| map_host_err("alternate-key index failed", e.into()))?;
+            reports.push(json!(report));
         }
         // The keys the store is still filling or removing (`key_fill`). A
         // check during a fill reports the rows the fill has not written yet.
@@ -67,8 +59,19 @@ pub(super) async fn db_alternate_index(
             .alternate_key_work()
             .await
             .map_err(|e| map_host_err("alternate-key index failed", e.into()))?;
-        Ok(json!({ "alternate_index": { "action": b.action, "schemas": reports, "work": work } }))
+        Ok(DbAlternateIndexReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            alternate_index: AlternateIndexBody {
+                action: b.action,
+                schemas: reports,
+                work: json!(work),
+            },
+        })
     }
     .await;
-    render(res, ctx)
+    match res {
+        Ok(reply) => json_ok(&reply),
+        Err(err) => render(Err(err), ctx),
+    }
 }

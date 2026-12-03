@@ -32,11 +32,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
-const DESCRIPTOR_MAGIC: &[u8; 8] = b"LDRHOME4";
+const DESCRIPTOR_MAGIC: &[u8; 8] = disk_format::binary::RUN_HOME_MAGIC;
 /// File name of the exclusive owner lock (flock).
-pub const LOCK: &str = "LOCK";
-const RUN_HOME_MARKER: &str = "laststore-run-home-v2";
+pub const LOCK: &str = disk_format::layout::LOCK_FILE;
+const RUN_HOME_MARKER: &str = disk_format::binary::RUN_HOME_MARKER;
 
 fn invalid(msg: &str) -> Error {
     Error::Config(msg.into())
@@ -54,14 +55,17 @@ fn require_path(root: &Path, lock: &File) -> Result<()> {
 }
 
 fn read_descriptor(path: &Path) -> Result<Uuid> {
-    let (mut file, mut buf) = (File::open(path)?, [0u8; 64]);
-    if file.metadata()?.len() != 64 {
+    let (mut file, mut buf) = (
+        File::open(path)?,
+        [0u8; disk_format::binary::RUN_HOME_BYTES],
+    );
+    if file.metadata()?.len() != disk_format::binary::RUN_HOME_BYTES as u64 {
         return Err(corrupt("home descriptor length"));
     }
     file.read_exact(&mut buf)?;
     let crc = u32::from_le_bytes(buf[60..].try_into().unwrap());
     if &buf[..8] != DESCRIPTOR_MAGIC
-        || buf[8..12] != [1, 0, 0, 0]
+        || buf[8..12] != disk_format::binary::RUN_HOME_VERSION.to_le_bytes()
         || crc != crc32fast::hash(&buf[..60])
     {
         return Err(corrupt("unsupported home descriptor"));
@@ -84,7 +88,7 @@ fn lock_and_load(
             .create(true)
             .truncate(false)
             .write(true)
-            .mode(0o600)
+            .mode(disk_format::layout::PRIVATE_FILE_MODE)
             .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
             .open(root_dir.join(LOCK))?
     } else {
@@ -111,7 +115,7 @@ fn lock_and_load(
 pub struct RunHome {
     root_dir: PathBuf,
     runs_dir: PathBuf,
-    key: [u8; 32],
+    key: Zeroizing<[u8; 32]>,
     identity: Uuid,
     current: RwLock<Arc<Manifest>>,
     commit_mutex: Mutex<()>,
@@ -145,14 +149,18 @@ impl RunHome {
             name.to_string_lossy(),
             Uuid::new_v4()
         ));
-        let mkdir = |p: &Path| fs::DirBuilder::new().mode(0o700).create(p);
+        let mkdir = |p: &Path| {
+            fs::DirBuilder::new()
+                .mode(disk_format::layout::DIR_MODE)
+                .create(p)
+        };
         mkdir(&dir)?;
         (|| -> Result<()> {
             mkdir(&dir.join(RUNS))?;
             write_private_file(&dir.join(LOCK), &[])?;
-            let (id, mut desc) = (Uuid::new_v4(), [0u8; 64]);
+            let (id, mut desc) = (Uuid::new_v4(), [0u8; disk_format::binary::RUN_HOME_BYTES]);
             desc[..8].copy_from_slice(DESCRIPTOR_MAGIC);
-            desc[8..12].copy_from_slice(&[1, 0, 0, 0]);
+            desc[8..12].copy_from_slice(&disk_format::binary::RUN_HOME_VERSION.to_le_bytes());
             desc[16..32].copy_from_slice(id.as_bytes());
             let crc = crc32fast::hash(&desc[..60]).to_le_bytes();
             desc[60..].copy_from_slice(&crc);
@@ -207,7 +215,7 @@ impl RunHome {
         let home = Self {
             root_dir,
             runs_dir,
-            key: *key,
+            key: Zeroizing::new(*key),
             identity,
             current: RwLock::new(Arc::new(manifest)),
             commit_mutex: Mutex::new(()),

@@ -3,6 +3,7 @@
 //! Upload, download, snapshot, cleanup, and turn-wide errors are tracked independently so a
 //! successful pull never overwrites or clears an unresolved upload failure or blocked queue.
 
+mod disk_convert;
 pub(crate) mod types;
 
 pub(crate) use types::{
@@ -150,6 +151,16 @@ impl CloudSyncTracker {
         self.wake_notify.notify_one();
     }
 
+    /// Trigger a clean in-place soft restart when the daemon booted without
+    /// capture and relay credentials now exist, then wake the sync loop.
+    pub(crate) fn wake_or_restart_if_uncaptured(&self, home: &Path) -> bool {
+        let restarting = !self.snapshot().captures_accepted
+            && crate::cloud::relay_base_url(home).is_some()
+            && crate::soft_restart::request();
+        self.wake();
+        restarting
+    }
+
     pub(crate) fn record_error(&self, error: impl Into<String>) {
         let message = error.into();
         let mut guard = self.lock();
@@ -268,6 +279,15 @@ impl CloudSyncTracker {
     /// The snapshot of the database `database_id` that this node just published or installed.
     pub(crate) fn record_snapshot(&self, database_id: &str, snapshot: SnapshotStatus) {
         self.lock().maintenance(database_id).snapshot = snapshot;
+    }
+
+    /// The recorded snapshot status of one database (empty when none is recorded yet).
+    pub(crate) fn snapshot_for(&self, database_id: &str) -> SnapshotStatus {
+        self.lock()
+            .maintenance
+            .get(database_id)
+            .map(|kept| kept.snapshot.clone())
+            .unwrap_or_default()
     }
 
     /// Mark the snapshot of the database as `state` (in progress or blocked), keeping the facts

@@ -3,7 +3,7 @@
 //! `live_proof discover` only finds the socket and checks the API version. `live_proof cli` runs
 //! `lastdb status --json` and `lastdb ops --json` through the crate with a wrong app socket in the
 //! environment. `live_proof full` (the default) writes, reads, conflicts, reads through a marked
-//! field, lists keys and follows the changes feed, then the schema-absent code, the retry, and
+//! field, lists keys and follows the changes feed, then the schema-absent code, the schema list, the retry, and
 //! reads and writes that are longer than one call. A failed check exits with a non-zero status
 //! and a message.
 
@@ -82,9 +82,11 @@ fn run(mode: &str) -> Result<(), String> {
     key_list_pages(&client)?;
     changes_and_delete(&client, &revisions)?;
     extras::schema_absent(&client)?;
+    extras::list_schemas(&client)?;
     extras::retries(&client)?;
     extras::split_reads(&client)?;
-    extras::split_writes(&client)
+    extras::split_writes(&client)?;
+    extras::inline_files(&client)
 }
 
 fn node_facts() -> Result<(), String> {

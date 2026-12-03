@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use lastdb_app_client::{
-    fail_on_busy, retry_busy, Answer, ApiError, Client, Error, Key, Read, Retry, Write, Written,
-    SCHEMA_ABSENT_CODE,
+    fail_on_busy, retry_busy, Answer, ApiError, Client, Error, FileLink, Key, Read, Retry, Write,
+    Written, SCHEMA_ABSENT_CODE,
 };
 
 use super::{check, item, text, SCHEMA};
@@ -36,6 +36,27 @@ pub fn schema_absent(client: &Client) -> Result<(), String> {
     check(
         first.is_err_and(|error| error.is_schema_absent() && !error.is_busy()),
         "the same refusal as an Error is_schema_absent and not busy",
+    )
+}
+
+pub fn list_schemas(client: &Client) -> Result<(), String> {
+    let schemas = client.list_schemas().map_err(|e| text(&e))?;
+    let item = schemas.iter().find(|schema| schema.name == SCHEMA);
+    check(
+        item.is_some_and(|schema| {
+            ["id", "state", "n"]
+                .iter()
+                .all(|field| schema.fields.iter().any(|held| held == field))
+        }),
+        "list_schemas lists the declared schema with its fields",
+    )?;
+    check(
+        item.is_some_and(|schema| {
+            schema.owner_app_id.as_deref() == Some("clientproof")
+                && schema.identity_hash.is_some()
+                && schema.entry["name"] == SCHEMA
+        }),
+        "that entry names its owner app and identity hash, and keeps the whole node entry",
     )
 }
 
@@ -111,7 +132,7 @@ pub fn retries(client: &Client) -> Result<(), String> {
         absent == 1 && refused.is_err_and(|error| error.is_schema_absent()),
         "a real schema_absent refusal is returned at once: one run",
     )?;
-    let items = vec![Answer::Error(busy_api(200, "enrolling", None))];
+    let items = vec![Answer::Error(busy_api(200, "upgrading", None))];
     check(
         fail_on_busy(items).is_err_and(|error| error.is_busy())
             && fail_on_busy(
@@ -241,4 +262,71 @@ pub fn split_writes(client: &Client) -> Result<(), String> {
         cleaned.batches.len() == 3 && cleaned.revisions().len() == 164,
         "write_many deletes the 164 records in three batches",
     )
+}
+
+pub fn inline_files(client: &Client) -> Result<(), String> {
+    let payload = b"hello inline";
+    let path = std::env::temp_dir().join(format!("lastdb-inline-proof-{}.txt", std::process::id()));
+    std::fs::write(&path, payload).map_err(|e| format!("write inline proof file: {e}"))?;
+    let link = FileLink::path(&path.to_string_lossy())
+        .name("note.txt")
+        .media_type("text/plain");
+    let created = client.write(
+        &[Write::create(SCHEMA, Key::hash("inline"), item("inline", "open", 1)).inline_file(link)],
+        None,
+    );
+    let _ = std::fs::remove_file(&path);
+    let rev1 = super::applied(created.map_err(|e| text(&e))?)?.remove(0);
+    let page = client
+        .read(&[Read::key(SCHEMA, Key::hash("inline"))])
+        .map_err(|e| text(&e))?
+        .remove(0)
+        .into_records()
+        .map_err(|e| text(&e))?;
+    let inline = page
+        .records
+        .first()
+        .and_then(|record| record.inline_file.as_ref());
+    check(
+        inline.is_some_and(|f| {
+            f.name.as_deref() == Some("note.txt")
+                && f.media_type.as_deref() == Some("text/plain")
+                && f.size == 12
+                && f.sha256 == "967fe3ca9dc3a679ec230dcc45677f090044e6bc1524855e741fc47bdf7d2323"
+                && f.data == "aGVsbG8gaW5saW5l"
+        }),
+        "an inline_file is fetched along with the record as base64 data",
+    )?;
+    let rev2 = super::applied(
+        client
+            .write(
+                &[Write::replace(
+                    SCHEMA,
+                    Key::hash("inline"),
+                    item("inline", "open", 2),
+                    &rev1,
+                )
+                .clear_inline_file()],
+                None,
+            )
+            .map_err(|e| text(&e))?,
+    )?
+    .remove(0);
+    let cleared = client
+        .read(&[Read::key(SCHEMA, Key::hash("inline"))])
+        .map_err(|e| text(&e))?
+        .remove(0)
+        .into_records()
+        .map_err(|e| text(&e))?;
+    check(
+        cleared
+            .records
+            .first()
+            .is_some_and(|record| record.inline_file.is_none()),
+        "clear_inline_file removes inline_file on replace",
+    )?;
+    client
+        .write(&[Write::delete(SCHEMA, Key::hash("inline"), &rev2)], None)
+        .map_err(|e| text(&e))?;
+    Ok(())
 }

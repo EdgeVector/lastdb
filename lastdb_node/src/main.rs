@@ -10,7 +10,7 @@ use clap::Parser;
 use lastdb_node::exec::UdsServer;
 use lastdb_node::host::{self, Host};
 use lastdb_node::lastdb_uds::{self, UdsSocket, UdsWorkerPool};
-use lastdb_node::{cloud, jobs, log_sync};
+use lastdb_node::{cloud, jobs, log_sync, shutdown};
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
@@ -60,57 +60,79 @@ fn spawn_background(
     ]
 }
 
+/// Close the node inside ONE budget (`shutdown::BUDGET`, 45 s from the stop signal, under the 60 s
+/// that launchd grants). The stages run in the same order as before, and the receipt is
+/// written only when every stage succeeded and every database closed. A stage that is still
+/// running when the budget ends is named in the error, and the node exits by itself.
 fn finish_shutdown(
     rt: tokio::runtime::Runtime,
     home: &Path,
     host: &Arc<Host>,
-    pool: &UdsWorkerPool,
-    app_pool: &UdsWorkerPool,
+    (pool, app_pool): (&UdsWorkerPool, &UdsWorkerPool),
     tasks: Vec<(&'static str, JoinHandle<()>)>,
+    signal_task: &JoinHandle<()>,
     accept_err: Result<(), String>,
 ) -> Result<(), String> {
-    let drain_bg = async {
-        let mut errs = Vec::new();
-        for (name, task) in tasks {
-            if let Err(e) = task.await {
-                errs.push(format!("{name} task failed: {e}"));
+    let clock = shutdown::Clock::begin();
+    let pool_err = shutdown::stage("request handlers drained", || {
+        pool.close_and_drain(clock.before_close())
+            .err()
+            .map(|e| format!("request handlers did not drain: {e}"))
+    });
+    let app_pool_err = shutdown::stage("app socket handlers drained", || {
+        app_pool
+            .close_and_drain(clock.before_close())
+            .err()
+            .map(|e| format!("app socket handlers did not drain: {e}"))
+    });
+    let bg_err = shutdown::stage("background tasks stopped", || {
+        rt.block_on(async {
+            let mut errs = Vec::new();
+            for (name, mut task) in tasks {
+                match tokio::time::timeout(clock.before_close(), &mut task).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => errs.push(format!("{name} task failed: {e}")),
+                    Err(_) => {
+                        // It must not keep writing while the databases close.
+                        task.abort();
+                        errs.push(format!(
+                            "{name} task did not stop inside the shutdown budget"
+                        ));
+                    }
+                }
             }
-        }
-        errs.is_empty().then_some(()).ok_or_else(|| errs.join("; "))
-    };
-    let pool_err = pool
-        .close_and_drain(Duration::from_secs(180))
+            errs.is_empty().then_some(()).ok_or_else(|| errs.join("; "))
+        })
         .err()
-        .map(|e| format!("request handlers did not drain: {e}"));
-    let app_pool_err = app_pool
-        .close_and_drain(Duration::from_secs(180))
-        .err()
-        .map(|e| format!("app socket handlers did not drain: {e}"));
-    let bg_err = match rt
-        .block_on(async { tokio::time::timeout(Duration::from_secs(180), drain_bg).await })
-    {
-        Ok(Ok(())) => None,
-        Ok(Err(e)) => Some(e),
-        Err(_) => Some("background writers did not drain within 180 seconds".to_string()),
-    };
+    });
     // One loop closes every database of the node.
-    let db_err = rt
-        .block_on(host.shutdown_databases())
-        .err()
-        .map(|e| format!("database shutdown flush failed: {e}"));
+    let db_err = shutdown::stage("databases closed", || {
+        match rt.block_on(async {
+            tokio::time::timeout(clock.remaining(), host.shutdown_databases()).await
+        }) {
+            Ok(Ok(())) => None,
+            Ok(Err(e)) => Some(format!("database shutdown flush failed: {e}")),
+            Err(_) => Some(
+                "database shutdown flush did not finish inside the shutdown budget".to_string(),
+            ),
+        }
+    });
     let errs: Vec<String> = [accept_err.err(), pool_err, app_pool_err, bg_err, db_err]
         .into_iter()
         .flatten()
         .collect();
     let res = if errs.is_empty() {
-        host::write_shutdown_flush_receipt(home, std::process::id(), host.process_start_ts)
-            .map_err(|e| format!("could not write shutdown flush proof: {e}"))
+        shutdown::stage("receipt written", || {
+            host::write_shutdown_flush_receipt(home, std::process::id(), host.process_start_ts)
+                .map_err(|e| format!("could not write shutdown flush proof: {e}"))
+        })
     } else {
         Err(format!(
             "shutdown did not prove a complete flush: {}",
             errs.join("; ")
         ))
     };
+    signal_task.abort();
     rt.shutdown_timeout(Duration::from_secs(1));
     res?;
     println!("lastdbd: shutdown signal received, exiting");
@@ -133,6 +155,7 @@ fn spawn_stop_signals(
                 _ = term.recv() => {}
                 _ = intr.recv() => {}
             }
+            shutdown::mark_stop_requested();
             stop.store(true, Ordering::Release);
         }
         .in_current_span(),
@@ -177,11 +200,28 @@ fn boot(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Arc<Host>, String> 
     Ok(host)
 }
 
+fn combine_accept_errors(
+    owner: Result<(), String>,
+    app: std::thread::Result<Result<(), String>>,
+) -> Result<(), String> {
+    let app_err = match app {
+        Ok(Ok(())) => None,
+        Ok(Err(e)) => Some(format!("app socket failed: {e}")),
+        Err(_) => Some("app socket thread panicked".to_owned()),
+    };
+    match (owner.err(), app_err) {
+        (None, None) => Ok(()),
+        (Some(a), None) | (None, Some(a)) => Err(a),
+        (Some(a), Some(b)) => Err(format!("{a}; {b}")),
+    }
+}
+
 fn serve_node(
     rt: tokio::runtime::Runtime,
     home: &Path,
     sock_path: Option<PathBuf>,
 ) -> Result<(), String> {
+    let home_lock = host::lock_home(home)?;
     let mut host = boot(&rt, home)?;
     catch_up_at_start(&rt, &host)?;
     // A snapshot installed beside a store moves in before that store opens. Nothing is served
@@ -228,8 +268,9 @@ fn serve_node(
         "uds worker pool enabled"
     );
     let server = UdsServer::new(Arc::clone(&host), rt.handle().clone(), pool.clone());
-    let tasks = spawn_background(&rt, &host, &stop);
     let app_server = server.for_apps();
+    let server = server.with_app_bindings(&app_server, Arc::clone(&stop));
+    let tasks = spawn_background(&rt, &host, &stop);
     let app_pool = app_server.worker_pool();
     let _ = host.app_uds_workers.set(app_pool.clone());
     let app_snap = app_pool.snapshot();
@@ -242,24 +283,36 @@ fn serve_node(
     let app_thread = std::thread::Builder::new()
         .name("lastdbd-app-socket".into())
         .spawn(move || {
-            if let Err(error) = app_server.serve(&app_socket, &app_stop) {
+            let res = app_server.serve(&app_socket, &app_stop);
+            if let Err(error) = &res {
                 tracing::error!(error = %error, "app socket accept loop failed");
+                app_stop.store(true, Ordering::Release);
             }
+            res
         })
         .map_err(|e| format!("failed to start the app socket: {e}"))?;
-    let accept_err = server.serve(&socket, &stop);
+    let owner_err = server.serve(&socket, &stop);
     stop.store(true, Ordering::Release);
-    let _ = app_thread.join();
-    signal_task.abort();
-    finish_shutdown(rt, home, &host, &pool, &app_pool, tasks, accept_err)?;
+    let accept_err = combine_accept_errors(owner_err, app_thread.join());
+    server.stop_app_bindings();
+    shutdown::stage_since_stop("accept loops closed, since the stop signal");
+    finish_shutdown(
+        rt,
+        home,
+        &host,
+        (&pool, &app_pool),
+        tasks,
+        &signal_task,
+        accept_err,
+    )?;
     drop(server);
     drop(host);
     drop(socket);
+    drop(home_lock);
     Ok(())
 }
 
 fn run() -> Result<(), String> {
-    let _sentry = host::init_daemon_logging().map_err(|e| e.to_string())?;
     let cli = Cli::try_parse().unwrap_or_else(|e| {
         if matches!(
             e.kind(),
@@ -274,6 +327,7 @@ fn run() -> Result<(), String> {
         return print_accepted_home_format().map_err(|e| e.to_string());
     }
     let home = host::resolve_home(cli.data_dir)?;
+    let _sentry = host::init_daemon_logging(&home).map_err(|e| e.to_string())?;
     let warm = fold_db::resident::init_core_warm_bytes_from_env()?;
     if warm != fold_db::resident::DEFAULT_CORE_WARM_BYTES {
         eprintln!(
@@ -322,7 +376,7 @@ fn main() -> std::process::ExitCode {
     let ran = run();
     // A node that found a database behind what the relay kept starts again in place, after its
     // clean stop: the start catches the database up before it serves.
-    if lastdb_node::soft_restart::requested() {
+    if ran.is_ok() && lastdb_node::soft_restart::requested() && !shutdown::stop_requested() {
         println!("lastdbd: restarting in place");
         let error = lastdb_node::soft_restart::exec();
         let _ = writeln!(std::io::stderr().lock(), "lastdbd: {error}");

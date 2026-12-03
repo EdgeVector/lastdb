@@ -20,8 +20,12 @@ import time
 REPOSITORY = "EdgeVector/lastdb"
 ACTIONS_APP_ID = 15368
 CHECK = "app-compatibility"
-# The same paths that start stable-release.yml for a surface or version change.
-TRIGGERS = ("lastdb_node/api-surface.json", "lastdb_node/src/version.rs")
+# The same paths that start stable-release.yml for a surface, App API, or version change.
+TRIGGERS = (
+    "contracts/snapshots/lastdb-api-surface.json",
+    "contracts/snapshots/lastdb-app-api.openapi.json",
+    "contracts/lastdb_api/src/version.rs",
+)
 
 
 def changed(base, head):

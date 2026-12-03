@@ -35,6 +35,7 @@ use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
 
+mod merge;
 mod own;
 pub(super) use own::{apply_spooled, reads_behind};
 
@@ -128,7 +129,7 @@ async fn run(
             });
         }
     }
-    merge(ctx, client, &mut cursors, &mut applied).await?;
+    merge::apply(ctx, client, &mut cursors, &mut applied).await?;
     Ok(applied)
 }
 
@@ -169,27 +170,6 @@ pub(super) async fn receive(
         }
     }
     Ok((streams.unwrap_or_default(), Ok(total)))
-}
-
-/// Apply the entries of the cursors in merge order.
-async fn merge(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    cursors: &mut [Cursor],
-    applied: &mut Applied,
-) -> Result<(), String> {
-    while let Some((index, entry)) =
-        crate::log_sync::stream_reader::next_ordered(&ctx.database_id, client, cursors, |cursor| {
-            &mut cursor.reader
-        })
-        .await?
-    {
-        if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
-            cursors[index].reader.stop();
-            applied.waited = true;
-        }
-    }
-    Ok(())
 }
 
 /// Verify and apply one entry. `false` when it waits for an entry it cites.
@@ -250,13 +230,22 @@ async fn apply_data(
             .await
             .map(|()| false);
     };
+    if header.node_key != ctx.owner_key() && !matches!(&change, Change::Record(_)) {
+        return freeze(ctx, cursor, "a member may publish only record changes")
+            .await
+            .map(|()| false);
+    }
     if let Some(reason) = invalid_file_reason(data, &change) {
         return freeze(ctx, cursor, reason).await.map(|()| false);
     }
     // An owner write that accepts a proposal names the proposer as the writer of
     // the record, as it does in the store of the owner device that signed it.
-    if let (Some(from), Change::Record(record)) = (&data.incorporated_from, &mut change) {
-        record.mutation.writer = Some(from.node_key.to_hex());
+    if let Change::Record(record) = &mut change {
+        if header.node_key != ctx.owner_key() {
+            record.mutation.writer = Some(header.node_key.to_hex());
+        } else if let Some(from) = &data.incorporated_from {
+            record.mutation.writer = Some(from.node_key.to_hex());
+        }
     }
     if apply::superseded(ctx, header, &change).await? {
         apply::at_head(ctx, &cursor.name, next, header, rows).await?;

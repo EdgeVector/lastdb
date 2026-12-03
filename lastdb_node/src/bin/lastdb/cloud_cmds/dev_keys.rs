@@ -1,7 +1,5 @@
 //! Developer API key management (`lastdb cloud developer-key {create,list,revoke}`).
-use super::account::{
-    bool_field, ensure_ok, exchange_json, load_cloud_session, str_field, CloudSession,
-};
+use super::account::{clean_str, ensure_ok, exchange_json, load_cloud_session, CloudSession};
 use super::{print_pretty_json, CloudDeveloperKeyCommand};
 use lastdb_node::cloud::{
     developer_key_prefix, is_valid_developer_key, is_valid_key_prefix,
@@ -36,28 +34,32 @@ struct DeveloperKey {
 }
 
 fn issue_developer_key(session: &CloudSession) -> Result<DeveloperKey, String> {
-    let empty = json!({});
+    let empty = serde_json::to_value(exemem_cloud_api::auth::EmptyRequest::default())
+        .map_err(|_| "cannot encode developer key create request")?;
     let (status, body) = crate::block_on(
         "developer key create",
         exchange_json(
             session,
             Method::POST,
-            "/api/developer/api-keys",
+            exemem_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
             Some(&empty),
         ),
     )?;
-    if status == 403 && body.get("code").and_then(Value::as_str) == Some("PAID_ACCOUNT_REQUIRED") {
+    if status == 403
+        && body.get("code").and_then(Value::as_str)
+            == Some(exemem_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
+    {
         return Err(
             "active paid cloud subscription required for developer API keys — run 'lastdb cloud payment checkout' first".into(),
         );
     }
     ensure_ok(status, &body, "developer key create")?;
-    let raw_key = Zeroizing::new(str_field(&body, "key", "developer key create")?);
-    let prefix = str_field(&body, "prefix", "developer key create")?;
-    let created_at = body
-        .get("created_at")
-        .and_then(Value::as_i64)
-        .ok_or("developer key create response missing created_at")?;
+    let parsed: exemem_cloud_api::auth::DeveloperKeyCreateResponse =
+        serde_json::from_value(body)
+            .map_err(|_| "developer key create response had unexpected shape")?;
+    let raw_key = Zeroizing::new(clean_str(&parsed.key, "key", "developer key create")?);
+    let prefix = clean_str(&parsed.prefix, "prefix", "developer key create")?;
+    let created_at = parsed.created_at;
     if !is_valid_developer_key(&raw_key)
         || developer_key_prefix(&raw_key).as_deref() != Some(prefix.as_str())
     {
@@ -132,35 +134,28 @@ fn dev_key_create(
 fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
     let (status, body) = crate::block_on(
         "developer key list",
-        exchange_json(session, Method::GET, "/api/developer/api-keys", None),
+        exchange_json(
+            session,
+            Method::GET,
+            exemem_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
+            None,
+        ),
     )?;
     ensure_ok(status, &body, "developer key list")?;
-    let rows = body
-        .get("keys")
-        .and_then(Value::as_array)
-        .ok_or("developer key list response missing keys array")?;
-    let mut keys = Vec::with_capacity(rows.len());
-    for row in rows {
-        let prefix = str_field(row, "prefix", "developer key list")?;
+    let parsed: exemem_cloud_api::auth::DeveloperKeyListResponse = serde_json::from_value(body)
+        .map_err(|_| "developer key list response had unexpected shape")?;
+    let mut keys = Vec::with_capacity(parsed.keys.len());
+    for row in parsed.keys {
+        let prefix = clean_str(&row.prefix, "prefix", "developer key list")?;
         if !is_valid_key_prefix(&prefix) {
             return Err("developer key list returned an invalid key prefix".into());
         }
-        let created_at = row
-            .get("created_at")
-            .and_then(Value::as_i64)
-            .ok_or("developer key list row missing created_at")?;
-        let last_used_at = match row.get("last_used_at") {
-            None | Some(Value::Null) => None,
-            Some(v) => Some(
-                v.as_i64()
-                    .ok_or("developer key list row has invalid last_used_at")?,
-            ),
-        };
-        let is_active = bool_field(row, "is_active", "developer key list")?;
-        keys.push(json!({
-            "prefix": prefix, "created_at": created_at,
-            "last_used_at": last_used_at, "is_active": is_active,
-        }));
+        keys.push(exemem_cloud_api::auth::DeveloperKeyRow {
+            prefix,
+            created_at: row.created_at,
+            last_used_at: row.last_used_at,
+            is_active: row.is_active,
+        });
     }
     if json {
         print_pretty_json(&json!({
@@ -173,17 +168,14 @@ fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
         return Ok(());
     }
     for item in &keys {
-        let prefix = item["prefix"].as_str().unwrap_or("");
-        let state = if item["is_active"].as_bool() == Some(true) {
-            "active"
-        } else {
-            "revoked"
-        };
-        let created = item["created_at"].as_i64().unwrap_or(0);
-        let used = item["last_used_at"]
-            .as_i64()
+        let state = if item.is_active { "active" } else { "revoked" };
+        let used = item
+            .last_used_at
             .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
-        println!("{prefix}\t{state}\tcreated_at={created}\tlast_used_at={used}");
+        println!(
+            "{}\t{state}\tcreated_at={}\tlast_used_at={used}",
+            item.prefix, item.created_at
+        );
     }
     Ok(())
 }
@@ -225,13 +217,16 @@ fn dev_key_revoke(
 }
 
 fn revoke_developer_key(session: &CloudSession, prefix: &str) -> Result<(), String> {
-    let payload = json!({ "prefix": prefix });
+    let payload = serde_json::to_value(exemem_cloud_api::auth::DeveloperKeyRevokeRequest {
+        prefix: prefix.to_owned(),
+    })
+    .map_err(|_| "cannot encode revoke request")?;
     let (status, body) = crate::block_on(
         "developer key revoke",
         exchange_json(
             session,
             Method::DELETE,
-            "/api/developer/api-keys",
+            exemem_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
             Some(&payload),
         ),
     )?;

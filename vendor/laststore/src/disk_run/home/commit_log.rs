@@ -11,7 +11,6 @@ pub(super) use replay::replay;
 use super::memory::Memory;
 use super::unpoison;
 use crate::durability::{sync_directory, sync_dirty_file};
-use crate::frame::MAX_DECOMPRESSED_FRAME_BYTES;
 use crate::Result;
 use serde::Serialize;
 use std::fs::{self, File, OpenOptions};
@@ -22,13 +21,13 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 /// Directory of the commit log inside a home.
-pub const LOG: &str = "commit-log";
-const SUFFIX: &str = ".log";
+pub const LOG: &str = disk_format::binary::COMMIT_LOG_DIR;
+const SUFFIX: &str = disk_format::binary::COMMIT_LOG_SUFFIX;
 /// Bytes after which appends move to the next log file. A larger commit gets a file of its own.
-const FILE_BYTES: u64 = 16 << 20;
-const MAX_FILES: usize = 4096;
+const FILE_BYTES: u64 = disk_format::binary::COMMIT_LOG_FILE_BYTES;
+const MAX_FILES: usize = disk_format::binary::COMMIT_LOG_MAX_FILES;
 /// Largest commit payload the log takes. A larger commit is sealed into a run of its own.
-pub(super) const MAX_PAYLOAD: usize = MAX_DECOMPRESSED_FRAME_BYTES / 2;
+pub(super) const MAX_PAYLOAD: usize = disk_format::binary::COMMIT_LOG_MAX_PAYLOAD;
 
 struct LogFile {
     seq: u64,

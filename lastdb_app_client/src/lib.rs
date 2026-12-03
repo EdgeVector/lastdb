@@ -2,8 +2,8 @@
 //!
 //! The Rust twin of `@lastdb/app-sdk`: it speaks `POST /v1/read`, `/v1/write`, `/v1/x/changes` and
 //! `/v1/x/databases`, finds the socket by the same rule, and checks the node's `api_version`. Both
-//! SDKs are checked against `lastdb_node/app-api.json` by `scripts/lints/sdk_interface.py`, and
-//! carry one version number.
+//! SDKs are checked against `contracts/snapshots/lastdb-app-api.openapi.json` by
+//! `scripts/lints/sdk_interface.py`, and carry one version number.
 //!
 //! Until the crate is published, an app depends on a commit of the public repository, in its
 //! `Cargo.toml`: `lastdb_app_client = { git = "https://github.com/EdgeVector/lastdb", rev = "<commit>" }`
@@ -17,7 +17,7 @@
 //!
 //! # Retries
 //!
-//! [`retry_busy`] runs a call again when the node refuses it as busy (`busy`, `enrolling`,
+//! [`retry_busy`] runs a call again when the node refuses it as busy (`busy`, `upgrading`,
 //! `birth_pending`, or HTTP 503), a few times with a short wait. It never runs a call again after a
 //! conflict, another refusal, or a transport error such as a timeout: a timeout leaves the outcome
 //! of a write unknown. A read through a key that is still filling has its own, longer budget:
@@ -43,6 +43,13 @@
 //!
 //! [`node_status`] and [`node_ops`] run `lastdb status --json` and `lastdb ops --json` and return
 //! the JSON. An app does not call a route of the owner socket, and does not look for that socket.
+//!
+//! # The node's schemas
+//!
+//! [`Client::list_schemas`] (and [`Client::list_schemas_in`] for a named database) lists the schemas
+//! the node holds, through the `schemas` action of `POST /v1/x/databases` on the app socket. It is
+//! the twin of `listSchemas()` in `@lastdb/app-sdk`. An app does not call `GET /api/schemas`: that
+//! route belongs to the owner socket.
 //!
 //! # Async programs
 //!
@@ -72,23 +79,46 @@
 
 mod api_version;
 mod batch;
+mod changes;
 mod client;
+pub mod contract;
+mod databases;
 mod discover;
 mod error;
+mod files;
 mod http;
 pub mod interface;
 mod node_cli;
 mod retry;
+mod schemas;
 mod wire;
 
 pub use api_version::{API_VERSION, MIN_SUPPORTED_API_VERSION};
-pub use batch::{SplitWriteError, SplitWritten, WrittenBatch, BATCH_BYTES, MUTATIONS_PER_BATCH};
+pub use batch::{
+    SplitWriteError, SplitWritten, WrittenBatch, BATCH_BYTES, MAX_MUTATIONS_PER_REQUEST,
+    MUTATIONS_PER_BATCH,
+};
+pub use changes::{ChangeEntry, Changes, ChangesReply};
 pub use client::{Client, Version, READS_PER_REQUEST};
+pub use contract::{
+    AnyRole, DatabasesAcceptLinkRequest, DatabasesBootstrapRelayReply,
+    DatabasesBootstrapRelayRequest, DatabasesCreateRequest, DatabasesDatabaseReply,
+    DatabasesDeclareReply, DatabasesDeclareRequest, DatabasesGrantMember, DatabasesGrantReply,
+    DatabasesGrantRequest, DatabasesGrantsReply, DatabasesGrantsRequest, DatabasesHead,
+    DatabasesHeadsReply, DatabasesHeadsRequest, DatabasesListItem, DatabasesListReply,
+    DatabasesListRequest, DatabasesMay, DatabasesPublish, DatabasesPublishAttempt,
+    DatabasesRelaysReply, DatabasesRelaysRequest, DatabasesRemoveMemberRequest, DatabasesRequest,
+    DatabasesRetention, DatabasesSchema, DatabasesSchemasReply, DatabasesSchemasRequest,
+    DatabasesShareLinkReply, DatabasesShareLinkRequest, DatabasesStatusReply,
+    DatabasesWriteStatusRequest, DeclareResolution, PublishOutcome, Role, APP_API_CHANGES_KEPT,
+    APP_API_CHANGES_PAGE_CAP, APP_API_CHANGES_PAGE_DEFAULT, APP_API_ERROR_CODES,
+    APP_API_ERROR_REASONS, APP_API_MANIFEST_ACCESS_ENTRIES, APP_API_MAX_BODY_BYTES,
+    APP_API_MUTATIONS_PER_REQUEST, APP_API_READ_PAGE_CAP, APP_API_READ_PAGE_DEFAULT,
+};
 pub use discover::socket_path;
 pub use error::{ApiError, Error, Result, BUSY_CODES, KEY_FILLING_CODE, SCHEMA_ABSENT_CODE};
+pub use files::{FileInfo, FileLink, InlineFileInfo};
 pub use node_cli::{node_ops, node_status};
 pub use retry::{fail_on_busy, retry_busy, retry_key_filling, Retry};
-pub use wire::{
-    Answer, ChangeEntry, Changes, ChangesReply, Key, KeysPage, Read, Record, RecordsPage, Write,
-    Written,
-};
+pub use schemas::LoadedSchema;
+pub use wire::{Answer, Key, KeysPage, Read, Record, RecordsPage, Write, Written};

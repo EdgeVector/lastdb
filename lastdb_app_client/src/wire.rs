@@ -1,9 +1,10 @@
-//! The request and reply shapes of `lastdb_node/app-api.json` that this client names.
+//! The request and reply shapes of `contracts/snapshots/lastdb-app-api.openapi.json` that this client names.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{ApiError, Error, Result};
+use crate::files::{FileInfo, FileLink, FilePatch, InlineFileInfo};
 
 /// A key. A request may omit `range`; a reply carries both fields, each a string or null.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +53,10 @@ pub struct Read {
     cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     keys_only: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_dir: Option<String>,
 }
 
 impl Read {
@@ -65,6 +70,8 @@ impl Read {
             limit: None,
             cursor: None,
             keys_only: None,
+            file: None,
+            file_dir: None,
         }
     }
 
@@ -77,7 +84,7 @@ impl Read {
         }
     }
 
-    /// A range, in one of the forms of `Range` in `app-api.json`: `{"hash": h}`,
+    /// A range, in one of the forms of `Range` in `contracts/snapshots/lastdb-app-api.openapi.json`: `{"hash": h}`,
     /// `{"hash": h, "prefix": p}`, `{"hash": h, "start": a, "end": b}`, and with [`Read::via`] the
     /// typed forms of a marked field (`{"prefix": [v]}`, `{"start": [v], "end": [w]}`).
     #[must_use]
@@ -125,6 +132,20 @@ impl Read {
         self
     }
 
+    /// Request a readable local path (`file.path`) for each record that holds a `file`.
+    #[must_use]
+    pub fn file(mut self) -> Self {
+        self.file = Some(true);
+        self
+    }
+
+    /// Request that attached files be placed under `dir` (owner socket only, with `file: true`).
+    #[must_use]
+    pub fn file_dir(mut self, dir: &str) -> Self {
+        self.file_dir = Some(dir.to_owned());
+        self
+    }
+
     /// Read from this database (an id or a name). Omit it for the personal database.
     #[must_use]
     pub fn database(mut self, database: &str) -> Self {
@@ -143,6 +164,10 @@ pub struct Record {
     pub created_by: Option<String>,
     #[serde(default)]
     pub updated_by: Option<String>,
+    #[serde(default)]
+    pub file: Option<FileInfo>,
+    #[serde(default)]
+    pub inline_file: Option<InlineFileInfo>,
 }
 
 /// A page of records. `next_cursor` is `None` on the last page.
@@ -233,6 +258,10 @@ pub struct Write {
     revision: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     database: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<FilePatch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inline_file: Option<FilePatch>,
 }
 
 impl Write {
@@ -244,6 +273,8 @@ impl Write {
             record: None,
             revision: None,
             database: None,
+            file: None,
+            inline_file: None,
         }
     }
 
@@ -276,6 +307,34 @@ impl Write {
         }
     }
 
+    /// Attach a file by path on `create` or `replace`.
+    #[must_use]
+    pub fn file(mut self, link: FileLink) -> Self {
+        self.file = Some(FilePatch::Link(link));
+        self
+    }
+
+    /// Clear the record's file on `replace` (sends `"file": null`).
+    #[must_use]
+    pub fn clear_file(mut self) -> Self {
+        self.file = Some(FilePatch::Clear);
+        self
+    }
+
+    /// Attach an inline file (at most 64 KiB) by path on `create` or `replace`.
+    #[must_use]
+    pub fn inline_file(mut self, link: FileLink) -> Self {
+        self.inline_file = Some(FilePatch::Link(link));
+        self
+    }
+
+    /// Clear the record's inline file on `replace` (sends `"inline_file": null`).
+    #[must_use]
+    pub fn clear_inline_file(mut self) -> Self {
+        self.inline_file = Some(FilePatch::Clear);
+        self
+    }
+
     /// Write in this database (an id or a name). Omit it for the personal database.
     #[must_use]
     pub fn database(mut self, database: &str) -> Self {
@@ -297,7 +356,7 @@ pub enum Written {
 }
 
 impl Written {
-    pub(crate) fn parse(status: u16, body: &Value) -> Result<Self> {
+    pub(crate) fn parse(status: u16, body: &Value, expected_count: usize) -> Result<Self> {
         let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
         if status == 202 {
             let sequence = body.get("submission_sequence").and_then(Value::as_u64);
@@ -309,81 +368,23 @@ impl Written {
                 _ => Err(Error::Unexpected(format!("a pending write reply: {body}"))),
             };
         }
+        if status != 200 {
+            return Err(Error::Unexpected(format!(
+                "write returned unexpected HTTP {status}: {body}"
+            )));
+        }
         let revisions: Vec<String> = body
             .get("revisions")
             .and_then(Value::as_array)
-            .map(|list| {
+            .and_then(|list| {
                 list.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
+                    .map(|item| item.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<String>>>()
             })
+            .filter(|list| list.len() == expected_count)
             .ok_or_else(|| Error::Unexpected(format!("a write reply: {body}")))?;
         Ok(Self::Applied { revisions })
     }
-}
-
-/// A `changes` request: the entries after a saved position.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct Changes {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    after: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limit: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    schemas: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    database: Option<String>,
-}
-
-impl Changes {
-    /// Entries numbered above `after` (the `through` of the previous reply).
-    #[must_use]
-    pub fn after(mut self, after: u64) -> Self {
-        self.after = Some(after);
-        self
-    }
-
-    /// The most entries to examine. The node caps it at 500.
-    #[must_use]
-    pub fn limit(mut self, limit: u32) -> Self {
-        self.limit = Some(limit);
-        self
-    }
-
-    /// Only these schemas.
-    #[must_use]
-    pub fn schemas(mut self, schemas: &[&str]) -> Self {
-        self.schemas = Some(schemas.iter().map(|name| (*name).to_owned()).collect());
-        self
-    }
-
-    /// Follow this database (an id or a name). Omit it for the personal database.
-    #[must_use]
-    pub fn database(mut self, database: &str) -> Self {
-        self.database = Some(database.to_owned());
-        self
-    }
-}
-
-/// One changed record.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ChangeEntry {
-    pub seq: u64,
-    pub schema: String,
-    pub key: Key,
-    pub deleted: bool,
-}
-
-/// The reply to `changes`. Save `through` as the next `after`. A `gap` means entries were lost:
-/// read the records again. A different `id` means a restore replaced the database.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ChangesReply {
-    pub id: String,
-    pub head: u64,
-    pub through: u64,
-    pub gap: bool,
-    pub changes: Vec<ChangeEntry>,
 }
 
 pub(crate) fn read_body(reads: &[Read]) -> Value {

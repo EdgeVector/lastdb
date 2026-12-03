@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::service::{ctl, definition_path, is_mac, plist_buddy};
+use super::service::{ctl, definition_path, is_mac, plist_buddy, SYSTEMCTL};
 
 /// Save the job file to `backup` before [`rewrite_definition`] changes it.
 pub(super) fn backup_definition(label: &str, backup: &Path) -> Result<(), String> {
@@ -43,7 +43,8 @@ fn edit_definition(label: &str, home: &Path, stop_secs: u64) -> Result<(), Strin
                 set.stderr.trim()
             ));
         }
-        let timeout = stop_secs + 60;
+        // launchd grants a user agent at most this long, so the file says what it honours.
+        let timeout = (stop_secs + 60).min(super::service::LAUNCHD_EXIT_TIMEOUT_MAX);
         let have = plist_buddy(&path, "Print :ExitTimeOut")?;
         let command = if have.ok {
             format!("Set :ExitTimeOut {timeout}")
@@ -84,7 +85,7 @@ fn edit_definition(label: &str, home: &Path, stop_secs: u64) -> Result<(), Strin
     let mut out = lines.join("\n");
     out.push('\n');
     super::state::atomic_write(&path, out.as_bytes(), 0o644)?;
-    let reload = ctl("systemctl", &["--user", "daemon-reload"])?;
+    let reload = ctl(SYSTEMCTL, &["--user", "daemon-reload"])?;
     if reload.ok {
         Ok(())
     } else {
@@ -102,7 +103,7 @@ pub(super) fn restore_definition(label: &str, backup: &Path) -> Result<(), Strin
         std::fs::read(backup).map_err(|e| format!("cannot read {}: {e}", backup.display()))?;
     super::state::atomic_write(&path, &old, 0o644)?;
     if !is_mac() {
-        let reload = ctl("systemctl", &["--user", "daemon-reload"])?;
+        let reload = ctl(SYSTEMCTL, &["--user", "daemon-reload"])?;
         if !reload.ok {
             return Err(format!(
                 "the job file is back, but systemctl daemon-reload failed: {}",

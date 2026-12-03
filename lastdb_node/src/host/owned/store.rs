@@ -14,12 +14,13 @@ use crate::host::databases;
 use crate::share_link::OpenedLink;
 
 /// Domain for owned-database content keys (including the default database).
-const OWNED_CONTENT_DOMAIN: &[u8] = b"lastdb:owned-database:content:v1";
+const OWNED_CONTENT_DOMAIN: &[u8] = disk_format::crypto::OWNED_CONTENT_DOMAIN;
 
 /// Inputs for [`Tables::create`] besides the home, signer, and birth mint.
 pub(crate) struct CreateArgs<'a> {
     pub name: &'a str,
     pub source: Source,
+    pub policy: mutation_log::DatabasePolicy,
 }
 
 /// Where the id of a new database comes from.
@@ -84,9 +85,6 @@ impl Tables {
         opened: &OpenedLink,
         name: Option<&str>,
     ) -> Result<Entry, OwnedError> {
-        if opened.database_id() == host.owned.default_id() {
-            return Err(OwnedError::PersonalNeverShared);
-        }
         if let Some(name) = name {
             if !crate::profile::valid_database_name(name) {
                 return Err(OwnedError::InvalidName);
@@ -94,7 +92,8 @@ impl Tables {
         }
         let entry = self.register_link(&host.home, raw_link, opened, name)?;
         if host.databases.get(&entry.id).is_none() {
-            let opening = databases::Entry::of_registry(&host.home, &entry, false, false, true)
+            let sent = crate::cloud::relay_base_url(&host.home).is_some();
+            let opening = databases::Entry::of_registry(&host.home, &entry, false, sent, true)
                 .map_err(|_| OwnedError::Unavailable)?;
             host.databases.wait(opening, databases::NOT_ASKED);
         }
@@ -162,7 +161,7 @@ impl Tables {
             }
             Source::Keyed(key) => {
                 let node_seed = Zeroizing::new(signer.secret_key_bytes());
-                let keyed = crate::database_birth::keyed(&node_seed, key);
+                let keyed = crate::database_birth::keyed(&node_seed, key, args.policy);
                 let db_key = app_identity_crypto::SigningKey::from_bytes(&keyed.seed);
                 let id = app_identity_crypto::hex_lower(&db_key.verifying_key().to_bytes());
                 mutation_log::DatabaseId::from_hex(&id).map_err(|_| OwnedError::Unavailable)?;
@@ -187,7 +186,8 @@ impl Tables {
         if host.databases.get(id).is_some() {
             return Err(OwnedError::AlreadyRegistered);
         }
-        let opening = databases::Entry::of_registry(home, &entry, false, false, true)
+        let sent = crate::cloud::relay_base_url(home).is_some();
+        let opening = databases::Entry::of_registry(home, &entry, false, sent, true)
             .map_err(|_| OwnedError::Unavailable)?;
         // This device joins a database another device made: it does not hold the birth. The
         // row is written, and the store opens once the relay gives the birth.

@@ -1,0 +1,27 @@
+# Crate-local Clippy config enforcing pure contract boundaries (no I/O, clock, env, network, or global state).
+
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "pure contract crate: no wall-clock access" },
+  { path = "std::time::Instant::now", reason = "pure contract crate: no monotonic clock access" },
+  { path = "chrono::Utc::now", reason = "pure contract crate: no clock access", allow-invalid = true },
+  { path = "chrono::Local::now", reason = "pure contract crate: no clock access", allow-invalid = true },
+  { path = "std::env::var", reason = "pure contract crate: no environment access" },
+  { path = "std::env::var_os", reason = "pure contract crate: no environment access" },
+  { path = "std::env::vars", reason = "pure contract crate: no environment access" },
+  { path = "std::fs::read", reason = "pure contract crate: no filesystem I/O" },
+  { path = "std::fs::write", reason = "pure contract crate: no filesystem I/O" },
+  { path = "std::fs::File::open", reason = "pure contract crate: no filesystem I/O" },
+  { path = "std::fs::File::create", reason = "pure contract crate: no filesystem I/O" },
+  { path = "std::thread::spawn", reason = "pure contract crate: no threads" },
+  { path = "std::net::TcpStream::connect", reason = "pure contract crate: no network I/O" },
+  { path = "uuid::Uuid::new_v4", reason = "pure contract crate: no randomness", allow-invalid = true },
+  { path = "rand::thread_rng", reason = "pure contract crate: no randomness", allow-invalid = true },
+]
+
+disallowed-types = [
+  { path = "std::sync::OnceLock", reason = "pure contract crate: no global state" },
+  { path = "std::sync::LazyLock", reason = "pure contract crate: no global state" },
+  { path = "std::fs::File", reason = "pure contract crate: no filesystem I/O" },
+  { path = "std::net::TcpStream", reason = "pure contract crate: no network I/O" },
+  { path = "reqwest::Client", reason = "pure contract crate: no network I/O", allow-invalid = true },
+]

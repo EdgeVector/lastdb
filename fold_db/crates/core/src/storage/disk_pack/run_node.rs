@@ -180,6 +180,10 @@ pub(in crate::storage) fn cas_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8
     derive_key(node_key, CAS_KEY_LABEL)
 }
 
+pub(in crate::storage) fn local_refs_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8; 32]> {
+    derive_key(node_key, disk_format::crypto::LOCAL_FILE_REFS_KEY_INFO)
+}
+
 fn derive_key(node_key: &[u8; 32], label: &[u8]) -> zeroize::Zeroizing<[u8; 32]> {
     let mut key = zeroize::Zeroizing::new([0u8; 32]);
     hkdf::Hkdf::<sha2::Sha256>::new(None, node_key)
@@ -345,16 +349,21 @@ impl PackNamespacedStore {
             None
         };
         let initializing = AtomicBool::new(initializing_now);
+        let main_frontier = current.main.frontier();
         let view = NativeReadView {
             root: current,
             revision: 0,
         };
+        static NEXT_INSTANCE_ID: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
         let runtime = Arc::new(PackRuntime {
+            instance_id: NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             physical,
             cleanup_job,
             accepted,
             capture_author: std::sync::OnceLock::new(),
             local_file_refs_lock: Mutex::default(),
+            local_file_refs_key: local_refs_key(node_key),
             view: Arc::new(RwLock::new(view)),
             prepare_gate: Arc::default(),
             write_gate: Arc::default(),
@@ -367,7 +376,23 @@ impl PackNamespacedStore {
             failed_write: Mutex::new(None),
             space_policy,
         });
+        crate::storage::local_file_ref::reconcile_on_open(&runtime, main_frontier)?;
         runtime.spawn_merges();
         Ok(Self { runtime })
+    }
+}
+
+impl PackRuntime {
+    /// Process-unique id of this open runtime instance, distinct across reopen and snapshot replace.
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
+    /// The folder of this store: the one that holds `disk-run` and `disk-cas`.
+    pub fn folder(&self) -> Option<std::path::PathBuf> {
+        self.physical
+            .path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
     }
 }

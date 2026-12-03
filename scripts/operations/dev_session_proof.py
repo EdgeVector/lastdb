@@ -115,6 +115,134 @@ def app_proof(dev, cli, status, parent):
     check(outside.returncode != 0, "dev-install ran outside a dev session")
 
 
+def dev_check_proof(cli, parent):
+    """The single command prepares a checkout, probes its grants and tears down."""
+    directory = checkout(parent, "checkproof", "Note")
+    manifest = directory / "lastdb-app.json"
+    declaration = json.loads(manifest.read_text())
+    launcher = directory / "launcher"
+    launcher.write_text("#!/bin/sh\nexit 0\n")
+    launcher.chmod(0o755)
+    prepare = {"argv": [sys.executable, "-c",
+                        "from pathlib import Path; Path('prepared').touch(); raise SystemExit(3)"],
+               "accept_exit": [3]}
+    probe = {"argv": [sys.executable, str(Path(__file__).resolve()), "check-app"]}
+    declaration["install"] = {"prepare": [prepare], "probe": [probe],
+                              "links": [{"source": "launcher", "command": "checkproof"}]}
+
+    def run():
+        manifest.write_text(json.dumps(declaration))
+        command = subprocess.run([cli, "dev", "check", "--json"], cwd=directory,
+                                 stdout=subprocess.PIPE, text=True, timeout=180)
+        return command.returncode, json.loads(command.stdout)
+
+    status, report = run()
+    check(status == 0 and report["ok"] and report["app"] == "checkproof", f"check failed: {report}")
+    check([row["stage"] for row in report["checks"]] == ["checkout", "node", "prepare", "install", "probe", "cleanup"],
+          f"check skipped a stage: {report}")
+    data = Path((directory / "checked-data").read_text())
+    check(not data.exists(), "check left app data after success")
+
+    declaration["install"]["links"][0]["source"] = "missing"
+    status, report = run()
+    check(status != 0 and not report["ok"] and report["checks"][-2]["stage"] == "install"
+          and report["checks"][-2]["status"] == "failed" and "install command source 'missing'" in report["checks"][-2]["error"],
+          f"check did not identify the missing launcher: {report}")
+    declaration["install"]["links"][0]["source"] = "launcher"
+
+    probe["argv"] = [sys.executable, "-c", "print('probe stdout'); raise SystemExit(9)"]
+    status, report = run()
+    check(status != 0 and not report["ok"] and report["checks"][-2]["stage"] == "probe"
+          and report["checks"][-2]["status"] == "failed" and report["checks"][-1]["status"] == "passed",
+          f"check did not report probe failure and cleanup: {report}")
+    print("dev check --json prepares and probes as the app, names failures, and cleans up")
+
+
+def check_app_identity():
+    app, path = os.environ["LASTDB_APP"], os.environ["LASTDB_SOCKET_PATH"]
+    check(app == "checkproof" and Path(path).name == "apps.sock", "check used the wrong socket or app")
+    check(Path("prepared").is_file(), "probe ran before prepare")
+    data = Path(os.environ["LASTDB_APP_DATA"])
+    check(data.is_dir() and Path(os.environ["TMPDIR"]) == data / "tmp", "probe data paths are incorrect")
+    item = {"schema": "checkproof/Note", "key": {"hash": "proof"}}
+    status, body = post(path, "/v1/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
+    check(not refused(status, body), f"probe could not use its installed grant: {status} {body}")
+    Path("checked-data").write_text(str(data))
+
+
+def post_install_proof(dev, cli, status, parent):
+    """`lastdb app remove` refuses an app whose install ran post_install steps, and takes the owner's flag.
+
+    The app gets its grant from `dev-install`. Its install tree is the one a registry install leaves: a
+    version directory with the manifest and a receipt, the `current` link, and a command link. The step is
+    `true`: nothing starts, so the owner's statement that it is stopped is true.
+    """
+    node = status["nodes"][0]
+    database = node["database"]
+    app, command, sha = "devpost", "devpostcmd", "a" * 40
+    directory = checkout(parent, app, "Note")
+    manifest_path = directory / "lastdb-app.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["install"] = {"post_install": [{"argv": ["true"]}], "probe": [{"argv": ["true"]}],
+                           "links": [{"source": "run.sh", "command": command}]}
+    manifest_path.write_text(json.dumps(manifest))
+    dev("install", "owner", str(directory))
+
+    apps_root = Path(node["home"]).parent / "apps" / Path(node["home"]).name
+    apps = apps_root / app
+    version = apps / "versions" / sha
+    (version / "source").mkdir(parents=True)
+    (version / "source" / "lastdb-app.json").write_text(json.dumps(manifest))
+    listing = {"app_id": app, "channel": "next", "app_version": "0.1.0", "source": "https://github.com/EdgeVector/devpost",
+               "sha": sha, "api_version": 1, "lastdb_build": "proof", "publisher_account": "proof",
+               "publisher_key": "proof", "publisher_sig": "proof", "status": "listed", "published_at": "2026-12-02T00:00:00Z"}
+    (version / "lastdb-app-install.json").write_text(json.dumps({
+        "app_id": app, "sha": sha, "version": "0.1.0", "channel": "next", "index": "proof", "trust": "proof",
+        "publisher": "proof", "consent_hash": "proof", "inactive": False, "installed_at": "2026-12-02T00:00:00Z",
+        "listing": listing}))
+    (apps / "current").symlink_to(Path("versions") / sha)
+    home = Path(tempfile.mkdtemp(prefix="dev-session-proof-home-"))
+    link = home / ".local" / "bin" / command
+    link.parent.mkdir(parents=True)
+    link.symlink_to(apps / "current" / "source" / "run.sh")
+    # The command links live under HOME, so the proof gives remove its own HOME and names the node and the apps root.
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("LASTDB_")}, "HOME": str(home),
+           "LASTDB_APPS_ROOT": str(apps_root)}
+
+    def remove(*flags):
+        return subprocess.run([cli, "--data-dir", node["home"], "app", "remove", app, "--json", *flags],
+                              text=True, capture_output=True, env=env)
+
+    writes = iter(range(100))
+
+    def served():
+        """A write on the app socket as the app: a fresh key each time, so only the grant can refuse it."""
+        write = {"mutations": [{"database": database, "schema": f"{app}/Note", "key": {"hash": f"k{next(writes)}"}, "op": "create",
+                                "record": {"text": "hi"}}]}
+        return not refused(*post(node["app_socket"], "/v1/write", write, app))
+
+    try:
+        check(served(), "the installed app has no grant before the proof removes it")
+        refusal = remove()
+        check(refusal.returncode != 0, "remove took an app with post_install steps and no flag")
+        check("--post-install-stopped" in refusal.stderr and sha in refusal.stderr,
+              f"the refusal does not name the flag and the version: {refusal.stderr}")
+        check((apps / "current").is_symlink() and link.is_symlink() and served(),
+              "the refused remove changed the app, its link or its grant")
+        done = remove("--post-install-stopped")
+        check(done.returncode == 0, f"remove with the flag failed: {done.stderr}")
+        body = json.loads(done.stdout)
+        check(body["state"] == "removed" and body["grant"] == "removed" and body["post_install_stopped"] is True
+              and body["post_install_steps_covered"] == [{"sha": sha, "steps": ["true"]}]
+              and command in body["commands_removed"], f"unexpected remove result {body}")
+        check(not (apps / "current").is_symlink() and not (apps / "versions").exists(), "the app files are still installed")
+        check(not link.is_symlink(), "the command link is still present")
+        check(not served(), "the app is still granted after remove")
+        check(remove().returncode != 0, "a second remove did not report the app as gone")
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def check(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -156,6 +284,8 @@ def main(cli):
     try:
         status = status_proof(dev)
         app_proof(dev, cli, status, Path(root))
+        post_install_proof(dev, cli, status, Path(root))
+        dev_check_proof(cli, Path(root))
         directory = Path(status["directory"])
         dev("down")
         stopped = facts(dev, "status")
@@ -166,7 +296,7 @@ def main(cli):
         dev("down", "--delete")
         check(not directory.exists(), "down --delete left the session directory")
         dev("down", "--delete")  # nothing to do is not an error
-        print("status --json, resume, down and down --delete behave as documented")
+        print("status --json, resume, down and down --delete behave as documented; remove --post-install-stopped works")
     finally:
         subprocess.run([cli, "dev", "down", "--delete"], check=False)
         shutil.rmtree(root, ignore_errors=True)
@@ -175,5 +305,7 @@ def main(cli):
 if __name__ == "__main__":
     if sys.argv[1] == "app":
         print(json.dumps(as_app(sys.argv[2], sys.argv[3])))
+    elif sys.argv[1] == "check-app":
+        check_app_identity()
     else:
         main(sys.argv[1])

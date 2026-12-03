@@ -109,7 +109,7 @@ import time
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from harness import append_step_summary  # noqa: E402
-from personal_proof_load import idle_turn_reads_nothing, kill_under_load, scale  # noqa: E402
+from personal_proof_load import idle_turn_reads_nothing, kill_under_load, scale, wake_on_read  # noqa: E402
 from personal_proof_deployed import prove_deployed, render  # noqa: E402
 from personal_proof_cleanup import cleanup_owned  # noqa: E402
 from personal_proof_nodes import DELTA, DeployedRelay, Relay, converged, prove_hidden, require, wait  # noqa: E402
@@ -231,6 +231,7 @@ def prove_load(relay, a, b, j, args):
     b.start()
     wait("B to hold every record", lambda: b.snapshot() == state)
     report["idle"] = idle_turn_reads_nothing(relay, a)
+    report["read_wake"] = wake_on_read(relay, a, b)
     report["kill"] = kill_under_load(relay, a, b, args.kills)
     report["scale"] = scale(relay, a, b, args.scale_writes)
     report["scale_snapshot"] = scale_snapshot(relay, a, j, phrase, DELTA)

@@ -110,7 +110,7 @@ fn dispatch(paths: &Paths, args: &UpgradeArgs) -> Result<Outcome, String> {
         Err(LockError::Busy) => return Ok(busy()),
         Err(LockError::Other(e)) => return Err(e),
     };
-    let env = Environment::from_env_or_prod();
+    let env = Environment::for_upgrade()?;
     if let Some(version) = &args.clear_rejected {
         let cleared = state::clear_rejected(paths, version)?;
         return Ok(Outcome::upgraded(if cleared {

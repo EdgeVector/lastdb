@@ -12,6 +12,7 @@ use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 const MAX_BATCH_KEYS: usize = 10_000;
 /// Most opened run readers that one home keeps between read calls. Each holds one file
@@ -106,7 +107,7 @@ impl RunHome {
     pub fn read_root(&self, root: &RunRoot, budget: ReadBudget) -> RunRead {
         RunRead::build(
             Arc::clone(&root.0),
-            self.key,
+            self.key.clone(),
             Arc::clone(&self.lock),
             budget,
             Some(Arc::clone(&self.readers)),
@@ -200,7 +201,7 @@ pub struct RunReadCosts {
 /// One read call holding one CURRENT from start to end.
 pub struct RunRead {
     pub(super) manifest: Arc<Manifest>,
-    pub(super) key: [u8; 32],
+    pub(super) key: Zeroizing<[u8; 32]>,
     _lock: Arc<File>,
     pub(super) runs: Vec<ReadSlot>,
     pool: Option<Arc<ReaderPool>>,
@@ -212,7 +213,7 @@ pub struct RunRead {
 impl RunRead {
     pub(super) fn build(
         manifest: Arc<Manifest>,
-        key: [u8; 32],
+        key: Zeroizing<[u8; 32]>,
         lock: Arc<File>,
         budget: ReadBudget,
         pool: Option<Arc<ReaderPool>>,
@@ -235,7 +236,13 @@ impl RunRead {
     pub fn open_existing(root: &Path, key: &[u8; 32], budget: ReadBudget) -> Result<Self> {
         let (dir, _, lock, mut manifest) = lock_and_load(root, key, false)?;
         manifest.mem = replay(&dir, key, &manifest, false)?.0;
-        Self::build(Arc::new(manifest), *key, Arc::new(lock), budget, None)
+        Self::build(
+            Arc::new(manifest),
+            Zeroizing::new(*key),
+            Arc::new(lock),
+            budget,
+            None,
+        )
     }
 
     /// The limits of this call.

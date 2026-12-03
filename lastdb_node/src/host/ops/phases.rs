@@ -37,7 +37,6 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use fold_db::db_operations::WritePhases;
-use serde_json::{json, Value};
 
 const PHASES: usize = 19;
 
@@ -144,13 +143,13 @@ impl PhaseTotals {
     }
 
     /// The writes and phase times since the previous sample, in the shape of [`Self::value`],
-    /// with the slowest value since then. Null when no write committed since then.
-    pub(super) fn sample(&self) -> Value {
+    /// with the slowest value since then. `None` when no write committed since then.
+    pub(super) fn sample(&self) -> Option<disk_format::dto_ops::OpsWritePhasesSample> {
         let (added, snap) = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let added = inner.writes.saturating_sub(inner.mark_writes);
             if added == 0 {
-                return Value::Null;
+                return None;
             }
             inner.mark_writes = inner.writes;
             let snap: [(u64, u64); PHASES] = std::array::from_fn(|index| {
@@ -162,34 +161,41 @@ impl PhaseTotals {
             });
             (added, snap)
         };
-        phases_json(added, &snap)
+        let phases = NAMES
+            .iter()
+            .zip(snap)
+            .map(
+                |(name, (total_ns, slowest_ns))| disk_format::dto_ops::OpsPhaseSample {
+                    phase: (*name).to_owned(),
+                    total_ns,
+                    slowest_ns,
+                },
+            )
+            .collect();
+        Some(disk_format::dto_ops::OpsWritePhasesSample {
+            writes: added,
+            phases,
+        })
     }
 
-    pub(super) fn value(&self) -> Value {
+    pub(super) fn value(&self) -> lastdb_api::OpsWritePhases {
         let (writes, snap) = {
             let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let snap: [(u64, u64); PHASES] =
                 std::array::from_fn(|index| (inner.total_ns[index], inner.slowest_ns[index]));
             (inner.writes, snap)
         };
-        phases_json(writes, &snap)
+        let phases = NAMES
+            .iter()
+            .zip(&snap)
+            .map(
+                |(name, &(total_ns, slowest_ns))| lastdb_api::OpsWritePhaseRow {
+                    phase: (*name).to_owned(),
+                    total_ns,
+                    slowest_ns,
+                },
+            )
+            .collect();
+        lastdb_api::OpsWritePhases { writes, phases }
     }
-}
-
-fn phases_json(writes: u64, snap: &[(u64, u64); PHASES]) -> Value {
-    let phases: Vec<Value> = NAMES
-        .iter()
-        .zip(snap)
-        .map(|(name, &(total_ns, slowest_ns))| {
-            json!({
-                "phase": name,
-                "total_ns": total_ns,
-                "slowest_ns": slowest_ns,
-            })
-        })
-        .collect();
-    json!({
-        "writes": writes,
-        "phases": phases,
-    })
 }

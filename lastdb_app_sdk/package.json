@@ -1,6 +1,6 @@
 {
   "name": "@lastdb/app-sdk",
-  "version": "0.25.0",
+  "version": "0.27.0",
   "description": "Runtime SDK for LastDB apps — read, write, and follow changes, and work with named and shared databases.",
   "license": "Apache-2.0",
   "keywords": [
@@ -59,8 +59,9 @@
     "typescript": "^5.4.0"
   },
   "overrides": {
+    "cross-spawn": "^7.1.0",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.8"
     }
   }
 }

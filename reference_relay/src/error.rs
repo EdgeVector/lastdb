@@ -5,9 +5,6 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use relay_protocol::{ErrorAnswer, ErrorCode};
 
-/// The lowest protocol version this relay serves, named on a 426.
-const MINIMUM_VERSION: u32 = 1;
-
 /// A relay refusal: the protocol error answer, sent with the status its code carries.
 #[derive(Debug, Clone)]
 pub(crate) struct ApiError(ErrorAnswer);
@@ -53,10 +50,9 @@ impl ApiError {
         Self::new(ErrorCode::BatchTooLarge, field)
     }
 
-    pub(crate) fn upgrade_required(field: impl Into<String>) -> Self {
-        let mut answer = ErrorAnswer::new(ErrorCode::UpgradeRequired, field);
-        answer.minimum_version = Some(MINIMUM_VERSION);
-        Self(answer)
+    /// Internal storage or relay failure (HTTP 500 `unavailable`).
+    pub(crate) fn unavailable(field: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Unavailable, field)
     }
 
     fn new(code: ErrorCode, field: impl Into<String>) -> Self {
@@ -64,10 +60,10 @@ impl ApiError {
     }
 }
 
-/// A refusal by a cleanup rule of the protocol (`relay_protocol::cleanup`).
+/// A refusal by a protocol rule (`relay_protocol::Refusal`).
 impl From<relay_protocol::Refusal> for ApiError {
     fn from(refusal: relay_protocol::Refusal) -> Self {
-        Self::new(refusal.code, refusal.field)
+        Self(ErrorAnswer::from(refusal))
     }
 }
 

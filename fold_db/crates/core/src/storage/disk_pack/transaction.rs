@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::storage::disk_backup::accepted::Note;
+use crate::storage::local_file_ref::SidecarPlan;
 use lastdb_model::storage_policy::native_write::PENDING_MEMORY_BYTES;
 use laststore::disk_run::{MAX_RUN_KEY_BYTES, MAX_RUN_VALUE_BYTES};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -31,6 +32,7 @@ pub(in crate::storage) struct PendingBatch {
     mutations: Mutex<PendingMutations>,
     pub(in crate::storage::disk_pack) publications: publication::PendingPublications,
     accepted: Mutex<Vec<Note>>,
+    local_file_refs: Mutex<SidecarPlan>,
     frozen: AtomicBool,
     pub(in crate::storage::disk_pack) operation_limit: usize,
     pub(in crate::storage::disk_pack) warm_records: Mutex<record_warm::StagedWarmRecords>,
@@ -49,6 +51,7 @@ impl PendingBatch {
             mutations: Mutex::default(),
             publications: publication::PendingPublications::default(),
             accepted: Mutex::default(),
+            local_file_refs: Mutex::default(),
             frozen: AtomicBool::new(false),
             operation_limit: rt.batch_operation_limit(),
             warm_records: Mutex::default(),
@@ -125,10 +128,34 @@ impl PendingBatch {
         std::mem::take(&mut *self.accepted.lock().expect("accepted notes"))
     }
 
+    pub(in crate::storage) fn stage_local_file_refs(&self, plan: SidecarPlan) -> StorageResult<()> {
+        if self.frozen.load(Ordering::Acquire) {
+            return Err(StorageError::InvalidOperation(
+                "local file references require an open write batch".into(),
+            ));
+        }
+        let mut refs = self.local_file_refs.lock().expect("local file refs");
+        refs.extend(plan);
+        Ok(())
+    }
+
+    pub(in crate::storage) fn has_local_file_refs(&self) -> bool {
+        !self
+            .local_file_refs
+            .lock()
+            .expect("local file refs")
+            .is_empty()
+    }
+
+    pub(in crate::storage) fn take_local_file_refs(&self) -> SidecarPlan {
+        std::mem::take(&mut *self.local_file_refs.lock().expect("local file refs"))
+    }
+
     fn is_empty(&self) -> StorageResult<bool> {
         let empty = self.lock_mutations().ops.is_empty()
             && self.lock_after_commit().is_empty()
-            && !self.has_accepted_notes();
+            && !self.has_accepted_notes()
+            && !self.has_local_file_refs();
         Ok(empty && self.publications.is_empty()?)
     }
 
@@ -260,6 +287,31 @@ pub(in crate::storage::disk_pack) fn mark_turn(requests: &[Arc<PendingBatch>], m
 
 pub(in crate::storage) fn has_accepted(requests: &[Arc<PendingBatch>]) -> bool {
     requests.iter().any(|request| request.has_accepted_notes())
+}
+
+pub(in crate::storage) fn stage_local_file_refs(
+    runtime: &PackRuntime,
+    plan: SidecarPlan,
+) -> StorageResult<()> {
+    if plan.is_empty() {
+        return Ok(());
+    }
+    let batch = PendingBatch::current(runtime).ok_or_else(|| {
+        StorageError::InvalidOperation("local file references require an open write batch".into())
+    })?;
+    batch.stage_local_file_refs(plan)
+}
+
+pub(in crate::storage) fn take_local_file_refs(requests: &[Arc<PendingBatch>]) -> SidecarPlan {
+    let mut plan = SidecarPlan::default();
+    for request in requests {
+        plan.extend(request.take_local_file_refs());
+    }
+    plan
+}
+
+pub(in crate::storage) fn has_local_file_refs(requests: &[Arc<PendingBatch>]) -> bool {
+    requests.iter().any(|request| request.has_local_file_refs())
 }
 
 fn account_ops(

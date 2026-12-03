@@ -4,8 +4,6 @@ use std::future::Future;
 use std::time::Duration;
 
 use fold_db::access::AccessContext;
-use serde::Deserialize;
-use serde_json::json;
 
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
@@ -38,7 +36,9 @@ macro_rules! heap_route {
 mod admin_routes;
 mod alternate_index_route;
 mod app_api;
+mod app_bindings;
 mod app_data;
+mod backup_routes;
 mod calling_app;
 mod database_owned;
 mod database_routes;
@@ -54,7 +54,7 @@ mod schema_routes;
 mod uds_server;
 mod wire;
 
-use reply::{content_free, envelope, error_response, json_ok, render, HostError};
+use reply::{content_free, error_response, json_ok, render, HostError};
 
 pub use schema_declare::normalize_app_manifest_schema;
 pub use uds_server::UdsServer;
@@ -133,11 +133,11 @@ fn status_route(ctx: &AccessContext, host: &Host) -> UdsResponse {
     let uds = host
         .uds_workers
         .get()
-        .map(crate::lastdb_uds::UdsWorkerPool::snapshot);
+        .and_then(|pool| serde_json::to_value(pool.snapshot()).ok());
     let app_socket = host
         .app_uds_workers
         .get()
-        .map(crate::lastdb_uds::UdsWorkerPool::snapshot);
+        .and_then(|pool| serde_json::to_value(pool.snapshot()).ok());
     // `spool` and `commit_log` are the default database's. They are absent while it is
     // not open, and `databases` says why. `databases.all` has them for every open database.
     let default = host.default_store().ok();
@@ -148,23 +148,39 @@ fn status_route(ctx: &AccessContext, host: &Host) -> UdsResponse {
     crate::log_sync::usage::fill(&host.home, &host.spool_acked(), &mut cloud_sync);
     let (open, unavailable) = host.database_counts();
     host.cloud_sync.attach_maintenance(&mut cloud_sync);
-    let st = json!({
-        "build": { "version": crate::version::build_version() },
-        "process_start_ts": host.process_start_ts, "uptime_secs": up,
-        "uds": uds,
-        "app_socket": app_socket,
-        "cloud_sync": cloud_sync,
-        "spool": runtime.as_ref().map(|runtime| runtime.accepted_report()),
-        "commit_log": runtime.as_ref().and_then(|runtime| runtime.commit_log_stats()),
-        "databases": {
-            "open": open,
-            "unavailable": unavailable,
-            "waiting": host.waiting_databases(),
-            "all": host.database_rows(),
-            "registry_error": host.databases.listing_error(),
+    let to_vals = |rows: Vec<crate::host::databases::Unavailable>| {
+        rows.into_iter()
+            .filter_map(|row| serde_json::to_value(row).ok())
+            .collect()
+    };
+    json_ok(&lastdb_api::StatusReply {
+        ok: true,
+        user_hash: ctx.user_id.clone(),
+        status: lastdb_api::NodeStatusBody {
+            build: lastdb_api::BuildInfo {
+                version: crate::version::build_version().to_owned(),
+            },
+            process_start_ts: host.process_start_ts,
+            uptime_secs: up,
+            uds,
+            app_socket,
+            cloud_sync: serde_json::to_value(&cloud_sync).unwrap_or(serde_json::Value::Null),
+            spool: runtime
+                .as_ref()
+                .and_then(|runtime| serde_json::to_value(runtime.accepted_report()).ok()),
+            commit_log: runtime
+                .as_ref()
+                .and_then(|runtime| runtime.commit_log_stats())
+                .and_then(|stats| serde_json::to_value(stats).ok()),
+            databases: lastdb_api::StatusDatabasesSummary {
+                open,
+                unavailable: to_vals(unavailable),
+                waiting: to_vals(host.waiting_databases()),
+                all: host.database_rows(),
+                registry_error: host.databases.listing_error().map(str::to_owned),
+            },
         },
-    });
-    json_ok(&envelope(&json!({ "status": st }), &ctx.user_id))
+    })
 }
 
 pub(in crate::exec) async fn execute_data_route_with_timeout(
@@ -180,19 +196,23 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
             DataRoute::Status => return status_route(ctx, host),
             DataRoute::Ops => {
                 let up = fold_db::clock::unix_secs().saturating_sub(host.process_start_ts);
-                return json_ok(&envelope(&host.ops.snapshot(up), &ctx.user_id));
+                return json_ok(&host.ops.snapshot(up, ctx.user_id.clone()));
             }
             DataRoute::AutoIdentity => {
                 let pk = host.public_key();
-                return json_ok(
-                    &json!({ "user_id": pk, "user_hash": host.user_hash, "public_key": pk }),
-                );
+                return json_ok(&lastdb_api::AutoIdentityReply {
+                    user_id: pk.clone(),
+                    user_hash: host.user_hash.clone(),
+                    public_key: pk,
+                });
             }
             DataRoute::BootIdentity => {
-                return json_ok(&json!({
-                    "pid": std::process::id(), "process_start_ts": host.process_start_ts,
-                    "build": crate::version::build_version(), "restart_cause": "clean",
-                }));
+                return json_ok(&lastdb_api::BootIdentityReply {
+                    pid: std::process::id(),
+                    process_start_ts: host.process_start_ts,
+                    build: crate::version::build_version().to_owned(),
+                    restart_cause: "clean".to_owned(),
+                });
             }
             DataRoute::AppsDeclareSchema => {
                 heap_route!(
@@ -218,8 +238,10 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
             DataRoute::DbAlternateIndex => {
                 heap_route!(alternate_index_route::db_alternate_index, req, ctx, host)
             }
-            DataRoute::BackupSnapshot => heap_route!(admin_routes::backup_snapshot, req, ctx, host),
-            DataRoute::CloudWake => return admin_routes::cloud_wake(req, ctx, host),
+            DataRoute::BackupSnapshot => {
+                heap_route!(backup_routes::backup_snapshot, req, ctx, host)
+            }
+            DataRoute::CloudWake => return backup_routes::cloud_wake(req, ctx, host),
             DataRoute::PrepareStop => {
                 heap_route!(prepare_stop_routes::prepare_stop, req, ctx, host)
             }

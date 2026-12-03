@@ -43,13 +43,13 @@ pub fn window(home: &Path, since_secs: u64, now: u64) -> Result<Value, String> {
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
         {
-            let Ok(value) = serde_json::from_slice::<Value>(line) else {
+            let Ok(sample) = serde_json::from_slice::<disk_format::dto_ops::OpsHistorySample>(line)
+            else {
                 sum.skipped_lines += 1;
                 continue;
             };
-            let ts = number(&value, "ts");
-            if ts > cutoff && ts <= now {
-                sum.add(&value, ts);
+            if sample.ts > cutoff && sample.ts <= now {
+                sum.add(&sample);
             }
         }
     }
@@ -82,64 +82,62 @@ struct Sum {
 }
 
 impl Sum {
-    fn add(&mut self, line: &Value, ts: u64) {
+    fn add(&mut self, line: &disk_format::dto_ops::OpsHistorySample) {
         self.lines += 1;
-        let from = ts.saturating_sub(number(line, "interval_secs"));
+        let from = line.ts.saturating_sub(line.interval_secs);
         self.from_ts = Some(self.from_ts.map_or(from, |old| old.min(from)));
-        self.to_ts = self.to_ts.max(ts);
-        self.daemons
-            .insert((number(line, "start_ts"), number(line, "pid")));
-        if let Some(build) = line.get("build").and_then(Value::as_str) {
-            self.builds.insert(build.to_owned());
+        self.to_ts = self.to_ts.max(line.ts);
+        self.daemons.insert((line.start_ts, u64::from(line.pid)));
+        if let Some(build) = &line.build {
+            self.builds.insert(build.clone());
         }
-        for row in rows(line, "calls") {
-            let key = (text(row, "caller"), text(row, "client"), text(row, "call"));
+        for row in &line.calls {
+            let key = (
+                row.caller.clone(),
+                row.client.clone().unwrap_or_default(),
+                row.call.clone(),
+            );
             let call = self.calls.entry(key).or_default();
-            call.count += number(row, "count");
-            call.items += number(row, "items");
-            call.total_ns += number(row, "total_ns");
-            call.slowest_ns = call.slowest_ns.max(number(row, "slowest_ns"));
-            for (code, count) in row
-                .get("refused")
-                .and_then(Value::as_object)
-                .into_iter()
-                .flatten()
-            {
-                *call.refused.entry(code.clone()).or_default() += count.as_u64().unwrap_or(0);
+            call.count += row.count;
+            call.items += row.items;
+            call.total_ns += row.total_ns;
+            call.slowest_ns = call.slowest_ns.max(row.slowest_ns);
+            for (code, count) in &row.refused {
+                *call.refused.entry(code.clone()).or_default() += count;
             }
         }
-        for row in rows(line, "schemas") {
+        for row in &line.schemas {
             let key = (
-                text(row, "caller"),
-                text(row, "client"),
-                text(row, "schema"),
-                text(row, "op"),
+                row.caller.clone(),
+                row.client.clone().unwrap_or_default(),
+                row.schema.clone(),
+                row.op.clone(),
             );
             let schema = self.schemas.entry(key).or_default();
-            schema.0 += number(row, "items");
-            schema.1 += number(row, "total_ns");
+            schema.0 += row.items;
+            schema.1 += row.total_ns;
         }
-        if let Some(phases) = line.get("write_phases").filter(|value| value.is_object()) {
-            self.writes += number(phases, "writes");
-            for phase in rows(phases, "phases") {
-                let name = text(phase, "phase");
-                let index = if let Some(index) = self.phases.iter().position(|p| p.0 == name) {
+        if let Some(phases) = &line.write_phases {
+            self.writes += phases.writes;
+            for phase in &phases.phases {
+                let index = if let Some(index) = self.phases.iter().position(|p| p.0 == phase.phase)
+                {
                     index
                 } else {
-                    self.phases.push((name, 0, 0));
+                    self.phases.push((phase.phase.clone(), 0, 0));
                     self.phases.len() - 1
                 };
                 let entry = &mut self.phases[index];
-                entry.1 += number(phase, "total_ns");
-                entry.2 = entry.2.max(number(phase, "slowest_ns"));
+                entry.1 += phase.total_ns;
+                entry.2 = entry.2.max(phase.slowest_ns);
             }
         }
-        if let Some(log) = line.get("commit_log").filter(|value| value.is_object()) {
+        if let Some(log) = &line.commit_log {
             let sum = self.commit_log.get_or_insert([0; 4]);
-            sum[0] += number(log, "flushes");
-            sum[1] += number(log, "flush_micros");
-            sum[2] = sum[2].max(number(log, "memory_commits"));
-            sum[3] = sum[3].max(number(log, "memory_bytes"));
+            sum[0] += log.flushes;
+            sum[1] += log.flush_micros;
+            sum[2] = sum[2].max(log.memory_commits);
+            sum[3] = sum[3].max(log.memory_bytes);
         }
     }
 
@@ -231,24 +229,12 @@ impl Sum {
     }
 }
 
-fn rows<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-}
-
 fn number(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
-fn text(value: &Value, key: &str) -> String {
-    str_field(value, key).to_owned()
 }
 
 fn text_or_null(value: String) -> Value {

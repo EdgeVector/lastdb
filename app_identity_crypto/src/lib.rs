@@ -5,19 +5,26 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use ed25519_dalek::{Signature, Signer};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 mod access;
+mod dependencies;
 mod list;
 
-pub use access::{Access, SchemaSet, ALL_SCHEMAS, KNOWN_EXTENSIONS};
+pub use access::{
+    access_well_formed, registration_value, unknown_extensions, Access, SchemaSet, ALL_SCHEMAS,
+    KNOWN_EXTENSIONS,
+};
+pub use dependencies::{
+    npm_satisfies, Dependencies, DependencyDeclaration, DependencyRequirements,
+};
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
+pub use exemem_cloud_api::registry::IndexSignatureEnvelope as IndexSignature;
 pub use list::{
-    github_repo, interface_list_path, valid_app_id, valid_dependencies, valid_source,
-    validate_channel, InterfaceList, ListEntry, MAX_DEPENDENCIES,
+    github_repo, interface_list_path, load_interface_list, valid_app_id, valid_dependencies,
+    valid_source, validate_channel, InterfaceList, ListEntry, MAX_DEPENDENCIES,
 };
 
 const PUBLIC_KEY_LEN: usize = ed25519_dalek::PUBLIC_KEY_LENGTH;
@@ -27,7 +34,7 @@ pub(crate) const SIGNATURE_LEN: usize = ed25519_dalek::SIGNATURE_LENGTH;
 pub const LIST_CHANNELS: [&str; 2] = ["stable", "next"];
 
 /// The largest list (or list signature) a reader accepts, in bytes.
-pub const MAX_LIST_BYTES: usize = 2_097_152;
+pub const MAX_LIST_BYTES: usize = exemem_cloud_api::registry::MAX_INDEX_OBJECT_BYTES;
 
 /// Failure parsing a base64-encoded Ed25519 public key into a [`VerifyingKey`].
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -121,19 +128,6 @@ pub fn verify(
 #[must_use]
 pub fn key_id(verifying_key: &VerifyingKey) -> String {
     sha256_hex(&verifying_key.to_bytes())
-}
-
-/// KMS list/rank signature envelope: algorithm, key id, payload digest, signature.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndexSignature {
-    /// Signature algorithm. Only `ed25519` is accepted.
-    pub alg: String,
-    /// Hex SHA-256 of the trusted verifying key bytes.
-    pub key_id: String,
-    /// Hex SHA-256 of the exact signed payload bytes.
-    pub payload_sha256: String,
-    /// Base64 Ed25519 signature over the UTF-8 hex digest bytes.
-    pub sig: String,
 }
 
 /// Verify a registry list or rank document against the pinned list key.

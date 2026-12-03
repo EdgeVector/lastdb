@@ -12,7 +12,7 @@ use std::path::Path;
 
 use mutation_log::{GrantState, Operation, SignedEntry, SnapshotThrough};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::Manifest;
@@ -24,26 +24,7 @@ use crate::profile::private_fs as disk;
 pub(super) const LAST_LIMIT: usize = 8 * 1024 * 1024;
 
 /// What a published snapshot looked like. It is also the answer to a request.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Report {
-    /// The sequence number of the `snapshot` entry on the snapshot stream.
-    pub(super) snapshot_seq: u64,
-    /// Files in the manifest.
-    pub(super) files: usize,
-    /// Total length of the files.
-    pub(super) snapshot_bytes: u64,
-    /// Files uploaded for this snapshot (the others were already on the relay).
-    pub(super) uploaded_files: usize,
-    /// Length of the files uploaded for this snapshot.
-    pub(super) uploaded_bytes: u64,
-    /// Streams the snapshot covers.
-    pub(super) streams: usize,
-    /// Milliseconds from the freeze to the end of the hashing of the files.
-    pub(super) capture_ms: u64,
-    /// Milliseconds to upload the files, the manifest and the entry.
-    pub(super) upload_ms: u64,
-}
+pub(super) use disk_format::dto_sync::SnapshotReportFile as Report;
 
 /// The last snapshot this device published, kept beside the request files. It is
 /// not part of the store, so a restored device starts with none.
@@ -61,7 +42,8 @@ pub(super) struct Last {
 }
 
 fn dir(home: &Path, database_id: &str) -> std::path::PathBuf {
-    home.join("log-sync").join(database_id)
+    home.join(disk_format::layout::LOG_SYNC_DIR)
+        .join(database_id)
 }
 
 pub(super) fn file_of(home: &Path, database_id: &str, name: &str) -> std::path::PathBuf {
@@ -83,18 +65,18 @@ pub(super) struct RequestFiles {
 
 /// A request for a snapshot now (`lastdb backup snapshot`).
 pub(super) const SNAPSHOT: RequestFiles = RequestFiles {
-    request: "snapshot-request",
-    result: "snapshot-result",
-    error: "snapshot-error",
+    request: disk_format::layout::LOG_SYNC_SNAPSHOT_REQUEST_FILE,
+    result: disk_format::layout::LOG_SYNC_SNAPSHOT_RESULT_FILE,
+    error: disk_format::layout::LOG_SYNC_SNAPSHOT_ERROR_FILE,
     what: "snapshot",
     operation: Operation::DepositSegment,
 };
 
 /// A request for a sweep now (`lastdb backup reclaim`).
 pub(super) const RECLAIM: RequestFiles = RequestFiles {
-    request: "reclaim-request",
-    result: "reclaim-result",
-    error: "reclaim-error",
+    request: disk_format::layout::LOG_SYNC_RECLAIM_REQUEST_FILE,
+    result: disk_format::layout::LOG_SYNC_RECLAIM_RESULT_FILE,
+    error: disk_format::layout::LOG_SYNC_RECLAIM_ERROR_FILE,
     what: "reclaim",
     operation: Operation::Trim,
 };
@@ -150,7 +132,8 @@ impl RequestFiles {
         host: &Host,
         selector: Option<&str>,
         nonce: &str,
-    ) -> Result<Value, String> {
+        user_hash: String,
+    ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
         let database_id = selected(host, selector)?;
         let read = |name: &str| {
             disk::read_limited(&file_of(&host.home, &database_id, name), LAST_LIMIT)
@@ -158,22 +141,34 @@ impl RequestFiles {
                 .flatten()
         };
         if let Some(result) = read(self.result) {
-            let value: Value =
+            let parsed: disk_format::dto_sync::AsyncOpResultFile<Value> =
                 serde_json::from_slice(&result).map_err(|_| format!("bad {} result", self.what))?;
-            if value["request"].as_str() == Some(nonce) {
-                return Ok(json!({ "ready": true, "database_id": database_id, "report": value }));
+            if parsed.request == nonce {
+                let report = serde_json::to_value(&parsed)
+                    .map_err(|_| format!("bad {} result", self.what))?;
+                return Ok(lastdb_api::BackupSnapshotGetReply {
+                    ok: true,
+                    user_hash,
+                    ready: true,
+                    database_id: Some(database_id),
+                    report: Some(report),
+                    error: None,
+                });
             }
         }
-        let error =
-            read(self.error).and_then(|bytes| match serde_json::from_slice::<Value>(&bytes) {
-                Ok(value) => (value["request"].as_str() == Some(nonce))
-                    .then(|| value["error"].as_str().map(str::to_owned))
-                    .flatten(),
+        let error = read(self.error).and_then(|bytes| {
+            match serde_json::from_slice::<disk_format::dto_sync::AsyncOpErrorFile>(&bytes) {
+                Ok(entry) => (entry.request == nonce).then_some(entry.error),
                 Err(_) => String::from_utf8(bytes).ok(),
-            });
-        Ok(match error {
-            Some(error) => json!({ "ready": false, "error": error }),
-            None => json!({ "ready": false }),
+            }
+        });
+        Ok(lastdb_api::BackupSnapshotGetReply {
+            ok: true,
+            user_hash,
+            ready: false,
+            database_id: None,
+            report: None,
+            error,
         })
     }
 
@@ -185,8 +180,10 @@ impl RequestFiles {
         nonce: &str,
         report: &T,
     ) -> Result<(), String> {
-        let mut answer = serde_json::to_value(report).map_err(|_| "cannot encode the report")?;
-        answer["request"] = Value::String(nonce.to_owned());
+        let answer = disk_format::dto_sync::AsyncOpResultFile {
+            request: nonce.to_owned(),
+            report,
+        };
         let bytes = serde_json::to_vec(&answer).map_err(|_| "cannot encode the report")?;
         disk::write_private(&file_of(home, database_id, self.result), &bytes)
             .map_err(|_| format!("cannot record the {} result", self.what))?;
@@ -199,7 +196,11 @@ impl RequestFiles {
     pub(super) fn fail(&self, home: &Path, database_id: &str, nonce: &str, error: &str) {
         let path = file_of(home, database_id, self.request);
         if disk::read_limited(&path, 64).ok().flatten().as_deref() == Some(nonce.as_bytes()) {
-            if let Ok(bytes) = serde_json::to_vec(&json!({ "request": nonce, "error": error })) {
+            let entry = disk_format::dto_sync::AsyncOpErrorFile {
+                request: nonce.to_owned(),
+                error: error.to_owned(),
+            };
+            if let Ok(bytes) = serde_json::to_vec(&entry) {
                 let _ = disk::write_private(&file_of(home, database_id, self.error), &bytes);
             }
             let _ = self.retire(home, database_id, nonce);
@@ -253,8 +254,13 @@ pub(super) fn requested(home: &Path, database_id: &str) -> bool {
 
 /// The state of the snapshot request `nonce` of the database `selector` names (the personal
 /// database by default): ready with its report, failed, or neither yet.
-pub(crate) fn status(host: &Host, selector: Option<&str>, nonce: &str) -> Result<Value, String> {
-    SNAPSHOT.state(host, selector, nonce)
+pub(crate) fn status(
+    host: &Host,
+    selector: Option<&str>,
+    nonce: &str,
+    user_hash: String,
+) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
+    SNAPSHOT.state(host, selector, nonce, user_hash)
 }
 
 /// The state of the sweep request `nonce` of the database `selector` names (the personal
@@ -263,13 +269,14 @@ pub(crate) fn reclaim_status(
     host: &Host,
     selector: Option<&str>,
     nonce: &str,
-) -> Result<Value, String> {
-    RECLAIM.state(host, selector, nonce)
+    user_hash: String,
+) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
+    RECLAIM.state(host, selector, nonce, user_hash)
 }
 
 /// The mark that a `snapshot` entry of this device is on the relay and the check of its files
 /// has not ended.
-const UNVERIFIED: &str = "snapshot-unverified";
+const UNVERIFIED: &str = disk_format::layout::LOG_SYNC_SNAPSHOT_UNVERIFIED_FILE;
 
 /// A `snapshot` entry of this device is on the relay, and its files are not checked yet. A sweep
 /// of another device that ran before the entry was appended may have dropped one of them, and a
@@ -296,7 +303,11 @@ pub(super) fn unverified(home: &Path, database_id: &str) -> bool {
 
 pub(super) fn load_last(home: &Path, database_id: &str) -> Result<Option<Last>, String> {
     let Some(bytes) = disk::read_limited(
-        &file_of(home, database_id, "snapshot-last.json"),
+        &file_of(
+            home,
+            database_id,
+            disk_format::layout::LOG_SYNC_SNAPSHOT_LAST_FILE,
+        ),
         LAST_LIMIT,
     )
     .map_err(|_| "cannot read the last snapshot record".to_owned())?
@@ -349,7 +360,11 @@ pub(super) fn record_published(
     };
     let bytes = serde_json::to_vec(&last).map_err(|_| "cannot encode the snapshot record")?;
     disk::write_private(
-        &file_of(&ctx.host.home, &ctx.database_id, "snapshot-last.json"),
+        &file_of(
+            &ctx.host.home,
+            &ctx.database_id,
+            disk_format::layout::LOG_SYNC_SNAPSHOT_LAST_FILE,
+        ),
         &bytes,
     )
     .map_err(|_| "cannot save the snapshot record".to_owned())?;

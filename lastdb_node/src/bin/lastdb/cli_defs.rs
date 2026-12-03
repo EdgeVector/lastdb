@@ -3,9 +3,12 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
+#[path = "cli_defs/app.rs"]
+mod app;
 #[path = "cli_defs/cloud.rs"]
 mod cloud;
 
+pub(crate) use app::*;
 pub(super) use cloud::*;
 
 #[derive(Subcommand, Debug)]
@@ -65,58 +68,6 @@ pub(crate) enum AdminBackupCommand {
 }
 
 #[derive(Args, Debug)]
-pub(crate) struct PublishArgs {
-    #[arg(long)]
-    pub manifest: PathBuf,
-    #[arg(long)]
-    pub env: Option<String>,
-    /// Existing publisher signing key. Use - to read it from stdin.
-    #[arg(long)]
-    pub key_file: Option<PathBuf>,
-    #[arg(long)]
-    pub api_key: Option<String>,
-    #[arg(long)]
-    pub registry_url: Option<String>,
-    #[arg(long)]
-    pub channel: Option<String>,
-    #[arg(long, conflicts_with_all = ["key_file", "api_key", "registry_url"])]
-    pub prepare: Option<PathBuf>,
-    /// Machine-readable output.
-    #[arg(long)]
-    pub json: bool,
-}
-
-#[derive(Args, Debug)]
-pub(crate) struct OwnerAppArgs {
-    /// Owned app id to inspect in the registry.
-    pub app_id: String,
-    #[arg(long, value_parser = ["dev", "prod"])]
-    pub env: Option<String>,
-    #[arg(long)]
-    pub api_key: Option<String>,
-    #[arg(long)]
-    pub registry_url: Option<String>,
-    /// Save the private list locator locally (0600) and omit the raw private list URL from stdout.
-    #[arg(long)]
-    pub save: bool,
-    #[arg(long)]
-    pub json: bool,
-}
-
-#[derive(Args, Debug)]
-pub(crate) struct CatalogSource {
-    #[arg(long, value_parser = ["dev", "prod"])]
-    pub env: Option<String>,
-    #[arg(long)]
-    pub channel: Option<String>,
-    /// Signed registry index URL, local directory, or saved `private[:<env>[:<account>]]` locator.
-    #[arg(long)]
-    pub index: Option<String>,
-    #[arg(long)]
-    pub trust_key: Option<String>,
-}
-
-#[derive(Args, Debug)]
 pub(crate) struct RecordListArgs {
     pub schema: String,
     #[arg(long)]
@@ -150,6 +101,12 @@ pub(super) enum Command {
     /// Connect to LastDB Cloud, manage backups, and handle billing and developer keys.
     #[command(subcommand)]
     Cloud(CloudCommand),
+    /// Inspect this home's cryptographic identity and recovery phrase.
+    #[command(subcommand)]
+    Identity(crate::identity_cmds::IdentityCommand),
+    /// Enable, disable, or inspect opt-in crash and error reporting.
+    #[command(subcommand)]
+    Telemetry(crate::telemetry_cmds::TelemetryCommand),
     #[command(subcommand)]
     Share(ShareCommand),
     #[command(subcommand)]
@@ -246,126 +203,6 @@ pub(super) enum DatabaseCommand {
     List {
         #[arg(long)]
         json: bool,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-pub(crate) enum AppCommand {
-    Status {
-        app_id: Option<String>,
-        #[arg(long)]
-        check: bool,
-        #[arg(long)]
-        json: bool,
-    },
-    Rollback {
-        app_id: String,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Start a command of an installed app on the app socket.
-    Run {
-        app_id: String,
-        command: String,
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<std::ffi::OsString>,
-    },
-    Publish(PublishArgs),
-    /// Install an app from a checkout (a directory with `lastdb-app.json`) on a `lastdb dev` node. No registry.
-    DevInstall {
-        dir: PathBuf,
-    },
-    /// Show an app you own in the registry, including its private list location.
-    Show(OwnerAppArgs),
-    List {
-        #[arg(value_name = "APP")]
-        app_id: Option<String>,
-        #[arg(long, requires = "app_id")]
-        catalog_entry: bool,
-        #[command(flatten)]
-        source: CatalogSource,
-        #[arg(long)]
-        json: bool,
-    },
-    Install {
-        #[arg(required = true)]
-        app_ids: Vec<String>,
-        #[command(flatten)]
-        source: CatalogSource,
-        #[arg(long)]
-        accept_install: bool,
-        /// Accept a changed publisher key for one installed app. The value must equal
-        /// the publisher key of the listing. Never read from the environment.
-        #[arg(long, value_name = "PUBLISHER_KEY")]
-        accept_publisher: Option<String>,
-        #[arg(long)]
-        inactive: bool,
-        #[arg(long)]
-        json: bool,
-    },
-    Upgrade {
-        #[arg(required_unless_present = "all")]
-        app_ids: Vec<String>,
-        #[arg(long, conflicts_with = "app_ids")]
-        all: bool,
-        #[arg(long)]
-        accept_install: bool,
-        /// Accept a changed publisher key for one installed app. The value must equal
-        /// the publisher key of the listing. Not with `--all`; never read from the environment.
-        #[arg(long, value_name = "PUBLISHER_KEY", conflicts_with = "all")]
-        accept_publisher: Option<String>,
-        #[command(flatten)]
-        source: CatalogSource,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Remove one installed app.
-    ///
-    /// Drops the app's grant and deletes the command links this app installed,
-    /// every version directory, the current and previous links, and the install
-    /// receipt. Schemas and records stay. The app data folder stays unless
-    /// `--delete-data` is set. There is no flag that deletes schemas or records.
-    /// An app that is not installed is an error, except a later run that only
-    /// has a grant left to drop. If the node is not running, the files are still
-    /// removed and the command says the grant was not. Run it again when the
-    /// node is up. An app whose install ran `post_install` steps is refused:
-    /// the manifest has no uninstall step. Prints JSON.
-    Remove {
-        app_id: String,
-        /// Also remove the app data folder. Schemas and records stay.
-        #[arg(long)]
-        delete_data: bool,
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-pub(crate) enum BackupCommand {
-    /// Connect this home to LastDB Cloud using its node identity.
-    Connect(BackupConnectArgs),
-    /// Restore your databases into a new home using the recovery phrase.
-    Restore(BackupRestoreArgs),
-    /// Take a snapshot of a database of this node now and name it on the relay. The node
-    /// asks what its key may do in that database, and refuses where it may not publish one.
-    Snapshot {
-        /// The id or the name of a database of this node. Defaults to the default database.
-        #[arg(long)]
-        database: Option<String>,
-        /// Return after the snapshot entry is on the relay.
-        #[arg(long)]
-        wait: bool,
-    },
-    /// Sweep the relay storage of a database of this node, where its key may,
-    /// now: the relay drops every entry the newest snapshot covers and every stored file
-    /// that the snapshot and the entries after it do not name.
-    Reclaim {
-        /// The id or the name of a database of this node. Defaults to the default database.
-        #[arg(long)]
-        database: Option<String>,
-        /// Return after the sweep, and print what the relay dropped and what it holds.
-        #[arg(long)]
-        wait: bool,
     },
 }
 

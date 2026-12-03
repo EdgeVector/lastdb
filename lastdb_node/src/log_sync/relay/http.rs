@@ -2,10 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use app_identity_crypto::{hex_lower, sign, SigningKey};
-use base64::Engine as _;
-use relay_protocol::{headers, Endpoint, ErrorAnswer, ErrorCode};
-use sha2::{Digest, Sha256};
+use app_identity_crypto::{hex_lower, SigningKey};
+use relay_protocol::{sign_request_headers, Endpoint, ErrorAnswer, ErrorCode, SignInput};
 
 use super::RelayClient;
 
@@ -56,6 +54,14 @@ impl RelayClient {
             .remove(database_id)
     }
 
+    /// A non-transient 4xx refusal status observed for `database_id` during the last turn.
+    pub(in crate::log_sync) fn take_permanent(&self, database_id: &str) -> Option<u16> {
+        self.permanent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(database_id)
+    }
+
     /// Send `request` to the route of `E` and parse its 200 answer.
     pub(in crate::log_sync) async fn call<E: Endpoint>(
         &self,
@@ -75,6 +81,10 @@ impl RelayClient {
     ) -> Result<(E::Answer, bool), CallError> {
         let path = E::ROUTE.path();
         let database_id = E::database_id(request);
+        self.permanent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(database_id);
         let raw =
             serde_json::to_vec(request).map_err(|_| CallError::text("cannot encode relay body"))?;
         let url = format!("{}{path}", self.base);
@@ -89,8 +99,7 @@ impl RelayClient {
                 database_id,
                 path,
                 &raw,
-            )
-            .map_err(CallError::text)?;
+            );
             let mut req = self.http.post(&url).body(raw.clone());
             for (name, value) in headers {
                 req = req.header(name, value);
@@ -173,9 +182,19 @@ impl RelayClient {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(database_id.to_owned(), refusal.message.clone());
+        } else if is_permanent_refusal(status.as_u16(), refusal.answer.as_ref()) {
+            self.permanent
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(database_id.to_owned(), status.as_u16());
         }
         refusal
     }
+}
+
+fn is_permanent_refusal(status: u16, answer: Option<&ErrorAnswer>) -> bool {
+    matches!(status, 400 | 401 | 403 | 404 | 409 | 422)
+        || (status == 429 && !is_transient(status, answer))
 }
 
 async fn read_bounded_text(
@@ -225,32 +244,23 @@ fn sign_headers(
     database_id: &str,
     path: &str,
     body: &[u8],
-) -> Result<Vec<(&'static str, String)>, String> {
-    let issued_at = std::time::SystemTime::now()
+) -> [(&'static str, String); 8] {
+    let issued_at_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or_else(|_| "0".into(), |d| d.as_secs().to_string());
+        .map_or(0, |d| d.as_secs());
     let nonce = hex_lower(&rand_32());
-    let body_hash = hex_lower(&Sha256::digest(body));
-    let message = relay_protocol::signed_message(
-        path,
-        node_key_hex,
-        database_id,
-        &body_hash,
-        &issued_at,
-        &nonce,
-    );
-    let sig = sign(key, message.as_bytes());
-    let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sig);
-    Ok(vec![
-        (headers::PROTOCOL, relay_protocol::PROTOCOL.into()),
-        (headers::NODE_KEY, node_key_hex.to_owned()),
-        (headers::DATABASE_ID, database_id.to_owned()),
-        (headers::DEVICE_ID, device_id.to_owned()),
-        (headers::ISSUED_AT, issued_at),
-        (headers::NONCE, nonce),
-        (headers::SIGNATURE, signature),
-        ("content-type", "application/json".into()),
-    ])
+    sign_request_headers(
+        key,
+        &SignInput {
+            node_key: node_key_hex,
+            device_id,
+            database_id,
+            path,
+            body,
+            issued_at_secs,
+            nonce: &nonce,
+        },
+    )
 }
 
 fn rand_32() -> [u8; 32] {

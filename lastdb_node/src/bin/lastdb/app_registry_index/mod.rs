@@ -7,17 +7,37 @@ use std::time::Duration;
 use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
 
 mod command_names;
+pub(crate) mod dependency_state;
+pub(crate) mod dependency_transaction;
 mod fetch_cache;
 mod install_poll;
 pub mod key_reads;
 pub mod launch;
 pub mod managed;
 mod managed_manifest;
+
+pub(crate) fn local_install_plan(
+    source: &std::path::Path,
+    app: &str,
+) -> Result<serde_json::Value, String> {
+    let plan = managed_manifest::InstallPlan::load(source, app)?;
+    Ok(serde_json::json!({ "app": app, "install": plan }))
+}
+
+pub(crate) fn validate_local_install_links(
+    source: &std::path::Path,
+    app: &str,
+) -> Result<(), String> {
+    let plan = managed_manifest::InstallPlan::load(source, app)?;
+    managed_manifest::validate_sources(source, &plan)
+}
 mod managed_steps;
 mod place_schemas;
 pub mod private_lists;
 mod register_grant;
+mod releases;
 pub mod remove;
+mod reserved;
 mod transition;
 
 pub(crate) use crate::uds_client::running_node;
@@ -26,6 +46,7 @@ pub use app_identity_crypto::{
 };
 pub use fetch_cache::fetch_supported;
 pub(crate) use place_schemas::place as place_manifest_schemas;
+pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;
 pub(crate) use register_grant::register_access;
 pub(crate) use transition::check_publisher;
@@ -196,7 +217,13 @@ pub(crate) fn registry_http_client() -> Result<&'static reqwest::Client, String>
 }
 
 async fn fetch_url(client: &reqwest::Client, url: &str, shown: &str) -> Result<Vec<u8>, String> {
-    fetch_url_capped(client, url, shown, 2_097_152).await
+    fetch_url_capped(
+        client,
+        url,
+        shown,
+        exemem_cloud_api::registry::MAX_INDEX_OBJECT_BYTES as u64,
+    )
+    .await
 }
 
 /// One GET with the registry's error shapes and a byte cap. A 403 or 404 is the
@@ -256,6 +283,16 @@ pub fn resolve_list_trust_key(
     let env = std::env::var(TRUST_KEY_ENV)
         .ok()
         .filter(|s| !s.trim().is_empty());
+    if env.is_some() && !cfg!(debug_assertions) {
+        return Err(format!(
+            "{TRUST_KEY_ENV} is disabled in release builds; use the pinned registry key"
+        ));
+    }
+    if (flag.is_some() || env.is_some())
+        && std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1")
+    {
+        return Err("automated registry polls require the pinned registry key".into());
+    }
     let (raw, what, note, tag) = if let Some(r) = flag {
         (r, "--trust-key", "--trust-key", "flag")
     } else if let Some(r) = env.as_deref() {

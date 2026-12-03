@@ -180,7 +180,7 @@ impl DeclarativeSchemaDefinition {
         let dn = self.descriptive_name.as_deref().filter(|s| !s.is_empty());
         hasher.update(format!("{}:{}", dn.unwrap_or(&self.name), names.join(",")).as_bytes());
         let mut hash = Sha256::new();
-        hash.update(b"lastdb:record-schema:v1\0");
+        hash.update(disk_format::crypto::SCHEMA_IDENTITY_DOMAIN);
         hash.update(format!("{:x}", hasher.finalize()).as_bytes());
         hash.update(serde_json::to_vec(keys).expect("record key definitions serialize"));
         if self.file_required {

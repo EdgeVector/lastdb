@@ -45,11 +45,11 @@ pub(super) fn auto(paths: &Paths, cfg: &Config, env: Environment) -> Result<Outc
 /// history line.
 fn record_once(paths: &Paths, from: &str, to: &str, outcome: &Outcome) {
     let same = state::last_history(paths).is_some_and(|last| {
-        last["from"].as_str() == Some(from)
-            && last["to"].as_str() == Some(to)
-            && last["trigger"].as_str() == Some("withdrawn")
-            && last["result"].as_str() == Some(outcome.result)
-            && last["step"].as_str() == Some("resolve")
+        last.from == from
+            && last.to == to
+            && last.trigger == "withdrawn"
+            && last.result == outcome.result
+            && last.step == "resolve"
     });
     if !same {
         record(paths, from, to, "withdrawn", outcome, "resolve");

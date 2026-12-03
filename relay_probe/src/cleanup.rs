@@ -38,7 +38,7 @@ use crate::ledger::{Ledger, OwnedDatabase};
 use crate::relay::RelayClient;
 
 /// The most digests one `blob/drop` may name.
-const DROP_BATCH: usize = 25;
+const DROP_BATCH: usize = relay_protocol::MAX_DROP_DIGESTS;
 /// Times the drop reads the heads again after a 409.
 const FENCE_ATTEMPTS: u32 = 3;
 
@@ -294,9 +294,11 @@ async fn first_byte(
     client: &RelayClient,
     object: &Presigned,
 ) -> Result<(StatusCode, String), String> {
+    relay_transfer::validate_presigned_url(&client.base, &object.url)?;
+    let headers = relay_transfer::presigned_headers(&object.headers, false)?;
     let mut req = client.http.get(&object.url).header("range", "bytes=0-0");
-    for (name, value) in &object.headers {
-        req = req.header(name.as_str(), value.as_str());
+    for (name, value) in headers {
+        req = req.header(name, value);
     }
     let resp = req
         .send()

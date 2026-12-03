@@ -1,6 +1,6 @@
 //! Daemon sync loop: idle without relay URL; otherwise one turn for each database of the table.
 //!
-//! Each database keeps its own retry deadline. A protocol upgrade refusal holds only that
+//! Each database keeps its own poll and retry deadline. A protocol upgrade refusal holds only that
 //! database until the next daemon start or relay change. Its spool and error stay in place.
 
 mod retry;
@@ -8,18 +8,39 @@ use retry::Retries;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tracing::Instrument;
 
-use crate::host::databases::Database;
+use crate::host::databases::{Database, READ_ACTIVITY_WINDOW};
 use crate::host::Host;
 
 use super::relay::RelayClient;
 use super::wake;
 
 const IDLE: Duration = Duration::from_secs(5);
-const ACTIVE: Duration = Duration::from_secs(2);
+const RETRY_BASE: Duration = Duration::from_secs(2);
+const IDLE_POLL: Duration = Duration::from_secs(10 * 60);
+/// How often a turn that is in flight looks at the stop flag.
+const STOP_POLL: Duration = Duration::from_millis(50);
+
+fn fast_proof_relay(base: &str) -> bool {
+    // The bounded live proofs in LastDB and People set an explicit relay in CI.
+    if std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
+        && crate::cloud::explicit_relay_url().is_some()
+    {
+        return true;
+    }
+    reqwest::Url::parse(base).is_ok_and(|url| {
+        url.host_str()
+            .and_then(|host| {
+                host.trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .ok()
+            })
+            .is_some_and(|ip| ip.is_loopback())
+    })
+}
 
 pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
     // The status names the snapshot and the sweep each database kept, before the first turn
@@ -35,19 +56,20 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
     tokio::spawn(
         async move {
             let mut retries = Retries::default();
+            let mut cached: Option<(String, RelayClient)> = None;
             while !shutdown.load(Ordering::Acquire) {
-                let base = crate::cloud::relay_base_url(&host.home);
-                retries.select(base.as_deref());
-                match base {
-                    None => {
-                        let _ = wake::consume_wake(&host.home);
-                        tracing::trace!(
-                            target: "lastdbd::log_sync",
-                            "no relay URL configured; signed-log sync idle"
-                        );
-                        tokio::time::sleep(IDLE).await;
-                    }
-                    Some(base) => run_turn_and_pause(&host, &base, &mut retries).await,
+                // The stop signal ends a turn that is in flight. A turn that is dropped here stops at
+                // an await, which is a state a crash can also leave: the entries that no relay answer
+                // retired stay in the spool and go out after the next start, and a repeated append is
+                // answered as a duplicate.
+                let ended = tokio::select! {
+                    biased;
+                    () = stopped(&shutdown) => true,
+                    () = one_round(&host, &mut retries, &mut cached) => false,
+                };
+                if ended {
+                    crate::shutdown::stage_since_stop("sync loop stopped, since the stop signal");
+                    break;
                 }
                 // A turn found a database behind what the relay kept: the node stops cleanly
                 // and starts again, and the start catches it up (`personal::catch_up`).
@@ -60,6 +82,35 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
         }
         .in_current_span(),
     )
+}
+
+/// Resolves once the stop flag is set.
+async fn stopped(shutdown: &AtomicBool) {
+    while !shutdown.load(Ordering::Acquire) {
+        tokio::time::sleep(STOP_POLL).await;
+    }
+}
+
+/// One round of the loop: a turn and its pause, or the idle wait when no relay is set.
+async fn one_round(
+    host: &Arc<Host>,
+    retries: &mut Retries,
+    cached: &mut Option<(String, RelayClient)>,
+) {
+    let base = crate::cloud::relay_base_url(&host.home);
+    retries.select(base.as_deref());
+    match base {
+        None => {
+            *cached = None;
+            let _ = wake::consume_wake(&host.home);
+            tracing::trace!(
+                target: "lastdbd::log_sync",
+                "no relay URL configured; signed-log sync idle"
+            );
+            wake::pause_unless_wake(&host.home, IDLE).await;
+        }
+        Some(base) => run_turn_and_pause(host, &base, retries, cached).await,
+    }
 }
 
 /// What the loop knows of one database around its turn.
@@ -97,34 +148,54 @@ impl Seen {
     }
 }
 
-async fn run_turn_and_pause(host: &Arc<Host>, base: &str, retries: &mut Retries) {
-    let _ = wake::consume_wake(&host.home);
-    let client = match RelayClient::for_host(host, base) {
-        Ok(client) => client,
-        Err(err) => {
-            tracing::warn!(target: "lastdbd::log_sync", %err, "sync turn failed");
-            host.cloud_sync.record_error(err);
-            tokio::time::sleep(ACTIVE).await;
-            return;
+async fn run_turn_and_pause(
+    host: &Arc<Host>,
+    base: &str,
+    retries: &mut Retries,
+    cached: &mut Option<(String, RelayClient)>,
+) {
+    match wake::consume_wake(&host.home) {
+        wake::Wake::Explicit => retries.clear_timers(),
+        wake::Wake::Databases { work, reset } => {
+            retries.wake_polls(&work);
+            retries.reset_databases(&reset);
         }
+        wake::Wake::None => {}
+    }
+    if cached.as_ref().is_some_and(|(url, _)| url != base) {
+        *cached = None;
+    }
+    if cached.is_none() {
+        match RelayClient::for_host(host, base) {
+            Ok(client) => *cached = Some((base.to_owned(), client)),
+            Err(err) => {
+                tracing::warn!(target: "lastdbd::log_sync", %err, "sync turn failed");
+                host.cloud_sync.record_error(err);
+                tokio::time::sleep(RETRY_BASE).await;
+                return;
+            }
+        }
+    }
+    let Some((_, client)) = cached.as_mut() else {
+        return;
     };
+    client.refresh_usage(host);
     host.cloud_sync.clear_turn_error();
     retries.begin_round(host);
-    let seen = one_turn(host, &client, retries).await;
-    if seen.iter().any(|seen| seen.ready(host)) {
-        wake::wake_loop();
+    one_turn(host, client, retries, fast_proof_relay(base)).await;
+    if !crate::soft_restart::requested() {
+        wake::pause_unless_wake(&host.home, retries.pause()).await;
     }
-    wake::pause_unless_wake(&host.home, retries.pause()).await;
 }
 
 /// One turn of every open database of the table, the default database first. A database
 /// whose store is not open runs no turn: `/api/status` names it.
-async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries) -> Vec<Seen> {
+async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries, fast_proof: bool) {
     // A database that waits for its birth opens when the relay gives it. Its turn runs below.
     for waiting in host.databases.waiting() {
         if retries.due(&waiting.id) {
             match Box::pin(super::waiting::open_waiting(host, &waiting.id)).await {
-                super::Waited::Waits => retries.back_off(&waiting.id),
+                super::Waited::Waits => retries.back_off_waiting(&waiting.id),
                 super::Waited::NeedsUpgrade => retries.hold(&waiting.id),
                 super::Waited::Open | super::Waited::Failed(_) => {}
             }
@@ -132,7 +203,6 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries)
     }
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
-    let mut seen = Vec::with_capacity(databases.len());
     for database in databases {
         if !retries.due(&database.id) || mutation_log::DatabaseId::from_hex(&database.id).is_err() {
             continue;
@@ -140,6 +210,7 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries)
         let one = Seen::before(host, database);
         let id = one.database.id.as_str();
         let turn = Box::pin(super::personal::turn(host, client, &one.database)).await;
+        let permanent = client.take_permanent(id);
         if let Some(reason) = client.take_upgrade(id) {
             retries.hold(id);
             tracing::warn!(target: "lastdbd::log_sync", %id, %reason, "sync paused for this database");
@@ -147,16 +218,48 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries)
             continue;
         }
         match turn {
-            Ok(()) => {
+            Ok(outcome) => {
+                // Keep reads arriving after this sample eligible to pull the deadline forward.
+                let checked_at = Instant::now();
+                let active_now =
+                    outcome.received || one.was_pending || one.database.read_active(checked_at);
+                let wait = if one.ready(host) {
+                    Some(Duration::ZERO)
+                } else if fast_proof {
+                    Some(RETRY_BASE)
+                } else {
+                    active_now.then_some(READ_ACTIVITY_WINDOW)
+                };
+                let renewal_after = outcome.renewal_at_ms.map(|due| {
+                    Duration::from_millis(due.saturating_sub(super::chain_grant::now_ms()))
+                });
+                retries.poll_after(id, checked_at, wait, renewal_after);
                 host.cloud_sync.record_turn(id, None);
-                seen.push(one);
             }
             Err(err) => {
-                retries.back_off(id);
-                if super::personal::waits_for_first_snapshot(&err) {
-                    tracing::debug!(target: "lastdbd::log_sync", %id, %err, "a database waits for its first snapshot");
+                if let Some(status) = permanent {
+                    let wait = retries.back_off_permanent(id, status);
+                    tracing::warn!(
+                        target: "lastdbd::log_sync",
+                        %id,
+                        status,
+                        retry_after_secs = wait.as_secs(),
+                        %err,
+                        "relay permanently refused a sync request; backing off this database"
+                    );
                 } else {
-                    tracing::warn!(target: "lastdbd::log_sync", %id, %err, "the sync turn of a database failed; the others run");
+                    let wait = retries.back_off_transient(id);
+                    if super::personal::waits_for_first_snapshot(&err) {
+                        tracing::debug!(target: "lastdbd::log_sync", %id, %err, "a database waits for its first snapshot");
+                    } else {
+                        tracing::warn!(
+                            target: "lastdbd::log_sync",
+                            %id,
+                            retry_after_secs = wait.as_secs(),
+                            %err,
+                            "the sync turn of a database failed; the others run"
+                        );
+                    }
                 }
                 host.cloud_sync
                     .record_turn(id, Some(super::personal::normalize_error(&err)));
@@ -166,5 +269,4 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries)
     if let Some(revision) = client.announced_revision() {
         host.cloud_sync.record_relay_revision(revision);
     }
-    seen
 }

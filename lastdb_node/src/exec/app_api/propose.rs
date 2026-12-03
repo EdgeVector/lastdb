@@ -10,11 +10,14 @@ use serde_json::{json, Value};
 
 use super::bad;
 use super::database::{target, Target};
-use super::write::{FileInput, Op, WriteItem};
+use super::write::WriteItem;
 use crate::exec::reply::{json_ok, HostError};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::log_sync::{ContributionError, WritePath};
+use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
+use lastdb_api::write::StatusPending;
+use lastdb_api::{ErrorCode, FilePatch, WriteOp, WritePending};
 
 const NO_PERMISSION: &str = "this node holds no permission to write in this database";
 const ONE_MUTATION: &str = "this node may only propose changes to this database, and a \
@@ -23,8 +26,8 @@ const NO_FILE: &str = "this node may only propose changes to this database, and 
                        carries no file";
 const KEY_FORMAT: &str = "Idempotency-Key must be a lowercase hyphenated UUID";
 /// The codes of the record rule a member's device runs on its own proposal.
-const NOT_RECORD_CREATOR: &str = "not_record_creator";
-const EXPECTED_STATE_MISMATCH: &str = "expected_state_mismatch";
+const NOT_RECORD_CREATOR: &str = ErrorCode::NotRecordCreator.as_str();
+const EXPECTED_STATE_MISMATCH: &str = ErrorCode::ExpectedStateMismatch.as_str();
 const RETRY_AFTER_SECS: u64 = crate::exec::database_share::RETRY_AFTER_SECS;
 
 /// A proposal that this node signed and queued.
@@ -36,10 +39,18 @@ pub(in crate::exec) struct Pending {
 impl Pending {
     /// The 202 answer of the write call: the write waits for a node that may decide it.
     pub(super) fn response(&self) -> UdsResponse {
-        let mut response = json_ok(&json!({
-            "status": "pending", "mutation_id": self.mutation_id.to_string(),
-            "submission_sequence": self.sequence,
-        }));
+        let payload = WritePending {
+            status: StatusPending,
+            mutation_id: self.mutation_id.to_string(),
+            submission_sequence: self.sequence,
+        };
+        let body = serde_json::to_value(payload).unwrap_or_else(|_| {
+            json!({
+                "status": "pending", "mutation_id": self.mutation_id.to_string(),
+                "submission_sequence": self.sequence,
+            })
+        });
+        let mut response = json_ok(&body);
         if response.status == 200 {
             response.status = 202;
             response.reason = "Accepted";
@@ -62,7 +73,7 @@ pub(in crate::exec) fn mutation_id(text: &str) -> Option<uuid::Uuid> {
 /// The `Idempotency-Key` of a write, when it carries one. A write that becomes a proposal
 /// is signed once for one key; a write the node applies does not read it.
 pub(super) fn idempotency_key(req: &UdsRequest) -> Result<Option<uuid::Uuid>, HostError> {
-    match req.header("Idempotency-Key") {
+    match req.header(IDEMPOTENCY_KEY) {
         None => Ok(None),
         Some(text) => mutation_id(text).map(Some).ok_or_else(|| bad(KEY_FORMAT)),
     }
@@ -115,20 +126,20 @@ async fn propose_document(
 
 /// The proposal document of one write item: what the node signs.
 fn document(item: WriteItem) -> Result<Vec<u8>, HostError> {
-    if !matches!(item.file, FileInput::Absent) || !matches!(item.inline_file, FileInput::Absent) {
+    if !matches!(item.file, FilePatch::Absent) || !matches!(item.inline_file, FilePatch::Absent) {
         return Err(bad(NO_FILE));
     }
     let (mutation_type, expected) = match (item.op, item.revision) {
-        (Op::Create, _) => ("create", json!({ "type": "absent" })),
-        (Op::Replace, Some(revision)) => (
+        (WriteOp::Create, _) => ("create", json!({ "type": "absent" })),
+        (WriteOp::Replace, Some(revision)) => (
             "replace",
             json!({ "type": "revision", "revision": revision }),
         ),
-        (Op::Delete, Some(revision)) => (
+        (WriteOp::Delete, Some(revision)) => (
             "delete",
             json!({ "type": "revision", "revision": revision }),
         ),
-        (Op::Replace | Op::Delete, None) => {
+        (WriteOp::Replace | WriteOp::Delete, None) => {
             return Err(bad("a replace or a delete names the revision it expects"));
         }
     };
@@ -136,7 +147,7 @@ fn document(item: WriteItem) -> Result<Vec<u8>, HostError> {
         "type": "mutation", "schema": item.schema, "key_value": item.key,
         "mutation_type": mutation_type, "expected": expected,
     });
-    if item.op != Op::Delete {
+    if item.op != WriteOp::Delete {
         document["record"] = json!(item.record.unwrap_or_default());
     }
     serde_json::to_vec(&document).map_err(|_| HostError::new(500, "cannot encode the proposal"))

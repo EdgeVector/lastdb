@@ -32,7 +32,7 @@ use zeroize::Zeroizing;
 
 use crate::personal_seal::position_aad;
 
-const KEY_DOMAIN: &[u8] = b"lastdb:proposal-owner-seal:v1";
+const KEY_DOMAIN: &[u8] = disk_format::crypto::PROPOSAL_OWNER_SEAL_DOMAIN;
 const PUBLIC_BYTES: usize = 32;
 
 /// Where a proposal is signed: the database, the owner it is sealed to, and the

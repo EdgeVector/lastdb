@@ -22,7 +22,7 @@ use super::Ctx;
 use crate::host::cloud_sync::{SnapshotState, SnapshotStatus};
 use crate::profile::private_fs as disk;
 
-const FILE: &str = "snapshot-known.json";
+const FILE: &str = disk_format::layout::LOG_SYNC_SNAPSHOT_KNOWN_FILE;
 const LIMIT: usize = 64 * 1024;
 /// How long a snapshot that a relay refused for size waits before the next automatic attempt.
 const RETRY: Duration = Duration::from_secs(10 * 60);
@@ -66,7 +66,8 @@ pub(super) fn record(ctx: &Ctx<'_>, taken: &Taken<'_>) {
         message: None,
     };
     let path = file_of(&ctx.host.home, &ctx.database_id, FILE);
-    let written = serde_json::to_vec(&status)
+    let file = disk_format::dto_sync::SnapshotKnownFile::from(&status);
+    let written = serde_json::to_vec(&file)
         .map_err(|error| error.to_string())
         .and_then(|bytes| disk::write_private(&path, &bytes).map_err(|error| error.to_string()));
     if let Err(error) = written {
@@ -90,7 +91,9 @@ pub(crate) fn known(home: &Path, database_id: &str) -> Option<SnapshotStatus> {
     let bytes = disk::read_limited(&file_of(home, database_id, FILE), LIMIT)
         .ok()
         .flatten()?;
-    serde_json::from_slice(&bytes).ok()
+    serde_json::from_slice::<disk_format::dto_sync::SnapshotKnownFile>(&bytes)
+        .ok()
+        .map(SnapshotStatus::from)
 }
 
 /// The origin (scheme, host and port) of a relay URL. Another URL form is kept as it is.

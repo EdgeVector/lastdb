@@ -9,7 +9,7 @@ An entry holds a number, the schema, the record key, and a delete flag. It holds
 An app reads `POST /v1/x/changes` with `after`, `limit`, and `schemas`, keeps the returned `id` and `through`, and reads the records by key.
 LastDB keeps the newest 250,000 entries and no state for a reader. When `gap` is true or `id` differs, the app rebuilds from key pages.
 
-The app API is defined in `lastdb_node/app-api.json`.
+The app API is defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
 
 The LastDB monorepo — one cargo workspace for the platform: `fold_db`
 (core library), `lastdb_node` (Mini product: `lastdb` + `lastdbd`),
@@ -32,6 +32,8 @@ deleted the desktop node on **2026-07-12**.
 
 ## Install on an Apple Silicon Mac
 
+> **Alpha platform support:** LastDB alpha is supported on **Apple Silicon macOS (`aarch64-apple-darwin`) only**. Intel Macs, Linux, and Windows are not supported in alpha.
+
 With Homebrew on your PATH, run this as your login user:
 
 ```sh
@@ -51,6 +53,26 @@ its own requirements and checks. The result includes the selected app's exact
 revision. On failure the exit status is nonzero and `error.stage` and
 `error.detail` explain where setup stopped. If the app needs a dependency,
 install it and repeat the same command. A running database can be reused.
+
+## Telemetry and crash reporting (opt-in)
+
+Error and panic reporting to Sentry is **off by default**. Unless you explicitly
+opt in, `lastdb` and `lastdbd` do not initialize a Sentry client and send zero
+telemetry or crash traffic.
+
+- **Manage persistently for a home:** run `lastdb telemetry on`, `lastdb telemetry off`, or `lastdb telemetry status` (manages `${LASTDB_HOME:-$HOME/.lastdb}/telemetry-opt-in`; run `lastdb service restart` so `lastdbd` picks up the change).
+- **Override per command or session:** set `LASTDB_TELEMETRY=1` (`1`, `true`, `yes`, `on`) or `LASTDB_TELEMETRY=0` (takes precedence over the marker file).
+
+When opted in, outbound events pass a double allowlist (`fold_db/crates/observability`)
+and include **only**: the compile-time git release SHA, `environment=user`, OS name,
+binary name (`lastdb` or `lastdbd`), sanitized `fault_code` and callsite location
+(`module::file:line`), optional numeric HTTP `status_code`, code-only stack frames
+restricted to LastDB crate prefixes (without absolute paths, local variables, or
+source lines), and for panics only compile-time string literals.
+
+**Never sent:** record data, keys, schema names, file contents or paths, usernames,
+hostnames, credentials, breadcrumbs, environment variables, or free-form error text.
+See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting) for details.
 
 ## Layout
 
@@ -122,6 +144,11 @@ escape hatch if a project needs to bypass the wrapper.
 
 ## Local development
 
+### Build a LastDB app
+
+Use [the app developer guide](docs/develop-app.md) to scaffold a TypeScript app,
+run it on an isolated node, and publish the same checkout to the App Registry.
+
 ### Multi-node development
 
 `lastdb dev up --preset org` starts a local org. Use `lastdb dev exec writer -- <command>`
@@ -136,7 +163,7 @@ From the workspace root:
 # release-shaped binaries (what Homebrew ships)
 cargo build --release -p lastdb_node --bin lastdb --bin lastdbd
 
-# point a throwaway home — never use Tom's live ~/.lastdb as a first proof surface
+# point at a throwaway home instead of your primary ~/.lastdb
 export LASTDB_HOME="$(mktemp -d /tmp/lastdb-dev-XXXXXX)"
 ./target/release/lastdbd
 # in another shell:
@@ -158,15 +185,21 @@ Use `lastdb --help` to see the commands in the installed release.
 
 | Command | Use |
 |---|---|
+| `setup` | Start or reuse your local database and optionally install a signed registry app. |
 | `status` | Check whether the daemon is reachable and inspect its health. |
-| `schema` | Inspect an installed schema and its keys. |
-| `get` | Read an exact record. Add `--hydrate FILE` to save its verified file. |
-| `get-keys` | Page through keys or list named alternate keys under a hash. |
-| `mutate` | Submit a conditional write and supply the record’s file when needed. |
-| `app` | Browse the signed registry and manage apps. |
-| `backup` | Configure backup and restore an accepted recovery point. |
-| `share` | Export contacts and manage invitations on a named database. |
-| `db` | List the local database and accepted shares. |
+| `ops` | Show completed request counts and latency by caller and schema (`--since` reads history). |
+| `get` | Read an exact record. Add `--hydrate DIR` to write its verified file into an existing folder. |
+| `get-keys` | Page through primary keys or list keys under a hash. |
+| `mutate` | Submit a conditional write (`--request-file`) and link the record's file when needed. |
+| `app` | Browse the signed registry and install, upgrade, inspect, or remove apps. |
+| `cloud` | Connect to LastDB Cloud, manage snapshots/reclaim/restore, billing, and developer keys (`backup` alias kept). |
+| `share` | Export contacts and manage grants and share links on any database. |
+| `db` | Create and list databases on this node. |
+| `upgrade` | Safely upgrade the installed LastDB release with verification and automatic rollback. |
+| `service` | Install, restart, or take over the macOS LaunchAgent service for `lastdbd`. |
+| `identity` | Display the home's 24-word BIP39 recovery phrase (`identity recovery-phrase`, terminal-only). |
+| `telemetry` | Opt in or out of scrubbed Sentry crash reporting (`telemetry on\|off\|status`). |
+| `dev` | Run isolated local developer nodes, loopback relay, and manifest checks (`dev up\|check\|down`). |
 | `admin` | Diagnose or maintain a home. |
 
 Name a file by path in the same `mutate --request-file` operation as the record.
@@ -207,11 +240,42 @@ on the public list, without storing raw private URLs in install receipts. Run
 `lastdb app show <app>` (or `--save` to omit the raw URL) to inspect an owned app
 and its list location.
 
-Every manifest must declare `dependencies`: a list of app ids this app depends
-on (empty when there are none). Publish copies that list into the signed body.
-A missing field, a self-reference, or a repeated id is an error at prepare and
-publish time. The registry ranks public apps from these signed dependencies
-(and from access) and publishes `v1/rank/{channel}/api/1.json`.
+Every manifest declares `dependencies` as an object mapping app ids to npm
+version ranges, for example `{"people":"^1.0.15"}`, or `{}` when there are none.
+Caret, tilde, exact versions, comparisons, wildcards, unions and npm's prerelease
+rules are supported. A missing declaration, invalid range or self-reference is
+an error before publication. Historical app-id arrays remain signed as written
+and require presence without a minimum version. Indexer opt-ins are declared
+separately with `indexers`; they do not become installation dependencies.
+
+`lastdb app install org --channel next` resolves and installs missing dependencies
+before Org. A compatible installed People stays in place. If People must change,
+the installer displays the exact versions and asks for approval. In an unattended
+command, it returns the plan and its hash; repeat with
+`--accept-dependency-plan <hash>` as well as any required `--accept-install`.
+`--accept-install` alone does not approve an upgrade of another installed app.
+Declining leaves the app set unchanged. Other installed apps' requirements are
+checked before an upgrade, rollback or removal. Implicit downgrades and channel
+or publisher changes are refused.
+
+Versioned publications use the signed `<channel>/api/<n>/releases.signed.json` catalogue
+with grammar version 2, under the existing public or private index. It includes
+current eligible release history. Versioned app releases bind an app version to
+one source commit and publisher. The old grammar-version-1 latest list retains
+legacy publications only, so older clients cannot ignore a new release's ranges.
+Dependency resolution requires a current signed catalogue, not cached history.
+The payload and signature arrive in one object, so a concurrent publication
+cannot mix the payload of one catalogue with the signature of another.
+
+Scaffold a new app with `lastdb app new <id>`. Design schemas with
+`lastdb app review` (and `plan` / `recommend` / `rank`): the CLI runs the
+advisor in-process, fetches and verifies the signed registry rank file for
+`--env`, and orders similar schemas by rank (falling back to offline built-in
+vocabulary advice for `review`/`plan`/`recommend` when offline or before a rank
+file is published; `rank` always requires a verified rank file). `lastdb app
+publish` and `--prepare` print the same advice as warnings plus the listing
+links (dependencies, reads of other apps' schemas, and indexer opt-ins when
+`indexers` is present); advice never blocks a publish.
 
 Write each schema field once. In `schemas`, `fields` is an object from the
 field name to an object with a required `type` and optional `description`,
@@ -249,14 +313,14 @@ the records.
 [App SDK sharing guide](lastdb_app_sdk/README.md#set-up-sharing-with-people)
 
 Personal and shared databases sync through signed log (AcceptEntry) and a
-grant-gating relay. Connect a home with `lastdb cloud connect --env prod`
-(`--dev` selects DEV). `lastdb cloud restore`, `lastdb cloud snapshot`, and
+grant-gating relay. Connect a home with `lastdb cloud connect` (defaults to
+`prod`; pass `--dev` for DEV). `lastdb cloud restore`, `lastdb cloud snapshot`, and
 `lastdb cloud reclaim` manage restore and relay checkpoints; the equivalent
 `lastdb backup` commands remain available for existing scripts and guidance.
 The personal database is sealed: the relay stores the
 streams of every device of the owner and cannot read them, and a new device
 or a restore needs only the recovery phrase
-(`lastdb cloud restore --recovery-phrase-stdin`). Each write goes into the
+(`lastdb cloud restore --recovery-phrase-stdin --into <dir>`). Each write goes into the
 spool of accepted writes, is signed as the next entry of its device's stream,
 and is applied on the other devices by the store's last-writer stamp, so the
 later edit wins. A snapshot of the store's own files, named by a signed
@@ -270,16 +334,6 @@ sweeps now). See the
 [signed log on the local machinery](docs/designs/signed-log-on-local-machinery.md),
 [cloud API](docs/designs/cloud-api.md) and
 [relay protocol](docs/designs/relay-protocol.md).
-
-Never restart Tom's primary `lastdbd` / brain from agent work. Never use
-the live `~/.lastdb` home as the first place a candidate binary is proven —
-use a fresh empty home with synthetic data (`lastdb-safe-upgrade --probe-only` /
-smoke helpers). Never copy `~/.lastdb`.
-
-### Schema service deploys
-
-[EdgeVector/schema-infra](https://github.com/EdgeVector/schema-infra) owns the
-CDK and the deploy scripts for the advisory schema service Lambda. It consumes this repository as a git submodule.
 
 ### Downstream submodule pointer policy
 
@@ -323,8 +377,7 @@ deps** for every internal crate (`fold_db`, `observability`,
 ## Observability conventions
 
 When you touch any `tracing::*!`, `tokio::spawn`, `reqwest::Client::new()`,
-or sensitive-field log site, conventions live in the workspace brain /
-agent docs (observability-conventions). CI-enforced rules:
+or sensitive-field log site, `scripts/lints/source_lints.py` enforces these rules in CI:
 
 - **Structured fields** — `tracing::info!(field = %value, "msg")`.
 - **Redaction** — `password / token / api_key / secret / auth_token / email / phone / ssn` MUST go through `redact!()` / `redact_id!()`. Override per-line: `// lint:redaction-ok <reason>`.

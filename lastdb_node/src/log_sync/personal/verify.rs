@@ -53,7 +53,7 @@ pub(super) fn check(
         AcceptOutcome::Accept {
             entry_hash,
             duplicate: false,
-        } => Ok(match refusal(entry, ctx.birth_entry.header().node_key) {
+        } => Ok(match refusal(entry, ctx.owner_key()) {
             Some(reason) => refused(reason),
             None => Verdict::Next { hash: entry_hash },
         }),
@@ -76,9 +76,9 @@ fn refusal(entry: &SignedEntry, owner: NodeKey) -> Option<&'static str> {
         SignedEntry::Data { body, .. } if by_owner => (body.stream != StreamKind::Direct
             || body.namespace != SEALED_NAMESPACE)
             .then_some("an owner data entry is not a sealed direct entry"),
-        SignedEntry::Data { body, .. } => {
-            (body.stream != StreamKind::Proposal).then_some("a member entry is not a proposal")
-        }
+        SignedEntry::Data { body, .. } => (body.stream == StreamKind::Direct
+            && body.namespace != SEALED_NAMESPACE)
+            .then_some("a member's direct entry must be sealed"),
         SignedEntry::Grant { .. }
         | SignedEntry::Heads { .. }
         | SignedEntry::Snapshot { .. }
@@ -116,6 +116,7 @@ fn context<'a>(
     static NO_GRANTS: std::sync::LazyLock<GrantState> = std::sync::LazyLock::new(GrantState::empty);
     AcceptContext {
         database_id: ctx.database,
+        policy: ctx.birth_entry.database_policy(),
         owner: Some(ctx.birth_entry.header().node_key),
         stream_head: head,
         stream_frozen: false,

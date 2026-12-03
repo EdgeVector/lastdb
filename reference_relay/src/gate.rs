@@ -6,6 +6,8 @@ use mutation_log::{
 };
 use serde_json::Value;
 
+use relay_protocol::error_fields;
+
 use crate::error::{ApiError, ApiResult};
 use crate::grant_index::{Birth, GrantIndex};
 use crate::store::now_ms;
@@ -36,7 +38,9 @@ pub(crate) fn parse_id(s: &str, field: &str) -> ApiResult<Hex32> {
 pub(crate) fn parse_entries(entries: &[Value]) -> ApiResult<Vec<SignedEntry>> {
     entries
         .iter()
-        .map(|v| serde_json::from_value(v.clone()).map_err(|_| ApiError::invalid("entries")))
+        .map(|v| {
+            serde_json::from_value(v.clone()).map_err(|_| ApiError::invalid(error_fields::ENTRIES))
+        })
         .collect()
 }
 
@@ -48,26 +52,29 @@ pub(crate) fn admit(
     caller: &NodeKey,
     operation: Operation<'_>,
 ) -> ApiResult<()> {
-    let owner = index.birth(db).map(|birth| birth.owner);
-    admit_with(index, db, caller, owner.as_ref(), operation)
+    let birth = index.birth(db);
+    admit_with(index, db, caller, birth, operation)
 }
 
 fn admit_with(
     index: &GrantIndex,
     db: &DatabaseId,
     caller: &NodeKey,
-    owner: Option<&NodeKey>,
+    birth: Option<Birth>,
     operation: Operation<'_>,
 ) -> ApiResult<()> {
     let none = GrantState::empty();
     let grants = index.grants(db).unwrap_or(&none);
-    mutation_log::admit(caller, owner, grants, now_ms(), operation).map_err(|refused| {
-        ApiError::forbidden(match refused {
-            Refused::NoOwner | Refused::OwnerOnly => "publisher",
-            Refused::Signer => "entries.node_key",
-            Refused::Role => "role",
+    let owner = birth.map(|birth| birth.owner);
+    let policy = birth.map(|birth| birth.policy).unwrap_or_default();
+    mutation_log::admit_with_policy(caller, owner.as_ref(), policy, grants, now_ms(), operation)
+        .map_err(|refused| {
+            ApiError::forbidden(match refused {
+                Refused::NoOwner | Refused::OwnerOnly => error_fields::PUBLISHER,
+                Refused::Signer => error_fields::ENTRIES_NODE_KEY,
+                Refused::Role => error_fields::ROLE,
+            })
         })
-    })
 }
 
 /// Gate `log.append` of entries: each entry is admitted by the one rule. The birth a batch
@@ -80,27 +87,26 @@ pub(crate) fn authorize_append(
     entries: &[SignedEntry],
 ) -> ApiResult<AppendPlan> {
     if entries.is_empty() {
-        return Err(ApiError::invalid("entries"));
+        return Err(ApiError::invalid(error_fields::ENTRIES));
     }
     let birth_in_batch = batch_birth(db, entries)?;
     let known = index.birth(db);
     if let (Some(known), Some(batch)) = (known, birth_in_batch) {
         if known != batch {
-            return Err(ApiError::forbidden("entries.birth"));
+            return Err(ApiError::forbidden(error_fields::ENTRIES_BIRTH));
         }
     }
-    let known_owner = known.map(|birth| birth.owner);
-    let batch_owner = known_owner.or(birth_in_batch.map(|birth| birth.owner));
+    let batch_birth = known.or(birth_in_batch);
     let mut grants = Vec::new();
     for entry in entries {
         let owner = if matches!(entry, SignedEntry::Birth { .. }) {
-            known_owner
+            known
         } else {
-            batch_owner
+            batch_birth
         };
-        admit_with(index, db, caller, owner.as_ref(), Operation::Deposit(entry))?;
+        admit_with(index, db, caller, owner, Operation::Deposit(entry))?;
         if let (SignedEntry::Grant { .. }, Some(owner)) = (entry, owner) {
-            verify_publisher_grant(db, &owner, entry).map_err(field_error)?;
+            verify_publisher_grant(db, &owner.owner, entry).map_err(field_error)?;
             grants.push(entry.clone());
         }
     }
@@ -116,7 +122,7 @@ fn batch_birth(db: &DatabaseId, entries: &[SignedEntry]) -> ApiResult<Option<Bir
         }
         let birth = verify_birth(db, entry).map_err(field_error)?;
         if found.is_some_and(|f| f != birth) {
-            return Err(ApiError::invalid("entries.birth"));
+            return Err(ApiError::invalid(error_fields::ENTRIES_BIRTH));
         }
         found = Some(birth);
     }

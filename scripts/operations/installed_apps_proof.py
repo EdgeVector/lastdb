@@ -19,6 +19,7 @@ removed. Environment: APP_PRIVATE_INDEX is the address of a private list
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -44,11 +45,13 @@ INACTIVE = {
 }
 # Installed before the others: other apps read their schemas.
 FIRST = ("brain",)
-INSTALL_SECONDS = 300
+# A listed app can fetch external dependencies on a cold CI runner.
+INSTALL_SECONDS = 600
 # What `lastdb app list` answers for a channel that has no list (NO_LIST_PREFIX).
 NO_LIST = "the registry has no "
-TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_RUNTIME_TOKEN",
-          "LASTDB_APP", "APP_PRIVATE_INDEX", "APP_SOURCE_TOKEN")
+TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_PAT", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+          "ACTIONS_RUNTIME_TOKEN", "LASTDB_APP", "APP_PRIVATE_INDEX",
+          "APP_SOURCE_TOKEN", "APP_SOURCE_READ_TOKEN")
 
 
 class Home:
@@ -75,7 +78,6 @@ class Home:
                             "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1",
                             "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1"}
         self._toolchains()
-        self._source_access()
 
     def _toolchains(self):
         """A prepare step that builds from source finds the runner's Rust under the generated home."""
@@ -84,20 +86,31 @@ class Home:
             if (real / name).is_dir():
                 (self.os_home / name).symlink_to(real / name)
 
-    def _source_access(self):
-        """Install steps run with a cleared environment, so git and gh read the token from files."""
+    def revoke_source_access(self):
+        """Remove git/gh credential files from the generated home before running external apps."""
+        for path in (self.os_home / ".gitconfig", self.os_home / ".config" / "gh" / "hosts.yml"):
+            path.unlink(missing_ok=True)
+
+    @contextmanager
+    def source_access(self):
+        """Expose APP_SOURCE_TOKEN to git/gh only while installing listed apps, then revoke it."""
         token = os.environ.get("APP_SOURCE_TOKEN", "").strip()
         if not token:
+            yield
             return
-        config = self.os_home / ".gitconfig"
-        config.touch(mode=0o600)
-        # An empty helper clears the runner's keychain helper, which waits for a person.
-        config.write_text(f'[credential]\n\thelper =\n[url "https://x-access-token:{token}@github.com/"]\n'
-                          "\tinsteadOf = https://github.com/\n")
-        hosts = self.os_home / ".config" / "gh" / "hosts.yml"
-        hosts.parent.mkdir(parents=True, mode=0o700)
-        hosts.touch(mode=0o600)
-        hosts.write_text(f"github.com:\n    oauth_token: {token}\n    git_protocol: https\n    user: x-access-token\n")
+        try:
+            config = self.os_home / ".gitconfig"
+            config.touch(mode=0o600)
+            # An empty helper clears the runner's keychain helper, which waits for a person.
+            config.write_text(f'[credential]\n\thelper =\n[url "https://x-access-token:{token}@github.com/"]\n'
+                              "\tinsteadOf = https://github.com/\n")
+            hosts = self.os_home / ".config" / "gh" / "hosts.yml"
+            hosts.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            hosts.touch(mode=0o600)
+            hosts.write_text(f"github.com:\n    oauth_token: {token}\n    git_protocol: https\n    user: x-access-token\n")
+            yield
+        finally:
+            self.revoke_source_access()
 
     def lastdb(self, name, arguments, private=False, timeout=120, keep=True, group="app"):
         """One `lastdb app ...` command. Returns (exit code, stdout); stderr goes to a log."""
@@ -194,7 +207,52 @@ def exercise(home, app, row):
     row["generic"] = {name: found[name] for name in ("schemas", "alternate_keys", "checks", "skipped")}
     for failure in found["failures"]:
         row["failures"].append([f"{failure['schema']} {failure['check']}", failure["error"]])
+    if app == "brain":
+        try:
+            if owner_payload(home.node, "/api/version")["api_version"] >= 53:
+                exercise_brain_binding(home)
+        except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            row["failures"].append(["brain on a named database", home.scrub(str(error))[:600]])
     row["covered"] = bool(found["checks"] or done) or not manifest.get("schemas")
+
+
+def owner_payload(node, path, body=None):
+    """The debug runner returns a payload with timing. Release nodes return the payload."""
+    response = node.call(path, body)
+    return response[0] if isinstance(response, tuple) else response
+
+
+def exercise_brain_binding(home):
+    """Use one installed Brain on personal and on a second database."""
+    database = owner_payload(home.node, "/api/databases", {"name": "brain-launch-proof"})["database"]["id"]
+    env = dict(home.environment)
+    env.pop("BRAIN_CONFIG", None)
+    env["LASTSEEK_BIN"] = str(home.node.root / "tmp" / "absent-lastseek")
+    cli = [str(home.cli), "--data-dir", str(home.node.home)]
+    prepared = subprocess.run(
+        [*cli, "--db", database, "app", "prepare", "brain", "--command", "brain"],
+        env=env, text=True, capture_output=True, timeout=60,
+    )
+    if prepared.returncode:
+        raise RuntimeError(f"lastdb app prepare failed: {prepared.stderr.strip()}")
+
+    def brain(scope, *args, body=None):
+        selector = ["--db", scope] if scope else []
+        argv = [*cli, *selector, "app", "run", "brain", "brain", *args]
+        result = subprocess.run(argv, input=body or "", env=env, text=True, capture_output=True, timeout=30)
+        if result.returncode:
+            raise RuntimeError(f"brain {args[0]} exited {result.returncode}: {result.stderr.strip()}")
+        return result.stdout
+
+    slug = "launcher-database-proof"
+    for scope, value in [(None, "personal proof"), (database, "named database proof")]:
+        brain(scope, "init")
+        brain(scope, "put", slug, body=f"---\ntype: concept\ntitle: Launcher proof\n---\n{value}\n")
+    personal = json.loads(brain(None, "get", slug, "--type", "concept", "--json"))["body"]
+    shared = json.loads(brain(database, "get", slug, "--type", "concept", "--json"))["body"]
+    if (personal, shared) != ("personal proof", "named database proof"):
+        raise RuntimeError("the same Brain slug was not isolated by the launcher")
+    print("Brain: the installed app kept the same slug separate across two database launches", flush=True)
 
 
 def probes(home, rows):
@@ -227,10 +285,11 @@ def run(home, channel, baseline):
     print(f"{len(found)} listed apps: {', '.join(sorted(found))}", flush=True)
 
     order = [app for app in FIRST if app in found]
-    for app in order:
-        one(app)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(one, [app for app in sorted(found) if app not in order]))
+    with home.source_access():
+        for app in order:
+            one(app)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(one, [app for app in sorted(found) if app not in order]))
     for app, row in sorted(rows.items()):
         if not row["install_error"]:
             exercise(home, app, row)
@@ -272,6 +331,7 @@ def main():
         node.start()
         failures = run(home, args.channel, baseline)
     finally:
+        home.revoke_source_access()
         home.scrub_output()
         node.close()
     if failures:

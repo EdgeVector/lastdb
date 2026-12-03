@@ -17,9 +17,13 @@ ASSIGNEE = "shiba4life"
 LABEL = "scheduled-failure"
 MARKER = "lastdb-scheduled-failure"
 WORKFLOWS = {
+    "app-install-smoke.yml": "app-install-smoke",
     "bench.yml": "LastDB benchmarks",
     "cloud-backup-daily.yml": "Daily signed private recovery",
+    "codeql.yml": "CodeQL",
     "nightly-release.yml": "Nightly LastDB release",
+    "node-rollout.yml": "Node release rollout",
+    "stable-release.yml": "Stable Homebrew release",
 }
 RESULTS = {"success", "failure", "cancelled", "skipped"}
 MAX_BODY = 1024 * 1024

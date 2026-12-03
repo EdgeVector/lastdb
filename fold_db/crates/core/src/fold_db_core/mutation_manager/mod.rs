@@ -110,6 +110,7 @@ impl MutationManager {
             let groups = self.prepare_write_groups(&mut mutations, &keys);
             let groups = phases::step(Step::OldRecords, groups).await?;
             let captured = accepted::capture_enabled(&runtime);
+            let replaying = accepted::is_replaying(&runtime);
             let (previous, replay, stamps) = phases::step(Step::Stamps, async {
                 let previous = if captured {
                     self.db_ops
@@ -119,9 +120,15 @@ impl MutationManager {
                 } else {
                     None
                 };
-                self.prepare_mutation_author_clocks(&mut mutations, previous.as_ref(), captured)
-                    .await?;
-                let replay = self.local_replay_stamps(&mutations, previous.as_ref(), captured)?;
+                self.prepare_mutation_author_clocks(
+                    &mut mutations,
+                    previous.as_ref(),
+                    captured,
+                    replaying,
+                )
+                .await?;
+                let replay =
+                    self.local_replay_stamps(&mutations, previous.as_ref(), captured, replaying)?;
                 let listed: Vec<_> = mutations
                     .iter()
                     .map(|m| {
@@ -265,7 +272,8 @@ fn collect_erasure_audits(
             } else {
                 format!("<bulk:{} keys>", recs.len())
             };
-            let mut entry = RecordDeleteLedgerEntry::erasure(verb, caller, schema_name, &desc);
+            let mut entry =
+                crate::db_operations::erasure_ledger_entry(verb, caller, schema_name, &desc);
             entry.records_erased = recs.len() as u64;
             entry.file_records_erased = recs.iter().filter(|(_, f)| *f).count() as u64;
             entry

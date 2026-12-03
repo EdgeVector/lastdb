@@ -16,7 +16,7 @@ Policy: https://github.com/EdgeVector/.github/tree/main/generated-evidence.
 # CLAUDE.md — EdgeVector/lastdb monorepo
 
 For work on sharing, follow
-[Preserve whole-database sharing](AGENTS.md#preserve-whole-database-sharing-tom-2026-11-14).
+[Signed log and sharing (cloud API v3)](AGENTS.md#signed-log-and-sharing-cloud-api-v3).
 
 ## Owned values and alternate keys
 
@@ -41,6 +41,14 @@ This rule supersedes the local build commands and coordination rules below.
 - Slowdowns are advisory. Build failures, incomplete measurements, and failed uploads block the completion check.
 - Any settled database checkpoint above 1.5× the total record bytes (report field `stored_record_bytes`) blocks `benchmark-complete` and merge after one size pass. Search stays off. Deletes use the remaining record data.
 - While CI waits, do not substitute a local build or benchmark.
+
+## Keep load testing off AWS (Tom, 2026-12-02)
+
+Never use AWS or DynamoDB for load, stress, scale, or throughput testing.
+Use synthetic data and the in-repo reference relay on a GitHub-hosted runner.
+Keep deployed cloud checks small and functional. The LastDB log-sync workflow
+uses the reference relay on PRs and pushes to main. The daily cloud recovery
+workflow enables live DEV checks on accepted main.
 
 > **READ FIRST BEFORE DESIGNING OR PLANNING — LastDB is Dynamo-style NoSQL,
 > NOT a table/SQL database.** There is no WHERE-style field filter and no
@@ -172,7 +180,7 @@ their clean core memory publication before the ack. No collection timer delays t
 - `ResidentGraph`, `LogicalResidentSet`, and `NativeWriteGraph` are removed.
   No storage opt-in or `LASTDB_RESIDENT_MODE` choice selects the serving path.
 - Empty homes initialize in the current format: `HOME_FORMAT`, `RECORD_NODE_BYTES` and `RECORD_PROFILE` in
-  `fold_db/crates/core/src/storage/format.rs` (scripts read `scripts/benchmarks/home_format.py`).
+  `fold_db/crates/core/src/storage/format.rs` (scripts read `scripts/harness.py`).
   This program opens only that format. A format change copies records from the old home into a fresh home.
   Startup refuses a stored schema that does not own its values. Startup does not convert data.
 - Dead-code passes use a compiler cascade and a zero-reference scan. Nothing
@@ -197,7 +205,7 @@ caveats, current gates/approvals, and gotchas, ask the brain
 - Size limits (`fold_db/crates/model/src/record_value.rs`, `fold_db/crates/model/src/keys.rs`, `fold_db/crates/core/src/limits.rs`). A local write has the 64 KiB record cap (`MAX_RECORD_BYTES`). `LASTDB_MAX_FIELD_VALUE_BYTES` (256 KiB default, absolute max 1 MiB) configures the status-only `max_peer_field_value` field; no write path reads it. A growing list is one record per entry in a HashRange schema; large bytes go in a file blob.
 
 The docs folders were removed on 2026-11-02 (Tom). `docs/app-api.md` is the
-app API contract. `docs/home-format.md` describes the format 15 home on disk as
+app API contract. `docs/home-format.md` describes the format 16 home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.

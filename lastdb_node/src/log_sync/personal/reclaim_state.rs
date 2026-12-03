@@ -9,8 +9,10 @@
 
 use std::path::Path;
 
+pub(super) use disk_format::dto_sync::ReclaimDueFile as Due;
+use disk_format::dto_sync::ReclaimLastFile;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::snapshot_known as known;
 use super::snapshot_state::{file_of, RECLAIM};
@@ -19,22 +21,9 @@ use crate::host::cloud_sync::ReclaimStatus;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
 
-const DUE: &str = "reclaim-due.json";
-const LAST: &str = "reclaim-last.json";
+const DUE: &str = disk_format::layout::LOG_SYNC_RECLAIM_DUE_FILE;
+const LAST: &str = disk_format::layout::LOG_SYNC_RECLAIM_LAST_FILE;
 const LIMIT: usize = 64 * 1024;
-
-/// The snapshot that a sweep is due for.
-#[derive(Serialize, Deserialize)]
-pub(super) struct Due {
-    /// The sequence number of its entry on the snapshot stream.
-    pub(super) snapshot_seq: u64,
-    /// The origin of the relay that holds it.
-    pub(super) relay: String,
-    /// Why the sweep stopped trying. It then waits for the next snapshot, which marks again, or
-    /// for `lastdb backup reclaim`.
-    #[serde(default)]
-    pub(super) held: Option<String>,
-}
 
 /// True while a sweep request or an unheld due mark waits to run.
 pub(super) fn pending(home: &Path, database_id: &str) -> bool {
@@ -71,7 +60,7 @@ pub(super) fn ensure_due_unless_swept(ctx: &Ctx<'_>, relay_base: &str, snapshot_
     {
         return;
     }
-    let swept = read::<ReclaimStatus>(&file_of(&ctx.host.home, &ctx.database_id, LAST))
+    let swept = read::<ReclaimLastFile>(&file_of(&ctx.host.home, &ctx.database_id, LAST))
         .and_then(|last| last.snapshot_seq)
         .is_some_and(|seq| seq >= snapshot_seq);
     if !swept {
@@ -143,7 +132,8 @@ pub(super) fn clear_due(ctx: &Ctx<'_>) {
 
 /// Keep what the relay held after a finished sweep, on disk and in the status of the node.
 pub(super) fn record_last(ctx: &Ctx<'_>, status: &ReclaimStatus) {
-    if let Err(error) = write(&ctx.host.home, &ctx.database_id, LAST, status) {
+    let file = ReclaimLastFile::from(status);
+    if let Err(error) = write(&ctx.host.home, &ctx.database_id, LAST, &file) {
         tracing::warn!(target: "lastdbd::log_sync", %error, "the record of the sweep for status could not be saved");
     }
     ctx.host
@@ -155,7 +145,8 @@ pub(super) fn record_last(ctx: &Ctx<'_>, status: &ReclaimStatus) {
 /// that is due waits, if either is recorded.
 pub(crate) fn last(home: &Path, database_id: &str) -> Option<ReclaimStatus> {
     let held = due(home, database_id).and_then(|due| due.held);
-    let last: Option<ReclaimStatus> = read(&file_of(home, database_id, LAST));
+    let last: Option<ReclaimStatus> =
+        read::<ReclaimLastFile>(&file_of(home, database_id, LAST)).map(ReclaimStatus::from);
     if last.is_none() && held.is_none() {
         return None;
     }

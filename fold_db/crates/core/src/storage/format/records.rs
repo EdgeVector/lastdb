@@ -6,7 +6,9 @@ mod key_work;
 pub(crate) use key_work::{KeyWork, WorkPhase};
 
 pub(crate) use super::metadata::decrypt_file_row;
-pub(crate) use super::schemas::{applied_deletes, release_families, ReleaseFamily, ReleaseKind};
+pub(crate) use super::schemas::{
+    alternate_release_family, applied_deletes, release_families, ReleaseFamily, ReleaseKind,
+};
 pub(crate) use super::{alternate_bounds, AlternateAddress, RecordAddress};
 pub use super::{AlternateEntry, RecordDeleteLedgerEntry, MAX_ALTERNATE_ENTRIES};
 
@@ -25,7 +27,7 @@ use crate::storage::{local_file_ref, KvMutation, StorageError};
 use lastdb_model::kind_partition::anchored;
 use lastdb_model::portable_mutation::{Position, Stamp};
 use lastdb_model::record_space::RECORD_PREFIX;
-use lastdb_model::record_value::{FileMarker, InlineWrite, StoredRecord};
+use lastdb_model::record_value::{FileMarker, InlineFile, InlineWrite, StoredRecord};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -59,7 +61,7 @@ pub(crate) struct RecordChange {
 pub(crate) struct RecordFormat {
     pub(in crate::storage) main: PackKvStore,
     pub(in crate::storage) runtime: Arc<PackRuntime>,
-    pub(in crate::storage) content_key: [u8; 32],
+    pub(in crate::storage) content_key: zeroize::Zeroizing<[u8; 32]>,
     pub(in crate::storage) issuer: FileWriteIssuer,
 }
 
@@ -142,6 +144,26 @@ impl RecordFormat {
         decrypt_file_row(&self.content_key, file_marker, &row).map(Some)
     }
 
+    /// Inline file stored beside one record, verified against its record marker.
+    pub(crate) async fn open_inline_file(
+        &self,
+        key: &str,
+        expected: &FileMarker,
+    ) -> Result<Option<InlineFile>, FoldDbError> {
+        let row_key = super::inline_files::address(key);
+        let Some(bytes) = self.main.get(row_key.as_bytes()).await? else {
+            return Ok(None);
+        };
+        let file = InlineFile::decode(&bytes)
+            .map_err(|e| FoldDbError::Schema(inv(format!("corrupt inline file: {e}"))))?;
+        if file.marker != *expected {
+            return Err(FoldDbError::Schema(inv(
+                "inline file differs from its record marker",
+            )));
+        }
+        Ok(Some(file))
+    }
+
     pub(crate) async fn record_delete_audit(
         &self,
         entry: RecordDeleteLedgerEntry,
@@ -158,10 +180,18 @@ impl RecordFormat {
             .map_err(|e| inv(format!("stage erase audit: {e}")))
     }
 
+    pub(crate) async fn active_record_replay_slots(
+        &self,
+        file_required: bool,
+    ) -> Result<Vec<&'static str>, SchemaError> {
+        Metadata::active_record_replay_slots(&self.runtime, file_required).await
+    }
+
     pub(crate) async fn release_schema_batch(
         &self,
         keys: Vec<Vec<u8>>,
         family: &ReleaseFamily,
+        replay_slots: &[&'static str],
     ) -> Result<u64, SchemaError> {
         self.require_scope()?;
         if keys.len() > SCHEMA_RELEASE_ROWS {
@@ -183,17 +213,20 @@ impl RecordFormat {
         }
         let count = batch.deletes.len() as u64;
         self.main.batch_mutate(batch.deletes).await?;
-        Metadata::clear_released_record_replay(&self.runtime, &batch.released).await?;
+        Metadata::clear_released_record_replay(&self.runtime, &batch.released, replay_slots)
+            .await?;
         if !batch.retired.is_empty() {
             let removals: Vec<String> = batch.retired.into_iter().collect();
             let retired_bytes: Vec<Vec<u8>> =
                 removals.iter().map(|s| s.as_bytes().to_vec()).collect();
             self.runtime.stage_record_file_deletes(&retired_bytes)?;
-            after_commit_sidecar(
+            transaction::stage_local_file_refs(
                 &self.runtime,
                 local_file_ref::SidecarPlan {
-                    additions: Vec::new(),
-                    removals,
+                    ops: removals
+                        .into_iter()
+                        .map(local_file_ref::SidecarOp::Remove)
+                        .collect(),
                 },
             )?;
         }
@@ -224,7 +257,7 @@ impl RecordFormat {
             self.runtime.stage_record_file_deletes(&deletes)?;
         }
         self.runtime.stage_written_records(written);
-        after_commit_sidecar(&self.runtime, refs)
+        transaction::stage_local_file_refs(&self.runtime, refs).map_err(SchemaError::from)
     }
 
     /// The index row of one alternate address of one record: its key and its value.
@@ -284,24 +317,6 @@ struct ReleasedBatch {
     released: Vec<String>,
 }
 
-fn after_commit_sidecar(
-    runtime: &Arc<PackRuntime>,
-    refs: local_file_ref::SidecarPlan,
-) -> Result<(), SchemaError> {
-    if refs.is_empty() {
-        return Ok(());
-    }
-    let rt = Arc::clone(runtime);
-    transaction::after_commit(runtime, async move {
-        run_blocking(move || local_file_ref::apply(&rt, refs))
-            .await
-            .inspect_err(|error| {
-                tracing::error!(%error, "local file reference catalog update failed after commit");
-            })
-    })
-    .map_err(SchemaError::from)
-}
-
 fn collect_released_rows(
     keys: Vec<Vec<u8>>,
     stored: Vec<Option<Vec<u8>>>,
@@ -310,6 +325,7 @@ fn collect_released_rows(
     let mut out = ReleasedBatch::default();
     for (key_bytes, value) in keys.into_iter().zip(stored) {
         let Some(value) = value else { continue };
+        let hides = value.len() as u64;
         match kind {
             ReleaseKind::Records => {
                 let key =
@@ -335,7 +351,7 @@ fn collect_released_rows(
             }
             ReleaseKind::Alternates | ReleaseKind::InlineFiles => {}
         }
-        out.deletes.push(KvMutation::delete(key_bytes));
+        out.deletes.push(KvMutation::trim(key_bytes, hides));
     }
     Ok(out)
 }

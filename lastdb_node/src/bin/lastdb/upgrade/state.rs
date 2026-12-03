@@ -6,7 +6,7 @@ use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use disk_format::dto_ops::UpgradeHistoryEntry;
 
 pub(super) const DEFAULT_LABEL: &str = "com.edgevector.lastdbd";
 
@@ -25,7 +25,7 @@ impl Paths {
     }
 
     pub(super) fn programs(&self) -> PathBuf {
-        self.home.join("programs")
+        self.home.join(disk_format::layout::PROGRAMS_DIR)
     }
 
     pub(super) fn program(&self, version: &str) -> PathBuf {
@@ -41,11 +41,11 @@ impl Paths {
     }
 
     pub(super) fn dir(&self) -> PathBuf {
-        self.home.join("upgrade")
+        self.home.join(disk_format::layout::UPGRADE_DIR)
     }
 
     pub(super) fn cache_files(&self, channel: &str, target: &str) -> (PathBuf, PathBuf) {
-        let dir = self.dir().join("list-cache");
+        let dir = self.dir().join(disk_format::layout::UPGRADE_LIST_CACHE_DIR);
         (
             dir.join(format!("{channel}-{target}.json")),
             dir.join(format!("{channel}-{target}.json.sig")),
@@ -62,8 +62,10 @@ impl Paths {
         let mut parts = target.components();
         let first = parts.next()?.as_os_str().to_str()?;
         let version = parts.next()?.as_os_str().to_str()?;
-        (first == "programs" && parts.next().is_none() && valid_version_dir(version))
-            .then(|| version.to_owned())
+        (first == disk_format::layout::PROGRAMS_DIR
+            && parts.next().is_none()
+            && valid_version_dir(version))
+        .then(|| version.to_owned())
     }
 }
 
@@ -136,7 +138,12 @@ pub(super) fn atomic_symlink(link: &Path, target: &Path) -> Result<(), String> {
 
 /// The install id when one exists. It reads and creates nothing.
 pub(super) fn read_install_id(paths: &Paths) -> Option<String> {
-    let text = fs::read_to_string(paths.dir().join("install-id")).ok()?;
+    let text = fs::read_to_string(
+        paths
+            .dir()
+            .join(disk_format::layout::UPGRADE_INSTALL_ID_FILE),
+    )
+    .ok()?;
     let id = text.trim();
     (id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
         .then(|| id.to_owned())
@@ -147,14 +154,20 @@ pub(super) fn install_id(paths: &Paths) -> Result<String, String> {
     if let Some(id) = read_install_id(paths) {
         return Ok(id);
     }
-    let path = paths.dir().join("install-id");
+    let path = paths
+        .dir()
+        .join(disk_format::layout::UPGRADE_INSTALL_ID_FILE);
     let id = fold_db::hex::hex_lower(rand::random::<[u8; 16]>());
-    atomic_write(&path, format!("{id}\n").as_bytes(), 0o600)?;
+    atomic_write(
+        &path,
+        format!("{id}\n").as_bytes(),
+        disk_format::layout::PRIVATE_FILE_MODE,
+    )?;
     Ok(id)
 }
 
 pub(super) fn rejected(paths: &Paths) -> Vec<String> {
-    fs::read_to_string(paths.dir().join("rejected"))
+    fs::read_to_string(paths.dir().join(disk_format::layout::UPGRADE_REJECTED_FILE))
         .map(|text| {
             text.lines()
                 .map(str::trim)
@@ -189,7 +202,11 @@ fn write_rejected(paths: &Paths, versions: &[String]) -> Result<(), String> {
     if !text.is_empty() {
         text.push('\n');
     }
-    atomic_write(&paths.dir().join("rejected"), text.as_bytes(), 0o600)
+    atomic_write(
+        &paths.dir().join(disk_format::layout::UPGRADE_REJECTED_FILE),
+        text.as_bytes(),
+        disk_format::layout::PRIVATE_FILE_MODE,
+    )
 }
 
 /// One upgrade attempt, as `history.jsonl` records it. It holds no record content.
@@ -218,16 +235,23 @@ impl Attempt {
         detail: &str,
     ) -> Result<(), String> {
         let detail: String = detail.chars().take(DETAIL_CAP).collect();
-        let line = json!({
-            "started_at": self.started_at, "finished_at": now_rfc3339(),
-            "from": self.from, "to": self.to, "trigger": self.trigger,
-            "result": result, "step": step, "detail": detail,
-        });
-        let path = paths.dir().join("history.jsonl");
+        let entry = UpgradeHistoryEntry {
+            started_at: self.started_at.clone(),
+            finished_at: now_rfc3339(),
+            from: self.from.clone(),
+            to: self.to.clone(),
+            trigger: self.trigger.to_owned(),
+            result: result.to_owned(),
+            step: step.to_owned(),
+            detail,
+        };
+        let line = serde_json::to_string(&entry)
+            .map_err(|e| format!("cannot encode upgrade history entry: {e}"))?;
+        let path = paths.dir().join(disk_format::layout::UPGRADE_HISTORY_FILE);
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .mode(0o600)
+            .mode(disk_format::layout::PRIVATE_FILE_MODE)
             .open(&path)
             .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         writeln!(file, "{line}")
@@ -237,8 +261,9 @@ impl Attempt {
 }
 
 /// The last history line, if any.
-pub(super) fn last_history(paths: &Paths) -> Option<Value> {
-    let text = fs::read_to_string(paths.dir().join("history.jsonl")).ok()?;
+pub(super) fn last_history(paths: &Paths) -> Option<UpgradeHistoryEntry> {
+    let text =
+        fs::read_to_string(paths.dir().join(disk_format::layout::UPGRADE_HISTORY_FILE)).ok()?;
     let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
     serde_json::from_str(line).ok()
 }
@@ -254,14 +279,17 @@ pub(super) fn acquire_lock(paths: &Paths) -> Result<File, LockError> {
     let dir = paths.dir();
     fs::create_dir_all(&dir)
         .map_err(|e| LockError::Other(format!("cannot create upgrade folder: {e}")))?;
-    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    let _ = fs::set_permissions(
+        &dir,
+        fs::Permissions::from_mode(disk_format::layout::DIR_MODE),
+    );
     let file = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .mode(0o600)
-        .open(dir.join("lock"))
+        .mode(disk_format::layout::PRIVATE_FILE_MODE)
+        .open(dir.join(disk_format::layout::UPGRADE_LOCK_FILE))
         .map_err(|e| LockError::Other(format!("cannot open the upgrade lock: {e}")))?;
     match file.try_lock() {
         Ok(()) => Ok(file),

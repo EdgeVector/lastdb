@@ -255,6 +255,10 @@ impl PackRuntime {
     }
 
     async fn run_queue(self: Arc<Self>) {
+        let mut panic_guard = QueuePanicGuard {
+            runtime: Arc::clone(&self),
+            armed: true,
+        };
         let prep = Arc::clone(&self.prepare_gate).lock_owned().await;
         self.seal_queue();
         let gate = Arc::clone(&self.write_gate).lock_owned().await;
@@ -265,19 +269,13 @@ impl PackRuntime {
                 .inspect_err(|_| rt.failed.store(true, Ordering::Release))
         })
         .await;
-        let fail = || {
-            self.failed.store(true, Ordering::Release);
-            self.completed.send_modify(|_| {});
-        };
         let Ok((seq, requests)) = res.inspect_err(|error| {
-            fail();
             tracing::error!(%error, "native complete accepted prefix requires recovery");
         }) else {
             return;
         };
         for req in &requests {
             if let Err(error) = req.deliver().await {
-                fail();
                 tracing::error!(%error, "native durable request post-commit delivery requires recovery");
                 return;
             }
@@ -288,6 +286,8 @@ impl PackRuntime {
             q.sealed = false;
             q.requests.clear();
         }
+        panic_guard.armed = false;
+        drop(panic_guard);
         let signal = self.completed.clone();
         drop((requests, self));
         signal.send_modify(|done| *done = (*done).max(seq));
@@ -309,9 +309,9 @@ impl PackRuntime {
         if let Some(prepared) = prepared {
             self.commit_prepared(prepared, &hidden, &requests)?;
         } else {
-            if transaction::has_accepted(&requests) {
+            if transaction::has_accepted(&requests) || transaction::has_local_file_refs(&requests) {
                 return Err(StorageError::invalid(
-                    "accepted notes require a native commit",
+                    "accepted notes and local file references require a native commit",
                 ));
             }
             if let Some(log) = &self.accepted {
@@ -326,5 +326,19 @@ impl PackRuntime {
         }
         transaction::mark_turn(&requests, Mark::Install);
         Ok((seq, requests))
+    }
+}
+
+struct QueuePanicGuard {
+    runtime: Arc<PackRuntime>,
+    armed: bool,
+}
+
+impl Drop for QueuePanicGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.runtime.failed.store(true, Ordering::Release);
+            self.runtime.completed.send_modify(|_| {});
+        }
     }
 }

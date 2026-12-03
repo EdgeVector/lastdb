@@ -8,35 +8,12 @@
 
 use std::path::PathBuf;
 
-use relay_protocol::SegmentAppend;
+use relay_protocol::{error_fields, SegmentAppend};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
-use crate::store::{atomic_write, is_hex64, EntryKey, Store};
-
-/// Check the fields of the `segment` of a `log.append`, each with its own error field.
-pub(crate) fn check(segment: &SegmentAppend, max_blob_bytes: Option<u64>) -> ApiResult<()> {
-    if !is_hex64(&segment.device_id) {
-        return Err(ApiError::invalid("segment.device_id"));
-    }
-    if segment.first_seq == 0 {
-        return Err(ApiError::invalid("segment.first_seq"));
-    }
-    if segment.last_seq < segment.first_seq {
-        return Err(ApiError::invalid("segment.last_seq"));
-    }
-    if !is_hex64(&segment.last_hash) {
-        return Err(ApiError::invalid("segment.last_hash"));
-    }
-    if !is_hex64(&segment.sha256) {
-        return Err(ApiError::invalid("segment.sha256"));
-    }
-    if segment.bytes == 0 || max_blob_bytes.is_some_and(|limit| segment.bytes > limit) {
-        return Err(ApiError::invalid("segment.bytes"));
-    }
-    Ok(())
-}
+use crate::store::{atomic_write, EntryKey, Store};
 
 /// The `segment` of a stored segment item (storage, not the wire): the appended segment and its
 /// writer. A read answers it as a `relay_protocol::SegmentRef` with the presigned URL of its blob.
@@ -83,7 +60,7 @@ pub(crate) fn span(item: &Value) -> ApiResult<Option<Span>> {
         num("last_seq"),
         segment.get("last_hash").and_then(Value::as_str),
     ) else {
-        return Err(ApiError::invalid("segment"));
+        return Err(ApiError::invalid(error_fields::SEGMENT));
     };
     Ok(Some(Span {
         first_seq,
@@ -141,22 +118,23 @@ impl Store {
             .first()
             .is_some_and(|key| *key <= segment.last_seq);
         if head + 1 != segment.first_seq || floor >= segment.first_seq || overlaps {
-            return Err(ApiError::conflict("segment.first_seq"));
+            return Err(ApiError::conflict(error_fields::SEGMENT_FIRST_SEQ));
         }
         let (bytes, _) = self
             .blob_meta(database_id, &segment.sha256)
             .await
-            .map_err(|_| ApiError::not_found("segment.sha256"))?;
+            .map_err(|_| ApiError::not_found(error_fields::SEGMENT_SHA256))?;
         if bytes != segment.bytes {
-            return Err(ApiError::not_found("segment.sha256"));
+            return Err(ApiError::not_found(error_fields::SEGMENT_SHA256));
         }
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
-                .map_err(|_| ApiError::invalid("data_dir"))?;
+                .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
         }
         let item = json!({ "segment": StoredSegment::new(node_key, segment) });
-        let item = serde_json::to_vec(&item).map_err(|_| ApiError::invalid("segment"))?;
+        let item =
+            serde_json::to_vec(&item).map_err(|_| ApiError::invalid(error_fields::SEGMENT))?;
         atomic_write(&path, &item).await?;
         let span = Span {
             first_seq: segment.first_seq,

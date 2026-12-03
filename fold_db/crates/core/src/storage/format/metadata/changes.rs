@@ -11,10 +11,9 @@ use crate::schema::types::{KeyValue, SchemaError};
 use crate::storage::{error::StorageResult, KvMutation, StorageError};
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::portable_mutation::{Stamp, StreamId};
-use serde::{Deserialize, Serialize};
 
 /// Newest entries kept. The write that adds entry N deletes entry N - KEEP.
-pub const CHANGES_KEEP: u64 = 250_000;
+pub const CHANGES_KEEP: u64 = disk_format::versions::CHANGES_KEEP;
 /// Most entries one read examines.
 pub const CHANGES_PAGE: usize = 500;
 /// Estimated JSON value size of a trimmed `changes:` row.
@@ -49,17 +48,7 @@ pub struct ChangePage {
     pub changes: Vec<Change>,
 }
 
-/// The stored row. The key carries the number.
-#[derive(Serialize, Deserialize)]
-struct Row {
-    s: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    h: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    r: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    d: bool,
-}
+use disk_format::dto_store::ChangeFeedRow as Row;
 
 // A restore starts a new stream whose numbers start again, so the stream is
 // part of the key. Entries of an earlier stream are never read.

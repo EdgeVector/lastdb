@@ -66,4 +66,9 @@ pub(crate) enum ServiceCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Cleanly stop and start the installed LastDB service for this home.
+    Restart {
+        #[arg(long)]
+        json: bool,
+    },
 }

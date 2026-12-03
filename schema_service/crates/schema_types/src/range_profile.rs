@@ -65,7 +65,7 @@ impl PortableSchemaId {
         let bytes = json_canon::to_vec(&val)
             .map_err(|_| "cannot canonicalize portable schema definition")?;
         let mut digest = Sha256::new();
-        digest.update(b"lastdb:portable-schema-definition:v1\0");
+        digest.update(disk_format::crypto::PORTABLE_SCHEMA_DEF_DOMAIN);
         digest.update(bytes);
         Ok(Self(format!("{:x}", digest.finalize())))
     }

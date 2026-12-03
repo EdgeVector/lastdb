@@ -46,35 +46,17 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use disk_format::dto_sync::CloudUsageFile as Saved;
 use mutation_log::SignedEntry;
-use serde::{Deserialize, Serialize};
 
 use crate::host::cloud_sync::{CloudSyncStatus, CloudUsage};
 use crate::profile::private_fs as disk;
 
-const FILE: &str = "cloud-usage.json";
+const FILE: &str = disk_format::layout::LOG_SYNC_CLOUD_USAGE_FILE;
 const LIMIT: usize = 4 * 1024 * 1024;
 
 /// One writer at a time: the lane and the sync turn both put things.
 static LOCK: Mutex<()> = Mutex::new(());
-
-#[derive(Default, Serialize, Deserialize)]
-struct Saved {
-    #[serde(flatten)]
-    usage: CloudUsage,
-    /// The highest `writer_seq` counted on each device stream, by device id.
-    #[serde(default)]
-    streams: BTreeMap<String, u64>,
-    /// Legacy field from builds that inferred completeness from the first stream sequence.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    started_after: Option<u64>,
-    /// True once `usage.complete` was determined at account creation.
-    #[serde(default)]
-    complete_decided: bool,
-    /// Blobs whose commit began and did not end, by digest, with their length.
-    #[serde(default)]
-    pending: BTreeMap<String, u64>,
-}
 
 /// The account of one home.
 #[derive(Clone)]
@@ -86,7 +68,9 @@ pub(super) struct Ledger {
 }
 
 fn path(home: &Path, database_id: &str) -> PathBuf {
-    home.join("log-sync").join(database_id).join(FILE)
+    home.join(disk_format::layout::LOG_SYNC_DIR)
+        .join(database_id)
+        .join(FILE)
 }
 
 fn had_prior_uploads(home: &Path, database_id: &str, spool_acked: u64) -> bool {
@@ -97,9 +81,9 @@ fn had_prior_uploads(home: &Path, database_id: &str, spool_acked: u64) -> bool {
     owned
         && (spool_acked > 0
             || home
-                .join("log-sync")
+                .join(disk_format::layout::LOG_SYNC_DIR)
                 .join(database_id)
-                .join("snapshot-last.json")
+                .join(disk_format::layout::LOG_SYNC_SNAPSHOT_LAST_FILE)
                 .is_file())
 }
 
@@ -346,12 +330,12 @@ impl Ledger {
 fn read(home: &Path, database_id: &str, spool_acked: u64) -> Option<CloudUsage> {
     load_existing(home, database_id, spool_acked)
         .ok()?
-        .map(|saved| saved.usage)
+        .map(|saved| CloudUsage::from(saved.usage))
 }
 
 /// Put the totals of every database of `home` into the status of the node.
 pub(crate) fn fill(home: &Path, spool_acked: &HashMap<String, u64>, status: &mut CloudSyncStatus) {
-    let Ok(dirs) = std::fs::read_dir(home.join("log-sync")) else {
+    let Ok(dirs) = std::fs::read_dir(home.join(disk_format::layout::LOG_SYNC_DIR)) else {
         return;
     };
     for dir in dirs.flatten() {

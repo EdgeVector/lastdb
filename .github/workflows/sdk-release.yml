@@ -1,33 +1,48 @@
 name: SDK release
 
-# Releases the TypeScript SDK `@lastdb/app-sdk` (lastdb_app_sdk/) to the public npm registry.
+# Releases @lastdb/app-sdk to npm and lastdb_app_client to crates.io.
 # Runbook: docs/runbooks/app-sdk-release.md.
 #
-# - pull_request (SDK or this file changed): everything except the publish. Builds, checks, runs
-#   `npm pack --dry-run` and lists the tarball files in the job summary.
+# - pull_request (SDK or this file changed): check and package both SDKs.
 # - push of a tag `sdk-v<version>`: the same checks, then the publish. The tag must name the
 #   version in lastdb_app_sdk/package.json and the commit must be on main.
-# - workflow_dispatch: run from main. With `publish` unset it is a dry run; with `publish` set it
-#   publishes the version in package.json.
+# - workflow_dispatch: independently select npm or crates.io publishing from main.
 # A version that npm already holds is never published again.
 # A tag push also attaches the tarball and its sha256 to a GitHub release of the same name, so an
 # app can depend on the tarball URL until (or without) the npm package.
 #
 # Credentials (owner-created, see the runbook): either npm "trusted publishing" for this
 # repository and workflow (no secret), or the repository secret NPM_TOKEN. The workflow uses
-# NPM_TOKEN when it exists and the GitHub OIDC token otherwise.
+# NPM_TOKEN when it exists and the GitHub OIDC token otherwise. The Rust job
+# uses crates.io trusted publishing (no secret). CARGO_REGISTRY_TOKEN is only a fallback if set.
 on:
   pull_request:
     paths:
       - 'lastdb_app_sdk/**'
+      - 'lastdb_app_client/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'LICENSE'
       - 'scripts/release/sdk_package_check.py'
+      - 'scripts/release/sdk_floor.py'
+      - 'scripts/release/nightly_package.py'
+      - 'scripts/release/nightly_probe.py'
+      - 'contracts/snapshots/lastdb-app-api.openapi.json'
+      - 'contracts/lastdb_api/src/**'
       - '.github/workflows/sdk-release.yml'
   push:
     tags: ['sdk-v*']
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish to npm (run from main). Unset is a dry run.'
+        description: 'Publish to npm (run from main).'
+        required: false
+        type: boolean
+        default: false
+
+      publish_rust:
+        description: 'Publish to crates.io (run from main).'
         required: false
         type: boolean
         default: false
@@ -45,8 +60,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
       - name: Toolchain
@@ -71,9 +88,32 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag="$GITHUB_REF_NAME"; fi
           python3 scripts/release/sdk_package_check.py --pack "$RUNNER_TEMP/pack.json" --tag "$tag"
 
+  sdk-floor:
+    name: Packaged SDKs on the supported node floor
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Exercise both package formats over the app socket
+        run: python3 scripts/release/sdk_floor.py --output "$RUNNER_TEMP/sdk-floor"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: sdk-floor-logs
+          path: ${{ runner.temp }}/sdk-floor/*/node.log
+          retention-days: 3
+
   publish:
     name: Publish to npm
-    needs: check
+    needs: [check, sdk-floor]
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
       (github.ref_type == 'tag' ||
@@ -84,9 +124,10 @@ jobs:
       contents: read
       id-token: write # npm provenance and trusted publishing
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Require a commit on main
         run: |
           git fetch origin main
@@ -94,7 +135,7 @@ jobs:
             echo "::error::$GITHUB_SHA is not on main; the SDK is published from main only"
             exit 1
           fi
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24' # npm 11.5.1 or later is required for trusted publishing
       - name: npm ci and build
@@ -139,6 +180,85 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           echo "Published $name@$version: https://www.npmjs.com/package/$name/v/$version" >> "$GITHUB_STEP_SUMMARY"
 
+  check-rust:
+    name: Rust SDK package dry run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.package-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check SDK versions
+        id: package-version
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import tomllib
+          from pathlib import Path
+
+          crate = tomllib.loads(Path("lastdb_app_client/Cargo.toml").read_text())["package"]
+          version = crate["version"]
+          npm_version = json.loads(Path("lastdb_app_sdk/package.json").read_text())["version"]
+          if version != npm_version:
+              raise SystemExit(f"Rust SDK {version} differs from TypeScript SDK {npm_version}")
+          if os.environ["GITHUB_REF_TYPE"] == "tag":
+              tag = os.environ["GITHUB_REF_NAME"]
+              if tag != f"sdk-v{version}":
+                  raise SystemExit(f"Tag {tag} differs from SDK version {version}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"version={version}", file=output)
+          PY
+      - name: Package and build the packaged crate
+        run: cargo package --locked --registry crates-io -p lastdb_app_client
+
+  publish-rust:
+    name: Publish to crates.io
+    needs: [check-rust, sdk-floor]
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      (github.ref_type == 'tag' ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_rust && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a commit on main
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main; the SDK is published from main only"
+            exit 1
+          fi
+      - name: Check bootstrap credential
+        id: bootstrap
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -n "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Get a crates.io trusted publishing token
+        if: steps.bootstrap.outputs.available != 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: crates
+      - name: Publish and verify
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+          CRATE_VERSION: ${{ needs.check-rust.outputs.version }}
+        run: |
+          cargo publish --locked --registry crates-io -p lastdb_app_client
+          cargo info --registry crates-io "lastdb_app_client@$CRATE_VERSION"
+          echo "Published lastdb_app_client@$CRATE_VERSION: https://crates.io/crates/lastdb_app_client/$CRATE_VERSION" >> "$GITHUB_STEP_SUMMARY"
+
   release-asset:
     name: GitHub release with the tarball
     needs: check
@@ -148,9 +268,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Require a commit on main
         run: |
           git fetch origin main
@@ -158,7 +279,7 @@ jobs:
             echo "::error::$GITHUB_SHA is not on main; the SDK is released from main only"
             exit 1
           fi
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
       - name: Build the tarball

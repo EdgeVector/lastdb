@@ -17,7 +17,8 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-FORMAT = "fold_db/crates/core/src/storage/format.rs"
+FORMAT = "contracts/disk_format/src/versions.rs"
+LAYOUT = "contracts/disk_format/src/layout.rs"
 CHUNK_BYTES = 1024 * 1024
 
 
@@ -32,7 +33,7 @@ def source_constant(path, name):
 
 HOME_FORMAT = source_constant(FORMAT, "HOME_FORMAT")
 NODE_MARKER = source_constant(FORMAT, "RECORD_NODE_BYTES")
-CREDENTIALS_FILE = source_constant("lastdb_node/src/cloud.rs", "CLOUD_CREDENTIALS_FILE")
+CREDENTIALS_FILE = source_constant(LAYOUT, "CLOUD_CREDENTIALS_FILE")
 if not NODE_MARKER.startswith(f"format={HOME_FORMAT}\n".encode()):
     raise ValueError("the authoritative home version and node marker disagree")
 
@@ -263,7 +264,7 @@ def _main():
 
 
 __all__ = [
-    "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "NODE_MARKER", "NoRedirect",
+    "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "LAYOUT", "NODE_MARKER", "NoRedirect",
     "UnixConnection", "append_step_summary", "classify_socket_refusal",
     "clean_local_cargo_packages", "file_sha256",
     "marker_format", "mutation", "poll_until", "read_shutdown_receipt",

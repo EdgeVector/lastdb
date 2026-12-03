@@ -1,14 +1,19 @@
 # The format 16 home
 
+> **Non-normative guide.** The canonical machine-checked disk format contract lives
+> in [`contracts/disk_format/`](../contracts/disk_format/) (versions, binary headers,
+> crypto domains, layout paths, snapshot whitelist, KV collections/prefixes, and
+> persisted JSON DTOs), with its generated snapshot at
+> [`contracts/snapshots/disk-format.manifest.json`](../contracts/snapshots/disk-format.manifest.json).
+> When this guide and `contracts/disk_format` differ, `contracts/disk_format` wins.
+
 This page describes the home of a LastDB node as it is on disk: the files, the
 rows inside the store, and which of them travel in a snapshot. It describes
 what is built. It is not a design for work in progress.
 
 Written 2026-11-24, brought to format 16 on 2026-12-01 from main `7827da87e` (one folder shape, one registry,
-one read key, restore by id). The code is the authority:
-`fold_db/crates/core/src/storage/format.rs` declares the format, and
-`vendor/laststore/README.md` describes the run files. When this page and the
-code differ, the code wins. Fix the page.
+one read key, restore by id). `vendor/laststore/README.md` describes the run-file
+engine internals.
 
 How a write leaves the home and reaches the relay is in
 `designs/signed-log-on-local-machinery.md`. The relay is in
@@ -75,8 +80,15 @@ not decided (`designs/one-database-type.md`, section 9).
 <home>/
   identity.key               the node seed, 32 bytes. Never leaves the device.
   cloud-credentials.json     the saved relay connection (Exemem)
+  developer-api-key          optional mode-0600 saved ExeMem developer API key (`lastdb cloud developer-key create --save`; not in a snapshot)
   app-grants.json            local app grants (a node file, not a database file)
+  telemetry-opt-in           optional empty marker file opting this home into Sentry fault reporting (not in a snapshot)
+  lastdbd.lock               single-owner daemon lock held while `lastdbd` is running (not in a snapshot)
+  .shutdown_flush_ready      clean-shutdown flush receipt written on graceful daemon exit (not in a snapshot)
+  last_boot_error.txt        human-readable startup error written when daemon boot fails (not in a snapshot)
+  .metadata_never_index      macOS Spotlight exclusion marker written at boot (not in a snapshot)
   folddb.sock, apps.sock     the daemon's sockets (node files)
+  logs/                      LaunchAgent stdout/stderr logs created by `lastdb service install` (not in a snapshot)
   programs/<version>/        the program pairs of `lastdb upgrade` (lastdb, lastdbd). Inside the home, not a database file
   current, previous          links to a folder of programs/; the service runs <home>/current/lastdbd
   upgrade/                   the updater's state: config.toml (channel, auto, window, service_label), history, lock,
@@ -101,8 +113,10 @@ not decided (`designs/one-database-type.md`, section 9).
           LOCK                       owner lock
           accepted-files/            sealed files of spool entries not yet sent, one `<seq>.bin` each. Not in a snapshot.
         disk-cas/                [S] the file blob store, opened unlogged (runs + CURRENT only)
-        local-file-refs.json         files that records of this database hold by path. A snapshot of
-                                     the database seals each of them into its own copy of the files store
+        local-file-refs.enc          AES-256-GCM encrypted (0600, frontier-bound) catalog of files that
+                                     records of this database hold by path; never travels in a snapshot
+                                     (a snapshot seals each live referenced file into its private CAS copy;
+                                     legacy plaintext `local-file-refs.json` is migrated on next update)
       data.restore/          a store that is behind installs the newest snapshot beside itself when the
                              node starts; `moving` in it says the move into the store began. The next
                              open of the store moves the marker, disk-run/ and disk-cas/ in first
@@ -110,7 +124,7 @@ not decided (`designs/one-database-type.md`, section 9).
     device-id                  the device id of this installation
     wake                       wakes the daemon's sync loop from the `lastdb` command
     <database id>/
-      birth.json               birth salt, signature, and author time for an owned shareable database
+      birth.json               birth salt, signature, and author time for an owned shareable database Multi-writer births store a signed publication-policy marker. Older births omit it.
       cloud-usage.json         cumulative relay request and byte counts for the database
       incoming/                sealed blobs downloaded while applying another device's stream
       snapshot-last.json       the last snapshot this device published
@@ -501,6 +515,27 @@ Only the first one is the disk format.
 | 14 | `RECORD_PROFILE` | An internal profile number of the run home |
 | 1 | `X-LastDB-Relay-Protocol` | The relay wire protocol |
 
+## Compatibility after distribution
+
+Once a build is distributed, a later build that reports the same home format
+must be able to open and decrypt homes written by supported builds of that
+format. If a layout, codec or key derivation change breaks that promise, raise
+`HOME_FORMAT` and the number in `RECORD_NODE_BYTES` together before distributing
+the change. Record the supported copy procedure here.
+
+The format-16 exception is [Homebrew 0.23.62](https://github.com/EdgeVector/homebrew-lastdb/pull/217).
+It used the earlier default-store path and encryption keys with the same marker.
+It reached Homebrew and the DEV update list. The PROD update list excluded it.
+The fixed compatibility baseline is [Homebrew 0.23.63](https://github.com/EdgeVector/homebrew-lastdb/pull/218).
+
+Required CI uses `scripts/operations/upgrade_apps_proof.py` to write a known
+record with that pinned release on a fresh synthetic home. A candidate with
+the same marker must take over the service and read the record. For a higher
+format number, the previous updater must refuse the switch and preserve the
+home. Keep the baseline fixed for the life of the format. When a new format
+ships, pin its first supported release. The previous-nightly and release-list
+proofs continue to cover recent writers.
+
 ## Older descriptions
 
 These describe earlier designs and are history:
@@ -520,3 +555,13 @@ into a fresh home: `scripts/operations/home_copy.py` reads the old node and writ
 the normal calls. The step is in `runbooks/home-copy-format-16.md`. Files that are not records
 (`identity.key`, `cloud-credentials.json`, `app-grants.json`, `programs/`, `current`, `upgrade/`) are not
 carried by that script; the runbook names the supported way for each.
+
+### Interim Homebrew 0.23.62 layout
+
+Version 0.23.62 printed format 16 while the default store was still at
+`data/`. Later format-16 builds seal that store with a different key under
+`databases/<id>/data/`. The current updater checks the layout and refuses the
+interim pair on a populated unified home. Older updaters predate this guard.
+Keep the working 0.23.62 installation until a separate fresh home is verified.
+The [copy procedure](runbooks/home-copy-format-16.md) describes the supported
+records, file limits and cloud constraints.

@@ -6,23 +6,14 @@ use std::time::Duration;
 
 use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
 use base64::Engine as _;
+use exemem_cloud_api::registry::IndexSignatureEnvelope as Envelope;
 use lastdb_node::profile::endpoints::{node_index_url_for, node_release_keys_for, Environment};
-use serde::Deserialize;
 
 use super::list::{host_target, NodeList};
 use super::state::Paths;
 
 /// A reader takes at most 256 KiB per object.
-const MAX_OBJECT_BYTES: u64 = 262_144;
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Envelope {
-    alg: String,
-    key_id: String,
-    payload_sha256: String,
-    sig: String,
-}
+const MAX_OBJECT_BYTES: u64 = exemem_cloud_api::node_release::MAX_NODE_LIST_BYTES;
 
 /// How a verification can fail. A mismatch of the two objects is the writer's gap
 /// between uploading `.json` and `.sig`, so the reader retries once.
@@ -51,6 +42,19 @@ pub(super) fn verify_list(
     signature: &[u8],
     channel: &str,
     target: &str,
+    env: Environment,
+) -> Result<NodeList, VerifyError> {
+    verify_list_inner(keys, bytes, signature, channel, target, env, true)
+}
+
+fn verify_list_inner(
+    keys: &[VerifyingKey],
+    bytes: &[u8],
+    signature: &[u8],
+    channel: &str,
+    target: &str,
+    env: Environment,
+    check_expiry: bool,
 ) -> Result<NodeList, VerifyError> {
     if bytes.len() as u64 > MAX_OBJECT_BYTES || signature.len() as u64 > MAX_OBJECT_BYTES {
         return Err(VerifyError::Bad("the list is larger than 256 KiB".into()));
@@ -85,7 +89,12 @@ pub(super) fn verify_list(
         .map_err(|_| VerifyError::Bad("the list signature does not verify".into()))?;
     let list: NodeList = serde_json::from_slice(bytes)
         .map_err(|e| VerifyError::Bad(format!("invalid release list: {e}")))?;
-    list.validate(channel, target).map_err(VerifyError::Bad)?;
+    let valid = if check_expiry {
+        super::list::validate_list(&list, channel, target, env.as_str())
+    } else {
+        super::list::validate_cached_list(&list, channel, target, env.as_str())
+    };
+    valid.map_err(VerifyError::Bad)?;
     Ok(list)
 }
 
@@ -106,22 +115,51 @@ impl ListError {
     }
 }
 
-fn read_cache(
+/// Read the cached signed list for anti-rollback enforcement: ignores `expires_at`
+/// so an expired cache still enforces `seq` monotonicity, and fails closed if cache
+/// files are present but corrupt, half-written, or tampered with.
+fn read_cache_for_rollback(
     paths: &Paths,
     keys: &[VerifyingKey],
     channel: &str,
     target: &str,
-) -> Option<NodeList> {
+    env: Environment,
+) -> Result<Option<(NodeList, Vec<u8>)>, ListError> {
     let (json, sig) = paths.cache_files(channel, target);
-    let (bytes, signature) = (fs::read(json).ok()?, fs::read(sig).ok()?);
-    verify_list(keys, &bytes, &signature, channel, target).ok()
+    let read_opt = |path: &std::path::Path| -> Result<Option<Vec<u8>>, ListError> {
+        match fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(ListError::Refused(format!(
+                "cannot read cached release list {}: {e}",
+                path.display()
+            ))),
+        }
+    };
+    match (read_opt(&json)?, read_opt(&sig)?) {
+        (None, None) => Ok(None),
+        (Some(bytes), Some(signature)) => {
+            let list = verify_list_inner(keys, &bytes, &signature, channel, target, env, false)
+                .map_err(|e| match e {
+                    VerifyError::Mismatch(m) | VerifyError::Bad(m) => ListError::Refused(format!(
+                        "cached release list failed verification (refusing to reset anti-rollback): {m}"
+                    )),
+                })?;
+            Ok(Some((list, bytes)))
+        }
+        _ => Err(ListError::Refused(
+            "cached release list is incomplete (missing .json or .sig); refusing to reset anti-rollback".into(),
+        )),
+    }
 }
 
 /// The last verified list, with no network. `None` when none was fetched.
 pub(super) fn cached_list(paths: &Paths, env: Environment, channel: &str) -> Option<NodeList> {
     let target = host_target().ok()?;
     let keys = pinned_keys(env).ok()?;
-    read_cache(paths, &keys, channel, target)
+    let (json, sig) = paths.cache_files(channel, target);
+    let (bytes, signature) = (fs::read(json).ok()?, fs::read(sig).ok()?);
+    verify_list(&keys, &bytes, &signature, channel, target, env).ok()
 }
 
 fn write_cache(
@@ -158,24 +196,22 @@ pub(super) fn load_list(
         }
         let (bytes, sig) = crate::block_on("release list", fetch_pair(&base, channel, target))
             .map_err(ListError::Unreachable)?;
-        match verify_list(&keys, &bytes, &sig, channel, target) {
+        match verify_list(&keys, &bytes, &sig, channel, target, env) {
             Ok(list) => {
-                let cached = read_cache(paths, &keys, channel, target);
-                if let Some(old) = cached {
+                if let Some((old, old_bytes)) =
+                    read_cache_for_rollback(paths, &keys, channel, target, env)?
+                {
                     if list.seq < old.seq {
                         return Err(ListError::Refused(format!(
                             "the list has seq {}, below the {} this install already verified",
                             list.seq, old.seq
                         )));
                     }
-                    if list.seq == old.seq {
-                        let (json, _) = paths.cache_files(channel, target);
-                        if fs::read(json).ok().as_deref() != Some(bytes.as_slice()) {
-                            return Err(ListError::Refused(format!(
-                                "two different lists carry seq {}",
-                                list.seq
-                            )));
-                        }
+                    if list.seq == old.seq && old_bytes != bytes {
+                        return Err(ListError::Refused(format!(
+                            "two different lists carry seq {}",
+                            list.seq
+                        )));
                     }
                 }
                 write_cache(paths, channel, target, &bytes, &sig).map_err(ListError::Refused)?;

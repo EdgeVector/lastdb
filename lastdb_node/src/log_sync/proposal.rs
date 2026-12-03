@@ -199,8 +199,8 @@ pub(crate) async fn submit(
     {
         return Err(ContributionError::Forbidden);
     }
-    let grant = book
-        .latest_for(Grantee::Member(identity.node_key))
+    let (grant_hash, grant_lamport, grant_until_ms) = book
+        .propose_grant_for(Grantee::Member(identity.node_key), now)
         .ok_or(ContributionError::Forbidden)?;
     canonicalize_proposed(&store, &mut proposed)?;
     let (expected, live) = expected_state(&store, &proposed, &owner).await?;
@@ -213,15 +213,38 @@ pub(crate) async fn submit(
             entry_hash(&birth).map_err(|_| ContributionError::Unavailable)?,
             birth.header().lamport,
         ),
-        grant,
+        grant: (grant_hash, grant_lamport),
+        grant_until_ms,
         namespace: &proposed.namespace,
         record_key: &proposed.record_key,
         value: &value,
         mutation_id: &key,
         digest: &digest,
     };
-    let at_least = draft.birth.1.max(grant.1).saturating_add(1);
-    let sign = |previous: Option<&LocalEntry>, order: u64| draft.sign(identity, previous, order);
+    let seq = append_proposal(&store, identity, &draft).await?;
+    let status = store.db_ops().native_runtime().accepted_status();
+    super::publish_state::note_pending(database_id, status.head.saturating_sub(status.acked));
+    super::wake::wake_loop(database_id);
+    Ok(seq)
+}
+
+async fn append_proposal(
+    store: &Arc<FoldDB>,
+    identity: &AuthorIdentity,
+    draft: &Draft<'_>,
+) -> Result<u64, ContributionError> {
+    let at_least = draft.birth.1.max(draft.grant.1).saturating_add(1);
+    if at_least >= draft.grant_until_ms {
+        return Err(ContributionError::Forbidden);
+    }
+    let expired = std::sync::atomic::AtomicBool::new(false);
+    let sign = |previous: Option<&LocalEntry>, order: u64| {
+        if order >= draft.grant_until_ms {
+            expired.store(true, std::sync::atomic::Ordering::Release);
+            return Err("the proposal's order value is past the cited grant's expiry".to_owned());
+        }
+        draft.sign(identity, previous, order)
+    };
     // The engine's commit future is large; keep it off the caller's stack.
     let appended = Box::pin(
         store
@@ -230,12 +253,12 @@ pub(crate) async fn submit(
     )
     .await
     .map_err(|error| {
+        if expired.load(std::sync::atomic::Ordering::Acquire) {
+            return ContributionError::Forbidden;
+        }
         tracing::warn!(target: "lastdbd::log_sync", %error, "a proposal was not committed");
         ContributionError::Unavailable
     })?;
-    let status = store.db_ops().native_runtime().accepted_status();
-    super::publish_state::note_pending(database_id, status.head.saturating_sub(status.acked));
-    super::wake::wake_loop();
     Ok(appended.seq)
 }
 
@@ -243,9 +266,11 @@ pub(crate) async fn submit(
 struct Draft<'a> {
     database: DatabaseId,
     owner: NodeKey,
-    /// Hash and order value of the birth, and of the newest grant to this member.
+    /// Hash and order value of the birth, and of the qualifying propose grant to this member.
     birth: (EntryHash, u64),
     grant: (EntryHash, u64),
+    /// Expiry (`until_ms`) of `grant`; the signed order value must stay strictly below it.
+    grant_until_ms: u64,
     namespace: &'a str,
     record_key: &'a str,
     value: &'a [u8],
@@ -262,6 +287,9 @@ impl Draft<'_> {
         previous: Option<&LocalEntry>,
         order: u64,
     ) -> Result<(SignedLocal, Vec<LogRow>), String> {
+        if order >= self.grant_until_ms {
+            return Err("the proposal's order value is past the cited grant's expiry".to_owned());
+        }
         let stream_head = head_of(previous).map_err(|()| "a stream head has a bad hash")?;
         let mut ctx = AuthorCtx {
             database_id: self.database,

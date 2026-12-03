@@ -47,85 +47,74 @@ fn key_filter(key: &KeyValue) -> Result<HashRangeFilter, HostError> {
     })
 }
 
-/// The statuses the app API answers with. Every other status maps onto one of them.
-const fn normalize(status: u16) -> u16 {
-    match status {
-        400 | 422 => 400,
-        401 | 403 => 403,
-        404 => 404,
-        409 => 409,
-        413 => 413,
-        423 | 429 | 503 => 503,
-        507 => 507,
-        _ => 500,
-    }
-}
+const _: () = {
+    assert!(fold_db::db_operations::CHANGES_PAGE == lastdb_api::limits::CHANGES_PAGE_CAP);
+    assert!(
+        fold_db::record_value::MAX_INLINE_FILE_BYTES == lastdb_api::limits::MAX_INLINE_FILE_BYTES
+    );
+};
 
-const fn code(status: u16) -> &'static str {
-    match status {
-        400 => "invalid_request",
-        403 => "permission_denied",
-        404 => "not_found",
-        409 => "conflict",
-        413 => "too_large",
-        503 => "busy",
-        _ => "internal",
+fn error_envelope(error: &HostError) -> lastdb_api::ErrorEnvelope {
+    let status = lastdb_api::normalize_status(error.status);
+    let message = if status == 500 {
+        "internal error".to_owned()
+    } else {
+        error.message.clone()
+    };
+    let code = error
+        .code
+        .and_then(lastdb_api::ErrorCode::from_wire)
+        .unwrap_or_else(|| lastdb_api::ErrorCode::for_status(status));
+    // A 500 hides the cause. index and reason belong to the refusal the caller can act on.
+    let (index, reason) = if status == 500 {
+        (None, None)
+    } else {
+        let reason = error.reason.and_then(|r| match r {
+            "exists" => Some(lastdb_api::ErrorReason::Exists),
+            "absent" => Some(lastdb_api::ErrorReason::Absent),
+            "revision" => Some(lastdb_api::ErrorReason::Revision),
+            _ => None,
+        });
+        (error.index, reason)
+    };
+    lastdb_api::ErrorEnvelope {
+        error: lastdb_api::Error {
+            code,
+            message,
+            index,
+            reason,
+        },
     }
 }
 
 fn error_value(error: &HostError) -> Value {
-    // A write refused by a prepare-stop hold has its own body: `{"error":"upgrading",...}`.
-    if error.code == Some(super::reply::UPGRADING_CODE) {
-        if let Some(body) = error.structured_body() {
-            return body.clone();
-        }
-    }
-    let status = normalize(error.status);
-    let message = if status == 500 {
-        "internal error"
-    } else {
-        error.message.as_str()
-    };
-    let mut body = serde_json::Map::new();
-    body.insert(
-        "code".into(),
-        json!(error.code.unwrap_or_else(|| code(status))),
-    );
-    body.insert("message".into(), json!(message));
-    // A 500 hides the cause. index and reason belong to the refusal the caller can act on.
-    if status != 500 {
-        if let Some(index) = error.index {
-            body.insert("index".into(), json!(index));
-        }
-        if let Some(reason) = error.reason {
-            body.insert("reason".into(), json!(reason));
-        }
-    }
-    Value::Object(serde_json::Map::from_iter([(
-        String::from("error"),
-        Value::Object(body),
-    )]))
+    serde_json::to_value(error_envelope(error)).unwrap_or_else(|_| {
+        json!({ "error": { "code": lastdb_api::ErrorCode::Internal.as_str(), "message": "internal error" } })
+    })
 }
 
 pub(in crate::exec) fn fail(error: &HostError) -> UdsResponse {
-    let status = normalize(error.status);
+    let status = lastdb_api::normalize_status(error.status);
     if status == 500 {
         tracing::error!(target: "lastdb_node::exec", status = error.status, "app api error: {}", error.message);
     }
-    serde_json::to_vec(&error_value(error)).map_or_else(
+    serde_json::to_vec(&error_envelope(error)).map_or_else(
         |_| content_free(500, "Internal Server Error"),
         |body| {
             let response = UdsResponse::new(status, status_reason(status), body)
                 .with_header("Content-Type", "application/json");
             match error.retry_after {
-                Some(seconds) => response.with_header("Retry-After", seconds.to_string()),
+                Some(seconds) => response.with_header(
+                    lastdb_api::limits::headers::RETRY_AFTER,
+                    seconds.to_string(),
+                ),
                 None => response,
             }
         },
     )
 }
 
-fn ok(body: &Value) -> UdsResponse {
+fn ok<T: serde::Serialize>(body: &T) -> UdsResponse {
     json_ok(body)
 }
 

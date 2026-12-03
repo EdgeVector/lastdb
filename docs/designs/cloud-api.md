@@ -1,11 +1,8 @@
 # Cloud API (ExeMem): one contract
 
-Status: design for review (2026-11-19). Not the live contract yet.
-When this document and `docs/designs/cloud-api.openapi.json` differ, the
-OpenAPI file wins for paths, auth, and error shapes.
-
-Companion: `docs/designs/relay-protocol.md` (open relay). No dual paths,
-fallback, migration, or unit tests.
+Status: archived design note (2026-11-19). Not the live contract; the live relay
+wire contract is defined in `contracts/relay_protocol` and generated to
+`contracts/snapshots/exemem-relay.openapi.json` (behavior in `docs/designs/relay-protocol.md`).
 
 Tom (2026-11-19): action-based interface. Node Ed25519 key is identity.
 Every change carries a **writer signature**. Cloud/relay stays blind to
@@ -204,8 +201,8 @@ Wire `signature`: base64url, 64 bytes.
 | `birth` | `lastdb-birth-v1` | First publisher-device entry (`writer_seq=1`) |
 | `data` | `lastdb-mutation-v1` | `stream` direct\|proposal; wire `namespace="sealed"`, sealed payload; optional file / incorporation |
 | `schema` | `lastdb-schema-v1` | publisher; wire `namespace="sealed"`, sealed schema definition |
-| `bundle` | `lastdb-bundle-v1` | `{blob_sha256, blob_size, change_count}`; publisher only |
-| `grant` | `lastdb-grant-v1` | grantee, role, `until_ms` (the grant end, exclusive; required), optional `renew_until_ms` (renew-until: the owner's renewal intent; not enforced) |
+| `bundle` | `lastdb-bundle-v1` | `{blob_sha256, blob_size, change_count}`; publisher only (kept in `contracts/mutation_log` for wire compatibility; current nodes emit `snapshot` entries and log segments instead) |
+| `grant` | `lastdb-grant-v1` | grantee, role, `until_ms` (the grant end, exclusive; required in signed entries, optional in `/v1/x/databases` grant requests where it defaults to one grant period ahead), optional `renew_until_ms` (renew-until: the owner's renewal intent; not enforced) |
 | `snapshot` | `lastdb-snapshot-v1` | personal database; manifest digest of native store files and covered stream positions |
 | `blob_delete` | `lastdb-blob-delete-v1` | publisher; names blob `sha256` |
 | `heads` | `lastdb-heads-v1` | publisher tip vector for hidden-entry detection (and declined proposals) |
@@ -355,7 +352,7 @@ POST /api/cloud/v3/{fetch,push,manage,account}
 ```
 
 Product: `{database_id, intent, args|result}`. Account: no `database_id`.
-Batch 1–90; req ≤256 KiB; resp ≤8 MiB.
+Canonical relay caps are defined in `contracts/relay_protocol/src/caps.rs` (`MAX_BATCH = 90`, `MAX_BODY_BYTES = 6 MiB`).
 
 | Action | Intents |
 |---|---|
@@ -388,7 +385,7 @@ seconds), `Nonce`, `Signature`, `X-LastDB-Relay-Protocol: 1`.
 signed.
 
 Signed lines: `POST\n<path>\n<protocol>\n<node_key>\n<database_id>\n
-<body_sha256 hex>\n<issued_at>\n<nonce>`. `relay-protocol.openapi.json`
+<body_sha256 hex>\n<issued_at>\n<nonce>`. `contracts/snapshots/exemem-relay.openapi.json`
 is authoritative.
 
 Skew ±60s; nonces ≥2× skew. Request signatures authorize HTTP only.
@@ -410,7 +407,7 @@ Publisher pays. Lapsed: reads work; push/grant/create →
 3. **426** `upgrade_required` + `minimum_version` (not on account).
 4. **Superseded by 43.** Grants are publisher-signed chain entries.
 5. No protocol header on **account**.
-6. Live OpenAPI under `cloud_backup_protocol/` when shipped.
+6. Live OpenAPI generated from `contracts/relay_protocol/` into `contracts/snapshots/exemem-relay.openapi.json`.
 7. **Superseded by 45.** snapshot_proof maintenance **removed**.
 8. Actions: `fetch` / `push` / `manage` / `account`.
 9. **Superseded by 42.** Stream signed on the entry; no server `landed`.

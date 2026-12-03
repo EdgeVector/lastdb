@@ -21,12 +21,19 @@ members = [
 
     # Canonical native cloud backup wire contract; no runtime activation.
     "cloud_backup_protocol",
+    # Canonical contracts under contracts/ (no I/O).
+    # The LastDB Disk Format contract: versions, binary layouts, crypto domains, layout, snapshot whitelist, and KV prefixes. No I/O.
+    "contracts/disk_format",
+    # Non-relay Exemem Cloud HTTP API contracts: auth/payments/dev-keys, app registry, signed index/rank, and node release lists. No I/O.
+    "contracts/exemem_cloud_api",
+    # The LastDB Unix-socket API contract: versions, capabilities, extensions, limits, and DTOs. No I/O.
+    "contracts/lastdb_api",
     # The relay protocol: the one definition of every relay route, request, answer and error. No I/O.
-    "relay_protocol",
+    "contracts/relay_protocol",
     # Presigned blob uploads and downloads: the one uploader of the node and the relay probe.
     "relay_transfer",
     # The signed log: entry wire format, signing, AcceptEntry and the grant book. No state, no I/O.
-    "mutation_log",
+    "contracts/mutation_log",
     # In-repo grant-gating reference relay for the CI proofs.
     "reference_relay",
     # Shared record values and keys against the store (proposals and incorporation).
@@ -60,8 +67,11 @@ default-members = [
     "app_identity_crypto",
     "lastdb_app_client",
     "cloud_backup_protocol",
-    "relay_protocol",
-    "mutation_log",
+    "contracts/disk_format",
+    "contracts/exemem_cloud_api",
+    "contracts/lastdb_api",
+    "contracts/relay_protocol",
+    "contracts/mutation_log",
     "reference_relay",
     "shared_record",
     "relay_probe",
@@ -338,6 +348,8 @@ observability = { path = "fold_db/crates/observability", default-features = fals
 schema_types = { path = "schema_service/crates/schema_types" }
 schema_service_core = { path = "schema_service/crates/core" }
 app_identity_crypto = { path = "app_identity_crypto" }
+disk_format = { path = "contracts/disk_format" }
+exemem_cloud_api = { path = "contracts/exemem_cloud_api" }
 laststore = { path = "vendor/laststore" }
 
 tracing = "0.1"

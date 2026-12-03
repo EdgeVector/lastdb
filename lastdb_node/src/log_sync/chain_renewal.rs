@@ -16,22 +16,32 @@ use super::chain_grant::{self, now_ms};
 use crate::host::Host;
 
 /// Sign the renewals due now on the shared database `database_id` this node owns,
-/// from the grant book its store's rows hold. Returns the last error.
+/// from the grant book its store's rows hold and return the next deadline.
 pub(super) async fn renew_owned(
     host: &Host,
     store: &FoldDB,
     database_id: &str,
-) -> Result<(), String> {
-    let due = super::personal::cited::grant_book(store)
-        .await?
-        .due_renewals(now_ms());
+) -> Result<Option<u64>, String> {
+    let now = now_ms();
+    let book = super::personal::cited::grant_book(store).await?;
+    let mut next_deadline = None;
     let mut last_error = Ok(());
-    for newest in due {
+    for newest in book.newest() {
+        let due = newest.body.until_ms.saturating_sub(newest.period_ms() / 2);
+        if !newest.due_at(due.max(now)) {
+            continue;
+        }
+        if due > now {
+            next_deadline = Some(next_deadline.map_or(due, |held: u64| held.min(due)));
+            continue;
+        }
+        // Authoring a renewal wakes the loop, whose next turn sees the new grant.
         let grantee = newest.body.grantee;
         let renewed = Box::pin(chain_grant::author(
             host,
             database_id,
             grantee,
+            String::new(),
             move |authored_at_ms, _| Ok(newest.renewal(authored_at_ms)),
         ))
         .await;
@@ -41,5 +51,5 @@ pub(super) async fn renew_owned(
             last_error = Err(error);
         }
     }
-    last_error
+    last_error.map(|()| next_deadline)
 }

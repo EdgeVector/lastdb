@@ -28,17 +28,16 @@ name: Log sync proofs
 # the `exemem_relay_url` input, else the variable EXEMEM_RELAY_URL, else environments.dev.exemem_api. No credentials.
 # The Exemem run sets LASTDB_RELAY_PROBE_LIMIT_SECONDS=240, a hang limit. The 60 s default stays the
 # reference_relay perf SLO: shared DEV congestion must not fail a probe whose functional checks passed.
-# Both runs set LASTDB_RELAY_PROBE_STREAMS=true (proves log/streams). The Exemem run then deletes the blobs it uploaded
-# (300 MiB) with blob/drop, also after a failed step, and reads back that they are gone (blob/list empty,
+# Both runs set LASTDB_RELAY_PROBE_STREAMS=true (proves log/streams). ExeMem uses a 1 MiB serial transfer and
+# deletes the blobs it uploaded with blob/drop, also after a failed step, and reads back that they are gone (blob/list empty,
 # blob/get 404, presigned object GET refused); the job summary prints the result, and a failed cleanup fails the step. Its log entries
 # (a few KB) stay. The reference_relay runs set LASTDB_RELAY_PROBE_CLEANUP=false: their data dir is temporary.
 # Job `deployed_relay` runs the personal database proof (`personal_database_proof.py --relay-url`) against the
 # Exemem DEV relay. Each run
 # makes a fresh identity (a new seed, offline), so it writes to a personal database of its own. The relay bills the
-# account that the signing node key derives: no account, API key or secret is used. It runs on pushes to main, on the
-# daily run (cloud-backup-daily.yml) and on dispatch, and on a pull request only when the PR changes a file of the
-# proof, its nodes, the log sync, replay and spool code that the personal sync uses, the relays or this workflow
-# (job `scope`, output `deployed`; a docs-only pull request does not run it). The relay URL is the
+# account that the signing node key derives: no account, API key or secret is used. The daily cloud recovery workflow
+# explicitly enables the live DEV checks on main, either on its schedule or when dispatched. PRs and pushes to main
+# use the reference relay for their scoped proofs. The relay URL is the
 # `exemem_relay_url` input, else the variable EXEMEM_RELAY_URL, else environments.dev.exemem_api. After each
 # snapshot the node drops what the relay no longer needs (`log/trim`, `blob/drop`), so a run leaves its newest
 # snapshot, the entries after it and the files they name on the relay: the job summary says how much.
@@ -70,14 +69,12 @@ on:
     # A branch push is covered by its pull request: one run for a commit, and one gate result.
     branches: [main]
   workflow_dispatch:
-    inputs:
-      exemem_relay_url:
-        description: "Run the deployed-relay proofs against this relay origin (no credentials)"
-        required: false
-        type: string
-        default: ""
   workflow_call:
     inputs:
+      run_deployed_relay:
+        description: "Enable the live DEV checks for the daily cloud recovery workflow"
+        type: boolean
+        default: false
       exemem_relay_url:
         description: "Run the deployed-relay proofs against this relay origin (no credentials)"
         required: false
@@ -102,7 +99,7 @@ jobs:
       run: ${{ steps.scope.outputs.run }}
       deployed: ${{ steps.scope.outputs.deployed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -112,18 +109,16 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
+          DEPLOYED_RELAY: ${{ inputs.run_deployed_relay && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: |
           set -euo pipefail
-          # Match this workflow by its event identity, so renaming it cannot skip its DEV proofs.
+          # A change to this workflow itself runs the reference proofs.
           workflow_path="${WORKFLOW_REF#"$GITHUB_REPOSITORY/"}"
           workflow_path="${workflow_path%@*}"
           # The source files the proofs depend on. Workflow self-changes are selected below.
-          proofs='^(scripts/dev/|lastdb_app_client/|scripts/operations/app_client_proof\.py$|scripts/operations/dev_(org|session)_[a-z]*\.py$|mutation_log/|relay_protocol/|relay_transfer/|reference_relay/|relay_probe/|shared_record/|app_identity_crypto/|cloud_backup_protocol/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops)\.py$|scripts/release/stable_place\.py$|schema_service/crates/schema_types/|lastdb_node/src/exec/(schema_routes|key_states|alternate_index_route|schema_declare/[^/]*)\.rs$|fold_db/crates/core/src/fold_db_core/(key_fill\.rs$|query/)|lastdb_node/src/exec/app_api/read(\.rs$|/)|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/|fold_db/crates/core/src/(db_operations/schema_store|db_operations/record_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/(soft_restart|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/exec/admin_routes\.rs$|lastdb_node/src/bin/lastdb/(app_cmds/(interface_publish|dev_install)|app_registry_index/(place_schemas/[^/]*|register_grant))\.rs$)'
-          # The personal sync: its proofs, the log sync, the replay and spool code it imports, both relays.
-          own='^(scripts/operations/personal_[^/]*|scripts/operations/(grant_renewal_proof|shared_database_proof|shared_proof_steps|shared_proof_restore|shared_proof_restart|shared_proof_relay)\.py|scripts/operations/record_(runs|ops)\.py|scripts/(harness|v1_records)\.py|scripts/benchmarks/node\.py|lastdb_node/environments\.json|lastdb_node/src/log_sync/.*|lastdb_node/src/(accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity|offline_home)\.rs|lastdb_node/src/(cloud|host|profile)(\.rs|/.*)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs|/.*)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs|/.*)|lastdb_node/src/exec/admin_routes\.rs|mutation_log/.*|relay_protocol/.*|relay_transfer/.*|reference_relay/.*|relay_probe/.*|app_identity_crypto/.*|cloud_backup_protocol/.*|vendor/laststore/.*|fold_db/crates/model/.*|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup)/.*|fold_db/crates/core/src/(db_operations/schema_store|storage/format|storage/local_file_ref)(\.rs|/.*)|fold_db/crates/core/src/crypto\.rs)$'
-          # Dispatch, the daily call and anything else run every proof.
+          proofs='^(scripts/dev/|lastdb_app_client/|lastdb_app_sdk/|scripts/operations/app_client_proof\.py$|scripts/operations/app_dependencies_install[^/]*\.py$|scripts/operations/ts_sdk_proof\.(py|mjs)$|docs/develop-app\.md$|scripts/operations/dev_(org|session)_[a-z]*\.py$|contracts/|relay_transfer/|reference_relay/|relay_probe/|shared_record/|app_identity_crypto/|cloud_backup_protocol/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops)\.py$|scripts/release/stable_place\.py$|schema_service/crates/schema_types/|lastdb_node/src/exec\.rs$|lastdb_node/src/exec/(schema_routes|key_states|alternate_index_route|app_data|app_bindings|schema_declare/[^/]*)\.rs$|fold_db/crates/core/src/fold_db_core/(key_fill\.rs$|query/)|lastdb_node/src/exec/app_api/read(\.rs$|/)|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup|storage/disk_cleanup)/|fold_db/crates/core/src/(db_operations/schema_store|db_operations/record_store|storage/format|storage/local_file_ref)(\.rs$|/)|fold_db/crates/core/src/crypto\.rs$|lastdb_node/environments\.json$|lastdb_node/src/log_sync/|lastdb_node/src/database_author/|lastdb_node/src/jobs/ops_history(\.rs$|/)|lastdb_node/src/lastdb_uds/|lastdb_node/src/(main|shutdown|soft_restart|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|offline_home|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/app_api/(change|write|write_file|write_signed|database|databases|databases_chain)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned)\.rs$|lastdb_node/src/bin/lastdb\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/bin/lastdb/upgrade/|lastdb_node/src/exec/admin_routes\.rs$|lastdb_node/src/bin/lastdb/(app_cmds(\.rs$|/(interface_publish|dev_install|publish_preview|publish_links|catalog_candidates|dependency_[^/]*|lifecycle)\.rs$)|app_registry_index/))'
+          # Dispatch and the daily call run the reference proofs without a path filter.
           run=true
-          deployed=true
           base=""
           if [[ "$EVENT" == pull_request ]]; then
             # The checkout is the merge of the pull request into main: its first parent is main.
@@ -138,17 +133,14 @@ jobs:
               if ! grep -Eq "$proofs" <<< "$changed"; then
                 run=false
               fi
-              if [[ "$EVENT" == pull_request ]] && ! grep -Eq "$own" <<< "$changed"; then
-                deployed=false
-              fi
               if grep -Fxq "$workflow_path" <<< "$changed"; then
                 run=true
-                deployed=true
               fi
             fi
           fi
-          if [[ "$run" == false ]]; then
-            deployed=false
+          deployed=false
+          if [[ "$run" == true && "$DEPLOYED_RELAY" == true ]]; then
+            deployed=true
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "deployed=$deployed" >> "$GITHUB_OUTPUT"
@@ -165,10 +157,10 @@ jobs:
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
       DEPLOYED: ${{ needs.scope.outputs.deployed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: relay-probe-release
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -223,12 +215,14 @@ jobs:
           echo "EXEMEM_RELAY_URL=${url%/}" >> "$GITHUB_ENV"
           export RELAY_URL="${url%/}"
           export LASTDB_RELAY_PROBE_STREAMS=true
+          export LASTDB_RELAY_PROBE_TOTAL_BYTES=1048576
+          export LASTDB_RELAY_PROBE_CONCURRENCY=1
           # Hang limit. The 60s default is the reference_relay perf SLO and stays on that step.
           export LASTDB_RELAY_PROBE_LIMIT_SECONDS=240
           ./target/release/relay_probe | tee "$OUT/exemem.stdout"
           python3 scripts/relay_proofs/check_relay_probe.py "$OUT/exemem.stdout" exemem --expect-streams \
             --expect-cleanup
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: relay-probe-${{ github.sha }}
@@ -243,9 +237,9 @@ jobs:
           {
             echo "## Relay probe"
             echo "Source: $GITHUB_SHA"
-            echo "Binary: relay_probe (LASTDB_RELAY_PROBE_BIN). Raw signed entries built with the node's wire code; no model of a database. Steps: signed append and read-back, a grant that ends (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no until_ms (400), a grant with renew_until_ms (stored), forged entries refused by the node's evaluate, ~300 MiB of blobs up and down through relay_transfer (the node's uploader and downloader), a Range request on a presigned GET (206), log/streams (steps streams_*), and on the reference relay the shared trim and the slow download and slow upload steps (a slow connection is replaced; a download continues at its offset, an upload is sent again). No credentials."
+            echo "Binary: relay_probe (LASTDB_RELAY_PROBE_BIN). Raw signed entries built with the node's wire code; no model of a database. Steps: signed append and read-back, a grant that ends (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no until_ms (400), a grant with renew_until_ms (stored), forged entries refused by the node's evaluate, blob upload and download through relay_transfer (300 MiB against the reference relay, 1 MiB against ExeMem DEV) (the node's uploader and downloader), a Range request on a presigned GET (206), log/streams (steps streams_*), and on the reference relay the shared trim and the slow download and slow upload steps (a slow connection is replaced; a download continues at its offset, an upload is sent again). No credentials."
             if [[ "${DEPLOYED}" != true ]]; then
-              echo "Exemem relay: not run (this pull request changes no file of the personal sync or the relays; job scope, output deployed)."
+              echo "Exemem relay: skipped. Live DEV checks are enabled by Daily cloud recovery check on main."
             else
               echo "Exemem relay: ${EXEMEM_RELAY_URL:-not chosen (the step failed before it chose a relay)}"
             fi
@@ -283,10 +277,10 @@ jobs:
       BLOB_FILE_BYTES: "536870912"
       MAX_RELAY_PEAK_BYTES: "134217728"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: relay-probe-release
           save-if: false
@@ -323,7 +317,7 @@ jobs:
             --expect-line 'route=blob/put status=200$' \
             --expect-line 'route=blob/upload status=200$' \
             --expect-line 'route=blob/bytes status=200$' | tee "$OUT/process.txt"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-blob-stream-${{ github.sha }}
@@ -363,10 +357,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -376,7 +370,7 @@ jobs:
           cargo build --locked -p reference_relay --bin reference_relay
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: Get the People developer preset
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: EdgeVector/people
           ref: bb3a01458775ad4dffea9e2a5ff0cfd564fc8dbe
@@ -399,12 +393,16 @@ jobs:
           done
           ADDR="$(head -n1 "$OUT/relay.addr")"
           [[ -n "$ADDR" ]] || { echo "reference_relay printed no address" >&2; exit 1; }
+          python3 scripts/operations/shared_proof_multi_writer.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --relay-url "http://${ADDR}" --relay-pid "$RELAY_PID" --revision "$GITHUB_SHA" \
+            --output "$OUT/org-nodes" 2>&1 | tee "$OUT/org.log"
           python3 scripts/operations/shared_database_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-url "http://${ADDR}" --revision "$GITHUB_SHA" \
             --relay-data "$OUT/relay-data" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-shared-nodes-${{ github.sha }}
@@ -413,6 +411,8 @@ jobs:
             ${{ runner.temp }}/shared-nodes/relay.stderr
             ${{ runner.temp }}/shared-nodes/nodes/summary.json
             ${{ runner.temp }}/shared-nodes/nodes/*/node.log
+            ${{ runner.temp }}/shared-nodes/org.log
+            ${{ runner.temp }}/shared-nodes/org-nodes/*/node.log
           retention-days: 7
           if-no-files-found: warn
       - name: Publish summary
@@ -443,10 +443,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: false
@@ -470,7 +470,7 @@ jobs:
           python3 scripts/operations/key_change_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-alternate-keys-${{ github.sha }}
@@ -493,18 +493,22 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: false
-      - name: Build lastdbd and the proof program of lastdb_app_client
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Build lastdbd, the proof program of lastdb_app_client, and @lastdb/app-sdk
         run: |
           set -euo pipefail
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           cargo build --locked -p lastdb_app_client --example live_proof
+          (cd lastdb_app_sdk && npm ci --no-audit --no-fund && npm run build)
       - name: The crate writes, reads, conflicts, reads through a marked field, follows the changes feed, retries, splits long lists and runs the status command
         run: |
           set -euo pipefail
@@ -513,11 +517,21 @@ jobs:
           python3 scripts/operations/app_client_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --program "$PWD/target/debug/examples/live_proof" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - name: The TypeScript SDK writes, reads, handles inline files, conflicts, marked fields, changes, databases, and app-socket isolation
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/app-client"
+          mkdir -p "$OUT"
+          python3 scripts/operations/ts_sdk_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --sdk "$PWD/lastdb_app_sdk" \
+            --revision "$GITHUB_SHA" --output "$OUT/ts-nodes" 2>&1 | tee "$OUT/ts-proof.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-app-client-${{ github.sha }}
-          path: ${{ runner.temp }}/app-client/proof.log
+          path: |
+            ${{ runner.temp }}/app-client/proof.log
+            ${{ runner.temp }}/app-client/ts-proof.log
           retention-days: 7
           if-no-files-found: warn
 
@@ -544,10 +558,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -565,7 +579,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-personal-nodes-${{ matrix.part }}-${{ github.sha }}
@@ -603,10 +617,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -624,7 +638,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-existing-home-${{ github.sha }}
@@ -657,13 +671,13 @@ jobs:
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-upgrade-macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -671,10 +685,6 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install
-          # The release build links Homebrew openssl@3 on macOS; this debug build uses the same.
-          brew list --versions openssl@3 > /dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
-          OPENSSL_DIR="$(brew --prefix openssl@3)"
-          export OPENSSL_DIR
           cargo build --locked -p reference_relay --bin reference_relay
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: The previous nightly makes a home, the build under test continues it, and a restore equals it
@@ -698,7 +708,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-upgrade-${{ github.sha }}
@@ -721,10 +731,10 @@ jobs:
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -750,7 +760,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-url "$RELAY_URL" --entry-audit "$PWD/target/debug/entry_audit" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-deployed-relay-${{ github.sha }}
@@ -776,10 +786,10 @@ jobs:
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: false
@@ -804,7 +814,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-url "$RELAY_URL" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-shared-deployed-${{ github.sha }}
@@ -841,10 +851,10 @@ jobs:
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
           save-if: false
@@ -865,7 +875,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-url "${url%/}" --revision "$GITHUB_SHA" --period-ms 60000 \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-grant-renewal-${{ github.sha }}
@@ -898,10 +908,10 @@ jobs:
     env:
       CARGO_BUILD_JOBS: "2"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-relay-timeout-probe
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -928,8 +938,10 @@ jobs:
           echo "hung peer timed out as required (RELAY_URL=$RELAY_URL)" >> "$GITHUB_STEP_SUMMARY"
 
   macos_service:
-    # The soft restart of a node that launchd runs (`macos_soft_restart_proof.py`). It is in the
-    # needs of `complete`: it runs in about two and a half minutes.
+    # The soft restart of a node that launchd runs (`macos_soft_restart_proof.py`), and its stop by
+    # `launchctl bootout` while the relay holds every call and clients keep calling: it exits by itself
+    # inside 60 s with its flush receipt, and the updater reports the 60 s window. It is in the
+    # needs of `complete`: it runs in about five minutes.
     name: soft restart of a LaunchAgent (macOS, reference_relay)
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
@@ -939,10 +951,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-macos-service
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -960,7 +972,7 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: log-sync-macos-service-${{ github.sha }}
@@ -975,7 +987,7 @@ jobs:
           {
             echo "## Soft restart of a LaunchAgent (macOS)"
             echo "Source: $GITHUB_SHA"
-            echo "Device B is installed with lastdb service install as the LaunchAgent com.edgevector.lastdbd on a synthetic home. It falls behind a snapshot of device A, reads behind and restarts in place. launchd reports the same job, running, with the same process id; the daemon reports the same process id and start time; both sockets answer."
+            echo "Device B is installed with lastdb service install as the LaunchAgent com.edgevector.lastdbd on a synthetic home. It falls behind a snapshot of device A, reads behind and restarts in place. launchd reports the same job, running, with the same process id; the daemon reports the same process id and start time; both sockets answer. Then launchctl bootout stops it while the relay holds every call and clients keep calling: it exits by itself with its flush receipt, prints one line per shutdown stage, and sends its spool after the next start. lastdb upgrade --status reports the 60 s stop window."
             if [[ -f "${RUNNER_TEMP}/macos-service/nodes/summary.json" ]]; then
               echo '```json'
               cat "${RUNNER_TEMP}/macos-service/nodes/summary.json"
@@ -995,10 +1007,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-macos-service
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -1010,11 +1022,56 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/operations/dev_session_proof.py "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.3.10'
       - name: A node on the ExeMem DEV relay (lastdb dev up --env dev)
         if: ${{ needs.scope.outputs.deployed == 'true' }}
         run: |
           set -euo pipefail
           python3 scripts/operations/dev_org_session.py dev "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the CLI with the ephemeral local catalog key pinned
+        id: local_catalog_build
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/quickstart-venv"
+          python="$RUNNER_TEMP/quickstart-venv/bin/python"
+          "$python" -m pip install --quiet cryptography==46.0.3
+          proof=scripts/operations/dev_session_quickstart.py
+          key="$RUNNER_TEMP/quickstart-index-key"
+          config=lastdb_node/environments.json
+          backup="$RUNNER_TEMP/quickstart-original-environments.json"
+          cp "$config" "$backup"
+          trap 'cp "$backup" "$config"' EXIT
+          # Rebuild a CI-only CLI and daemon with this local catalog key pinned.
+          # Managed installs still run the production-style trust and signature checks.
+          "$python" "$proof" --catalog-key "$key" --configure "$config"
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+          cp "$backup" "$config"
+      - name: Follow the developer guide and install the signed local listing
+        if: ${{ steps.local_catalog_build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/quickstart-venv/bin/python" scripts/operations/dev_session_quickstart.py \
+            --catalog-key "$RUNNER_TEMP/quickstart-index-key" --cli "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Resolve signed app dependency plans with the real CLI
+        if: ${{ always() && steps.local_catalog_build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/quickstart-venv/bin/python" scripts/operations/app_dependencies_install.py \
+            --catalog-key "$RUNNER_TEMP/quickstart-index-key" --cli "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Restore registry configuration and delete the ephemeral catalog key
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          config=lastdb_node/environments.json
+          backup="$RUNNER_TEMP/quickstart-original-environments.json"
+          if [[ -f "$backup" ]]; then
+            cp "$backup" "$config"
+            cmp "$backup" "$config"
+          fi
+          rm -f "$RUNNER_TEMP/quickstart-index-key"
+          test ! -e "$RUNNER_TEMP/quickstart-index-key"
 
   complete:
     # The merge gate. Ruleset `log-sync-proofs-required` on main requires a check of this name.

@@ -177,8 +177,8 @@ impl PackRuntime {
     }
 
     fn save_cleanup(&self, status: &NativeCleanupStatus) -> StorageResult<()> {
-        let bytes =
-            serde_json::to_vec(status).map_err(|_| StorageError::invalid("cleanup encode"))?;
+        let bytes = serde_json::to_vec(&status.to_disk())
+            .map_err(|_| StorageError::invalid("cleanup encode"))?;
         let path = self.physical.home.path();
         let _space =
             reserve_space(path, &self.space_policy, bytes.len() as u64 + 4096).map_err(map)?;

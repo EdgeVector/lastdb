@@ -13,9 +13,9 @@ use lastdb_model::record_value::MAX_RECORD_BYTES;
 
 type Res<T = ()> = Result<T, SchemaError>;
 
-const PREFIX: &str = "signed-log:";
+const PREFIX: &str = disk_format::kv::SIGNED_LOG_PREFIX;
 /// The longest key a caller may give, in bytes.
-const MAX_KEY_BYTES: usize = 512;
+const MAX_KEY_BYTES: usize = disk_format::kv::SIGNED_LOG_MAX_KEY_BYTES;
 /// The most rows one page of [`Metadata::signed_log_rows`] returns.
 pub const SIGNED_LOG_PAGE_MAX: usize = 1000;
 

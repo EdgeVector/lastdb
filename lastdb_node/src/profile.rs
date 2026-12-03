@@ -3,7 +3,7 @@
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
-pub const IDENTITY_KEY_FILE: &str = "identity.key";
+pub const IDENTITY_KEY_FILE: &str = disk_format::layout::IDENTITY_KEY_FILE;
 
 pub fn user_hash_from_pubkey(pubkey_b64: &str) -> Result<String, String> {
     let raw = base64::engine::general_purpose::STANDARD
@@ -52,7 +52,7 @@ pub mod private_fs {
             Err(error) => return Err(error),
         };
         if !metadata.is_file()
-            || (require_private_mode && metadata.permissions().mode() & 0o022 != 0)
+            || (require_private_mode && metadata.permissions().mode() & 0o077 != 0)
             || metadata.len() > limit as u64
         {
             return Err(io::Error::new(
@@ -249,22 +249,39 @@ pub mod endpoints {
         pub fn explicit_from_env() -> Option<Self> {
             *EXPLICIT_ENV.get_or_init(|| {
                 let non_empty = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-                let Some(raw) = non_empty("LASTDB_ENV")
-                    .or_else(|| non_empty("ENVIRONMENT"))
-                    .or_else(|| non_empty("EXEMEM_ENV"))
-                else {
+                let Some(raw) = non_empty("LASTDB_ENV").or_else(|| non_empty("EXEMEM_ENV")) else {
                     tracing::info!(
-                        "LASTDB_ENV/ENVIRONMENT/EXEMEM_ENV not set; using pinned home env or build default ({})",
+                        "LASTDB_ENV/EXEMEM_ENV not set; using pinned home env or build default ({})",
                         Self::build_default()
                     );
                     return None;
                 };
-                Some(Self::try_from_str(raw.trim()).unwrap_or_else(|_| {
+                if let Ok(env) = Self::try_from_str(raw.trim()) {
+                    Some(env)
+                } else {
                     tracing::error!(
-                        "LASTDB_ENV/ENVIRONMENT/EXEMEM_ENV has unknown value '{raw}', defaulting to dev"
+                        "LASTDB_ENV/EXEMEM_ENV has an unrecognized value; ignoring override"
                     );
-                    Self::Dev
-                }))
+                    None
+                }
+            })
+        }
+
+        /// Release-list environment for `lastdb upgrade` and `lastdb service`. Reads only
+        /// `LASTDB_ENV` (never generic `ENVIRONMENT`, `EXEMEM_ENV`, or the home cloud env)
+        /// and fails closed on any unrecognized value instead of falling back to `dev`.
+        pub fn for_upgrade() -> Result<Self, String> {
+            let Some(raw) = std::env::var("LASTDB_ENV")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+            else {
+                return Ok(Self::Prod);
+            };
+            Self::try_from_str(raw.trim()).map_err(|_| {
+                format!(
+                    "LASTDB_ENV has unrecognized value '{}'; expected 'prod' or 'dev'",
+                    raw.trim()
+                )
             })
         }
 

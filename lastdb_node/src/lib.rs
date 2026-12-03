@@ -20,6 +20,7 @@ pub mod prepare_stop;
 pub mod profile;
 pub mod share_invitation;
 pub(crate) mod share_link;
+pub mod shutdown;
 pub mod snapshot_move;
 pub mod soft_restart;
 pub mod version;

@@ -49,7 +49,10 @@ use crate::owner_seal::OwnerOpener;
 
 /// Renew the grants that are due, then decide every proposal in the inbox of the
 /// shared database `ctx` names. The caller holds the turn lock of the database.
-pub(super) async fn moderate(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<(), String> {
+pub(super) async fn moderate(
+    ctx: &Ctx<'_>,
+    streams: &[RelayStream],
+) -> Result<Option<u64>, String> {
     let renewed = Box::pin(super::chain_renewal::renew_owned(
         ctx.host,
         &ctx.store,
@@ -231,7 +234,6 @@ fn about_the_proposal(error: &SchemaError) -> bool {
     matches!(
         error,
         SchemaError::NotFound(_)
-            | SchemaError::Blocked(_)
             | SchemaError::InvalidField(_)
             | SchemaError::InvalidData(_)
             | SchemaError::CasConflict { .. }

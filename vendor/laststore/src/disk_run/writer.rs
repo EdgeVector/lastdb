@@ -16,10 +16,11 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
 
-const BLOCK_BYTES: usize = 16 * 1024;
-const INDEX_BYTES: usize = 16 * 1024;
-const BLOOM_BITS_PER_KEY: u32 = 10;
+const BLOCK_BYTES: usize = disk_format::binary::RUN_BLOCK_BYTES;
+const INDEX_BYTES: usize = disk_format::binary::RUN_INDEX_BYTES;
+const BLOOM_BITS_PER_KEY: u32 = disk_format::binary::BLOOM_BITS_PER_KEY as u32;
 const PUBLICATION_BYTES: u64 = 4096;
 const OUTPUT_CHUNK_BYTES: u64 = 1 << 20;
 
@@ -129,7 +130,7 @@ pub(crate) struct RunWriter {
     dir: PathBuf,
     tmp_path: PathBuf,
     file: File,
-    key: [u8; 32],
+    key: Zeroizing<[u8; 32]>,
     space: Option<MergeSpace>,
     pub(crate) meta: RunMeta,
     bytes_written: u64,
@@ -158,7 +159,7 @@ impl RunWriter {
             dir: dir.to_path_buf(),
             tmp_path,
             file,
-            key: *key,
+            key: Zeroizing::new(*key),
             space: space.cloned(),
             meta: RunMeta {
                 id,
@@ -339,6 +340,8 @@ impl RunWriter {
 
 impl Drop for RunWriter {
     fn drop(&mut self) {
+        self.block_buf.zeroize();
+        self.block_first_key.zeroize();
         if !self.committed {
             let _ = fs::remove_file(&self.tmp_path);
         }

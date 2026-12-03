@@ -1,181 +1,191 @@
-//! Signed registry interface lists and listing shape checks.
-
-use std::collections::HashSet;
-
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine as _;
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
-use crate::access::Access;
+//! Authenticate and validate canonical signed registry wire declarations.
 use crate::{
-    canonicalize, verify, verify_signed_bytes, IndexSignature, VerifyingKey, LIST_CHANNELS,
-    MAX_LIST_BYTES, SIGNATURE_LEN,
+    canonicalize, verify, verify_signed_bytes, DependencyDeclaration, DependencyRequirements,
+    IndexSignature, VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
 };
-
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+pub use exemem_cloud_api::registry::{
+    VersionedInterfaceListDoc as InterfaceList, VersionedInterfaceListEntry as ListEntry,
+};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
 const MAX_LIST_APPS: usize = 500;
-
-/// Largest `dependencies` list a listing or manifest may declare.
+/// Largest dependency declaration accepted by a publisher or reader.
 pub const MAX_DEPENDENCIES: usize = 256;
 
-/// One publisher's signed statement. The registry adds the owner and listing state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ListEntry {
-    /// The app id: a lowercase path segment, see [`valid_app_id`].
-    pub app_id: String,
-    /// The channel this entry is listed on.
-    pub channel: String,
-    /// The publisher's version label for this app commit.
-    pub app_version: String,
-    /// Public GitHub checkout URL, see [`valid_source`].
-    pub source: String,
-    /// Full lowercase git commit of the app source.
-    pub sha: String,
-    /// The app API version this entry is filed under.
-    pub api_version: u32,
-    /// The node build the publisher proved this commit with.
-    pub lastdb_build: String,
-    /// The outbox format version the app reads, when it reads the outbox.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub outbox_format_version: Option<u32>,
-    /// The registry account that owns this app id.
-    pub publisher_account: String,
-    /// Base64 Ed25519 public key of the publisher.
-    pub publisher_key: String,
-    /// Base64 Ed25519 signature over the entry's canonical signed fields.
-    pub publisher_sig: String,
-    /// Listing state. A valid list carries only `listed` entries.
-    pub status: String,
-    /// RFC 3339 UTC time of the publish.
-    pub published_at: String,
-    /// `public` (the default when absent) or `private`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audience: Option<String>,
-    /// The LastDB access the app declares. Absent when the listing declares none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub access: Option<Access>,
-    /// App ids this listing depends on. Absent on older listings that predate the field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependencies: Option<Vec<String>>,
+fn entry_signed_fields(entry: &ListEntry) -> Value {
+    let mut fields = json!({
+        "app_id": entry.app_id, "channel": entry.channel, "app_version": entry.app_version,
+        "source": entry.source, "sha": entry.sha, "api_version": entry.api_version,
+        "lastdb_build": entry.lastdb_build,
+    });
+    if let Some(version) = entry.outbox_format_version {
+        fields["outbox_format_version"] = json!(version);
+    }
+    if let Some(audience) = &entry.audience {
+        fields["audience"] = json!(audience);
+    }
+    if let Some(access) = &entry.access {
+        fields["access"] = json!(access);
+    }
+    if let Some(dependencies) = &entry.dependencies {
+        fields["dependencies"] = json!(dependencies);
+    }
+    if let Some(indexers) = &entry.indexers {
+        fields["indexers"] = json!(indexers);
+    }
+    if let Some(indexer) = entry.indexer {
+        fields["indexer"] = json!(indexer);
+    }
+    fields
 }
 
-impl ListEntry {
-    fn signed_fields(&self) -> Value {
-        let mut fields = json!({
-            "app_id": self.app_id, "channel": self.channel, "app_version": self.app_version,
-            "source": self.source, "sha": self.sha, "api_version": self.api_version,
-            "lastdb_build": self.lastdb_build,
-        });
-        if let Some(version) = self.outbox_format_version {
-            fields["outbox_format_version"] = json!(version);
-        }
-        if let Some(audience) = &self.audience {
-            fields["audience"] = json!(audience);
-        }
-        if let Some(access) = &self.access {
-            fields["access"] = json!(access);
-        }
-        if let Some(dependencies) = &self.dependencies {
-            fields["dependencies"] = json!(dependencies);
-        }
-        fields
+fn verify_entry(entry: &ListEntry) -> Result<(), String> {
+    let key = crate::verifying_key_from_base64(&entry.publisher_key)
+        .map_err(|e| format!("invalid publisher key for {}: {e}", entry.app_id))?;
+    let raw = BASE64
+        .decode(&entry.publisher_sig)
+        .map_err(|e| e.to_string())?;
+    let signature: [u8; SIGNATURE_LEN] = raw
+        .try_into()
+        .map_err(|_| "publisher signature must be 64 bytes")?;
+    let bytes = canonicalize(&entry_signed_fields(entry)).map_err(|e| e.to_string())?;
+    verify(&key, &signature, &bytes)
+        .map_err(|_| format!("publisher signature does not verify for {}", entry.app_id))
+}
+/// Authenticate exact list bytes, then validate every publisher statement and dependency.
+pub fn load_interface_list(
+    bytes: &[u8],
+    signature_bytes: &[u8],
+    trust: &VerifyingKey,
+    channel: &str,
+    api_version: u32,
+) -> Result<InterfaceList, String> {
+    if bytes.len() > MAX_LIST_BYTES {
+        return Err("registry list exceeds 2 MiB".into());
     }
-
-    fn verify(&self) -> Result<(), String> {
-        let key = crate::verifying_key_from_base64(&self.publisher_key)
-            .map_err(|e| format!("invalid publisher key for {}: {e}", self.app_id))?;
-        let raw = BASE64
-            .decode(&self.publisher_sig)
-            .map_err(|e| e.to_string())?;
-        let signature: [u8; SIGNATURE_LEN] = raw
-            .try_into()
-            .map_err(|_| "publisher signature must be 64 bytes")?;
-        let bytes = canonicalize(&self.signed_fields()).map_err(|e| e.to_string())?;
-        verify(&key, &signature, &bytes)
-            .map_err(|_| format!("publisher signature does not verify for {}", self.app_id))
-    }
+    let signature: IndexSignature =
+        serde_json::from_slice(signature_bytes).map_err(|e| e.to_string())?;
+    verify_signed_bytes(trust, bytes, &signature)?;
+    let list: InterfaceList =
+        serde_json::from_slice(bytes).map_err(|e| format!("invalid registry list: {e}"))?;
+    validate_interface_list(&list, channel, api_version)?;
+    Ok(list)
 }
 
-/// The only install input for one channel and app API version.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InterfaceList {
-    /// List grammar version. Only `1` is accepted.
-    pub list_version: u32,
-    /// The channel this list covers.
-    pub channel: String,
-    /// The app API version this list covers.
-    pub api_version: u32,
-    /// RFC 3339 UTC time the registry generated the list.
-    pub generated_at: String,
-    /// Monotonic sequence number. A reader refuses a rollback.
-    pub seq: u64,
-    /// The listed apps, one entry per app id.
-    pub apps: Vec<ListEntry>,
-}
-
-impl InterfaceList {
-    /// Authenticate the exact bytes before interpreting any listing.
-    pub fn load(
-        bytes: &[u8],
-        signature_bytes: &[u8],
-        trust: &VerifyingKey,
-        channel: &str,
-        api_version: u32,
-    ) -> Result<Self, String> {
-        if bytes.len() > MAX_LIST_BYTES {
-            return Err("registry list exceeds 2 MiB".into());
-        }
-        let signature: IndexSignature =
-            serde_json::from_slice(signature_bytes).map_err(|e| e.to_string())?;
-        verify_signed_bytes(trust, bytes, &signature)?;
-        let list: Self =
-            serde_json::from_slice(bytes).map_err(|e| format!("invalid registry list: {e}"))?;
-        list.validate(channel, api_version)?;
-        Ok(list)
+fn validate_interface_list(
+    list: &InterfaceList,
+    channel: &str,
+    api_version: u32,
+) -> Result<(), String> {
+    if !matches!(
+        list.list_version,
+        exemem_cloud_api::registry::INTERFACE_LIST_VERSION
+            | exemem_cloud_api::registry::INTERFACE_RELEASE_LIST_VERSION
+    ) || list.channel != channel
+        || list.api_version != api_version
+        || api_version == 0
+    {
+        return Err(
+            "registry list does not match the requested channel and app API version".into(),
+        );
     }
-
-    fn validate(&self, channel: &str, api_version: u32) -> Result<(), String> {
-        if self.list_version != 1
-            || self.channel != channel
-            || self.api_version != api_version
-            || api_version == 0
+    if list
+        .environment
+        .as_deref()
+        .is_some_and(|env| env != "prod" && env != "dev")
+    {
+        return Err("registry list names an unrecognized environment".into());
+    }
+    if list.apps.len() > MAX_LIST_APPS || list.releases.len() > 4096 {
+        return Err("registry list exceeds 500 apps".into());
+    }
+    if list.list_version == 1 && !list.releases.is_empty() {
+        return Err("release history requires registry list version 2".into());
+    }
+    let mut seen = HashSet::new();
+    for entry in &list.apps {
+        if !seen.insert(&entry.app_id) {
+            return Err("registry list has an invalid or duplicate app entry".into());
+        }
+        validate_entry(list, entry, channel, api_version)?;
+    }
+    let mut releases = HashSet::new();
+    let mut identities = BTreeMap::new();
+    for entry in list.apps.iter().chain(&list.releases) {
+        if !seen.contains(&entry.app_id) {
+            return Err("release history names an unlisted app".into());
+        }
+        validate_entry(list, entry, channel, api_version)?;
+        if entry
+            .dependencies
+            .as_ref()
+            .is_some_and(crate::Dependencies::is_versioned)
         {
-            return Err(
-                "registry list does not match the requested channel and app API version".into(),
-            );
-        }
-        if self.apps.len() > MAX_LIST_APPS {
-            return Err("registry list exceeds 500 apps".into());
-        }
-        let mut seen = HashSet::new();
-        for entry in &self.apps {
-            if entry.channel != channel
-                || entry.api_version != api_version
-                || entry.status != "listed"
-                || !valid_app_id(&entry.app_id)
-                || !seen.insert(&entry.app_id)
-                || !valid_sha(&entry.sha)
-                || !valid_source(&entry.source)
-                || entry.outbox_format_version == Some(0)
-                || entry.publisher_account.is_empty()
-                || entry
-                    .audience
-                    .as_deref()
-                    .is_some_and(|v| v != "public" && v != "private")
-                || entry.access.as_ref().is_some_and(|a| !a.well_formed())
-                || entry
-                    .dependencies
-                    .as_ref()
-                    .is_some_and(|deps| !valid_dependencies(&entry.app_id, deps))
+            let key = (&entry.app_id, &entry.app_version);
+            let identity = (&entry.source, &entry.sha, &entry.publisher_key);
+            if identities
+                .insert(key, identity)
+                .is_some_and(|old| old != identity)
             {
-                return Err("registry list has an invalid or duplicate app entry".into());
+                return Err(
+                    "one app version names different source or publisher identities".into(),
+                );
             }
-            entry.verify()?;
         }
-        Ok(())
     }
+    for entry in &list.releases {
+        if !releases.insert((&entry.app_id, &entry.app_version)) {
+            return Err("registry release history contains duplicate versions".into());
+        }
+    }
+    Ok(())
 }
 
+fn validate_entry(
+    list: &InterfaceList,
+    entry: &ListEntry,
+    channel: &str,
+    api: u32,
+) -> Result<(), String> {
+    if entry.channel != channel
+        || entry.api_version != api
+        || entry.status != "listed"
+        || !valid_app_id(&entry.app_id)
+        || !valid_sha(&entry.sha)
+        || !valid_source(&entry.source)
+        || entry.outbox_format_version == Some(0)
+        || entry.publisher_account.is_empty()
+        || entry
+            .audience
+            .as_deref()
+            .is_some_and(|v| v != "public" && v != "private")
+        || entry
+            .access
+            .as_ref()
+            .is_some_and(|a| !crate::access_well_formed(a))
+    {
+        return Err("registry list has an invalid app entry".into());
+    }
+    entry.dependency_requirements()?;
+    if entry.indexer == Some(false)
+        || entry
+            .indexers
+            .as_ref()
+            .is_some_and(|ids| !valid_dependencies(&entry.app_id, ids))
+    {
+        return Err("invalid signed indexer declaration".into());
+    }
+    if list.list_version == 1
+        && entry
+            .dependencies
+            .as_ref()
+            .is_some_and(crate::Dependencies::is_versioned)
+    {
+        return Err("versioned dependencies require registry list version 2".into());
+    }
+    verify_entry(entry)
+}
 /// Shape check for a listing or manifest `dependencies` array.
 #[must_use]
 pub fn valid_dependencies(app_id: &str, dependencies: &[String]) -> bool {

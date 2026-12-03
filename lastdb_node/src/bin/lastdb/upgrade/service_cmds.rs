@@ -33,7 +33,9 @@ pub(crate) fn run_service(
             };
             let json = matches!(
                 command,
-                ServiceCommand::Install { json: true } | ServiceCommand::Adopt { json: true, .. }
+                ServiceCommand::Install { json: true }
+                    | ServiceCommand::Adopt { json: true, .. }
+                    | ServiceCommand::Restart { json: true }
             );
             return emit(json, &busy);
         }
@@ -46,6 +48,7 @@ pub(crate) fn run_service(
             accept_backup_behind,
             json,
         } => (*json, adopt(&paths, label, *accept_backup_behind)),
+        ServiceCommand::Restart { json } => (*json, restart(&paths)),
     };
     emit(json, &outcome.unwrap_or_else(Outcome::refused))
 }
@@ -128,7 +131,11 @@ pub(super) fn install_update_check(home: &Path) -> Result<(), String> {
         &["--user", "daemon-reload"][..],
         &["--user", "enable", "--now", "lastdb-upgrade.timer"][..],
     ] {
-        let out = procs::run(Path::new("systemctl"), args, Duration::from_secs(60))?;
+        let out = procs::run(
+            Path::new("/usr/bin/systemctl"),
+            args,
+            Duration::from_secs(60),
+        )?;
         if !out.ok {
             return Err(format!(
                 "systemctl {}: {}",
@@ -165,16 +172,12 @@ pub(super) fn install(paths: &Paths) -> Result<Outcome, String> {
             paths.current().display()
         )));
     }
+    let env = Environment::for_upgrade()?;
     let staged = match stage::stage_pair(paths, &installer_dir()?, home) {
         Ok(staged) => staged,
         Err(e) => return Ok(map_stage(&e)),
     };
-    attach_release_record(
-        paths,
-        &staged,
-        Environment::from_env_or_prod(),
-        &cfg.channel,
-    );
+    attach_release_record(paths, &staged, env, &cfg.channel);
     atomic_symlink(
         &paths.current(),
         &PathBuf::from("programs").join(&staged.version),
@@ -268,16 +271,12 @@ fn adopt(paths: &Paths, label: &str, accept_behind: bool) -> Result<Outcome, Str
             "the running daemon reports a build that cannot name a folder.",
         ));
     }
+    let env = Environment::for_upgrade()?;
     let staged = match stage::stage_pair(paths, &installer_dir()?, home) {
         Ok(staged) => staged,
         Err(e) => return Ok(map_stage(&e)),
     };
-    attach_release_record(
-        paths,
-        &staged,
-        Environment::from_env_or_prod(),
-        &cfg.channel,
-    );
+    attach_release_record(paths, &staged, env, &cfg.channel);
     let outcome = Switch {
         paths,
         cfg: &cfg,
@@ -298,4 +297,64 @@ fn adopt(paths: &Paths, label: &str, accept_behind: bool) -> Result<Outcome, Str
     link_cli(home)?;
     install_update_check(home)?;
     Ok(outcome)
+}
+
+fn restart(paths: &Paths) -> Result<Outcome, String> {
+    let (cfg, _) = Config::load(paths)?;
+    let label = cfg
+        .service_label
+        .as_deref()
+        .unwrap_or(DEFAULT_LABEL)
+        .to_owned();
+    let definition = service::definition_path(&label)?;
+    if !definition.exists() {
+        return Ok(Outcome::refused(format!(
+            "no service {label} is installed at {}; run 'lastdb setup' or 'lastdb service install' first.",
+            definition.display()
+        )));
+    }
+    if let Err(e) = service::stop_time_ok(&label, cfg.stop_timeout_secs) {
+        return Ok(Outcome::refused(e));
+    }
+    let stop_wait = Duration::from_secs(service::stop_wait_secs(&label, cfg.stop_timeout_secs));
+    let old_pid = service::service_pid(&label)?;
+    if service::is_loaded(&label)? || old_pid.is_some() || daemon::health_ok(&paths.socket()) {
+        note(&format!("stopping {label}"));
+        let _ = service::stop(&label, stop_wait);
+        let socket = paths.socket();
+        if let Err(e) = poll(stop_wait, Duration::from_millis(200), || {
+            let pid_gone = old_pid.is_none_or(|pid| !procs::alive(pid));
+            if pid_gone && !daemon::health_ok(&socket) {
+                Ok(())
+            } else {
+                Err("the daemon did not exit within its stop window".to_owned())
+            }
+        }) {
+            return Ok(Outcome::needs_human(format!(
+                "stopping {label} failed: {e}. Inspect {}/logs.",
+                paths.home.display()
+            )));
+        }
+    }
+    note(&format!("starting {label}"));
+    if let Err(e) = service::start(&label) {
+        return Ok(Outcome::needs_human(format!(
+            "the service {label} stopped but did not start: {e}. Run '{}'.",
+            service::start_command(&label)
+        )));
+    }
+    if let Err(e) = wait_ready(paths) {
+        return Ok(Outcome::needs_human(format!(
+            "the service {label} started but {e}. See {}/logs.",
+            paths.home.display()
+        )));
+    }
+    Ok(Outcome {
+        code: 0,
+        result: "restarted",
+        message: format!(
+            "restarted {label}: lastdbd is serving {}.",
+            paths.home.display()
+        ),
+    })
 }

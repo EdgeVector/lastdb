@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 /// A sealed blob is the plaintext inside the envelope: version byte, nonce (12)
 /// and tag (16). The size the relay reports for a blob is the file size plus this.
-pub(crate) const ENVELOPE_OVERHEAD: u64 = 29;
+pub(crate) const ENVELOPE_OVERHEAD: u64 = disk_format::versions::ENVELOPE_OVERHEAD;
 
 /// The SHA-256 of `bytes`, as 64 lowercase hex characters.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

@@ -71,6 +71,17 @@ pub(super) fn check_expectation(
     Ok(())
 }
 
+const fn value_kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
 pub(super) fn validate_fields(
     schema: &Schema,
     record_fields: &HashMap<String, Value>,
@@ -88,7 +99,7 @@ pub(super) fn validate_fields(
             return Err(SchemaError::InvalidData(format!(
                 "Type error in field '{field}' of schema '{}': {type_err}. Expected {field_type}, got {}",
                 schema.name,
-                serde_json::to_string(value).unwrap_or_else(|_| "?".into())
+                value_kind(value)
             )));
         }
         fields.insert(field.clone(), value.clone());

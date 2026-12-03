@@ -17,8 +17,10 @@ use fold_db::access::AccessContext;
 use fold_db::db_operations::{measure_write_phases, WritePhases};
 use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{CasExpectation, FileWrite, KeyValue, Mutation, MutationType};
+use lastdb_api::write::StatusApplied;
+use lastdb_api::{FilePatch, WriteOp, WriteResult};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::database::Target;
 use super::refusal::{name_conflict, WrittenKey};
@@ -46,7 +48,7 @@ pub(super) struct WriteItem {
     #[serde(default)]
     pub(super) database: Option<String>,
     pub(super) schema: String,
-    pub(super) op: Op,
+    pub(super) op: lastdb_api::WriteOp,
     pub(super) key: KeyValue,
     #[serde(default)]
     pub(super) record: Option<HashMap<String, Value>>,
@@ -56,49 +58,17 @@ pub(super) struct WriteItem {
     #[serde(default)]
     pub(super) revision: Option<String>,
     /// Absent keeps a replace's file. JSON null clears it. An object links a path.
-    #[serde(default, deserialize_with = "file_input")]
-    pub(super) file: FileInput,
+    #[serde(
+        default,
+        deserialize_with = "lastdb_api::FilePatch::deserialize_present"
+    )]
+    pub(super) file: lastdb_api::FilePatch,
     /// Absent keeps a replace's inline file. JSON null clears it. An object links a path.
-    #[serde(default, deserialize_with = "file_input")]
-    pub(super) inline_file: FileInput,
-}
-
-#[derive(Default)]
-pub(super) enum FileInput {
-    #[default]
-    Absent,
-    Clear,
-    Link(FileLink),
-}
-
-fn file_input<'de, D>(deserializer: D) -> Result<FileInput, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(match Option::<FileLink>::deserialize(deserializer)? {
-        None => FileInput::Clear,
-        Some(link) => FileInput::Link(link),
-    })
-}
-
-/// A link to a file on disk that the caller can read. No bytes pass through
-/// the request, and LastDB keeps a reference in place of a copy.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct FileLink {
-    path: String,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    media_type: Option<String>,
-}
-
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Op {
-    Create,
-    Replace,
-    Delete,
+    #[serde(
+        default,
+        deserialize_with = "lastdb_api::FilePatch::deserialize_present"
+    )]
+    pub(super) inline_file: lastdb_api::FilePatch,
 }
 
 pub(in crate::exec) async fn write_route(
@@ -123,7 +93,7 @@ pub(in crate::exec) enum Written {
 
 async fn write(req: &UdsRequest, host: &Host) -> Result<Written, HostError> {
     let started = Instant::now();
-    let items = parse(req)?;
+    let items = parse(req, host)?;
     let key = super::propose::idempotency_key(req)?;
     let mut times = WriteTimes {
         parse: started.elapsed(),
@@ -155,9 +125,17 @@ async fn run_timed(
     let database = items.first().and_then(|item| item.database.clone());
     let (target, path) = super::propose::write_path(host, database.as_deref()).await?;
     match path {
-        WritePath::Direct => apply(host, items, &target, times)
+        WritePath::Direct => apply(host, items, &target, times, None)
             .await
             .map(Written::Applied),
+        WritePath::MemberDirect(grant) => {
+            let note = grant
+                .encode()
+                .map_err(|_| HostError::internal("could not encode the write grant"))?;
+            apply(host, items, &target, times, Some(note))
+                .await
+                .map(Written::Applied)
+        }
         WritePath::Propose => super::propose::propose(host, &target, items, key)
             .await
             .map(Written::Pending),
@@ -172,6 +150,7 @@ async fn apply(
     mut items: Vec<WriteItem>,
     target: &Target,
     times: &mut WriteTimes,
+    note: Option<Vec<u8>>,
 ) -> Result<Value, HostError> {
     let begun = Instant::now();
     let mut core = WritePhases::default();
@@ -179,30 +158,40 @@ async fn apply(
     let commit = async {
         for (index, item) in items.iter_mut().enumerate() {
             require_exact_name(host, &item.schema).map_err(|error| error.at(index))?;
-            if let Some(canonical) =
-                resolve_schema_name(host, &item.schema).map_err(|error| error.at(index))?
-            {
-                item.schema = canonical;
-            }
+            item.schema = resolve_schema_name(host, &item.schema)
+                .map_err(|error| error.at(index))?
+                .ok_or_else(|| {
+                    HostError::schema_absent(format!("no schema is named {}", item.schema))
+                        .at(index)
+                })?;
         }
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
         prepare_mutations(host, &mut mutations).await?;
+        for mutation in &mut mutations {
+            mutation.log_note = note.clone();
+        }
         super::write_signed::prepare_owned(host, &target.id)?;
         let (receipt, phases) = measure_write_phases(commit_mutations(host, mutations)).await;
         core = phases;
         let receipt = receipt.map_err(|error| name_conflict(error, &located))?;
-        let revisions: Vec<Value> = receipt
+        let revisions: Vec<String> = receipt
             .mutation_ids
             .iter()
-            .map(|id| json!(receipt.record_revisions.get(id)))
-            .collect();
+            .map(|id| {
+                receipt
+                    .record_revisions
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| HostError::internal("missing mutation revision"))
+            })
+            .collect::<Result<_, _>>()?;
         Ok::<_, HostError>(revisions)
     };
     let revisions = host.with_records(store, commit).await?;
     let committed = Instant::now();
     // The store signed the write in its commit: sync wakes to send it.
-    super::write_signed::mirror_committed();
+    super::write_signed::mirror_committed(&target.id);
     let core_total = core.lock_wait + core.read_and_stage + core.commit;
     *times = WriteTimes {
         prepare: committed.duration_since(begun).saturating_sub(core_total),
@@ -210,17 +199,22 @@ async fn apply(
         after_commit: committed.elapsed(),
         ..*times
     };
-    Ok(json!({ "status": "applied", "written": revisions.len(), "revisions": revisions }))
+    let result = WriteResult {
+        status: StatusApplied,
+        written: revisions.len(),
+        revisions,
+    };
+    serde_json::to_value(result).map_err(|_| HostError::internal("failed to encode write reply"))
 }
 
 async fn prepare(host: &Host, items: Vec<WriteItem>) -> Result<Vec<Mutation>, HostError> {
     let mut mutations = Vec::with_capacity(items.len());
     for (index, mut item) in items.into_iter().enumerate() {
-        let file = std::mem::replace(&mut item.file, FileInput::Absent);
-        let inline = std::mem::replace(&mut item.inline_file, FileInput::Absent);
+        let file = std::mem::replace(&mut item.file, FilePatch::Absent);
+        let inline = std::mem::replace(&mut item.inline_file, FilePatch::Absent);
         let mut mutation = build(item);
         match file {
-            FileInput::Link(link) => super::write_file::link_file(
+            FilePatch::Link(link) => super::write_file::link_file(
                 host,
                 &mut mutation,
                 link.path,
@@ -229,11 +223,11 @@ async fn prepare(host: &Host, items: Vec<WriteItem>) -> Result<Vec<Mutation>, Ho
             )
             .await
             .map_err(|error| error.at(index))?,
-            FileInput::Clear => mutation.file_write = Some(FileWrite::Clear),
-            FileInput::Absent => {}
+            FilePatch::Clear => mutation.file_write = Some(FileWrite::Clear),
+            FilePatch::Absent => {}
         }
         match inline {
-            FileInput::Link(link) => super::write_file::link_inline(
+            FilePatch::Link(link) => super::write_file::link_inline(
                 host,
                 &mut mutation,
                 &link.path,
@@ -241,10 +235,10 @@ async fn prepare(host: &Host, items: Vec<WriteItem>) -> Result<Vec<Mutation>, Ho
                 link.media_type,
             )
             .map_err(|error| error.at(index))?,
-            FileInput::Clear => {
+            FilePatch::Clear => {
                 mutation.inline_write = Some(fold_db::record_value::InlineWrite::Clear);
             }
-            FileInput::Absent => {}
+            FilePatch::Absent => {}
         }
         mutations.push(mutation);
     }
@@ -261,11 +255,27 @@ fn located_keys(items: &[WriteItem]) -> Vec<WrittenKey> {
         .collect()
 }
 
-fn parse(req: &UdsRequest) -> Result<Vec<WriteItem>, HostError> {
-    let parsed: WriteBody = serde_json::from_slice(&req.body)
+const MAX_MUTATIONS: usize = lastdb_api::limits::MAX_MUTATIONS;
+
+fn parse(req: &UdsRequest, host: &Host) -> Result<Vec<WriteItem>, HostError> {
+    let mut parsed: WriteBody = serde_json::from_slice(&req.body)
         .map_err(|error| bad(format!("invalid /v1/write body: {error}")))?;
     if parsed.mutations.is_empty() {
         return Err(bad("mutations must hold at least one mutation"));
+    }
+    if parsed.mutations.len() > MAX_MUTATIONS {
+        return Err(bad(format!(
+            "mutations holds {} mutations; the limit is {MAX_MUTATIONS}",
+            parsed.mutations.len()
+        )));
+    }
+    if crate::exec::calling_app::active_database().is_some() {
+        for (index, item) in parsed.mutations.iter_mut().enumerate() {
+            item.database = Some(
+                super::database::selected_id(item.database.as_deref(), host)
+                    .map_err(|error| error.at(index))?,
+            );
+        }
     }
     for index in 0..parsed.mutations.len() {
         if parsed.mutations[index].database != parsed.mutations[0].database {
@@ -277,24 +287,24 @@ fn parse(req: &UdsRequest) -> Result<Vec<WriteItem>, HostError> {
         }
         let (record, revision) = (item.record.is_some(), item.revision.is_some());
         let shape = match item.op {
-            Op::Create if matches!(item.file, FileInput::Clear) => {
+            WriteOp::Create if matches!(item.file, FilePatch::Clear) => {
                 Err("a create names a file by path or omits it")
             }
-            Op::Create if matches!(item.inline_file, FileInput::Clear) => {
+            WriteOp::Create if matches!(item.inline_file, FilePatch::Clear) => {
                 Err("a create names an inline file by path or omits it")
             }
-            Op::Create if record && !revision => Ok(()),
-            Op::Create => Err("a create carries a record and no revision"),
-            Op::Replace if record && revision => Ok(()),
-            Op::Replace => Err("a replace carries a record and the revision it replaces"),
-            Op::Delete
-                if !matches!(item.file, FileInput::Absent)
-                    || !matches!(item.inline_file, FileInput::Absent) =>
+            WriteOp::Create if record && !revision => Ok(()),
+            WriteOp::Create => Err("a create carries a record and no revision"),
+            WriteOp::Replace if record && revision => Ok(()),
+            WriteOp::Replace => Err("a replace carries a record and the revision it replaces"),
+            WriteOp::Delete
+                if !matches!(item.file, FilePatch::Absent)
+                    || !matches!(item.inline_file, FilePatch::Absent) =>
             {
                 Err("a delete carries no file")
             }
-            Op::Delete if !record && revision => Ok(()),
-            Op::Delete => Err("a delete carries the revision it deletes and no record"),
+            WriteOp::Delete if !record && revision => Ok(()),
+            WriteOp::Delete => Err("a delete carries the revision it deletes and no record"),
         };
         if let Err(message) = shape {
             return Err(bad(message).at(index));
@@ -303,11 +313,11 @@ fn parse(req: &UdsRequest) -> Result<Vec<WriteItem>, HostError> {
     Ok(parsed.mutations)
 }
 
-fn mutation_type(op: Op) -> MutationType {
+fn mutation_type(op: WriteOp) -> MutationType {
     match op {
-        Op::Create => MutationType::Create,
-        Op::Replace => MutationType::Replace,
-        Op::Delete => MutationType::Delete,
+        WriteOp::Create => MutationType::Create,
+        WriteOp::Replace => MutationType::Replace,
+        WriteOp::Delete => MutationType::Delete,
     }
 }
 

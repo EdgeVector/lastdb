@@ -35,11 +35,13 @@ mod device {
 }
 mod incorporate;
 mod incorporate_publish;
+mod multi_writer;
 mod personal;
 mod proposal;
 mod publish_state;
 mod record_files;
 mod relay;
+pub(crate) use multi_writer::require_relay as require_multi_writer_relay;
 mod send;
 mod spawn;
 mod stream_reader;
@@ -104,7 +106,7 @@ pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
 pub use spawn::spawn;
 pub(crate) use waiting::{open_waiting, Waited};
 pub use wake::request_wake;
-pub(crate) use wake::wake_loop;
+pub(crate) use wake::{wake_for_read, wake_loop, wake_retry_now};
 
 /// Catalog identity digest for a declared schema.
 pub(crate) fn schema_id(schema: &Schema) -> Result<Digest, String> {
@@ -145,7 +147,7 @@ pub(crate) fn note_pending(database_id: &str, replica: &FoldDB) {
     publish_state::note_pending(database_id, status.head.saturating_sub(status.acked));
 }
 
-pub(crate) fn publish_row(database_id: &str, signed_log: bool) -> serde_json::Value {
+pub(crate) fn publish_row(database_id: &str, signed_log: bool) -> lastdb_api::DatabasesPublish {
     publish_state::row(database_id, signed_log)
 }
 

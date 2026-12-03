@@ -1,42 +1,27 @@
 //! Per-home local file reference sidecar catalog and verified external file reads.
 
-use super::disk_pack::{admit, PackRuntime};
+mod catalog;
+
+use super::disk_pack::{admit, read::ReadContext, run_node, PackRuntime};
 use super::error::{StorageError, StorageResult};
+use catalog::{load_catalog, reconcile_entries, sweep_temp_files, write_catalog, Entry};
 use lastdb_model::hex::{hex_lower, sha256_hex};
 use lastdb_model::record_value::FileMarker;
 use lastdb_model::storage_policy::native_write::LOCAL_FILE_INPUT_MEMORY_BYTES;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
+use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Largest plaintext file a record may name. `describe` refuses a larger one at the write.
 ///
 /// A sealed file row adds `1 + NONCE_SIZE + TAG_SIZE` (29 bytes) and must fit
 /// inside a single `laststore::disk_run::MAX_RUN_VALUE_BYTES` (32 MiB) run value.
-pub const MAX_RECORD_FILE_BYTES: u64 = (laststore::disk_run::MAX_RUN_VALUE_BYTES
-    - (1 + crate::crypto::envelope::NONCE_SIZE + crate::crypto::envelope::TAG_SIZE))
-    as u64;
+pub const MAX_RECORD_FILE_BYTES: u64 = disk_format::versions::MAX_RECORD_FILE_BYTES;
 
 pub(crate) type DescribedFile = (PathBuf, Option<String>, u64, String);
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    path: String,
-    sha256: String,
-    size_bytes: u64,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Catalog {
-    version: u32,
-    files: BTreeMap<String, Entry>,
-}
 
 pub(crate) struct SidecarAddition {
     pub(crate) cas_key: String,
@@ -45,15 +30,27 @@ pub(crate) struct SidecarAddition {
     pub(crate) size_bytes: u64,
 }
 
+pub(crate) enum SidecarOp {
+    Add(SidecarAddition),
+    Remove(String),
+}
+
 #[derive(Default)]
 pub(crate) struct SidecarPlan {
-    pub(crate) additions: Vec<SidecarAddition>,
-    pub(crate) removals: Vec<String>,
+    pub(crate) ops: Vec<SidecarOp>,
 }
 
 impl SidecarPlan {
     pub(crate) fn is_empty(&self) -> bool {
-        self.additions.is_empty() && self.removals.is_empty()
+        self.ops.is_empty()
+    }
+
+    pub(crate) fn has_additions(&self) -> bool {
+        self.ops.iter().any(|op| matches!(op, SidecarOp::Add(_)))
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.ops.extend(other.ops);
     }
 }
 
@@ -68,41 +65,32 @@ pub(super) fn catalog_lock(runtime: &PackRuntime) -> StorageResult<MutexGuard<'_
         .map_err(|_| StorageError::backend("local file reference catalog lock"))
 }
 
-fn sidecar_path(runtime: &PackRuntime) -> StorageResult<(PathBuf, PathBuf)> {
-    let node = runtime
+fn node_dir(runtime: &PackRuntime) -> StorageResult<PathBuf> {
+    runtime
         .physical
         .path()
         .parent()
-        .ok_or_else(|| invalid("no node dir"))?;
-    Ok((node.join("local-file-refs.json"), node.to_path_buf()))
-}
-
-fn load(path: &Path) -> StorageResult<Catalog> {
-    match fs::read(path) {
-        Ok(bytes) => {
-            let catalog: Catalog = serde_json::from_slice(&bytes)
-                .map_err(|e| invalid(format!("local file reference catalog unreadable: {e}")))?;
-            (catalog.version == 1)
-                .then_some(catalog)
-                .ok_or_else(|| invalid("unsupported catalog version"))
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Catalog {
-            version: 1,
-            files: BTreeMap::new(),
-        }),
-        Err(e) => Err(e.into()),
-    }
+        .map(Path::to_path_buf)
+        .ok_or_else(|| invalid("no node dir"))
 }
 
 /// The space a snapshot needs to seal every local file reference into a private
 /// copy of the files store, or `None` when the home keeps no local reference.
-pub(super) fn snapshot_budget(node: &Path) -> StorageResult<Option<u64>> {
-    let catalog = load(&node.join("local-file-refs.json"))?;
-    if catalog.files.is_empty() {
-        return Ok(None);
-    }
+pub(super) fn snapshot_budget(
+    node: &Path,
+    content_key: &[u8; 32],
+    main_frontier: u64,
+) -> StorageResult<Option<u64>> {
+    let key = run_node::local_refs_key(content_key);
+    let (catalog, _) = load_catalog(node, &key)?;
     let mut bytes = 1u64 << 20;
-    for entry in catalog.files.values() {
+    let mut found = false;
+    for entry in catalog
+        .files
+        .values()
+        .filter(|e| e.is_live_at(main_frontier))
+    {
+        found = true;
         bytes = entry
             .size_bytes
             .checked_add(2048)
@@ -110,20 +98,25 @@ pub(super) fn snapshot_budget(node: &Path) -> StorageResult<Option<u64>> {
             .and_then(|size| bytes.checked_add(size))
             .ok_or_else(|| invalid("snapshot file size overflow"))?;
     }
-    Ok(Some(bytes))
+    Ok(found.then_some(bytes))
 }
 
 /// Visit one verified, sealed reference at a time for a private snapshot CAS.
 pub(super) fn snapshot_rows(
     node: &Path,
     content_key: &[u8; 32],
+    main_frontier: u64,
     mut accept: impl FnMut(String, Vec<u8>) -> StorageResult<()>,
 ) -> StorageResult<()> {
-    for (path, entry) in load(&node.join("local-file-refs.json"))?.files {
+    let key = run_node::local_refs_key(content_key);
+    for (path, entry) in load_catalog(node, &key)?.0.files {
+        if !entry.is_live_at(main_frontier) {
+            continue;
+        }
         if !path.starts_with(crate::storage::format::RECORD_FILE_PREFIX) {
             return Err(invalid("snapshot reference has an invalid file key"));
         }
-        let bytes = read_verified_local_file(&entry)?;
+        let bytes = Zeroizing::new(read_verified_local_file(&entry)?);
         let (sha256, row) = crate::storage::format::metadata::seal_row(content_key, &bytes)
             .map_err(|error| invalid(format!("snapshot file encryption: {error}")))?;
         if sha256 != entry.sha256 {
@@ -188,7 +181,7 @@ fn forbidden_root(node: &Path) -> &Path {
 }
 
 pub(crate) fn describe(runtime: &PackRuntime, path: &Path) -> StorageResult<DescribedFile> {
-    let (_, node) = sidecar_path(runtime)?;
+    let node = node_dir(runtime)?;
     let display = path.display();
     let canonical =
         fs::canonicalize(path).map_err(|e| invalid(format!("local file {display}: {e}")))?;
@@ -212,43 +205,118 @@ pub(crate) fn describe(runtime: &PackRuntime, path: &Path) -> StorageResult<Desc
     Ok((canonical, file_name, length, sha256))
 }
 
-pub(crate) fn apply(runtime: &PackRuntime, plan: SidecarPlan) -> StorageResult<()> {
+/// Reconcile `local-file-refs.enc` against `main_frontier` on open, scrubbing any
+/// uncommitted additions/removals from a prior crash and sweeping orphan temp files.
+pub(crate) fn reconcile_on_open(runtime: &PackRuntime, main_frontier: u64) -> StorageResult<()> {
+    let _guard = catalog_lock(runtime)?;
+    let node = node_dir(runtime)?;
+    sweep_temp_files(&node);
+    let (mut catalog, had_legacy) = load_catalog(&node, &runtime.local_file_refs_key)?;
+    if reconcile_entries(&mut catalog, main_frontier) || had_legacy {
+        write_catalog(&node, &runtime.local_file_refs_key, &catalog, had_legacy)?;
+    }
+    Ok(())
+}
+
+/// Persist additions and removals bound to `before_main_frontier` before the main run commit.
+/// Entries only take effect once `disk-run`'s frontier advances past `before_main_frontier`.
+pub(crate) fn stage_for_commit(
+    runtime: &PackRuntime,
+    before_main_frontier: u64,
+    plan: &SidecarPlan,
+) -> StorageResult<bool> {
     if plan.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let _guard = catalog_lock(runtime)?;
-    let (path, _) = sidecar_path(runtime)?;
-    let mut catalog = load(&path)?;
-    for key in &plan.removals {
-        catalog.files.remove(key);
+    let node = node_dir(runtime)?;
+    let (mut catalog, had_legacy) = load_catalog(&node, &runtime.local_file_refs_key)?;
+    if catalog.files.is_empty() && !had_legacy && !plan.has_additions() {
+        return Ok(false);
     }
-    for addition in plan.additions {
-        let path_text = addition
-            .path
-            .to_str()
-            .ok_or_else(|| invalid("non-UTF-8 path"))?
-            .into();
-        catalog.files.insert(
-            addition.cas_key,
-            Entry {
-                path: path_text,
-                sha256: addition.sha256,
-                size_bytes: addition.size_bytes,
-            },
-        );
+    let mut changed = had_legacy | reconcile_entries(&mut catalog, before_main_frontier);
+    let mut has_removals = false;
+    for op in &plan.ops {
+        match op {
+            SidecarOp::Remove(key) => {
+                if let Some(entry) = catalog.files.get_mut(key) {
+                    if entry.added_after_frontier == Some(before_main_frontier) {
+                        catalog.files.remove(key);
+                    } else {
+                        entry.removed_after_frontier = Some(before_main_frontier);
+                        has_removals = true;
+                    }
+                    changed = true;
+                }
+            }
+            SidecarOp::Add(addition) => {
+                let path_text = addition
+                    .path
+                    .to_str()
+                    .ok_or_else(|| invalid("non-UTF-8 path"))?
+                    .to_owned();
+                catalog.files.insert(
+                    addition.cas_key.clone(),
+                    Entry {
+                        path: path_text,
+                        sha256: addition.sha256.clone(),
+                        size_bytes: addition.size_bytes,
+                        added_after_frontier: Some(before_main_frontier),
+                        removed_after_frontier: None,
+                    },
+                );
+                changed = true;
+            }
+        }
     }
-    if catalog.files.is_empty() {
-        return match fs::remove_file(&path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            res => Ok(res?),
-        };
+    if changed {
+        write_catalog(&node, &runtime.local_file_refs_key, &catalog, had_legacy)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    let mut file = File::create(&tmp)?;
-    serde_json::to_writer(&mut file, &catalog)
-        .map_err(|e| invalid(format!("local file reference catalog write failed: {e}")))?;
-    file.sync_all()?;
-    Ok(fs::rename(&tmp, &path)?)
+    Ok(has_removals)
+}
+
+/// Best-effort removal of the sidecar file when a committed deletion leaves no live references.
+pub(crate) fn prune_if_empty(runtime: &PackRuntime, main_frontier: u64) {
+    let Ok(_guard) = catalog_lock(runtime) else {
+        return;
+    };
+    let Ok(node) = node_dir(runtime) else {
+        return;
+    };
+    let Ok((mut catalog, had_legacy)) = load_catalog(&node, &runtime.local_file_refs_key) else {
+        return;
+    };
+    catalog
+        .files
+        .retain(|_, entry| entry.is_live_at(main_frontier));
+    if !catalog.files.is_empty() {
+        return;
+    }
+    if let Err(error) = write_catalog(&node, &runtime.local_file_refs_key, &catalog, had_legacy) {
+        tracing::warn!(%error, "could not prune empty local file reference catalog");
+    }
+}
+
+/// Aggregate bytes of files currently referenced by path for this store.
+pub(crate) fn referenced_bytes(runtime: &PackRuntime) -> u64 {
+    let frontier = runtime.view.try_read().map_or_else(
+        |_| runtime.physical.current_root().main.frontier(),
+        |view| view.root.main.frontier(),
+    );
+    let Ok(_guard) = catalog_lock(runtime) else {
+        return 0;
+    };
+    let Ok(node) = node_dir(runtime) else {
+        return 0;
+    };
+    let Ok((catalog, _)) = load_catalog(&node, &runtime.local_file_refs_key) else {
+        return 0;
+    };
+    catalog
+        .files
+        .values()
+        .filter(|entry| entry.is_live_at(frontier))
+        .fold(0u64, |acc, entry| acc.saturating_add(entry.size_bytes))
 }
 
 /// The referenced path of a record file, and whether a regular file of the
@@ -259,9 +327,22 @@ pub(crate) fn referenced_path(
     cas_key: &str,
     marker: &FileMarker,
 ) -> StorageResult<Option<(PathBuf, bool)>> {
+    let frontier = ReadContext::current_main_frontier(runtime).unwrap_or_else(|| {
+        runtime
+            .view
+            .read()
+            .expect("local file ref read view")
+            .root
+            .main
+            .frontier()
+    });
     let entry = {
         let _guard = catalog_lock(runtime)?;
-        load(&sidecar_path(runtime)?.0)?.files.remove(cas_key)
+        load_catalog(&node_dir(runtime)?, &runtime.local_file_refs_key)?
+            .0
+            .files
+            .remove(cas_key)
+            .filter(|entry| entry.is_live_at(frontier))
     };
     let Some(entry) = entry else { return Ok(None) };
     if entry.sha256 != marker.sha256 || entry.size_bytes != marker.size_bytes {
@@ -270,7 +351,8 @@ pub(crate) fn referenced_path(
         ));
     }
     let path = PathBuf::from(&entry.path);
-    let intact = fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == entry.size_bytes);
+    let intact = fs::symlink_metadata(&path)
+        .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink() && m.len() == entry.size_bytes);
     Ok(Some((path, intact)))
 }
 
@@ -298,6 +380,10 @@ fn read_verified_local_file(entry: &Entry) -> StorageResult<Vec<u8>> {
         .map_err(|_| StorageError::write_limit("alloc refused"))?;
     file.take(entry.size_bytes.saturating_add(1))
         .read_to_end(&mut bytes)?;
-    let matches = bytes.len() as u64 == held.len() && sha256_hex(&bytes) == entry.sha256;
-    matches.then_some(bytes).ok_or_else(mismatch)
+    if bytes.len() as u64 == held.len() && sha256_hex(&bytes) == entry.sha256 {
+        Ok(bytes)
+    } else {
+        bytes.zeroize();
+        Err(mismatch())
+    }
 }

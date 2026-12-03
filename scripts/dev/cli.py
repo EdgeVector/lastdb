@@ -7,6 +7,10 @@ def main():
     parser = argparse.ArgumentParser(prog="lastdb dev")
     parser.add_argument("--session", default="default", help="session name within this working directory")
     actions = parser.add_subparsers(dest="action", required=True)
+    init = actions.add_parser("init", help="create a TypeScript app using the LastDB SDK")
+    init.add_argument("app_id")
+    actions.add_parser("check", help="prepare, install and probe this app on an ephemeral local node").add_argument(
+        "--json", action="store_true", help="print one result as JSON")
     up = actions.add_parser("up", help="create or resume a session")
     up.add_argument("--preset", choices=("single", "org"))
     up.add_argument("--people-source", type=Path, help="People checkout or installed source for Org")
@@ -25,6 +29,12 @@ def main():
     down = actions.add_parser("down", help="stop the session; keep its data unless --delete")
     down.add_argument("--delete", action="store_true", help="also remove the session directory (homes, relay, apps)")
     args = parser.parse_args(sys.argv[2:])
+    if args.action == "init":
+        os.umask(original_umask)
+        init_app(args.app_id)
+        return
+    if args.action == "check":
+        sys.exit(dev_check(cli, args.json))
     session = Session(cli, args.session)
     with (session.root / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

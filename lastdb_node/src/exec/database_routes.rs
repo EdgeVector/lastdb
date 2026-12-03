@@ -76,7 +76,7 @@ async fn schema_change_refusal(
     }
     match crate::log_sync::write_path(host, &target.id, &target.store).await {
         Ok(WritePath::Direct) => {}
-        Ok(WritePath::Propose | WritePath::Neither) => {
+        Ok(WritePath::MemberDirect(_) | WritePath::Propose | WritePath::Neither) => {
             return Some(HostError::new(
                 403,
                 "this node's key may not change the schemas of this database",

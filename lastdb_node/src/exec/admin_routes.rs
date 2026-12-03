@@ -6,13 +6,23 @@
 use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use fold_db::schema::SchemaRetentionPolicy;
-use serde::Deserialize;
-use serde_json::{json, Value};
+use lastdb_api::{
+    AdminShedReply, DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply,
+    DbNativeStatusReply, DbNativeStatusRequest, DbSchemaRetentionPartitionsReply,
+    DbSchemaRetentionPolicyReply, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
+    DeleteLedgerBody, SeedSystemSchemaReply, ShedOutcome,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::reply::{envelope, json_ok, map_host_err, render, HostError};
+use super::reply::{json_ok, map_host_err, render_typed, HostError};
 use super::wire;
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
+
+fn to_val<T: Serialize>(value: T) -> Result<Value, HostError> {
+    serde_json::to_value(value).map_err(|e| HostError::internal(e.to_string()))
+}
 
 pub(super) fn require_owner(ctx: &AccessContext, msg: &'static str) -> Result<(), HostError> {
     ctx.is_owner
@@ -34,62 +44,76 @@ pub(super) fn require_empty_json_body(body: &[u8], msg: &'static str) -> Result<
 pub(super) async fn admin_shed(ctx: &AccessContext, host: &Host) -> UdsResponse {
     let store = match host.records() {
         Ok(store) => store,
-        Err(unavailable) => return render(Err(unavailable.into()), ctx),
+        Err(unavailable) => return render_typed::<AdminShedReply>(Err(unavailable.into()), ctx),
     };
     let rt = store.db_ops().native_runtime();
     let flush_err = rt.flush_native().await.err().map(|e| e.to_string());
-    let (met, purged, purge_err) = match rt.purge_clean_memory(0) {
+    let (target_met, records_purged, purge_err) = match rt.purge_clean_memory(0) {
         Ok(r) => (flush_err.is_none() && r.target_met, r.records_purged, None),
         Err(e) => (false, 0, Some(e.to_string())),
     };
-    json_ok(&envelope(
-        &json!({ "shed": { "target_met": met, "records_purged": purged, "error": flush_err.or(purge_err) } }),
-        &ctx.user_id,
-    ))
+    json_ok(&AdminShedReply {
+        ok: true,
+        user_hash: ctx.user_id.clone(),
+        shed: ShedOutcome {
+            target_met,
+            records_purged,
+            error: flush_err.or(purge_err),
+        },
+    })
 }
 
 pub(super) async fn db_schemas(ctx: &AccessContext, host: &Host) -> UdsResponse {
-    let store = match host.records() {
-        Ok(store) => store,
-        Err(unavailable) => return render(Err(unavailable.into()), ctx),
-    };
-    render(
-        store
+    let res = async {
+        let report = host
+            .records()?
             .db_ops()
             .schema_storage_report()
             .await
-            .map(|r| json!({ "schema_storage": r }))
-            .map_err(|e| HostError::new(500, format!("db schemas failed: {e}"))),
-        ctx,
-    )
+            .map_err(|e| HostError::new(500, format!("db schemas failed: {e}")))?;
+        Ok(DbSchemasReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            schema_storage: to_val(report)?,
+        })
+    }
+    .await;
+    render_typed(res, ctx)
 }
 
 pub(super) async fn db_cleanup(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
-    #[derive(Default, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Body {
-        request_id: Option<uuid::Uuid>,
-    }
     let res = async {
         require_owner(ctx, "native cleanup is owner-only")?;
         let rt = host.records()?.db_ops().native_runtime();
-        if req.method == "GET" {
-            return Ok(json!({ "cleanup": rt.status_cleanup() }));
-        }
-        let b = if req.body.is_empty() {
-            Body::default()
+        let cleanup = if req.method == "GET" {
+            to_val(rt.status_cleanup())?
         } else {
-            serde_json::from_slice(&req.body)
-                .map_err(|e| HostError::new(400, format!("invalid cleanup request: {e}")))?
+            let b: DbCleanupRequest = if req.body.is_empty() {
+                DbCleanupRequest::default()
+            } else {
+                serde_json::from_slice(&req.body)
+                    .map_err(|e| HostError::new(400, format!("invalid cleanup request: {e}")))?
+            };
+            let request_id = b
+                .request_id
+                .as_deref()
+                .map(uuid::Uuid::parse_str)
+                .transpose()
+                .map_err(|e| HostError::new(400, format!("invalid cleanup request: {e}")))?;
+            to_val(
+                rt.request_native_cleanup(request_id)
+                    .await
+                    .map_err(|e| map_host_err("native cleanup request failed", e.into()))?,
+            )?
         };
-        let st = rt
-            .request_native_cleanup(b.request_id)
-            .await
-            .map_err(|e| map_host_err("native cleanup request failed", e.into()))?;
-        Ok(json!({ "cleanup": st }))
+        Ok(DbCleanupReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            cleanup,
+        })
     }
     .await;
-    render(res, ctx)
+    render_typed(res, ctx)
 }
 
 pub(super) async fn db_flush(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
@@ -103,10 +127,15 @@ pub(super) async fn db_flush(req: &UdsRequest, ctx: &AccessContext, host: &Host)
             .flush_native()
             .await
             .map_err(|e| HostError::new(503, format!("local flush failed: {e}")))?;
-        Ok(json!({ "durable": true, "native_flush": r }))
+        Ok(DbFlushReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            durable: true,
+            native_flush: to_val(r)?,
+        })
     }
     .await;
-    render(res, ctx)
+    render_typed(res, ctx)
 }
 
 pub(super) async fn db_native_status(
@@ -114,20 +143,15 @@ pub(super) async fn db_native_status(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    struct Opts {
-        #[serde(default)]
-        inventory: bool,
-    }
     let res = async {
         require_owner(ctx, "the native status route is owner-only")?;
         let rt = host.records()?.db_ops().native_runtime();
-        let mut status = json!({ "native_disk": rt.status_native() });
+        let mut storage_diagnostics = None;
         if std::env::var("LASTDB_SNAPSHOT_TIMING")
             .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "on"))
         {
             let inv = !req.body.is_empty()
-                && serde_json::from_slice::<Opts>(&req.body)
+                && serde_json::from_slice::<DbNativeStatusRequest>(&req.body)
                     .map_err(|_| HostError::new(400, "invalid native-status diagnostic options"))?
                     .inventory;
             if let Some(r) = rt
@@ -135,13 +159,18 @@ pub(super) async fn db_native_status(
                 .await
                 .map_err(|e| map_host_err("storage diagnostic failed", e.into()))?
             {
-                status["storage_diagnostics"] = json!(r);
+                storage_diagnostics = Some(to_val(r)?);
             }
         }
-        Ok(status)
+        Ok(DbNativeStatusReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            native_disk: to_val(rt.status_native())?,
+            storage_diagnostics,
+        })
     }
     .await;
-    render(res, ctx)
+    render_typed(res, ctx)
 }
 
 pub(super) async fn db_delete_ledger(
@@ -152,20 +181,49 @@ pub(super) async fn db_delete_ledger(
     let limit = wire::query_value(&req.target, "limit")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0) as usize;
-    let store = match host.records() {
-        Ok(store) => store,
-        Err(unavailable) => return render(Err(unavailable.into()), ctx),
-    };
-    render(
-        store
+    let res = async {
+        let rows = host
+            .records()?
             .db_ops()
             .records()
             .list_record_delete_ledger(limit)
             .await
-            .map(|e| json!({ "delete_ledger": { "count": e.len(), "entries": e } }))
-            .map_err(|e| HostError::new(500, format!("delete-ledger failed: {e}"))),
-        ctx,
-    )
+            .map_err(|e| HostError::new(500, format!("delete-ledger failed: {e}")))?;
+        let entries: Vec<Value> = rows.into_iter().map(to_val).collect::<Result<_, _>>()?;
+        Ok(DbDeleteLedgerReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            delete_ledger: DeleteLedgerBody {
+                count: entries.len(),
+                entries,
+            },
+        })
+    }
+    .await;
+    render_typed(res, ctx)
+}
+
+fn check_clear_expiry(
+    prev: Option<&SchemaRetentionPolicy>,
+    confirm: bool,
+) -> Result<bool, HostError> {
+    let Some(op) = prev else { return Ok(false) };
+    let Some(res) = SchemaRetentionPolicy::after_operator_clear(prev) else {
+        return Ok(false);
+    };
+    if res.ttl_seconds >= op.ttl_seconds {
+        return Ok(false);
+    }
+    if !confirm {
+        return Err(HostError::new(
+            409,
+            format!(
+                "clearing the operator policy of {}s puts the manifest TTL of {}s in force. existing_records_may_expire: every record older than {}s is deleted for good, a Range schema's at the next sweep.",
+                op.ttl_seconds, res.ttl_seconds, res.ttl_seconds
+            ),
+        ));
+    }
+    Ok(true)
 }
 
 pub(super) async fn db_retention(
@@ -173,21 +231,9 @@ pub(super) async fn db_retention(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    struct Body {
-        action: String,
-        schema: String,
-        ttl_seconds: Option<u64>,
-        #[serde(default)]
-        hash_partitions: Vec<String>,
-        #[serde(default)]
-        confirm_expire_existing: bool,
-        cursor: Option<String>,
-        limit: Option<usize>,
-    }
     let res = async {
         require_owner(ctx, "schema retention is owner-only")?;
-        let b: Body = serde_json::from_slice(&req.body).map_err(|e| {
+        let b: DbSchemaRetentionRequest = serde_json::from_slice(&req.body).map_err(|e| {
             HostError::new(400, format!("invalid /api/db/schema-retention body: {e}"))
         })?;
         if b.schema.is_empty() {
@@ -197,7 +243,7 @@ pub(super) async fn db_retention(
         let store = records.db_ops().schemas();
         let ret_err = |e| HostError::new(400, format!("schema retention failed: {e}"));
         if b.action == "partitions" {
-            let (p, next) = store
+            let (observed_hash_partitions, next_cursor) = store
                 .schema_retention_hash_partitions_page(
                     &b.schema,
                     b.cursor.as_deref(),
@@ -205,32 +251,25 @@ pub(super) async fn db_retention(
                 )
                 .await
                 .map_err(ret_err)?;
-            return Ok(json!({ "schema": b.schema, "observed_hash_partitions": p, "next_cursor": next }));
+            return Ok(DbSchemaRetentionReply::Partitions(
+                DbSchemaRetentionPartitionsReply {
+                    ok: true,
+                    user_hash: ctx.user_id.clone(),
+                    schema: b.schema,
+                    observed_hash_partitions,
+                    next_cursor,
+                },
+            ));
         }
         let prev = store
             .get_schema_retention_policy(&b.schema)
             .await
             .map_err(ret_err)?;
-        let mut may_expire = false;
-        if b.action == "clear" {
-            if let (Some(op), Some(res)) = (
-                prev.as_ref(),
-                SchemaRetentionPolicy::after_operator_clear(prev.as_ref()),
-            ) {
-                if res.ttl_seconds < op.ttl_seconds {
-                    if !b.confirm_expire_existing {
-                        return Err(HostError::new(
-                            409,
-                            format!(
-                                "clearing the operator policy of {}s puts the manifest TTL of {}s in force. existing_records_may_expire: every record older than {}s is deleted for good, a Range schema's at the next sweep.",
-                                op.ttl_seconds, res.ttl_seconds, res.ttl_seconds
-                            ),
-                        ));
-                    }
-                    may_expire = true;
-                }
-            }
-        }
+        let may_expire = if b.action == "clear" {
+            check_clear_expiry(prev.as_ref(), b.confirm_expire_existing)?
+        } else {
+            false
+        };
         let policy = if b.action == "get" {
             prev
         } else {
@@ -258,13 +297,20 @@ pub(super) async fn db_retention(
                 .await
                 .map_err(ret_err)?
         };
-        Ok(json!({
-            "schema": b.schema, "retention_policy": policy,
-            "anchor": b.schema, "existing_records_may_expire": may_expire,
-        }))
+        let retention_policy = policy.map(to_val).transpose()?;
+        Ok(DbSchemaRetentionReply::Policy(
+            DbSchemaRetentionPolicyReply {
+                ok: true,
+                user_hash: ctx.user_id.clone(),
+                anchor: b.schema.clone(),
+                schema: b.schema,
+                retention_policy,
+                existing_records_may_expire: may_expire,
+            },
+        ))
     }
     .await;
-    render(res, ctx)
+    render_typed(res, ctx)
 }
 
 pub(super) async fn seed_system(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
@@ -313,87 +359,13 @@ pub(super) async fn seed_system(req: &UdsRequest, ctx: &AccessContext, host: &Ho
             .load_schema_internal(r.schema)
             .await
             .map_err(|e| map_host_err("system seed setup failed", e.into()))?;
-        Ok(json!({ "system_seed_schema": name, "source": "system_seed" }))
+        Ok(SeedSystemSchemaReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            system_seed_schema: name,
+            source: "system_seed".to_owned(),
+        })
     }
     .await;
-    render(res, ctx)
-}
-
-/// `POST /api/backup/snapshot {"database": "personal"}` asks for a snapshot of the
-/// personal database now, or of a shared database this node owns when `database` is
-/// its id, and returns the nonce of the request. `GET` with that nonce (and the same
-/// `database`, the personal database by default) reports whether it is done. With `"reclaim": true` the request is for a
-/// sweep instead (`lastdb backup reclaim`): the relay drops every stored file that
-/// the newest snapshot and the entries after it do not name. `GET` with
-/// `reclaim=<nonce>` reports on that request.
-pub(super) async fn backup_snapshot(
-    req: &UdsRequest,
-    ctx: &AccessContext,
-    host: &Host,
-) -> UdsResponse {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Body {
-        #[serde(default)]
-        database: Option<String>,
-        #[serde(default)]
-        reclaim: bool,
-    }
-    let res = async {
-        require_owner(ctx, "backup snapshot is owner-only")?;
-        if req.method == "GET" {
-            let database = wire::query_value(&req.target, "database").filter(|d| !d.is_empty());
-            if let Some(nonce) = wire::query_value(&req.target, "reclaim") {
-                if nonce.is_empty() {
-                    return Err(HostError::new(
-                        400,
-                        "the reclaim query parameter is required",
-                    ));
-                }
-                return crate::log_sync::reclaim_status(host, database.as_deref(), &nonce)
-                    .map_err(|e| HostError::new(503, e));
-            }
-            let nonce = wire::query_value(&req.target, "nonce").unwrap_or_default();
-            if nonce.is_empty() {
-                return Err(HostError::new(400, "the nonce query parameter is required"));
-            }
-            return crate::log_sync::snapshot_status(host, database.as_deref(), &nonce)
-                .map_err(|e| HostError::new(503, e));
-        }
-        let body: Body = serde_json::from_slice(&req.body)
-            .map_err(|e| HostError::new(400, format!("invalid /api/backup/snapshot body: {e}")))?;
-        let asked = if body.reclaim {
-            crate::log_sync::request_reclaim(host, body.database.as_deref())
-        } else {
-            crate::log_sync::request_snapshot(host, body.database.as_deref())
-        };
-        let (id, nonce) = asked.map_err(|e| {
-            let status = match e.as_str() {
-                crate::log_sync::SNAPSHOT_NOT_ADMITTED => 403,
-                "database is not registered on this node" => 404,
-                "invalid database identifier" => 400,
-                _ => 503,
-            };
-            HostError::new(status, e)
-        })?;
-        crate::log_sync::wake_loop();
-        host.cloud_sync.wake();
-        Ok(json!({ "database_id": id, "nonce": nonce }))
-    }
-    .await;
-    render(res, ctx)
-}
-
-pub(super) fn cloud_wake(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
-    let res = (|| {
-        require_owner(ctx, "cloud wake is owner-only")?;
-        require_empty_json_body(
-            &req.body,
-            "invalid /api/cloud/wake body: expected an empty JSON object",
-        )?;
-        crate::log_sync::wake_loop();
-        host.cloud_sync.wake();
-        Ok(json!({}))
-    })();
-    render(res, ctx)
+    render_typed(res, ctx)
 }

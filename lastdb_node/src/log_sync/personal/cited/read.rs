@@ -1,12 +1,20 @@
 //! Reads of a shared database's signed-log rows: the birth, the grant book, the
 //! inbox, decisions, a member's own proposals, relays and device heads.
 
-use std::collections::BTreeSet;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use fold_db::fold_db_core::FoldDB;
-use mutation_log::{DeviceHead, EntryHash, GrantBook, NodeKey, RelayUrl, SignedEntry};
+use mutation_log::{DeviceHead, EntryHash, GrantBook, RelayUrl, SignedEntry};
 
 use super::{decode, failed, Mine, Stub, BIRTH, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE, RELAYS};
+
+const MAX_CACHED_GRANT_BOOKS: usize = 64;
+static GRANT_BOOK_CACHE: OnceLock<Mutex<HashMap<u64, (u64, GrantBook)>>> = OnceLock::new();
+
+fn grant_cache() -> &'static Mutex<HashMap<u64, (u64, GrantBook)>> {
+    GRANT_BOOK_CACHE.get_or_init(Mutex::default)
+}
 
 /// The signed birth this store holds, once it learned it.
 pub(in crate::log_sync) async fn birth(store: &FoldDB) -> Result<Option<SignedEntry>, String> {
@@ -51,23 +59,44 @@ fn grant_hash(key: &str) -> Result<EntryHash, String> {
         .ok_or_else(|| "a grant row key of this database is not valid".to_owned())
 }
 
-/// The grant book of the database, rebuilt from its grant rows.
+/// The grant book of the database, cached by runtime instance and published frontier so idle
+/// sync turns do not rescan every `share/grant/` row.
 pub(in crate::log_sync) async fn grant_book(store: &FoldDB) -> Result<GrantBook, String> {
+    let runtime = store.db_ops().native_runtime();
+    let instance_id = runtime.instance_id();
+    let frontier = runtime.published_frontier();
+    {
+        let guard = grant_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, book)) = guard
+            .get(&instance_id)
+            .filter(|(cached_frontier, _)| *cached_frontier == frontier)
+        {
+            return Ok(book.clone());
+        }
+    }
     let stubs = grant_stubs(store).await?;
-    Ok(GrantBook::from_grants(
+    let book = GrantBook::from_grants(
         stubs
             .into_iter()
             .filter_map(|(hash, stub)| stub.book_grant(hash)),
-    ))
-}
-
-/// The key (hex) of every member that any grant let propose. Their streams hold
-/// the proposals that the owner's decisions cite.
-pub(in crate::log_sync::personal) async fn proposers(
-    store: &FoldDB,
-) -> Result<BTreeSet<String>, String> {
-    let book = grant_book(store).await?;
-    Ok(book.proposers().iter().map(NodeKey::to_hex).collect())
+    );
+    {
+        let mut guard = grant_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stale = guard
+            .get(&instance_id)
+            .is_some_and(|(cached_frontier, _)| *cached_frontier > frontier);
+        if !stale {
+            if guard.len() >= MAX_CACHED_GRANT_BOOKS && !guard.contains_key(&instance_id) {
+                guard.clear();
+            }
+            guard.insert(instance_id, (frontier, book.clone()));
+        }
+    }
+    Ok(book)
 }
 
 async fn row(store: &FoldDB, key: &str) -> Result<Option<Vec<u8>>, String> {

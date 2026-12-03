@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct CloudSyncStatus {
@@ -61,10 +61,9 @@ impl RelayStatus {
 }
 
 /// What the last finished sweep of this node found on the relay: the object `cloud_sync.reclaim`
-/// of `/api/status`, and the record kept on disk beside the snapshot record. A sweep drops every
-/// stored file that the newest snapshot and the entries after it do not name. Every field is
-/// `None` until a sweep of this node finished.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// of `/api/status`. Persisted on disk via `disk_format::dto_sync::ReclaimLastFile`. Every field
+/// is `None` until a sweep of this node finished.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct ReclaimStatus {
     /// Unix milliseconds at which the sweep ended.
     pub(crate) swept_at_ms: Option<u64>,
@@ -101,12 +100,11 @@ pub(crate) struct ReclaimStatus {
     pub(crate) released_bytes: Option<u64>,
     /// Why the sweep that is due for the newest snapshot waits. The other fields still describe
     /// the last sweep that finished.
-    #[serde(default)]
     pub(crate) message: Option<String>,
 }
 
 /// Where the snapshot of the personal database stands.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SnapshotState {
     /// This node knows of no snapshot.
@@ -123,9 +121,9 @@ pub(crate) enum SnapshotState {
     Blocked,
 }
 
-/// What this node knows about its newest snapshot. It is the object `cloud_sync.snapshot` of
-/// `/api/status`, and the record kept on disk when a snapshot is published or installed.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What this node knows about its newest snapshot: the object `cloud_sync.snapshot` of
+/// `/api/status`. Persisted on disk via `disk_format::dto_sync::SnapshotKnownFile`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct SnapshotStatus {
     pub(crate) state: SnapshotState,
     /// Unix milliseconds at which the snapshot entry was signed.
@@ -149,7 +147,8 @@ pub(crate) struct SnapshotStatus {
 }
 
 /// The totals that `cloud_sync.databases.<id>.usage` of `/api/status` shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Persisted on disk via `disk_format::dto_sync::CloudUsageFile`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct CloudUsage {
     /// Signed entries this device sent and the relay accepted.
     pub(crate) entries: u64,
@@ -164,10 +163,8 @@ pub(crate) struct CloudUsage {
     /// Stored bytes the relay released for trims this device asked for.
     pub(crate) released_bytes: u64,
     /// Files the relay dropped for sweeps this device asked for (`blob.drop`).
-    #[serde(default)]
     pub(crate) released_blobs: u64,
     /// Stored bytes the relay released for those files.
-    #[serde(default)]
     pub(crate) released_blob_bytes: u64,
     /// Blobs whose upload began and has not ended: cut off by a stop, and not put again yet. The
     /// relay may hold them. They are not in `blobs`.

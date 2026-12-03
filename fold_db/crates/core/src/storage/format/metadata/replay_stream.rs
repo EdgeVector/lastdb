@@ -7,28 +7,13 @@
 
 use super::{read_err, Metadata};
 use crate::schema::types::SchemaError;
-use serde::{Deserialize, Serialize};
+
+pub use disk_format::dto_store::ReplayStreamHeadRow as ReplayStreamHead;
 
 type Res<T = ()> = Result<T, SchemaError>;
 
-/// The last entry of one device stream that this node applied.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReplayStreamHead {
-    /// Sequence number of the entry. The first entry of a stream is 1.
-    pub seq: u64,
-    /// Hash of the entry, 64 lowercase hex characters.
-    pub hash: String,
-    /// Order value of the entry (the wire field `lamport`).
-    pub order: u64,
-    /// True once the stream carried an entry that failed verification. A frozen
-    /// stream is never read or applied again.
-    #[serde(default)]
-    pub frozen: bool,
-}
-
 fn head_key(stream: &str) -> String {
-    format!("signed-replay-head:{stream}")
+    format!("{}{stream}", disk_format::kv::REPLAY_HEAD_PREFIX)
 }
 
 impl Metadata {
@@ -46,7 +31,7 @@ impl Metadata {
     pub(crate) async fn has_replay_stream_head_beside(&self, stream: &str) -> Res<bool> {
         self.require_scope().map_err(read_err)?;
         let (lower, upper) =
-            lastdb_model::kind_partition::exact_prefix_bounds("signed-replay-head:");
+            lastdb_model::kind_partition::exact_prefix_bounds(disk_format::kv::REPLAY_HEAD_PREFIX);
         // Two rows are enough: at most one of them is the row of `stream`.
         let rows = self
             .store

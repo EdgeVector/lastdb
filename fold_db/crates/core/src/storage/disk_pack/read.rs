@@ -30,10 +30,11 @@ struct WriteReadCache {
 }
 
 #[derive(Clone)]
-pub(in crate::storage::disk_pack) struct ReadContext {
+pub(in crate::storage) struct ReadContext {
     pub(in crate::storage::disk_pack) reader: Arc<Mutex<V2Read>>,
     pub(in crate::storage::disk_pack) accepted_batches: Arc<Vec<Arc<PendingBatch>>>,
     pub(in crate::storage::disk_pack) revision: u64,
+    pub(in crate::storage) main_frontier: u64,
     home_id: uuid::Uuid,
     failure: FailureSlot,
     write_owner: Option<Arc<PendingBatch>>,
@@ -45,6 +46,10 @@ tokio::task_local! {
 }
 
 impl ReadContext {
+    pub(in crate::storage) fn current_main_frontier(rt: &PackRuntime) -> Option<u64> {
+        Self::captured(rt).map(|ctx| ctx.main_frontier)
+    }
+
     pub(in crate::storage::disk_pack) fn captured(rt: &PackRuntime) -> Option<Arc<Self>> {
         READ.try_with(Arc::clone).ok().filter(|ctx| {
             ctx.home_id == rt.physical.home.identity()
@@ -74,11 +79,13 @@ impl ReadContext {
         let view = rt.view.read().expect("native complete read view");
         let reader = Arc::new(Mutex::new(rt.physical.read(&view.root, prep)));
         let revision = view.revision;
+        let main_frontier = view.root.main.frontier();
         drop(view);
         Ok(Arc::new(Self {
             reader,
             accepted_batches,
             revision,
+            main_frontier,
             home_id: rt.physical.home.identity(),
             failure: Arc::default(),
             write_owner,

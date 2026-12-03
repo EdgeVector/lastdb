@@ -6,7 +6,7 @@ use crate::error::FoldDbError;
 use crate::schema::types::{FileWrite, FileWriteIssuer, SchemaError};
 use crate::storage::current_keys::families::record_file_path;
 use crate::storage::format::RecordAddress;
-use crate::storage::local_file_ref::{SidecarAddition, SidecarPlan};
+use crate::storage::local_file_ref::{SidecarAddition, SidecarOp, SidecarPlan};
 use crate::storage::KvMutation;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -17,6 +17,7 @@ use lastdb_model::storage_policy::native_write::LOCAL_FILE_INPUT_MEMORY_BYTES;
 use sha2::Sha256;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::storage::MAX_RECORD_FILE_BYTES;
 
@@ -48,15 +49,21 @@ fn crypto_err(detail: impl std::fmt::Display) -> FoldDbError {
 fn file_key(
     content_key: &[u8; 32],
     sha256: &str,
-) -> Result<([u8; 32], [u8; NONCE_SIZE]), FoldDbError> {
+) -> Result<(Zeroizing<[u8; 32]>, [u8; NONCE_SIZE]), FoldDbError> {
     let hash = hex_decode_array::<32>(sha256)
         .ok_or_else(|| crypto_err("the file hash is not 64 hex digits"))?;
-    let (mut key, mut nonce) = ([0u8; 32], [0u8; NONCE_SIZE]);
-    Hkdf::<Sha256>::new(Some(b"lastdb-file-blob-account-v2"), content_key)
-        .expand(&[b"file-dek\0", hash.as_slice()].concat(), &mut key)
+    let mut key = Zeroizing::new(hash);
+    let mut nonce: [u8; NONCE_SIZE] = hash[..NONCE_SIZE]
+        .try_into()
+        .map_err(|_| crypto_err("nonce length"))?;
+    Hkdf::<Sha256>::new(Some(disk_format::crypto::FILE_DEK_SALT), content_key)
+        .expand(
+            &[disk_format::crypto::FILE_DEK_INFO_PREFIX, hash.as_slice()].concat(),
+            key.as_mut(),
+        )
         .map_err(crypto_err)?;
-    Hkdf::<Sha256>::new(Some(b"lastdb-file-blob-account-v2:nonce"), &key)
-        .expand(b"aes-256-gcm-nonce", &mut nonce)
+    Hkdf::<Sha256>::new(Some(disk_format::crypto::FILE_NONCE_SALT), key.as_slice())
+        .expand(disk_format::crypto::FILE_NONCE_INFO, &mut nonce)
         .map_err(crypto_err)?;
     Ok((key, nonce))
 }
@@ -73,7 +80,7 @@ pub(crate) fn seal_row(
     }
     let sha256 = sha256_hex(plain);
     let (key, nonce) = file_key(content_key, &sha256)?;
-    let cipher = Aes256Gcm::new_from_slice(&key).map_err(crypto_err)?;
+    let cipher = Aes256Gcm::new_from_slice(key.as_slice()).map_err(crypto_err)?;
     let ciphertext = cipher
         .encrypt(Nonce::from_slice(&nonce), plain)
         .map_err(crypto_err)?;
@@ -87,7 +94,7 @@ fn verify_row_key(
     content_key: &[u8; 32],
     marker: &FileMarker,
     row: &[u8],
-) -> Result<[u8; 32], SchemaError> {
+) -> Result<Zeroizing<[u8; 32]>, SchemaError> {
     let bad = || schema_inv("record file row differs from its format or marker");
     let expected = marker
         .size_bytes
@@ -120,9 +127,13 @@ pub(crate) fn decrypt_file_row(
 ) -> Result<Vec<u8>, FoldDbError> {
     let mismatch = || FoldDbError::SecurityError("record file differs from its marker".into());
     let key = verify_row_key(content_key, marker, row).map_err(|_| mismatch())?;
-    let plain = decrypt_envelope(&key, row).map_err(crypto_err)?;
-    let valid = plain.len() as u64 == marker.size_bytes && sha256_hex(&plain) == marker.sha256;
-    valid.then_some(plain).ok_or_else(mismatch)
+    let mut plain = decrypt_envelope(&key, row).map_err(crypto_err)?;
+    if plain.len() as u64 == marker.size_bytes && sha256_hex(&plain) == marker.sha256 {
+        Ok(plain)
+    } else {
+        plain.zeroize();
+        Err(mismatch())
+    }
 }
 
 pub(in crate::storage::format) fn encode_files(
@@ -159,7 +170,7 @@ fn encode_file_change(
     if let Some(version) = prev {
         let path = record_file_path(record_key, version)?;
         staged.retired.insert(path.clone());
-        staged.sidecar.removals.push(path);
+        staged.sidecar.ops.push(SidecarOp::Remove(path));
     }
     let Some(version) = next else { return Ok(()) };
     let path = record_file_path(record_key, version)?;
@@ -185,12 +196,12 @@ fn encode_file_change(
             let local_path = issuer
                 .admit_local(&local)
                 .ok_or_else(|| schema_inv("foreign local file ref"))?;
-            staged.sidecar.additions.push(SidecarAddition {
+            staged.sidecar.ops.push(SidecarOp::Add(SidecarAddition {
                 cas_key: path,
                 path: local_path.to_path_buf(),
                 sha256: marker.sha256.clone(),
                 size_bytes: marker.size_bytes,
-            });
+            }));
             Ok(())
         }
         Some(FileWrite::LocalPath(_)) => Err(schema_inv("local file ref differs from marker")),

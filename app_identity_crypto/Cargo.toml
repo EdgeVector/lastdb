@@ -7,13 +7,14 @@ publish = false
 description = "Shared Ed25519, JCS (RFC 8785), signed registry-list, and schema push statement helpers for app_identity."
 
 [dependencies]
-serde = { workspace = true }
+exemem_cloud_api = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 sha2 = { workspace = true }
 base64 = { workspace = true }
 ed25519-dalek = { version = "2.2", features = ["std", "fast", "zeroize"] }
 json-canon = { workspace = true }
+node-semver = "=2.2.0"
 
 [lints]
 workspace = true

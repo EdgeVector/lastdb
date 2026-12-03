@@ -8,12 +8,12 @@ use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use fold_db::schema::{ManifestRetention, ManifestRetentionPlan};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use self::retention::{
     check_retention, finish_retention, validate_manifest_retention, ManifestRetentionLayout,
 };
-use super::reply::{render, HostError};
+use super::reply::{render_typed, HostError};
 use super::schema_routes::check_owned_local;
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
@@ -82,23 +82,21 @@ pub(in crate::exec) async fn execute_apps_declare_schema_route(
         retention: Option<ManifestRetention>,
     }
     let res = async {
-        let raw = serde_json::from_slice::<Value>(&req.body).ok();
-        if raw
-            .as_ref()
-            .is_some_and(|r| r.pointer("/schema/retention").is_some())
-        {
+        let mut raw = serde_json::from_slice::<Value>(&req.body).map_err(|e| {
+            HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
+        })?;
+        if raw.pointer("/schema/retention").is_some() {
             return Err(HostError::new(
                 400,
                 "retention must sit beside `schema` in the declare body, not inside it",
             ));
         }
-        // The reader of a schema drops a named key it finds in stored bytes; a
-        // declaration that names one is refused.
-        if let Some(schema) = raw.as_ref().and_then(|r| r.get("schema")) {
-            schema_types::record_keys::refuse_named_keys(schema)
-                .map_err(|e| HostError::new(400, e))?;
+        // Expand field-object manifest syntax and refuse removed named keys
+        // before deserializing into the stored declaration shape.
+        if let Some(schema) = raw.get_mut("schema") {
+            schema_types::expand_manifest_schema(schema).map_err(|e| HostError::new(400, e))?;
         }
-        let b: Req = serde_json::from_slice(&req.body).map_err(|e| {
+        let b: Req = serde_json::from_value(raw).map_err(|e| {
             HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
         })?;
         if let Some(ret) = b.retention {
@@ -107,51 +105,63 @@ pub(in crate::exec) async fn execute_apps_declare_schema_route(
         let SchemaSyncIntent::CatalogSync = b.intent;
         let d = normalize_proposal("app_id", &b.app_id, b.schema, b.retention)
             .map_err(|e| HostError::new(400, e))?;
-        dispatch_declare(host, &d).await
+        dispatch_declare(host, &d, &ctx.user_id).await
     }
     .await;
-    render(res, ctx)
+    render_typed(res, ctx)
 }
 
-async fn dispatch_declare(host: &Host, d: &Proposal) -> Result<Value, HostError> {
+async fn dispatch_declare(
+    host: &Host,
+    d: &Proposal,
+    user_hash: &str,
+) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
     fold_db::schema::require_logical_layout(&d.catalog_schema.schema_type)
         .map_err(|e| HostError::new(400, e.to_string()))?;
     let conflict = |e| HostError::new(409, e);
     let layout = validate_manifest_retention(d.retention, &d.catalog_schema).map_err(conflict)?;
     let _guard = DECLARE_LOCK.lock().await;
-    Box::pin(declare_locked(host, d, layout)).await
+    Box::pin(declare_locked(host, d, layout, user_hash)).await
 }
 
 async fn declare_locked(
     host: &Host,
     d: &Proposal,
     layout: Option<ManifestRetentionLayout>,
-) -> Result<Value, HostError> {
+    user_hash: &str,
+) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
     let conflict = |e| HostError::new(409, e);
     let (runtime, reused, checked) = load_owned(host, d, layout.as_ref())
         .await
         .map_err(conflict)?;
     let def_id = crate::log_sync::schema_id(&d.catalog_schema).map_err(conflict)?;
-    let mut payload = json!({
-        "app_id": d.namespace, "namespace": d.namespace,
-        "schema": d.local_schema_id, "schema_name": d.local_schema_id,
-        "descriptive_name": d.catalog_schema.descriptive_name,
-        "canonical": runtime, "identity_hash": d.catalog_schema.identity_hash,
-        "definition_id": def_id.as_str(),
-        "resolution": if reused { "reuse" } else { "register" }, "bind_eligible": true,
-    });
-    if let Some(r) = finish_retention(host, d, &runtime, layout, checked.as_ref())
+    let retention = finish_retention(host, d, &runtime, layout, checked.as_ref())
         .await
         .map_err(|e| {
             HostError::new(
                 409,
                 format!("schema declared and bound, but its retention step failed: {e}"),
             )
-        })?
-    {
-        payload["retention"] = r;
-    }
-    Ok(payload)
+        })?;
+    Ok(lastdb_api::AppDeclareSchemaReply {
+        ok: true,
+        user_hash: user_hash.to_owned(),
+        app_id: d.namespace.clone(),
+        namespace: d.namespace.clone(),
+        schema: d.local_schema_id.clone(),
+        schema_name: d.local_schema_id.clone(),
+        descriptive_name: d.catalog_schema.descriptive_name.clone(),
+        canonical: runtime,
+        identity_hash: d.catalog_schema.identity_hash.clone(),
+        definition_id: def_id.as_str().to_owned(),
+        resolution: if reused {
+            lastdb_api::DeclareResolution::Reuse
+        } else {
+            lastdb_api::DeclareResolution::Register
+        },
+        bind_eligible: true,
+        retention,
+    })
 }
 
 fn copy_missing<V: Clone>(dst: &mut HashMap<String, V>, src: &HashMap<String, V>, f: &str) {

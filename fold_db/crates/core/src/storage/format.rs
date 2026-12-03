@@ -19,53 +19,44 @@ use lastdb_model::record_space::RECORD_PREFIX;
 use lastdb_model::record_value::MAX_RECORD_BYTES;
 use serde::{Deserialize, Serialize};
 
-pub const HOME_FORMAT: u32 = 16;
-pub const RECORD_NODE_BYTES: &[u8] = b"format=16\nhome=disk-run\ncas=disk-cas\n";
-pub const RETIRED_SHARED_NODE_BYTES: &[u8] =
-    b"format=15\nhome=disk-run\ncas=disk-cas\nscope=shared\n";
-pub const RETIRED_SHARED_DIR: &str = "disk-private";
-pub(in crate::storage) const RECORD_PROFILE: u16 = 14;
+pub const HOME_FORMAT: u32 = disk_format::versions::HOME_FORMAT;
+pub const RECORD_NODE_BYTES: &[u8] = disk_format::versions::RECORD_NODE_BYTES;
+pub const RETIRED_SHARED_NODE_BYTES: &[u8] = disk_format::versions::RETIRED_SHARED_NODE_BYTES;
+pub const RETIRED_SHARED_DIR: &str = disk_format::layout::RETIRED_SHARED_DIR;
+pub(in crate::storage) const RECORD_PROFILE: u16 = disk_format::versions::RECORD_PROFILE;
 
-pub const NODE_MARKER: &str = "laststore-pack-node-v1";
-pub const RUN_DIR: &str = "disk-run";
-pub const CAS_DIR: &str = "disk-cas";
-pub(in crate::storage) const CREATION_INTENT: &str = "laststore-run-initializing";
-pub(in crate::storage) const STAGED_NODE_MARKER: &str = ".laststore-pack-node-v1.tmp";
-pub(in crate::storage) const HOME_KEY_LABEL: &[u8] = b"lastdb/run-home/v2";
-pub(in crate::storage) const CAS_KEY_LABEL: &[u8] = b"lastdb/run-home/v2/cas";
+pub const NODE_MARKER: &str = disk_format::layout::NODE_MARKER;
+pub const RUN_DIR: &str = disk_format::layout::RUN_DIR;
+pub const CAS_DIR: &str = disk_format::layout::CAS_DIR;
+pub(in crate::storage) const CREATION_INTENT: &str = disk_format::layout::CREATION_INTENT;
+pub(in crate::storage) const STAGED_NODE_MARKER: &str = disk_format::layout::STAGED_NODE_MARKER;
+pub(in crate::storage) const HOME_KEY_LABEL: &[u8] = disk_format::crypto::HOME_KEY_LABEL;
+pub(in crate::storage) const CAS_KEY_LABEL: &[u8] = disk_format::crypto::CAS_KEY_LABEL;
 /// Device-only derived data in a store's `data/`: never uploaded, never restored, safe to delete.
-pub const LOCAL_DIR: &str = "local";
+pub const LOCAL_DIR: &str = disk_format::layout::LOCAL_DIR;
 
-pub(crate) const MAIN_NAMESPACE: &str = "main";
-pub(crate) const METADATA_NAMESPACE: &str = "metadata";
+pub(crate) const MAIN_NAMESPACE: &str = disk_format::kv::MAIN_NAMESPACE;
+pub(crate) const METADATA_NAMESPACE: &str = disk_format::kv::METADATA_NAMESPACE;
 pub(in crate::storage::format) use crate::schema::types::author_clock::mutation_author_clock_key;
-pub(crate) const SCHEMAS_NAMESPACE: &str = "schemas";
-pub(crate) const SCHEMA_STATES_NAMESPACE: &str = "schema_states";
-pub(crate) const CAS_COLLECTION: &str = "cas_blobs";
-pub(in crate::storage) const RECORDS_COLLECTION: &str = "records";
-pub(in crate::storage) const REGISTRY: &str = "__native_home";
+pub(crate) const SCHEMAS_NAMESPACE: &str = disk_format::kv::SCHEMAS_NAMESPACE;
+pub(crate) const SCHEMA_STATES_NAMESPACE: &str = disk_format::kv::SCHEMA_STATES_NAMESPACE;
+pub(crate) const CAS_COLLECTION: &str = disk_format::kv::CAS_COLLECTION;
+pub(in crate::storage) const RECORDS_COLLECTION: &str = disk_format::kv::RECORDS_COLLECTION;
+pub(in crate::storage) const REGISTRY: &str = disk_format::kv::REGISTRY_COLLECTION;
 
-pub(crate) const RETENTION_POLICY_KEY_PREFIX: &str = "\0retention_policy\0";
-pub(crate) const RETENTION_HASH_PARTITION_KEY_PREFIX: &str = "\0retention_hash_partition\0";
-pub(crate) const RETENTION_AGE_KEY_PREFIX: &str = "\0retention_age\0";
-pub(crate) const RETENTION_AGE_LATEST_PREFIX: &str = "\0retention_age_latest\0";
+pub(crate) const RETENTION_POLICY_KEY_PREFIX: &str = disk_format::kv::RETENTION_POLICY_KEY_PREFIX;
+pub(crate) const RETENTION_HASH_PARTITION_KEY_PREFIX: &str =
+    disk_format::kv::RETENTION_HASH_PARTITION_KEY_PREFIX;
+pub(crate) const RETENTION_AGE_KEY_PREFIX: &str = disk_format::kv::RETENTION_AGE_KEY_PREFIX;
+pub(crate) const RETENTION_AGE_LATEST_PREFIX: &str = disk_format::kv::RETENTION_AGE_LATEST_PREFIX;
 
-pub(crate) const CURRENT_KEY_FORMAT_KEY: &str = "layout:keys";
-pub(crate) const DELETE_AUDIT_FAMILY: &str = "dellog";
-pub(crate) const SCHEMA_RELEASE_ROWS: usize = 256;
-pub const MAX_ALTERNATE_ENTRIES: usize = 4096;
+pub(crate) const CURRENT_KEY_FORMAT_KEY: &str = disk_format::kv::CURRENT_KEY_FORMAT_KEY;
+pub(crate) const DELETE_AUDIT_FAMILY: &str = disk_format::kv::DELETE_AUDIT_FAMILY;
+pub(crate) const SCHEMA_RELEASE_ROWS: usize = 512;
+pub const MAX_ALTERNATE_ENTRIES: usize = disk_format::versions::MAX_ALTERNATE_ENTRIES;
 pub(in crate::storage) use lastdb_model::field_key_codec::KEY_FORMAT as CURRENT_KEY_FORMAT_VALUE;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RecordDeleteLedgerEntry {
-    pub verb: String,
-    pub at: String,
-    pub caller: String,
-    pub schema: String,
-    pub key_fingerprint: String,
-    pub records_erased: u64,
-    pub file_records_erased: u64,
-}
+pub use disk_format::dto_store::RecordDeleteLedgerRow as RecordDeleteLedgerEntry;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -194,7 +185,8 @@ pub(in crate::storage::format) mod inline_files {
     use crate::storage::{error::StorageResult, KvMutation, StorageError};
     use lastdb_model::record_value::InlineFile;
 
-    pub(in crate::storage::format) const INLINE_FILE_FAMILY: &str = "fi";
+    pub(in crate::storage::format) const INLINE_FILE_FAMILY: &str =
+        disk_format::kv::INLINE_FILE_FAMILY;
 
     pub(in crate::storage::format) fn put(
         rec: &str,
@@ -210,25 +202,30 @@ pub(in crate::storage::format) mod inline_files {
         KvMutation::delete(address(rec))
     }
 
-    fn address(rec: &str) -> String {
+    pub(in crate::storage::format) fn address(rec: &str) -> String {
         format!("fi:{rec}")
     }
 }
 
+/// Extra bytes allowed when replaying a remote signed record whose relay stream name,
+/// multi-digit sequence, or author metadata (`created_by` / `updated_by`) exceeds the
+/// local author stamp length on the originating device.
+const REPLAY_RECORD_HEADROOM_BYTES: usize = disk_format::versions::REPLAY_RECORD_HEADROOM_BYTES;
+
 pub(in crate::storage) fn require_final_record_sizes<'a>(
     max_body_bytes: usize,
+    replaying: bool,
     records: impl Iterator<Item = (&'a str, &'a str, usize)>,
 ) -> StorageResult<()> {
-    if max_body_bytes > MAX_RECORD_BYTES {
+    let limit = if replaying {
+        MAX_RECORD_BYTES + REPLAY_RECORD_HEADROOM_BYTES
+    } else {
+        MAX_RECORD_BYTES
+    };
+    if max_body_bytes > limit {
         for (collection, key, size) in records {
-            if collection == RECORDS_COLLECTION
-                && key.starts_with(RECORD_PREFIX)
-                && size > MAX_RECORD_BYTES
-            {
-                return Err(StorageError::RecordTooLarge {
-                    size,
-                    limit: MAX_RECORD_BYTES,
-                });
+            if collection == RECORDS_COLLECTION && key.starts_with(RECORD_PREFIX) && size > limit {
+                return Err(StorageError::RecordTooLarge { size, limit });
             }
         }
     }
@@ -241,9 +238,9 @@ pub(crate) mod content_key_proof {
     };
     use crate::storage::StorageError;
 
-    pub(crate) const KEY: &[u8] = b"__content_key_proof_v1";
+    pub(crate) const KEY: &[u8] = disk_format::crypto::CONTENT_KEY_PROOF_KEY;
     pub(crate) use super::METADATA_NAMESPACE as NAMESPACE;
-    const VALUE: &[u8] = b"lastdb-content-key-proof-v1";
+    const VALUE: &[u8] = disk_format::crypto::CONTENT_KEY_PROOF_VALUE;
 
     pub(crate) fn create(key: &[u8; 32]) -> Result<Vec<u8>, StorageError> {
         seal_at_rest_raw(key, VALUE)
@@ -271,26 +268,15 @@ pub(crate) mod current_keys {
     use lastdb_model::record_space::RECORD_PREFIX;
 
     pub(in crate::storage) const JOURNAL_RETIRED: &str = "a portable journal key is retired";
-    pub(in crate::storage) const META_PFX: &[&str] = &[
-        "portable-entry:",
-        "portable-inbox:",
-        "portable-inbox-index:",
-        "portable-progress:",
-        "portable-schema:",
-        "portable-schema-versions:",
-        "portable-replay-state",
-        "portable-restore-owner",
-        "portable-last-applied-peer",
-        "native-shared-schema-scope",
-    ];
-    const FAMILIES: &[&str] = &["rk", "ak", "ad", "fi", "dellog"];
+    pub(in crate::storage) const META_PFX: &[&str] = disk_format::kv::RETIRED_META_PREFIXES;
+    const FAMILIES: &[&str] = disk_format::kv::RECORD_FAMILIES;
 
     pub(crate) mod families {
         use lastdb_model::{
             hex::sha256_hex, portable_mutation::Position, record_space::RECORD_PREFIX,
         };
 
-        pub(crate) const RECORD_FILE_PREFIX: &str = "fb:";
+        pub(crate) const RECORD_FILE_PREFIX: &str = disk_format::kv::RECORD_FILE_PREFIX;
 
         pub(crate) fn record_file_path(
             record: &str,
@@ -311,24 +297,28 @@ pub(crate) mod current_keys {
 
     pub(crate) fn validate(namespace: &str, key: &[u8]) -> StorageResult<()> {
         let is_journal = std::str::from_utf8(key).is_ok_and(|text| match namespace {
-            "metadata" => META_PFX.iter().any(|prefix| text.starts_with(prefix)),
-            "main" => text.starts_with("ade:"),
+            super::METADATA_NAMESPACE => META_PFX.iter().any(|prefix| text.starts_with(prefix)),
+            super::MAIN_NAMESPACE => text.starts_with(disk_format::kv::RETIRED_ADE_PREFIX),
             _ => false,
         });
         if is_journal {
             return Err(StorageError::RetiredFormat(JOURNAL_RETIRED));
         }
-        if namespace != "main" {
+        if namespace != super::MAIN_NAMESPACE {
             return Ok(());
         }
         let key = std::str::from_utf8(key).map_err(|_| unsupported("non-UTF-8 main key"))?;
-        if key == "layout:keys" {
+        if key == super::CURRENT_KEY_FORMAT_KEY {
             return Ok(());
         }
         if !FAMILIES.contains(&key.split([':', '\0']).next().unwrap_or_default()) {
             return Err(unsupported("unknown key family"));
         }
-        let rest = if let Some(rec) = key.strip_prefix("ad:").or_else(|| key.strip_prefix("fi:")) {
+        let rest = if let Some(rec) = key
+            .strip_prefix(disk_format::kv::APPLIED_DELETE_FAMILY)
+            .or_else(|| key.strip_prefix(disk_format::kv::INLINE_FILE_FAMILY))
+            .and_then(|s| s.strip_prefix(':'))
+        {
             Some(
                 rec.strip_prefix(RECORD_PREFIX)
                     .ok_or_else(|| unsupported("invalid ad/fi key"))?,

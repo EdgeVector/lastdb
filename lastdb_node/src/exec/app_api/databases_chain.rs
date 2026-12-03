@@ -5,12 +5,13 @@
 //! service: grants exist only as publisher-signed `grant` entries.
 
 use fold_db::access::AccessContext;
+use lastdb_api::{DatabasesGrantReply, DatabasesReply};
 use mutation_log::{Grantee, Hex32, Role};
 use serde_json::{Map, Value};
 
 use super::databases::{allow, database_id, required_string};
 use super::{bad, ok};
-use crate::exec::reply::{envelope, HostError};
+use crate::exec::reply::HostError;
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::UdsResponse;
 use crate::log_sync::chain_error::ChainError;
@@ -27,9 +28,9 @@ const ACTIONS: [&str; 6] = [
 ];
 
 /// The longest grant period: 366 days.
-const MAX_PERIOD_MS: u64 = 366 * 24 * 60 * 60 * 1000;
+const MAX_PERIOD_MS: u64 = lastdb_api::limits::MAX_GRANT_PERIOD_MS;
 /// The shortest grant period: one second.
-const MIN_PERIOD_MS: u64 = 1_000;
+const MIN_PERIOD_MS: u64 = lastdb_api::limits::MIN_GRANT_PERIOD_MS;
 
 pub(super) fn handles(action: &str) -> bool {
     ACTIONS.contains(&action)
@@ -41,18 +42,22 @@ pub(super) async fn run(
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<UdsResponse, HostError> {
-    let reply = match action {
-        "grant" => Box::pin(grant(body, host)).await,
-        "remove_member" => Box::pin(remove_member(body, host)).await,
-        "grants" => read(body, host, View::Grants).await,
-        "heads" => read(body, host, View::Heads).await,
-        "relays" => read(body, host, View::Relays).await,
-        _ => read(body, host, View::BootstrapRelay).await,
-    }?;
-    Ok(ok(&envelope(&reply, &ctx.user_id)))
+    let user_hash = ctx.user_id.clone();
+    match action {
+        "grant" => Ok(ok(&Box::pin(grant(body, host, user_hash)).await?)),
+        "remove_member" => Ok(ok(&Box::pin(remove_member(body, host, user_hash)).await?)),
+        "grants" => Ok(ok(&read(body, host, View::Grants, user_hash).await?)),
+        "heads" => Ok(ok(&read(body, host, View::Heads, user_hash).await?)),
+        "relays" => Ok(ok(&read(body, host, View::Relays, user_hash).await?)),
+        _ => Ok(ok(&read(body, host, View::BootstrapRelay, user_hash).await?)),
+    }
 }
 
-async fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
+async fn grant(
+    body: &Map<String, Value>,
+    host: &Host,
+    user_hash: String,
+) -> Result<DatabasesGrantReply, HostError> {
     allow(
         body,
         &[
@@ -99,19 +104,25 @@ async fn grant(body: &Map<String, Value>, host: &Host) -> Result<Value, HostErro
         period_ms,
         renew_until_ms,
     };
-    Box::pin(chain_grant::grant(host, &selector, request))
+    Box::pin(chain_grant::grant(host, &selector, request, user_hash))
         .await
         .map_err(|error| refuse(&error))
 }
 
 /// Removing a member: renewal stops, and access ends at the current grant end.
-async fn remove_member(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
+async fn remove_member(
+    body: &Map<String, Value>,
+    host: &Host,
+    user_hash: String,
+) -> Result<DatabasesGrantReply, HostError> {
     allow(body, &["database", "grantee"])?;
     let selector = database_id(body, host)?;
     let grantee = grantee(body)?;
-    Box::pin(chain_grant::remove_member(host, &selector, grantee))
-        .await
-        .map_err(|error| refuse(&error))
+    Box::pin(chain_grant::remove_member(
+        host, &selector, grantee, user_hash,
+    ))
+    .await
+    .map_err(|error| refuse(&error))
 }
 
 /// An optional field in milliseconds since the epoch.
@@ -128,10 +139,15 @@ fn millis(body: &Map<String, Value>, field: &'static str) -> Result<Option<u64>,
     }
 }
 
-async fn read(body: &Map<String, Value>, host: &Host, view: View) -> Result<Value, HostError> {
+async fn read(
+    body: &Map<String, Value>,
+    host: &Host,
+    view: View,
+    user_hash: String,
+) -> Result<DatabasesReply, HostError> {
     allow(body, &["database"])?;
     let selector = database_id(body, host)?;
-    chain_read::read(host, &selector, view)
+    chain_read::read(host, &selector, view, user_hash)
         .await
         .map_err(|error| refuse(&error))
 }

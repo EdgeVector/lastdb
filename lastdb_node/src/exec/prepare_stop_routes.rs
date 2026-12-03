@@ -1,38 +1,16 @@
 //! `POST /api/system/prepare-stop` and its cancel: the write hold and the upload before a stop.
 
 use fold_db::access::AccessContext;
-use serde::Deserialize;
-use serde_json::json;
+use lastdb_api::{PrepareStopCancelReply, PrepareStopReply, PrepareStopRequest};
 
 use super::admin_routes::{require_empty_json_body, require_owner};
 use super::reply::{json_ok, render, HostError};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
-/// The body of `POST /api/system/prepare-stop`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PrepareStopRequest {
-    #[serde(default = "default_upload")]
-    upload: bool,
-    #[serde(default = "default_deadline_ms")]
-    deadline_ms: u64,
-    #[serde(default = "default_hold_ms")]
-    hold_ms: u64,
-}
-
-const fn default_upload() -> bool {
-    true
-}
-const fn default_deadline_ms() -> u64 {
-    120_000
-}
-const fn default_hold_ms() -> u64 {
-    300_000
-}
-
 /// The state a prepare-stop answer reports: the spool head and the acknowledged position of the
-/// default database, what the cloud holds of it, and the spool of every database.
+/// default database, whether every open database is caught up with the cloud, and the spool of
+/// every database.
 fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
     // A default database that is not open accepts no write: its spool holds nothing to send.
     let (head, acked, unavailable) = match host.default_store() {
@@ -42,19 +20,26 @@ fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
         }
         Err(unavailable) => (0, 0, Some(unavailable.to_string())),
     };
+    let all_drained = host.databases.all().iter().all(|database| {
+        let status = database.store.db_ops().native_runtime().accepted_status();
+        status.acked >= status.head
+    });
     let cloud = if crate::cloud::relay_base_url(&host.home).is_none() {
         "off"
-    } else if acked >= head {
+    } else if acked >= head && all_drained {
         "current"
     } else {
         "behind"
     };
-    // `head`, `acked` and `cloud` are of the default database. `databases` has every one.
-    json_ok(&json!({
-        "head": head, "acked": acked, "cloud": cloud, "detail": detail,
-        "unavailable": unavailable,
-        "databases": host.database_rows(),
-    }))
+    // `head` and `acked` are of the default database; `cloud` reflects every open database.
+    json_ok(&PrepareStopReply {
+        head,
+        acked,
+        cloud: cloud.to_owned(),
+        detail: detail.to_owned(),
+        unavailable,
+        databases: host.database_rows(),
+    })
 }
 
 /// `POST /api/system/prepare-stop`: refuse new writes, then send the spool to the cloud.
@@ -70,11 +55,7 @@ pub(super) async fn prepare_stop(
     let parsed: Result<PrepareStopRequest, HostError> = (|| {
         require_owner(ctx, "prepare-stop is owner-only")?;
         let request: PrepareStopRequest = if req.body.is_empty() {
-            PrepareStopRequest {
-                upload: default_upload(),
-                deadline_ms: default_deadline_ms(),
-                hold_ms: default_hold_ms(),
-            }
+            PrepareStopRequest::default()
         } else {
             serde_json::from_slice(&req.body).map_err(|e| {
                 HostError::new(
@@ -148,5 +129,8 @@ pub(super) fn prepare_stop_cancel(req: &UdsRequest, ctx: &AccessContext) -> UdsR
     }
     let was = crate::prepare_stop::cancel();
     tracing::info!(target: "lastdbd::prepare_stop", was_holding = was, "prepare-stop cancelled");
-    json_ok(&json!({ "holding": false, "was_holding": was }))
+    json_ok(&PrepareStopCancelReply {
+        holding: false,
+        was_holding: was,
+    })
 }

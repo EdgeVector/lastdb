@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 use super::super::calling_app::active_app;
 use super::{bad, database, error_value, fail, key_filter, require_exact_name, require_read};
-use crate::exec::query::{execute_query, QueryResponseFormat};
+use crate::exec::query::{execute_query_with, QueryResponseFormat};
 use crate::exec::reply::{map_host_err, HostError};
 use crate::exec::schema_routes::resolve_schema_name;
 use crate::exec::wire::{decode_cursor_token, encode_cursor_token, QueryRequest};
@@ -21,9 +21,9 @@ mod points;
 
 use points::Answer;
 
-const MAX_READS: usize = 64;
-const KEY_LIST_DEFAULT: usize = 100;
-const KEY_LIST_MAX: usize = 1000;
+const MAX_READS: usize = lastdb_api::limits::READS_PER_REQUEST;
+const KEY_LIST_DEFAULT: usize = lastdb_api::limits::READ_PAGE_DEFAULT;
+const KEY_LIST_MAX: usize = lastdb_api::limits::READ_PAGE_CAP;
 const CONCURRENT_READS: usize = 4;
 
 #[derive(Deserialize)]
@@ -41,7 +41,7 @@ struct ReadItem {
     #[serde(default)]
     key: Option<KeyValue>,
     #[serde(default)]
-    range: Option<RangeSelector>,
+    range: Option<lastdb_api::RawRangeSelector>,
     #[serde(default)]
     via: Option<String>,
     #[serde(default)]
@@ -55,21 +55,6 @@ struct ReadItem {
     /// Owner socket only. The folder a held file is written into.
     #[serde(default)]
     file_dir: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RangeSelector {
-    /// Left out only in a read through a sorted field.
-    #[serde(default)]
-    hash: Option<String>,
-    /// A list of typed values for a marked field.
-    #[serde(default)]
-    prefix: Option<Value>,
-    #[serde(default)]
-    start: Option<Value>,
-    #[serde(default)]
-    end: Option<Value>,
 }
 
 pub(in crate::exec) async fn read_route(
@@ -163,7 +148,7 @@ async fn list_keys(host: &Host, item: ReadItem) -> Result<Value, HostError> {
         None => KEY_LIST_DEFAULT,
     };
     let (schema, cursor) = (item.schema, item.cursor);
-    database::run_in(item.database.as_deref(), host, async {
+    database::run_read(item.database.as_deref(), host, async {
         require_exact_name(host, &schema)?;
         let canonical = resolve_schema_name(host, &schema)?
             .ok_or_else(|| HostError::schema_absent(format!("no schema is named {schema}")))?;
@@ -172,15 +157,20 @@ async fn list_keys(host: &Host, item: ReadItem) -> Result<Value, HostError> {
             .list_schema_record_keys(&schema, &canonical, limit, cursor.as_deref(), None)
             .await
             .map_err(|error| map_host_err("key list failed", error))?;
-        let keys: Vec<Value> = report
+        let keys: Vec<lastdb_api::Key> = report
             .keys
             .iter()
-            .map(|key| {
-                let range = (!key.range.is_empty()).then_some(key.range.as_str());
-                json!({ "hash": key.hash, "range": range })
+            .map(|key| lastdb_api::Key {
+                hash: Some(key.hash.clone()),
+                range: (!key.range.is_empty()).then(|| key.range.clone()),
             })
             .collect();
-        Ok(json!({ "keys": keys, "next_cursor": report.next_cursor }))
+        let page = lastdb_api::ReadKeysPage {
+            keys,
+            next_cursor: report.next_cursor,
+        };
+        serde_json::to_value(page)
+            .map_err(|_| HostError::internal("failed to encode key list reply"))
     })
     .await
 }
@@ -193,7 +183,7 @@ async fn read_one(host: &Host, item: ReadItem) -> Result<Value, HostError> {
     }
     let cursor = decode_cursor_token(item.cursor.as_deref(), "", "invalid cursor")?;
     let database = item.database.clone();
-    database::run_in(
+    database::run_read(
         database.as_deref(),
         host,
         read_in(host, item, cursor, owner_dir),
@@ -232,13 +222,16 @@ async fn read_in(
         response_format,
     };
     let (keys_only, with_paths) = (item.keys_only, item.file);
-    let mut page = execute_query(host, request).await?;
-    let mut out = shape(&mut page, keys_only)?;
-    if !keys_only {
-        let dir = owner_dir.as_deref();
-        super::file_place::attach(host, &schema, &page, &mut out, with_paths, dir).await?;
-    }
-    Ok(out)
+    let schema = schema.as_str();
+    let dir = owner_dir.as_deref();
+    execute_query_with(host, request, |mut page| async move {
+        let mut out = shape(&mut page, keys_only)?;
+        if !keys_only {
+            super::file_place::attach(host, schema, &page, &mut out, with_paths, dir).await?;
+        }
+        Ok(out)
+    })
+    .await
 }
 
 /// `file_dir` is an owner-socket folder. An app's folder is its grant.

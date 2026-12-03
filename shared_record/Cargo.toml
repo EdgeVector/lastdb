@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 fold_db = { workspace = true }
-mutation_log = { path = "../mutation_log" }
+mutation_log = { path = "../contracts/mutation_log" }
 serde_json = { workspace = true }
 
 [lib]

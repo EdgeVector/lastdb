@@ -47,6 +47,12 @@ async fn target_of(host: &Host, database: &Database) -> Result<Option<Arc<SyncDa
     }
 }
 
+#[derive(Default)]
+pub(in crate::log_sync) struct TurnOutcome {
+    pub(in crate::log_sync) received: bool,
+    pub(in crate::log_sync) renewal_at_ms: Option<u64>,
+}
+
 /// One sync turn of `database`: learn its birth when this node does not hold it, keep the
 /// birth in the store, then run the engine's turn (`engine::turn_of`): read the other
 /// streams, decide and renew on an owner device, send the spool, sweep, and publish a
@@ -57,7 +63,7 @@ pub(in crate::log_sync) async fn turn(
     host: &Arc<Host>,
     client: &RelayClient,
     database: &Database,
-) -> Result<(), String> {
+) -> Result<TurnOutcome, String> {
     let lock = engine::turn_lock(&host.home, &database.id);
     let _turn = lock.lock().await;
     let birth = match birth_of(host, client, database).await {
@@ -65,7 +71,7 @@ pub(in crate::log_sync) async fn turn(
         Ok(None) => {
             host.cloud_sync
                 .record_download(&database.id, None, None, false);
-            return Ok(());
+            return Ok(TurnOutcome::default());
         }
         Err(error) => {
             let shown = Some(normalize_error(&error));
@@ -83,15 +89,14 @@ pub(in crate::log_sync) async fn turn(
         target: Arc::clone(&target),
     };
     if !catch_up::in_turn(&ctx, client).await? {
-        return Ok(());
+        return Ok(TurnOutcome {
+            received: true,
+            ..TurnOutcome::default()
+        });
     }
-    // A device that reads behind what the relay kept leaves the mark and the node restarts in
-    // place: its start takes the newest snapshot and keeps this device's own stream.
-    let turned = Box::pin(engine::turn_of(host, client, target)).await;
-    if turned.as_ref().is_err_and(|error| catch_up::behind(error)) {
-        catch_up::note_behind(host, &database.id);
-    }
-    turned
+    // A device that reads behind what the relay kept leaves the mark and asks for a soft
+    // restart inside `engine::turn_of` when its stream read fails behind the trim.
+    Box::pin(engine::turn_of(host, client, target)).await
 }
 
 /// Only the send step of a turn of `database`: list the streams and send what the spool

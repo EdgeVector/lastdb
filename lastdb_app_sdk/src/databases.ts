@@ -124,6 +124,7 @@ export interface ListedDatabase {
 
 /** Body of `POST /api/databases`. */
 export interface CreateDatabaseRequest {
+  multi_writer?: boolean;
   name: string;
   /** Join a database another device of this owner created (64-hex id). Its birth comes from the relay. */
   databaseId?: string;
@@ -146,14 +147,19 @@ export async function createNodeDatabase(
   transport: Transport,
   request: CreateDatabaseRequest,
   appId = 'lastdb-sdk',
+  options?: { idempotencyKey?: string },
 ): Promise<ListedDatabase> {
+  const headers =
+    options?.idempotencyKey !== undefined
+      ? { 'Idempotency-Key': options.idempotencyKey }
+      : undefined;
   const body = await sendJsonObject(
     transport,
     'POST',
     LASTDB_API_ROUTES.databases,
     'database create',
     appId,
-    { body: buildCreateBody(request) },
+    headers ? { body: buildCreateBody(request), headers } : { body: buildCreateBody(request) },
   );
   return parseListedDatabase(body['database']);
 }
@@ -164,6 +170,7 @@ function buildCreateBody(request: CreateDatabaseRequest): CreateDatabaseRequest 
     throw new RequestRejectedError('invalid_request', 'invalid database name');
   }
   const body: CreateDatabaseRequest = { name };
+  if (request.multi_writer !== undefined) body.multi_writer = request.multi_writer;
   if (request.databaseId !== undefined) {
     if (!/^[0-9a-f]{64}$/.test(request.databaseId)) {
       throw new RequestRejectedError('invalid_request', 'databaseId is a 64-hex database id');

@@ -27,7 +27,7 @@ before the owner says so.
 | `programs/`, `current`, `previous`, `upgrade/` | Inside the home. The new home gets its own from `lastdb service install` (below). Copy only `upgrade/config.toml` |
 | Sockets, `ops-history/`, `log-sync/`, `*.restore`, `local/alt-keys/` | Made again or dropped. The old alternate-key sidecar is not read by the new build |
 | Other databases | None: the owner's home holds only the default database (registry: 0 owned, 0 received). The script copies only the default database and `plan` prints a warning if another exists |
-| Records with an inline file | Not copyable: a read gives only the checksum. The script stops at the first one. If there are any: STOP |
+| Records with an inline file | Older format-15 builds did not return inline bytes on read (modern format-16 reads return `inline_file.data` base64 alongside the record). The format-15 migration script stops if any source record holds an inline file |
 | Schema retention (TTL) | Not copied. Written records get a new write time |
 
 ## Order (the old node is the source of truth until step 9)
@@ -66,7 +66,7 @@ bytes), `FILES=$HOME/.local/share/lastdb-copied-files`, `BIN=<unpacked main-buil
    `$NEW` after stopping the new node and redo from step 4; the old home is untouched. Also read a sample
    by hand and `lastdb admin alternate-keys check` on the new node.
 9. Stop the new node (SIGTERM, wait for exit). Boot out the old job
-   (`launchctl bootout gui/$(id -u)/com.tomtang.lastdbd-primary-506`); wait for the old daemon to exit.
+   (`launchctl bootout gui/$(id -u)/<service-label>`, e.g. `com.edgevector.lastdbd`); wait for the old daemon to exit.
    `mv $OLD $OLD-f15; mv $NEW $OLD`. Move the old job's plist aside (install refuses an existing one).
 10. `cp -p $OLD-f15/upgrade/config.toml` into `$OLD/upgrade/` after setting `service_label` to the old label
     and `auto` back to `apply` (the window stays 02:00-05:00). Then, from `$BIN`, `./lastdb service install`.

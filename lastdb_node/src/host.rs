@@ -22,9 +22,10 @@ mod recovery;
 mod select;
 
 pub use logging::init_daemon_logging;
+pub use recovery::{lock_home, HomeLock};
 pub(crate) use select::NoDatabase;
 
-const SHUTDOWN_FLUSH_READY_FILE: &str = ".shutdown_flush_ready";
+const SHUTDOWN_FLUSH_READY_FILE: &str = disk_format::layout::SHUTDOWN_FLUSH_READY_FILE;
 /// What a store says when another process holds its folder (`laststore`, the run home).
 const HELD_BY_ANOTHER: &str = "another owner holds the home";
 
@@ -36,17 +37,29 @@ pub fn write_shutdown_flush_receipt(home: &Path, pid: u32, start_ts: u64) -> std
         ));
     }
     let tmp = home.join(format!(
-        ".shutdown_flush_ready.tmp.{pid}.{}",
+        "{SHUTDOWN_FLUSH_READY_FILE}.tmp.{pid}.{}",
         fold_db::clock::unix_nanos_wide()
     ));
-    let bytes = serde_json::to_vec(&serde_json::json!({
-        "version": 1u32, "pid": pid, "start_ts": start_ts, "flush_ok": true,
-    }))
-    .map_err(std::io::Error::other)?;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)?;
+    let receipt = disk_format::dto_ops::ShutdownFlushReceipt {
+        version: disk_format::versions::SHUTDOWN_FLUSH_READY_VERSION,
+        pid,
+        start_ts,
+        flush_ok: true,
+    };
+    let bytes = serde_json::to_vec(&receipt).map_err(std::io::Error::other)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    opts.mode(disk_format::layout::PRIVATE_FILE_MODE)
+        .custom_flags(libc::O_NOFOLLOW);
+    let mut f = opts.open(&tmp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        f.set_permissions(std::fs::Permissions::from_mode(
+            disk_format::layout::PRIVATE_FILE_MODE,
+        ))?;
+    }
     f.write_all(&bytes).and_then(|()| f.sync_all())?;
     std::fs::rename(&tmp, home.join(SHUTDOWN_FLUSH_READY_FILE))?;
     std::fs::File::open(home)?.sync_all()
@@ -181,10 +194,20 @@ impl Host {
     /// Open the database of `entry` with the one open, and add it to the table. A request
     /// that makes or accepts a database calls it. One that is already open stays.
     pub(crate) async fn install(&self, entry: databases::Entry) -> Result<(), String> {
+        self.install_inner(entry, false).await
+    }
+
+    /// Open a database whose files were just installed from a relay snapshot, skipping
+    /// pre-capture first-snapshot staging (`restore = true`).
+    pub(crate) async fn install_restored(&self, entry: databases::Entry) -> Result<(), String> {
+        self.install_inner(entry, true).await
+    }
+
+    async fn install_inner(&self, entry: databases::Entry, restore: bool) -> Result<(), String> {
         if self.databases.get(&entry.id).is_some() {
             return Ok(());
         }
-        let database = databases::open(&self.home, &self.keypair, entry, false)
+        let database = databases::open(&self.home, &self.keypair, entry, restore)
             .await
             .map_err(databases::OpenError::text)?;
         self.databases.insert(database);

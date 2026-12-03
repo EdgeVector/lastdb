@@ -7,25 +7,18 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::PathBuf;
 
+use disk_format::dto_home::PrivateListsFile as StoredPrivateLists;
 use lastdb_node::offline_home::read_private_named;
 use lastdb_node::profile::endpoints::{registry_index_url_for, Environment};
 use lastdb_node::profile::private_fs::write_private;
-use serde::{Deserialize, Serialize};
 
 use super::{managed, str_err};
 
-const STORE_FILE: &str = "private-lists.json";
+const STORE_FILE: &str = disk_format::layout::PRIVATE_LISTS_FILE;
 const LOCK_FILE: &str = "private-lists.lock";
 const MAX_STORE_BYTES: u64 = 65_536;
 const PRIV_ERR: &str = "saved private registry lists file must be a private 0600 owner file";
 const LIM_ERR: &str = "saved private registry lists file exceeds size limit";
-
-#[derive(Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredPrivateLists {
-    version: u32,
-    lists: BTreeMap<String, String>,
-}
 
 #[must_use]
 pub(crate) fn valid_private_prefix(value: &str) -> bool {

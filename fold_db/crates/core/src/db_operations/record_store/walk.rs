@@ -3,7 +3,9 @@
 use super::reads::MIN_ROWS;
 use super::{invalid, RecordDeleteLedgerEntry, RecordStore};
 use crate::schema::types::{Schema, SchemaError};
-use crate::storage::format::records::{release_families, ReleaseFamily, ReleaseKind};
+use crate::storage::format::records::{
+    alternate_release_family, release_families, ReleaseFamily, ReleaseKind,
+};
 use lastdb_model::kind_partition::exact_prefix_bounds;
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -126,7 +128,19 @@ impl RecordStore {
         schema: &Schema,
     ) -> Result<SchemaRelease, SchemaError> {
         let mut out = SchemaRelease::default();
-        let families: Vec<ReleaseFamily> = release_families(schema)?;
+        let replay_slots = self
+            .format
+            .active_record_replay_slots(schema.file_required)
+            .await?;
+        let mut families: Vec<ReleaseFamily> = release_families(schema)?;
+        for work in self.key_work_rows().await? {
+            if work.schema == schema.name {
+                let extra = alternate_release_family(&work.id);
+                if families.iter().all(|f| f.prefix() != extra.prefix()) {
+                    families.push(extra);
+                }
+            }
+        }
         for family in families {
             let (start, end) = exact_prefix_bounds(family.prefix());
             let mut walk = RangeWalk::new(
@@ -140,7 +154,11 @@ impl RecordStore {
                 if !rows.is_empty() {
                     let keys = rows.into_iter().map(|(k, _)| k).collect();
                     count += self
-                        .in_write_scope(self.format.release_schema_batch(keys, &family))
+                        .in_write_scope(self.format.release_schema_batch(
+                            keys,
+                            &family,
+                            &replay_slots,
+                        ))
                         .await?;
                 }
             }
@@ -150,6 +168,7 @@ impl RecordStore {
                 ReleaseKind::AppliedDeletes | ReleaseKind::InlineFiles => {}
             }
         }
+        self.clear_schema_key_work(&schema.name).await?;
         Ok(out)
     }
 
@@ -208,7 +227,7 @@ fn midpoint(low: &[u8], high: &[u8]) -> Option<Vec<u8>> {
         }
         return (middle.as_bytes() > low
             && middle.as_bytes() < high
-            && !middle.starts_with("b64:"))
+            && !middle.starts_with(disk_format::kv::B64_KEY_PREFIX))
         .then(|| middle.into_bytes());
     }
     let width = lo_r.len().max(hi_r.len()) + 1;
@@ -231,6 +250,8 @@ fn midpoint(low: &[u8], high: &[u8]) -> Option<Vec<u8>> {
         mid_r.pop();
     }
     let middle: String = mid_r.into_iter().map(unrank).collect::<Option<_>>()?;
-    (middle.as_bytes() > low && middle.as_bytes() < high && !middle.starts_with("b64:"))
-        .then(|| middle.into_bytes())
+    (middle.as_bytes() > low
+        && middle.as_bytes() < high
+        && !middle.starts_with(disk_format::kv::B64_KEY_PREFIX))
+    .then(|| middle.into_bytes())
 }

@@ -244,42 +244,53 @@ impl SchemaStore {
         .await
     }
 
-    /// Sign a schema put (`definition` given) or drop as the next entry of the
-    /// device stream, in the transaction that commits it, and write its stamp
-    /// row. A put or drop of another device is compared with that row when it
-    /// arrives. A store that does not capture its writes does nothing here.
-    /// The entry goes to the cloud log, which the node writes and does not read
-    /// back.
+    /// Stage replay stamp rows for every local schema put (`definition` given)
+    /// or drop, and when capture is enabled also sign it into the device stream
+    /// in the same transaction. Remote replays stage their own stamps and return
+    /// early here.
     pub(super) async fn capture_local_change(
         &self,
         schema: &str,
         definition: Option<&Schema>,
         was_absent: bool,
     ) -> Result<(), SchemaError> {
-        if !accepted::capture_enabled(&self.runtime) {
+        if accepted::is_replaying(&self.runtime) {
             return Ok(());
         }
-        let previous = self.metadata.local_replay_head(&self.writer_id).await?;
+        let captured = accepted::capture_enabled(&self.runtime);
+        let previous = if captured {
+            self.metadata.local_replay_head(&self.writer_id).await?
+        } else {
+            None
+        };
         let order = self
             .metadata
             .stage_local_author_ms(&self.writer_id, previous.as_ref().map(|p| p.order))
             .await?;
-        let staged = match definition {
-            Some(definition) => accepted::stage_schema_put(
-                &self.runtime,
-                schema,
-                definition,
-                order,
-                previous.as_ref(),
-            )?,
-            None => accepted::stage_schema_drop(&self.runtime, schema, order, previous.as_ref())?,
+        let head = if captured {
+            let staged = match definition {
+                Some(definition) => accepted::stage_schema_put(
+                    &self.runtime,
+                    schema,
+                    definition,
+                    order,
+                    previous.as_ref(),
+                )?,
+                None => {
+                    accepted::stage_schema_drop(&self.runtime, schema, order, previous.as_ref())?
+                }
+            };
+            let Some(head) = staged else {
+                return Ok(());
+            };
+            Some(head)
+        } else {
+            None
         };
-        let Some(head) = staged else {
-            return Ok(());
-        };
+        let (seq, stamp_order) = head.as_ref().map_or((0, order), |h| (h.seq, h.order));
         let stamp = self
             .metadata
-            .local_replay_stamp(&self.writer_id, head.seq, head.order)?;
+            .local_replay_stamp(&self.writer_id, seq, stamp_order)?;
         let fences_prior = if definition.is_none() {
             true
         } else if was_absent {
@@ -293,7 +304,10 @@ impl SchemaStore {
             rows.push((target, Some(DROP_SLOT), &stamp));
         }
         self.metadata.stage_replay_stamps(rows).await?;
-        self.metadata.stage_local_replay_head(&head).await
+        if let Some(head) = &head {
+            self.metadata.stage_local_replay_head(head).await?;
+        }
+        Ok(())
     }
 }
 

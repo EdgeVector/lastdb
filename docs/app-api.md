@@ -1,15 +1,49 @@
 # The app API: one read, one write
 
-The explicit definitions are in `lastdb_node/app-api.json`.
-When this document and that file differ, the file wins.
+> **Non-normative behavioral guide.** The canonical wire contract is defined in Rust
+> code under [`contracts/lastdb_api/`](../contracts/lastdb_api/) and exported as
+> generated OpenAPI 3.1.0 snapshots at
+> [`contracts/snapshots/lastdb-app-api.openapi.json`](../contracts/snapshots/lastdb-app-api.openapi.json)
+> (Tier 1 app API) and
+> [`contracts/snapshots/lastdb-owner-api.openapi.json`](../contracts/snapshots/lastdb-owner-api.openapi.json)
+> (Tier 2 owner socket API). When this guide and the code/snapshots differ, the code
+> and generated snapshots win.
 
-Status: this is the contract (Tom, 2026-11-16). This document describes
-what `lastdbd` serves today and names what is not built yet.
+This document explains behaviors, invariants, and examples for what `lastdbd` serves
+today.
 
 The app API is the interface for apps installed through the app registry. It
 has two routes plus the `changes` extension. Each takes a list; one item is a
 list of one. The owner socket also serves databases, sharing, status, the
 schema catalog, and admin. Record reads and writes go through these routes.
+
+## Launch an app on a database
+
+An installed app keeps using its standard Unix-socket interface. An ordinary
+launch uses `apps.sock`. To start it on a particular database, use its name
+or stable ID with the operator CLI:
+
+```sh
+lastdb --db work app prepare brain
+lastdb --db work app run brain brain get project-note
+```
+
+The prepare command places the installed app's declared schemas in the
+selected database using the same rules as app installation.
+
+The launcher asks the owner socket at `POST /api/apps/bind` with
+`{"app":"brain","database":"work"}` and gets `{"socket":"…","data_dir":"…"}`.
+LastDB binds the socket to the registered app and the database's ID. The
+launcher supplies the socket and its persistent database-specific data
+directory through `LASTDB_SOCKET_PATH` and `LASTDB_APP_DATA`.
+
+On a bound socket, a missing or null database means the bound database and an
+explicit selector must resolve to that same ID. The app's schema and extension
+grants and the node's rights to the database still apply. Database listing
+shows that database only and marks it as the socket's default. Creating or
+accepting another database requires an ordinary app socket. A daemon restart
+closes bound sockets. Relaunch the app
+to connect again with the same database-specific files.
 
 ## Read
 
@@ -50,7 +84,7 @@ POST /v1/read
   otherwise, and at most 1000. Follow `next_cursor` until it is null for all of
   them. It takes no `via`, no `file`, and no `file_dir`. An app that keeps
   something derived from a schema uses it to build and to rebuild.
-- `database` selects a database. Omit it to use the personal database. The read still returns one result per item.
+- `database` selects a database. Omit it to use the default of this socket. The read still returns one result per item.
 - A received database uses the same request and the same reply as an owned database: a keyed read, a range, `keys_only`, paging, and `via`. The node reads the receiver store. `via` uses the marked fields of that store's schema. A field the schema does not mark is the same error as on an owned database.
 - A received database is readable once its signed log has materialized into the receiver store. If the receiver store cannot be opened, the message is `database store is unavailable`.
 - An unknown identifier is `not_found`. Its message is `database is not registered on this node`. A registration that is not a signed log gets that same message. A bad identifier is `invalid_request` and its message is `invalid database identifier`.
@@ -68,7 +102,7 @@ POST /v1/write
 ] }
 
 200
-{ "written": 3, "revisions": [ "77d0…", "a3f1…", "c09e…" ] }
+{ "status": "applied", "written": 3, "revisions": [ "77d0…", "a3f1…", "c09e…" ] }
 ```
 
 Every write carries a condition, so two writers cannot overwrite each other without knowing it.
@@ -82,7 +116,7 @@ Every write carries a condition, so two writers cannot overwrite each other with
 - A field marked as an alternate key or as sorted takes nothing: LastDB computes its entries from the record, in the transaction of the write. A delete needs only the primary key.
 - A write sends no `alternates`. A mutation that has an `alternates` member is refused with HTTP 400, and the message says that LastDB computes the keys of marked fields. A schema can no longer name a key in `record_keys.alternates` (removed in API version 51): a declaration that does is refused, and the message says to mark a field instead (see [A field marked as an alternate key](#a-field-marked-as-an-alternate-key)). A key may be added, changed or removed at any time by marking or unmarking a field.
 - Bytes written before the removal are still read. A named key in a stored schema or in a schema of a database's log is dropped when it is read. A value stored for a named key in a record, and an `alternates` member in another device's entry, are ignored and never written again. LastDB keeps no entry and no reader for them.
-- The list is all or nothing. Every mutation in one list names the same database. Omit `database` to use the personal database.
+- The list holds 1 to 1024 mutations (`x-lastdb-limits.mutations_per_request`) and commits all or nothing. Every mutation in one list names the same database. Omit `database` to use the personal database.
 - The write call is the same for every database. The node asks what the grants of the database let its own key do, and takes the first that applies. A key that may write directly commits the list: HTTP 200, `{ "status": "applied", "written", "revisions" }`. That is every database this node made, the personal one included. A key that may only propose (a member with `submit` or `write`) signs the write as a proposal and writes no record: HTTP 202, `{ "status": "pending", "mutation_id", "submission_sequence" }`. A node that may decide the proposal publishes it or signs that it is not accepted, and a read on the member's device shows the change only after that. The `write_status` action says what became of it. A write that waits is one mutation with no file: a list of two or more is HTTP 400, and so is a file. Both are limits of what a key that may only propose holds, on every database. A list is one commit, and a proposal is decided one record at a time, so a list could be half accepted. The signed proposal names no file, so a write with a file needs a key that may write directly. The device runs the record rule first, so a change the owner would not accept is refused at once (`not_record_creator`, `expected_state_mismatch`) and nothing is signed. An `Idempotency-Key` header (a lowercase hyphenated UUID) names the proposal, so a retry signs once; without it the node makes the id. A key that may do neither (a member with `read`) is refused: HTTP 403, code `permission_denied`, message `this node holds no permission to write in this database`.
 - The reply comes after the write is on disk. `revisions` holds the new revision of each record, in order.
 
@@ -90,7 +124,7 @@ A read returns each record's `revision` beside its key. It also returns `created
 
 ## Files
 
-A file is a path in and a path out. No file bytes pass through the app API.
+A record `file` is a path in and a path out: no large file bytes pass through the app API. An `inline_file` (at most 64 KiB) is read by path on write and returned as standard base64 `data` along with the record on every non-`keys_only` read.
 
 ```
 { "schema": "notes/Note", "op": "create", "key": { "hash": "n5" }, "record": { … },
@@ -98,7 +132,7 @@ A file is a path in and a path out. No file bytes pass through the app API.
 ```
 
 - A `create` or a `replace` can carry a `file` with the path of a file the caller can read. `name` and `media_type` are optional.
-- The same shape accepts `inline_file` for a second, independent attachment of at most 64 KiB. The node reads those bytes into the record; they do not travel as a relay blob.
+- The same shape accepts `inline_file` for a second, independent attachment of at most 64 KiB. The node reads those bytes into the record; they do not travel as a relay blob, and every non-`keys_only` read returns them alongside the record in `inline_file.data` (standard base64).
 - LastDB keeps a reference to the external file where it is and makes no local copy. The bytes go up at cloud upload.
 - `lastdb mutate` names that file by path and does not copy it. The file must stay where it is. On a replace, `"file": null` clears the record's file. A request with no `file` key sends no file. `inline_file` follows the same Absent / Clear / Link rules.
 - A path inside the LastDB home is refused, through any symlink. That covers the
@@ -108,7 +142,7 @@ A file is a path in and a path out. No file bytes pass through the app API.
   A larger file is refused with a 400 that states the file's size and the limit.
   The limit is the largest value a snapshot and a receiving device can hold.
 - A `replace` that omits `file` keeps the record's file. A `replace` whose `file` is JSON null clears it. The node frees the bytes when no record names them. A `create` names a file by path or omits `file`. A `delete` carries no `file` and no `inline_file`.
-- Every record in a read reply has `file`: null, or `name`, `media_type`, `size` and `local`, and `inline_file`: null, or `name`, `media_type`, `size` and `sha256`.
+- Every record in a read reply has `file`: null, or `name`, `media_type`, `size` and `local`, and `inline_file`: null, or `name`, `media_type`, `size`, `sha256` and `data` (standard base64 of the inline bytes).
 - In a read reply, `file: null` means the record has no file. That is the reply. On a `replace`, sending `file: null` is the request that clears the file. The same holds for `inline_file`.
 - `local` is the path on this device when this device holds the file as a reference and a regular file of the recorded size is still there. It is null when that original is gone or has another size, and when the file is not on this device.
 - A read item with `"file": true` also gets `path`. For a reference, `path` is that same local path. When the original is gone or has another size, that read item answers `not_found`.
@@ -124,7 +158,7 @@ A file is a path in and a path out. No file bytes pass through the app API.
 Read and write are the core. Anything more is an extension that an app asks for
 by name, so a new feature does not raise a version.
 
-- An extension has a lowercase name (words joined by `-`) and no version beside it.
+- An extension has a lowercase name (ASCII letters, digits, and `_`, 1 to 40 bytes) and no version beside it.
 - It is served at `POST /v1/x/<name>` with a JSON body.
 - It uses the same error shape as the core and the same optional `database` field.
 - Adding an extension changes no version number. `scripts/lints/api_surface.py`
@@ -143,7 +177,7 @@ and asks for everything newer.
 
 ```
 POST /v1/x/changes
-{ "after": 1200, "limit": 500, "schemas": ["brain/Design"] }
+{ "after": 1200, "limit": 500, "schemas": ["brain/Design"], "refresh": true }
 
 200
 { "id": "9f3c…", "head": 1234, "through": 1210, "gap": false,
@@ -154,6 +188,10 @@ POST /v1/x/changes
 - `after` is the last number the app handled. Omit it and the read starts at 0. The node keeps the newest 250000 entries. When the head is past that window, `after` 0 makes `gap` true and the reply has no entries.
 - `limit` is at most 500. Zero reads `head` only.
 - `schemas` is optional. Without it the read returns every schema.
+- `refresh` is optional. Set it to `true` to record foreground demand for a
+  relay refresh in the background. The reply still uses the local feed
+  immediately; later polls may reflect new data. Omit it or send `false` for
+  a passive read.
 - An entry holds no record values. The app reads the changed records through `/v1/read`.
 - The app saves `through` as its new position. When `id` differs from the one it
   saved, or `gap` is true, it rebuilds from key pages.
@@ -200,18 +238,17 @@ POST /v1/x/databases
 - `databaseId` on a create joins a database that another device of this owner created. It is a 64-character lowercase hex id and takes no `Idempotency-Key`. This device holds no birth material: the birth comes from the relay. Until it arrives, a `/v1/write` or a `declare_schema` on that database answers 503 with code `birth_pending` and a `Retry-After` header.
 - `include_full` and `include_definition_ids` are booleans. `true` is sent as that query flag. `false` and JSON null are omitted. Another type is `invalid_request`.
 - `declare_schema` is allowed by the `databases` extension. An app that declared the extension may place a schema. The read list and the write list are not consulted for `declare_schema`. Those lists govern `/v1/read` and `/v1/write`.
-- On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field, or send JSON null, and `app_id` is the calling app's id. A value that is not a string is `app_id must be a string`. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace. Without that field, the owner handler refuses the name: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
+- On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field, or send JSON null, and `app_id` is the calling app's id. A value that is not a string is `app_id must be a string`. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace, except that an app on the app socket may only configure `retention` on schemas in its own namespace (otherwise 403 `permission_denied`). Without that field, the owner handler refuses the name: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
 - `intent` is `catalog_sync`. Omit it for that value. `retention` sits beside `schema`, not inside it. It has `ttl_days` or `ttl_seconds`, and optional `confirm_expire_existing`.
 - `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` are answered on this node from the signed log. `grantee` is a 64-character lowercase hex node key, or `any` (public read, which only `read` can give). `role` is `read`, `submit`, or `write`. Every grant has a grant end, `until_ms`, in milliseconds since the epoch (exclusive): in the future and at most one grant period (`period_ms`, default 24 hours) ahead, and one period after signing when omitted. `period_ms` is a default of this call and not a field of the signed grant, which carries its end only. The reply to `grant` and `remove_member`, and each member of `grants`, name a grant's fields as the request and the signed entry do: `until_ms`, `period_ms` (the time from signing to the end), `renew_until_ms`. `renew_until_ms` (renew-until, in the future) asks owner devices to renew the grant: in each sync turn, an owner device renews a grant whose newest grant ends within half a period while renew-until is ahead, copying its role and renew-until. A role change is a new grant, so a weaker role applies from the next period. `remove_member` writes a grant that copies the grantee's newest grant with renew-until now: renewal stops, and access ends at the current grant end. The relay checks only `until_ms`. `grant` authors a publisher-signed `grant` entry with this node's key and device, accepts it locally, appends it to the signed log, and wakes sync. `entryHash` and `writerSeq` name that entry, and `until_ms`, `period_ms` and `renew_until_ms` describe it. Grants only add: a grantee holds the strongest role among its grants still in force, and a grant ends only when its `until_ms` passes. There is no revoke, and a weaker grant does not narrow a stronger one. `grant` and `remove_member` are served where this node's key may make grants (`may.grant` of the row); where it may not, they are 403 with the message `this node's key may not sign that entry in this database`. An unknown database is 404.
 - `grants` lists each member with its strongest role in force now, and `until_ms`, the latest end among its grants of that role or stronger; `any_until_ms` is the latest end of public read. A key whose grants have all ended, and a key that was never granted, are absent. `any` is `read` while public read is in force. `heads` and `relays` read the publisher-signed tips and the latest signed relays entry. `bootstrap_relay` returns the first signed relay URL and is 404 when no relays entry is held. It does not store the URL. This node syncs with `LASTDB_RELAY_URL` when that is set, and otherwise with the Exemem API in its saved cloud credentials, which serves `/relay/v1`.
-- `mutation` is the owner submission document. Its tag is `type` with the value `mutation`. `idempotency_key` becomes the `Idempotency-Key` header. It is a non-nil lowercase UUID.
 - A write that becomes a proposal (see [Write](#write): HTTP 202, `pending`) is signed as a `proposal` entry on this node's own stream and put in the spool of the store, which sync sends. `submission_sequence` is that entry's writer sequence. No record is written. The revision a replace or delete names is the revision this node shows for the record. The node signs it as the stamp of the write that won that record in its store, and the node that decides checks it against the stamp its own store keeps, so it matches across nodes even though each node keeps its own record revision. For a proposer with a `write` grant, a node that decides accepts a create, replace, or delete of any record whose expected state holds; for one with a `submit` grant it accepts a create, and a replace or delete only when the proposer created the record (the record's `created_by` is the proposer). A proposal that is declined (for example when the expected state no longer holds) is cited in a `heads` entry and ends `not_accepted`. Before it signs a proposal, this node runs that same rule on it, from what its own store holds (its role now, the record's `created_by`, the record's state). A change that would not be accepted is refused at once: nothing is signed, nothing is sent, and `write_status` answers `unknown` for the id. With a `submit` grant, a replace or delete of a record another node created is 403 `not_record_creator`. A change whose expected state the record does not have (a create of a record that exists, a replace or delete at a revision the record is not at, or of a record that is gone) is 409 `expected_state_mismatch`; read the record again and make a new change. Do not retry either as it is. The check is a prediction: a change that passes is sent, and it can still end `not_accepted` when the record changes before it is decided. An `Idempotency-Key` already used for another mutation is 409 `conflict`. An entry the node cannot confirm is 503 `busy` with the message `shared mutation was not confirmed` and `Retry-After`. `write_status` answers `{ok, mutation_id, status}` from the rows of the store, for any database: `pending` while undecided, `published` once a node that decides incorporated it, `not_accepted` once it was declined (both are final), and `unknown` for an id under which this node signed no write that waits (a write the node applied itself does not wait).
 - An app that did not declare `databases` is `permission_denied`. The message is `the app {id} did not declare the extension databases`. The node checks this before it reads the body. An unknown `action` is `invalid_request` and the message is `unknown action {action}`. An unknown field is `unknown field {name}`. A missing or empty required string is `{name} is required`. A value of another type is `{name} must be a string`, or `must be an object`, or `must be a boolean`.
-- A success reply is the owner route's JSON, including the status. A refusal uses the app API error object. Status 402 becomes 403 `permission_denied` and keeps the payment message. A share error uses its `message`, or else its `reason`, or else a sentence: `no_cloud_account` is 409 `no_cloud_account` and the message is `this node has no cloud account`; `database_enrolling` is 503 `enrolling` and the message is `the database is still enrolling with the cloud; retry`. A refusal whose `error` is not one of those codes has the message `{code}: {field}`.
-- `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` ask the node for this database's cloud state before they author or read signed log. `share_link` needs saved local cloud credentials for environment and account scope, and does not call ExeMem. No cloud account is final: the code is `no_cloud_account`, do not retry. Still enrolling is the code `enrolling`: it means the node already waited up to 30 seconds: retry after the `Retry-After` header. Enrolled and unconfirmed is `busy`: the signed entry or saved credentials could not be confirmed: the node is connected, and waiting does not enroll the database. An unpaid account is the existing payment answer, not still enrolling.
+- A success reply is the owner route's JSON, including the status. A refusal uses the app API error object. Status 402 becomes 403 `permission_denied` and keeps the payment message. A share error uses its `message`, or else its `reason`, or else a sentence: `no_cloud_account` is 409 `no_cloud_account` and the message is `this node has no cloud account`. A refusal whose `error` is not one of those codes has the message `{code}: {field}`.
+- `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` ask the node for this database's cloud state before they author or read signed log. `share_link` needs saved local cloud credentials for environment and account scope, and does not call ExeMem. No cloud account is final: the code is `no_cloud_account`, do not retry. Connected and unconfirmed is `busy`: the signed entry or saved credentials could not be confirmed. An unpaid account is the existing payment answer.
 - Every row of `list`, and the `database` object of `create` and `accept`, says the same things about any database of this node. `default` is true for the one database a call reaches when it names none. `may` is what the node's key may do there now: `{ "read", "write", "propose", "attach_files", "grant", "snapshot", "cleanup" }`, each true or false. Each is one answer of the admission function the relays also run (`mutation_log::admit`), from the birth and the grants the store of the database holds. The key that signed the birth holds all of them. A key with a `submit` grant holds `read` and `propose`; one with `write` also holds `attach_files`. `role` is the role the grants give this node's key, when they give one. A database whose store is not open yet has no `may`. A row names no kind of database: the fields `kind`, `access` and `selfAccess` are removed in API version 50.
-- `grant`, `remove_member`, `share_link`, a schema declaration and `POST /api/backup/snapshot` are served on any database where `may` allows them, and are refused with 403 where it does not. The messages name the key: `this node's key may not sign that entry in this database` (grant, remove_member), `this node's key may not share this database` (share_link), `this node's key may not change the schemas of this database` (a schema declaration, seed or drop), `this node's key may not publish a snapshot or sweep the relay storage of this database`. `share_link` of the personal (default) database is refused even when `may.grant` is true (see the next bullet). `grants`, `heads`, `relays` and `bootstrap_relay` read the signed chain of any database of the node.
-- `share_link` refuses the personal (default) database with 403 `the personal database is never shared` before any other share check, on the owner socket and through the `databases` extension alike. The content key of that database never leaves the node in a link. For every other database the same rule decides, and only that rule: what the signed grants let this node's key do there (`may.grant`). A database that this node made, and a database that a restore brought back, are the same case: the node holds the key that signed its birth, so it may make a link. A node keeps no sharing spec and a restore needs none. Then a link is made only where an author is registered for the database on this node and it writes directly (what `admit` answers); otherwise the refusal is 403 `this node's key may not share this database`. There is no per-app database scope, on purpose (the owner's decision of 2026-11-17: app access declarations track which apps use what; they do not contain). After the removal of the spec, an installed app that declares the `databases` extension can make a share link for any database this node owns except the personal one, including one that another app or the owner created. Before, that held only for databases created with `sharingMode`.
+- `grant`, `remove_member`, `share_link`, a schema declaration and `POST /api/backup/snapshot` are served on any database where `may` allows them, and are refused with 403 where it does not. The messages name the key: `this node's key may not sign that entry in this database` (grant, remove_member), `this node's key may not share this database` (share_link), `this node's key may not change the schemas of this database` (a schema declaration, seed or drop), `this node's key may not publish a snapshot or sweep the relay storage of this database`. `grants`, `heads`, `relays` and `bootstrap_relay` read the signed chain of any database of the node.
+- Every database — the default database included — follows one sharing rule with no exemptions: what the signed grants let this node's key do there (`may.grant`). A default database, a database this node made, and a database that a restore brought back are all the same case: the node holds the key that signed its birth, so it may make grants and mint a `share_link`. A node keeps no sharing spec and a restore needs none. A link is made only where an author is registered for the database on this node and it writes directly (what `admit` answers); otherwise the refusal is 403 `this node's key may not share this database`. Accepting a link that names a database this node already owns (default or otherwise) is refused uniformly with 400 `database selector already in use`. App access declarations cover schemas and extensions. A database-bound launch sets the scope for that connection.
 - `role` is `read`, `submit` or `write`. The key that signed the birth reports `write`. A public `any` grant gives `read`. A key whose grants have all ended has no role, and the row omits `role` unless public `any: read` is in force. The list reads it from the grants the store holds. It does not call the cloud. The row field `state` is `ready` when this node holds the signed birth of the database, and `restoring` otherwise.
 - A received database in `list`, and the `database` object from `accept`, includes `publish`. An owned database omits it. `pending` is how many of this node's signed entries the relay has not yet acknowledged: the signed log entries past the upload cursor. It is null until a path in this process reads the log and records the count, including after a restart. It is 0 when the registration is not a signed log. A number is the count last recorded. The list does not open a store to read it. `lastAttempt` is null until this process tries to upload that log, and null again after a restart. It is `{at, outcome, status}`. `at` is RFC 3339 UTC with second precision. `outcome` is `confirmed`, `refused`, or `unconfirmed`. `status` is the HTTP status when the relay answered, or a string when the turn stopped before that answer (for example `no_credentials`), or null when the attempt failed before a status. `confirmed` means the relay accepted the append batch. `refused` is HTTP 401 or HTTP 403. Any other unconfirmed append stays past the upload cursor and is retried.
 - Record reads and writes in a named database stay on `/v1/read` and `/v1/write` under the app's schema grants. This extension adds none.
@@ -239,12 +276,12 @@ A refusal that concerns one mutation also sends `index`, the zero-based position
 | 404 | `not_found`, or `schema_absent` when no schema of that exact name is on this node (the schema is not installed or not loaded here) |
 | 409 | `conflict`, or `no_cloud_account` on a share or grant call with no cloud account, or `expected_state_mismatch` when this node refuses a proposal whose expected record state its replica does not have |
 | 413 | `too_large` |
-| 503 | `busy`, or `enrolling` on a share or grant call for a database that is still enrolling |
+| 503 | `busy`, `upgrading` while a prepare-stop upgrade hold is set, or `birth_pending` before a joined database's birth has arrived from the relay |
 | 500, 507 | `internal` |
 
 The code is for the program. The message is for people and can change.
 
-Sending a call again. A read is always safe to send again. A refusal with the code `busy`, `enrolling` or
+Sending a call again. A read is always safe to send again. A refusal with the code `busy`, `upgrading` or
 `birth_pending` (HTTP 503, `Retry-After` when the node knows the wait) is made before the node changes anything,
 so a read or a write can be sent again after the wait. A write list is `create`, `replace` and `delete`
 mutations that each carry a condition (absent, or the revision read), so a second send that finds the first
@@ -255,13 +292,12 @@ is the one 400 to read again. `schema_absent` and `not_found` are not sent again
 `lastdb_app_client` does this in `retry_busy`, `read_many` and `write_many`; `write_many` splits a list of
 mutations into batches and a split list is not atomic.
 
-A cloud share call has three answers. The node owns the wait. An app does not guess which failure it saw.
+A cloud share call has two non-payment refusal answers. An app does not guess which failure it saw.
 
 - No cloud account. The owner status is 409, the owner code is `no_cloud_account`, and the message is `this node has no cloud account`. There is no `Retry-After` header. The app API status is 409 and the code is `no_cloud_account`, with that message. Do not retry. The code is its own value so that an app does not read it as `conflict`, which on a grant call is a request that contradicts the signed chain.
-- Still enrolling. The node has a cloud account and this database's cloud log is not confirmed. The call waits up to 30 seconds. If enrollment finishes, the call continues. If it does not, the owner status is 503, the owner code is `database_enrolling`, and the message is `the database is still enrolling with the cloud; retry`. The reply carries `Retry-After`. The app API status is 503 and the code is `enrolling`, with that message and that header. Retry after the delay. The code is its own value so that an app does not read it as `busy`.
-- Enrolled, and the service answer could not be confirmed. A grant call has no owner route: its answer is 503 `busy` with the message `signed grant was not confirmed`, when the signed entry did not reach local acceptance and the signed log. For `share_link`, saved credentials that could not be read or verified use the owner code `share_configuration_unconfirmed` (app API `busy`). That is not proof of a missing account, so the call may be retried. It is not a missing account and it is not a database that is still enrolling.
+- Connected, and the service answer could not be confirmed. A grant call has no owner route: its answer is 503 `busy` with the message `signed grant was not confirmed`, when the signed entry did not reach local acceptance and the signed log. For `share_link`, saved credentials that could not be read or verified use the owner code `share_configuration_unconfirmed` (app API `busy`). That is not proof of a missing account, so the call may be retried.
 
-An unpaid cloud account stays HTTP 402. The owner code is `payment_required`. The app API turns 402 into 403 `permission_denied` and keeps the payment message. The node does not call that still enrolling.
+An unpaid cloud account stays HTTP 402. The owner code is `payment_required`. The app API turns 402 into 403 `permission_denied` and keeps the payment message.
 
 ## Access declaration
 
@@ -274,11 +310,13 @@ app" names the two options that replace the key or the credential.
 
 An app published to the registry states the LastDB access it asks for and the
 apps it depends on. The developer writes both in the manifest. `dependencies` is
-required (an empty list when there are none). Publish copies it into the signed
-body with no inference and no default. Self-references and repeats are refused.
+required: an object of app ids to npm-compatible version ranges (`{}` when none).
+Publish copies it into the signed body with no inference or default. Invalid
+ranges and self-references are refused. Historical arrays remain readable as
+presence-only requirements.
 
 ```
-"dependencies": ["contacts"],
+"dependencies": {"contacts": "^1.0.0"},
 "access": { "read": ["notes/Note", "notes/Tag"], "write": ["notes/Note"], "extensions": ["changes"] }
 ```
 
@@ -286,7 +324,7 @@ An app that works on schemas it cannot name in advance writes `"*"` in place of
 the list, for `read`, for `write`, or for both:
 
 ```
-"dependencies": [],
+"dependencies": {},
 "access": { "read": "*", "write": ["notes/Note"], "extensions": ["changes"] }
 ```
 
@@ -372,6 +410,28 @@ API version. `lastdb app publish` sends the running node's `app_api_version`.
 A node reads the lists from `min_supported_app_api_version` through
 `app_api_version` and merges them. Today that range is the single list
 `api/1.json`.
+
+Dependency-aware clients first read the separately signed
+`<channel>/api/<n>/releases.signed.json` object. It holds the base64 exact bytes
+of the catalogue in `payload` and its signature envelope in `signature`, in one
+atomic read. The decoded catalogue has `list_version: 2`. Its `apps` array
+contains the latest entry per app, and `releases` contains currently eligible
+versions. Each entry retains its publisher signature. Withdrawals remove every
+selectable version in that interface. The client requires a live fetch and
+keeps a separate anti-rollback witness; cached history cannot authorize an
+installation. The legacy `<n>.json` projection contains only publications whose
+dependencies are arrays or absent. New range-bearing publications never enter
+that projection, so a pre-resolver client cannot install them ignoring ranges.
+
+Installation resolves the transitive graph against other installed apps before
+activation. Missing dependencies install first; a satisfying installed release
+stays. A required change to an installed dependency needs interactive approval
+or the exact `--accept-dependency-plan` hash printed by an unattended invocation.
+Instruction consent (`--accept-install`) does not grant that approval. The hash
+binds exact signed sources and installed state. A changed plan needs new consent.
+Upgrades, removals and rollbacks preserve dependent apps' version requirements.
+Failed activation restores executable state and reports any schema/data effects
+that remain; executable recovery is not a database rollback.
 
 `GET /api/version` reports `app_api_version` and `min_supported_app_api_version`
 beside `api_version` and `min_supported_api_version`. Those two existing members
@@ -853,7 +913,14 @@ directly.
   runs after activation. The receipt does not record what those steps started.
   Remove refuses an app when a retained version that was not installed with
   `--inactive` has `post_install` steps. The error names each such version and
-  the step's argv, and the app stays installed. An `--inactive` install did
+  the step's argv, and the app stays installed. The owner can state that
+  those steps' services are stopped with `lastdb app remove <app>
+  --post-install-stopped` (Tom, 2026-12-02). The command does not check the
+  statement, and it does not run or guess a stop command. With the flag the
+  removal is the same as for any other app. The result carries
+  `post_install_stopped` and `post_install_steps_covered`, the sha and the
+  step argv of each version the statement covered. The manifest still has no
+  uninstall step. An `--inactive` install did
   not run `post_install`, so those steps do not block removal. `prepare` runs
   inside the source tree and is not treated as a service step.
 - The declaration exists to record which app uses which schema (Tom,

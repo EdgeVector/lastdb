@@ -182,12 +182,11 @@ def build_target(args):
                                ".cargo/config.toml; unset it for the release build")
     subprocess.run(["rustup", "target", "add", args.target], env=env, check=True, timeout=300)
     if args.target == "aarch64-apple-darwin":
-        if subprocess.run(["brew", "list", "--versions", "openssl@3"], env=env,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode != 0:
-            subprocess.run(["brew", "install", "openssl@3"],
-                           env={**env, "HOMEBREW_NO_AUTO_UPDATE": "1"}, check=True, timeout=900)
-        env["OPENSSL_DIR"] = subprocess.check_output(
-            ["brew", "--prefix", "openssl@3"], env=env, text=True, timeout=30).strip()
+        team_id = os.environ.get("APPLE_TEAM_ID", "").strip()
+        if args.macos_signing == "developer-id" and not team_id:
+            raise RuntimeError("APPLE_TEAM_ID is required for developer-id release builds")
+        if team_id:
+            env["LASTDB_APPLE_TEAM_ID"] = team_id
     cmd = ["cargo", "build", "--locked", "--release", "--target", args.target,
            "-p", "lastdb_node", "--bin", "lastdb", "--bin", "lastdbd"]
     if args.build_log is not None:
@@ -219,20 +218,23 @@ def build_target(args):
                                    "check .cargo/config.toml")
     for name in ("lastdb", "lastdbd"):
         path = bin_dir / name
-        subprocess.run(["strip", str(path)], check=True, timeout=60)
-        otool = subprocess.check_output(["otool", "-L", str(path)], text=True, timeout=30)
-        bad = [ln.strip() for ln in otool.splitlines()
-               if re.search(r"lib(ssl|crypto)\.", ln) and "/opt/homebrew/opt/openssl@3/lib/" not in ln]
-        if bad:
-            raise RuntimeError(f"{path} links an OpenSSL other than openssl@3: {bad}")
+        subprocess.run(["/usr/bin/strip", str(path)], check=True, timeout=60)
+        otool = subprocess.check_output(["/usr/bin/otool", "-L", str(path)], text=True, timeout=30)
+        non_system = [
+            ln.strip().split()[0]
+            for ln in otool.splitlines()[1:]
+            if ln.strip() and not ln.strip().startswith(("/usr/lib/", "/System/Library/"))
+        ]
+        if non_system:
+            raise RuntimeError(f"{path} links non-system libraries: {non_system}")
     signing = manifest_signing(args.target, args.macos_signing)
     paths = [bin_dir / name for name in ("lastdb", "lastdbd")]
     if signing == "developer-id":
         developer_id_sign(paths, apple_credentials())
     else:
         for path in paths:
-            subprocess.run(["codesign", "--force", "--sign", "-", str(path)], check=True, timeout=60)
-            subprocess.run(["codesign", "--verify", "--strict", str(path)], check=True, timeout=60)
+            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(path)], check=True, timeout=60)
+            subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(path)], check=True, timeout=60)
     package_bundle(args.target, bin_dir, args.out_dir, git_oid, version, epoch, nightly_only=nightly_only,
                    signing=signing)
 

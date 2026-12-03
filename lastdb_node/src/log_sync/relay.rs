@@ -74,6 +74,8 @@ pub(super) struct RelayClient {
     revision: Mutex<Option<u32>>,
     /// Typed protocol refusals observed by this client, indexed by the signed request's database.
     upgrades: Mutex<HashMap<String, String>>,
+    /// Permanent non-transient 4xx refusal status observed by this client, indexed by database id.
+    permanent: Mutex<HashMap<String, u16>>,
 }
 
 impl RelayClient {
@@ -89,11 +91,14 @@ impl RelayClient {
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
-            .pool_max_idle_per_host(0)
+            .pool_idle_timeout(Duration::from_secs(60))
+            .pool_max_idle_per_host(4)
             .build()
             .map_err(|e| format!("relay http client: {e}"))?;
-        let transfer = relay_transfer::upload_client()?;
-        let download = relay_transfer::download_client()?;
+        let resolver = super::blob_transfer::dns_resolver(base);
+        let transfer =
+            relay_transfer::upload_client_with_resolver(Some(std::sync::Arc::clone(&resolver)))?;
+        let download = relay_transfer::download_client_with_resolver(Some(resolver))?;
         Ok(Self {
             base: base.trim_end_matches('/').to_owned(),
             signing_key,
@@ -105,6 +110,7 @@ impl RelayClient {
             usage: None,
             revision: Mutex::new(None),
             upgrades: Mutex::default(),
+            permanent: Mutex::default(),
         })
     }
 
@@ -142,9 +148,13 @@ impl RelayClient {
             mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex();
         let device_id = super::device::device_id(&host.home)?;
         let mut client = Self::new(base, signing_key, node_key_hex, &device_id)?;
-        // The usage ledger of a database counts from the spool of that database.
-        client.usage = Some(super::usage::Ledger::new(&host.home, host.spool_acked()));
+        client.refresh_usage(host);
         Ok(client)
+    }
+
+    /// Refresh the usage ledger snapshot so dynamically opened databases are tracked.
+    pub(super) fn refresh_usage(&mut self, host: &crate::host::Host) {
+        self.usage = Some(super::usage::Ledger::new(&host.home, host.spool_acked()));
     }
 
     pub(super) async fn append(
@@ -224,6 +234,12 @@ impl RelayClient {
         self.streams_for(database_id, Some(writer_key)).await
     }
 
+    /// The streams of every writer in a database. Only an owner may request this view, and
+    /// only relays that announce [`relay_protocol::Feature::WriterQualifiedStreams`] accept it.
+    pub(super) async fn all_streams(&self, database_id: &str) -> Result<Vec<StreamHead>, String> {
+        self.streams_for(database_id, None).await
+    }
+
     /// A publisher taking a deletion fence must see every writer, including writers whose grants ended.
     pub(super) async fn reclaim_streams(
         &self,
@@ -234,7 +250,7 @@ impl RelayClient {
             self.announced_revision(),
             relay_protocol::Feature::WriterQualifiedStreams,
         ) {
-            self.streams_for(database_id, None).await
+            self.all_streams(database_id).await
         } else {
             self.streams(database_id, publisher).await
         }

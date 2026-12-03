@@ -44,14 +44,7 @@ fn run_json(args: &[&str], timeout: Duration) -> Result<Value> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(home) = env::var_os("HOME") {
-        let mut path = std::path::PathBuf::from(home)
-            .join(".local/bin")
-            .into_os_string();
-        if let Some(old) = env::var_os("PATH") {
-            path.push(":");
-            path.push(old);
-        }
+    if let Some(path) = command_path() {
         command.env("PATH", path);
     }
     let mut child = command
@@ -84,6 +77,24 @@ fn run_json(args: &[&str], timeout: Duration) -> Result<Value> {
             text.trim().chars().take(300).collect::<String>()
         ))
     })
+}
+
+fn command_path() -> Option<std::ffi::OsString> {
+    let mut dirs: Vec<std::path::PathBuf> = env::var_os("PATH")
+        .map(|old| env::split_paths(&old).collect())
+        .unwrap_or_default();
+    let mut fallbacks: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(home) = env::var_os("HOME") {
+        fallbacks.push(std::path::PathBuf::from(home).join(".local/bin"));
+    }
+    fallbacks.push(std::path::PathBuf::from("/opt/homebrew/bin"));
+    fallbacks.push(std::path::PathBuf::from("/usr/local/bin"));
+    for candidate in fallbacks {
+        if !dirs.contains(&candidate) {
+            dirs.push(candidate);
+        }
+    }
+    env::join_paths(dirs).ok()
 }
 
 fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {

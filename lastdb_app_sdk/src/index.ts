@@ -20,6 +20,7 @@ export {
 } from './appApi.js';
 export type { AppRegistration, DatabasesReplyFor } from './appApi.js';
 export type {
+  AllSchemas,
   ChangeEntry,
   ChangesReply,
   ChangesRequest,
@@ -57,7 +58,6 @@ export type {
   DatabasesSchemasRequest,
   DatabasesShareLinkReply,
   DatabasesShareLinkRequest,
-  DatabasesSpec,
   DatabasesStatusReply,
   DatabasesWriteStatusRequest,
   DefinitionMap,
@@ -72,12 +72,19 @@ export type {
   Key,
   KeyInput,
   ListingAccess,
+  ListingSchemaSide,
   ManifestAccess,
   ManifestNameList,
+  ManifestSchemaSide,
+  OrderValue,
   Range,
   RangeAll,
   RangeBounds,
+  RangeFieldFrom,
+  RangeFieldPrefix,
+  RangeFieldUntil,
   RangePrefix,
+  RangeSorted,
   ReadByKey,
   ReadByRange,
   ReadItem,
@@ -108,6 +115,7 @@ export {
   APP_API_MAX_BODY_BYTES,
   APP_API_READ_PAGE_CAP,
   APP_API_READ_PAGE_DEFAULT,
+  APP_API_MUTATIONS_PER_REQUEST,
   APP_API_READS_PER_REQUEST,
 } from './appApi.generated.js';
 

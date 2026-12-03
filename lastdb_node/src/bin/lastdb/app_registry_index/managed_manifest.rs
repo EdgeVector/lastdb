@@ -2,8 +2,9 @@
 
 use std::collections::HashSet;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command as ProcessCommand;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -161,13 +162,14 @@ pub(super) fn validate_sources(source: &Path, plan: &InstallPlan) -> Result<(), 
     let source = fs::canonicalize(source).map_err(str_err)?;
     for link in &plan.links {
         plain_command_name(&link.command)?;
-        if matches!(
-            link.command.as_str(),
-            "lastdb" | "lastdbd" | "folddb" | "host-track"
-        ) {
-            return Err("app links cannot replace the primary program pair or host-track".into());
+        if super::reserved::is_reserved_command(&link.command) {
+            return Err(format!(
+                "app link '{}' uses a reserved system or LastDB command name",
+                link.command
+            ));
         }
-        let path = fs::canonicalize(source.join(relative(&link.source)?)).map_err(str_err)?;
+        let path = fs::canonicalize(source.join(relative(&link.source)?))
+            .map_err(|error| format!("install command source '{}': {error}", link.source))?;
         if !path.starts_with(&source) || !path.is_file() {
             return Err("app command escapes source tree".into());
         }
@@ -198,6 +200,33 @@ fn link_target(src: &Path, bin: &Path, link: &InstallLink, restricted: bool) -> 
     }
 }
 
+/// A restricted app enters through the installed `lastdb` launcher. Resolve it
+/// before writing a command link so a fresh home cannot receive a broken link.
+fn validate_launcher_target(bin: &Path) -> Result<(), String> {
+    let launcher = bin.join("lastdb");
+    let target = fs::canonicalize(&launcher).map_err(|error| {
+        format!(
+            "restricted app commands require an installed launcher at {}: {error}",
+            launcher.display()
+        )
+    })?;
+    let metadata = fs::metadata(&target).map_err(str_err)?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "restricted app launcher must resolve to a file: {}",
+            target.display()
+        ));
+    }
+    #[cfg(unix)]
+    if metadata.permissions().mode() & 0o111 == 0 {
+        return Err(format!(
+            "restricted app launcher is not executable: {}",
+            target.display()
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn install(
     root: &Path,
     plan: &InstallPlan,
@@ -207,6 +236,9 @@ pub(super) fn install(
     let (src, bin) = (root.join("current/source"), bin_root()?);
     validate_sources(&src, plan)?;
     fs::create_dir_all(&bin).map_err(str_err)?;
+    if restricted {
+        validate_launcher_target(&bin)?;
+    }
     for l in &plan.links {
         super::command_names::ensure_replaceable(&bin, root, &l.command, restricted, owned)?;
         flip(
@@ -220,6 +252,9 @@ pub(super) fn install(
 pub(super) fn verify(root: &Path, plan: &InstallPlan, restricted: bool) -> Result<(), String> {
     let (src, bin) = (root.join("current/source"), bin_root()?);
     validate_sources(&src, plan)?;
+    if restricted {
+        validate_launcher_target(&bin)?;
+    }
     for l in &plan.links {
         if fs::read_link(bin.join(&l.command)).map_err(str_err)?
             != link_target(&src, &bin, l, restricted)
@@ -252,7 +287,7 @@ pub(super) fn restore(snapshot: &[(PathBuf, Option<PathBuf>)]) -> Result<(), Str
 }
 
 fn git_ok(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = ProcessCommand::new("git")
+    let out = super::reserved::safe_git_command()
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -272,7 +307,7 @@ pub(super) fn clone_source(checkout: &Path, entry: &ListEntry) -> Result<(), Str
             entry.sha
         ));
     }
-    let mut c = ProcessCommand::new("git");
+    let mut c = super::reserved::safe_git_command();
     c.env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(std::io::stderr()))

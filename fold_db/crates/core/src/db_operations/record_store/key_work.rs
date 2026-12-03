@@ -100,6 +100,64 @@ impl RecordStore {
         Ok(())
     }
 
+    /// Delete every pending alternate-key work row belonging to `schema_name`
+    /// when that schema is dropped.
+    pub(crate) async fn clear_schema_key_work(&self, schema_name: &str) -> Result<(), SchemaError> {
+        self.in_write_scope(async {
+            let rows = self.format.key_work_rows().await?;
+            let stale: Vec<String> = rows
+                .iter()
+                .filter(|work| work.schema == schema_name)
+                .map(|work| work.id.clone())
+                .collect();
+            if !stale.is_empty() {
+                self.format.stage_key_work(&[], &stale).await?;
+                let remaining: Vec<KeyWork> = rows
+                    .into_iter()
+                    .filter(|work| work.schema != schema_name)
+                    .collect();
+                let fills = Arc::clone(&self.fills);
+                transaction::after_commit(&self.runtime, async move {
+                    fills.reconcile(&remaining);
+                    Ok::<_, StorageError>(())
+                })?;
+            }
+            Ok::<_, SchemaError>(())
+        })
+        .await
+    }
+
+    /// Convert any lingering removal work rows for alternate keys declared by a
+    /// newly created schema into fills (whose `Rows` phase sweeps orphans), in
+    /// the caller's write scope.
+    pub(crate) async fn clear_declared_removals(&self, schema: &Schema) -> Result<(), SchemaError> {
+        let declared = key_ids(schema);
+        if declared.is_empty() {
+            return Ok(());
+        }
+        let mut refills = Vec::new();
+        for (name, id) in declared {
+            if self
+                .format
+                .key_work(&id)
+                .await?
+                .is_some_and(|work| !work.is_fill())
+            {
+                refills.push(KeyWork::fill(&schema.name, &name, id));
+            }
+        }
+        if !refills.is_empty() {
+            self.fills.mark(&refills);
+            self.format.stage_key_work(&refills, &[]).await?;
+            let fills = Arc::clone(&self.fills);
+            transaction::after_commit(&self.runtime, async move {
+                fills.wake();
+                Ok::<_, StorageError>(())
+            })?;
+        }
+        Ok(())
+    }
+
     /// The work rows of the store in one read view: keys being filled, and
     /// keys whose entries are being removed.
     pub(crate) async fn key_work_rows(&self) -> Result<Vec<KeyWork>, SchemaError> {
@@ -268,6 +326,10 @@ impl RecordStore {
             return Ok(());
         }
         match &next {
+            Some(next) if next.is_fill() && !work.is_fill() => {
+                self.fills.mark(std::slice::from_ref(next));
+                self.fills.wake();
+            }
             Some(next) => self.fills.progress(next),
             None if work.is_fill() => self.fills.clear(&work.id),
             None => {}

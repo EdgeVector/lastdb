@@ -131,21 +131,24 @@ impl WriterWatch {
     }
 }
 
-impl RecordDeleteLedgerEntry {
-    pub fn erasure(verb: &str, caller: &str, schema: &str, described_key: &str) -> Self {
-        let mut h = Sha256::new();
-        h.update(schema.as_bytes());
-        h.update([0u8]);
-        h.update(described_key.as_bytes());
-        Self {
-            verb: verb.to_owned(),
-            at: Utc::now().to_rfc3339(),
-            caller: caller.to_owned(),
-            schema: schema.to_owned(),
-            key_fingerprint: format!("{:x}", h.finalize()),
-            records_erased: 0,
-            file_records_erased: 0,
-        }
+pub fn erasure_ledger_entry(
+    verb: &str,
+    caller: &str,
+    schema: &str,
+    described_key: &str,
+) -> RecordDeleteLedgerEntry {
+    let mut h = Sha256::new();
+    h.update(schema.as_bytes());
+    h.update([0u8]);
+    h.update(described_key.as_bytes());
+    RecordDeleteLedgerEntry {
+        verb: verb.to_owned(),
+        at: Utc::now().to_rfc3339(),
+        caller: caller.to_owned(),
+        schema: schema.to_owned(),
+        key_fingerprint: format!("{:x}", h.finalize()),
+        records_erased: 0,
+        file_records_erased: 0,
     }
 }
 
@@ -161,7 +164,7 @@ impl DbOperations {
     /// Bind one concrete format with the node key.
     pub(crate) async fn from_namespaced_store_with_content_and_field_keys(
         store: PackNamespacedStore,
-        node_key: [u8; 32],
+        node_key: zeroize::Zeroizing<[u8; 32]>,
         writer_id: String,
     ) -> Result<Self, StorageError> {
         let BoundFormat {
@@ -169,7 +172,7 @@ impl DbOperations {
             schemas,
             records,
             metadata,
-        } = bind::open(store, node_key).await?;
+        } = bind::open(store, node_key.clone()).await?;
         Ok(Self {
             runtime,
             schema_store: SchemaStore::new(schemas, metadata.clone(), writer_id),
@@ -216,7 +219,7 @@ impl DbOperations {
         &self,
     ) -> StorageResult<Option<crate::storage::disk_pack::snapshot::DatabaseSnapshot>> {
         self.runtime
-            .capture_synced_snapshot(zeroize::Zeroizing::new(self.record_store.node_key))
+            .capture_synced_snapshot(self.record_store.node_key.clone())
             .await
     }
 
@@ -224,7 +227,7 @@ impl DbOperations {
     /// cut of its first snapshot. See [`PackRuntime::begin_first_snapshot`].
     pub async fn begin_first_snapshot(&self) -> StorageResult<()> {
         self.runtime
-            .begin_first_snapshot(zeroize::Zeroizing::new(self.record_store.node_key))
+            .begin_first_snapshot(self.record_store.node_key.clone())
             .await
     }
 
@@ -233,7 +236,7 @@ impl DbOperations {
         &self,
     ) -> StorageResult<Option<crate::storage::disk_pack::snapshot::DatabaseSnapshot>> {
         self.runtime
-            .capture_initial_snapshot(zeroize::Zeroizing::new(self.record_store.node_key))
+            .capture_initial_snapshot(self.record_store.node_key.clone())
             .await
     }
 

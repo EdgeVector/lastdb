@@ -99,8 +99,14 @@ def source_for(node, plan, app, output, environment, cli):
     resolved = subprocess.run([*prefix, "list", app, *registry, "--json"],
                               env=environment, capture_output=True, text=True, timeout=60)
     if resolved.returncode == 0 and json.loads(resolved.stdout).get("sha") == plan["apps"][app]:
-        command([*prefix, "install", app, *registry, "--accept-install"],
-                environment, output, output, app + "-registry-install", timeout=600)
+        install = [*prefix, "install", app, *registry, "--accept-install"]
+        try:
+            command(install, environment, output, output, app + "-registry-install", timeout=600)
+        except RuntimeError:
+            # Managed installs discard their staging tree on failure, so a transient Bun fetch can retry cleanly.
+            if "install step bun exceeded" not in (output / (app + "-registry-install.log")).read_text():
+                raise
+            command(install, environment, output, output, app + "-registry-install-retry", timeout=600)
         active = Path(environment["LASTDB_APPS_ROOT"]) / app / "current"
         receipt = json.loads((active / "lastdb-app-install.json").read_text())
         if receipt["sha"] != plan["apps"][app] or receipt.get("inactive") is not False:
@@ -119,10 +125,24 @@ def source_for(node, plan, app, output, environment, cli):
     return source, False
 
 
+def install_candidate_launcher(node):
+    """Give the isolated HOME the exact verified candidate CLI used by this proof."""
+    candidate = (node.binaries / "lastdb").resolve(strict=True)
+    if not candidate.is_file() or not os.access(candidate, os.X_OK):
+        raise ValueError("The packaged candidate launcher is not an executable file")
+    launcher = Path(node.environment["HOME"]) / ".local/bin/lastdb"
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    if launcher.exists() or launcher.is_symlink():
+        raise ValueError("The isolated HOME already has a LastDB launcher")
+    launcher.symlink_to(candidate)
+
+
 def prove_apps(node, plan, output, declare=True):
+    install_candidate_launcher(node)
     observed = node.call("/api/version")
+    local_bin = Path(node.environment["HOME"]) / ".local/bin"
     environment = {**os.environ, **node.environment,
-                   "PATH": os.pathsep.join((str(node.binaries), str(node.root / "os-home/.local/bin"), os.environ["PATH"])),
+                   "PATH": os.pathsep.join((str(node.binaries), str(local_bin), os.environ["PATH"])),
                    "LASTDB_APPS_ROOT": str(node.root / "managed-apps"),
                    "LASTSECRETS_SOCKET_PATH": str(node.socket), "LASTDB_SOCKET_PATH": str(node.socket)}
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
@@ -292,6 +312,47 @@ def smoke_release(plan_path, bundles, output):
         stream.write(line + "\n")
 
 
+NODE_ASSET = f"lastdb-{TARGET}"
+PREVIOUS_SDK = "0.25.0"
+PREVIOUS_TS = f"https://github.com/EdgeVector/lastdb/releases/download/sdk-v{PREVIOUS_SDK}"
+PREVIOUS_TS_SHA = "24145801f499f4741d8d3e19dea2ac702a7559b2506ab1bdc6432e90a44ef7f9"
+PREVIOUS_RUST = "507535325149042811bc95f76f87f83068523745"
+
+
+def prove_sdk_compatibility(plan_path, bundles, output):
+    from nightly_package import digest, document, validate_bundle
+    from nightly_probe import download_sdk_input, prepare_consumer, prove_sdk_consumer
+
+    plan = load(plan_path)
+    validate_bundle(bundles, TARGET, plan)
+    output.mkdir()
+    work = output.resolve()
+    from sdk_floor import prove as prove_floor
+
+    prove_floor(work)
+    old_tarball = work / f"lastdb-app-sdk-{PREVIOUS_SDK}.tgz"
+    download_sdk_input(f"{PREVIOUS_TS}/{old_tarball.name}", old_tarball, PREVIOUS_TS_SHA)
+
+    previous = work / "previous"
+    prepare_consumer(previous, old_tarball, '{ git = "https://github.com/EdgeVector/lastdb.git", '
+                     f'rev = "{PREVIOUS_RUST}", version = "={PREVIOUS_SDK}" }}')
+    candidate = bundles / f"{NODE_ASSET}.tar.gz"
+    api = prove_sdk_consumer(previous, candidate, document(bundles / f"{NODE_ASSET}.manifest.json"),
+                             plan["version"], plan["source"])
+
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+        summary.write(
+            "\n## Previous SDKs on the candidate node\n\n"
+            f"- SDK {PREVIOUS_SDK} [TypeScript tarball]({PREVIOUS_TS}/{old_tarball.name}) "
+            f"(SHA-256 `{PREVIOUS_TS_SHA}`) and "
+            f"[Rust Git dependency](https://github.com/EdgeVector/lastdb/tree/{PREVIOUS_RUST}/lastdb_app_client) "
+            f"passed against candidate {plan['version']} (socket API {api}, source `{plan['source']}`, "
+            f"bundle SHA-256 `{digest(candidate)}`).\n"
+            "- Each consumer checked the owner socket version, then created a synthetic record and "
+            "read back its exact key, value, and committed revision using a registered app grant "
+            "over the app socket.\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -299,7 +360,7 @@ def main():
     gates_cmd = sub.add_parser("gates")
     gates_cmd.add_argument("--plan", type=Path, required=True)
     gates_cmd.add_argument("--wait-seconds", type=int, default=RELEASE_GATE_WAIT_SECONDS)
-    for name in ("compatibility", "smoke"):
+    for name in ("compatibility", "sdk-compatibility", "smoke"):
         bundle_cmd = sub.add_parser(name)
         bundle_cmd.add_argument("--plan", type=Path, required=True)
         bundle_cmd.add_argument("--bundles", type=Path, required=True)
@@ -311,6 +372,8 @@ def main():
         print(json.dumps(wait_gates(load(args.plan), args.wait_seconds), sort_keys=True))
     elif args.command == "compatibility":
         prove_compatibility(args.plan, args.bundles, args.output)
+    elif args.command == "sdk-compatibility":
+        prove_sdk_compatibility(args.plan, args.bundles, args.output)
     else:
         smoke_release(args.plan, args.bundles, args.output)
 

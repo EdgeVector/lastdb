@@ -59,7 +59,8 @@ def prove_retries(relay, m, n, p):
     require(streams_since(relay, mark)[:2] == ["429", "200"], f"N's restore: {streams_since(relay, mark)!r}")
     require(restored["replayed"] == written, f"N restore: {restored!r}, expected {written} entries")
 
-    # A quota refusal is final.
+    # A quota refusal is final. Stop M so it cannot consume the relay's one injected refusal.
+    m.stop()
     mark = restart(relay, QUOTA)
     result = subprocess.run([str(p.cli), *p.restore_arguments()], input=phrase, capture_output=True, text=True,
                             timeout=300, check=False, env=p.cli_env())
@@ -69,5 +70,4 @@ def prove_retries(relay, m, n, p):
     require(not p.node.home.exists(), "a refused restore left a home")
     print(f"17. a 429 that says try again ({COLLISION}) is tried again with a new signature: a running daemon and a "
           f"restore of {written} entries succeed; the quota refusal ({QUOTA}) fails at once, with one request", flush=True)
-    m.stop()
     return {"collision_field": COLLISION, "quota_field": QUOTA, "restored_entries": written}

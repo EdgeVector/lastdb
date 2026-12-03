@@ -5,10 +5,11 @@ use std::collections::{BTreeSet, HashSet};
 use fold_db::access::AccessContext;
 use fold_db::schema::types::{FieldValueType, Schema};
 use fold_db::schema::{SchemaState, SchemaWithState};
-use serde::{Deserialize, Serialize};
+use lastdb_api::{DropSchemaReply, DropSchemaRequest, SchemaDetailReply, SchemasListReply};
+use serde::Serialize;
 use serde_json::{json, Value};
 
-use super::reply::{content_free, envelope, error_response, json_ok, render, HostError};
+use super::reply::{content_free, error_response, json_ok, render, render_typed, HostError};
 use super::wire::{query_flag, schema_name_from_target};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
@@ -60,15 +61,18 @@ pub(in crate::exec) fn list_schemas(
     };
     let rows = super::key_states::attach(host, rows);
     let newer = mgr.schemas_with_newer_identity_algo().unwrap_or_default();
-    json_ok(&envelope(
-        &json!({
-            "schemas": rows, "count": rows.len(), "ready": true,
-            "counts_included": false, "full_included": full,
-            "identity_algo_version": schema_types::IDENTITY_HASH_ALGO_VERSION,
-            "newer_identity_algo_count": newer.len(), "newer_identity_algo_schemas": newer,
-        }),
-        ctx.user_id.as_str(),
-    ))
+    json_ok(&SchemasListReply {
+        ok: true,
+        user_hash: ctx.user_id.clone(),
+        count: rows.len(),
+        schemas: rows,
+        ready: true,
+        counts_included: false,
+        full_included: full,
+        identity_algo_version: schema_types::IDENTITY_HASH_ALGO_VERSION,
+        newer_identity_algo_count: newer.len(),
+        newer_identity_algo_schemas: newer,
+    })
 }
 
 fn attach_wire(target: &str, host: &Host, mut rows: Vec<Value>) -> Option<Vec<Value>> {
@@ -123,11 +127,13 @@ pub(in crate::exec) fn get_schema(
     let Some(name) = schema_name_from_target(&req.target) else {
         return content_free(400, "Bad Request");
     };
-    let found = get_schema_value(host, &name).map(|schema| {
-        let key_states = super::key_states::of_schema(host, &schema);
-        json!({ "schema": schema, "key_states": key_states })
+    let found = get_schema_value(host, &name).map(|schema| SchemaDetailReply {
+        ok: true,
+        user_hash: ctx.user_id.clone(),
+        key_states: super::key_states::of_schema(host, &schema),
+        schema,
     });
-    render(found, ctx)
+    render_typed(found, ctx)
 }
 
 pub(in crate::exec) async fn drop_schema(
@@ -135,17 +141,8 @@ pub(in crate::exec) async fn drop_schema(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    struct Body {
-        #[serde(default)]
-        schema: String,
-        #[serde(default)]
-        owner_app: String,
-        #[serde(default)]
-        must_exist: bool,
-    }
     let res = async {
-        let b: Body = serde_json::from_slice(&req.body)
+        let b: DropSchemaRequest = serde_json::from_slice(&req.body)
             .map_err(|_| HostError::new(400, "invalid /api/schemas/drop body"))?;
         let (schema, app) = (b.schema.trim(), b.owner_app.trim());
         if schema.is_empty() == app.is_empty() {
@@ -173,9 +170,14 @@ pub(in crate::exec) async fn drop_schema(
                     format!("no installed schema is owned by '{app}'"),
                 ));
             }
-            return Ok(
-                json!({ "dropped": dropped, "existed": !dropped.is_empty(), "owner_app": app }),
-            );
+            return Ok(DropSchemaReply {
+                ok: true,
+                user_hash: ctx.user_id.clone(),
+                existed: !dropped.is_empty(),
+                dropped,
+                owner_app: Some(app.to_owned()),
+                schema: None,
+            });
         }
         let target = resolve_schema_name(host, schema)
             .or_else(|e| blocked_drop_target(host, schema, &e).map(Some).ok_or(e))?;
@@ -193,10 +195,17 @@ pub(in crate::exec) async fn drop_schema(
             ));
         }
         let dropped: Vec<String> = existed.then(|| canonical.clone()).into_iter().collect();
-        Ok(json!({ "dropped": dropped, "existed": existed, "schema": canonical }))
+        Ok(DropSchemaReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            dropped,
+            existed,
+            owner_app: None,
+            schema: Some(canonical),
+        })
     }
     .await;
-    render(res, ctx)
+    render_typed(res, ctx)
 }
 
 fn blocked_drop_target(host: &Host, requested: &str, error: &HostError) -> Option<String> {
@@ -325,7 +334,7 @@ fn resolve_matches<'a>(
                 .join("; ");
             Err(HostError::new(
                 409,
-                format!("descriptive_name '{req}' is ambiguous; pin the schema by canonical hash. Candidates: {details}. Example: lastdb query <canonical-hash> --fields <fields>"),
+                format!("descriptive_name '{req}' is ambiguous; pin the schema by canonical name. Candidates: {details}. Example: lastdb get <canonical-name> --key-hash <hash>"),
             ))
         }
     }

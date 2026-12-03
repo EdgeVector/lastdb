@@ -256,7 +256,7 @@ def tap_pr(plan, commit):
         raise ValueError("The pending Homebrew PR differs from this smoke-tested promotion")
     _capture(["gh", "pr", "merge", str(pr["number"]), "--repo", TAP, "--auto", "--squash",
               "--match-head-commit", pr["head"]["sha"]], timeout=60)
-    deadline = time.monotonic() + 1800
+    deadline = time.monotonic() + 95 * 60
     while time.monotonic() < deadline:
         current = api(f'repos/{TAP}/pulls/{pr["number"]}')
         if current.get("merged_at"):
@@ -291,6 +291,9 @@ def main():
             raise ValueError("The native packages report different interfaces")
     provenance(args.bundles, args.proof, plan)
     wait_gates(plan, wait_seconds=0)
+    tap_token = os.environ.get("HOMEBREW_TAP_TOKEN", "").strip()
+    if tap_token:
+        os.environ["GH_TOKEN"] = tap_token
     metadata = {"schema": "lastdb.stable.release.v1", "plan": plan, "smoke": proof}
     (args.bundles / "stable.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
     hashes = {path.name: digest(path) for path in args.bundles.iterdir()}

@@ -3,27 +3,27 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use mutation_log::{DatabaseId, NodeKey, Operation};
+use mutation_log::{DatabaseId, NodeKey, Operation, SignedEntry};
 use relay_protocol::{
-    AppendBody, Endpoint, LogAppend, LogAppendAnswer, LogRead, LogReadAnswer, LogReadRequest,
+    error_fields, AppendBody, Endpoint, LogAppend, LogAppendAnswer, LogReadAnswer, LogReadRequest,
     LogStreams, LogStreamsAnswer, ReadItem,
 };
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::auth::{self, Caller};
+use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
 use crate::grant_index::GrantIndex;
 use crate::request_log::EntriesReturned;
 use crate::segment_api::{append_segment, entries_held, read_items};
 use crate::store::{require_hex64, Store};
-use crate::store_read::{read_limit, read_position, ReadPosition};
+use crate::store_read::{read_position, ReadPosition};
 
 /// Shared process state.
 pub(crate) struct AppState {
@@ -74,13 +74,13 @@ impl AppState {
 
 pub(crate) async fn log_append(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(verified): Extension<Caller>,
     body: Bytes,
 ) -> ApiResult<Json<LogAppendAnswer>> {
-    let (verified, req) = authenticate::<LogAppend>(&headers, &body)?;
-    require_hex64(&req.database_id, "database_id")?;
+    let req = parse_verified::<LogAppend>(&verified, &body)?;
+    require_hex64(&req.database_id, error_fields::DATABASE_ID)?;
     let caller = verified.node_key;
-    let db = gate::parse_id(&req.database_id, "database_id")?;
+    let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     let entries = match req.body() {
         Ok(AppendBody::Entries(entries)) => entries,
         Ok(AppendBody::Segment(segment)) => {
@@ -91,6 +91,24 @@ pub(crate) async fn log_append(
     let signed = gate::parse_entries(entries)?;
     let mut grants = state.grants.lock().await;
     let plan = gate::authorize_append(&grants, &db, &caller, &signed)?;
+    if grants
+        .birth(&db)
+        .is_some_and(|birth| !birth.policy.is_publisher())
+    {
+        for entry in &signed {
+            if let SignedEntry::Data { body, .. } = entry {
+                if let Some(file) = &body.file {
+                    if !state
+                        .store
+                        .record_file_exists(&req.database_id, &file.sha256.to_hex())
+                        .await
+                    {
+                        return Err(ApiError::not_found(error_fields::ENTRIES_FILE));
+                    }
+                }
+            }
+        }
+    }
     let (stored, duplicate) = state
         .store
         .append_entries(&req.database_id, entries)
@@ -104,19 +122,19 @@ pub(crate) async fn log_append(
 
 pub(crate) async fn log_read(
     State(state): State<Arc<AppState>>,
+    Extension(verified): Extension<Caller>,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Response> {
-    let verified = auth::verify_request(&headers, LogRead::ROUTE.path(), &body)?;
     let req = parse_log_read(&body)?;
     verified.check_database(&req.database_id)?;
-    require_hex64(&req.database_id, "database_id")?;
+    req.check_form()?;
     let caller = verified.node_key;
-    let db = gate::parse_id(&req.database_id, "database_id")?;
+    let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     let position = read_position(&req)?;
     let all_devices = matches!(&position, ReadPosition::Writer { .. });
     state.check_read(&db, &caller).await?;
-    let limit = read_limit(req.limit)?;
+    let limit = req.check_limit()?;
     let (stored, cursor) = match position {
         ReadPosition::Device {
             writer_key,
@@ -157,7 +175,7 @@ pub(crate) async fn log_read(
     let returned = EntriesReturned(entries_held(&entries));
     let answer = LogReadAnswer { entries, cursor };
     if json_bytes(&answer)? > crate::PLATFORM_PAYLOAD_MAX_BYTES {
-        return Err(ApiError::batch_too_large("entries"));
+        return Err(ApiError::batch_too_large(error_fields::ENTRIES));
     }
     let mut response = Json(answer).into_response();
     response.extensions_mut().insert(returned);
@@ -171,15 +189,14 @@ pub(crate) async fn log_read(
 /// the store keeps in memory; no entry file is read.
 pub(crate) async fn log_streams(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(verified): Extension<Caller>,
     body: Bytes,
 ) -> ApiResult<Json<LogStreamsAnswer>> {
-    let (verified, req) = authenticate::<LogStreams>(&headers, &body)?;
-    require_hex64(&req.database_id, "database_id")?;
+    let req = parse_verified::<LogStreams>(&verified, &body)?;
+    req.check()?;
     let caller = verified.node_key;
-    let db = gate::parse_id(&req.database_id, "database_id")?;
+    let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     let streams = if let Some(writer) = req.writer_key.as_deref() {
-        require_hex64(writer, "writer_key")?;
         state.check_read(&db, &caller).await?;
         state.store.list_streams(&req.database_id, writer)
     } else {
@@ -234,11 +251,11 @@ fn fit_response(
         }
     };
     let (Some(node_key), Some(device_id), Some(seq)) = (node_key, device_id, seq) else {
-        return Err(ApiError::invalid("entries"));
+        return Err(ApiError::invalid(error_fields::ENTRIES));
     };
     let next_seq = seq
         .checked_add(1)
-        .ok_or_else(|| ApiError::invalid("entries"))?;
+        .ok_or_else(|| ApiError::invalid(error_fields::ENTRIES))?;
     entries.truncate(cut);
     Ok((
         entries,
@@ -249,30 +266,27 @@ fn fit_response(
 fn json_bytes<T: Serialize>(value: &T) -> ApiResult<usize> {
     serde_json::to_vec(value)
         .map(|bytes| bytes.len())
-        .map_err(|_| ApiError::invalid("entries"))
+        .map_err(|_| ApiError::unavailable(error_fields::STORAGE))
 }
 
 /// Decode a request body whose signature was already verified. Its size is bound by
 /// `PLATFORM_PAYLOAD_MAX_BYTES`, which the server applies to every request.
 pub(crate) fn parse_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> ApiResult<T> {
-    serde_json::from_slice(body).map_err(|_| ApiError::invalid("body"))
+    serde_json::from_slice(body).map_err(|_| ApiError::invalid(error_fields::BODY))
 }
 
-/// Verify a request to endpoint `E`, parse its body as `E::Request`, and check that the signed
+/// Parse an already-authenticated request body as `E::Request` and check that the signed
 /// database header names the body's database. A body that does not parse is 400
 /// `invalid_request`, field `body`.
-pub(crate) fn authenticate<E: Endpoint>(
-    headers: &HeaderMap,
-    body: &[u8],
-) -> ApiResult<(Caller, E::Request)> {
-    let verified = auth::verify_request(headers, E::ROUTE.path(), body)?;
+pub(crate) fn parse_verified<E: Endpoint>(verified: &Caller, body: &[u8]) -> ApiResult<E::Request> {
     let req: E::Request = parse_body(body)?;
     verified.check_database(E::database_id(&req))?;
-    Ok((verified, req))
+    Ok(req)
 }
 
 /// A `log.read` body. A `limit` above what the protocol type holds parses as `u32::MAX`, so
-/// [`read_limit`] refuses it as `batch_too_large`, field `limit`, in its place among the checks.
+/// [`LogReadRequest::check_limit`] refuses it as `batch_too_large`, field `limit`, in its place
+/// among the checks.
 fn parse_log_read(body: &[u8]) -> ApiResult<LogReadRequest> {
     if let Ok(req) = serde_json::from_slice::<LogReadRequest>(body) {
         return Ok(req);
@@ -282,8 +296,8 @@ fn parse_log_read(body: &[u8]) -> ApiResult<LogReadRequest> {
         .get_mut("limit")
         .filter(|limit| limit.as_u64().is_some_and(|n| n > u64::from(u32::MAX)))
     else {
-        return Err(ApiError::invalid("body"));
+        return Err(ApiError::invalid(error_fields::BODY));
     };
     *limit = Value::from(u32::MAX);
-    serde_json::from_value(value).map_err(|_| ApiError::invalid("body"))
+    serde_json::from_value(value).map_err(|_| ApiError::invalid(error_fields::BODY))
 }

@@ -121,7 +121,7 @@ pub(super) async fn check_retention(
             ));
         }
         return Err(format!(
-            "a manifest TTL on {binding} needs confirmation. {}. Review what would expire, then run `lastdb app check --sync --confirm-expire-existing`",
+            "a manifest TTL on {binding} needs confirmation. {}. Review what would expire, then resend the declaration with `retention.confirm_expire_existing: true`",
             why.join(". ")
         ));
     }
@@ -150,7 +150,7 @@ pub(super) async fn finish_retention(
             return Ok(None);
         };
         let warn = format!(
-            "this manifest no longer declares a retention for {}, but a manifest TTL of {m_ttl}s is still running. Removing the key does not clear the policy. Run `lastdb admin retention clear --schema {anchor}` to remove it",
+            "this manifest no longer declares a retention for {}, but a manifest TTL of {m_ttl}s is still running. Removing the key does not clear the policy. Clear it via POST /api/db/schema-retention with {{\"action\":\"clear\",\"schema\":\"{anchor}\"}}",
             d.local_schema_id
         );
         return Ok(Some(json!({

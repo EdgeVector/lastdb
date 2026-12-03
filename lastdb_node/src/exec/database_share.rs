@@ -6,6 +6,7 @@ use super::*;
 use crate::host::databases::Database;
 use crate::lastdb_uds::uds_router::method_not_allowed_response;
 use crate::log_sync::CloudState;
+use serde_json::json;
 use std::path::Path;
 
 const NO_ACCOUNT: &str = "this node has no cloud account";
@@ -70,29 +71,34 @@ pub(super) fn execute(
 const MAY_NOT_SHARE: &str = "this node's key may not share this database";
 
 /// Make a link for `database`. The node asks what its key may do there: a link is of use
-/// with a grant, and the node that makes grants is the one that makes the link. The personal
-/// (default) database is never shared. Every other database is sealed with its own read key,
-/// and the same rule decides each of them: what the signed grants let this node's key do there.
+/// with a grant, and the node that makes grants is the one that makes the link. Every database
+/// (including the default database) is sealed with its own read key, and the same rule decides
+/// each of them: what the signed grants let this node's key do there.
 fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database) -> UdsResponse {
     if !req.body.is_empty() {
         return error_response(400, "invalid sharing request", ctx);
     }
     let id = database.id.as_str();
-    if id == host.owned.default_id() {
-        return error_response(403, crate::share_link::PERSONAL_NEVER_SHARED, ctx);
-    }
-    // A link is made only where an author is registered here and it writes directly. No author
-    // registered means no answer from `admit`: refuse.
-    let may_share =
-        crate::database_author::of(&host.home, id).is_some_and(|author| author.writes_directly());
-    if !may_share {
+    let author = crate::database_author::of(&host.home, id);
+    if author
+        .as_ref()
+        .is_some_and(|author| !author.writes_directly())
+    {
         return error_response(403, MAY_NOT_SHARE, ctx);
     }
     if let Err(error) = ensure_enrolled(host, id) {
         return render(Err(host_error(error)), ctx);
     }
+    if author.is_none() && !matches!(database.keys, crate::host::databases::KeySource::SeedAndId) {
+        return error_response(403, MAY_NOT_SHARE, ctx);
+    }
     match crate::share_link::issue(host, database) {
-        Ok(token) => render(Ok(json!({ "databaseId": id, "link": token })), ctx),
+        Ok(token) => json_ok(&lastdb_api::DatabasesShareLinkReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            database_id: id.to_owned(),
+            link: token,
+        }),
         Err(error) => link_error(host, &error, ctx),
     }
 }

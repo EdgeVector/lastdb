@@ -1,10 +1,10 @@
-"""Steps 8 to 10 of the personal database proof: idle turns, kill -9 under write load, and scale."""
+"""Steps 8 to 10 of the personal database proof: polling, kill -9 under write load, and scale."""
 import random
 import threading
 import time
 
 from personal_proof_nodes import (
-    BATCH, DELTA, EPSILON, FIELDS, MEBIBYTE, MEMORY_BOUND_BYTES, MEMORY_GROWTH_BYTES,
+    ALPHA, BATCH, DELTA, EPSILON, FIELDS, MEBIBYTE, MEMORY_BOUND_BYTES, MEMORY_GROWTH_BYTES,
     SCALE_WAIT_SECONDS, wait)
 from personal_proof_deployed_trim import head_of, node_hex
 from record_runs import definition, require, system_seed
@@ -45,6 +45,73 @@ def idle_turn_reads_nothing(relay, a):
     print("8. After a restart with everything synced, the first turns read no entry from the relay and "
           "wrote nothing to the store", flush=True)
     return {"turns_checked": count_turns(relay, mark)}
+
+
+def wake_on_read(relay, a, b):
+    """8b. An idle replica wakes for record reads and foreground change feeds."""
+    a.stop()
+    b.stop()
+    # Keep the traffic on the loopback reference relay while selecting the normal scheduler
+    # for B. A still uses the interactive cadence to publish the probe records.
+    b.node.environment["GITHUB_ACTIONS"] = "false"
+    b.node.environment["LASTDB_RELAY_URL"] = relay.url.replace("127.0.0.1", "localhost")
+    read_turns = wake_idle_replica(relay, a, b, "freshness-probe", foreground_feed=False)
+    feed_turns = wake_idle_replica(relay, a, b, "foreground-feed-probe", foreground_feed=True)
+    del b.node.environment["GITHUB_ACTIONS"]
+    b.node.environment["LASTDB_RELAY_URL"] = relay.url
+    b.start()
+    a.start()
+    return {"read_wake_turns": read_turns, "foreground_feed_turns": feed_turns}
+
+
+def wake_idle_replica(relay, a, b, name, *, foreground_feed):
+    mark = len(relay.lines())
+    b.start()
+    wait("B's first relay check", lambda: count_turns(relay, mark), seconds=10)
+    time.sleep(32)
+
+    def head(*, refresh=None):
+        request = {"limit": 0}
+        if refresh is not None:
+            request["refresh"] = refresh
+        return v1.reply_body(b.node.call("/v1/x/changes", request))["head"]
+
+    previous = head()
+    a.start()
+    key = {"hash": name}
+    record = {"id": name, "note": "published while B was idle"}
+    a.write([v1.create_item(ALPHA, key, record)])
+    wait("A to publish the freshness probe", a.synced_up, seconds=10)
+    a.stop()
+
+    mark = len(relay.lines())
+    time.sleep(3)
+    require(head() == head(refresh=False) == previous and count_turns(relay, mark) == 0,
+            "B checked the relay during passive change-feed polling")
+
+    point = v1.point(ALPHA, key)
+
+    def read():
+        return v1.read_items(b.node, [point])[0]["records"]
+
+    if foreground_feed:
+        wait("a foreground change feed to refresh B", lambda: head(refresh=True) > previous, seconds=10)
+        for _ in range(8):
+            require(head(refresh=True) > previous, "the change head went back after refresh")
+        rows = read()
+    else:
+        rows = wait("a local read to refresh B", read, seconds=10)
+        for _ in range(8):
+            require(read() == rows, "a repeated local read returned different data")
+    require(rows and rows[0]["record"] == record, "B fetched a different record")
+
+    time.sleep(2)
+    turns = count_turns(relay, mark)
+    require(turns == 1, f"local requests made {turns} relay checks instead of sharing one")
+    b.stop()
+    mode = "A foreground change feed" if foreground_feed else "A record read"
+    print(f"8b. {mode} woke B and repeated requests shared one relay check", flush=True)
+    return turns
 
 
 # 9. Kill -9 under load ---------------------------------------------------------------------

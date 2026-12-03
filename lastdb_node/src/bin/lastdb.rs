@@ -16,6 +16,8 @@ mod cli_defs;
 mod cloud_cmds;
 #[path = "lastdb/dev.rs"]
 mod dev;
+#[path = "lastdb/identity_cmds.rs"]
+mod identity_cmds;
 #[path = "lastdb/mutate_cmds.rs"]
 mod mutate_cmds;
 #[path = "lastdb/ops_cmds.rs"]
@@ -30,6 +32,8 @@ mod share_cmds;
 mod snapshot_line;
 #[path = "lastdb/status_lines.rs"]
 mod status_lines;
+#[path = "lastdb/telemetry_cmds.rs"]
+mod telemetry_cmds;
 #[path = "lastdb/uds_client.rs"]
 mod uds_client;
 #[path = "lastdb/upgrade/mod.rs"]
@@ -42,7 +46,6 @@ mod v1_records;
 pub(crate) use admin_cmds::DatabaseTarget;
 use admin_cmds::*;
 use alternate_index_cmd::alternate_index;
-use app_cmds::*;
 use clap::Parser;
 use cli_defs::*;
 use cloud_cmds::*;
@@ -89,10 +92,30 @@ pub(crate) fn write_new_private_file(out: &Path, bytes: &[u8], label: &str) -> R
         .map_err(|e| format!("cannot sync {label}: {e}"))
 }
 
+fn telemetry_home_from_args() -> Option<std::path::PathBuf> {
+    let mut args = std::env::args_os().skip(1);
+    let mut data_dir = None;
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--data-dir" {
+            data_dir = args.next().map(std::path::PathBuf::from);
+            break;
+        }
+        if let Some(raw) = arg.to_str().and_then(|s| s.strip_prefix("--data-dir=")) {
+            data_dir = Some(std::path::PathBuf::from(raw));
+            break;
+        }
+    }
+    lastdb_node::host::resolve_home(data_dir).ok()
+}
+
 fn main() {
     observability::set_service_name("lastdb");
+    let telemetry_home = telemetry_home_from_args();
     let _sentry =
-        match observability::layers::error::init_sentry_client(observability::FaultSurface::User) {
+        match observability::layers::error::init_user_sentry_client(telemetry_home.as_deref()) {
             Ok(guard) => guard,
             Err(error) => {
                 eprintln!("lastdb: {error}");
@@ -131,10 +154,13 @@ fn run(cli: Cli) -> Result<(), String> {
     });
     let db_scoped = matches!(
         &cmd,
-        Command::Get { .. } | Command::GetKeys(_) | Command::Mutate { .. }
+        Command::Get { .. }
+            | Command::GetKeys(_)
+            | Command::Mutate { .. }
+            | Command::App(AppCommand::Run { .. } | AppCommand::Prepare { .. })
     );
     if cli.db.is_some() && !db_scoped {
-        return Err("--db requires a record command".into());
+        return Err("--db requires a record command, app run, or app prepare".into());
     }
     match cmd {
         Command::Status { json, timeout } => {
@@ -148,13 +174,15 @@ fn run(cli: Cli) -> Result<(), String> {
             backup_command(cli.data_dir, b)
         }
         Command::Cloud(CloudCommand::Account(c)) => cloud_account_command(cli.data_dir, c),
+        Command::Identity(c) => identity_cmds::run(cli.data_dir, &c),
+        Command::Telemetry(c) => telemetry_cmds::run(cli.data_dir, &c),
         Command::Share(a) => share_cmds::run(cli.data_dir, a),
         Command::Db(DatabaseCommand::List { json }) => list_databases(cli.data_dir, json),
         Command::Db(DatabaseCommand::Create { name, json }) => {
             create_database(cli.data_dir, &name, json)
         }
         Command::Admin(a) => run_admin(cli.data_dir, a),
-        Command::App(a) => app_command(cli.data_dir, a),
+        Command::App(a) => app_run::dispatch(cli.data_dir, a, cli.db.as_deref()),
         Command::Dev { args } => dev::run(cli.data_dir.as_deref(), args),
         Command::DevRelay { store, port } => {
             block_on("local relay", reference_relay::serve_local(store, port))

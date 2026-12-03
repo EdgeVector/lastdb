@@ -215,8 +215,15 @@ pub(super) async fn post_publish(
     key_source: &str,
     payload: &Value,
 ) -> Result<Value, String> {
-    let endpoint = reqwest::Url::parse(&format!("{}/v1/apps", url.trim_end_matches('/')))
-        .map_err(|_| "invalid registry URL".to_owned())?;
+    let req: exemem_cloud_api::registry::PublishAppRequest =
+        serde_json::from_value(payload.clone())
+            .map_err(|e| format!("publish payload does not match contract: {e}"))?;
+    let endpoint = reqwest::Url::parse(&format!(
+        "{}{}",
+        url.trim_end_matches('/'),
+        exemem_cloud_api::registry::REGISTRY_APPS_PATH
+    ))
+    .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
         return Err("registry URL must use HTTPS".into());
     }
@@ -225,11 +232,21 @@ pub(super) async fn post_publish(
         .post(endpoint.clone())
         .timeout(Duration::from_secs(120))
         .bearer_auth(api_key)
-        .json(payload)
+        .json(&req)
         .send()
         .await
         .map_err(|e| format!("registry publish request failed: {}", e.without_url()))?;
-    read_registry_json("registry publish", resp, &endpoint, key_source).await
+    let body = read_registry_json(
+        "registry publish",
+        resp,
+        &endpoint,
+        key_source,
+        Some((url, api_key, payload)),
+    )
+    .await?;
+    let _: exemem_cloud_api::registry::PublishAppResponse = serde_json::from_value(body.clone())
+        .map_err(|e| format!("registry publish response did not match contract: {e}"))?;
+    Ok(body)
 }
 
 pub(super) async fn get_owned_app(
@@ -237,12 +254,16 @@ pub(super) async fn get_owned_app(
     api_key: &str,
     key_source: &str,
     app_id: &str,
-) -> Result<Value, String> {
+) -> Result<exemem_cloud_api::registry::OwnerAppResponse, String> {
     if !crate::app_registry_index::valid_app_id(app_id) {
         return Err("invalid app_id".into());
     }
-    let endpoint = reqwest::Url::parse(&format!("{}/v1/apps/{app_id}", url.trim_end_matches('/')))
-        .map_err(|_| "invalid registry URL".to_owned())?;
+    let endpoint = reqwest::Url::parse(&format!(
+        "{}{}/{app_id}",
+        url.trim_end_matches('/'),
+        exemem_cloud_api::registry::REGISTRY_APPS_PATH
+    ))
+    .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
         return Err("registry URL must use HTTPS".into());
     }
@@ -254,7 +275,10 @@ pub(super) async fn get_owned_app(
         .send()
         .await
         .map_err(|e| format!("registry owner read failed: {}", e.without_url()))?;
-    read_registry_json("registry owner read", resp, &endpoint, key_source).await
+    let value =
+        read_registry_json("registry owner read", resp, &endpoint, key_source, None).await?;
+    serde_json::from_value(value)
+        .map_err(|e| format!("registry owner response did not match contract: {e}"))
 }
 
 async fn read_registry_json(
@@ -262,32 +286,71 @@ async fn read_registry_json(
     resp: reqwest::Response,
     endpoint: &reqwest::Url,
     key_source: &str,
+    publish: Option<(&str, &str, &Value)>,
 ) -> Result<Value, String> {
     if resp.status().is_redirection() || resp.url() != endpoint {
         return Err(format!("{action} request redirected unexpectedly"));
     }
     let status = resp.status();
-    let bytes = lastdb_node::cloud_backup_client::read_bounded_bytes(resp, 262_144)
-        .await
-        .map_err(|e| format!("failed to read registry response: {e}"))?;
+    let bytes = lastdb_node::cloud_backup_client::read_bounded_bytes(
+        resp,
+        exemem_cloud_api::registry::MAX_REGISTRY_JSON_BYTES as u64,
+    )
+    .await
+    .map_err(|e| format!("failed to read registry response: {e}"))?;
     if !status.is_success() {
-        return Err(format_registry_error(
-            action,
-            status.as_u16(),
-            &bytes,
-            key_source,
-        ));
+        let error = format_registry_error(action, status.as_u16(), &bytes, key_source);
+        if let Some((url, api_key, payload)) =
+            publish.filter(|_| stale_publisher_key_response(status.as_u16(), &bytes))
+        {
+            return Err(stale_publisher_key_error(url, api_key, key_source, payload, error).await);
+        }
+        return Err(error);
     }
     serde_json::from_slice(&bytes).map_err(|e| format!("registry response was not valid JSON: {e}"))
 }
 
+fn stale_publisher_key_response(code: u16, bytes: &[u8]) -> bool {
+    code == 409
+        && serde_json::from_slice::<exemem_cloud_api::auth::CloudApiError>(bytes)
+            .ok()
+            .is_some_and(|body| {
+                body.error.as_deref() == Some("Use the current publisher key")
+                    && body.check.as_deref() == Some("signature")
+            })
+}
+
+async fn stale_publisher_key_error(
+    url: &str,
+    api_key: &str,
+    key_source: &str,
+    payload: &Value,
+    error: String,
+) -> String {
+    let Some(app_id) = payload.get("app_id").and_then(Value::as_str) else {
+        return error;
+    };
+    let Ok(owned) = Box::pin(get_owned_app(url, api_key, key_source, app_id)).await else {
+        return error;
+    };
+    let key = owned.metadata.publisher_key.as_str();
+    if !valid_publisher_key(key) {
+        return error;
+    }
+    format!("{error}; current publisher key: {key}")
+}
+
+fn valid_publisher_key(key: &str) -> bool {
+    BASE64.decode(key).is_ok_and(|bytes| bytes.len() == 32)
+}
+
 fn format_registry_error(action: &str, code: u16, bytes: &[u8], key_source: &str) -> String {
-    let parsed = serde_json::from_slice::<Value>(bytes).ok();
+    let parsed = serde_json::from_slice::<exemem_cloud_api::auth::CloudApiError>(bytes).ok();
     let is_payment = lastdb_node::cloud::is_payment_subscription_error(code, bytes)
         || (code == 403
             && parsed.as_ref().is_some_and(|v| {
-                v.get("code").and_then(Value::as_str) == Some("PAID_ACCOUNT_REQUIRED")
-                    || v.get("field").and_then(Value::as_str) == Some("payment.subscription")
+                v.code.as_deref() == Some(exemem_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
+                    || v.field.as_deref() == Some("payment.subscription")
             }));
     if is_payment {
         return format!(
@@ -296,12 +359,10 @@ fn format_registry_error(action: &str, code: u16, bytes: &[u8], key_source: &str
         );
     }
     let detail = parsed.and_then(|v| {
-        v.get("error")
-            .or_else(|| v.get("message"))
-            .and_then(Value::as_str)
-            .map(str::trim)
+        v.error
+            .or(v.message)
+            .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
-            .map(str::to_owned)
     });
     let auth_ctx = matches!(code, 401 | 403)
         .then(|| format!(", key from {key_source}"))

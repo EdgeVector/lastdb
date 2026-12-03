@@ -37,7 +37,7 @@ Before designing or planning anything against LastDB, read the brain records:
 - `concepts-lastdb-agent-access-model` — day-to-day do / don't rules.
 
 The docs folders were removed on 2026-11-02. `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the format 15 home on disk as
+API contract. `docs/home-format.md` describes the format 16 home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
@@ -99,6 +99,17 @@ This authorizes only:
 
 The same limits apply: CI only, generated data, no primary copy. Keep every other test target retired.
 
+### Scoped extension: format-16 upgrade and rollback (Tom, 2026-12-02)
+
+Tom approved the pinned-nightly compatibility operation in LastDB PR #2103.
+The existing macOS upgrade job in `.github/workflows/installed-apps.yml` runs
+`scripts/operations/pinned_home_proof.py` against a fresh synthetic encrypted
+home on a hosted Apple Silicon runner. It verifies the pinned archive, upgrades
+to the candidate, writes a record, rolls back, and reads back both records.
+
+This scope covers this CI operation and its step in the existing job. It
+does not authorize more test targets, local runs, primary access, or a release.
+
 ### Scoped extension: sharing CI and daily integration (Tom, 2026-11-10)
 
 Tom requested: "update CI so that it's always testing for the sharing feature.
@@ -114,6 +125,21 @@ Cloud work stays serialized, isolated from pull-request code, and within the
 existing source-gate, owned-scope, credential, retirement and cleanup limits.
 These checks do not substitute native multiwriter sync for app invitation proof.
 No local builds, runtime proofs, primary changes or unrelated test restoration.
+
+### Scoped extension: developer quickstart and SDK compatibility (Tom, 2026-12-02)
+
+Tom requested the executable developer guide, the reference-app CI operations,
+the SDK publication compatibility check, and registry preflight in this PR.
+The existing macOS `dev_session` job in `.github/workflows/log-sync-proofs.yml`
+runs `scripts/operations/dev_session_quickstart.py` from a clean, generated
+checkout. The operation installs the public SDK, follows the documented schema
+edit, runs preflight, and installs through a local signed catalog before reading
+back a synthetic note. Its CI-only binary pins an ephemeral catalog key.
+It uses disposable local homes and does not publish or touch a primary.
+
+The SDK release and stable qualification workflows may exercise packaged SDK
+consumers on isolated nodes with synthetic records through the existing
+release scripts. The no-tests policy applies outside these scoped operations.
 
 ### Scoped extension: stable release qualification (Tom, 2026-11-03)
 
@@ -176,6 +202,20 @@ Fresh generated homes and synthetic DEV listings only. No primary data.
 No unit tests. Keep every other test target retired. This does not add a
 recurring CI workflow; run the script with the standing DEV node identity
 seed on stdin when a proof of the publish/rank path is needed.
+
+### Scoped extension: Schema Advisor in the lastdb CLI (Tom, 2026-12-02)
+
+Tom decided Schema Advisor is built into the lastdb CLI rather than shipped as
+a separate registry app. This authorizes `lastdb app review|plan|recommend|rank|new`,
+publish-time advice/links printing, the README/SDK pointers, and the CI proof:
+
+- `scripts/operations/app_advisor_proof.py`
+- `.github/workflows/app-advisor.yml`
+- the `app_advisor` job in `.github/workflows/ci-required.yml`
+- `examples/schema-advisor/`
+
+The proof runs the CI-built CLI against the signed DEV rank file and the
+bundled examples. No unit tests. No primary data.
 
 ### Scoped extension: signed snapshot round trip — RETIRED (cloud API v3)
 

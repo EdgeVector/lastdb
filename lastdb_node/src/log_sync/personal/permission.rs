@@ -13,7 +13,9 @@
 //! Nothing here states a rule of its own.
 
 use fold_db::fold_db_core::FoldDB;
-use mutation_log::{admit, GrantBook, GrantState, NodeKey, Operation, Role};
+use mutation_log::{admit_with_policy, GrantBook, GrantState, NodeKey, Operation, Role};
+
+use crate::database_author::MemberWrite;
 
 use super::{cited, SyncDatabase};
 use crate::log_sync::chain_grant::now_ms;
@@ -31,7 +33,15 @@ impl SyncDatabase {
     pub(in crate::log_sync) fn may(&self, operation: Operation<'_>) -> bool {
         let owner = self.owner_key();
         let node = self.identity.node_key;
-        admit(&node, Some(&owner), &GrantState::empty(), 0, operation).is_ok()
+        admit_with_policy(
+            &node,
+            Some(&owner),
+            self.birth_entry.database_policy(),
+            &GrantState::empty(),
+            0,
+            operation,
+        )
+        .is_ok()
     }
 
     /// Whether this node may do `operation` in this database now, by the birth and the grants
@@ -39,7 +49,15 @@ impl SyncDatabase {
     pub(in crate::log_sync) fn admits(&self, book: &GrantBook, operation: Operation<'_>) -> bool {
         let owner = self.owner_key();
         let node = self.identity.node_key;
-        admit(&node, Some(&owner), book.state(), now_ms(), operation).is_ok()
+        admit_with_policy(
+            &node,
+            Some(&owner),
+            self.birth_entry.database_policy(),
+            book.state(),
+            now_ms(),
+            operation,
+        )
+        .is_ok()
     }
 }
 
@@ -61,6 +79,8 @@ pub(in crate::log_sync) async fn role_in(
 pub(crate) enum WritePath {
     /// The node writes the record and signs the entry.
     Direct,
+    /// Commit a record as a member and cite the write grant.
+    MemberDirect(MemberWrite),
     /// The node signs a proposal, and a node that may decide it publishes it or does not.
     Propose,
     /// The node holds no permission to write.
@@ -83,46 +103,32 @@ pub(crate) async fn write_path(
         return Ok(WritePath::Direct);
     }
     let book = cited::grant_book(store).await?;
-    if author.admits(book.state(), now_ms(), Operation::Propose) {
+    let now = now_ms();
+    if author.admits(book.state(), now, Operation::WriteDirect) {
+        let grant = book
+            .write_grant_for(author.identity().node_key, now)
+            .and_then(MemberWrite::from_grant);
+        return Ok(grant.map_or(WritePath::Neither, WritePath::MemberDirect));
+    }
+    if author.admits(book.state(), now, Operation::Propose) {
         return Ok(WritePath::Propose);
     }
     Ok(WritePath::Neither)
 }
 
-/// What this node may do in a database now. Each field is one answer of `admit` for this
-/// node's key, by the birth and the grants its store holds. The list of databases reports it.
-#[derive(Clone, Copy, Debug, serde::Serialize)]
-pub(crate) struct Held {
-    /// Read the log and the stored files.
-    pub(crate) read: bool,
-    /// Write records directly: sign entries of this device's own stream.
-    pub(crate) write: bool,
-    /// Sign a proposal, which a node that may write directly publishes or does not.
-    pub(crate) propose: bool,
-    /// Attach a file to a proposal.
-    pub(crate) attach_files: bool,
-    /// Make and remove grants, and decide proposals. They are entries of this device's own
-    /// stream, so the answer is the one `write` has.
-    pub(crate) grant: bool,
-    /// Publish the snapshot. Its entry is one of this device's own stream too.
-    pub(crate) snapshot: bool,
-    /// Sweep the relay storage behind a snapshot.
-    pub(crate) cleanup: bool,
-}
+pub(crate) use lastdb_api::DatabasesMay as Held;
 
-impl Held {
-    /// What a node holds in a store that keeps no signed log: nothing is asked of `admit`,
-    /// and nothing leaves the store.
-    const LOCAL: Self = Self {
-        read: true,
-        write: true,
-        propose: false,
-        attach_files: false,
-        grant: false,
-        snapshot: false,
-        cleanup: false,
-    };
-}
+/// What a node holds in a store that keeps no signed log: nothing is asked of `admit`,
+/// and nothing leaves the store.
+const LOCAL_HELD: Held = Held {
+    read: true,
+    write: true,
+    propose: false,
+    attach_files: false,
+    grant: false,
+    snapshot: false,
+    cleanup: false,
+};
 
 /// What `admit` lets this node do in the database `database_id`, whose open store is
 /// `store`, and the role its grants give it there. Every node runs these lines for every
@@ -133,7 +139,7 @@ pub(crate) async fn held(
     store: &FoldDB,
 ) -> Result<(Held, Option<Role>), String> {
     let Some(author) = crate::database_author::of(&host.home, database_id) else {
-        return Ok((Held::LOCAL, None));
+        return Ok((LOCAL_HELD, None));
     };
     let book = cited::grant_book(store).await?;
     let now = now_ms();
@@ -141,7 +147,7 @@ pub(crate) async fn held(
     let own_stream = may(Operation::DepositSegment);
     let held = Held {
         read: may(Operation::Read),
-        write: own_stream,
+        write: may(Operation::WriteDirect),
         propose: may(Operation::Propose),
         attach_files: may(Operation::BlobPut),
         grant: own_stream,

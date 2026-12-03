@@ -7,11 +7,11 @@
 //! here lists its keys in that order.
 
 use fold_db::fold_db_core::query::PointRecord;
-use fold_db::record_value::{FileMarker, StoredRecord};
+use fold_db::record_value::StoredRecord;
 use fold_db::schema::types::KeyValue;
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::{database, key_filter, require_exact_name, require_read, ReadItem};
 use crate::exec::reply::content_free;
@@ -42,9 +42,12 @@ pub(super) async fn read(host: &Host, items: &[ReadItem]) -> Vec<Option<PointRec
             continue;
         };
         for (at, answer) in group.into_iter().zip(answers) {
-            // A record with a file goes through `file_place`, on the per-read path.
-            found[at] = answer
-                .filter(|(_, record)| record.as_ref().is_none_or(|record| record.file.is_none()));
+            // A record with a file or inline file goes through `file_place`, on the per-read path.
+            found[at] = answer.filter(|(_, record)| {
+                record
+                    .as_ref()
+                    .is_none_or(|record| record.file.is_none() && record.inline_file.is_none())
+            });
         }
     }
     found
@@ -92,7 +95,7 @@ async fn read_group(
         .iter()
         .map(|&at| items[at].key.as_ref().and_then(|key| key_filter(key).ok()))
         .collect::<Option<Vec<_>>>()?;
-    let answers = database::run_in(database, host, async {
+    let answers = database::run_read(database, host, async {
         require_exact_name(host, schema)?;
         let Some(canonical) = resolve_schema_name(host, schema)? else {
             return Ok(None);
@@ -165,9 +168,9 @@ impl Serialize for Row<'_> {
         if let Some(created_by) = &r.created_by {
             map.serialize_entry("created_by", created_by)?;
         }
-        // `read` answers only a record without a file. `file_place` handles the others.
+        // `read` answers only a record without a file or inline file. `file_place` handles the others.
         map.serialize_entry("file", &Value::Null)?;
-        map.serialize_entry("inline_file", &inline_reply(r.inline_file.as_ref()))?;
+        map.serialize_entry("inline_file", &Value::Null)?;
         map.serialize_entry("key", self.key)?;
         map.serialize_entry("record", &r.fields)?;
         map.serialize_entry("revision", &r.stamp.revision())?;
@@ -175,17 +178,5 @@ impl Serialize for Row<'_> {
             map.serialize_entry("updated_by", updated_by)?;
         }
         map.end()
-    }
-}
-
-fn inline_reply(marker: Option<&FileMarker>) -> Value {
-    match marker {
-        None => Value::Null,
-        Some(marker) => json!({
-            "name": marker.name,
-            "media_type": marker.media_type,
-            "size": marker.size_bytes,
-            "sha256": marker.sha256,
-        }),
     }
 }

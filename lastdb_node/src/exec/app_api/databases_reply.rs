@@ -32,22 +32,21 @@ pub(super) fn pass_owner(response: UdsResponse) -> Result<UdsResponse, HostError
 }
 
 /// The owner code that the status hides. A final 409 is not a revision
-/// conflict, and a 503 that waits for enrollment is not an unconfirmed answer.
+/// conflict, and a 503 waiting for a database birth is not a generic busy refusal.
 fn owner_code(body: &[u8]) -> Option<&'static str> {
     let value = serde_json::from_slice::<Value>(body).ok()?;
     match text_at(&value, "error")?.as_str() {
-        "no_cloud_account" => Some("no_cloud_account"),
-        "database_enrolling" => Some("enrolling"),
-        "birth_pending" => Some("birth_pending"),
-        "not_record_creator" => Some("not_record_creator"),
-        "expected_state_mismatch" => Some("expected_state_mismatch"),
+        "no_cloud_account" => Some(lastdb_api::ErrorCode::NoCloudAccount.as_str()),
+        "birth_pending" => Some(lastdb_api::ErrorCode::BirthPending.as_str()),
+        "not_record_creator" => Some(lastdb_api::ErrorCode::NotRecordCreator.as_str()),
+        "expected_state_mismatch" => Some(lastdb_api::ErrorCode::ExpectedStateMismatch.as_str()),
         _ => None,
     }
 }
 
 fn retry_after(response: &UdsResponse) -> Option<u64> {
     response.headers.iter().find_map(|(name, value)| {
-        name.eq_ignore_ascii_case("retry-after")
+        name.eq_ignore_ascii_case(lastdb_api::limits::headers::RETRY_AFTER)
             .then(|| value.parse().ok())
             .flatten()
     })
@@ -92,7 +91,6 @@ fn text_at(value: &Value, key: &str) -> Option<String> {
 fn share_sentence(code: &str) -> &'static str {
     match code {
         "share_configuration_unconfirmed" => "share configuration is not confirmed",
-        "database_enrolling" => "the database is still enrolling with the cloud; retry",
         "no_cloud_account" => "this node has no cloud account",
         "payment_required" => "payment is required",
         "invalid_share_configuration" => "invalid share configuration",

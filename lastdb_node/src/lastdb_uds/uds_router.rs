@@ -9,22 +9,17 @@ use std::time::{Duration, Instant};
 
 use super::uds_http::{UdsRequest, UdsResponse};
 
-/// The only hand-edited interface version. ci-required fails a change to the
-/// socket surface that leaves it unchanged; after an edit run
-/// `python3 scripts/lints/api_surface.py --write`.
-pub const API_VERSION: u32 = 52;
-pub const SOCKET_FILE_NAME: &str = "folddb.sock";
-/// The socket for installed apps. It serves only the app API, to a caller
-/// the node has registered by app id.
-pub const APP_SOCKET_FILE_NAME: &str = "apps.sock";
-pub const DATABASES_PATH: &str = "/api/databases";
-pub const DATABASE_SCOPE_PREFIX: &str = "/api/databases/";
-pub const CLOUD_WAKE_PATH: &str = "/api/cloud/wake";
+pub use lastdb_api::limits::routes::{
+    APP_BIND as APP_BIND_PATH, CLOUD_WAKE as CLOUD_WAKE_PATH, DATABASES as DATABASES_PATH,
+    DATABASE_SCOPE_PREFIX,
+};
+pub use lastdb_api::limits::sockets::{
+    APP_SOCKET_FILE_NAME, OWNER_SOCKET_FILE_NAME as SOCKET_FILE_NAME,
+};
+pub use lastdb_api::version::API_VERSION;
 
 const SOCKET_TMP_SUFFIX: &str = ".tmp";
 const MAX_SOCKET_PATH_LEN: usize = 103;
-const CAPABILITIES_JSON: &str = r#"{"owned_app_schemas_v1":true,"atomic_owned_mutations_v1":true,"compound_alternate_keys_v1":true,"independent_hash_range_v1":true,"named_schema_write_grants_v1":true,"whole_database_create_retry_v1":true}"#;
-const EXTENSIONS_JSON: &str = r#"["changes","databases"]"#;
 
 pub fn socket_path(home: &Path) -> PathBuf {
     home.join(SOCKET_FILE_NAME)
@@ -162,6 +157,7 @@ pub enum ControlRoute {
     Health,
     Version,
     Database,
+    AppBind,
     Data(DataRoute),
     MethodNotAllowed { allow: &'static str },
     NotFound,
@@ -184,6 +180,7 @@ pub fn route(req: &UdsRequest) -> ControlRoute {
     match path {
         "/health" => return check("GET", ControlRoute::Health),
         "/api/version" => return check("GET", ControlRoute::Version),
+        APP_BIND_PATH => return check("POST", ControlRoute::AppBind),
         "/api/db/native-status" | "/api/db/cleanup" | "/api/backup/snapshot" => {
             let d = match path {
                 "/api/db/cleanup" => DbCleanup,
@@ -246,29 +243,58 @@ fn instance_id() -> &'static str {
     })
 }
 
-fn json_200(body: String) -> UdsResponse {
-    UdsResponse::new(200, "OK", body.into_bytes()).with_header("Content-Type", "application/json")
+fn capabilities_map() -> std::collections::BTreeMap<String, bool> {
+    lastdb_api::version::CAPABILITIES
+        .iter()
+        .map(|&name| (name.to_owned(), true))
+        .collect()
+}
+
+fn extensions_vec() -> Vec<String> {
+    lastdb_api::version::EXTENSIONS
+        .iter()
+        .map(|&name| name.to_owned())
+        .collect()
+}
+
+fn json_200<T: serde::Serialize>(body: &T) -> UdsResponse {
+    let bytes = serde_json::to_vec(body).unwrap_or_default();
+    UdsResponse::new(200, "OK", bytes).with_header("Content-Type", "application/json")
 }
 
 pub fn health_response(requires_recovery: bool) -> UdsResponse {
     if requires_recovery {
-        let body = br#"{"status":"error","error":"storage_requires_recovery"}"#.to_vec();
-        return UdsResponse::new(503, "Service Unavailable", body)
+        let reply = lastdb_api::HealthErrorReply {
+            status: "error".to_owned(),
+            error: "storage_requires_recovery".to_owned(),
+        };
+        let bytes = serde_json::to_vec(&reply).unwrap_or_default();
+        return UdsResponse::new(503, "Service Unavailable", bytes)
             .with_header("Content-Type", "application/json");
     }
-    json_200(format!("{{\"status\":\"ok\",\"api_version\":{API_VERSION},\"capabilities\":{CAPABILITIES_JSON},\"extensions\":{EXTENSIONS_JSON},\"instance_id\":\"{}\"}}", instance_id()))
+    json_200(&lastdb_api::HealthOkReply {
+        status: "ok".to_owned(),
+        api_version: API_VERSION,
+        capabilities: capabilities_map(),
+        extensions: extensions_vec(),
+        instance_id: instance_id().to_owned(),
+    })
 }
 
 pub fn version_response() -> UdsResponse {
-    let build = serde_json::Value::String(crate::version::build_version().into());
-    let (min_api, app_api, min_app, out, min_out) = (
-        crate::version::MIN_SUPPORTED_API_VERSION,
-        crate::version::APP_API_VERSION,
-        crate::version::MIN_SUPPORTED_APP_API_VERSION,
-        crate::version::CURRENT_OUTBOX_FORMAT_VERSION,
-        crate::version::MIN_SUPPORTED_OUTBOX_FORMAT_VERSION,
-    );
-    json_200(format!("{{\"ok\":true,\"api_version\":{API_VERSION},\"build\":{build},\"capabilities\":{CAPABILITIES_JSON},\"extensions\":{EXTENSIONS_JSON},\"instance_id\":\"{}\",\"min_supported_api_version\":{min_api},\"app_api_version\":{app_api},\"min_supported_app_api_version\":{min_app},\"current_outbox_format_version\":{out},\"min_supported_outbox_format_version\":{min_out}}}", instance_id()))
+    json_200(&lastdb_api::VersionReply {
+        ok: true,
+        api_version: API_VERSION,
+        build: crate::version::build_version().to_owned(),
+        capabilities: capabilities_map(),
+        extensions: extensions_vec(),
+        instance_id: instance_id().to_owned(),
+        min_supported_api_version: crate::version::MIN_SUPPORTED_API_VERSION,
+        app_api_version: crate::version::APP_API_VERSION,
+        min_supported_app_api_version: crate::version::MIN_SUPPORTED_APP_API_VERSION,
+        current_outbox_format_version: crate::version::CURRENT_OUTBOX_FORMAT_VERSION,
+        min_supported_outbox_format_version: crate::version::MIN_SUPPORTED_OUTBOX_FORMAT_VERSION,
+    })
 }
 
 pub fn method_not_allowed_response(allow: &str) -> UdsResponse {

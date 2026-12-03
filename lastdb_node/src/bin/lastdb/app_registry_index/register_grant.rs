@@ -30,8 +30,8 @@ pub(crate) fn register_access(
     let body = json!({
         "app": app_id,
         "access": {
-            "read": access.read.registration_value(),
-            "write": access.write.registration_value(),
+            "read": app_identity_crypto::registration_value(&access.read),
+            "write": app_identity_crypto::registration_value(&access.write),
             "extensions": &access.extensions,
         },
         "data": data,
@@ -66,16 +66,18 @@ pub(super) fn unregister(home: &Path, app: &str) -> Result<bool, String> {
         .ok_or_else(|| format!("the node did not say whether app '{app}' was removed"))
 }
 
-/// Put the previous version back and register its access again.
+/// Put the previous version back and register its access again (or drop the grant on first install).
 pub(super) fn undo_activation(
     root: &Path,
     home: &Path,
+    app_id: &str,
     old: Option<&Path>,
     owned: &HashSet<String>,
     snap: &[(PathBuf, Option<PathBuf>)],
 ) -> Result<(), String> {
     let Some(target) = old else {
         let _ = std::fs::remove_file(root.join("current"));
+        let _ = unregister(home, app_id);
         return super::managed_manifest::restore(snap);
     };
     super::managed_manifest::flip(&root.join("current"), target)?;

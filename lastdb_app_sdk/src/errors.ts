@@ -125,7 +125,7 @@ export interface NodeTooOldDetail {
 export function nodeTooOldMessage(detail: NodeTooOldDetail): string {
   const who = detail.app ?? 'this client';
   const build = detail.build ? ` (build ${detail.build})` : '';
-  const remedy = 'Run: brew upgrade lastdb && brew services restart lastdb';
+  const remedy = 'Run: brew upgrade lastdb && lastdb service restart';
   if (detail.reason === 'unknown_key') {
     const need =
       detail.required !== undefined ? ` ${who} needs api_version >= ${detail.required}.` : '';

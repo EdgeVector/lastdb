@@ -11,37 +11,34 @@ use std::io::ErrorKind;
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::extract::{Extension, State};
 use axum::Json;
 use mutation_log::Operation;
 use relay_protocol::{
-    BlobDrop, BlobDropAnswer, BlobList, BlobListAnswer, BlobListed, StreamPosition,
+    error_fields, BlobDrop, BlobDropAnswer, BlobList, BlobListAnswer, BlobListed, StreamPosition,
+    LIST_PAGE,
 };
 use tokio::fs;
 
+use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
-use crate::handlers::{authenticate, AppState};
+use crate::handlers::{parse_verified, AppState};
 use crate::store::{is_hex64, require_hex64, Store};
 use crate::trim::{snapshot_entry, SnapshotName};
 
-/// Blobs in one page of `blob/list`.
-const LIST_PAGE: usize = 1_000;
 /// `blob/list`: the committed blobs of a database, ascending by digest, for any node that may
 /// read the database.
 pub(crate) async fn blob_list(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(verified): Extension<Caller>,
     body: Bytes,
 ) -> ApiResult<Json<BlobListAnswer>> {
-    let (verified, req) = authenticate::<BlobList>(&headers, &body)?;
-    require_hex64(&req.database_id, "database_id")?;
-    let db = gate::parse_id(&req.database_id, "database_id")?;
+    let req = parse_verified::<BlobList>(&verified, &body)?;
+    require_hex64(&req.database_id, error_fields::DATABASE_ID)?;
+    let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     state.check_read(&db, &verified.node_key).await?;
-    if let Some(after) = req.after.as_deref() {
-        require_hex64(after, "after")?;
-    }
+    req.check()?;
     let mut listed = {
         let _blob_guard = state.blob_lock.lock().await;
         state.store.blobs_of(&req.database_id).await?
@@ -79,11 +76,11 @@ pub(crate) async fn blob_list(
 /// its whole call, and so does this call from (1) on.
 pub(crate) async fn blob_drop(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(verified): Extension<Caller>,
     body: Bytes,
 ) -> ApiResult<Json<BlobDropAnswer>> {
-    let (verified, req) = authenticate::<BlobDrop>(&headers, &body)?;
-    let db = gate::parse_id(&req.database_id, "database_id")?;
+    let req = parse_verified::<BlobDrop>(&verified, &body)?;
+    let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     let writer = verified.node_key.to_hex();
     // The form of the request and the streams it is conditional on are the protocol's rules.
     req.check(&writer)?;
@@ -92,6 +89,9 @@ pub(crate) async fn blob_drop(
     let _blob_guard = state.blob_lock.lock().await;
     let grants = state.grants.lock().await;
     gate::admit(&grants, &db, &verified.node_key, Operation::BlobDrop)?;
+    let multi_writer = grants
+        .birth(&db)
+        .is_some_and(|birth| !birth.policy.is_publisher());
     let read = |at: &StreamPosition| {
         state
             .store
@@ -99,7 +99,7 @@ pub(crate) async fn blob_drop(
             .token(&req.database_id, at.writer_or(&writer), &at.device_id)
     };
     let mut tokens = Vec::with_capacity(req.heads.len() + 1);
-    for (at, field) in req.fenced(&writer) {
+    for (at, field) in req.fenced_for(&writer, multi_writer) {
         let token = read(at)
             .filter(|token| token.seq == at.writer_seq && !token.beyond)
             .ok_or_else(|| ApiError::heads_moved(field))?;
@@ -115,13 +115,13 @@ pub(crate) async fn blob_drop(
         .stored_streams(&req.database_id)
         .iter()
         .any(|(key, device)| {
-            *key == writer
+            (multi_writer || *key == writer)
                 && tokens
                     .iter()
                     .all(|(at, _, _)| at.writer_or(&writer) != key || at.device_id != *device)
         });
     if unnamed {
-        return Err(ApiError::heads_moved("heads"));
+        return Err(ApiError::heads_moved(error_fields::HEADS));
     }
     let snapshot = snapshot_entry(
         &state.store,
@@ -133,9 +133,9 @@ pub(crate) async fn blob_drop(
         &writer,
     )
     .await
-    .map_err(|_| ApiError::invalid("snapshot"))?;
+    .map_err(|_| ApiError::invalid(error_fields::SNAPSHOT))?;
     if req.sha256.contains(&snapshot.manifest_sha256.to_hex()) {
-        return Err(ApiError::invalid("sha256"));
+        return Err(ApiError::invalid(error_fields::SHA256));
     }
     for (at, field, token) in tokens {
         if read(at) != Some(token) {
@@ -165,13 +165,13 @@ impl Store {
         let mut rd = match fs::read_dir(self.root.join("blobs").join(database_id)).await {
             Ok(rd) => rd,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(_) => return Err(ApiError::invalid("data_dir")),
+            Err(_) => return Err(ApiError::unavailable(error_fields::DATA_DIR)),
         };
         let mut found = Vec::new();
         while let Some(ent) = rd
             .next_entry()
             .await
-            .map_err(|_| ApiError::invalid("data_dir"))?
+            .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?
         {
             let name = ent.file_name().to_string_lossy().into_owned();
             if !is_hex64(&name) {
@@ -204,7 +204,7 @@ impl Store {
         let bytes = fs::metadata(&object).await.map_or(0, |meta| meta.len());
         fs::remove_file(&marker)
             .await
-            .map_err(|_| ApiError::invalid("data_dir"))?;
+            .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
         self.clear_pending(database_id, sha256).await;
         if !self.owned_elsewhere(sha256).await {
             // The blob is no longer owned, so it is no longer counted, whatever the delete says.

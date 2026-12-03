@@ -9,7 +9,9 @@ use crate::schema::types::{
 use crate::schema::SchemaError;
 use crate::storage::format::metadata::{ReplayStamp, SavedReplayFields};
 use lastdb_model::record_replacement::RecordTarget;
-use lastdb_model::record_value::{DroppedOnRead, InlineWrite, RecordMeta, StoredRecord};
+use lastdb_model::record_value::{
+    DroppedOnRead, InlineFile, InlineWrite, RecordMeta, StoredRecord,
+};
 use std::collections::HashMap;
 
 /// Whether the record holds an external file after `mutation` applies on top of `live`.
@@ -27,6 +29,7 @@ pub(super) fn saved_from_mutation(
     mutation: &Mutation,
     stamp: &ReplayStamp,
     live: Option<&StoredRecord>,
+    inline_file: Option<InlineFile>,
 ) -> Result<SavedReplayFields, SchemaError> {
     let key = MutationManager::canonical_primary_key(schema, &mutation.key_value)?;
     let target = RecordTarget {
@@ -51,10 +54,15 @@ pub(super) fn saved_from_mutation(
         created_by,
         meta: replacement_metadata(mutation),
         ordering_ms: Some(stamp.ordering_ms),
+        inline_file,
     })
 }
 
-pub(super) fn saved_from_live(live: &StoredRecord, fallback_writer: &str) -> SavedReplayFields {
+pub(super) fn saved_from_live(
+    live: &StoredRecord,
+    fallback_writer: &str,
+    inline_file: Option<InlineFile>,
+) -> SavedReplayFields {
     let writer = live
         .updated_by
         .clone()
@@ -69,6 +77,7 @@ pub(super) fn saved_from_live(live: &StoredRecord, fallback_writer: &str) -> Sav
             .clone()
             .and_then(RecordMeta::drop_reserved_authors),
         ordering_ms: Some(live.stamp.authored_at_ms),
+        inline_file,
     }
 }
 
@@ -106,7 +115,60 @@ pub(super) fn mutation_from_saved(
     mutation.writer = Some(saved.writer.clone());
     mutation.copied_authorship = Some((saved.created_by.clone(), Some(saved.writer.clone())));
     mutation.imported_written_at = saved.ordering_ms.map(|ms| ms.saturating_mul(1_000_000));
+    mutation.inline_write = saved.inline_file.clone().map(InlineWrite::Put);
     mutation
+}
+
+/// Resolve the winning inline file to preserve when deferring a `file_required` record.
+pub(super) async fn resolve_saved_inline(
+    manager: &MutationManager,
+    address: &str,
+    inline_write: Option<&InlineWrite>,
+    live: Option<&StoredRecord>,
+) -> Result<Option<InlineFile>, SchemaError> {
+    match inline_write {
+        Some(InlineWrite::Put(inline)) => return Ok(Some(inline.clone())),
+        Some(InlineWrite::Clear) => return Ok(None),
+        None => {}
+    }
+    if let Some(marker) = live.and_then(|record| record.inline_file.as_ref()) {
+        return manager
+            .db_ops
+            .records()
+            .format
+            .open_inline_file(address, marker)
+            .await
+            .map_err(|error| SchemaError::InvalidData(error.to_string()));
+    }
+    Ok(manager
+        .db_ops
+        .metadata()
+        .saved_replay_fields(address)
+        .await?
+        .and_then(|saved| saved.inline_file))
+}
+
+/// Apply an older winning inline-file change to a deferred `SavedReplayFields` entry.
+pub(super) async fn patch_saved_inline(
+    manager: &MutationManager,
+    address: &str,
+    mutation: &Mutation,
+    deletes: bool,
+) -> Result<(), SchemaError> {
+    let metadata = manager.db_ops.metadata();
+    let Some(mut saved) = metadata.saved_replay_fields(address).await? else {
+        return Ok(());
+    };
+    if deletes || matches!(mutation.inline_write, Some(InlineWrite::Clear)) {
+        saved.inline_file = None;
+    } else if let Some(InlineWrite::Put(inline)) = &mutation.inline_write {
+        saved.inline_file = Some(inline.clone());
+    } else {
+        return Ok(());
+    }
+    metadata
+        .stage_saved_replay_fields(address, Some(&saved))
+        .await
 }
 
 /// The stored record as a write of the same content, or a delete when there is none.

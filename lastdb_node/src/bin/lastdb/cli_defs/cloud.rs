@@ -118,12 +118,44 @@ pub(crate) struct BackupRestoreArgs {
     /// the option for several. The default database, the one the phrase names, is always restored.
     #[arg(long = "database")]
     pub(crate) databases: Vec<String>,
-    /// Relay origin. Falls back to `LASTDB_RELAY_URL`, then the LastDB Cloud API in the saved cloud credentials under `--data-dir` when that is given.
+    /// Relay origin override. Conflicts with `--env`.
     #[arg(long)]
     pub(crate) relay_url: Option<String>,
+    /// Cloud environment (`prod` or `dev`). Defaults to `prod` when no `--relay-url`, `LASTDB_RELAY_URL`, or saved credentials apply.
+    #[arg(long, value_parser = ["dev", "prod"], conflicts_with = "relay_url")]
+    pub(crate) env: Option<String>,
     /// A home that does not exist yet. It signs on a new device stream.
     #[arg(long)]
     pub(crate) into: PathBuf,
     #[arg(long)]
     pub(crate) json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum BackupCommand {
+    /// Connect this home to LastDB Cloud using its node identity.
+    Connect(BackupConnectArgs),
+    /// Restore your databases into a new home using the recovery phrase.
+    Restore(BackupRestoreArgs),
+    /// Take a snapshot of a database of this node now and name it on the relay. The node
+    /// asks what its key may do in that database, and refuses where it may not publish one.
+    Snapshot {
+        /// The id or the name of a database of this node. Defaults to the default database.
+        #[arg(long)]
+        database: Option<String>,
+        /// Return after the snapshot entry is on the relay.
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Sweep the relay storage of a database of this node, where its key may,
+    /// now: the relay drops every entry the newest snapshot covers and every stored file
+    /// that the snapshot and the entries after it do not name.
+    Reclaim {
+        /// The id or the name of a database of this node. Defaults to the default database.
+        #[arg(long)]
+        database: Option<String>,
+        /// Return after the sweep, and print what the relay dropped and what it holds.
+        #[arg(long)]
+        wait: bool,
+    },
 }

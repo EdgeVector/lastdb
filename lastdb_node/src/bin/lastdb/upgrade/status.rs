@@ -45,13 +45,19 @@ pub(crate) fn status_line(home: &Path) -> String {
     };
     let (cfg, _) = Config::load(&paths).unwrap_or_else(|_| (Config::defaults(), false));
     if let Some(last) = state::last_history(&paths) {
-        let result = last["result"].as_str().unwrap_or("");
+        let result = last.result.as_str();
         if matches!(result, "rolled-back" | "needs-human") {
-            let at = last["finished_at"]
-                .as_str()
-                .map_or_else(String::new, |t| format!(" at {}", local_time(t)));
-            let from = last["to"].as_str().unwrap_or("?");
-            let why = last["step"].as_str().unwrap_or("");
+            let at = if last.finished_at.is_empty() {
+                String::new()
+            } else {
+                format!(" at {}", local_time(&last.finished_at))
+            };
+            let from = if last.to.is_empty() {
+                "?"
+            } else {
+                last.to.as_str()
+            };
+            let why = last.step.as_str();
             let word = if result == "rolled-back" {
                 "rolled back from"
             } else {
@@ -59,7 +65,7 @@ pub(crate) fn status_line(home: &Path) -> String {
             };
             return format!(
                 "Upgrade: {word} {from}{at} ({why}: {})",
-                first_sentence(last["detail"].as_str().unwrap_or(""))
+                first_sentence(&last.detail)
             );
         }
     }
@@ -69,7 +75,7 @@ pub(crate) fn status_line(home: &Path) -> String {
             running.version
         );
     };
-    let env = Environment::from_env_or_prod();
+    let env = Environment::for_upgrade().unwrap_or(Environment::Prod);
     let list = cached_list(&paths, env, &cfg.channel);
     let rejected = state::rejected(&paths);
     if let Some(list) = &list {
@@ -144,7 +150,7 @@ fn first_sentence(text: &str) -> String {
 pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> Value {
     let running = running_of(paths);
     let previous = paths.link_version(&paths.previous());
-    let env = Environment::from_env_or_prod();
+    let env = Environment::for_upgrade().unwrap_or(Environment::Prod);
     let rejected = state::rejected(paths);
     let list = cached_list(paths, env, &cfg.channel);
     let available = match (&list, &running) {
@@ -165,6 +171,9 @@ pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> Value {
         "configured": configured,
         "channel": cfg.channel, "auto": cfg.auto, "window": cfg.window,
         "service_label": cfg.service_label,
+        "stop_window": cfg.service_label
+            .as_deref()
+            .map(|label| super::service::stop_window_report(label, cfg.stop_timeout_secs)),
         "list_seq": list.as_ref().map(|l| l.seq),
         "list_generated_at": list.as_ref().map(|l| l.generated_at.clone()),
         "available": available,
@@ -193,6 +202,16 @@ pub(super) fn print_report(v: &Value) {
         text("window")
     );
     println!("Service:  {}", text("service_label"));
+    if let Some(w) = v["stop_window"].as_object() {
+        println!(
+            "Stop window: {} s granted ({}), a clean stop needs up to {} s",
+            w["granted_secs"]
+                .as_u64()
+                .map_or_else(|| "no limit".to_owned(), |n| n.to_string()),
+            w["source"].as_str().unwrap_or("?"),
+            w["needed_secs"]
+        );
+    }
     match v["available"].as_object() {
         Some(a) => println!(
             "Available: {} (rollout {}%, this install {})",

@@ -16,7 +16,7 @@ use tokio::runtime::{Handle, RuntimeFlavor};
 mod kv;
 pub(in crate::storage) use kv::native_routing;
 pub(in crate::storage) mod physical;
-mod read;
+pub(in crate::storage) mod read;
 pub(crate) mod record_warm;
 mod run_commit;
 pub(in crate::storage) mod run_node;
@@ -50,7 +50,7 @@ pub struct NativeMemoryPurgeReport {
 
 #[derive(Clone)]
 pub(in crate::storage) struct NativeReadView {
-    pub(in crate::storage::disk_pack) root: physical::V2Root,
+    pub(in crate::storage) root: physical::V2Root,
     pub(in crate::storage::disk_pack) revision: u64,
 }
 
@@ -66,6 +66,7 @@ pub(in crate::storage) async fn run_blocking<T: Send + 'static>(
 }
 
 pub struct PackRuntime {
+    pub(in crate::storage) instance_id: u64,
     pub(in crate::storage) physical: physical::V2Home,
     pub(in crate::storage) cleanup_job: Arc<CleanupJob>,
     pub(in crate::storage) accepted: Option<crate::storage::disk_backup::accepted::Log>,
@@ -73,6 +74,7 @@ pub struct PackRuntime {
     pub(in crate::storage) capture_author:
         std::sync::OnceLock<Arc<dyn crate::storage::disk_backup::accepted::CaptureAuthor>>,
     pub(in crate::storage) local_file_refs_lock: Mutex<()>,
+    pub(in crate::storage) local_file_refs_key: zeroize::Zeroizing<[u8; 32]>,
     pub(in crate::storage) view: Arc<RwLock<NativeReadView>>,
     pub(in crate::storage::disk_pack) prepare_gate: Arc<tokio::sync::Mutex<()>>,
     pub(in crate::storage::disk_pack) write_gate: Arc<tokio::sync::Mutex<()>>,
@@ -87,16 +89,15 @@ pub struct PackRuntime {
 }
 
 impl PackRuntime {
-    /// The folder of this store: the one that holds `disk-run` and `disk-cas`.
-    pub fn folder(&self) -> Option<std::path::PathBuf> {
-        self.physical
-            .path()
-            .parent()
-            .map(std::path::Path::to_path_buf)
-    }
-
     pub fn requires_recovery(&self) -> bool {
         self.failed.load(Ordering::Acquire)
+    }
+
+    pub fn published_frontier(&self) -> u64 {
+        self.view.try_read().map_or_else(
+            |_| self.physical.current_root().frontier(),
+            |view| view.root.frontier(),
+        )
     }
 
     pub(crate) fn batch_operation_limit(&self) -> usize {
@@ -219,14 +220,14 @@ pub(in crate::storage) mod cas_delete {
     use super::physical::V2Home;
     use super::{map, HomeMutation, StorageError, StorageResult, CAS_COLLECTION};
     use laststore::disk_run::home::CheckpointSpec;
-    use serde::{Deserialize, Serialize};
+    use serde::Serialize;
 
-    const MAX_CAS_DELETE_CHECKPOINT_BYTES: usize = 8 << 20;
+    const MAX_CAS_DELETE_CHECKPOINT_BYTES: usize = disk_format::binary::CAS_DELETE_MAX_BYTES;
 
     pub(in crate::storage::disk_pack) const CAS_DELETE_CHECKPOINT: CheckpointSpec =
         CheckpointSpec {
-            file_name: "CAS_DELETE",
-            magic: b"LDRCAS1\0",
+            file_name: disk_format::binary::CAS_DELETE_FILE,
+            magic: disk_format::binary::CAS_DELETE_MAGIC,
             max_bytes: MAX_CAS_DELETE_CHECKPOINT_BYTES,
         };
 
@@ -248,18 +249,8 @@ pub(in crate::storage) mod cas_delete {
         AlreadyComplete,
     }
 
-    #[derive(Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Intent {
-        version: u16,
-        main_home: uuid::Uuid,
-        cas_home: uuid::Uuid,
-        main_before: u64,
-        main_after: u64,
-        cas_before: u64,
-        cas_after_add: u64,
-        keys: Vec<String>,
-    }
+    use disk_format::dto_ops::CasDeleteIntentFile as Intent;
+    use disk_format::versions::CAS_DELETE_INTENT_VERSION;
 
     pub(in crate::storage::disk_pack) fn reserved_space(
         ops: &[HomeMutation],
@@ -303,9 +294,9 @@ pub(in crate::storage) mod cas_delete {
                 .ok_or_else(|| StorageError::invalid(msg))
         };
         let intent = Intent {
-            version: 1,
-            main_home: v2.home.identity(),
-            cas_home: v2.cas.identity(),
+            version: CAS_DELETE_INTENT_VERSION,
+            main_home: v2.home.identity().to_string(),
+            cas_home: v2.cas.identity().to_string(),
             main_before,
             main_after: step(main_before, main, "main frontier overflow")?,
             cas_before,
@@ -342,6 +333,10 @@ pub(in crate::storage) mod cas_delete {
         };
         let intent: Intent = serde_json::from_slice(&bytes)
             .map_err(|_| StorageError::invalid("CAS intent encoding"))?;
+        let main_home = uuid::Uuid::parse_str(&intent.main_home)
+            .map_err(|_| StorageError::invalid("CAS intent encoding"))?;
+        let cas_home = uuid::Uuid::parse_str(&intent.cas_home)
+            .map_err(|_| StorageError::invalid("CAS intent encoding"))?;
         let current = v2.current_root();
         let (main, cas) = (current.main.frontier(), current.cas.frontier());
         let after_del = intent
@@ -349,8 +344,8 @@ pub(in crate::storage) mod cas_delete {
             .checked_add(1)
             .ok_or_else(|| StorageError::invalid("CAS frontier overflow"))?;
         let step_ok = |after: u64, before: u64| matches!(after.checked_sub(before), Some(0 | 1));
-        if intent.version != 1
-            || (intent.main_home, intent.cas_home) != (home.identity(), v2.cas.identity())
+        if intent.version != CAS_DELETE_INTENT_VERSION
+            || (main_home, cas_home) != (home.identity(), v2.cas.identity())
             || intent.keys.is_empty()
             || intent.keys.windows(2).any(|pair| pair[0] >= pair[1])
             || !step_ok(intent.main_after, intent.main_before)

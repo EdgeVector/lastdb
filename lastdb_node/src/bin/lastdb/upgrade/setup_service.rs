@@ -8,7 +8,9 @@ use std::path::Path;
 
 pub(crate) fn ensure_service(home: &Path) -> Result<(&'static str, String), String> {
     let paths = Paths::new(home);
-    let marker = paths.dir().join("setup-pending");
+    let marker = paths
+        .dir()
+        .join(disk_format::layout::UPGRADE_SETUP_PENDING_FILE);
     if !marker.try_exists().map_err(|e| e.to_string())? && daemon::health_ok(&paths.socket()) {
         return daemon::boot_identity(&paths.socket()).map(|(_, _, build)| ("reused", build));
     }
@@ -27,7 +29,7 @@ pub(crate) fn ensure_service(home: &Path) -> Result<(&'static str, String), Stri
         let defined = definition.symlink_metadata().is_ok();
         if !pending && !defined {
             guard_fresh(&paths, label)?;
-            state::atomic_write(&marker, b"1\n", 0o600)?;
+            state::atomic_write(&marker, b"1\n", disk_format::layout::PRIVATE_FILE_MODE)?;
         }
         if !defined && !paths.current().is_symlink() {
             let result = install(&paths)?;
@@ -59,10 +61,20 @@ fn guard_fresh(paths: &Paths, label: &str) -> Result<(), String> {
     {
         return Err("start the existing homebrew.mxcl.lastdb job, then rerun setup; see lastdb service adopt --help".into());
     }
+    if paths
+        .home
+        .join(lastdb_node::host::IDENTITY_KEY_FILE)
+        .is_file()
+    {
+        return Ok(());
+    }
     for entry in fs::read_dir(&paths.home).map_err(|e| e.to_string())? {
-        if entry.map_err(|e| e.to_string())?.file_name() != "upgrade" {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        if name != disk_format::layout::UPGRADE_DIR
+            && name != observability::USER_TELEMETRY_OPT_IN_FILE
+        {
             return Err(format!(
-                "existing unmanaged home at {}; start its existing daemon and rerun setup",
+                "existing unmanaged directory at {}; start its existing daemon or choose an empty --data-dir",
                 paths.home.display()
             ));
         }
