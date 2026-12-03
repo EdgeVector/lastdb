@@ -33,6 +33,8 @@ use mutation_log::{entry_hash, SignedEntry};
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
+use relay_protocol::error_fields;
+
 use crate::error::{ApiError, ApiResult};
 use crate::segment::Span;
 
@@ -312,11 +314,11 @@ impl Heads {
             Ok(bytes) => {
                 let floor = serde_json::from_slice::<FloorFile>(&bytes).map_err(|err| {
                     eprintln!("reference_relay: invalid {}: {err}", floor_path.display());
-                    ApiError::invalid("floor")
+                    ApiError::invalid(error_fields::FLOOR)
                 })?;
                 if floor.seq == 0 || !crate::store::is_hex64(&floor.hash) {
                     eprintln!("reference_relay: malformed {}", floor_path.display());
-                    return Err(ApiError::invalid("floor"));
+                    return Err(ApiError::invalid(error_fields::FLOOR));
                 }
                 self.set_floor(db, writer, device, floor.seq, floor.hash);
                 Ok(())
@@ -327,7 +329,7 @@ impl Heads {
                     "reference_relay: unreadable {}: {err}",
                     floor_path.display()
                 );
-                Err(ApiError::unavailable("floor"))
+                Err(ApiError::unavailable(error_fields::FLOOR))
             }
         }
     }
@@ -335,11 +337,11 @@ impl Heads {
 
 /// The entry hash of an opaque stored entry, as 64 lowercase hex characters.
 pub(crate) fn hash_of(entry: &serde_json::Value) -> ApiResult<String> {
-    let signed: SignedEntry =
-        serde_json::from_value(entry.clone()).map_err(|_| ApiError::invalid("entries"))?;
+    let signed: SignedEntry = serde_json::from_value(entry.clone())
+        .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
     entry_hash(&signed)
         .map(|hash| hash.to_hex())
-        .map_err(|_| ApiError::invalid("entries"))
+        .map_err(|_| ApiError::invalid(error_fields::ENTRIES))
 }
 
 fn name(path: &Path) -> Option<String> {

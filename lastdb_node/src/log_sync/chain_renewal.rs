@@ -32,6 +32,7 @@ pub(super) async fn renew_owned(
             host,
             database_id,
             grantee,
+            String::new(),
             move |authored_at_ms, _| Ok(newest.renewal(authored_at_ms)),
         ))
         .await;

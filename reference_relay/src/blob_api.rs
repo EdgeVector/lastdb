@@ -146,9 +146,9 @@ fn parse_blob_put(body: &[u8]) -> ApiResult<(BlobPutRequest, Option<BlobPutStage
     }
     let mut value: Value = parse_body(body)?;
     let Some(stage) = value.get_mut("stage").filter(|stage| stage.is_string()) else {
-        return Err(ApiError::invalid("body"));
+        return Err(ApiError::invalid(error_fields::BODY));
     };
     *stage = Value::from("begin");
-    let req = serde_json::from_value(value).map_err(|_| ApiError::invalid("body"))?;
+    let req = serde_json::from_value(value).map_err(|_| ApiError::invalid(error_fields::BODY))?;
     Ok((req, None))
 }

@@ -9,14 +9,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use serde_json::{json, Value};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Outcome {
-    Confirmed,
-    Refused,
-    Unconfirmed,
-}
+use lastdb_api::{DatabasesPublish, DatabasesPublishAttempt, PublishOutcome, PublishStatus};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StatusKind {
@@ -28,7 +21,7 @@ enum StatusKind {
 #[derive(Clone)]
 struct Attempt {
     at: String,
-    outcome: Outcome,
+    outcome: PublishOutcome,
     status: StatusKind,
 }
 
@@ -60,7 +53,11 @@ pub(crate) fn note_pending(database_id: &str, pending: u64) {
 pub(crate) fn note_confirmed(database_id: &str, pending: u64) {
     slots().entry(database_id.to_owned()).or_default().hold = None;
     note_pending(database_id, pending);
-    note(database_id, Outcome::Confirmed, StatusKind::Http(200));
+    note(
+        database_id,
+        PublishOutcome::Confirmed,
+        StatusKind::Http(200),
+    );
 }
 
 /// The relay refused this database's uploads. None are tried again for
@@ -90,26 +87,29 @@ pub(crate) fn note_failure(database_id: &str, reason: &str) {
 /// Publish report for one received database. A registration that is not a
 /// signed log has no log of ours, so `pending` is 0. Otherwise `pending` is null
 /// until [`note_pending`] has run in this process.
-pub(crate) fn row(database_id: &str, signed_log: bool) -> Value {
-    json!({
-        "pending": pending_json(database_id, signed_log),
-        "lastAttempt": attempt_json(database_id),
-    })
+pub(crate) fn row(database_id: &str, signed_log: bool) -> DatabasesPublish {
+    DatabasesPublish {
+        pending: pending_count(database_id, signed_log),
+        last_attempt: last_attempt(database_id),
+    }
 }
 
-fn classify(reason: &str) -> (Outcome, StatusKind) {
+fn classify(reason: &str) -> (PublishOutcome, StatusKind) {
     if let Some(code) = http_status(reason) {
         let outcome = if code == 401 || code == 403 {
-            Outcome::Refused
+            PublishOutcome::Refused
         } else {
-            Outcome::Unconfirmed
+            PublishOutcome::Unconfirmed
         };
         return (outcome, StatusKind::Http(code));
     }
     if reason.contains("no usable cloud credentials") || reason.contains("no_credentials") {
-        return (Outcome::Unconfirmed, StatusKind::Word("no_credentials"));
+        return (
+            PublishOutcome::Unconfirmed,
+            StatusKind::Word("no_credentials"),
+        );
     }
-    (Outcome::Unconfirmed, StatusKind::Missing)
+    (PublishOutcome::Unconfirmed, StatusKind::Missing)
 }
 
 fn http_status(reason: &str) -> Option<u16> {
@@ -122,7 +122,7 @@ fn http_status(reason: &str) -> Option<u16> {
     digits.parse().ok()
 }
 
-fn note(database_id: &str, outcome: Outcome, status: StatusKind) {
+fn note(database_id: &str, outcome: PublishOutcome, status: StatusKind) {
     slots().entry(database_id.to_owned()).or_default().attempt = Some(Attempt {
         at: now_rfc3339(),
         outcome,
@@ -130,36 +130,26 @@ fn note(database_id: &str, outcome: Outcome, status: StatusKind) {
     });
 }
 
-fn pending_json(database_id: &str, signed_log: bool) -> Value {
+fn pending_count(database_id: &str, signed_log: bool) -> Option<u64> {
     if !signed_log {
-        return Value::from(0);
+        return Some(0);
     }
-    slots()
-        .get(database_id)
-        .and_then(|slot| slot.pending)
-        .map_or(Value::Null, Value::from)
+    slots().get(database_id).and_then(|slot| slot.pending)
 }
 
-fn attempt_json(database_id: &str) -> Value {
-    let Some(attempt) = slots()
+fn last_attempt(database_id: &str) -> Option<DatabasesPublishAttempt> {
+    let attempt = slots()
         .get(database_id)
-        .and_then(|slot| slot.attempt.clone())
-    else {
-        return Value::Null;
-    };
-    json!({
-        "at": attempt.at,
-        "outcome": attempt.outcome.as_str(),
-        "status": status_json(attempt.status),
+        .and_then(|slot| slot.attempt.clone())?;
+    Some(DatabasesPublishAttempt {
+        at: attempt.at,
+        outcome: attempt.outcome,
+        status: match attempt.status {
+            StatusKind::Http(code) => Some(PublishStatus::Http(code)),
+            StatusKind::Missing => None,
+            StatusKind::Word(word) => Some(PublishStatus::Reason(word.to_owned())),
+        },
     })
-}
-
-fn status_json(status: StatusKind) -> Value {
-    match status {
-        StatusKind::Http(code) => Value::from(code),
-        StatusKind::Missing => Value::Null,
-        StatusKind::Word(word) => Value::from(word),
-    }
 }
 
 fn now_rfc3339() -> String {
@@ -176,14 +166,4 @@ fn slots() -> std::sync::MutexGuard<'static, HashMap<String, Slot>> {
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-impl Outcome {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Confirmed => "confirmed",
-            Self::Refused => "refused",
-            Self::Unconfirmed => "unconfirmed",
-        }
-    }
 }

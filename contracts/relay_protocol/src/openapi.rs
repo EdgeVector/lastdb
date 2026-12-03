@@ -21,6 +21,7 @@ struct Contract {
     blob_get: (crate::BlobGetRequest, crate::BlobGetAnswer),
     blob_list: (crate::BlobListRequest, crate::BlobListAnswer),
     blob_drop: (crate::BlobDropRequest, crate::BlobDropAnswer),
+    snapshot_manifest: crate::SnapshotManifest,
     error: ErrorAnswer,
 }
 

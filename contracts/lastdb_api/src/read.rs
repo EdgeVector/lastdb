@@ -192,7 +192,8 @@ pub struct FileInfo {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub local: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub path: Option<Option<String>>,
 }
 
 /// Present when the record has an inline file. name and media_type are null when the marker has none. size is the byte length. sha256 is the lowercase hex content hash of the inline bytes. data is standard base64 of the inline bytes, fetched along with the record. Inline bytes are not placed as a path.

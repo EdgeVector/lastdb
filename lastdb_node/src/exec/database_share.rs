@@ -92,7 +92,12 @@ fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database)
         return error_response(403, MAY_NOT_SHARE, ctx);
     }
     match crate::share_link::issue(host, database) {
-        Ok(token) => render(Ok(json!({ "databaseId": id, "link": token })), ctx),
+        Ok(token) => json_ok(&lastdb_api::DatabasesShareLinkReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            database_id: id.to_owned(),
+            link: token,
+        }),
         Err(error) => link_error(host, &error, ctx),
     }
 }

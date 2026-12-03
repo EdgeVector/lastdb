@@ -1,8 +1,10 @@
 //! Owned database creation, catalog listing, and open-link accept.
 
 use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
-use lastdb_api::{AcceptDatabaseLinkRequest, CreateDatabaseRequest};
-use serde_json::{json, Value};
+use lastdb_api::{
+    AcceptDatabaseLinkRequest, CreateDatabaseRequest, DatabasesDatabaseReply, DatabasesListItem,
+    DatabasesListReply,
+};
 
 use super::*;
 use crate::host::owned::{self, Entry, OwnedError, ReadKey};
@@ -63,7 +65,11 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
             }
             crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
-            json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
+            json_ok(&DatabasesDatabaseReply {
+                ok: true,
+                user_hash: ctx.user_id.clone(),
+                database,
+            })
         }
         Err(error) => fail(error, ctx),
     }
@@ -99,40 +105,52 @@ pub(super) async fn list(ctx: &AccessContext, host: &Host) -> UdsResponse {
     for entry in &host.owned.rows() {
         databases.push(describe_entry(host, entry).await);
     }
-    json_ok(&envelope(&json!({ "databases": databases }), &ctx.user_id))
+    json_ok(&DatabasesListReply {
+        ok: true,
+        user_hash: ctx.user_id.clone(),
+        databases,
+    })
 }
 
-async fn describe_entry(host: &Host, entry: &Entry) -> Value {
-    let value = match &entry.read_key {
+async fn describe_entry(host: &Host, entry: &Entry) -> DatabasesListItem {
+    let item = match &entry.read_key {
         ReadKey::Derived => row(entry),
         ReadKey::Given { owner, .. } => received_row(host, entry, owner).await,
     };
-    described(host, &entry.id, value).await
+    described(host, &entry.id, item).await
 }
 
 /// Add to the row of a database what every database answers the same way: whether a call
 /// that names no database reaches it (`default`), what `admit` lets this node's key do in
 /// it now (`may`), and the role its grants give this node (`role`). A database whose store
 /// is not open yet has no `may`.
-async fn described(host: &Host, id: &str, mut value: Value) -> Value {
-    let default = id == host.owned.default_id();
-    value["default"] = json!(default);
+async fn described(host: &Host, id: &str, mut item: DatabasesListItem) -> DatabasesListItem {
+    item.default = Some(id == host.owned.default_id());
     let Some(database) = host.databases.get(id) else {
-        return value;
+        return item;
     };
     if let Ok((held, role)) = Box::pin(crate::log_sync::held(host, id, &database.store)).await {
-        value["may"] = json!(held);
+        item.may = Some(held);
         if let Some(policy) = crate::database_author::of(&host.home, id)
             .map(|author| author.policy())
             .filter(|policy| !policy.is_publisher())
         {
-            value["policy"] = json!(policy);
+            item.policy = Some(match policy {
+                mutation_log::DatabasePolicy::Publisher => "publisher".to_owned(),
+                mutation_log::DatabasePolicy::MultiWriter => "multi_writer".to_owned(),
+            });
         }
-        if let Some(role) = role {
-            value["role"] = json!(role);
-        }
+        item.role = role.map(api_role);
     }
-    value
+    item
+}
+
+fn api_role(role: mutation_log::Role) -> lastdb_api::Role {
+    match role {
+        mutation_log::Role::Read => lastdb_api::Role::Read,
+        mutation_log::Role::Submit => lastdb_api::Role::Submit,
+        mutation_log::Role::Write => lastdb_api::Role::Write,
+    }
 }
 
 pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
@@ -162,29 +180,35 @@ pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
             }
             crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
-            json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
+            json_ok(&DatabasesDatabaseReply {
+                ok: true,
+                user_hash: ctx.user_id.clone(),
+                database,
+            })
         }
         Err(error) => fail(error, ctx),
     }
 }
 
-fn row(entry: &Entry) -> Value {
-    json!({
-        "id": entry.id,
-        "name": entry.name,
-        "state": "ready",
-    })
+fn row(entry: &Entry) -> DatabasesListItem {
+    DatabasesListItem {
+        id: entry.id.clone(),
+        name: entry.name.clone(),
+        state: "ready".to_owned(),
+        ..DatabasesListItem::default()
+    }
 }
 
-async fn received_row(host: &Host, entry: &Entry, owner: &str) -> Value {
+async fn received_row(host: &Host, entry: &Entry, owner: &str) -> DatabasesListItem {
     let ready = Box::pin(crate::log_sync::holds_birth(host, &entry.id)).await;
-    json!({
-        "id": entry.id,
-        "publisher": owner,
-        "name": entry.name,
-        "state": if ready { "ready" } else { "restoring" },
-        "publish": crate::log_sync::publish_row(&entry.id, true),
-    })
+    DatabasesListItem {
+        id: entry.id.clone(),
+        publisher: Some(owner.to_owned()),
+        name: entry.name.clone(),
+        state: if ready { "ready" } else { "restoring" }.to_owned(),
+        publish: Some(crate::log_sync::publish_row(&entry.id, true)),
+        ..DatabasesListItem::default()
+    }
 }
 
 fn fail(error: OwnedError, ctx: &AccessContext) -> UdsResponse {

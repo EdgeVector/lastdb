@@ -48,12 +48,12 @@ pub(crate) async fn log_trim(
             .join(format!("{}.json", snap_floor + 1));
         let entry = read_json(&retained)
             .await
-            .map_err(|_| ApiError::invalid("kind"))?;
+            .map_err(|_| ApiError::invalid(error_fields::KIND))?;
         if entry.get("segment").is_some() {
-            return Err(ApiError::forbidden("namespace"));
+            return Err(ApiError::forbidden(error_fields::NAMESPACE));
         }
         if !trim_permits(true, TrimItem::of(&entry)) {
-            return Err(ApiError::invalid("kind"));
+            return Err(ApiError::invalid(error_fields::KIND));
         }
         return Ok(Json(LogTrimAnswer {
             done: true,
@@ -115,11 +115,11 @@ async fn verify_manifest_blob(
     let (bytes, _) = store
         .blob_meta(database_id, &hex)
         .await
-        .map_err(|_| ApiError::not_found("manifest_sha256"))?;
+        .map_err(|_| ApiError::not_found(error_fields::MANIFEST_SHA256))?;
     if bytes == snapshot.manifest_bytes {
         Ok(())
     } else {
-        Err(ApiError::invalid("manifest_bytes"))
+        Err(ApiError::invalid(error_fields::MANIFEST_BYTES))
     }
 }
 
@@ -137,7 +137,7 @@ fn check_through_monotonic(
             || (id.node_key == publisher && device == snapshot_device)
             || through.insert((writer, device), pos.writer_seq).is_some()
         {
-            return Err(ApiError::invalid("through"));
+            return Err(ApiError::invalid(error_fields::THROUGH));
         }
     }
     for (writer, device) in scope.store.heads.stored_streams(scope.database_id) {
@@ -146,7 +146,7 @@ fn check_through_monotonic(
         }
         let floor = scope.store.heads.floor(scope.database_id, &writer, &device);
         if floor > through.get(&(writer, device)).copied().unwrap_or(0) {
-            return Err(ApiError::invalid("through"));
+            return Err(ApiError::invalid(error_fields::THROUGH));
         }
     }
     Ok(())
@@ -172,15 +172,15 @@ pub(crate) async fn snapshot_entry(
     let value = entries
         .into_iter()
         .next()
-        .ok_or_else(|| ApiError::not_found("writer_seq"))?;
+        .ok_or_else(|| ApiError::not_found(error_fields::WRITER_SEQ))?;
     if value.get("segment").is_some() {
-        return Err(ApiError::forbidden("namespace"));
+        return Err(ApiError::forbidden(error_fields::NAMESPACE));
     }
     let entry: SignedEntry =
-        serde_json::from_value(value).map_err(|_| ApiError::invalid("entries"))?;
-    let db = gate::parse_id(req.database_id, "kind")?;
-    let publisher = gate::parse_id(writer, "kind")?;
-    let device = gate::parse_id(req.device_id, "kind")?;
+        serde_json::from_value(value).map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
+    let db = gate::parse_id(req.database_id, error_fields::KIND)?;
+    let publisher = gate::parse_id(writer, error_fields::KIND)?;
+    let device = gate::parse_id(req.device_id, error_fields::KIND)?;
     verify_named_snapshot(&db, &publisher, &device, req.writer_seq, &entry)
         .cloned()
         .map_err(ApiError::invalid)

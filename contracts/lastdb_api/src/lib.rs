@@ -52,12 +52,12 @@ pub use owner::{
 };
 pub use owner_admin::{
     AdminShedReply, AlternateIndexBody, BackupSnapshotGetReply, BackupSnapshotPostReply,
-    BackupSnapshotRequest, BuildInfo, DatabaseWriteStatusRequest, DbAlternateIndexReply,
-    DbAlternateIndexRequest, DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply,
-    DbNativeStatusReply, DbNativeStatusRequest, DbSchemaRetentionPartitionsReply,
-    DbSchemaRetentionPolicyReply, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
-    DeleteLedgerBody, EnvelopeOkReply, NodeStatusBody, ShedOutcome, StatusDatabasesSummary,
-    StatusReply,
+    BackupSnapshotRequest, BuildInfo, CloudWakeReply, DatabaseWriteStatusRequest,
+    DbAlternateIndexReply, DbAlternateIndexRequest, DbCleanupReply, DbCleanupRequest,
+    DbDeleteLedgerReply, DbFlushReply, DbNativeStatusReply, DbNativeStatusRequest,
+    DbSchemaRetentionPartitionsReply, DbSchemaRetentionPolicyReply, DbSchemaRetentionReply,
+    DbSchemaRetentionRequest, DbSchemasReply, DeleteLedgerBody, EnvelopeOkReply, NodeStatusBody,
+    ShedOutcome, StatusDatabasesSummary, StatusReply,
 };
 pub use range::{
     Range, RangeAll, RangeBounds, RangeFieldFrom, RangeFieldPrefix, RangeFieldUntil, RangePrefix,

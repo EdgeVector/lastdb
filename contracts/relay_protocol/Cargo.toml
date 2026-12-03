@@ -13,10 +13,12 @@ mutation_log = { path = "../mutation_log" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-url = "2"
+url = { version = "2", optional = true }
 schemars = { version = "1.0", optional = true }
 
 [features]
+# Pure presigned URL/header validator used only by blob transfer clients (`relay_transfer`).
+presigned = ["dep:url"]
 # The JSON Schema derives and the OpenAPI document, for the generator only. The programs that
 # speak the protocol leave it off.
 schema = ["dep:schemars", "mutation_log/schema"]

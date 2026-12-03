@@ -119,6 +119,16 @@ fn idempotency_key_param(description: &str) -> Value {
     })
 }
 
+fn client_header_param() -> Value {
+    json!({
+        "name": headers::X_LASTDB_CLIENT,
+        "in": "header",
+        "required": false,
+        "description": "Optional client label reported by GET /api/ops.",
+        "schema": { "type": "string" }
+    })
+}
+
 fn post_op(spec: OpSpec<'_>) -> Value {
     let mut responses = Map::new();
     responses.insert(
@@ -158,9 +168,9 @@ fn post_op(spec: OpSpec<'_>) -> Value {
     );
     op.insert("summary".to_owned(), Value::String(spec.summary.to_owned()));
     op.insert("security".to_owned(), json!([{}, { "app": [] }]));
-    if !spec.parameters.is_empty() {
-        op.insert("parameters".to_owned(), Value::Array(spec.parameters));
-    }
+    let mut params = vec![client_header_param()];
+    params.extend(spec.parameters);
+    op.insert("parameters".to_owned(), Value::Array(params));
     op.insert(
         "requestBody".to_owned(),
         json!({

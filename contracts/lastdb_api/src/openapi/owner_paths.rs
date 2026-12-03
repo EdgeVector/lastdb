@@ -70,13 +70,17 @@ fn query_param(name: &str, schema_type: &str, desc: &str) -> Value {
     })
 }
 
-fn json_ok_resp(schema: &str) -> Value {
+fn json_resp(description: &str, schema: &str) -> Value {
     json!({
-        "description": "Success.",
+        "description": description,
         "content": {
             "application/json": { "schema": { "$ref": format!("#/components/schemas/{schema}") } }
         }
     })
+}
+
+fn json_ok_resp(schema: &str) -> Value {
+    json_resp("Success.", schema)
 }
 
 fn get_op(id: &str, summary: &str, resp: &str, extra_params: Vec<Value>) -> Value {
@@ -133,7 +137,7 @@ fn add_core_paths(paths: &mut Map<String, Value>) {
                 "parameters": [client_header_param()],
                 "responses": {
                     "200": json_ok_resp("HealthOkReply"),
-                    "503": json_ok_resp("HealthErrorReply")
+                    "503": json_resp("Daemon unavailable or worker queue saturated.", "HealthErrorReply")
                 }
             }
         }),
@@ -178,7 +182,7 @@ fn add_core_paths(paths: &mut Map<String, Value>) {
     );
     paths.insert(
         "/api/cloud/wake".into(),
-        json!({ "post": post_op("cloudWake", "Wake the background relay sync loop.", None, false, "EnvelopeOkReply", vec![]) }),
+        json!({ "post": post_op("cloudWake", "Wake the background relay sync loop.", None, false, "CloudWakeReply", vec![]) }),
     );
     paths.insert(
         "/api/backup/snapshot".into(),

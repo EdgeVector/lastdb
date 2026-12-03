@@ -12,7 +12,7 @@ use std::path::Path;
 
 use mutation_log::{GrantState, Operation, SignedEntry, SnapshotThrough};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::Manifest;
@@ -132,7 +132,8 @@ impl RequestFiles {
         host: &Host,
         selector: Option<&str>,
         nonce: &str,
-    ) -> Result<Value, String> {
+        user_hash: String,
+    ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
         let database_id = selected(host, selector)?;
         let read = |name: &str| {
             disk::read_limited(&file_of(&host.home, &database_id, name), LAST_LIMIT)
@@ -145,7 +146,14 @@ impl RequestFiles {
             if parsed.request == nonce {
                 let report = serde_json::to_value(&parsed)
                     .map_err(|_| format!("bad {} result", self.what))?;
-                return Ok(json!({ "ready": true, "database_id": database_id, "report": report }));
+                return Ok(lastdb_api::BackupSnapshotGetReply {
+                    ok: true,
+                    user_hash,
+                    ready: true,
+                    database_id: Some(database_id),
+                    report: Some(report),
+                    error: None,
+                });
             }
         }
         let error = read(self.error).and_then(|bytes| {
@@ -154,9 +162,13 @@ impl RequestFiles {
                 Err(_) => String::from_utf8(bytes).ok(),
             }
         });
-        Ok(match error {
-            Some(error) => json!({ "ready": false, "error": error }),
-            None => json!({ "ready": false }),
+        Ok(lastdb_api::BackupSnapshotGetReply {
+            ok: true,
+            user_hash,
+            ready: false,
+            database_id: None,
+            report: None,
+            error,
         })
     }
 
@@ -242,8 +254,13 @@ pub(super) fn requested(home: &Path, database_id: &str) -> bool {
 
 /// The state of the snapshot request `nonce` of the database `selector` names (the personal
 /// database by default): ready with its report, failed, or neither yet.
-pub(crate) fn status(host: &Host, selector: Option<&str>, nonce: &str) -> Result<Value, String> {
-    SNAPSHOT.state(host, selector, nonce)
+pub(crate) fn status(
+    host: &Host,
+    selector: Option<&str>,
+    nonce: &str,
+    user_hash: String,
+) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
+    SNAPSHOT.state(host, selector, nonce, user_hash)
 }
 
 /// The state of the sweep request `nonce` of the database `selector` names (the personal
@@ -252,8 +269,9 @@ pub(crate) fn reclaim_status(
     host: &Host,
     selector: Option<&str>,
     nonce: &str,
-) -> Result<Value, String> {
-    RECLAIM.state(host, selector, nonce)
+    user_hash: String,
+) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
+    RECLAIM.state(host, selector, nonce, user_hash)
 }
 
 /// The mark that a `snapshot` entry of this device is on the relay and the check of its files

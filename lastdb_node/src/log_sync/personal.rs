@@ -133,8 +133,8 @@ pub(in crate::log_sync) fn is_unborn_403(error: &str) -> bool {
     }
     error
         .find('{')
-        .and_then(|at| serde_json::from_str::<serde_json::Value>(&error[at..]).ok())
-        .is_some_and(|body| body["code"].as_str() == Some("forbidden"))
+        .and_then(|at| serde_json::from_str::<relay_protocol::ErrorAnswer>(&error[at..]).ok())
+        .is_some_and(|body| body.code == relay_protocol::ErrorCode::Forbidden)
 }
 
 pub(super) fn normalize_error(error: &str) -> String {

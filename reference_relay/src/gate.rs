@@ -6,6 +6,8 @@ use mutation_log::{
 };
 use serde_json::Value;
 
+use relay_protocol::error_fields;
+
 use crate::error::{ApiError, ApiResult};
 use crate::grant_index::{Birth, GrantIndex};
 use crate::store::now_ms;
@@ -36,7 +38,9 @@ pub(crate) fn parse_id(s: &str, field: &str) -> ApiResult<Hex32> {
 pub(crate) fn parse_entries(entries: &[Value]) -> ApiResult<Vec<SignedEntry>> {
     entries
         .iter()
-        .map(|v| serde_json::from_value(v.clone()).map_err(|_| ApiError::invalid("entries")))
+        .map(|v| {
+            serde_json::from_value(v.clone()).map_err(|_| ApiError::invalid(error_fields::ENTRIES))
+        })
         .collect()
 }
 
@@ -66,9 +70,9 @@ fn admit_with(
     mutation_log::admit_with_policy(caller, owner.as_ref(), policy, grants, now_ms(), operation)
         .map_err(|refused| {
             ApiError::forbidden(match refused {
-                Refused::NoOwner | Refused::OwnerOnly => "publisher",
-                Refused::Signer => "entries.node_key",
-                Refused::Role => "role",
+                Refused::NoOwner | Refused::OwnerOnly => error_fields::PUBLISHER,
+                Refused::Signer => error_fields::ENTRIES_NODE_KEY,
+                Refused::Role => error_fields::ROLE,
             })
         })
 }
@@ -83,13 +87,13 @@ pub(crate) fn authorize_append(
     entries: &[SignedEntry],
 ) -> ApiResult<AppendPlan> {
     if entries.is_empty() {
-        return Err(ApiError::invalid("entries"));
+        return Err(ApiError::invalid(error_fields::ENTRIES));
     }
     let birth_in_batch = batch_birth(db, entries)?;
     let known = index.birth(db);
     if let (Some(known), Some(batch)) = (known, birth_in_batch) {
         if known != batch {
-            return Err(ApiError::forbidden("entries.birth"));
+            return Err(ApiError::forbidden(error_fields::ENTRIES_BIRTH));
         }
     }
     let batch_birth = known.or(birth_in_batch);
@@ -118,7 +122,7 @@ fn batch_birth(db: &DatabaseId, entries: &[SignedEntry]) -> ApiResult<Option<Bir
         }
         let birth = verify_birth(db, entry).map_err(field_error)?;
         if found.is_some_and(|f| f != birth) {
-            return Err(ApiError::invalid("entries.birth"));
+            return Err(ApiError::invalid(error_fields::ENTRIES_BIRTH));
         }
         found = Some(birth);
     }

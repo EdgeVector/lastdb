@@ -103,7 +103,7 @@ pub(crate) async fn log_append(
                         .record_file_exists(&req.database_id, &file.sha256.to_hex())
                         .await
                     {
-                        return Err(ApiError::not_found("entries.file"));
+                        return Err(ApiError::not_found(error_fields::ENTRIES_FILE));
                     }
                 }
             }
@@ -272,7 +272,7 @@ fn json_bytes<T: Serialize>(value: &T) -> ApiResult<usize> {
 /// Decode a request body whose signature was already verified. Its size is bound by
 /// `PLATFORM_PAYLOAD_MAX_BYTES`, which the server applies to every request.
 pub(crate) fn parse_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> ApiResult<T> {
-    serde_json::from_slice(body).map_err(|_| ApiError::invalid("body"))
+    serde_json::from_slice(body).map_err(|_| ApiError::invalid(error_fields::BODY))
 }
 
 /// Parse an already-authenticated request body as `E::Request` and check that the signed

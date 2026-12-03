@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use mutation_log::{DatabaseId, NodeKey, Operation};
-use relay_protocol::{LogAppendAnswer, ReadItem, SegmentAppend, SegmentRef};
+use relay_protocol::{error_fields, LogAppendAnswer, ReadItem, SegmentAppend, SegmentRef};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -63,12 +63,13 @@ fn read_item(
     let Some(stored) = item.get("segment") else {
         return Ok(ReadItem::Entry(item));
     };
-    let stored = StoredSegment::deserialize(stored).map_err(|_| ApiError::invalid("segment"))?;
+    let stored =
+        StoredSegment::deserialize(stored).map_err(|_| ApiError::invalid(error_fields::SEGMENT))?;
     if !state
         .store
         .blob_exists(database_id, &stored.sha256, stored.bytes)
     {
-        return Err(ApiError::not_found("segment.sha256"));
+        return Err(ApiError::not_found(error_fields::SEGMENT_SHA256));
     }
     let (url, expires_at_ms) =
         presign::make_get_url(origin, &state.secret, database_id, &stored.sha256, now_ms());

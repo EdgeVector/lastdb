@@ -74,13 +74,18 @@ def _check_manifest_deps(repo: Path, crate: Path) -> list[str]:
                         f"{rel}: dependency '{key}' (package '{pkg}') is outside pure allowlist "
                         f"({', '.join(sorted(allowed))})"
                     )
-                if pkg == "schemars" and kind == "normal":
+                if pkg in ("schemars", "url") and kind == "normal":
                     if not (isinstance(spec, dict) and spec.get("optional") is True):
-                        errors.append(f"{rel}: schemars must be optional = true (gated behind feature `schema`)")
+                        errors.append(
+                            f"{rel}: {pkg} must be optional = true (gated behind an explicit feature)"
+                        )
 
     default_features = (data.get("features") or {}).get("default") or []
-    if any(f in ("schema", "schemars", "dep:schemars") for f in default_features):
-        errors.append(f"{rel}: default features must not enable schema/schemars ({default_features!r})")
+    forbidden_defaults = ("schema", "schemars", "dep:schemars", "presigned", "url", "dep:url")
+    if any(f in forbidden_defaults for f in default_features):
+        errors.append(
+            f"{rel}: default features must not enable optional schema/url deps ({default_features!r})"
+        )
     return errors
 
 
