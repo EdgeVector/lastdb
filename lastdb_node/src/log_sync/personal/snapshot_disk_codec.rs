@@ -13,7 +13,7 @@ use super::snapshot_state::Last;
 
 pub(super) fn through_to_disk(position: &SnapshotThrough) -> SnapshotThroughFile {
     SnapshotThroughFile {
-        writer_key: position.writer_key().map(|key| key.to_hex()),
+        writer_key: position.writer_key().as_ref().map(NodeKey::to_hex),
         device_id: position.device_id().to_hex(),
         writer_seq: position.writer_seq,
         entry_hash: position.entry_hash.to_hex(),

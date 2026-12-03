@@ -21,6 +21,7 @@ pub struct AsyncOpErrorFile {
 /// Flattens `report` alongside `request` so existing JSON layout stays identical.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "AsyncOpResultFile_{T}"))]
 pub struct AsyncOpResultFile<T> {
     pub request: String,
     #[serde(flatten)]

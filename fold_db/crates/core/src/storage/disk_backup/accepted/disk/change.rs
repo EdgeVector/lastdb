@@ -168,7 +168,7 @@ impl Log {
         let Some(checkpoint) = inner.state.as_ref().and_then(|state| state.upload.as_ref()) else {
             return Ok(None);
         };
-        let position = checkpoint.position(identity)?;
+        let position = super::upload::checkpoint_position(checkpoint, identity)?;
         let acked = inner.state.as_ref().map_or(0, |state| state.acked);
         if position.spool_through < acked {
             return Ok(None);

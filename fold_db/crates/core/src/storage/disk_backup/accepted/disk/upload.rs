@@ -33,7 +33,7 @@ pub(super) fn checkpoint_new(identity: &UploadIdentity, position: UploadPosition
     Checkpoint {
         scope: CloudScopeRow {
             account_id: identity.scope.account_id.as_str().to_owned(),
-            account_generation: identity.scope.account_generation.as_str().to_owned(),
+            account_generation: identity.scope.account_generation.get().to_string(),
         },
         environment: identity.environment.clone(),
         database_id: identity.database_id.clone(),
@@ -59,7 +59,8 @@ pub(super) fn checkpoint_position(
         return Err(Error::Gap);
     }
     if checkpoint.scope.account_id != identity.scope.account_id.as_str()
-        || checkpoint.scope.account_generation != identity.scope.account_generation.as_str()
+        || checkpoint.scope.account_generation
+            != identity.scope.account_generation.get().to_string()
         || checkpoint.environment != identity.environment
         || checkpoint.database_id != identity.database_id
         || checkpoint.device_id != identity.device_id
