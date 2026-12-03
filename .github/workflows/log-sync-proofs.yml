@@ -730,6 +730,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
+      LASTDB_SYNC_PROOF_FAST_POLL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -785,6 +786,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
+      LASTDB_SYNC_PROOF_FAST_POLL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -850,6 +852,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
+      LASTDB_SYNC_PROOF_FAST_POLL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

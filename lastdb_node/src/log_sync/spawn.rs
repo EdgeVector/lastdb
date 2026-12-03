@@ -1,6 +1,6 @@
 //! Daemon sync loop: idle without relay URL; otherwise one turn for each database of the table.
 //!
-//! Each database keeps its own retry deadline. A protocol upgrade refusal holds only that
+//! Each database keeps its own poll and retry deadline. A protocol upgrade refusal holds only that
 //! database until the next daemon start or relay change. Its spool and error stay in place.
 
 mod retry;
@@ -19,9 +19,39 @@ use super::relay::RelayClient;
 use super::wake;
 
 const IDLE: Duration = Duration::from_secs(5);
-const ACTIVE: Duration = Duration::from_secs(2);
+const RETRY_BASE: Duration = Duration::from_secs(2);
+const ACTIVE_POLL: Duration = Duration::from_secs(30);
+const IDLE_POLL: Duration = Duration::from_secs(10 * 60);
 /// How often a turn that is in flight looks at the stop flag.
 const STOP_POLL: Duration = Duration::from_millis(50);
+
+fn fast_proof_relay(base: &str) -> bool {
+    // Live proofs opt in only for nodes pointed at their explicit relay.
+    if std::env::var("LASTDB_SYNC_PROOF_FAST_POLL").as_deref() == Ok("1")
+        && crate::cloud::explicit_relay_url().is_some()
+    {
+        return true;
+    }
+    reqwest::Url::parse(base).is_ok_and(|url| {
+        url.host_str()
+            .and_then(|host| {
+                host.trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .ok()
+            })
+            .is_some_and(|ip| ip.is_loopback())
+    })
+}
+
+fn next_poll(fast_proof: bool, active: bool) -> Duration {
+    if fast_proof {
+        RETRY_BASE
+    } else if active {
+        ACTIVE_POLL
+    } else {
+        IDLE_POLL
+    }
+}
 
 pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
     // The status names the snapshot and the sweep each database kept, before the first turn
@@ -135,8 +165,10 @@ async fn run_turn_and_pause(
     retries: &mut Retries,
     cached: &mut Option<(String, RelayClient)>,
 ) {
-    if wake::consume_wake(&host.home) {
-        retries.clear_timers();
+    match wake::consume_wake(&host.home) {
+        wake::Wake::Explicit => retries.clear_timers(),
+        wake::Wake::Work => retries.clear_polls(),
+        wake::Wake::None => {}
     }
     if cached.as_ref().is_some_and(|(url, _)| url != base) {
         *cached = None;
@@ -147,7 +179,7 @@ async fn run_turn_and_pause(
             Err(err) => {
                 tracing::warn!(target: "lastdbd::log_sync", %err, "sync turn failed");
                 host.cloud_sync.record_error(err);
-                tokio::time::sleep(ACTIVE).await;
+                tokio::time::sleep(RETRY_BASE).await;
                 return;
             }
         }
@@ -158,16 +190,15 @@ async fn run_turn_and_pause(
     client.refresh_usage(host);
     host.cloud_sync.clear_turn_error();
     retries.begin_round(host);
-    let seen = one_turn(host, client, retries).await;
-    if seen.iter().any(|seen| seen.ready(host)) {
-        wake::wake_loop();
+    one_turn(host, client, retries, fast_proof_relay(base)).await;
+    if !crate::soft_restart::requested() {
+        wake::pause_unless_wake(&host.home, retries.pause()).await;
     }
-    wake::pause_unless_wake(&host.home, retries.pause()).await;
 }
 
 /// One turn of every open database of the table, the default database first. A database
 /// whose store is not open runs no turn: `/api/status` names it.
-async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries) -> Vec<Seen> {
+async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries, fast_proof: bool) {
     // A database that waits for its birth opens when the relay gives it. Its turn runs below.
     for waiting in host.databases.waiting() {
         if retries.due(&waiting.id) {
@@ -180,7 +211,6 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries)
     }
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
-    let mut seen = Vec::with_capacity(databases.len());
     for database in databases {
         if !retries.due(&database.id) || mutation_log::DatabaseId::from_hex(&database.id).is_err() {
             continue;
@@ -196,10 +226,18 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries)
             continue;
         }
         match turn {
-            Ok(()) => {
-                retries.clear(id);
+            Ok(outcome) => {
+                let mut wait = if one.ready(host) {
+                    Duration::ZERO
+                } else {
+                    next_poll(fast_proof, outcome.received || one.was_pending)
+                };
+                if let Some(due) = outcome.renewal_at_ms {
+                    let now = super::chain_grant::now_ms();
+                    wait = wait.min(Duration::from_millis(due.saturating_sub(now)));
+                }
+                retries.poll_after(id, wait);
                 host.cloud_sync.record_turn(id, None);
-                seen.push(one);
             }
             Err(err) => {
                 if let Some(status) = permanent {
@@ -234,5 +272,4 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries)
     if let Some(revision) = client.announced_revision() {
         host.cloud_sync.record_relay_revision(revision);
     }
-    seen
 }
