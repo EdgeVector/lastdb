@@ -4,8 +4,8 @@ The runtime SDK for LastDB apps. A dependency-free TypeScript client over a
 node's Unix socket.
 
 Record calls are the app API: `read`, `write`, and `changes`. Those shapes
-are defined in `lastdb_node/app-api.json`. The TypeScript types are generated
-from that file.
+are defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
+The TypeScript types are generated from that contract.
 
 The owner socket still serves version, identity, the schema list, named
 databases, and the status of a write that waits.
@@ -38,8 +38,9 @@ lastdb app recommend examples/schema-advisor/issue.json \
   --queries examples/schema-advisor/issue-queries.json --env prod
 ```
 
-`lastdb app review` fetches and verifies the signed registry rank file, then
-reviews field names and types against the canonical vocabulary. Put the
+`lastdb app review` fetches and verifies the signed registry rank file (falling
+back to offline built-in vocabulary advice if the rank file cannot be reached),
+then reviews field names and types against the canonical vocabulary. Put the
 resulting declaration in `lastdb-app.json`. Publish prints the same advice as
 warnings; it never blocks on them.
 

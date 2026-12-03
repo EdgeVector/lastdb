@@ -10,8 +10,12 @@ use crate::error::{Error, Result};
 use crate::retry::{fail_on_busy, retry_busy, Retry};
 use crate::wire::{Answer, Read, Write, Written};
 
-/// The most mutations the client puts in one write call. The node states no count; 64 matches the
-/// read list and keeps a call short on a loaded node.
+/// The most mutations the node accepts in one `POST /v1/write` call
+/// (`x-lastdb-limits.mutations_per_request`).
+pub const MAX_MUTATIONS_PER_REQUEST: usize = crate::contract::APP_API_MUTATIONS_PER_REQUEST;
+
+/// The most mutations `write_many` puts in one write call: 64 matches the read list
+/// and keeps each call short on a loaded node, well under [`MAX_MUTATIONS_PER_REQUEST`].
 pub const MUTATIONS_PER_BATCH: usize = 64;
 
 /// The most serialized bytes the client puts in one write call. The node refuses a body above

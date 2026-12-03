@@ -2344,6 +2344,7 @@
     "changes_page_cap": 500,
     "changes_page_default": 500,
     "manifest_access_entries": 256,
+    "mutations_per_request": 1024,
     "read_page_cap": 1000,
     "read_page_default": 100,
     "reads_per_request": 64

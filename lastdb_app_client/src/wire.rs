@@ -356,7 +356,7 @@ pub enum Written {
 }
 
 impl Written {
-    pub(crate) fn parse(status: u16, body: &Value) -> Result<Self> {
+    pub(crate) fn parse(status: u16, body: &Value, expected_count: usize) -> Result<Self> {
         let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
         if status == 202 {
             let sequence = body.get("submission_sequence").and_then(Value::as_u64);
@@ -368,15 +368,20 @@ impl Written {
                 _ => Err(Error::Unexpected(format!("a pending write reply: {body}"))),
             };
         }
+        if status != 200 {
+            return Err(Error::Unexpected(format!(
+                "write returned unexpected HTTP {status}: {body}"
+            )));
+        }
         let revisions: Vec<String> = body
             .get("revisions")
             .and_then(Value::as_array)
-            .map(|list| {
+            .and_then(|list| {
                 list.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
+                    .map(|item| item.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<String>>>()
             })
+            .filter(|list| list.len() == expected_count)
             .ok_or_else(|| Error::Unexpected(format!("a write reply: {body}")))?;
         Ok(Self::Applied { revisions })
     }

@@ -74,6 +74,13 @@ impl Client {
         }
     }
 
+    /// Set the app identifier sent in `X-LastDB-App`, overriding `LASTDB_APP`.
+    #[must_use]
+    pub fn with_app_id(mut self, app_id: &str) -> Self {
+        self.app = (!app_id.is_empty()).then(|| app_id.to_owned());
+        self
+    }
+
     /// The longest one socket read or write of a call waits for the node. The default is 30
     /// seconds. A call that times out leaves the outcome of a write unknown: read the records
     /// before a write is sent again (the retry helpers never resend after a timeout).
@@ -185,21 +192,23 @@ impl Client {
     /// names a proposal: a retry with the same key and body finds the one already signed.
     ///
     /// # Errors
-    /// [`Error::Request`] for an empty list; [`Error::Conflict`] when a condition did not hold
-    /// (`reason` `exists`, `absent` or `revision`, and the `index` of the mutation); other refusals
-    /// as [`Error::Api`].
+    /// [`Error::Request`] for an empty or over-limit list; [`Error::Conflict`] when a condition did
+    /// not hold (`reason` `exists`, `absent` or `revision`, and the `index` of the mutation); other
+    /// refusals as [`Error::Api`].
     pub fn write(&self, mutations: &[Write], idempotency_key: Option<&str>) -> Result<Written> {
-        if mutations.is_empty() {
-            return Err(Error::Request(
-                "a write list holds at least one mutation".into(),
-            ));
+        let limit = crate::batch::MAX_MUTATIONS_PER_REQUEST;
+        if mutations.is_empty() || mutations.len() > limit {
+            return Err(Error::Request(format!(
+                "a write list holds 1 to {limit} mutations, not {}",
+                mutations.len()
+            )));
         }
         let headers: Vec<(&str, String)> = idempotency_key
             .map(|key| ("Idempotency-Key", key.to_owned()))
             .into_iter()
             .collect();
         let reply = self.app_call("/v1/write", &write_body(mutations), &headers)?;
-        Written::parse(reply.status, &json(&reply)?)
+        Written::parse(reply.status, &json(&reply)?, mutations.len())
     }
 
     /// `POST /v1/x/changes`: the changed record keys after a saved position.
@@ -277,8 +286,13 @@ impl Client {
         extra: &[(&str, String)],
     ) -> Result<Response> {
         let mut headers: Vec<(&str, String)> = vec![("X-LastDB-Client", self.client_name.clone())];
-        if let Some(app) = &self.app {
-            headers.push(("X-LastDB-App", app.clone()));
+        let app_header = self.app.as_deref().or_else(|| {
+            let is_app_socket =
+                self.socket.file_name().and_then(|n| n.to_str()) == Some("apps.sock");
+            (is_app_socket && !self.client_name.is_empty()).then_some(self.client_name.as_str())
+        });
+        if let Some(app) = app_header {
+            headers.push(("X-LastDB-App", app.to_owned()));
         }
         headers.extend(extra.iter().cloned());
         let request = Request {

@@ -15,6 +15,8 @@ pub const APP_API_CHANGES_PAGE_CAP: usize = 500;
 pub const APP_API_CHANGES_PAGE_DEFAULT: usize = 500;
 /// `x-lastdb-limits.manifest_access_entries`.
 pub const APP_API_MANIFEST_ACCESS_ENTRIES: usize = 256;
+/// `x-lastdb-limits.mutations_per_request`.
+pub const APP_API_MUTATIONS_PER_REQUEST: usize = 1024;
 /// `x-lastdb-limits.read_page_cap`.
 pub const APP_API_READ_PAGE_CAP: usize = 1000;
 /// `x-lastdb-limits.read_page_default`.

@@ -94,7 +94,10 @@ mod schemas;
 mod wire;
 
 pub use api_version::{API_VERSION, MIN_SUPPORTED_API_VERSION};
-pub use batch::{SplitWriteError, SplitWritten, WrittenBatch, BATCH_BYTES, MUTATIONS_PER_BATCH};
+pub use batch::{
+    SplitWriteError, SplitWritten, WrittenBatch, BATCH_BYTES, MAX_MUTATIONS_PER_REQUEST,
+    MUTATIONS_PER_BATCH,
+};
 pub use changes::{ChangeEntry, Changes, ChangesReply};
 pub use client::{Client, Version, READS_PER_REQUEST};
 pub use contract::{
@@ -110,7 +113,7 @@ pub use contract::{
     DatabasesWriteStatusRequest, DeclareResolution, PublishOutcome, Role, APP_API_CHANGES_KEPT,
     APP_API_CHANGES_PAGE_CAP, APP_API_CHANGES_PAGE_DEFAULT, APP_API_ERROR_CODES,
     APP_API_ERROR_REASONS, APP_API_MANIFEST_ACCESS_ENTRIES, APP_API_MAX_BODY_BYTES,
-    APP_API_READ_PAGE_CAP, APP_API_READ_PAGE_DEFAULT,
+    APP_API_MUTATIONS_PER_REQUEST, APP_API_READ_PAGE_CAP, APP_API_READ_PAGE_DEFAULT,
 };
 pub use discover::socket_path;
 pub use error::{ApiError, Error, Result, BUSY_CODES, KEY_FILLING_CODE, SCHEMA_ABSENT_CODE};

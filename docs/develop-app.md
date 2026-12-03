@@ -77,21 +77,23 @@ The app prints `My first note: Hello LastDB`.
 ### Add the SDK to an existing app
 
 Keep the dependency pin and lockfile in the app checkout. These are the
-install paths for SDK version 0.26.0.
+install paths for SDK version 0.27.0.
 
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@0.26.0
+bun add --exact @lastdb/app-sdk@0.27.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=0.26.0"
+lastdb_app_client = "=0.27.0"
 ```
 
-Commit `Cargo.lock` for a Rust app. See the
+Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app
+checkout to validate `lastdb-app.json`, prepare dependencies, and run the
+manifest probe against an isolated node before publishing. See the
 [TypeScript SDK](../lastdb_app_sdk/README.md) and
 [Rust client](../lastdb_app_client/src/lib.rs) for the request and result
 types. Both speak the [same app API](app-api.md). To exercise sharing, see

@@ -346,9 +346,12 @@ export async function executeAppChanges(
 export async function executeAppDatabases<T extends Api.DatabasesRequest>(
   ctx: ClientContext,
   body: T,
-  timeoutMs?: number,
+  options?: number | { timeoutMs?: number; idempotencyKey?: string },
 ): Promise<DatabasesReplyFor<T>> {
-  const headers = appHeaders(ctx);
+  const timeoutMs = typeof options === 'number' ? options : options?.timeoutMs;
+  const idempotencyKey = typeof options === 'number' ? undefined : options?.idempotencyKey;
+  const extra = idempotencyKey !== undefined ? { 'Idempotency-Key': idempotencyKey } : undefined;
+  const headers = appHeaders(ctx, extra);
   const res = await ctx.transport.send('POST', DATABASES_PATH, { body, headers, timeoutMs });
   if (res.status !== 200 && res.status !== 202) {
     throw appApiFailure(res.status, res.body, res.retryAfter);
