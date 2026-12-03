@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 /// Normalize all component schemas and attach LastDB-specific vendor metadata (`x-lastdb-status-codes`).
 pub(super) fn schemas(mut raw: Map<String, Value>) -> Map<String, Value> {
     for schema in raw.values_mut() {
-        normalize_node(schema);
+        normalize_schema(schema);
     }
     if let Some(Value::Object(error)) = raw.get_mut("Error") {
         error.insert("x-lastdb-status-codes".to_owned(), error_status_codes());
@@ -14,19 +14,10 @@ pub(super) fn schemas(mut raw: Map<String, Value>) -> Map<String, Value> {
     raw
 }
 
-fn normalize_node(value: &mut Value) {
-    match value {
-        Value::Object(obj) => normalize_object(obj),
-        Value::Array(items) => {
-            for item in items {
-                normalize_node(item);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn normalize_object(obj: &mut Map<String, Value>) {
+fn normalize_schema(value: &mut Value) {
+    let Value::Object(obj) = value else {
+        return;
+    };
     obj.remove("$schema");
     obj.remove("format");
     obj.remove("default");
@@ -46,8 +37,21 @@ fn normalize_object(obj: &mut Map<String, Value>) {
         });
         return;
     }
-    for inner in obj.values_mut() {
-        normalize_node(inner);
+    if let Some(Value::Object(props)) = obj.get_mut("properties") {
+        for prop_schema in props.values_mut() {
+            normalize_schema(prop_schema);
+        }
+    }
+    if let Some(items) = obj.get_mut("items") {
+        normalize_schema(items);
+    }
+    if let Some(additional) = obj.get_mut("additionalProperties") {
+        normalize_schema(additional);
+    }
+    if let Some(Value::Array(branches)) = obj.get_mut("oneOf") {
+        for branch in branches {
+            normalize_schema(branch);
+        }
     }
 }
 
