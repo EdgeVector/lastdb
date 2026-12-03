@@ -279,10 +279,20 @@ impl BlobDropRequest {
     /// snapshot or log entry that owns it.
     #[must_use]
     pub fn fenced(&self, publisher: &str) -> Vec<(&StreamPosition, &'static str)> {
+        self.fenced_for(publisher, false)
+    }
+
+    /// Include member streams in the fence when they can publish records.
+    #[must_use]
+    pub fn fenced_for(
+        &self,
+        publisher: &str,
+        multi_writer: bool,
+    ) -> Vec<(&StreamPosition, &'static str)> {
         let mut streams = Vec::with_capacity(self.heads.len() + 1);
         streams.push((&self.snapshot, "snapshot"));
         for head in &self.heads {
-            if head.writer_or(publisher) == publisher {
+            if multi_writer || head.writer_or(publisher) == publisher {
                 streams.push((head, "heads"));
             }
         }

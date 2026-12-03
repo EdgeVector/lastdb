@@ -11,9 +11,8 @@
 //!   rule, and the device heads row is kept.
 //! - `relays`: the relay list row. `snapshot` and `blob_delete`: the head row only.
 //!
-//! Member streams: a proposal leaves its cited stub, which later owner entries
-//! cite. On an owner device it also enters the inbox, whole, to be decided. A
-//! member never opens it: a proposal is sealed to the owner.
+//! A member's published record is applied directly. A proposal leaves a cited
+//! stub and goes into the owner's inbox for a decision.
 
 use std::collections::HashMap;
 
@@ -32,8 +31,10 @@ pub(super) fn rows(
 ) -> Result<Vec<LogRow>, String> {
     let owner = ctx.birth_entry.header().node_key;
     if entry.header().node_key != owner {
-        // A member's proposal: later owner entries cite it.
         let meta = AcceptedMeta::of(entry.clone(), false);
+        if meta.proposal.is_none() {
+            return Ok(Vec::new());
+        }
         let mut rows = vec![cited::cited_row(hash, &meta)?];
         if ctx.may(Operation::DepositSegment) {
             rows.push(cited::inbox_row(entry, hash)?);

@@ -89,6 +89,9 @@ pub(crate) async fn blob_drop(
     let _blob_guard = state.blob_lock.lock().await;
     let grants = state.grants.lock().await;
     gate::admit(&grants, &db, &verified.node_key, Operation::BlobDrop)?;
+    let multi_writer = grants
+        .birth(&db)
+        .is_some_and(|birth| !birth.policy.is_publisher());
     let read = |at: &StreamPosition| {
         state
             .store
@@ -96,7 +99,7 @@ pub(crate) async fn blob_drop(
             .token(&req.database_id, at.writer_or(&writer), &at.device_id)
     };
     let mut tokens = Vec::with_capacity(req.heads.len() + 1);
-    for (at, field) in req.fenced(&writer) {
+    for (at, field) in req.fenced_for(&writer, multi_writer) {
         let token = read(at)
             .filter(|token| token.seq == at.writer_seq && !token.beyond)
             .ok_or_else(|| ApiError::heads_moved(field))?;
@@ -112,7 +115,7 @@ pub(crate) async fn blob_drop(
         .stored_streams(&req.database_id)
         .iter()
         .any(|(key, device)| {
-            *key == writer
+            (multi_writer || *key == writer)
                 && tokens
                     .iter()
                     .all(|(at, _, _)| at.writer_or(&writer) != key || at.device_id != *device)

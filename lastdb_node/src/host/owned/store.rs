@@ -20,6 +20,7 @@ const OWNED_CONTENT_DOMAIN: &[u8] = disk_format::crypto::OWNED_CONTENT_DOMAIN;
 pub(crate) struct CreateArgs<'a> {
     pub name: &'a str,
     pub source: Source,
+    pub policy: mutation_log::DatabasePolicy,
 }
 
 /// Where the id of a new database comes from.
@@ -160,7 +161,7 @@ impl Tables {
             }
             Source::Keyed(key) => {
                 let node_seed = Zeroizing::new(signer.secret_key_bytes());
-                let keyed = crate::database_birth::keyed(&node_seed, key);
+                let keyed = crate::database_birth::keyed(&node_seed, key, args.policy);
                 let db_key = app_identity_crypto::SigningKey::from_bytes(&keyed.seed);
                 let id = app_identity_crypto::hex_lower(&db_key.verifying_key().to_bytes());
                 mutation_log::DatabaseId::from_hex(&id).map_err(|_| OwnedError::Unavailable)?;

@@ -668,6 +668,16 @@
         },
         "db_salt": {
           "type": "string"
+        },
+        "policy": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/BirthPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -676,6 +686,13 @@
         "authored_at_ms"
       ],
       "type": "object"
+    },
+    "BirthPolicy": {
+      "description": "Publication mode stored when a database is minted with member publishing.",
+      "enum": [
+        "multi_writer"
+      ],
+      "type": "string"
     },
     "CasDeleteIntentFile": {
       "additionalProperties": false,

@@ -102,6 +102,10 @@ pub struct DatabasesListItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Role"))]
     pub role: Option<Role>,
+    /// Signed policy when this database publishes member writes (multi_writer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub policy: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabasesPublish"))]
     pub publish: Option<DatabasesPublish>,

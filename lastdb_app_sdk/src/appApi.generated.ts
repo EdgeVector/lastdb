@@ -109,6 +109,7 @@ export interface DatabasesAcceptLinkRequest {
   link: string;
   name?: string;
   databaseId?: never;
+  multi_writer?: never;
   database?: never;
   include_definition_ids?: never;
   include_full?: never;
@@ -137,6 +138,7 @@ export interface DatabasesBootstrapRelayRequest {
   action: 'bootstrap_relay';
   database?: DatabaseSelector;
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   include_definition_ids?: never;
@@ -158,6 +160,8 @@ export interface DatabasesCreateRequest {
   action: 'create';
   /** A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After. */
   databaseId?: string;
+  /** Create with member publishing. The omitted value uses the publisher's history. */
+  multi_writer?: boolean;
   name: string;
   link?: never;
   database?: never;
@@ -203,6 +207,7 @@ export interface DatabasesDeclareRequest {
   retention?: DatabasesRetention;
   schema: DatabasesSchema;
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   include_definition_ids?: never;
@@ -260,6 +265,7 @@ export interface DatabasesGrantRequest {
   /** The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed. Integer. Minimum 1. */
   until_ms?: number;
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   include_definition_ids?: never;
@@ -295,6 +301,7 @@ export interface DatabasesGrantsRequest {
   action: 'grants';
   database?: DatabaseSelector;
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   include_definition_ids?: never;
@@ -331,6 +338,7 @@ export interface DatabasesHeadsRequest {
   action: 'heads';
   database?: DatabaseSelector;
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   include_definition_ids?: never;
@@ -352,6 +360,8 @@ export interface DatabasesListItem {
   /** True for the one database a call reaches when it names none. */
   default?: boolean;
   may?: DatabasesMay;
+  /** Signed policy when this database publishes member writes (multi_writer). */
+  policy?: string;
   publish?: DatabasesPublish;
   role?: 'read' | 'submit' | 'write';
   [key: string]: unknown;
@@ -367,6 +377,7 @@ export interface DatabasesListReply {
 export interface DatabasesListRequest {
   action: 'list';
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   database?: never;
@@ -423,6 +434,7 @@ export interface DatabasesRelaysRequest {
   action: 'relays';
   database?: DatabaseSelector;
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   include_definition_ids?: never;
@@ -446,6 +458,7 @@ export interface DatabasesRemoveMemberRequest {
   /** 64 lowercase hex characters (a node key), or any. */
   grantee: string;
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   include_definition_ids?: never;
@@ -497,6 +510,7 @@ export interface DatabasesSchemasRequest {
   include_definition_ids?: boolean;
   include_full?: boolean;
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   app_id?: never;
@@ -525,6 +539,7 @@ export interface DatabasesShareLinkRequest {
   action: 'share_link';
   database?: DatabaseSelector;
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   include_definition_ids?: never;
@@ -555,6 +570,7 @@ export interface DatabasesWriteStatusRequest {
   /** The mutation_id of the pending answer: a non-nil lowercase UUID. */
   mutation_id: string;
   databaseId?: never;
+  multi_writer?: never;
   name?: never;
   link?: never;
   include_definition_ids?: never;

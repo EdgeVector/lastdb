@@ -125,9 +125,17 @@ async fn run_timed(
     let database = items.first().and_then(|item| item.database.clone());
     let (target, path) = super::propose::write_path(host, database.as_deref()).await?;
     match path {
-        WritePath::Direct => apply(host, items, &target, times)
+        WritePath::Direct => apply(host, items, &target, times, None)
             .await
             .map(Written::Applied),
+        WritePath::MemberDirect(grant) => {
+            let note = grant
+                .encode()
+                .map_err(|_| HostError::internal("could not encode the write grant"))?;
+            apply(host, items, &target, times, Some(note))
+                .await
+                .map(Written::Applied)
+        }
         WritePath::Propose => super::propose::propose(host, &target, items, key)
             .await
             .map(Written::Pending),
@@ -142,6 +150,7 @@ async fn apply(
     mut items: Vec<WriteItem>,
     target: &Target,
     times: &mut WriteTimes,
+    note: Option<Vec<u8>>,
 ) -> Result<Value, HostError> {
     let begun = Instant::now();
     let mut core = WritePhases::default();
@@ -159,6 +168,9 @@ async fn apply(
         let located = located_keys(&items);
         let mut mutations = prepare(host, items).await?;
         prepare_mutations(host, &mut mutations).await?;
+        for mutation in &mut mutations {
+            mutation.log_note = note.clone();
+        }
         super::write_signed::prepare_owned(host, &target.id)?;
         let (receipt, phases) = measure_write_phases(commit_mutations(host, mutations)).await;
         core = phases;

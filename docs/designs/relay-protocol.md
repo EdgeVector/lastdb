@@ -8,7 +8,7 @@ Companion to `docs/designs/cloud-api.md`. What a node keeps on disk is in
 `docs/home-format.md`.
 
 > **Non-normative behavioral guide.** The canonical wire contract lives in code under
-> `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.4`).
+> `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.5`).
 > `contracts/snapshots/exemem-relay.openapi.json` is generated from those crates
 > (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`) and is never
 > edited by hand. If this prose ever disagrees with the crates or generated OpenAPI snapshot,
@@ -129,6 +129,20 @@ POST\n<path>\n<protocol>\n<node_key>\n<database_id>\n<body_sha256 hex>\n<issued_
 Bad, replayed, weak-key, out-of-skew, or missing signature headers → **401** `unauthorized`.
 
 ### Relay-side access gating (from grant entries)
+
+A birth with `policy: "multi_writer"` adds member publication in relay revision
+1.5. The policy is covered by both birth signatures. Older births keep the
+publisher policy and their original signed bytes. The owning node probes the
+relay revision before minting a multi-writer database.
+
+In a multi-writer database, the publisher signs named `read` and `write`
+grants. Members with `write` append sealed direct record entries to their own
+device streams, citing an owner-signed grant in `seen_heads`. Readers discover
+the publisher's stream and all published member streams with `log.streams`.
+Past writers' entries remain part of the database after their grants expire.
+Nodes verify the cited grant and writer signature, and resolve the existing
+record positions. Snapshots and trim remain publisher-controlled. Blob cleanup
+fences the published streams of every writer, including members.
 
 The relay keeps a **per-`database_id` grant index**, updated as it accepts
 publisher-signed `birth` / `grant` entries. The index is the union of the

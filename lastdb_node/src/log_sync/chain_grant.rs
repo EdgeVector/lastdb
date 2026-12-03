@@ -116,10 +116,18 @@ pub(super) async fn author(
         .into_iter()
         .chain(book.latest_for(grantee))
         .collect();
+    let policy = crate::database_author::of(&host.home, &id)
+        .map(|author| author.policy())
+        .unwrap_or_default();
     let signing_key = &target.identity.signing_key;
     let signed: Mutex<Option<(GrantBody, u64)>> = Mutex::new(None);
     let authored = chain_author::author_publisher(&target, &cites, &[], |ctx| {
         let body = make(ctx.authored_at_ms, &book)?;
+        if !policy.is_publisher() && (body.grantee == Grantee::Any || body.role == Role::Submit) {
+            return Err(ChainError::Invalid(
+                "multi-writer databases grant read or write to named members",
+            ));
+        }
         *signed.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((body.clone(), ctx.authored_at_ms));
         author_grant(&ctx, signing_key, body).map_err(|_| ChainError::Unconfirmed)

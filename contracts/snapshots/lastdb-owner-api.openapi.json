@@ -516,6 +516,10 @@
               "null"
             ]
           },
+          "multi_writer": {
+            "description": "Create with member publishing. The omitted value uses the publisher's history.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           }
@@ -569,6 +573,10 @@
           },
           "may": {
             "$ref": "#/components/schemas/DatabasesMay"
+          },
+          "policy": {
+            "description": "Signed policy when this database publishes member writes (multi_writer).",
+            "type": "string"
           },
           "publish": {
             "$ref": "#/components/schemas/DatabasesPublish"
@@ -1729,7 +1737,7 @@
   "info": {
     "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Tier 2 owner-only control and maintenance API served on `folddb.sock` (min_supported_api_version=52). The owner socket also serves all Tier 1 `/v1/*` routes defined in `contracts/snapshots/lastdb-app-api.openapi.json` without `X-LastDB-App` or the 8 MiB body cap. Changes to the owner surface are tracked against `API_VERSION` by `scripts/lints/api_surface.py`.",
     "title": "LastDB owner socket API",
-    "version": "53"
+    "version": "54"
   },
   "openapi": "3.1.0",
   "paths": {

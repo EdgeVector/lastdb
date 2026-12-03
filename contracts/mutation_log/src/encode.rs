@@ -96,6 +96,7 @@ fn encode_birth(buf: &mut Vec<u8>, body: &crate::entry::BirthBody) -> Result<(),
     buf.extend_from_slice(body.db_salt.as_bytes());
     let sig = decode_signature_b64url(&body.birth_signature)?;
     buf.extend_from_slice(&sig);
+    buf.extend_from_slice(body.policy.proof_suffix());
     Ok(())
 }
 

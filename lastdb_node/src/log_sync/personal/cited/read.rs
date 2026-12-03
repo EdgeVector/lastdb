@@ -1,11 +1,11 @@
 //! Reads of a shared database's signed-log rows: the birth, the grant book, the
 //! inbox, decisions, a member's own proposals, relays and device heads.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use fold_db::fold_db_core::FoldDB;
-use mutation_log::{DeviceHead, EntryHash, GrantBook, NodeKey, RelayUrl, SignedEntry};
+use mutation_log::{DeviceHead, EntryHash, GrantBook, RelayUrl, SignedEntry};
 
 use super::{decode, failed, Mine, Stub, BIRTH, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE, RELAYS};
 
@@ -97,15 +97,6 @@ pub(in crate::log_sync) async fn grant_book(store: &FoldDB) -> Result<GrantBook,
         }
     }
     Ok(book)
-}
-
-/// The key (hex) of every member that any grant let propose. Their streams hold
-/// the proposals that the owner's decisions cite.
-pub(in crate::log_sync::personal) async fn proposers(
-    store: &FoldDB,
-) -> Result<BTreeSet<String>, String> {
-    let book = grant_book(store).await?;
-    Ok(book.proposers().iter().map(NodeKey::to_hex).collect())
 }
 
 async fn row(store: &FoldDB, key: &str) -> Result<Option<Vec<u8>>, String> {

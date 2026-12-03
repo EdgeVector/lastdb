@@ -14,9 +14,19 @@ pub(super) struct Listed {
 
 /// The members whose streams a turn reads beside the owner's: every member a grant let propose.
 pub(super) async fn members(ctx: &Ctx<'_>) -> Result<Vec<String>, String> {
-    let proposers = cited::proposers(&ctx.store).await?;
+    let book = cited::grant_book(&ctx.store).await?;
+    let proposers: std::collections::BTreeSet<_> =
+        if ctx.birth_entry.database_policy().is_publisher() {
+            book.proposers()
+        } else {
+            book.state()
+                .members()
+                .filter_map(|(key, role)| (role == mutation_log::Role::Write).then_some(key))
+                .collect()
+        };
     Ok(proposers
         .into_iter()
+        .map(|key| key.to_hex())
         .filter(|key| *key != ctx.publisher_hex)
         .collect())
 }
@@ -26,6 +36,19 @@ pub(super) async fn members(ctx: &Ctx<'_>) -> Result<Vec<String>, String> {
 /// grant book. Other nodes, and older relays, keep the writer-scoped path.
 pub(super) async fn list(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Listed, String> {
     let members = members(ctx).await?;
+    if !ctx.birth_entry.database_policy().is_publisher() {
+        let listed = client.all_streams(&ctx.database_id).await;
+        if client.announced_revision().is_some()
+            && !relay_protocol::supports(
+                client.announced_revision(),
+                relay_protocol::Feature::MultiWriter,
+            )
+        {
+            return Err("the relay does not support multi-writer databases".to_owned());
+        }
+        let streams = active(ctx, listed?, &members);
+        return Ok(Listed { streams, members });
+    }
     if !members.is_empty()
         && ctx.may(Operation::ListStreams)
         && relay_protocol::supports(

@@ -240,6 +240,17 @@ impl GrantBook {
             })
     }
 
+    /// A member's direct-write grant in force, preferring the furthest expiry.
+    pub fn write_grant_for(&self, node: NodeKey, now: u64) -> Option<&BookGrant> {
+        self.grants()
+            .filter(|grant| {
+                grant.body.grantee == Grantee::Member(node)
+                    && grant.body.role == Role::Write
+                    && grant.body.until_ms > now
+            })
+            .max_by_key(|grant| (grant.body.until_ms, grant.order()))
+    }
+
     /// The newest grant of each grantee in owner order, among those whose
     /// `authored_at_ms` is held. Ascending by owner order.
     #[must_use]
