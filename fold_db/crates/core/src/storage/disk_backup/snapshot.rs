@@ -66,6 +66,7 @@ impl PackRuntime {
         })
         .await?;
         self.flush_native().await?;
+        crate::storage::local_file_ref::clear_cache(self);
         let frontier = self.physical.current_root().frontier();
         let head = own.as_ref().map(|own| own.head.clone());
         self.reset_accepted(frontier, own)

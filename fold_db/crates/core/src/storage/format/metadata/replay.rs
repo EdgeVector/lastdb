@@ -41,10 +41,12 @@ pub(crate) const DROP_SLOT: &str = "drop-winner";
 pub(crate) const DELETE_SLOT: &str = "delete-winner";
 const SAVED_FIELDS_CTX: &str = "fields";
 const CREATED_CTX: &str = "created";
+const STAMP_HIDES_BYTES: u64 = 160;
 
 mod creation;
 mod saved;
 pub(crate) use creation::ReplayCreation;
+pub(in crate::storage::format) use saved::saved_fields_schema_prefix;
 pub(crate) use saved::SavedReplayFields;
 
 pub(crate) struct SchemaReplayDrop<'a> {
@@ -358,14 +360,13 @@ impl Metadata {
         record_keys: &[String],
         slots: &[&'static str],
     ) -> Res {
-        const STAMP_HIDES_BYTES: u64 = 160;
         if record_keys.is_empty() || slots.is_empty() {
             return Ok(());
         }
         let store = runtime.open_store(super::METADATA_NAMESPACE);
         let meta = Self::new(store, Arc::clone(runtime));
         meta.require_scope().map_err(read_err)?;
-        let mut ops = Vec::with_capacity(record_keys.len() * slots.len());
+        let mut ops = Vec::with_capacity(record_keys.len() * (slots.len() + 1));
         for addr in record_keys {
             let digest = sha256_hex(addr);
             for &slot in slots {
@@ -378,6 +379,11 @@ impl Metadata {
                     format!("signed-replay-{slot}:record:{digest}"),
                     hides,
                 ));
+                if slot == SAVED_FIELDS_CTX {
+                    if let Some(index_key) = saved::saved_fields_schema_key(addr) {
+                        ops.push(KvMutation::trim(index_key, 0));
+                    }
+                }
             }
         }
         meta.store.batch_mutate(ops).await.map_err(read_err)

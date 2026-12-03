@@ -87,7 +87,13 @@ where
         .await
         .map_err(|e| HostError::new(503, e.to_string()))?
         .run_result(Box::pin(async {
-            let page = execute_query_scoped(host, req).await?;
+            let page = match execute_query_scoped(host, req).await {
+                Ok(page) => page,
+                Err(_) if expected_epoch.is_some_and(|epoch| executor.fill_epoch() != epoch) => {
+                    return Ok(None);
+                }
+                Err(err) => return Err(err),
+            };
             if expected_epoch.is_some_and(|epoch| executor.fill_epoch() != epoch) {
                 return Ok(None);
             }

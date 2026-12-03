@@ -3,9 +3,9 @@
 use clap::Subcommand;
 use observability::{user_telemetry_opted_in, USER_TELEMETRY_ENV, USER_TELEMETRY_OPT_IN_FILE};
 use serde_json::json;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 #[derive(Subcommand, Debug)]
@@ -35,7 +35,10 @@ fn opt_in_path(home: &Path) -> PathBuf {
 }
 
 fn enable(home: &Path) -> Result<(), String> {
-    fs::create_dir_all(home)
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home)
         .map_err(|e| format!("cannot create home directory {}: {e}", home.display()))?;
     let path = opt_in_path(home);
     if let Ok(meta) = fs::symlink_metadata(&path) {

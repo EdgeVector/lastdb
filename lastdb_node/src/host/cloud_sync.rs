@@ -14,9 +14,7 @@ use types::{DatabaseSyncStatus, RelayStatus};
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-use tokio::sync::Notify;
+use std::sync::Mutex;
 
 struct TrackerState {
     connected: bool,
@@ -121,7 +119,6 @@ impl TrackerState {
 
 pub(crate) struct CloudSyncTracker {
     state: Mutex<TrackerState>,
-    wake_notify: Arc<Notify>,
 }
 
 impl CloudSyncTracker {
@@ -143,12 +140,7 @@ impl CloudSyncTracker {
                 maintenance: BTreeMap::new(),
                 relay: RelayStatus::default(),
             }),
-            wake_notify: Arc::new(Notify::new()),
         }
-    }
-
-    pub(crate) fn wake(&self) {
-        self.wake_notify.notify_one();
     }
 
     /// Trigger a clean in-place soft restart when the daemon booted without
@@ -157,7 +149,7 @@ impl CloudSyncTracker {
         let restarting = !self.snapshot().captures_accepted
             && crate::cloud::relay_base_url(home).is_some()
             && crate::soft_restart::request();
-        self.wake();
+        crate::log_sync::wake_retry_now();
         restarting
     }
 
