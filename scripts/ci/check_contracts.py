@@ -179,7 +179,9 @@ def write_summary(rows: list[tuple[str, str, str, str, str]]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", required=True, help="PR base commit SHA (empty on push/dispatch)")
+    parser.add_argument(
+        "--base", required=True, help="base commit SHA (PR base or push before SHA; empty on dispatch)"
+    )
     parser.add_argument("--generated-dir", required=True, type=Path, help="directory with generated snapshots")
     parser.add_argument("--oasdiff", required=True, help="path to pinned oasdiff binary")
     parser.add_argument("--relay-break-approved", action="store_true")
