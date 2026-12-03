@@ -381,3 +381,18 @@ impl PackNamespacedStore {
         Ok(Self { runtime })
     }
 }
+
+impl PackRuntime {
+    /// Process-unique id of this open runtime instance, distinct across reopen and snapshot replace.
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
+    /// The folder of this store: the one that holds `disk-run` and `disk-cas`.
+    pub fn folder(&self) -> Option<std::path::PathBuf> {
+        self.physical
+            .path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+    }
+}
