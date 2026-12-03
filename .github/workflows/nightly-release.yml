@@ -164,6 +164,7 @@ jobs:
       SOURCE_EPOCH: ${{ needs.plan.outputs.epoch }}
       TARGET: ${{ matrix.target }}
       CARGO_BUILD_JOBS: '3'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
       RUSTC_WRAPPER: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -188,7 +189,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -z "$(git status --porcelain)"
           test "$(uname -m)" = '${{ matrix.architecture }}'
-          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/nightly-target" >> "$GITHUB_ENV"
           python3 -m py_compile scripts/release/nightly_*.py
           # rustup show auto-installs today and warns that this will stop.
           rustup toolchain install
@@ -197,7 +197,7 @@ jobs:
           { rustc --version; cargo --version; uname -a; printf '%s\n' "$SOURCE_SHA" "$NIGHTLY_VERSION"; } > "$RUNNER_TEMP/nightly-evidence/build.txt"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: nightly-release-${{ matrix.target }}
+          shared-key: release-${{ matrix.target }}
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build, sign, verify, and package the exact release CLI and daemon
         env:

@@ -261,7 +261,7 @@ jobs:
 
   release-asset:
     name: GitHub release with the tarball
-    needs: check
+    needs: [check, sdk-floor]
     if: github.repository == 'EdgeVector/lastdb' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -24,15 +24,17 @@ from stable_plan import APPS, TAP, TARGET, api, load
 # the node updates itself with `lastdb upgrade`.
 FORMULA_BODY = """  desc "@DESC@"
   homepage "https://thelastdb.com"
+  # Apple Silicon macOS only (Tom, 2026-11-29): the release pipeline builds
+  # only aarch64-apple-darwin. Keep url/sha256 at the top level so `brew tap`
+  # and `brew info` load cleanly on every platform, while `depends_on` refuses
+  # Intel Macs and Linux with Homebrew's native architecture/OS errors.
+  url "@URL@"
   version "@VERSION@"
+  sha256 "@SHA@"
   license "Apache-2.0"
 
-  on_macos do
-    # Apple Silicon only (2026-07-05): the release pipeline no longer builds
-    # Intel-mac or Linux tarballs. Re-add a block here if a consumer appears.
-    url "@URL@"
-    sha256 "@SHA@"
-  end
+  depends_on arch: :arm64
+  depends_on :macos
 
   conflicts_with "edgevector/@OTHER@/@OTHER@",
                  because: "both formulas install lastdb, lastdbd, and the folddb compatibility command"
