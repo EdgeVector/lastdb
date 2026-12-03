@@ -35,8 +35,11 @@ static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Ask the relay for the birth of the waiting database `database_id`, and open its store when
 /// the relay gives it. A request that joins a database calls it once, and the sync loop calls
 /// it each turn. It does nothing for a database that does not wait.
-pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
-    Box::pin(open_waiting_inner(host, database_id)).await
+pub(crate) fn open_waiting<'a>(
+    host: &'a Host,
+    database_id: &'a str,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Waited> + Send + 'a>> {
+    Box::pin(open_waiting_inner(host, database_id))
 }
 
 async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
@@ -101,9 +104,7 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
     if snapshot {
         // Adopt the snapshot, as after any catch-up. Fail closed if adoption fails so an
         // unadopted or wrong-birth snapshot never opens to live traffic.
-        if let Err(error) =
-            Box::pin(personal::start_joined(host, &client, database_id, birth)).await
-        {
+        if let Err(error) = personal::start_joined(host, &client, database_id, birth).await {
             if let Some(database) = host.databases.evict_held(database_id, error.clone()) {
                 let _ = database.store.shutdown().await;
             }

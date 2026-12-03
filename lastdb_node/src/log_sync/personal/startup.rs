@@ -47,7 +47,16 @@ async fn start(
 /// first time on the snapshot that [`catch_up::prepare_join`] installed: adopt the snapshot.
 /// The node serves, and nothing reached this store yet. Returns `Err` when adoption failed
 /// so the caller keeps the store closed instead of releasing an unadopted snapshot.
-pub(in crate::log_sync) async fn start_joined(
+pub(in crate::log_sync) fn start_joined<'a>(
+    host: &'a Host,
+    client: &'a RelayClient,
+    database_id: &'a str,
+    joined_birth: Option<Box<SignedEntry>>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+    Box::pin(start_joined_inner(host, client, database_id, joined_birth))
+}
+
+async fn start_joined_inner(
     host: &Host,
     client: &RelayClient,
     database_id: &str,
