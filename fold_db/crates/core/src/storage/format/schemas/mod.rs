@@ -16,14 +16,15 @@ pub(crate) mod applied_deletes {
     use crate::storage::{error::StorageResult, KvMutation, StorageError};
     use lastdb_model::portable_mutation::{AppliedDelete, Stamp};
 
-    pub(in crate::storage) const APPLIED_DELETE_FAMILY: &str = "ad";
+    pub(in crate::storage) const APPLIED_DELETE_FAMILY: &str =
+        disk_format::kv::APPLIED_DELETE_FAMILY;
 
     pub(in crate::storage::format) fn encode(
         key: &str,
         stamp: &Stamp,
     ) -> StorageResult<KvMutation> {
         serde_json::to_vec(&AppliedDelete::from(stamp.clone()))
-            .map(|value| KvMutation::put(format!("ad:{key}"), value))
+            .map(|value| KvMutation::put(format!("{APPLIED_DELETE_FAMILY}:{key}"), value))
             .map_err(inv)
     }
 
@@ -56,7 +57,7 @@ use std::sync::Arc;
 
 pub(crate) const CATALOG_PAGE_ROWS: usize = 256;
 pub(crate) const CATALOG_SCAN_END: &[u8] = &[0xff];
-pub(crate) const CATALOG_STATE_SCAN_START: &[u8] = &[0x01];
+pub(crate) const CATALOG_STATE_SCAN_START: &[u8] = disk_format::kv::CATALOG_STATE_SCAN_START;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ReleaseKind {

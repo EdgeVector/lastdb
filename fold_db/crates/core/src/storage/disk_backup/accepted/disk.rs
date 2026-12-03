@@ -28,9 +28,9 @@ use types::{id_ok, spool_cap, State};
 use upload::Checkpoint;
 
 /// The folder of sealed files, beside the main home's runs.
-pub(in crate::storage) const FILES_DIR: &str = "accepted-files";
+pub(in crate::storage) const FILES_DIR: &str = disk_format::layout::ACCEPTED_FILES_DIR;
 /// The spool folder of builds before the spool moved into the store.
-pub(in crate::storage) const OLD_DIR: &str = "accepted-v1";
+pub(in crate::storage) const OLD_DIR: &str = disk_format::layout::RETIRED_ACCEPTED_DIR;
 pub(super) const MAX_PAGE: u32 = 90;
 /// Deletes in one commit of a reset, below the operation limit of a commit.
 const CLEAR_PART: usize = 8_192;

@@ -8,6 +8,7 @@ description = "Offline schema advice vocabulary and deterministic draft review f
 
 [dependencies]
 app_identity_crypto = { workspace = true }
+exemem_cloud_api = { workspace = true }
 schema_types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

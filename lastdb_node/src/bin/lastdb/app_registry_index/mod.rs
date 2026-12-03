@@ -214,7 +214,13 @@ pub(crate) fn registry_http_client() -> Result<&'static reqwest::Client, String>
 }
 
 async fn fetch_url(client: &reqwest::Client, url: &str, shown: &str) -> Result<Vec<u8>, String> {
-    fetch_url_capped(client, url, shown, 2_097_152).await
+    fetch_url_capped(
+        client,
+        url,
+        shown,
+        exemem_cloud_api::registry::MAX_INDEX_OBJECT_BYTES as u64,
+    )
+    .await
 }
 
 /// One GET with the registry's error shapes and a byte cap. A 403 or 404 is the

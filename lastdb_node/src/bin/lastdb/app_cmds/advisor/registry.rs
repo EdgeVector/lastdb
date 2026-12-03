@@ -168,13 +168,14 @@ impl RegistryClient {
         let (bytes, signature) = self.fetch_signed(&url)?;
         let trust = verifying_key_from_base64(registry_list_key_for(self.environment))
             .map_err(|error| format!("pinned registry list key is invalid: {error}"))?;
-        InterfaceList::load(&bytes, &signature, &trust, &self.channel, 1).map_err(|error| {
-            format!(
-                "registry list for {}/{} could not be verified: {error}",
-                self.environment.as_str(),
-                self.channel
-            )
-        })
+        app_identity_crypto::load_interface_list(&bytes, &signature, &trust, &self.channel, 1)
+            .map_err(|error| {
+                format!(
+                    "registry list for {}/{} could not be verified: {error}",
+                    self.environment.as_str(),
+                    self.channel
+                )
+            })
     }
 
     fn fetch_signed(&self, url: &str) -> Result<(Vec<u8>, Vec<u8>), String> {

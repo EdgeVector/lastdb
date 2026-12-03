@@ -11,10 +11,11 @@ use serde_json::Value;
 /// Primary or alternate record key (`hash` / `range`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct KeyValueRow {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub range: Option<String>,
 }
 
@@ -67,7 +68,7 @@ pub struct InlineFileRow {
     pub data: String,
 }
 
-/// Record value row stored under `records/r:<schema>:<key>` (version `v = 3`).
+/// Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -76,6 +77,13 @@ pub struct StoredRecordRow {
     pub key: KeyValueRow,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, Value>,
+    /// Legacy pre-marked-field alternate map accepted on read and omitted on write.
+    #[serde(
+        default,
+        rename = "alternates",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub old_alternates: Option<Value>,
     pub stamp: StampRow,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<RecordMetadataRow>,
@@ -96,7 +104,7 @@ pub struct AppliedDeleteRow {
     pub delete_position: PositionRow,
 }
 
-/// Delete audit ledger entry stored under `records/da:<ts>:<id>`.
+/// Delete audit ledger entry stored under `records/dellog\0<ts:020>:<uuid>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct RecordDeleteLedgerRow {
@@ -109,7 +117,7 @@ pub struct RecordDeleteLedgerRow {
     pub file_records_erased: u64,
 }
 
-/// Alternate-key index row stored under `records/a:<schema>:<index>:<key>`.
+/// Alternate-key index row stored under `records/ak:<key_id>:<value>:<primary>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -118,7 +126,7 @@ pub struct AlternateEntryRow {
     pub matched: KeyValueRow,
 }
 
-/// Monotonic author clock row stored under `metadata/mutation-author-clock:<stream>`.
+/// Monotonic author clock row stored under `metadata/mutation_author_clock:<stream>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AuthorClockRow {
@@ -174,7 +182,7 @@ pub struct SpoolStateRow {
     pub upload: Option<SpoolUploadCheckpointRow>,
 }
 
-/// JSON header prefixed to each `accepted_entries/<be_u64>` value.
+/// JSON header prefixed to each `accepted_entries/<sequence:020>` value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SpoolEntryMetaRow {
@@ -227,6 +235,13 @@ pub struct AcceptedBodyRow {
     pub key: Option<KeyValueRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fields: Option<BTreeMap<String, Value>>,
+    /// Legacy pre-marked-field alternate map accepted on read and omitted on write.
+    #[serde(
+        default,
+        rename = "alternates",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub old_alternates: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<AcceptedFileSectionRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -281,7 +296,7 @@ pub enum RetentionSourceRow {
     Manifest,
 }
 
-/// Schema retention policy row stored under `schema_states/\0ret:policy:<schema>`.
+/// Schema retention policy row stored under `schema_states/\0retention_policy\0<schema>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SchemaRetentionPolicyRow {

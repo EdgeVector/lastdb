@@ -319,29 +319,23 @@ fn attach_prod_payment_guidance(
             super::account::exchange_json(
                 &session,
                 reqwest::Method::GET,
-                "/api/auth/payments/status",
+                exemem_cloud_api::auth::PAYMENTS_STATUS_PATH,
                 None,
             ),
         )
         .ok()?;
-        if !(200..300).contains(&code)
-            || body.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
-        {
+        if !(200..300).contains(&code) {
             return None;
         }
-        let sub = body
-            .get("status")
-            .and_then(serde_json::Value::as_str)?
-            .trim()
-            .to_owned();
-        let configured = body
-            .get("configured")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true);
-        Some((sub, configured))
+        let parsed: exemem_cloud_api::auth::PaymentStatusResponse =
+            serde_json::from_value(body).ok()?;
+        if !parsed.ok {
+            return None;
+        }
+        Some((parsed.status.trim().to_owned(), parsed.configured))
     });
     let (sub_status, payment_required) = status.map_or((None, true), |(sub, configured)| {
-        let active = !configured || sub == "active";
+        let active = !configured || sub == exemem_cloud_api::auth::PAYMENT_ACTIVE_STATUS;
         (Some(sub), !active)
     });
     if let Some(obj) = output.as_object_mut() {

@@ -30,8 +30,8 @@ pub(crate) fn register_access(
     let body = json!({
         "app": app_id,
         "access": {
-            "read": access.read.registration_value(),
-            "write": access.write.registration_value(),
+            "read": app_identity_crypto::registration_value(&access.read),
+            "write": app_identity_crypto::registration_value(&access.write),
             "extensions": &access.extensions,
         },
         "data": data,

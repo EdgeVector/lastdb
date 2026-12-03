@@ -21,8 +21,8 @@ use crate::host::cloud_sync::ReclaimStatus;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
 
-const DUE: &str = "reclaim-due.json";
-const LAST: &str = "reclaim-last.json";
+const DUE: &str = disk_format::layout::LOG_SYNC_RECLAIM_DUE_FILE;
+const LAST: &str = disk_format::layout::LOG_SYNC_RECLAIM_LAST_FILE;
 const LIMIT: usize = 64 * 1024;
 
 /// True while a sweep request or an unheld due mark waits to run.

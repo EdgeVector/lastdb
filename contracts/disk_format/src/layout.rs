@@ -48,10 +48,56 @@ pub const LOG_SYNC_DIR: &str = "log-sync";
 pub const DEVICE_ID_FILE: &str = "device-id";
 /// Wake trigger file inside `log-sync/`.
 pub const LOG_SYNC_WAKE_FILE: &str = "wake";
+/// Per-database birth proof file (`<home>/log-sync/<id>/birth.json`).
+pub const LOG_SYNC_BIRTH_FILE: &str = "birth.json";
+/// Per-database cached cloud usage file (`<home>/log-sync/<id>/cloud-usage.json`).
+pub const LOG_SYNC_CLOUD_USAGE_FILE: &str = "cloud-usage.json";
+/// Per-database incoming staging folder (`<home>/log-sync/<id>/incoming`).
+pub const LOG_SYNC_INCOMING_DIR: &str = "incoming";
+/// Per-database last published snapshot metadata (`<home>/log-sync/<id>/snapshot-last.json`).
+pub const LOG_SYNC_SNAPSHOT_LAST_FILE: &str = "snapshot-last.json";
+/// Per-database last observed snapshot summary (`<home>/log-sync/<id>/snapshot-known.json`).
+pub const LOG_SYNC_SNAPSHOT_KNOWN_FILE: &str = "snapshot-known.json";
+/// Per-database snapshot request/result/error/unverified sidecars.
+pub const LOG_SYNC_SNAPSHOT_REQUEST_FILE: &str = "snapshot-request";
+pub const LOG_SYNC_SNAPSHOT_RESULT_FILE: &str = "snapshot-result";
+pub const LOG_SYNC_SNAPSHOT_ERROR_FILE: &str = "snapshot-error";
+pub const LOG_SYNC_SNAPSHOT_UNVERIFIED_FILE: &str = "snapshot-unverified";
+/// Per-database reclaim due/last/named/request/result/error sidecars.
+pub const LOG_SYNC_RECLAIM_DUE_FILE: &str = "reclaim-due.json";
+pub const LOG_SYNC_RECLAIM_LAST_FILE: &str = "reclaim-last.json";
+pub const LOG_SYNC_RECLAIM_NAMED_FILE: &str = "reclaim-named.json";
+pub const LOG_SYNC_RECLAIM_REQUEST_FILE: &str = "reclaim-request";
+pub const LOG_SYNC_RECLAIM_RESULT_FILE: &str = "reclaim-result";
+pub const LOG_SYNC_RECLAIM_ERROR_FILE: &str = "reclaim-error";
+/// Per-database catch-up recovery mark and retained own-stream folder.
+pub const LOG_SYNC_RESTORE_PENDING_FILE: &str = "restore-pending";
+pub const LOG_SYNC_RESTORE_OWN_DIR: &str = "restore-own";
+
 /// Ops history directory (`<home>/ops-history`).
 pub const OPS_HISTORY_DIR: &str = "ops-history";
+/// Daemon logs directory (`<home>/logs`).
+pub const LOGS_DIR: &str = "logs";
+/// Staged self-upgrade program binaries directory (`<home>/programs`).
+pub const PROGRAMS_DIR: &str = "programs";
 /// Upgrade state directory (`<home>/upgrade`).
 pub const UPGRADE_DIR: &str = "upgrade";
+/// Upgrade policy TOML file (`<home>/upgrade/config.toml`).
+pub const UPGRADE_CONFIG_FILE: &str = "config.toml";
+/// Upgrade history JSONL file (`<home>/upgrade/history.jsonl`).
+pub const UPGRADE_HISTORY_FILE: &str = "history.jsonl";
+/// Exclusive upgrade lock file (`<home>/upgrade/lock`).
+pub const UPGRADE_LOCK_FILE: &str = "lock";
+/// Stable install identifier for staged rollout buckets (`<home>/upgrade/install-id`).
+pub const UPGRADE_INSTALL_ID_FILE: &str = "install-id";
+/// Rejected candidate versions list (`<home>/upgrade/rejected`).
+pub const UPGRADE_REJECTED_FILE: &str = "rejected";
+/// Deferred service setup marker (`<home>/upgrade/setup-pending`).
+pub const UPGRADE_SETUP_PENDING_FILE: &str = "setup-pending";
+/// Anti-rollback signed release list cache directory (`<home>/upgrade/list-cache`).
+pub const UPGRADE_LIST_CACHE_DIR: &str = "list-cache";
+/// Managed-apps private list prefix catalog (`<apps_root>/private-lists.json`).
+pub const PRIVATE_LISTS_FILE: &str = "private-lists.json";
 
 // --- Per-database `data/` entries (`<home>/databases/<id>/data/...`) ---
 

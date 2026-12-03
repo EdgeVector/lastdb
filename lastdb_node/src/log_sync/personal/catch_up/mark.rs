@@ -14,9 +14,9 @@ use crate::log_sync::relay::not_reached;
 use crate::profile::private_fs as disk;
 
 /// The mark of a database that is behind, beside its sync state.
-pub(super) const MARK: &str = "restore-pending";
+pub(super) const MARK: &str = disk_format::layout::LOG_SYNC_RESTORE_PENDING_FILE;
 /// The folder of the unsent entries of this device's own stream, kept while the store is replaced.
-pub(super) const KEPT: &str = "restore-own";
+pub(super) const KEPT: &str = disk_format::layout::LOG_SYNC_RESTORE_OWN_DIR;
 /// The mark holds a member's rows of its own proposals, so it is not small.
 const MARK_LIMIT: usize = 64 << 20;
 /// A signed entry of the spool, read back from the kept folder.
@@ -50,46 +50,32 @@ pub(super) enum Mark {
 }
 
 /// This device's own stream of a database, as its store held it before the snapshot replaced it.
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Own {
-    /// The newest entry this device signed.
-    pub(super) head: LocalEntry,
-    /// The spool position the relay confirmed.
-    pub(super) sent: u64,
-    /// The entries after `sent`. Their bytes are in the kept folder.
-    pub(super) unsent: Vec<Unsent>,
-    /// A member's rows of its own proposals, by idempotency key.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) mine: Vec<(String, Vec<u8>)>,
-}
-
+pub(super) use disk_format::dto_sync::CatchUpOwnStreamFile as Own;
 pub(super) use disk_format::dto_sync::CatchUpUnsentEntryFile as Unsent;
 
-impl Own {
-    /// The stream as the store takes it: the kept entries with their bytes.
-    pub(super) fn stream(&self, dir: &Path) -> Result<OwnStream, String> {
-        let mut unsent = Vec::with_capacity(self.unsent.len());
-        for entry in &self.unsent {
-            let signed = disk::read_limited(&entry_path(dir, entry.sequence), ENTRY_LIMIT)
-                .ok()
-                .flatten()
-                .ok_or("a kept entry of this device's own stream is missing")?;
-            unsent.push(Entry {
-                sequence: entry.sequence,
-                signed,
-                file: entry.file.as_ref().map(|(sha256, bytes)| EntryFile {
-                    path: file_path(dir, entry.sequence),
-                    sha256: sha256.clone(),
-                    bytes: *bytes,
-                }),
-            });
-        }
-        Ok(OwnStream {
-            head: self.head.clone(),
-            sent: self.sent,
-            unsent,
-        })
+/// The stream as the store takes it: the kept entries with their bytes.
+pub(super) fn own_stream(own: &Own, dir: &Path) -> Result<OwnStream, String> {
+    let mut unsent = Vec::with_capacity(own.unsent.len());
+    for entry in &own.unsent {
+        let signed = disk::read_limited(&entry_path(dir, entry.sequence), ENTRY_LIMIT)
+            .ok()
+            .flatten()
+            .ok_or("a kept entry of this device's own stream is missing")?;
+        unsent.push(Entry {
+            sequence: entry.sequence,
+            signed,
+            file: entry.file.as_ref().map(|(sha256, bytes)| EntryFile {
+                path: file_path(dir, entry.sequence),
+                sha256: sha256.clone(),
+                bytes: *bytes,
+            }),
+        });
     }
+    Ok(OwnStream {
+        head: own.head.clone(),
+        sent: own.sent,
+        unsent,
+    })
 }
 
 pub(super) fn entry_path(dir: &Path, sequence: u64) -> PathBuf {

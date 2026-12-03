@@ -131,21 +131,24 @@ impl WriterWatch {
     }
 }
 
-impl RecordDeleteLedgerEntry {
-    pub fn erasure(verb: &str, caller: &str, schema: &str, described_key: &str) -> Self {
-        let mut h = Sha256::new();
-        h.update(schema.as_bytes());
-        h.update([0u8]);
-        h.update(described_key.as_bytes());
-        Self {
-            verb: verb.to_owned(),
-            at: Utc::now().to_rfc3339(),
-            caller: caller.to_owned(),
-            schema: schema.to_owned(),
-            key_fingerprint: format!("{:x}", h.finalize()),
-            records_erased: 0,
-            file_records_erased: 0,
-        }
+pub fn erasure_ledger_entry(
+    verb: &str,
+    caller: &str,
+    schema: &str,
+    described_key: &str,
+) -> RecordDeleteLedgerEntry {
+    let mut h = Sha256::new();
+    h.update(schema.as_bytes());
+    h.update([0u8]);
+    h.update(described_key.as_bytes());
+    RecordDeleteLedgerEntry {
+        verb: verb.to_owned(),
+        at: Utc::now().to_rfc3339(),
+        caller: caller.to_owned(),
+        schema: schema.to_owned(),
+        key_fingerprint: format!("{:x}", h.finalize()),
+        records_erased: 0,
+        file_records_erased: 0,
     }
 }
 

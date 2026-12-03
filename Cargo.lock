@@ -133,8 +133,8 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
+ "exemem_cloud_api",
  "json-canon",
- "serde",
  "serde_json",
  "sha2",
  "thiserror 1.0.69",
@@ -2212,6 +2212,7 @@ name = "schema_service_core"
 version = "0.1.0"
 dependencies = [
  "app_identity_crypto",
+ "exemem_cloud_api",
  "schema_types",
  "serde",
  "serde_json",

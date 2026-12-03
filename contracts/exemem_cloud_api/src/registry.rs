@@ -57,8 +57,25 @@ pub enum InterfaceSchemaSet {
     All(String),
 }
 
+impl Default for InterfaceSchemaSet {
+    fn default() -> Self {
+        Self::Named(BTreeMap::new())
+    }
+}
+
+impl InterfaceSchemaSet {
+    /// The name-to-definition map, or `None` when this side is a wildcard string.
+    #[must_use]
+    pub fn named(&self) -> Option<&BTreeMap<String, String>> {
+        match self {
+            Self::Named(map) => Some(map),
+            Self::All(_) => None,
+        }
+    }
+}
+
 /// Signed access declaration carried in publish requests and interface listings.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct InterfaceAccess {

@@ -227,7 +227,7 @@ fn midpoint(low: &[u8], high: &[u8]) -> Option<Vec<u8>> {
         }
         return (middle.as_bytes() > low
             && middle.as_bytes() < high
-            && !middle.starts_with("b64:"))
+            && !middle.starts_with(disk_format::kv::B64_KEY_PREFIX))
         .then(|| middle.into_bytes());
     }
     let width = lo_r.len().max(hi_r.len()) + 1;
@@ -250,6 +250,8 @@ fn midpoint(low: &[u8], high: &[u8]) -> Option<Vec<u8>> {
         mid_r.pop();
     }
     let middle: String = mid_r.into_iter().map(unrank).collect::<Option<_>>()?;
-    (middle.as_bytes() > low && middle.as_bytes() < high && !middle.starts_with("b64:"))
-        .then(|| middle.into_bytes())
+    (middle.as_bytes() > low
+        && middle.as_bytes() < high
+        && !middle.starts_with(disk_format::kv::B64_KEY_PREFIX))
+    .then(|| middle.into_bytes())
 }

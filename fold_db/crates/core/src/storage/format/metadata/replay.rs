@@ -20,21 +20,13 @@ use crate::storage::disk_pack::{transaction, PackRuntime};
 use crate::storage::{KvMutation, StorageError};
 use lastdb_model::hex::{hex_decode_array, hex_lower, sha256_hex};
 use lastdb_model::kind_partition::exact_prefix_bounds;
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 type Res<T = ()> = Result<T, SchemaError>;
 
 /// The order of one entry of the signed log among all entries, independent of
 /// the order in which entries arrive.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReplayStamp {
-    pub ordering_ms: u64,
-    pub writer_key: String,
-    pub writer_device: String,
-    pub writer_seq: u64,
-}
+pub use disk_format::dto_store_replay::ReplayStampRow as ReplayStamp;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ReplayTarget<'a> {
