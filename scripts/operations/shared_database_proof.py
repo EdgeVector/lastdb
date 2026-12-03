@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Shared database proposals across real nodes and the reference relay.
 
-One publisher and three member nodes (A and B hold `write`, C holds `read`) run
+One publisher and three member nodes (A and B hold `submit`, C holds `read`) run
 as real `lastdbd` processes. Each syncs through the relay at --relay-url. The
 proof follows the People "direct" recipe:
 
 1. The publisher creates a whole-database share, declares a schema, writes a
-   seed record, and grants A write, B write, and C read. B signs nothing yet.
+   seed record, and grants A submit, B submit, and C read. B signs nothing yet.
 2. /v1/write applies, proposes (pending) or refuses by what the node's key may do.
 3. A proposes a create: `published`, on every node, created and updated by A.
 4. A and B both create one new key: one `published`, the other `not_accepted`
    (the publisher's decline path). C restarts and still holds what it held.
-5. Grants only add: the publisher grants A and B `submit`, and their short `write` grants end. B's own
-   device refuses its replace of A's record, and A's a stale change; A's own is `published`
-   (`shared_proof_rule.py`).
+5. At `submit`, B's own device refuses its replace of A's record, and A's a stale
+   change; A's own is `published`. A short `write` grant then lets B apply one
+   direct replace; that grant ends before later proposal steps (`shared_proof_rule.py`).
 6. A second publisher device joins by `databaseId`. A keyed create is born and retries to one id.
    Both publisher devices then create one key at the same time, before either sees the
    other's write. Every node ends with one record and the same creator, whatever the order

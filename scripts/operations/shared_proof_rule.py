@@ -22,6 +22,7 @@ A and B hold `submit` here.
   and every node holds it, created by A and updated by B. A's next replace of its own record is
   published again, so the later steps find `k1` as A wrote it.
 """
+import time
 import uuid
 
 from record_runs import held, require
@@ -64,7 +65,12 @@ def own_replace(a, members, kit, note, label):
 
 
 def prove_record_rule(pub, a, b, members, kit, relay, write_until_ms):
-    """5. A member's device refuses the change the owner would not accept, and sends the one it would."""
+    """5. A member's device refuses the change the owner would not accept, and sends the one it would.
+
+    `write_until_ms` is unused: the direct-write demo uses a short write grant that ends before
+    later proposal steps, so B holds `submit` again when the step returns.
+    """
+    del write_until_ms
     before = {member.name: stream_head(relay, member, pub.db) for member in (a, b)}
     declined = declines(relay, pub)
     current = {"type": "revision", "revision": b.row("k1")["revision"]}
@@ -93,8 +99,9 @@ def prove_record_rule(pub, a, b, members, kit, relay, write_until_ms):
             f"the owner signed a decline: {declined} heads entries before, {declines(relay, pub)} after")
     require(held(b.row("k1")["record"]).get("note") == "a1b", "a refused change reached a record")
 
-    # The same change by a `write` member publishes directly on B's stream.
-    pub.act(action="grant", database=pub.db, grantee=b.key, role="write", until_ms=write_until_ms)
+    # Short write so later proposal steps still hold submit once it ends.
+    short_write_ms = int(time.time() * 1000) + 20_000
+    pub.act(action="grant", database=pub.db, grantee=b.key, role="write", until_ms=short_write_ms)
     kit.wait("B to hold its write grant", lambda: role_of(b) == "write")
     current = {"type": "revision", "revision": b.row("k1")["revision"]}
     mid = str(uuid.uuid4())
@@ -106,6 +113,7 @@ def prove_record_rule(pub, a, b, members, kit, relay, write_until_ms):
     require(sent == before[b.name] + 1, f"B's stream on the relay is at {sent}, expected {before[b.name] + 1}")
     own_replace(a, members, kit, "a2", "a-replace-k1-again")
     kit.converge(members, "k1", "a2", a.key, a.key)
+    kit.wait("B's write grant to end so later steps hold submit", lambda: role_of(b) == "submit")
     print(f"5. at the write call, B's own device refused its change of A's record {NOT_CREATOR}, and A's a stale change "
           f"{STATE}: {messages!r}. Nothing of them was signed or sent: B's stream on the relay stayed at "
           f"{before[b.name]} and the owner signed no decline ({declined} before and after). A's own changes "

@@ -89,7 +89,9 @@ pub(crate) async fn blob_drop(
     let _blob_guard = state.blob_lock.lock().await;
     let grants = state.grants.lock().await;
     gate::admit(&grants, &db, &verified.node_key, Operation::BlobDrop)?;
-    let fence_members = grants.grants(&db).is_some_and(|state| state.has_writer());
+    let fence_members = grants
+        .grants(&db)
+        .is_some_and(mutation_log::GrantState::has_writer);
     let read = |at: &StreamPosition| {
         state
             .store

@@ -9,8 +9,8 @@
 //! 1. The publisher's direct entry, as the relay returned it, is accepted (the control).
 //! 2. The same entry with one character of its signature changed is refused: signature.
 //! 3. The same entry with a made-up signature is refused: signature.
-//! 4. A direct entry signed by another node key is refused: only the publisher signs those.
-//! 5. A proposal that cites no grant is refused: it needs a submit or write grant.
+//! 4. A direct entry signed by another node key is refused: it needs a cited write grant.
+//! 5. A proposal that cites no grant is refused: it needs a submit grant.
 
 use mutation_log::{
     author_data, data_record, entry_hash, evaluate, AcceptContext, AcceptOutcome, AcceptedMeta,
@@ -69,7 +69,7 @@ pub fn prove(birth: &SignedEntry, first: &SignedEntry) -> Result<(), String> {
     for (stream, want) in [
         (
             StreamKind::Direct,
-            "only the publisher signs direct entries",
+            "a direct entry requires a cited write grant",
         ),
         (StreamKind::Proposal, "proposal requires a submit grant"),
     ] {
