@@ -635,213 +635,6 @@
       ],
       "type": "object"
     },
-    "AsyncOpResultFile": {
-      "description": "Persisted result file for `<home>/log-sync/<id>/{snapshot-result,reclaim-result}`.\nFlattens `report` alongside `request` so existing JSON layout stays identical.",
-      "properties": {
-        "capture_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "files": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "request": {
-          "type": "string"
-        },
-        "snapshot_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "snapshot_seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "streams": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "upload_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "uploaded_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "uploaded_files": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "request",
-        "snapshot_seq",
-        "files",
-        "snapshot_bytes",
-        "uploaded_files",
-        "uploaded_bytes",
-        "streams",
-        "capture_ms",
-        "upload_ms"
-      ],
-      "type": "object"
-    },
-    "AsyncOpResultFile2": {
-      "description": "Persisted result file for `<home>/log-sync/<id>/{snapshot-result,reclaim-result}`.\nFlattens `report` alongside `request` so existing JSON layout stays identical.",
-      "properties": {
-        "cloud_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "cloud_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "dropped_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "entries": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "entry_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "manifest_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "message": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "missing_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "named_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "named_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "released_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "request": {
-          "type": "string"
-        },
-        "snapshot_blob_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "snapshot_blobs": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "snapshot_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "snapshot_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "snapshot_seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "swept_at_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "request"
-      ],
-      "type": "object"
-    },
     "AuthorClockRow": {
       "additionalProperties": false,
       "description": "Monotonic author clock row stored under `metadata/author_clock:<stream>`.",
@@ -2069,6 +1862,153 @@
       ],
       "type": "object"
     },
+    "ReclaimResultFile": {
+      "description": "Persisted result file at `<home>/log-sync/<id>/reclaim-result`.",
+      "properties": {
+        "cloud_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cloud_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "dropped_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "entries": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "entry_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "manifest_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "named_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "named_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "released_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "request": {
+          "type": "string"
+        },
+        "snapshot_blob_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "snapshot_blobs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "snapshot_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "snapshot_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "snapshot_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "swept_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "type": "object"
+    },
     "RecordDeleteLedgerRow": {
       "description": "Delete ledger entry stored under `records/dl:<schema>:<key>`.",
       "properties": {
@@ -2561,6 +2501,66 @@
         }
       },
       "required": [
+        "snapshot_seq",
+        "files",
+        "snapshot_bytes",
+        "uploaded_files",
+        "uploaded_bytes",
+        "streams",
+        "capture_ms",
+        "upload_ms"
+      ],
+      "type": "object"
+    },
+    "SnapshotResultFile": {
+      "description": "Persisted result file at `<home>/log-sync/<id>/snapshot-result`.",
+      "properties": {
+        "capture_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "request": {
+          "type": "string"
+        },
+        "snapshot_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "streams": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "upload_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uploaded_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uploaded_files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "request",
         "snapshot_seq",
         "files",
         "snapshot_bytes",
