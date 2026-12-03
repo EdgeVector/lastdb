@@ -44,7 +44,7 @@ const BAD: &str = "a sealed entry holds a body that is not an accepted write";
 /// Read a canonical body.
 pub(crate) fn parse(bytes: &[u8]) -> Result<AcceptedBody, String> {
     let body: AcceptedBody = serde_json::from_slice(bytes).map_err(|_| BAD.to_owned())?;
-    if body.version != 1 || body.mutation_id.is_empty() {
+    if body.version != disk_format::versions::ACCEPTED_BODY_VERSION || body.mutation_id.is_empty() {
         return Err(BAD.into());
     }
     Ok(body)

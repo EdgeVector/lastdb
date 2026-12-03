@@ -20,12 +20,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use fold_db::storage::disk_pack::{store_is_released, CAS_DIR, NODE_MARKER, RUN_DIR};
+use fold_db::storage::disk_pack::store_is_released;
 
 /// The file in the staging folder that says the move into the store began.
-const MOVING: &str = "moving";
+const MOVING: &str = disk_format::layout::RESTORE_MOVING_FILE;
 /// What the snapshot replaces. Everything else in the store's folder stays where it is.
-const PIECES: [&str; 3] = [NODE_MARKER, RUN_DIR, CAS_DIR];
+const PIECES: [&str; 3] = disk_format::layout::SNAPSHOT_PIECES;
 
 /// How long a start waits for the stores it closed to let go of their files.
 const RELEASE: Duration = Duration::from_secs(30);

@@ -229,12 +229,12 @@ pub(in crate::storage) mod cas_delete {
     use laststore::disk_run::home::CheckpointSpec;
     use serde::{Deserialize, Serialize};
 
-    const MAX_CAS_DELETE_CHECKPOINT_BYTES: usize = 8 << 20;
+    const MAX_CAS_DELETE_CHECKPOINT_BYTES: usize = disk_format::binary::CAS_DELETE_MAX_BYTES;
 
     pub(in crate::storage::disk_pack) const CAS_DELETE_CHECKPOINT: CheckpointSpec =
         CheckpointSpec {
-            file_name: "CAS_DELETE",
-            magic: b"LDRCAS1\0",
+            file_name: disk_format::binary::CAS_DELETE_FILE,
+            magic: disk_format::binary::CAS_DELETE_MAGIC,
             max_bytes: MAX_CAS_DELETE_CHECKPOINT_BYTES,
         };
 

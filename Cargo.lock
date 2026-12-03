@@ -591,6 +591,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "disk_format"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -689,6 +696,7 @@ dependencies = [
  "base64",
  "chrono",
  "cloud_backup_protocol",
+ "disk_format",
  "ed25519-dalek",
  "hkdf",
  "lastdb_model",
@@ -1347,6 +1355,7 @@ name = "lastdb_model"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "disk_format",
  "hmac",
  "schema_types",
  "serde",
@@ -1365,6 +1374,7 @@ dependencies = [
  "chrono",
  "clap",
  "cloud_backup_protocol",
+ "disk_format",
  "fold_db",
  "futures",
  "hkdf",
@@ -1399,6 +1409,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "crc32fast",
+ "disk_format",
  "hkdf",
  "libc",
  "rustix",
@@ -2199,6 +2210,7 @@ name = "schema_types"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "disk_format",
  "json-canon",
  "serde",
  "serde_json",

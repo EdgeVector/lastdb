@@ -4,7 +4,7 @@ use std::fmt;
 use std::io::{self, IsTerminal};
 use std::path::Path;
 
-pub const LAST_BOOT_ERROR_FILE: &str = "last_boot_error.txt";
+pub const LAST_BOOT_ERROR_FILE: &str = disk_format::layout::LAST_BOOT_ERROR_FILE;
 
 pub(super) fn emit_fresh_recovery_phrase(mnemonic: &str) {
     let suppress = std::env::var_os("CI").is_some()
@@ -28,7 +28,7 @@ pub struct HomeLock {
     _file: std::fs::File,
 }
 
-const HOME_LOCK_FILE: &str = "lastdbd.lock";
+const HOME_LOCK_FILE: &str = disk_format::layout::HOME_LOCK_FILE;
 
 /// Verify the existing home format (read-only), ensure `home` exists with private permissions
 /// (`0700`), and acquire an exclusive non-blocking lock on `<home>/lastdbd.lock` before any boot
@@ -45,11 +45,13 @@ pub fn lock_home(home: &Path) -> Result<HomeLock, String> {
             .create(true)
             .read(true)
             .write(true)
-            .mode(0o600)
+            .mode(disk_format::layout::PRIVATE_FILE_MODE)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&lock_path)
             .map_err(|e| format!("failed to open {}: {e}", lock_path.display()))?;
-        let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
+        let _ = f.set_permissions(std::fs::Permissions::from_mode(
+            disk_format::layout::PRIVATE_FILE_MODE,
+        ));
         f
     };
     #[cfg(not(unix))]

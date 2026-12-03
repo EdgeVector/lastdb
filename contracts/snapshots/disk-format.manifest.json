@@ -1,0 +1,457 @@
+{
+  "binary_formats": {
+    "authenticated_checkpoints": {
+      "cas_delete": {
+        "file": "CAS_DELETE",
+        "magic": {
+          "hex": "4c44524341533100",
+          "utf8": "LDRCAS1\u0000"
+        },
+        "max_bytes": 8388608
+      },
+      "node_cleanup": {
+        "file": "NODE_CLEANUP",
+        "magic": {
+          "hex": "4c4452434c4e3100",
+          "utf8": "LDRCLN1\u0000"
+        },
+        "max_bytes": 16384
+      }
+    },
+    "commit_log": {
+      "dir": "commit-log",
+      "file_bytes": 16777216,
+      "max_files": 4096,
+      "max_payload": 33554432,
+      "suffix": ".log"
+    },
+    "current_manifest": {
+      "file": "CURRENT",
+      "magic": {
+        "hex": "4c44524355523200",
+        "utf8": "LDRCUR2\u0000"
+      },
+      "max_bytes": 67108864,
+      "max_level_runs": 4096,
+      "max_levels": 32,
+      "runs_dir": "runs"
+    },
+    "encrypted_frame": {
+      "flag_zstd": 1,
+      "header_size": 48,
+      "len_bytes": 8,
+      "magic": {
+        "hex": "4c534631",
+        "utf8": "LSF1"
+      },
+      "max_decompressed_bytes": 67108864,
+      "min_encoded_len": 64,
+      "tag_size": 16,
+      "version": 2
+    },
+    "run_file": {
+      "block_bytes": 16384,
+      "bloom_bits_per_key": 10,
+      "bloom_probes": 7,
+      "footer_bytes": 64,
+      "footer_magic": {
+        "hex": "4c4452554e010000",
+        "utf8": "LDRUN\u0001\u0000\u0000"
+      },
+      "footer_version": 1,
+      "index_bytes": 16384,
+      "index_counter_base": 4611686018427387904,
+      "max_filter_bytes": 67108864,
+      "max_index_entries": 16777216,
+      "max_key_bytes": 65536,
+      "max_top_bytes": 67108864,
+      "max_value_bytes": 33554432,
+      "suffix": ".ldrun",
+      "top_counter": 9223372036854775808
+    },
+    "run_home_descriptor": {
+      "bytes": 64,
+      "file": "laststore-run-home-v2",
+      "magic": {
+        "hex": "4c4452484f4d4534",
+        "utf8": "LDRHOME4"
+      },
+      "version": 1
+    }
+  },
+  "crypto_domains": {
+    "aead_and_proof": {
+      "content_key_proof_key": {
+        "hex": "5f5f636f6e74656e745f6b65795f70726f6f665f7631",
+        "utf8": "__content_key_proof_v1"
+      },
+      "content_key_proof_value": {
+        "hex": "6c61737464622d636f6e74656e742d6b65792d70726f6f662d7631",
+        "utf8": "lastdb-content-key-proof-v1"
+      },
+      "local_file_refs_aad": {
+        "hex": "6c61737464622d6c6f63616c2d66696c652d726566732d7631",
+        "utf8": "lastdb-local-file-refs-v1"
+      }
+    },
+    "hash_and_wire_tags": {
+      "alternate_cursor_prefix": "ak2:",
+      "alternate_key_domain": {
+        "hex": "6c61737464623a616c7465726e6174652d6b65793a7631",
+        "utf8": "lastdb:alternate-key:v1"
+      },
+      "alternate_key_work_id": "48wzG0d8ZbXFyeaajru1tsIeSjp9km2J7hbtlfEwi5g",
+      "key_comparison_prefix": "kc1:",
+      "key_comparison_tag": "lastdb-key-comparison-v2",
+      "portable_schema_def_domain": {
+        "hex": "6c61737464623a706f727461626c652d736368656d612d646566696e6974696f6e3a763100",
+        "utf8": "lastdb:portable-schema-definition:v1\u0000"
+      },
+      "query_cursor_prefix": "qc1:",
+      "record_revision_domain": {
+        "hex": "6c61737464622d7265636f72642d7265766973696f6e2d763200",
+        "utf8": "lastdb-record-revision-v2\u0000"
+      },
+      "record_space_domain": {
+        "hex": "6c61737464623a7265636f72642d73706163653a7631",
+        "utf8": "lastdb:record-space:v1"
+      },
+      "replay_schema_drop_domain": {
+        "hex": "6c61737464622d706572736f6e616c2d736368656d612d64726f702d7631",
+        "utf8": "lastdb-personal-schema-drop-v1"
+      },
+      "replay_schema_replace_domain": {
+        "hex": "6c61737464622d706572736f6e616c2d736368656d612d7265706c6163652d7631",
+        "utf8": "lastdb-personal-schema-replace-v1"
+      },
+      "schema_identity_domain": {
+        "hex": "6c61737464623a7265636f72642d736368656d613a763100",
+        "utf8": "lastdb:record-schema:v1\u0000"
+      },
+      "share_contact_domain": {
+        "hex": "6c61737464623a73686172652d636f6e746163743a7631",
+        "utf8": "lastdb:share-contact:v1"
+      },
+      "share_contact_prefix": "lastdb-share-contact-v1.",
+      "share_link_prefix": "lastdb-read-v1."
+    },
+    "kdf": {
+      "cas_key_label": {
+        "hex": "6c61737464622f72756e2d686f6d652f76322f636173",
+        "utf8": "lastdb/run-home/v2/cas"
+      },
+      "content_key_info": {
+        "hex": "666f6c643a636f6e74656e742d6b6579",
+        "utf8": "fold:content-key"
+      },
+      "content_key_salt": {
+        "hex": "666f6c643a6532653a7631",
+        "utf8": "fold:e2e:v1"
+      },
+      "field_blind_key_domain": {
+        "hex": "6c61737464622d6669656c642d626c696e642d6b65792d7631",
+        "utf8": "lastdb-field-blind-key-v1"
+      },
+      "file_dek_info_prefix": {
+        "hex": "66696c652d64656b00",
+        "utf8": "file-dek\u0000"
+      },
+      "file_dek_salt": {
+        "hex": "6c61737464622d66696c652d626c6f622d6163636f756e742d7632",
+        "utf8": "lastdb-file-blob-account-v2"
+      },
+      "file_nonce_info": {
+        "hex": "6165732d3235362d67636d2d6e6f6e6365",
+        "utf8": "aes-256-gcm-nonce"
+      },
+      "file_nonce_salt": {
+        "hex": "6c61737464622d66696c652d626c6f622d6163636f756e742d76323a6e6f6e6365",
+        "utf8": "lastdb-file-blob-account-v2:nonce"
+      },
+      "frame_key_info": {
+        "hex": "6c61737473746f72652f6672616d652f6165732d3235362d67636d2f7631",
+        "utf8": "laststore/frame/aes-256-gcm/v1"
+      },
+      "home_key_label": {
+        "hex": "6c61737464622f72756e2d686f6d652f7632",
+        "utf8": "lastdb/run-home/v2"
+      },
+      "keyed_salt_prefix": {
+        "hex": "6c61737464623a7368617265642d64617461626173653a76313a6b657965642d73616c743a",
+        "utf8": "lastdb:shared-database:v1:keyed-salt:"
+      },
+      "keyed_seed_prefix": {
+        "hex": "6c61737464623a7368617265642d64617461626173653a76313a6b657965642d736565643a",
+        "utf8": "lastdb:shared-database:v1:keyed-seed:"
+      },
+      "local_file_refs_key_info": {
+        "hex": "6c61737464622d6c6f63616c2d66696c652d726566732d7631",
+        "utf8": "lastdb-local-file-refs-v1"
+      },
+      "owned_birth_device_prefix": {
+        "hex": "6c61737464623a6f776e65642d64617461626173653a76313a62697274682d6465766963653a",
+        "utf8": "lastdb:owned-database:v1:birth-device:"
+      },
+      "owned_content_domain": {
+        "hex": "6c61737464623a6f776e65642d64617461626173653a636f6e74656e743a7631",
+        "utf8": "lastdb:owned-database:content:v1"
+      },
+      "owned_snapshot_device_prefix": {
+        "hex": "6c61737464623a6f776e65642d64617461626173653a76313a736e617073686f742d6465766963653a",
+        "utf8": "lastdb:owned-database:v1:snapshot-device:"
+      },
+      "personal_birth_device_info": {
+        "hex": "6c61737464623a706572736f6e616c2d64617461626173653a76313a62697274682d646576696365",
+        "utf8": "lastdb:personal-database:v1:birth-device"
+      },
+      "personal_birth_salt_info": {
+        "hex": "6c61737464623a706572736f6e616c2d64617461626173653a76313a62697274682d73616c74",
+        "utf8": "lastdb:personal-database:v1:birth-salt"
+      },
+      "personal_db_key_info": {
+        "hex": "6c61737464623a706572736f6e616c2d64617461626173653a76313a64617461626173652d6b6579",
+        "utf8": "lastdb:personal-database:v1:database-key"
+      },
+      "proposal_owner_seal_domain": {
+        "hex": "6c61737464623a70726f706f73616c2d6f776e65722d7365616c3a7631",
+        "utf8": "lastdb:proposal-owner-seal:v1"
+      },
+      "share_recipient_x25519_info": {
+        "hex": "6c61737464623a73686172652d726563697069656e742d7832353531393a7631",
+        "utf8": "lastdb:share-recipient-x25519:v1"
+      },
+      "storage_hash_prefix": {
+        "hex": "686b7c763100",
+        "utf8": "hk|v1\u0000"
+      }
+    }
+  },
+  "generated_by": "Generated from the disk_format crate by `cargo run -p disk_format --features schema --bin disk-format-manifest`. Do not edit: change the definitions under `contracts/disk_format`.",
+  "kv": {
+    "collections": {
+      "disk_cas": [
+        "cas_blobs"
+      ],
+      "disk_run": [
+        "records",
+        "metadata",
+        "schemas",
+        "schema_states",
+        "accepted_entries",
+        "accepted_state"
+      ],
+      "disk_run_legacy_cleared": [
+        "accepted_ids",
+        "accepted_id_order"
+      ],
+      "namespace_routing": {
+        "main": "records"
+      },
+      "reserved_rejected": "__native_home"
+    },
+    "escaping": {
+      "b64_key_prefix": "b64:",
+      "field_key_esc_byte": 1,
+      "field_key_sep_byte": 0,
+      "typed_key_text_end_byte": 1,
+      "typed_key_text_escape_byte": 2
+    },
+    "prefixes": {
+      "accepted_state": {
+        "state_key": "state"
+      },
+      "cas_blobs": {
+        "record_file": "fb:"
+      },
+      "metadata": {
+        "author_clock": "mutation_author_clock:",
+        "changes": "changes:",
+        "local_author_key": "portable-local-author",
+        "replay_chain": "signed-replay-chain:",
+        "replay_created": "signed-replay-created:",
+        "replay_delete_winner": "signed-replay-delete-winner:",
+        "replay_drop": "signed-replay-drop:",
+        "replay_drop_winner": "signed-replay-drop-winner:",
+        "replay_fields": "signed-replay-fields:",
+        "replay_file_winner": "signed-replay-file-winner:",
+        "replay_head": "signed-replay-head:",
+        "replay_inline_winner": "signed-replay-inline-winner:",
+        "replay_receipt": "signed-replay-receipt:",
+        "replay_winner": "signed-replay-winner:",
+        "retired_prefixes": [
+          "portable-entry:",
+          "portable-inbox:",
+          "portable-inbox-index:",
+          "portable-progress:",
+          "portable-schema:",
+          "portable-schema-versions:",
+          "portable-replay-state",
+          "portable-restore-owner",
+          "portable-last-applied-peer",
+          "native-shared-schema-scope"
+        ],
+        "signed_log": "signed-log:",
+        "signed_log_max_key_bytes": 512
+      },
+      "records": {
+        "alternate_entry": "ak:",
+        "applied_delete_family": "ad",
+        "delete_audit_family": "dellog",
+        "families": [
+          "rk",
+          "ak",
+          "ad",
+          "fi",
+          "dellog"
+        ],
+        "inline_file_family": "fi",
+        "key_format_key": "layout:keys",
+        "record": "rk:",
+        "retired_prefixes": [
+          "ade:"
+        ]
+      },
+      "schema_states": {
+        "catalog_scan_start_hex": "01",
+        "retention_age": {
+          "hex": "00726574656e74696f6e5f61676500",
+          "utf8": "\u0000retention_age\u0000"
+        },
+        "retention_age_latest": {
+          "hex": "00726574656e74696f6e5f6167655f6c617465737400",
+          "utf8": "\u0000retention_age_latest\u0000"
+        },
+        "retention_hash_partition": {
+          "hex": "00726574656e74696f6e5f686173685f706172746974696f6e00",
+          "utf8": "\u0000retention_hash_partition\u0000"
+        },
+        "retention_policy": {
+          "hex": "00726574656e74696f6e5f706f6c69637900",
+          "utf8": "\u0000retention_policy\u0000"
+        }
+      }
+    }
+  },
+  "layout": {
+    "database_data_entries": {
+      "accepted_files_dir": "accepted-files",
+      "cas_dir": "disk-cas",
+      "creation_intent": "laststore-run-initializing",
+      "legacy_local_file_refs_file": "local-file-refs.json",
+      "local_dir": "local",
+      "local_file_refs_file": "local-file-refs.enc",
+      "lock_file": "LOCK",
+      "node_marker": "laststore-pack-node-v1",
+      "prearm_ready": ".signed-initial-snapshot",
+      "prearm_source_frontier": "source-frontier",
+      "prearm_staging": ".signed-initial-snapshot-staging",
+      "run_dir": "disk-run",
+      "staged_node_marker": ".laststore-pack-node-v1.tmp"
+    },
+    "home_entries": {
+      "app_grants": "app-grants.json",
+      "cloud_credentials": "cloud-credentials.json",
+      "database_data_dir": "data",
+      "database_restore_dir": "data.restore",
+      "databases_dir": "databases",
+      "developer_api_key": "developer-api-key",
+      "device_id_file": "device-id",
+      "home_lock": "lastdbd.lock",
+      "identity_key": "identity.key",
+      "last_boot_error": "last_boot_error.txt",
+      "log_sync_dir": "log-sync",
+      "log_sync_wake_file": "wake",
+      "metadata_never_index": ".metadata_never_index",
+      "ops_history_dir": "ops-history",
+      "registry_file": "registry.json",
+      "restore_moving_file": "moving",
+      "shutdown_flush_ready": ".shutdown_flush_ready",
+      "telemetry_opt_in": "telemetry-opt-in",
+      "upgrade_dir": "upgrade"
+    },
+    "modes": {
+      "dir_octal": "0o700",
+      "private_file_octal": "0o600"
+    },
+    "retired_paths": [
+      "disk-private",
+      "accepted-v1",
+      "received-databases"
+    ],
+    "snapshot_whitelist": {
+      "excluded_paths": [
+        "disk-run/LOCK",
+        "disk-cas/LOCK",
+        "disk-run/commit-log/",
+        "disk-run/accepted-files/",
+        "disk-run/CAS_DELETE",
+        "disk-run/NODE_CLEANUP",
+        "local-file-refs.enc",
+        "local/"
+      ],
+      "pieces": [
+        "laststore-pack-node-v1",
+        "disk-run",
+        "disk-cas"
+      ],
+      "required_files": [
+        "laststore-pack-node-v1",
+        "disk-run/laststore-run-home-v2",
+        "disk-run/CURRENT",
+        "disk-cas/laststore-run-home-v2",
+        "disk-cas/CURRENT"
+      ],
+      "run_file_pattern": "(disk-run|disk-cas)/runs/<canonical-lowercase-uuid>.ldrun",
+      "run_roots": [
+        "disk-run",
+        "disk-cas"
+      ]
+    }
+  },
+  "manifest_version": 1,
+  "schemas": {},
+  "versions": {
+    "accepted_body_version": 1,
+    "app_grants_version": 1,
+    "caps": {
+      "changes_keep": 250000,
+      "max_alternate_entries": 4096,
+      "max_inline_file_bytes": 65536,
+      "max_inline_label_bytes": 255,
+      "max_inline_stored_bytes": 91480,
+      "max_record_bytes": 65536,
+      "max_record_file_bytes": 33554403,
+      "replay_record_headroom_bytes": 1024
+    },
+    "cas_delete_intent_version": 1,
+    "envelope": {
+      "at_rest_enc_binary_prefix": "ENB:",
+      "min_size": 29,
+      "nonce_size": 12,
+      "overhead": 29,
+      "tag_size": 16,
+      "version": 1
+    },
+    "home_format": 16,
+    "identity_hash_algo_version": 4,
+    "key_format_value": {
+      "hex": "74797065642d72616e676573",
+      "utf8": "typed-ranges"
+    },
+    "local_file_refs_version": 1,
+    "node_cleanup_version": 1,
+    "record_node_bytes": {
+      "hex": "666f726d61743d31360a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
+      "utf8": "format=16\nhome=disk-run\ncas=disk-cas\n"
+    },
+    "record_profile": 14,
+    "record_value_version": 3,
+    "registry_format": 2,
+    "retired_shared_node_bytes": {
+      "hex": "666f726d61743d31350a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a73636f70653d7368617265640a",
+      "utf8": "format=15\nhome=disk-run\ncas=disk-cas\nscope=shared\n"
+    },
+    "shutdown_flush_ready_version": 1,
+    "spool_state_version": 2
+  }
+}

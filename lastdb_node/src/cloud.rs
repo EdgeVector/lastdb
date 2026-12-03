@@ -19,8 +19,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-pub const CLOUD_CREDENTIALS_FILE: &str = "cloud-credentials.json";
-pub const DEVELOPER_API_KEY_FILE: &str = "developer-api-key";
+pub const CLOUD_CREDENTIALS_FILE: &str = disk_format::layout::CLOUD_CREDENTIALS_FILE;
+pub const DEVELOPER_API_KEY_FILE: &str = disk_format::layout::DEVELOPER_API_KEY_FILE;
 pub const PAYMENT_REQUIRED_MESSAGE: &str =
     "active paid cloud subscription required — run 'lastdb cloud payment checkout' first";
 

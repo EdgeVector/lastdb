@@ -19,6 +19,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 # Storage
+disk_format = { workspace = true }
 laststore = { workspace = true }
 cloud_backup_protocol = { path = "../../../cloud_backup_protocol" }
 

@@ -46,9 +46,9 @@ pub fn text_of(value: &Value) -> Option<String> {
 }
 
 /// Ends a text part. It sorts below every character of a text.
-pub const TEXT_END: char = '\u{1}';
+pub const TEXT_END: char = disk_format::kv::TYPED_KEY_TEXT_END;
 /// Written before a [`TEXT_END`] or a [`TEXT_ESCAPE`] inside a text part.
-pub const TEXT_ESCAPE: char = '\u{2}';
+pub const TEXT_ESCAPE: char = disk_format::kv::TYPED_KEY_TEXT_ESCAPE;
 
 const TEXT: FieldRangeProfile = FieldRangeProfile::TypedV1 {
     scalar: RangeStorageProfile::StringUtf8V1,

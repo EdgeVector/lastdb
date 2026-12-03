@@ -15,14 +15,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub(super) const CURRENT: &str = "CURRENT";
+pub(super) const CURRENT: &str = disk_format::binary::CURRENT_FILE;
 /// Directory name of the immutable run files.
-pub const RUNS: &str = "runs";
-pub(super) const MAX_LEVELS: usize = 32;
-const MAX_LEVEL_RUNS: usize = 4096;
-const MAX_CURRENT_BYTES: usize = 64 << 20;
+pub const RUNS: &str = disk_format::binary::RUNS_DIR;
+pub(super) const MAX_LEVELS: usize = disk_format::binary::MAX_LEVELS;
+const MAX_LEVEL_RUNS: usize = disk_format::binary::MAX_LEVEL_RUNS;
+const MAX_CURRENT_BYTES: usize = disk_format::binary::MAX_CURRENT_BYTES;
 const ARC_HDR: usize = 2 * size_of::<usize>();
-const MAGIC: &[u8; 8] = b"LDRCUR2\0";
+const MAGIC: &[u8; 8] = disk_format::binary::CURRENT_MAGIC;
 
 #[derive(Debug)]
 pub(super) struct RunFile {

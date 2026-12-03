@@ -11,6 +11,7 @@ description = "LastDB data models: records, field keys, schemas, keys and mutati
 # enforces this list and the source markers. Core (`fold_db`) owns behavior.
 [dependencies]
 base64.workspace = true
+disk_format = { workspace = true }
 hmac = { workspace = true }
 schema_types = { workspace = true }
 serde = { workspace = true }

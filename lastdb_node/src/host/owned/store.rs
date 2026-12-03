@@ -14,7 +14,7 @@ use crate::host::databases;
 use crate::share_link::OpenedLink;
 
 /// Domain for owned-database content keys (including the default database).
-const OWNED_CONTENT_DOMAIN: &[u8] = b"lastdb:owned-database:content:v1";
+const OWNED_CONTENT_DOMAIN: &[u8] = disk_format::crypto::OWNED_CONTENT_DOMAIN;
 
 /// Inputs for [`Tables::create`] besides the home, signer, and birth mint.
 pub(crate) struct CreateArgs<'a> {

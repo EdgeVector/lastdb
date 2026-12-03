@@ -17,9 +17,9 @@ use zeroize::Zeroizing;
 
 /// The seed is uniformly random, so HKDF takes no salt. Each key has its own
 /// `info`, which keeps every derived key apart.
-const DATABASE_KEY_INFO: &[u8] = b"lastdb:personal-database:v1:database-key";
-const BIRTH_SALT_INFO: &[u8] = b"lastdb:personal-database:v1:birth-salt";
-const BIRTH_DEVICE_INFO: &[u8] = b"lastdb:personal-database:v1:birth-device";
+const DATABASE_KEY_INFO: &[u8] = disk_format::crypto::PERSONAL_DB_KEY_INFO;
+const BIRTH_SALT_INFO: &[u8] = disk_format::crypto::PERSONAL_BIRTH_SALT_INFO;
+const BIRTH_DEVICE_INFO: &[u8] = disk_format::crypto::PERSONAL_BIRTH_DEVICE_INFO;
 
 fn derive(seed: &[u8; 32], info: &[u8]) -> Zeroizing<[u8; 32]> {
     let mut out = Zeroizing::new([0u8; 32]);

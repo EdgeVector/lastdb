@@ -155,7 +155,7 @@ jobs:
           git checkout -- lastdb_node/src/exec/app_api/read.rs
           python3 scripts/operations/upgrade_format_proof.py bump
           build "bench-$GITHUB_SHA-format" next-format
-          git checkout -- fold_db/crates/core/src/storage/format.rs lastdb_node/src/host/owned/registry.rs
+          git checkout -- contracts/disk_format/src/versions.rs
       - name: The upgrade rolls back from the build that refuses the reads and keeps the one that serves them
         run: |
           set -euo pipefail

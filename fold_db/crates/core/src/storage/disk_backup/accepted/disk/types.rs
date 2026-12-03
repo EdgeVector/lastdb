@@ -37,7 +37,8 @@ pub(in crate::storage::disk_backup::accepted) struct State {
     pub(in crate::storage::disk_backup::accepted) upload: Option<Checkpoint>,
 }
 
-pub(in crate::storage::disk_backup::accepted) const STATE_VERSION: u16 = 2;
+pub(in crate::storage::disk_backup::accepted) const STATE_VERSION: u16 =
+    disk_format::versions::SPOOL_STATE_VERSION;
 
 /// What an entry record says about its write, before the signed bytes.
 /// Unknown fields from older builds (`mutation_id`, `plaintext_sha256`) are ignored on read.

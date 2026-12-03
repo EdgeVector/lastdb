@@ -11,9 +11,9 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use zeroize::Zeroizing;
 
-const CATALOG_FILE: &str = "local-file-refs.enc";
-const LEGACY_CATALOG_FILE: &str = "local-file-refs.json";
-const CATALOG_AAD: &[u8] = b"lastdb-local-file-refs-v1";
+const CATALOG_FILE: &str = disk_format::layout::LOCAL_FILE_REFS_FILE;
+const LEGACY_CATALOG_FILE: &str = disk_format::layout::LEGACY_LOCAL_FILE_REFS_FILE;
+const CATALOG_AAD: &[u8] = disk_format::crypto::LOCAL_FILE_REFS_AAD;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,7 +44,7 @@ pub(super) struct Catalog {
 fn parse_catalog(bytes: &[u8]) -> StorageResult<Catalog> {
     let catalog: Catalog = serde_json::from_slice(bytes)
         .map_err(|e| invalid(format!("local file reference catalog unreadable: {e}")))?;
-    (catalog.version == 1)
+    (catalog.version == disk_format::versions::LOCAL_FILE_REFS_VERSION)
         .then_some(catalog)
         .ok_or_else(|| invalid("unsupported catalog version"))
 }
@@ -74,7 +74,7 @@ pub(super) fn load_catalog(node: &Path, key: &[u8; 32]) -> StorageResult<(Catalo
     }
     Ok((
         Catalog {
-            version: 1,
+            version: disk_format::versions::LOCAL_FILE_REFS_VERSION,
             files: BTreeMap::new(),
         },
         false,

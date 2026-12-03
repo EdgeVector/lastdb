@@ -13,17 +13,17 @@ use crate::{Error, Result};
 use codec::bloom;
 use uuid::Uuid;
 
-pub(crate) const RUN_SUFFIX: &str = ".ldrun";
+pub(crate) const RUN_SUFFIX: &str = disk_format::binary::RUN_SUFFIX;
 
 /// Largest stored key. Larger keys are refused at write time.
-pub const MAX_RUN_KEY_BYTES: usize = 64 * 1024;
+pub const MAX_RUN_KEY_BYTES: usize = disk_format::binary::MAX_RUN_KEY_BYTES;
 /// Largest stored value payload in a single run record.
-pub const MAX_RUN_VALUE_BYTES: usize = crate::frame::MAX_DECOMPRESSED_FRAME_BYTES / 2;
+pub const MAX_RUN_VALUE_BYTES: usize = disk_format::binary::MAX_RUN_VALUE_BYTES;
 
-pub(crate) const MAX_TOP_BYTES: usize = crate::frame::MAX_DECOMPRESSED_FRAME_BYTES;
-pub(crate) const MAX_INDEX_ENTRIES: usize = 1 << 24;
-pub(crate) const INDEX_COUNTER_BASE: u64 = 1 << 62;
-pub(crate) const TOP_COUNTER: u64 = 1 << 63;
+pub(crate) const MAX_TOP_BYTES: usize = disk_format::binary::MAX_TOP_BYTES;
+pub(crate) const MAX_INDEX_ENTRIES: usize = disk_format::binary::MAX_INDEX_ENTRIES;
+pub(crate) const INDEX_COUNTER_BASE: u64 = disk_format::binary::RUN_INDEX_COUNTER_BASE;
+pub(crate) const TOP_COUNTER: u64 = disk_format::binary::RUN_TOP_COUNTER;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Found {
@@ -116,9 +116,9 @@ pub(crate) mod footer {
     use crate::{Error, Result};
     use uuid::Uuid;
 
-    const MAGIC: [u8; 8] = *b"LDRUN\x01\0\0";
-    const VERSION: u32 = 1;
-    pub(crate) const FOOTER_BYTES: usize = 64;
+    const MAGIC: [u8; 8] = disk_format::binary::RUN_FOOTER_MAGIC;
+    const VERSION: u32 = disk_format::binary::RUN_FOOTER_VERSION;
+    pub(crate) const FOOTER_BYTES: usize = disk_format::binary::RUN_FOOTER_BYTES;
     pub(crate) type Span = (u64, u32, u64);
 
     fn try_vec<T>(count: usize) -> Result<Vec<T>> {

@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{Entry, OwnedError, ReadKey};
 
-pub(super) const FORMAT: u32 = 2;
-const REGISTRY_DIR: &str = "databases";
-const REGISTRY_FILE: &str = "registry.json";
+pub(super) const FORMAT: u32 = disk_format::versions::REGISTRY_FORMAT;
+const REGISTRY_DIR: &str = disk_format::layout::DATABASES_DIR;
+const REGISTRY_FILE: &str = disk_format::layout::REGISTRY_FILE;
 const REGISTRY_LIMIT: usize = 1024 * 1024;
 
 /// One database of this node's registry. `default`: it is the one a request reaches when

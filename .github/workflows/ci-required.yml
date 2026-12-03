@@ -409,6 +409,53 @@ jobs:
             --owner-head-file "$RUNNER_TEMP/lastdb-owner-api.openapi.json" \
             --oasdiff "$RUNNER_TEMP/oasdiff/oasdiff" "${approved[@]}"
 
+  # The disk format manifest is generated from contracts/disk_format and
+  # checked for snapshot equality and unapproved breaking changes.
+  disk_format_contract:
+    name: LastDB disk format contract (generated)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install --profile minimal
+          rustup show active-toolchain
+      - name: Cache cargo and target (disk_format_contract)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: disk-format-contract
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Generate the disk format manifest from the crate
+        run: |
+          cargo run --locked --quiet -p disk_format --features schema \
+            --bin disk-format-manifest >"$RUNNER_TEMP/disk-format.manifest.json"
+      - name: Keep the generated manifest
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: disk-format-manifest-${{ github.run_id }}
+          path: ${{ runner.temp }}/disk-format.manifest.json
+          retention-days: 14
+      - name: Committed manifest matches generated one
+        run: |
+          if ! diff -u contracts/snapshots/disk-format.manifest.json "$RUNNER_TEMP/disk-format.manifest.json"; then
+            echo "::error::contracts/snapshots/disk-format.manifest.json is not what disk_format generates. Run: cargo run -p disk_format --features schema --bin disk-format-manifest > contracts/snapshots/disk-format.manifest.json (or take the artifact of this run)."
+            exit 1
+          fi
+      - name: Refuse unapproved breaking disk format changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+          BREAK_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'disk-format-break-approved') }}
+        run: |
+          approved=()
+          if [ "$BREAK_APPROVED" = "true" ]; then approved=(--break-approved); fi
+          python3 scripts/ci/disk_format_breaking.py --base "$BASE_SHA" \
+            --head-file "$RUNNER_TEMP/disk-format.manifest.json" "${approved[@]}"
+
   # Starts EdgeVector/people DEV sharing on people main against this LastDB
   # SHA (PR head, push SHA, or workflow_dispatch input). People keeps the
   # recipes and the DEV publisher secrets; this job only dispatches and waits.
@@ -446,6 +493,7 @@ jobs:
       - protocol_pin
       - relay_contract
       - lastdb_app_api_contract
+      - disk_format_contract
       - installed_app_gate
       - people_dev_sharing
     if: ${{ always() }}
@@ -459,7 +507,7 @@ jobs:
           echo "Required job results: $RESULTS"
           # Every non-test required job must succeed.
           # A skip is a failure.
-          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
+          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
             echo "A required job did not succeed"
             exit 1
           fi

@@ -14,11 +14,11 @@ use std::collections::BTreeMap;
 pub use crate::portable_mutation::record_replacement::RecordMetadata as RecordMeta;
 pub use crate::portable_mutation::Stamp as RecordStamp;
 
-pub const RECORD_VALUE_VERSION: u8 = 3;
-pub const MAX_RECORD_BYTES: usize = 64 * 1024;
-pub const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
-pub const MAX_INLINE_LABEL_BYTES: usize = 255;
-pub const MAX_INLINE_STORED_BYTES: usize = MAX_INLINE_FILE_BYTES.div_ceil(3) * 4 + 4096;
+pub const RECORD_VALUE_VERSION: u8 = disk_format::versions::RECORD_VALUE_VERSION;
+pub const MAX_RECORD_BYTES: usize = disk_format::versions::MAX_RECORD_BYTES;
+pub const MAX_INLINE_FILE_BYTES: usize = disk_format::versions::MAX_INLINE_FILE_BYTES;
+pub const MAX_INLINE_LABEL_BYTES: usize = disk_format::versions::MAX_INLINE_LABEL_BYTES;
+pub const MAX_INLINE_STORED_BYTES: usize = disk_format::versions::MAX_INLINE_STORED_BYTES;
 pub const RECORD_TOO_LARGE_HINT: &str = "A record holds every field of one key, and its \
     encoded value must fit the 64 KiB record cap. Store large bytes as the record's one file, \
     or write a list that grows as one record per entry in a HashRange schema \
@@ -115,7 +115,7 @@ impl Stamp {
     #[must_use]
     pub fn revision(&self) -> String {
         let mut hash = Sha256::new();
-        hash.update(b"lastdb-record-revision-v2\0");
+        hash.update(disk_format::crypto::RECORD_REVISION_DOMAIN);
         hash.update(self.authored_at_ms.to_be_bytes());
         hash.update(self.position.source_stream.as_str().as_bytes());
         hash.update(self.position.sequence.to_be_bytes());

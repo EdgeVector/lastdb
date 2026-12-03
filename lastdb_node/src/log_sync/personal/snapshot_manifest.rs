@@ -12,7 +12,7 @@ use std::io::{Read, Seek};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
-use fold_db::storage::disk_pack::{snapshot::DatabaseSnapshot, CAS_DIR, NODE_MARKER, RUN_DIR};
+use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
 pub(super) use relay_protocol::{
     SnapshotFileEntry as FileEntry, SnapshotManifest as Manifest, MANIFEST_LIMIT,
 };
@@ -59,39 +59,20 @@ fn validate_files(files: &[FileEntry]) -> Result<(), String> {
 fn validate_native_paths(files: &[FileEntry]) -> Result<(), String> {
     let mut paths = BTreeSet::new();
     for entry in files {
-        if !native_path(&entry.path) || !paths.insert(entry.path.as_str()) {
+        if !disk_format::layout::is_snapshot_native_path(&entry.path)
+            || !paths.insert(entry.path.as_str())
+        {
             return Err("a snapshot lists an unexpected or repeated file".into());
         }
     }
-    let complete = paths.contains(NODE_MARKER)
-        && [RUN_DIR, CAS_DIR].iter().all(|root| {
-            ["CURRENT", "laststore-run-home-v2"]
-                .iter()
-                .all(|file| paths.contains(format!("{root}/{file}").as_str()))
-        });
+    let complete = disk_format::layout::SNAPSHOT_REQUIRED_FILES
+        .iter()
+        .all(|required| paths.contains(required));
     if complete {
         Ok(())
     } else {
         Err("a snapshot lacks native database metadata".into())
     }
-}
-
-/// True for the node marker, the two manifests of a store and its run files.
-fn native_path(path: &str) -> bool {
-    if path == NODE_MARKER {
-        return true;
-    }
-    let Some((root, name)) = path.split_once('/') else {
-        return false;
-    };
-    if root != RUN_DIR && root != CAS_DIR {
-        return false;
-    }
-    matches!(name, "CURRENT" | "laststore-run-home-v2")
-        || name
-            .strip_prefix("runs/")
-            .and_then(|run| run.strip_suffix(".ldrun"))
-            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id))
 }
 
 /// Reserve a fresh destination for this restore. The folder of the database holds it, and a
@@ -100,23 +81,29 @@ pub(super) fn reserve_destination(destination: &Path) -> std::io::Result<()> {
     if let Some(folder) = destination.parent() {
         DirBuilder::new()
             .recursive(true)
-            .mode(0o700)
+            .mode(disk_format::layout::DIR_MODE)
             .create(folder)?;
     }
-    DirBuilder::new().mode(0o700).create(destination)
+    DirBuilder::new()
+        .mode(disk_format::layout::DIR_MODE)
+        .create(destination)
 }
 
 /// Make the store layout inside the reserved directory.
 pub(super) fn create_layout(destination: &Path) -> std::io::Result<()> {
-    for name in [RUN_DIR, CAS_DIR] {
+    for name in disk_format::layout::SNAPSHOT_RUN_ROOTS {
         let home = destination.join(name);
-        DirBuilder::new().mode(0o700).create(&home)?;
-        DirBuilder::new().mode(0o700).create(home.join("runs"))?;
+        DirBuilder::new()
+            .mode(disk_format::layout::DIR_MODE)
+            .create(&home)?;
+        DirBuilder::new()
+            .mode(disk_format::layout::DIR_MODE)
+            .create(home.join(disk_format::binary::RUNS_DIR))?;
         OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
-            .open(home.join("LOCK"))?
+            .mode(disk_format::layout::PRIVATE_FILE_MODE)
+            .open(home.join(disk_format::layout::LOCK_FILE))?
             .sync_all()?;
     }
     Ok(())
@@ -124,8 +111,8 @@ pub(super) fn create_layout(destination: &Path) -> std::io::Result<()> {
 
 /// Make the installed layout durable.
 pub(super) fn sync_layout(destination: &Path) -> std::io::Result<()> {
-    for name in [RUN_DIR, CAS_DIR] {
-        File::open(destination.join(name).join("runs"))?.sync_all()?;
+    for name in disk_format::layout::SNAPSHOT_RUN_ROOTS {
+        File::open(destination.join(name).join(disk_format::binary::RUNS_DIR))?.sync_all()?;
         File::open(destination.join(name))?.sync_all()?;
     }
     File::open(destination)?.sync_all()

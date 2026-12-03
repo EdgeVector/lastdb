@@ -13,9 +13,9 @@ use uuid::Uuid;
 use NativeCleanupPhase::*;
 
 const NODE_CLEANUP_CHECKPOINT: CheckpointSpec = CheckpointSpec {
-    file_name: "NODE_CLEANUP",
-    magic: b"LDRCLN1\0",
-    max_bytes: 16 * 1024,
+    file_name: disk_format::binary::NODE_CLEANUP_FILE,
+    magic: disk_format::binary::NODE_CLEANUP_MAGIC,
+    max_bytes: disk_format::binary::NODE_CLEANUP_MAX_BYTES,
 };
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
