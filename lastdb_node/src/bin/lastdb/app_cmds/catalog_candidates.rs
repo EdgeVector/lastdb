@@ -19,7 +19,7 @@ pub(super) fn resolve(
     installed: &BTreeMap<String, ManagedReceipt>,
 ) -> Result<Vec<Resolution>, String> {
     let mut scope = Scope::new(home, source)?;
-    scope.include(source.index.clone(), &scope.channel.clone(), true)?;
+    scope.include(source.index.as_deref(), &scope.channel.clone(), true)?;
     let mut searched = BTreeSet::new();
     loop {
         let mut missing = BTreeSet::new();
@@ -84,14 +84,17 @@ impl<'a> Scope<'a> {
     /// A verified immutable-release disagreement remains a hard error.
     fn include(
         &mut self,
-        index: Option<String>,
+        index: Option<&str>,
         channel: &str,
         required: bool,
     ) -> Result<Option<&'static str>, String> {
-        if !self.loaded.insert((index.clone(), channel.to_owned())) {
+        if !self
+            .loaded
+            .insert((index.map(str::to_owned), channel.to_owned()))
+        {
             return Ok(None);
         }
-        let location = match registry::IndexLocation::resolve(index.as_deref(), self.env) {
+        let location = match registry::IndexLocation::resolve(index, self.env) {
             Ok(location) => location,
             Err(error) if required => return Err(error),
             Err(_) => return Ok(Some("the saved source configuration is unsupported")),
@@ -104,8 +107,7 @@ impl<'a> Scope<'a> {
         {
             return Ok(Some("the saved source belongs to another environment"));
         }
-        let catalog = match load_catalog(self.home, Some(channel), index.as_deref(), self.env, None)
-        {
+        let catalog = match load_catalog(self.home, Some(channel), index, self.env, None) {
             Ok(catalog) => catalog,
             Err(error) if error.starts_with(registry::NO_LIST_PREFIX) => {
                 return Ok(Some("no eligible signed catalogue is available"))
@@ -121,12 +123,13 @@ impl<'a> Scope<'a> {
         let mut reason = None;
         if registry::IndexLocation::has_explicit_source(self.source.index.as_deref()) {
             if let Some(receipt) = receipt {
-                reason = self.include(self.source.index.clone(), &receipt.channel, false)?;
+                let source = self.source;
+                reason = self.include(source.index.as_deref(), &receipt.channel, false)?;
             }
         } else if let Some(receipt) = receipt {
             let retired = receipt.index.trim().starts_with("lastsecrets://");
             if !retired {
-                reason = self.include(Some(receipt.index.clone()), &receipt.channel, false)?;
+                reason = self.include(Some(&receipt.index), &receipt.channel, false)?;
             }
             // A broken unrelated private store must not hide a readable public
             // receipt source already loaded above.
@@ -135,15 +138,12 @@ impl<'a> Scope<'a> {
                 target,
                 &receipt.listing.publisher_account,
             );
-            let native = match native {
-                Ok(native) => native,
-                Err(_) => {
-                    self.unavailable.insert(
-                        app.to_owned(),
-                        "the saved owner-locator metadata could not be read".into(),
-                    );
-                    return Ok(());
-                }
+            let Ok(native) = native else {
+                self.unavailable.insert(
+                    app.to_owned(),
+                    "the saved owner-locator metadata could not be read".into(),
+                );
+                return Ok(());
             };
             if retired && native.is_none() {
                 self.unavailable.insert(
@@ -154,7 +154,7 @@ impl<'a> Scope<'a> {
             }
             if let Some(native) = native {
                 reason = self
-                    .include(Some(native), &receipt.channel, false)?
+                    .include(Some(&native), &receipt.channel, false)?
                     .or(reason);
             }
         } else {
@@ -162,7 +162,7 @@ impl<'a> Scope<'a> {
                 Ok(indexes) => {
                     for index in indexes {
                         reason = self
-                            .include(Some(index), &self.channel.clone(), false)?
+                            .include(Some(&index), &self.channel.clone(), false)?
                             .or(reason);
                     }
                 }
@@ -202,7 +202,7 @@ pub(super) fn revalidate(
             .clone()
             .unwrap_or_else(|| row.index.trim_end_matches(&suffix).to_owned());
         if scope
-            .include(Some(index), &row.entry.channel, false)?
+            .include(Some(&index), &row.entry.channel, false)?
             .is_some()
         {
             return Err(format!(
