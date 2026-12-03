@@ -26,7 +26,7 @@ const APP_SOCKET_WORKERS: usize = 4;
 /// file descriptor. Refusing at eight broke ordinary parallel reads.
 const APP_SOCKET_QUEUE: usize = 256;
 /// No file bytes cross the app API, so a larger body is refused.
-const APP_MAX_BODY_LEN: usize = 8 * 1024 * 1024;
+const APP_MAX_BODY_LEN: usize = lastdb_api::limits::APP_MAX_BODY_BYTES;
 const APP_BODY_TOO_LARGE: &str = "request body is larger than 8 MiB";
 
 const fn parse_budget(max_body: usize) -> usize {

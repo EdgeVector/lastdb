@@ -21,9 +21,9 @@ mod points;
 
 use points::Answer;
 
-const MAX_READS: usize = 64;
-const KEY_LIST_DEFAULT: usize = 100;
-const KEY_LIST_MAX: usize = 1000;
+const MAX_READS: usize = lastdb_api::limits::READS_PER_REQUEST;
+const KEY_LIST_DEFAULT: usize = lastdb_api::limits::READ_PAGE_DEFAULT;
+const KEY_LIST_MAX: usize = lastdb_api::limits::READ_PAGE_CAP;
 const CONCURRENT_READS: usize = 4;
 
 #[derive(Deserialize)]
@@ -41,7 +41,7 @@ struct ReadItem {
     #[serde(default)]
     key: Option<KeyValue>,
     #[serde(default)]
-    range: Option<RangeSelector>,
+    range: Option<lastdb_api::RawRangeSelector>,
     #[serde(default)]
     via: Option<String>,
     #[serde(default)]
@@ -55,21 +55,6 @@ struct ReadItem {
     /// Owner socket only. The folder a held file is written into.
     #[serde(default)]
     file_dir: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RangeSelector {
-    /// Left out only in a read through a sorted field.
-    #[serde(default)]
-    hash: Option<String>,
-    /// A list of typed values for a marked field.
-    #[serde(default)]
-    prefix: Option<Value>,
-    #[serde(default)]
-    start: Option<Value>,
-    #[serde(default)]
-    end: Option<Value>,
 }
 
 pub(in crate::exec) async fn read_route(
@@ -172,15 +157,20 @@ async fn list_keys(host: &Host, item: ReadItem) -> Result<Value, HostError> {
             .list_schema_record_keys(&schema, &canonical, limit, cursor.as_deref(), None)
             .await
             .map_err(|error| map_host_err("key list failed", error))?;
-        let keys: Vec<Value> = report
+        let keys: Vec<lastdb_api::Key> = report
             .keys
             .iter()
-            .map(|key| {
-                let range = (!key.range.is_empty()).then_some(key.range.as_str());
-                json!({ "hash": key.hash, "range": range })
+            .map(|key| lastdb_api::Key {
+                hash: Some(key.hash.clone()),
+                range: (!key.range.is_empty()).then(|| key.range.clone()),
             })
             .collect();
-        Ok(json!({ "keys": keys, "next_cursor": report.next_cursor }))
+        let page = lastdb_api::ReadKeysPage {
+            keys,
+            next_cursor: report.next_cursor,
+        };
+        serde_json::to_value(page)
+            .map_err(|_| HostError::internal("failed to encode key list reply"))
     })
     .await
 }

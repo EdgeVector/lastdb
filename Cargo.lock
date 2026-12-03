@@ -1326,6 +1326,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lastdb_api"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lastdb_app_client"
 version = "0.27.0"
 dependencies = [
@@ -1359,6 +1368,7 @@ dependencies = [
  "fold_db",
  "futures",
  "hkdf",
+ "lastdb_api",
  "libc",
  "mutation_log",
  "observability",

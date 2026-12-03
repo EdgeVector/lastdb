@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-APP_API = "lastdb_node/app-api.json"
+APP_API = "contracts/snapshots/lastdb-app-api.openapi.json"
 EXTENSION_PREFIX = "/v1/x/"
 BEGIN, END = "sdk-calls:begin", "sdk-calls:end"
 ROW = re.compile(r"""^\s*\(?\s*['"]([a-z_.]+)['"]\s*[:,]\s*['"]([A-Za-z_]+(?:\.|::)[A-Za-z_]+)['"]""")

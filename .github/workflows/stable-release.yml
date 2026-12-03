@@ -15,7 +15,7 @@ on:
       - 'scripts/release/stable_*.py'
       - 'lastdb_app_sdk/**'
       - 'lastdb_app_client/**'
-      - 'lastdb_node/app-api.json'
+      - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'scripts/operations/installed_apps_*'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
@@ -26,8 +26,8 @@ on:
       - 'lastdb_node/src/bin/lastdb/cli_defs/**'
       # A socket surface or interface version change: prove that the apps in
       # every supported signed list still operate against the PR build.
-      - 'lastdb_node/api-surface.json'
-      - 'lastdb_node/src/version.rs'
+      - 'contracts/snapshots/lastdb-api-surface.json'
+      - 'contracts/lastdb_api/src/version.rs'
 
 permissions:
   contents: read

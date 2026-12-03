@@ -14,9 +14,9 @@ use crate::exec::reply::HostError;
 
 const EXPECTED_ABSENT: &str = "<absent>";
 
-pub(super) const EXISTS: &str = "exists";
-pub(super) const ABSENT: &str = "absent";
-pub(super) const REVISION: &str = "revision";
+pub(super) const EXISTS: &str = lastdb_api::ErrorReason::Exists.as_str();
+pub(super) const ABSENT: &str = lastdb_api::ErrorReason::Absent.as_str();
+pub(super) const REVISION: &str = lastdb_api::ErrorReason::Revision.as_str();
 
 /// The schema and storage key of one mutation, in request order.
 pub(super) struct WrittenKey {

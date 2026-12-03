@@ -36,6 +36,7 @@ sentry-telemetry = ["observability/sentry"]
 
 [dependencies]
 cloud_backup_protocol = { path = "../cloud_backup_protocol" }
+lastdb_api = { path = "../contracts/lastdb_api" }
 mutation_log = { path = "../contracts/mutation_log" }
 reference_relay = { path = "../reference_relay" }
 relay_protocol = { path = "../contracts/relay_protocol" }
