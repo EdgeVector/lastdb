@@ -1,10 +1,16 @@
 # The app API: one read, one write
 
-The explicit definitions are in `lastdb_node/app-api.json`.
-When this document and that file differ, the file wins.
+> **Non-normative behavioral guide.** The canonical wire contract is defined in Rust
+> code under [`contracts/lastdb_api/`](../contracts/lastdb_api/) and exported as
+> generated OpenAPI 3.1.0 snapshots at
+> [`contracts/snapshots/lastdb-app-api.openapi.json`](../contracts/snapshots/lastdb-app-api.openapi.json)
+> (Tier 1 app API) and
+> [`contracts/snapshots/lastdb-owner-api.openapi.json`](../contracts/snapshots/lastdb-owner-api.openapi.json)
+> (Tier 2 owner socket API). When this guide and the code/snapshots differ, the code
+> and generated snapshots win.
 
-Status: this is the contract (Tom, 2026-11-16). This document describes
-what `lastdbd` serves today and names what is not built yet.
+This document explains behaviors, invariants, and examples for what `lastdbd` serves
+today.
 
 The app API is the interface for apps installed through the app registry. It
 has two routes plus the `changes` extension. Each takes a list; one item is a

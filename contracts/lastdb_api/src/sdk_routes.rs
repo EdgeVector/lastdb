@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// `GET /api/version` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,19 +22,13 @@ pub struct VersionReply {
     pub min_supported_outbox_format_version: u32,
 }
 
-/// `GET /api/system/auto-identity` reply body.
+/// `GET /api/system/auto-identity` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AutoIdentityReply {
-    pub ok: bool,
+    pub user_id: String,
     pub user_hash: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_public_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_id: Option<String>,
-    #[serde(flatten)]
-    #[cfg_attr(feature = "schema", schemars(skip))]
-    pub extra: Map<String, Value>,
+    pub public_key: String,
 }
 
 /// `GET /api/schemas` reply body.
@@ -45,6 +39,18 @@ pub struct SchemasListReply {
     pub user_hash: String,
     pub schemas: Vec<Value>,
     pub count: usize,
+    #[serde(default)]
+    pub ready: bool,
+    #[serde(default)]
+    pub counts_included: bool,
+    #[serde(default)]
+    pub full_included: bool,
+    #[serde(default)]
+    pub identity_algo_version: u32,
+    #[serde(default)]
+    pub newer_identity_algo_count: usize,
+    #[serde(default)]
+    pub newer_identity_algo_schemas: Vec<String>,
 }
 
 /// `GET /api/schema/{name}` reply body.
@@ -54,6 +60,8 @@ pub struct SchemaDetailReply {
     pub ok: bool,
     pub user_hash: String,
     pub schema: Value,
+    #[serde(default)]
+    pub key_states: BTreeMap<String, Value>,
 }
 
 /// `POST /api/databases` request body.
@@ -125,6 +133,8 @@ pub struct OpsCallRow {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OpsSchemaRow {
     pub caller: String,
+    #[serde(default)]
+    pub client: Option<String>,
     pub schema: String,
     pub op: String,
     pub items: u64,

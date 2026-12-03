@@ -78,6 +78,7 @@ fn exact(path: &str) -> Option<&'static str> {
         "/health" => "/health",
         "/api/version" => "/api/version",
         "/api/admin/shed" => "/api/admin/shed",
+        "/api/apps/bind" => "/api/apps/bind",
         "/api/apps/declare-schema" => "/api/apps/declare-schema",
         "/api/apps/register" => "/api/apps/register",
         "/api/apps/unregister" => "/api/apps/unregister",
@@ -85,6 +86,7 @@ fn exact(path: &str) -> Option<&'static str> {
         "/api/cloud/wake" => "/api/cloud/wake",
         "/api/databases" => "/api/databases",
         "/api/databases/accept" => "/api/databases/accept",
+        "/api/db/alternate-index" => "/api/db/alternate-index",
         "/api/db/cleanup" => "/api/db/cleanup",
         "/api/db/delete-ledger" => "/api/db/delete-ledger",
         "/api/db/flush" => "/api/db/flush",
@@ -126,6 +128,14 @@ fn placeholder(path: &str) -> Option<&'static str> {
         "schemas/seed-system" => "/api/databases/{database}/schemas/seed-system",
         "schemas/drop" => "/api/databases/{database}/schemas/drop",
         "apps/declare-schema" => "/api/databases/{database}/apps/declare-schema",
+        "admin/shed" => "/api/databases/{database}/admin/shed",
+        "db/schemas" => "/api/databases/{database}/db/schemas",
+        "db/flush" => "/api/databases/{database}/db/flush",
+        "db/cleanup" => "/api/databases/{database}/db/cleanup",
+        "db/native-status" => "/api/databases/{database}/db/native-status",
+        "db/delete-ledger" => "/api/databases/{database}/db/delete-ledger",
+        "db/schema-retention" => "/api/databases/{database}/db/schema-retention",
+        "db/alternate-index" => "/api/databases/{database}/db/alternate-index",
         _ => schema_suffix(suffix)?,
     })
 }
@@ -139,7 +149,7 @@ pub(super) fn caller_of<'a>(done: &'a Completed<'a>) -> &'a str {
     if !done.apps {
         return OWNER;
     }
-    header(done.headers, "X-LastDB-App")
+    header(done.headers, lastdb_api::limits::headers::X_LASTDB_APP)
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .unwrap_or(UNKNOWN)
@@ -149,7 +159,7 @@ pub(super) fn client_of<'a>(done: &'a Completed<'a>) -> &'a str {
     if done.apps {
         return "";
     }
-    header(done.headers, "X-LastDB-Client").map_or("", str::trim)
+    header(done.headers, lastdb_api::limits::headers::X_LASTDB_CLIENT).map_or("", str::trim)
 }
 
 fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {

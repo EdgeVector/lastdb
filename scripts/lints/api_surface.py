@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Tie the lastdbd socket surface to API_VERSION.
 
-The Rust constants are the only hand-edited interface version numbers:
+The Rust constants in `contracts/lastdb_api/src/version.rs` are the only hand-edited
+interface version numbers (`API_VERSION`, `MIN_SUPPORTED_API_VERSION`, `APP_API_VERSION`,
+`MIN_SUPPORTED_APP_API_VERSION`, `CAPABILITIES_JSON`, `EXTENSIONS_JSON`).
 
-  lastdb_node/src/lastdb_uds/uds_router.rs   API_VERSION, CAPABILITIES_JSON, EXTENSIONS_JSON
-  lastdb_node/src/version.rs                 MIN_SUPPORTED_API_VERSION,
-                                             APP_API_VERSION, MIN_SUPPORTED_APP_API_VERSION
+This script derives three committed files from the source:
 
-This script derives two committed files from the source:
-
-  lastdb_node/api-surface.json                 routes, capabilities, versions
+  contracts/snapshots/lastdb-api-surface.json  routes, capabilities, versions
   lastdb_app_sdk/src/apiVersion.generated.ts   the SDK's copy of the versions
   lastdb_app_client/src/api_version.rs         the Rust client's copy of the versions
 
@@ -32,12 +30,13 @@ change:
 
 Limit: this is a source check of route strings and capability names. It does
 not see a change in request keys or in the meaning of a reply. It does check
-that lastdb_node/app-api.json lists exactly the app API paths this node
-serves: every route in `routes` that starts with `/v1/`, and `/v1/x/<name>`
-for each name in `extensions`. `app_routes` is the SDK `/api` list and is not
-part of that file. `info.version` must equal `api_version`. The record-home
-operation checks the bodies. The SDK types for those bodies are generated
-and checked by scripts/lints/app_api_types.py.
+that `contracts/snapshots/lastdb-app-api.openapi.json` lists exactly the app API
+paths this node serves: every route in `routes` that starts with `/v1/`, and
+`/v1/x/<name>` for each name in `extensions`. `app_routes` is the SDK `/api` list
+and is not part of that file. `info.version` must equal `api_version`. The
+record-home operation checks the bodies. The SDK types for those bodies are
+generated and checked by `scripts/lints/app_api_types.py` and
+`scripts/lints/app_client_types.py`.
 """
 
 import argparse

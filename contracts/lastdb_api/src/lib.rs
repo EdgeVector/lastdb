@@ -13,6 +13,8 @@ pub mod error;
 pub mod limits;
 #[cfg(feature = "schema")]
 pub mod openapi;
+pub mod owner;
+pub mod owner_admin;
 pub mod range;
 pub mod read;
 pub mod sdk_routes;
@@ -41,6 +43,22 @@ pub use databases_req::{
     DatabasesWriteStatusRequest,
 };
 pub use error::{normalize_status, Error, ErrorCode, ErrorEnvelope, ErrorReason};
+pub use owner::{
+    AppBindReply, AppBindRequest, AppDeclareSchemaReply, AppDeclareSchemaRequest,
+    AppRegisterAccess, AppRegisterNameList, AppRegisterReply, AppRegisterRequest,
+    AppUnregisterReply, AppUnregisterRequest, BootIdentityReply, DropSchemaReply,
+    DropSchemaRequest, HealthErrorReply, HealthOkReply, PrepareStopCancelReply, PrepareStopReply,
+    PrepareStopRequest, SeedSystemSchemaReply, SeedSystemSchemaRequest,
+};
+pub use owner_admin::{
+    AdminShedReply, AlternateIndexBody, BackupSnapshotGetReply, BackupSnapshotPostReply,
+    BackupSnapshotRequest, BuildInfo, DatabaseWriteStatusRequest, DbAlternateIndexReply,
+    DbAlternateIndexRequest, DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply,
+    DbNativeStatusReply, DbNativeStatusRequest, DbSchemaRetentionPartitionsReply,
+    DbSchemaRetentionPolicyReply, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
+    DeleteLedgerBody, EnvelopeOkReply, NodeStatusBody, ShedOutcome, StatusDatabasesSummary,
+    StatusReply,
+};
 pub use range::{
     Range, RangeAll, RangeBounds, RangeFieldFrom, RangeFieldPrefix, RangeFieldUntil, RangePrefix,
     RangeSorted, RawRangeSelector,

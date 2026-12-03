@@ -8,8 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use fold_db::access::AccessContext;
-use serde::Deserialize;
-use serde_json::json;
+use lastdb_api::{AppBindReply, AppBindRequest};
 
 use super::{app_api, app_data, reply, UdsServer};
 use crate::host::app_grants::AppGrant;
@@ -69,13 +68,6 @@ impl Drop for State {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Bind {
-    app: String,
-    database: String,
-}
-
 impl AppBindings {
     pub(super) fn new(server: UdsServer, stop: Arc<AtomicBool>) -> Self {
         Self {
@@ -96,7 +88,7 @@ impl AppBindings {
                 if !ctx.is_owner {
                     return Err(reply::HostError::new(403, "the owner binds the app socket"));
                 }
-                let bind: Bind = serde_json::from_slice(&req.body).map_err(|error| {
+                let bind: AppBindRequest = serde_json::from_slice(&req.body).map_err(|error| {
                     reply::HostError::new(400, format!("invalid app binding: {error}"))
                 })?;
                 let grant = host.app_grants.get(&bind.app).ok_or_else(|| {
@@ -116,9 +108,7 @@ impl AppBindings {
                 self.start(binding)
             })();
         match result {
-            Ok((socket, data_dir)) => {
-                reply::json_ok(&json!({ "socket": socket, "data_dir": data_dir }))
-            }
+            Ok((socket, data_dir)) => reply::json_ok(&AppBindReply { socket, data_dir }),
             Err(error) => app_api::fail(&error),
         }
     }

@@ -1,4 +1,4 @@
-//! The request and reply shapes of `lastdb_node/app-api.json` that this client names.
+//! The request and reply shapes of `contracts/snapshots/lastdb-app-api.openapi.json` that this client names.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -55,6 +55,8 @@ pub struct Read {
     keys_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_dir: Option<String>,
 }
 
 impl Read {
@@ -69,6 +71,7 @@ impl Read {
             cursor: None,
             keys_only: None,
             file: None,
+            file_dir: None,
         }
     }
 
@@ -81,7 +84,7 @@ impl Read {
         }
     }
 
-    /// A range, in one of the forms of `Range` in `app-api.json`: `{"hash": h}`,
+    /// A range, in one of the forms of `Range` in `contracts/snapshots/lastdb-app-api.openapi.json`: `{"hash": h}`,
     /// `{"hash": h, "prefix": p}`, `{"hash": h, "start": a, "end": b}`, and with [`Read::via`] the
     /// typed forms of a marked field (`{"prefix": [v]}`, `{"start": [v], "end": [w]}`).
     #[must_use]
@@ -133,6 +136,13 @@ impl Read {
     #[must_use]
     pub fn file(mut self) -> Self {
         self.file = Some(true);
+        self
+    }
+
+    /// Request that attached files be placed under `dir` (owner socket only, with `file: true`).
+    #[must_use]
+    pub fn file_dir(mut self, dir: &str) -> Self {
+        self.file_dir = Some(dir.to_owned());
         self
     }
 

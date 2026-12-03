@@ -185,15 +185,19 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
             }
             DataRoute::AutoIdentity => {
                 let pk = host.public_key();
-                return json_ok(
-                    &json!({ "user_id": pk, "user_hash": host.user_hash, "public_key": pk }),
-                );
+                return json_ok(&lastdb_api::AutoIdentityReply {
+                    user_id: pk.clone(),
+                    user_hash: host.user_hash.clone(),
+                    public_key: pk,
+                });
             }
             DataRoute::BootIdentity => {
-                return json_ok(&json!({
-                    "pid": std::process::id(), "process_start_ts": host.process_start_ts,
-                    "build": crate::version::build_version(), "restart_cause": "clean",
-                }));
+                return json_ok(&lastdb_api::BootIdentityReply {
+                    pid: std::process::id(),
+                    process_start_ts: host.process_start_ts,
+                    build: crate::version::build_version().to_owned(),
+                    restart_cause: "clean".to_owned(),
+                });
             }
             DataRoute::AppsDeclareSchema => {
                 heap_route!(
