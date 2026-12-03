@@ -5,10 +5,6 @@
  */
 
 import { appApiFailure } from './appApiError.js';
-import {
-  APP_API_ERROR_CODES,
-  APP_API_ERROR_REASONS,
-} from './appApi.generated.js';
 import type * as Api from './appApi.generated.js';
 import { fileLinkBody, parseFile, parseInlineFile } from './appApiFile.js';
 import type { ClientContext } from './databases.js';
@@ -53,10 +49,6 @@ export type DatabasesReplyFor<T extends Api.DatabasesRequest> =
 
 function invalid(message: string, body: unknown): UnexpectedResponseError {
   return new UnexpectedResponseError(message, 200, body);
-}
-
-function listed(value: string, options: readonly string[]): boolean {
-  return options.includes(value);
 }
 
 function appHeaders(
@@ -190,9 +182,10 @@ function parseRecord(value: JsonValue, body: unknown): Api.Record {
 function parseItemError(value: Record<string, JsonValue>, body: unknown): Api.Error {
   const code = value['code'];
   const message = value['message'];
-  if (typeof code !== 'string' || !listed(code, APP_API_ERROR_CODES) || typeof message !== 'string') {
+  if (typeof code !== 'string' || code.length === 0 || typeof message !== 'string') {
     throw invalid('app API returned an invalid read error', body);
   }
+  // Forward-compatible: accept additive error codes and reasons from newer daemons.
   const error: Api.Error = { code: code as Api.ErrorCode, message };
   if ('index' in value) {
     const index = value['index'];
@@ -203,7 +196,7 @@ function parseItemError(value: Record<string, JsonValue>, body: unknown): Api.Er
   }
   if ('reason' in value) {
     const reason = value['reason'];
-    if (typeof reason !== 'string' || !listed(reason, APP_API_ERROR_REASONS)) {
+    if (typeof reason !== 'string' || reason.length === 0) {
       throw invalid('app API returned an invalid read error', body);
     }
     error.reason = reason as Api.ErrorReason;

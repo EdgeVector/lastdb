@@ -287,9 +287,9 @@ impl Client {
     ) -> Result<Response> {
         let mut headers: Vec<(&str, String)> = vec![("X-LastDB-Client", self.client_name.clone())];
         let app_header = self.app.as_deref().or_else(|| {
-            let is_app_socket =
-                self.socket.file_name().and_then(|n| n.to_str()) == Some("apps.sock");
-            (is_app_socket && !self.client_name.is_empty()).then_some(self.client_name.as_str())
+            let is_owner_socket =
+                self.socket.file_name().and_then(|n| n.to_str()) == Some("folddb.sock");
+            (!is_owner_socket && !self.client_name.is_empty()).then_some(self.client_name.as_str())
         });
         if let Some(app) = app_header {
             headers.push(("X-LastDB-App", app.to_owned()));

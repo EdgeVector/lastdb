@@ -21,8 +21,11 @@ if (command === '--version') {
   }
 
   const db = await connect({ appId, socketPath });
-  const key = { hash: randomUUID() };
-  const write = await db.write([{ schema, op: 'create', key, record: { note_text: text } }]);
+  const id = randomUUID();
+  const key = { hash: id };
+  const write = await db.write([
+    { schema, op: 'create', key, record: { note_id: id, note_text: text } },
+  ]);
   if (write.status !== 'applied') {
     throw new Error(`Expected a local write to apply, received ${write.status}.`);
   }
@@ -57,16 +60,27 @@ def starter_manifest(app_id):
         "app_id": app_id,
         "version": "0.1.0",
         "audience": "public",
-        "dependencies": [],
+        "metadata": {
+            "display_name": app_id,
+            "description": f"LastDB app {app_id}.",
+        },
+        "dependencies": {},
         "access": {"read": [schema], "write": [schema], "extensions": []},
         "schemas": [{
             "name": "Note",
-            "purpose_statement": "A note created by this app.",
+            "purpose_statement": "A short note owned by this app.",
             "schema_type": "Hash",
             "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-            "fields": ["note_text"],
-            "field_types": {"note_text": "String"},
-            "field_descriptions": {"note_text": "Text of the note."},
+            "fields": {
+                "note_id": {
+                    "type": "String",
+                    "description": "Stable opaque identifier of this note.",
+                },
+                "note_text": {
+                    "type": "String",
+                    "description": "Body of the note.",
+                },
+            },
         }],
         "install": {
             "prepare": [{"argv": ["bun", "install", "--frozen-lockfile"], "timeout_s": 300}],
@@ -74,6 +88,50 @@ def starter_manifest(app_id):
             "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_s": 10}],
         },
     }
+
+
+def starter_workflow(app_id):
+    return f"""\
+name: ci-required
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install dependencies
+        run: bun install
+      - name: Manifest is JSON
+        run: python3 -m json.tool lastdb-app.json > /dev/null
+      - name: Probe starter command
+        run: ./bin/{app_id} --version
+
+  ci-required:
+    name: ci-required
+    if: ${{{{ always() }}}}
+    needs: [qualify]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require qualify to succeed
+        env:
+          RESULT: ${{{{ needs.qualify.result }}}}
+        run: test "$RESULT" = success
+"""
 
 
 def init_app(app_id):
@@ -84,13 +142,22 @@ def init_app(app_id):
         raise ValueError(f"{target} already exists")
     with tempfile.TemporaryDirectory(prefix=".lastdb-init-", dir=target.parent) as temporary:
         source = Path(temporary) / "app"
+        (source / ".github" / "workflows").mkdir(parents=True)
         (source / "bin").mkdir(parents=True)
-        package = {"name": app_id, "private": True, "type": "module",
-                   "dependencies": {"@lastdb/app-sdk": STARTER_SDK_VERSION}}
+        package = {
+            "name": app_id,
+            "version": "0.1.0",
+            "private": True,
+            "type": "module",
+            "dependencies": {"@lastdb/app-sdk": STARTER_SDK_VERSION},
+        }
         for name, value in (("lastdb-app.json", starter_manifest(app_id)), ("package.json", package)):
             (source / name).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
         (source / "app.ts").write_text(STARTER_APP, encoding="utf-8")
         (source / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+        (source / ".github" / "workflows" / "ci-required.yml").write_text(
+            starter_workflow(app_id), encoding="utf-8"
+        )
         launcher = source / "bin" / app_id
         launcher.write_text(STARTER_LAUNCHER, encoding="utf-8")
         launcher.chmod(0o755)

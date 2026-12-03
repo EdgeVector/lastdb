@@ -49,11 +49,12 @@ def edit_schema(source):
     write, read = guide_block("### Add a title field", "ts", 2)
     path = source / "lastdb-app.json"
     manifest = json.loads(path.read_text())
-    manifest["schemas"][0].update(json.loads("{" + fields + "}"))
+    manifest["schemas"][0]["fields"].update(json.loads("{" + fields + "}"))
     path.write_text(json.dumps(manifest, indent=2) + "\n")
     path = source / "app.ts"
     app = path.read_text()
-    app, writes = re.subn(r"^  const write = await db\.write\(.*\);$", lambda _: indent(write), app, flags=re.M)
+    app, writes = re.subn(r"(?ms)^  const write = await db\.write\(\[.*?^  \]\);$",
+                          lambda _: indent(write), app)
     app, reads = re.subn(r"(?ms)^  if \(note === undefined.*?^  console\.log\(note\.record\.note_text\);$",
                          lambda _: indent(read), app)
     require(writes == reads == 1, "the documented schema edit no longer applies to the starter")

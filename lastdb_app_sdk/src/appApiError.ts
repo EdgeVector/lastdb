@@ -3,22 +3,17 @@
  * Callers that read only `code` and `message` stay valid.
  */
 
-import { APP_API_ERROR_REASONS } from './appApi.generated.js';
 import type { ErrorReason } from './appApi.generated.js';
-import { LastDbError, UnexpectedResponseError } from './errors.js';
+import { LastDbError } from './errors.js';
 import { isObject } from './responseParsers.js';
-
-function knownReason(value: string): value is ErrorReason {
-  return (APP_API_ERROR_REASONS as readonly string[]).includes(value);
-}
 
 export class AppApiError extends LastDbError {
   readonly status: number;
   readonly code: string;
   /** Zero-based position when the refusal concerns one item in the list. */
   readonly index?: number;
-  /** `exists`, `absent`, or `revision` when a write condition failed. */
-  readonly reason?: ErrorReason;
+  /** `exists`, `absent`, `revision`, or a newer daemon's additive reason when a write condition failed. */
+  readonly reason?: ErrorReason | string;
   /** Seconds from the `Retry-After` response header when the node sent one. */
   readonly retryAfter?: number;
 
@@ -27,7 +22,7 @@ export class AppApiError extends LastDbError {
     code: string,
     message: string,
     index?: number,
-    reason?: ErrorReason,
+    reason?: ErrorReason | string,
     retryAfter?: number,
   ) {
     super(message);
@@ -50,10 +45,8 @@ export function appApiFailure(status: number, body: unknown, retryAfter?: number
       ? rawIndex
       : undefined;
   const message = text('message') ?? `app API request returned status ${status}`;
-  const reason = text('reason');
-  if (reason !== undefined && !knownReason(reason)) {
-    throw new UnexpectedResponseError('app API returned an unknown error reason', status, body);
-  }
+  const rawReason = text('reason');
+  const reason = rawReason && rawReason.length > 0 ? rawReason : undefined;
   const rawCode = text('code');
   const code = rawCode && rawCode.length > 0 ? rawCode : status === 503 ? 'busy' : '';
   return new AppApiError(status, code, message, index, reason, retryAfter);
