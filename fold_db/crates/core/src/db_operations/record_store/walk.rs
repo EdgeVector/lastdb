@@ -208,7 +208,7 @@ impl RecordStore {
         &self,
         walk: &mut RangeWalk,
     ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, SchemaError> {
-        self.walk_store_step(&self.reader(), walk).await
+        self.walk_store_step(self.reader(), walk).await
     }
 
     async fn walk_store_step(
