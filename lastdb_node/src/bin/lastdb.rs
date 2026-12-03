@@ -32,6 +32,8 @@ mod share_cmds;
 mod snapshot_line;
 #[path = "lastdb/status_lines.rs"]
 mod status_lines;
+#[path = "lastdb/telemetry_cmds.rs"]
+mod telemetry_cmds;
 #[path = "lastdb/uds_client.rs"]
 mod uds_client;
 #[path = "lastdb/upgrade/mod.rs"]
@@ -173,6 +175,7 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Cloud(CloudCommand::Account(c)) => cloud_account_command(cli.data_dir, c),
         Command::Identity(c) => identity_cmds::run(cli.data_dir, &c),
+        Command::Telemetry(c) => telemetry_cmds::run(cli.data_dir, &c),
         Command::Share(a) => share_cmds::run(cli.data_dir, a),
         Command::Db(DatabaseCommand::List { json }) => list_databases(cli.data_dir, json),
         Command::Db(DatabaseCommand::Create { name, json }) => {

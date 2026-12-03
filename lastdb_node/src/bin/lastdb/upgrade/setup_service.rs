@@ -59,10 +59,18 @@ fn guard_fresh(paths: &Paths, label: &str) -> Result<(), String> {
     {
         return Err("start the existing homebrew.mxcl.lastdb job, then rerun setup; see lastdb service adopt --help".into());
     }
+    if paths
+        .home
+        .join(lastdb_node::host::IDENTITY_KEY_FILE)
+        .is_file()
+    {
+        return Ok(());
+    }
     for entry in fs::read_dir(&paths.home).map_err(|e| e.to_string())? {
-        if entry.map_err(|e| e.to_string())?.file_name() != "upgrade" {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        if name != "upgrade" && name != observability::USER_TELEMETRY_OPT_IN_FILE {
             return Err(format!(
-                "existing unmanaged home at {}; start its existing daemon and rerun setup",
+                "existing unmanaged directory at {}; start its existing daemon or choose an empty --data-dir",
                 paths.home.display()
             ));
         }

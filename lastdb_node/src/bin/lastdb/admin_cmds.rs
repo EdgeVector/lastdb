@@ -225,6 +225,12 @@ pub(super) fn status(
             println!("{line}");
         }
         println!("{}", super::upgrade::status_line(&home));
+        let telemetry = if observability::user_telemetry_opted_in(Some(&home)) {
+            "Telemetry: on (opt-in; run 'lastdb telemetry off' to disable)"
+        } else {
+            "Telemetry: off (opt-in; run 'lastdb telemetry on' to enable scrubbed crash reports)"
+        };
+        println!("{telemetry}");
         if super::status_lines::has_record_store_marker(&home) {
             println!("Layout: format {HOME_FORMAT} record home (disk-run for records, disk-cas for file blobs, typed range keys)");
         }

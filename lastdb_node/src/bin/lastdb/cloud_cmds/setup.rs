@@ -1,7 +1,8 @@
 //! Native backup home initialization, self-serve cloud enrollment, and existing connections.
 use super::enrollment_home::{resolve_existing_home_path, FreshHome, PreparedHome, PENDING_FILE};
 use super::{
-    print_backup, print_connect_guidance, read_stdin_no_control, BackupConnectArgs, BackupInitArgs,
+    print_backup, print_connect_guidance, read_stdin_no_control, wake_and_check_restart,
+    BackupConnectArgs, BackupInitArgs,
 };
 use cloud_backup_protocol::{AccountId, Id};
 use fold_db::security::Ed25519KeyPair;
@@ -35,15 +36,13 @@ fn resolve_connect_env(args: &BackupConnectArgs) -> Result<Environment, String> 
         (false, None) => None,
         _ => return Err("cloud connect requires --env <dev|prod> or --dev".into()),
     };
-    cli_env
-        .or_else(Environment::explicit_from_env)
-        .ok_or_else(|| {
-            if args.existing {
-                "existing connection requires --env <dev|prod> or LASTDB_ENV".into()
-            } else {
-                "cloud connect requires --env <dev|prod>, --dev, or LASTDB_ENV".into()
-            }
-        })
+    if let Some(env) = cli_env.or_else(Environment::explicit_from_env) {
+        return Ok(env);
+    }
+    if args.existing {
+        return Err("existing connection requires --env <dev|prod> or LASTDB_ENV".into());
+    }
+    Ok(Environment::Prod)
 }
 
 pub(super) fn run_connect(
@@ -157,7 +156,7 @@ fn account_from_seed_bytes(seed: &[u8]) -> Result<(Ed25519KeyPair, AccountId), S
     Ok((pair, account_id))
 }
 
-fn daemon_socket(data_dir_explicit: bool, home: &Path) -> PathBuf {
+pub(super) fn daemon_socket(data_dir_explicit: bool, home: &Path) -> PathBuf {
     (!data_dir_explicit)
         .then(|| std::env::var_os("LASTDB_SOCKET_PATH"))
         .flatten()
@@ -174,26 +173,6 @@ pub(super) fn poke_running_daemon(data_dir_explicit: bool, home: &Path) {
         &serde_json::json!({}),
         std::time::Duration::from_millis(500),
     );
-}
-
-fn wake_and_check_restart(data_dir_explicit: bool, home: &Path) -> bool {
-    let socket = daemon_socket(data_dir_explicit, home);
-    let timeout = std::time::Duration::from_millis(500);
-    let uncaptured = crate::get_path_retry(&socket, "/api/status", timeout)
-        .ok()
-        .and_then(|raw| crate::parse_json_response(&raw, "status").ok())
-        .and_then(|body| {
-            body.pointer("/status/cloud_sync/captures_accepted")?
-                .as_bool()
-        })
-        == Some(false);
-    let _ = crate::post_json_with_timeout(
-        &socket,
-        lastdb_node::lastdb_uds::CLOUD_WAKE_PATH,
-        &serde_json::json!({}),
-        timeout,
-    );
-    uncaptured
 }
 
 fn connect(

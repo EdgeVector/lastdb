@@ -88,7 +88,7 @@ async fn one_round(
                 target: "lastdbd::log_sync",
                 "no relay URL configured; signed-log sync idle"
             );
-            tokio::time::sleep(IDLE).await;
+            wake::pause_unless_wake(&host.home, IDLE).await;
         }
         Some(base) => run_turn_and_pause(host, &base, retries, cached).await,
     }

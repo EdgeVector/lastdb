@@ -37,7 +37,7 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
                 .map_err(|_| "restore environment must be dev or prod".to_owned())
         })
         .transpose()?;
-    let destination = args.into;
+    let destination = lastdb_node::profile::paths::expand_tilde_path(&args.into)?;
     let json = args.json;
     let parent = destination.parent().ok_or("missing recovery parent")?;
     FreshHome::preflight_empty(&destination)?;
@@ -91,8 +91,18 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
     )?;
     if !json {
         let env_flag = env_override.unwrap_or(Environment::Prod).as_str();
+        let default_home = lastdb_node::host::resolve_home(None).ok();
+        let same_as_default = default_home.as_deref().is_some_and(|def| {
+            def == destination
+                || std::fs::canonicalize(def).ok() == std::fs::canonicalize(&destination).ok()
+        });
+        let flag = if same_as_default {
+            String::new()
+        } else {
+            format!("--data-dir {} ", destination.display())
+        };
         println!(
-            "Next: start LastDB ('lastdb setup') and run 'lastdb cloud connect --env {env_flag}' to resume cloud sync."
+            "Next: start LastDB ('lastdb {flag}setup') and run 'lastdb {flag}cloud connect --env {env_flag}' to resume cloud sync."
         );
     }
     Ok(())
@@ -209,7 +219,8 @@ pub(super) fn recover_credentials_home(
     let account =
         AccountId::try_from(args.expected_user_hash).map_err(|_| "invalid expected account")?;
     let (seed, pair) = verified_seed_pair(account.as_str())?;
-    let mut target = FreshHome::preflight_empty_parent(&args.into)?.create()?;
+    let into = lastdb_node::profile::paths::expand_tilde_path(&args.into)?;
+    let mut target = FreshHome::preflight_empty_parent(&into)?.create()?;
     let device = lastdb_node::cloud::recovery_device_id(&seed)?;
     let intent = serde_json::to_vec(&serde_json::json!({
         "version": 1, "account_id": account, "environment": env.as_str(),

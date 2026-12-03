@@ -183,6 +183,7 @@ pub(super) fn status_json(input: StatusJsonInput<'_>) -> lastdb_api::CliStatusJs
         warm_set: input.warm_set,
         notes: vec![note.to_owned()],
         databases: input.databases,
+        telemetry_enabled: observability::user_telemetry_opted_in(Some(input.home)),
         upgrade: super::upgrade::status_line(input.home),
     }
 }
