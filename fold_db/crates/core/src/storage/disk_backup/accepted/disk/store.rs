@@ -112,9 +112,13 @@ fn range(
 pub(super) fn read_state(physical: &V2Home) -> Result<Option<State>, Error> {
     let found = get_many(physical, STATE, &[STATE_KEY.to_owned()])?;
     match found.into_iter().next().flatten() {
-        Some(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|_| Error::Gap),
+        Some(bytes) => {
+            let state: State = serde_json::from_slice(&bytes).map_err(|_| Error::Gap)?;
+            if let Some(cp) = &state.upload {
+                super::upload::validate_checkpoint(cp)?;
+            }
+            Ok(Some(state))
+        }
         None => Ok(None),
     }
 }
@@ -190,12 +194,14 @@ pub(super) fn chain_seq(physical: &V2Home, chain_key: &str) -> Result<Option<u64
 /// True when `metadata` holds any `signed-replay-head:` row from an incoming signed-log stream.
 pub(super) fn has_any_stream_head(physical: &V2Home) -> Result<bool, Error> {
     let namespace = crate::storage::format::METADATA_NAMESPACE;
+    let (start, end) =
+        lastdb_model::kind_partition::exact_prefix_bounds(disk_format::kv::REPLAY_HEAD_PREFIX);
     let mut found = false;
     range(
         physical,
         namespace,
-        b"signed-replay-head:",
-        b"signed-replay-head;",
+        start.as_bytes(),
+        end.as_bytes(),
         |_, _| {
             found = true;
             Ok(false)

@@ -392,7 +392,7 @@ pub(super) fn write_definition(label: &str, home: &Path, stop_secs: u64) -> Resu
     } else {
         render_unit(home, stop_secs + 60)?
     };
-    std::fs::create_dir_all(home.join("logs"))
+    std::fs::create_dir_all(home.join(disk_format::layout::LOGS_DIR))
         .map_err(|e| format!("cannot create the logs folder: {e}"))?;
     super::state::atomic_write(&path, text.as_bytes(), 0o644)?;
     if !is_mac() {

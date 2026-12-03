@@ -384,7 +384,7 @@ impl MutationManager {
         }
         mutation.expected =
             live.map_or(CasExpectation::Absent, |current| CasExpectation::Revision {
-                revision: current.stamp.revision(),
+                revision: lastdb_model::record_value::stamp_revision(&current.stamp),
             });
         self.write_mutations_receipt(vec![mutation]).await?;
         Ok(())

@@ -8,14 +8,8 @@ use crate::schema::types::catalog_types::{SchemaRetentionPolicy, SchemaState};
 use crate::schema::types::KeyValue;
 use crate::storage::{error::StorageResult, KvMutation, StorageError};
 use lastdb_model::hex::sha256_hex as fp;
-use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-pub(crate) struct SchemaRetentionAgeEntry {
-    pub(crate) key: KeyValue,
-    pub(crate) written_at: u64,
-}
-
+pub(crate) use disk_format::dto_store_replay::SchemaRetentionAgeRow as SchemaRetentionAgeEntry;
 pub(crate) use disk_format::dto_store_replay::SchemaRetentionHashPartitionRow as SchemaRetentionHashPartition;
 
 #[derive(Clone, Copy)]

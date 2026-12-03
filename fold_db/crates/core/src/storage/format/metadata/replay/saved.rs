@@ -2,6 +2,7 @@
 
 use super::{
     read_err, Metadata, ReplayTarget, Res, CREATED_CTX, SAVED_FIELDS_CTX, STAMP_HIDES_BYTES,
+    WINNER_SLOT,
 };
 use crate::schema::types::SchemaError;
 use crate::storage::disk_pack::PackRuntime;
@@ -9,13 +10,9 @@ use crate::storage::format::{METADATA_NAMESPACE, SCHEMA_RELEASE_ROWS};
 use crate::storage::KvMutation;
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::record_space::{record_space_uuid, RECORD_PREFIX};
-use lastdb_model::record_value::{InlineFile, RecordMeta};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
-const SAVED_FIELDS_SCHEMA_PREFIX: &str = "signed-replay-fields:schema:";
+const SAVED_FIELDS_SCHEMA_PREFIX: &str = disk_format::kv::REPLAY_FIELDS_SCHEMA_PREFIX;
 
 pub(in crate::storage::format) fn saved_fields_schema_prefix(schema_name: &str) -> String {
     format!(
@@ -37,22 +34,7 @@ pub(super) fn saved_fields_schema_key(address: &str) -> Option<String> {
 }
 
 /// Winning record payload held while a `file_required` record awaits its file.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SavedReplayFields {
-    pub(crate) fields: BTreeMap<String, Value>,
-    #[serde(default, rename = "alternates", skip_serializing)]
-    pub(crate) _old_alternates: lastdb_model::record_value::DroppedOnRead,
-    pub(crate) writer: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) created_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) meta: Option<RecordMeta>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) ordering_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) inline_file: Option<InlineFile>,
-}
+pub(crate) use disk_format::dto_store_replay::SavedReplayFieldsRow as SavedReplayFields;
 
 impl Metadata {
     pub(crate) async fn saved_replay_fields(
@@ -121,8 +103,7 @@ impl Metadata {
                 ));
             };
             digests.push(digest.to_owned());
-            saved_keys
-                .push(format!("signed-replay-{SAVED_FIELDS_CTX}:record:{digest}").into_bytes());
+            saved_keys.push(format!("{SAVED_FIELDS_CTX}record:{digest}").into_bytes());
         }
         let stored = meta
             .store
@@ -148,15 +129,12 @@ impl Metadata {
                 if slot == SAVED_FIELDS_CTX {
                     continue;
                 }
-                let hides = if matches!(slot, "winner" | CREATED_CTX) {
+                let hides = if matches!(slot, WINNER_SLOT | CREATED_CTX) {
                     STAMP_HIDES_BYTES
                 } else {
                     0
                 };
-                ops.push(KvMutation::trim(
-                    format!("signed-replay-{slot}:record:{digest}"),
-                    hides,
-                ));
+                ops.push(KvMutation::trim(format!("{slot}record:{digest}"), hides));
             }
         }
         meta.store.batch_mutate(ops).await.map_err(read_err)

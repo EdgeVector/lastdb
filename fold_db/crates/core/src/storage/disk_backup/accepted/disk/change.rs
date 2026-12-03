@@ -2,7 +2,7 @@
 
 use super::super::{Error, Frontiers, OwnStream};
 use super::types::{Meta, State, STATE_VERSION};
-use super::upload::{Checkpoint, UploadIdentity, UploadPosition};
+use super::upload::{checkpoint_new, checkpoint_position, UploadIdentity, UploadPosition};
 use super::{files, inner::fresh, store, Change, Log, CLEAR_PART, CLEAR_PART_BYTES};
 use crate::storage::disk_pack::physical::V2Home;
 use crate::storage::error::StorageResult;
@@ -203,7 +203,7 @@ impl Log {
         }
         let mut state = inner.state.clone().ok_or(Error::Gap)?;
         if let Some(previous) = &state.upload {
-            let previous = previous.position(identity)?;
+            let previous = checkpoint_position(previous, identity)?;
             if previous.spool_through > after || previous.writer_seq > position.writer_seq {
                 return Err(Error::Conflict);
             }
@@ -220,7 +220,7 @@ impl Log {
             ops.push(store::delete_entry_op(meta.sequence, encoded_bytes));
         }
         state.acked = through;
-        state.upload = Some(Checkpoint::new(identity, position));
+        state.upload = Some(checkpoint_new(identity, position));
         let mut change = inner.change(state, ops)?;
         change.released = released;
         change.remove = remove;

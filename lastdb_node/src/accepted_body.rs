@@ -191,6 +191,6 @@ fn record_inline(body: &AcceptedBody, _file: &RecordFile) -> Result<Option<Inlin
     let marker = section.marker.as_deref().ok_or(BAD)?.clone();
     let data = section.data.as_deref().ok_or(BAD)?.to_owned();
     let inline = InlineFile { marker, data };
-    inline.bytes().map_err(|_| BAD.to_owned())?;
+    fold_db::record_value::inline_file_bytes(&inline).map_err(|_| BAD.to_owned())?;
     Ok(Some(InlineWrite::Put(inline)))
 }

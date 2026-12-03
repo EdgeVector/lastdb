@@ -1,0 +1,99 @@
+//! Exhaustive disk codecs mapping `cited::{Mine, Stub}` to and from
+//! `disk_format::dto_store_replay::{ShareMineRow, ShareStubRow}`.
+
+use disk_format::dto_store_replay::{ShareMineRow, ShareStubRow};
+use mutation_log::{DeviceId, EntryHash, NodeKey};
+
+use super::{Mine, Stub};
+
+impl Mine {
+    pub(super) fn to_disk(&self) -> ShareMineRow {
+        let Self {
+            writer_seq,
+            entry_hash,
+            body_sha256,
+        } = self;
+        ShareMineRow {
+            writer_seq: *writer_seq,
+            entry_hash: entry_hash.to_hex(),
+            body_sha256: body_sha256.clone(),
+        }
+    }
+
+    pub(super) fn from_disk(row: ShareMineRow) -> Result<Self, String> {
+        let ShareMineRow {
+            writer_seq,
+            entry_hash,
+            body_sha256,
+        } = row;
+        Ok(Self {
+            writer_seq,
+            entry_hash: EntryHash::from_hex(&entry_hash)
+                .map_err(|_| "a proposal row is not valid".to_owned())?,
+            body_sha256,
+        })
+    }
+}
+
+impl Stub {
+    pub(super) fn to_disk(&self) -> Result<ShareStubRow, String> {
+        let Self {
+            lamport,
+            node_key,
+            device_id,
+            publisher,
+            grant,
+            proposal,
+            writer_seq,
+            authored_at_ms,
+        } = self;
+        Ok(ShareStubRow {
+            lamport: *lamport,
+            node_key: node_key.to_hex(),
+            device_id: device_id.to_hex(),
+            publisher: *publisher,
+            grant: grant
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()
+                .map_err(|_| "cannot encode a cited row".to_owned())?,
+            proposal: proposal
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()
+                .map_err(|_| "cannot encode a cited row".to_owned())?,
+            writer_seq: *writer_seq,
+            authored_at_ms: *authored_at_ms,
+        })
+    }
+
+    pub(super) fn from_disk(row: ShareStubRow) -> Result<Self, String> {
+        let bad = || "a cited row of this database is not valid".to_owned();
+        let ShareStubRow {
+            lamport,
+            node_key,
+            device_id,
+            publisher,
+            grant,
+            proposal,
+            writer_seq,
+            authored_at_ms,
+        } = row;
+        Ok(Self {
+            lamport,
+            node_key: NodeKey::from_hex(&node_key).map_err(|_| bad())?,
+            device_id: DeviceId::from_hex(&device_id).map_err(|_| bad())?,
+            publisher,
+            grant: grant
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|_| bad())?,
+            proposal: proposal
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|_| bad())?,
+            writer_seq,
+            authored_at_ms,
+        })
+    }
+}

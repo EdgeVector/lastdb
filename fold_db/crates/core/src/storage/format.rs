@@ -17,7 +17,6 @@ use lastdb_model::hex::sha256_hex;
 use lastdb_model::kind_partition::exact_prefix_bounds;
 use lastdb_model::record_space::RECORD_PREFIX;
 use lastdb_model::record_value::MAX_RECORD_BYTES;
-use serde::{Deserialize, Serialize};
 
 pub const HOME_FORMAT: u32 = disk_format::versions::HOME_FORMAT;
 pub const RECORD_NODE_BYTES: &[u8] = disk_format::versions::RECORD_NODE_BYTES;
@@ -56,14 +55,8 @@ pub(crate) const SCHEMA_RELEASE_ROWS: usize = 512;
 pub const MAX_ALTERNATE_ENTRIES: usize = disk_format::versions::MAX_ALTERNATE_ENTRIES;
 pub(in crate::storage) use lastdb_model::field_key_codec::KEY_FORMAT as CURRENT_KEY_FORMAT_VALUE;
 
+pub use disk_format::dto_store::AlternateEntryRow as AlternateEntry;
 pub use disk_format::dto_store::RecordDeleteLedgerRow as RecordDeleteLedgerEntry;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlternateEntry {
-    pub primary: KeyValue,
-    pub matched: KeyValue,
-}
 
 #[derive(Clone, Debug)]
 pub(crate) struct RecordAddress {
@@ -194,7 +187,7 @@ pub(in crate::storage::format) mod inline_files {
     ) -> StorageResult<KvMutation> {
         Ok(KvMutation::put(
             address(rec),
-            file.encode().map_err(StorageError::invalid)?,
+            lastdb_model::record_value::encode_inline_file(file).map_err(StorageError::invalid)?,
         ))
     }
 
@@ -203,7 +196,7 @@ pub(in crate::storage::format) mod inline_files {
     }
 
     pub(in crate::storage::format) fn address(rec: &str) -> String {
-        format!("fi:{rec}")
+        format!("{INLINE_FILE_FAMILY}:{rec}")
     }
 }
 

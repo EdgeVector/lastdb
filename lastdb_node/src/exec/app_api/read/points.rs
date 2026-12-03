@@ -173,7 +173,7 @@ impl Serialize for Row<'_> {
         map.serialize_entry("inline_file", &Value::Null)?;
         map.serialize_entry("key", self.key)?;
         map.serialize_entry("record", &r.fields)?;
-        map.serialize_entry("revision", &r.stamp.revision())?;
+        map.serialize_entry("revision", &fold_db::record_value::stamp_revision(&r.stamp))?;
         if let Some(updated_by) = &r.updated_by {
             map.serialize_entry("updated_by", updated_by)?;
         }

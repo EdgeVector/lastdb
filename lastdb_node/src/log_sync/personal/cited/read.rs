@@ -150,7 +150,9 @@ pub(in crate::log_sync) async fn mine(
     row(store, &format!("{MINE}{mutation_id}"))
         .await?
         .map(|bytes| {
-            serde_json::from_slice(&bytes).map_err(|_| "a proposal row is not valid".to_owned())
+            let wire: disk_format::dto_store_replay::ShareMineRow = serde_json::from_slice(&bytes)
+                .map_err(|_| "a proposal row is not valid".to_owned())?;
+            Mine::from_disk(wire)
         })
         .transpose()
 }

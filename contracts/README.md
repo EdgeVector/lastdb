@@ -16,7 +16,7 @@ normative wire or disk specification.
 | `contracts/relay_protocol/` | Exemem Relay v1 HTTP routes, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules | `exemem-relay.openapi.json` | **Full (negotiated):** additions-only under `/relay/v1/` (`oasdiff breaking` + semantic `REVISION` bump, ignoring doc-only edits). | `relay-contract-break-approved` |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `exemem-relay.openapi.json` via feature `schema` | Governed by the same relay contract gate. | `relay-contract-break-approved` |
 | `contracts/exemem_cloud_api/` | Non-relay Exemem cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, and signed static list, rank, and node release documents | `exemem-cloud.openapi.json` | **Backward (deployed CLI skew):** blocking `oasdiff breaking` + tracked changelog (use expand-and-contract on Exemem before retiring fields). | `exemem-cloud-api-break-approved` |
-| `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 19 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` | **Full within Format 16 (upgrade + rollback):** blocking constant/list/schema diff (`disk_format_breaking.py`, including `format`, `required_files`/`retired_prefixes`, and rollback hazards on `deny_unknown_fields`). | `disk-format-break-approved` |
+| `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` | **Full within Format 16 (upgrade + rollback):** blocking constant/list/schema diff (`disk_format_breaking.py`, including `format`, `required_files`/`retired_prefixes`, and rollback hazards on `deny_unknown_fields`). | `disk-format-break-approved` |
 
 ## Interface Evolution Rules
 
@@ -39,7 +39,7 @@ python3 scripts/ci/sync_contracts.py --local
 
 ## Purity Rules
 
-Every library crate under `contracts/` is checked by `scripts/lints/contracts_purity.py` (invoked by `source_lints.py`) and crate-local `clippy.toml` (`-D clippy::disallowed_methods -D clippy::disallowed_types`, plus `--features schema` and `relay_protocol --features schema,presigned` Clippy in CI):
+Every library crate under `contracts/` (plus `app_identity_crypto` and `cloud_backup_protocol`) is checked by `scripts/lints/contracts_purity.py` (invoked by `source_lints.py`) and crate-local `clippy.toml` (`-F clippy::disallowed_methods -F clippy::disallowed_types`, plus `--features schema` and `relay_protocol --features presigned` / `--features schema,presigned` Clippy in CI):
 - Per-crate dependency allowlist (no `dev-dependencies`, `build-dependencies`, `build.rs`, or renamed runtime crates).
 - No filesystem, network, process, thread, clock, environment, randomness, or global static calls.
 - `schemars` (feature `schema`) and `url` (feature `presigned` on `relay_protocol`) must stay `optional = true` and off in `[features].default`.

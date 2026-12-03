@@ -18,6 +18,7 @@ use crate::schema::types::SchemaError;
 use crate::storage::disk_backup::accepted::LocalEntry;
 use crate::storage::disk_pack::{transaction, PackRuntime};
 use crate::storage::{KvMutation, StorageError};
+use disk_format::kv as dk;
 use lastdb_model::hex::{hex_decode_array, hex_lower, sha256_hex};
 use lastdb_model::kind_partition::exact_prefix_bounds;
 use std::sync::Arc;
@@ -35,12 +36,14 @@ pub(crate) enum ReplayTarget<'a> {
 }
 
 /// The parts of a record or schema that carry a stamp of their own.
-pub(crate) const FILE_SLOT: &str = "file-winner";
-pub(crate) const INLINE_SLOT: &str = "inline-winner";
-pub(crate) const DROP_SLOT: &str = "drop-winner";
-pub(crate) const DELETE_SLOT: &str = "delete-winner";
-const SAVED_FIELDS_CTX: &str = "fields";
-const CREATED_CTX: &str = "created";
+pub(super) const WINNER_SLOT: &str = dk::REPLAY_WINNER_PREFIX;
+pub(crate) const FILE_SLOT: &str = dk::REPLAY_FILE_WINNER_PREFIX;
+pub(crate) const INLINE_SLOT: &str = dk::REPLAY_INLINE_WINNER_PREFIX;
+pub(crate) const DROP_SLOT: &str = dk::REPLAY_DROP_WINNER_PREFIX;
+pub(crate) const DELETE_SLOT: &str = dk::REPLAY_DELETE_WINNER_PREFIX;
+const DROP_CTX: &str = dk::REPLAY_DROP_PREFIX;
+const SAVED_FIELDS_CTX: &str = dk::REPLAY_FIELDS_PREFIX;
+const CREATED_CTX: &str = dk::REPLAY_CREATED_PREFIX;
 const STAMP_HIDES_BYTES: u64 = 160;
 
 mod creation;
@@ -56,18 +59,18 @@ pub(crate) struct SchemaReplayDrop<'a> {
 }
 
 impl ReplayTarget<'_> {
-    fn key(self, ctx: &str) -> String {
+    fn key(self, prefix: &str) -> String {
         let (kind, addr) = match self {
             Self::Record(addr) => ("record", addr),
             Self::Schema(name) => ("schema", name),
         };
-        format!("signed-replay-{ctx}:{kind}:{}", sha256_hex(addr))
+        format!("{prefix}{kind}:{}", sha256_hex(addr))
     }
 }
 
 /// The row that holds the newest entry of the stream one device signs.
 pub(in crate::storage) fn chain_key(device: &str) -> String {
-    format!("signed-replay-chain:{device}")
+    format!("{}{device}", dk::REPLAY_CHAIN_PREFIX)
 }
 
 /// The node key of this store as the stamps name it: lowercase hex of the
@@ -84,13 +87,13 @@ fn writer_hex(writer: &str) -> Res<String> {
 
 impl Metadata {
     pub(crate) async fn stage_replay_receipt(&self, id: &[u8; 32], dig: &[u8; 32]) -> Res<bool> {
-        let key = format!("signed-replay-receipt:{}", hex_lower(id));
+        let key = format!("{}{}", dk::REPLAY_RECEIPT_PREFIX, hex_lower(id));
         self.stage_receipt(key, dig, "signed replay ID reused")
             .await
     }
 
     pub(crate) async fn replay_receipt_exists(&self, id: &[u8; 32], dig: &[u8; 32]) -> Res<bool> {
-        let key = format!("signed-replay-receipt:{}", hex_lower(id));
+        let key = format!("{}{}", dk::REPLAY_RECEIPT_PREFIX, hex_lower(id));
         self.receipt_exists(&key, dig, "signed replay ID reused")
             .await
     }
@@ -102,7 +105,7 @@ impl Metadata {
         stage: bool,
     ) -> Res<bool> {
         self.require_replay_scope()?;
-        let key = ReplayTarget::Schema(name).key("drop");
+        let key = ReplayTarget::Schema(name).key(DROP_CTX);
         let live = self.store.get(key.as_bytes()).await.map_err(read_err)?;
         let Some(replay) = replay else {
             return live.is_none().then_some(true).ok_or_else(schema_busy);
@@ -138,7 +141,7 @@ impl Metadata {
         name: &str,
     ) -> Res<Option<([u8; 32], [u8; 32])>> {
         self.require_scope().map_err(read_err)?;
-        let key = ReplayTarget::Schema(name).key("drop");
+        let key = ReplayTarget::Schema(name).key(DROP_CTX);
         let Some(bytes) = self.store.get(key.as_bytes()).await.map_err(read_err)? else {
             return Ok(None);
         };
@@ -159,7 +162,7 @@ impl Metadata {
         digest: &[u8; 32],
     ) -> Res {
         self.stage_replay_receipt(id, digest).await?;
-        self.stage(vec![(ReplayTarget::Schema(name).key("drop"), None)])
+        self.stage(vec![(ReplayTarget::Schema(name).key(DROP_CTX), None)])
             .await
             .map_err(read_err)
     }
@@ -263,7 +266,7 @@ impl Metadata {
         let mut staged = Vec::new();
         for (target, slot, stamp) in rows {
             let bytes = serde_json::to_vec(stamp).map_err(read_err)?;
-            staged.push((target.key(slot.unwrap_or("winner")), Some(bytes)));
+            staged.push((target.key(slot.unwrap_or(WINNER_SLOT)), Some(bytes)));
         }
         self.stage(staged).await.map_err(read_err)
     }
@@ -273,7 +276,7 @@ impl Metadata {
         target: ReplayTarget<'_>,
         stamp: &ReplayStamp,
     ) -> Res<bool> {
-        self.accept_replay_slot(target, "winner", stamp).await
+        self.accept_replay_slot(target, WINNER_SLOT, stamp).await
     }
 
     pub(crate) async fn accept_replay_drop_schema(
@@ -311,7 +314,7 @@ impl Metadata {
     }
 
     pub(crate) async fn replay_winner(&self, target: ReplayTarget<'_>) -> Res<Option<ReplayStamp>> {
-        self.replay_slot_winner(target, "winner").await
+        self.replay_slot_winner(target, WINNER_SLOT).await
     }
 
     pub(crate) async fn replay_slot_winner(
@@ -336,13 +339,14 @@ impl Metadata {
         file_required: bool,
     ) -> Res<Vec<&'static str>> {
         let store = runtime.open_store(super::METADATA_NAMESPACE);
-        let mut candidates = vec!["winner", FILE_SLOT, INLINE_SLOT, DELETE_SLOT, CREATED_CTX];
+        let mut candidates = vec![WINNER_SLOT, FILE_SLOT, INLINE_SLOT, DELETE_SLOT];
+        candidates.push(CREATED_CTX);
         if file_required {
             candidates.push(SAVED_FIELDS_CTX);
         }
         let mut active = Vec::with_capacity(candidates.len());
         for slot in candidates {
-            let (start, end) = exact_prefix_bounds(&format!("signed-replay-{slot}:record:"));
+            let (start, end) = exact_prefix_bounds(&format!("{slot}record:"));
             match store
                 .scan_range_yielding(start.as_bytes(), end.as_bytes(), 1, 1)
                 .await
@@ -370,15 +374,12 @@ impl Metadata {
         for addr in record_keys {
             let digest = sha256_hex(addr);
             for &slot in slots {
-                let hides = if matches!(slot, "winner" | CREATED_CTX) {
+                let hides = if matches!(slot, WINNER_SLOT | CREATED_CTX) {
                     STAMP_HIDES_BYTES
                 } else {
                     0
                 };
-                ops.push(KvMutation::trim(
-                    format!("signed-replay-{slot}:record:{digest}"),
-                    hides,
-                ));
+                ops.push(KvMutation::trim(format!("{slot}record:{digest}"), hides));
                 if slot == SAVED_FIELDS_CTX {
                     if let Some(index_key) = saved::saved_fields_schema_key(addr) {
                         ops.push(KvMutation::trim(index_key, 0));

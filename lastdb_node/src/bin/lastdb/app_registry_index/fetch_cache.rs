@@ -3,19 +3,12 @@
 use std::path::PathBuf;
 
 use app_identity_crypto::VerifyingKey;
-use serde::{Deserialize, Serialize};
+use disk_format::dto_home::StoredRegistryListFile as StoredList;
 
 use super::{
     str_err, validate_channel, IndexLocation, InterfaceList, ABSENT, NO_LIST_PREFIX,
     PROD_INDEX_BASE_URL,
 };
-
-#[derive(Serialize, Deserialize)]
-struct StoredList {
-    payload_sha256: String,
-    bytes: Vec<u8>,
-    signature: Vec<u8>,
-}
 
 fn cache_file(
     location: &IndexLocation,
@@ -28,7 +21,7 @@ fn cache_file(
         state.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")));
     let mut root = state
         .ok_or("HOME or XDG_STATE_HOME is required for the registry cache")?
-        .join("lastdb-app-registry");
+        .join(disk_format::layout::APP_REGISTRY_CACHE_DIR);
     if !matches!(location, IndexLocation::Url { base, .. } if base == PROD_INDEX_BASE_URL) {
         let key = fold_db::hex::sha256_hex(location.fetch_address(channel, api).as_bytes());
         root = root.join("sources").join(key);

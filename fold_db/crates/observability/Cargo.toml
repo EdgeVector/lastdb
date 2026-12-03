@@ -21,6 +21,7 @@ sentry-tracing = { version = "0.47", optional = true }
 thiserror = { workspace = true }
 once_cell = { workspace = true }
 serde_json = { workspace = true }
+disk_format = { workspace = true }
 
 [lints]
 workspace = true

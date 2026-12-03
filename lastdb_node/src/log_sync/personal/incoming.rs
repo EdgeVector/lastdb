@@ -276,9 +276,9 @@ fn clear_orphaned_incoming(ctx: &Ctx<'_>) {
     let dir = ctx
         .host
         .home
-        .join("log-sync")
+        .join(disk_format::layout::LOG_SYNC_DIR)
         .join(&ctx.database_id)
-        .join("incoming");
+        .join(disk_format::layout::LOG_SYNC_INCOMING_DIR);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -327,9 +327,9 @@ async fn fetch_file(
     let dest = ctx
         .host
         .home
-        .join("log-sync")
+        .join(disk_format::layout::LOG_SYNC_DIR)
         .join(&ctx.database_id)
-        .join("incoming")
+        .join(disk_format::layout::LOG_SYNC_INCOMING_DIR)
         .join(&sha256);
     if let Some(held) = spooled {
         // The spool keeps its file for the sender. The apply takes a copy, which it removes.

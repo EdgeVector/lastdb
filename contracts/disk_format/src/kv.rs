@@ -69,6 +69,8 @@ pub const REPLAY_FILE_WINNER_PREFIX: &str = "signed-replay-file-winner:";
 pub const REPLAY_INLINE_WINNER_PREFIX: &str = "signed-replay-inline-winner:";
 pub const REPLAY_DELETE_WINNER_PREFIX: &str = "signed-replay-delete-winner:";
 pub const REPLAY_FIELDS_PREFIX: &str = "signed-replay-fields:";
+/// Schema index prefix for deferred `file_required` replay fields (`signed-replay-fields:schema:<space>:<digest>`).
+pub const REPLAY_FIELDS_SCHEMA_PREFIX: &str = "signed-replay-fields:schema:";
 pub const REPLAY_CREATED_PREFIX: &str = "signed-replay-created:";
 pub const REPLAY_DROP_WINNER_PREFIX: &str = "signed-replay-drop-winner:";
 pub const REPLAY_DROP_PREFIX: &str = "signed-replay-drop:";
@@ -77,6 +79,22 @@ pub const REPLAY_HEAD_PREFIX: &str = "signed-replay-head:";
 pub const REPLAY_RECEIPT_PREFIX: &str = "signed-replay-receipt:";
 pub const SIGNED_LOG_PREFIX: &str = "signed-log:";
 pub const SIGNED_LOG_MAX_KEY_BYTES: usize = 512;
+/// `signed-log:` sub-key storing the database's verified signed birth entry.
+pub const SIGNED_LOG_SHARE_BIRTH: &str = "share/cited/birth";
+/// `signed-log:` sub-key storing the owner's latest relay list.
+pub const SIGNED_LOG_SHARE_RELAYS: &str = "share/relays";
+/// `signed-log:` sub-key storing the owner's latest device heads.
+pub const SIGNED_LOG_SHARE_HEADS: &str = "share/heads";
+/// `signed-log:` sub-prefix storing cited grant/proposal header stubs.
+pub const SIGNED_LOG_SHARE_CITED_PREFIX: &str = "share/cited/";
+/// `signed-log:` sub-prefix storing owner grant stubs by grantee and entry hash.
+pub const SIGNED_LOG_SHARE_GRANT_PREFIX: &str = "share/grant/";
+/// `signed-log:` sub-prefix storing proposal decision markers (`published` / `not_accepted`).
+pub const SIGNED_LOG_SHARE_DECIDED_PREFIX: &str = "share/decided/";
+/// `signed-log:` sub-prefix storing undecided member proposals on owner devices.
+pub const SIGNED_LOG_SHARE_INBOX_PREFIX: &str = "share/inbox/";
+/// `signed-log:` sub-prefix storing a member's own proposal idempotency rows.
+pub const SIGNED_LOG_SHARE_MINE_PREFIX: &str = "share/mine/";
 pub const AUTHOR_CLOCK_PREFIX: &str = "mutation_author_clock:";
 pub const CHANGES_PREFIX: &str = "changes:";
 pub const LOCAL_AUTHOR_KEY: &str = "portable-local-author";

@@ -128,6 +128,18 @@ pub struct ManagedAccessFile {
     pub extensions: Vec<String>,
 }
 
+/// Dependency declaration stored inside [`ManagedListingFile`], matching both
+/// legacy app-id lists and `#2171` npm semver range maps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged)]
+pub enum ManagedDependenciesFile {
+    /// Historical app ids without version requirements.
+    Legacy(Vec<String>),
+    /// App ids mapped to npm-compatible version ranges.
+    Ranges(BTreeMap<String, String>),
+}
+
 /// Publisher-signed listing record embedded inside [`ManagedAppReceiptFile`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -151,10 +163,15 @@ pub struct ManagedListingFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<ManagedAccessFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependencies: Option<Vec<String>>,
+    pub dependencies: Option<ManagedDependenciesFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexers: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexer: Option<bool>,
 }
 
-/// Installed managed app receipt at `<apps_root>/<app_id>/<version>/receipt.json`.
+/// Installed managed app receipt at
+/// `<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct ManagedAppReceiptFile {
@@ -169,4 +186,35 @@ pub struct ManagedAppReceiptFile {
     pub inactive: bool,
     pub installed_at: String,
     pub listing: ManagedListingFile,
+}
+
+/// One app rollback record in `<apps_root>/dependency-transaction.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DependencyTransactionEntryFile {
+    pub app: String,
+    pub current: Option<std::path::PathBuf>,
+    pub previous: Option<std::path::PathBuf>,
+    pub commands: Vec<(std::path::PathBuf, Option<std::path::PathBuf>)>,
+    pub stage: std::path::PathBuf,
+}
+
+/// Cached signed registry list envelope under `$XDG_STATE_HOME/lastdb-app-registry/`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct StoredRegistryListFile {
+    pub payload_sha256: String,
+    pub bytes: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+/// Credentials-recovery registration intent at `<home>/.native_backup_registration.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct NativeBackupRegistrationFile {
+    pub version: u32,
+    pub account_id: String,
+    pub environment: String,
+    pub device_id: String,
+    pub registration_attempted: bool,
 }

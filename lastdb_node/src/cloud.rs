@@ -11,13 +11,13 @@ use crate::offline_home::read_private_named;
 use crate::profile::endpoints::{environment_for_exemem_api_url, Environment};
 use cloud_backup_protocol::v2::limits::CONTROL_JSON_MAX_BYTES;
 use cloud_backup_protocol::{AccountId, Id, ProtocolError};
+use disk_format::dto_home::{SavedCloudConnectionFile, SavedCloudCredentialsFile};
 use rustix::fs::{self as rfs, AtFlags, Mode, OFlags};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fs::File;
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 pub const CLOUD_CREDENTIALS_FILE: &str = disk_format::layout::CLOUD_CREDENTIALS_FILE;
 pub const DEVELOPER_API_KEY_FILE: &str = disk_format::layout::DEVELOPER_API_KEY_FILE;
@@ -75,18 +75,13 @@ pub fn relay_base_url(home: &Path) -> Option<String> {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SavedCredentials {
     pub api_url: String,
-    #[serde(serialize_with = "write_key", deserialize_with = "read_key")]
     pub api_key: Zeroizing<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<SavedConnection>,
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, PartialEq)]
 pub struct SavedConnection {
     pub account_id: AccountId,
     pub source_home: Id,
@@ -103,12 +98,62 @@ impl SavedCredentials {
         }
     }
 
-    pub fn parse(bytes: &[u8]) -> serde_json::Result<Self> {
-        serde_json::from_slice(bytes)
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        let SavedCloudCredentialsFile {
+            api_url,
+            api_key,
+            connection,
+        } = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let connection = connection
+            .map(
+                |SavedCloudConnectionFile {
+                     account_id,
+                     source_home,
+                     environment,
+                     endpoint,
+                 }| {
+                    Ok::<_, String>(SavedConnection {
+                        account_id: AccountId::try_from(account_id).map_err(|e| e.to_string())?,
+                        source_home: Id::try_from(source_home).map_err(|e| e.to_string())?,
+                        environment,
+                        endpoint,
+                    })
+                },
+            )
+            .transpose()?;
+        Ok(Self {
+            api_url,
+            api_key: Zeroizing::new(api_key),
+            connection,
+        })
     }
 
     pub fn to_json(&self) -> serde_json::Result<Zeroizing<Vec<u8>>> {
-        serde_json::to_vec(self).map(Zeroizing::new)
+        let Self {
+            api_url,
+            api_key,
+            connection,
+        } = self;
+        let mut wire = SavedCloudCredentialsFile {
+            api_url: api_url.clone(),
+            api_key: api_key.as_str().to_owned(),
+            connection: connection.as_ref().map(
+                |SavedConnection {
+                     account_id,
+                     source_home,
+                     environment,
+                     endpoint,
+                 }| SavedCloudConnectionFile {
+                    account_id: account_id.as_str().to_owned(),
+                    source_home: source_home.as_str().to_owned(),
+                    environment: environment.clone(),
+                    endpoint: endpoint.clone(),
+                },
+            ),
+        };
+        let encoded = serde_json::to_vec(&wire).map(Zeroizing::new);
+        wire.api_key.zeroize();
+        encoded
     }
 
     #[must_use]
@@ -127,14 +172,6 @@ impl SavedCredentials {
 
 pub fn saved_cloud_environment(home: &Path) -> Result<Option<Environment>, String> {
     Ok(load_saved_credentials(home)?.and_then(|creds| creds.environment()))
-}
-
-fn write_key<S: Serializer>(key: &Zeroizing<String>, s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_str(key.as_str())
-}
-
-fn read_key<'de, D: Deserializer<'de>>(d: D) -> Result<Zeroizing<String>, D::Error> {
-    String::deserialize(d).map(Zeroizing::new)
 }
 
 fn open_owned_home_dir(home: &Path) -> Result<File, String> {
@@ -226,13 +263,14 @@ pub fn save_developer_key(home: &Path, key: &str) -> Result<PathBuf, String> {
     }
     let temp = format!(".developer-api-key.{}.pending", uuid::Uuid::new_v4());
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    #[allow(clippy::unnecessary_cast)]
+    let mode = Mode::from_raw_mode(disk_format::layout::PRIVATE_FILE_MODE as rfs::RawMode);
     let mut file = File::from(
-        rfs::openat(&dir, temp.as_str(), flags, Mode::from_raw_mode(0o600))
+        rfs::openat(&dir, temp.as_str(), flags, mode)
             .map_err(|_| "cannot create staged developer-api-key file")?,
     );
     let write_res = (|| -> Result<(), String> {
-        rfs::fchmod(&file, Mode::from_raw_mode(0o600))
-            .map_err(|_| "cannot set 0600 mode on developer-api-key")?;
+        rfs::fchmod(&file, mode).map_err(|_| "cannot set 0600 mode on developer-api-key")?;
         let line = Zeroizing::new(format!("{key}\n").into_bytes());
         file.write_all(&line)
             .and_then(|()| file.sync_all())

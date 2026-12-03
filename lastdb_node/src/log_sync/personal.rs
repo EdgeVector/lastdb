@@ -57,6 +57,7 @@ mod reclaim_view;
 mod restore;
 mod shared_send;
 mod snapshot;
+mod snapshot_disk_codec;
 mod snapshot_entry;
 mod snapshot_known;
 mod snapshot_lane;

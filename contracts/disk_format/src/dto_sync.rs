@@ -42,24 +42,6 @@ pub struct SnapshotReportFile {
     pub upload_ms: u64,
 }
 
-/// Persisted result file at `<home>/log-sync/<id>/snapshot-result`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct SnapshotResultFile {
-    pub request: String,
-    #[serde(flatten)]
-    pub report: SnapshotReportFile,
-}
-
-/// Persisted result file at `<home>/log-sync/<id>/reclaim-result`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct ReclaimResultFile {
-    pub request: String,
-    #[serde(flatten)]
-    pub report: ReclaimLastFile,
-}
-
 /// Persisted state tag in `<home>/log-sync/<id>/snapshot-known.json`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -135,6 +117,16 @@ pub struct ReclaimNamedFile {
     pub bytes: u64,
 }
 
+/// Accepted on-disk grammar for `<home>/log-sync/<id>/reclaim-named.json`,
+/// covering both the current struct form and legacy bare digest-to-length maps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged)]
+pub enum ReclaimNamedStoredFile {
+    Current(ReclaimNamedFile),
+    Legacy(BTreeMap<String, u64>),
+}
+
 /// Cumulative usage totals embedded in `<home>/log-sync/<id>/cloud-usage.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -177,17 +169,28 @@ pub struct CloudUsageFile {
 pub struct BirthMaterialFile {
     pub db_salt: String,
     pub birth_signature: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub policy: Option<BirthPolicy>,
     pub authored_at_ms: u64,
+    #[serde(default, skip_serializing_if = "BirthPolicy::is_publisher")]
+    pub policy: BirthPolicy,
 }
 
-/// Publication mode stored when a database is minted with member publishing.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Publication mode stored in `<home>/log-sync/<id>/birth.json`
+/// (omitted on write when `publisher`, matching `mutation_log::DatabasePolicy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BirthPolicy {
+    #[default]
+    Publisher,
     MultiWriter,
+}
+
+impl BirthPolicy {
+    /// True when the database uses the default publisher-only publication policy.
+    #[must_use]
+    pub const fn is_publisher(&self) -> bool {
+        matches!(self, Self::Publisher)
+    }
 }
 
 /// One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].

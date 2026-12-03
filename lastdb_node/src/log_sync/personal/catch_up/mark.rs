@@ -2,9 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+use disk_format::dto_sync::CatchUpMarkFile;
 use fold_db::storage::disk_backup::accepted::{Entry, EntryFile, OwnStream};
-use serde::{Deserialize, Serialize};
 
+use super::super::snapshot_disk_codec::{base_from_disk, base_to_disk};
 use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::SnapshotBase;
 use super::super::snapshot_state::file_of;
@@ -23,30 +24,63 @@ const MARK_LIMIT: usize = 64 << 20;
 const ENTRY_LIMIT: usize = 8 << 20;
 
 /// Where the catch-up of a database stands.
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "phase", rename_all = "snake_case")]
 pub(super) enum Mark {
     /// The database is behind. The next start restores it. `cause` is why the last start
     /// did not, at `at_ms`.
-    Behind {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cause: Option<String>,
-        at_ms: u64,
-    },
+    Behind { cause: Option<String>, at_ms: u64 },
     /// The own stream is kept and the store is being replaced by the snapshot.
     Replacing {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         own: Option<Own>,
         /// The snapshot that is installed: what the adopt checks the store against.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<Box<SnapshotBase>>,
         /// Verified birth learned during first-snapshot join, retained until stored in the DB.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         birth: Option<Box<mutation_log::SignedEntry>>,
     },
     /// The restored store holds the own stream again. Its entries through `through` are still
     /// to be applied.
     Applying { through: u64 },
+}
+
+impl Mark {
+    fn to_disk(&self) -> Result<CatchUpMarkFile, String> {
+        Ok(match self {
+            Self::Behind { cause, at_ms } => CatchUpMarkFile::Behind {
+                cause: cause.clone(),
+                at_ms: *at_ms,
+            },
+            Self::Replacing { own, base, birth } => CatchUpMarkFile::Replacing {
+                own: own.clone(),
+                base: base.as_deref().map(|b| Box::new(base_to_disk(b))),
+                birth: birth
+                    .as_deref()
+                    .map(serde_json::to_value)
+                    .transpose()
+                    .map_err(|_| "cannot encode the catch-up mark".to_owned())?,
+            },
+            Self::Applying { through } => CatchUpMarkFile::Applying { through: *through },
+        })
+    }
+
+    fn from_disk(file: CatchUpMarkFile) -> Result<Self, String> {
+        let invalid = || "the catch-up mark of this database is not valid".to_owned();
+        Ok(match file {
+            CatchUpMarkFile::Behind { cause, at_ms } => Self::Behind { cause, at_ms },
+            CatchUpMarkFile::Replacing { own, base, birth } => Self::Replacing {
+                own,
+                base: base
+                    .map(|b| base_from_disk(*b).map(Box::new).map_err(|_| invalid()))
+                    .transpose()?,
+                birth: birth
+                    .map(|v| {
+                        serde_json::from_value(v)
+                            .map(Box::new)
+                            .map_err(|_| invalid())
+                    })
+                    .transpose()?,
+            },
+            CatchUpMarkFile::Applying { through } => Self::Applying { through },
+        })
+    }
 }
 
 /// This device's own stream of a database, as its store held it before the snapshot replaced it.
@@ -79,11 +113,17 @@ pub(super) fn own_stream(own: &Own, dir: &Path) -> Result<OwnStream, String> {
 }
 
 pub(super) fn entry_path(dir: &Path, sequence: u64) -> PathBuf {
-    dir.join(format!("{sequence:020}.entry"))
+    dir.join(format!(
+        "{sequence:020}{}",
+        disk_format::layout::LOG_SYNC_RESTORE_OWN_ENTRY_SUFFIX
+    ))
 }
 
 pub(super) fn file_path(dir: &Path, sequence: u64) -> PathBuf {
-    dir.join(format!("{sequence:020}.bin"))
+    dir.join(format!(
+        "{sequence:020}{}",
+        disk_format::layout::LOG_SYNC_RESTORE_OWN_FILE_SUFFIX
+    ))
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -95,8 +135,9 @@ pub(super) fn read_mark(home: &Path, database_id: &str) -> Result<Option<Mark>, 
         .map_err(|error| format!("the catch-up mark of this database cannot be read: {error}"))?;
     bytes
         .map(|bytes| {
-            serde_json::from_slice(&bytes)
-                .map_err(|_| "the catch-up mark of this database is not valid".to_owned())
+            let wire: CatchUpMarkFile = serde_json::from_slice(&bytes)
+                .map_err(|_| "the catch-up mark of this database is not valid".to_owned())?;
+            Mark::from_disk(wire)
         })
         .transpose()
 }
@@ -119,7 +160,8 @@ pub(in crate::log_sync::personal) fn replacing_birth(
 }
 
 pub(super) fn write_mark(host: &Host, database_id: &str, mark: &Mark) -> Result<(), String> {
-    let bytes = serde_json::to_vec(mark).map_err(|_| "cannot encode the catch-up mark")?;
+    let wire = mark.to_disk()?;
+    let bytes = serde_json::to_vec(&wire).map_err(|_| "cannot encode the catch-up mark")?;
     disk::write_private(&file_of(&host.home, database_id, MARK), &bytes).map_err(|error| {
         format!("the catch-up mark of this database cannot be written: {error}")
     })?;

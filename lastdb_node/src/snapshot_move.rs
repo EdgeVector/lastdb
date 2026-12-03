@@ -66,7 +66,7 @@ pub fn take_waiting() -> bool {
 /// The folder a snapshot of the store at `store` is installed in, beside it.
 pub(crate) fn staging_of(store: &Path) -> PathBuf {
     let mut name = store.file_name().unwrap_or_default().to_os_string();
-    name.push(".restore");
+    name.push(disk_format::layout::DATABASE_RESTORE_SUFFIX);
     store.with_file_name(name)
 }
 
