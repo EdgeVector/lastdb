@@ -112,7 +112,7 @@
             "type": "integer"
           },
           "refresh": {
-            "description": "Record foreground demand for a relay refresh in the background. The reply still uses the local feed immediately; later polls may reflect new data. Omit it or send false for a passive read.",
+            "description": "Record foreground demand for a relay refresh in the background. The reply\nstill uses the local feed immediately; later polls may reflect new data.\nOmit it or send false for a passive read.",
             "type": "boolean"
           },
           "schemas": {

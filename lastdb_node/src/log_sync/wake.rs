@@ -91,9 +91,11 @@ pub(super) enum Wake {
 /// Take every pending wake. Only explicit and scoped retry wakes clear error backoffs.
 pub(super) fn consume_wake(home: &Path) -> Wake {
     let reasons = PENDING.swap(0, Ordering::AcqRel);
-    let DatabaseWakes { work, reset } = (reasons & WORK != 0)
-        .then(|| std::mem::take(&mut *DATABASES.lock().unwrap_or_else(PoisonError::into_inner)))
-        .unwrap_or_default();
+    let DatabaseWakes { work, reset } = if reasons & WORK != 0 {
+        std::mem::take(&mut *DATABASES.lock().unwrap_or_else(PoisonError::into_inner))
+    } else {
+        DatabaseWakes::default()
+    };
     let marked = std::fs::remove_file(wake_path(home)).is_ok();
     if reasons & EXPLICIT != 0 || marked {
         Wake::Explicit
