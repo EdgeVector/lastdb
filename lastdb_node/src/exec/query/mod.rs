@@ -35,12 +35,19 @@ fn clamp_request_limit(limit: Option<usize>) -> usize {
     limit.unwrap_or(100).min(1000)
 }
 
-pub(in crate::exec) async fn execute_query(
+pub(in crate::exec) async fn execute_query_with<T, F, Fut>(
     host: &Host,
     req: QueryRequest,
-) -> Result<Value, HostError> {
+    mut after: F,
+) -> Result<T, HostError>
+where
+    F: FnMut(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<T, HostError>>,
+{
     if req.query.key_name.is_none() {
-        return execute_in_view(host, req).await;
+        return execute_in_view(host, req, None, &mut after)
+            .await?
+            .ok_or_else(HostError::key_filling);
     }
     let records = host.records()?;
     let executor = records.query_executor();
@@ -54,22 +61,38 @@ pub(in crate::exec) async fn execute_query(
         // filled. A fill that began or ended during the read moved the
         // epoch: the entries of that view may be incomplete, so read again.
         let epoch = executor.await_key_fill(&waited).await?;
-        let page = execute_in_view(host, req.clone()).await?;
-        if executor.fill_epoch() == epoch {
-            return Ok(page);
+        if let Some(out) = execute_in_view(host, req.clone(), Some(epoch), &mut after).await? {
+            return Ok(out);
         }
     }
     Err(HostError::key_filling())
 }
 
-/// Run one query in one read view of the store.
-async fn execute_in_view(host: &Host, req: QueryRequest) -> Result<Value, HostError> {
-    host.records()?
+/// Run one query and its post-processing in one read view of the store.
+async fn execute_in_view<T, F, Fut>(
+    host: &Host,
+    req: QueryRequest,
+    expected_epoch: Option<u64>,
+    after: &mut F,
+) -> Result<Option<T>, HostError>
+where
+    F: FnMut(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<T, HostError>>,
+{
+    let records = host.records()?;
+    let executor = records.query_executor();
+    records
         .db_ops()
         .read_scope()
         .await
         .map_err(|e| HostError::new(503, e.to_string()))?
-        .run_result(Box::pin(execute_query_scoped(host, req)))
+        .run_result(Box::pin(async {
+            let page = execute_query_scoped(host, req).await?;
+            if expected_epoch.is_some_and(|epoch| executor.fill_epoch() != epoch) {
+                return Ok(None);
+            }
+            after(page).await.map(Some)
+        }))
         .await
 }
 
