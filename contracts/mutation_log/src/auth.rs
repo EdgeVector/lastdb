@@ -48,8 +48,11 @@ pub fn authorize_data<'s>(
     match (policy, body.stream) {
         (DatabasePolicy::Publisher, StreamKind::Proposal) => authorize_proposal(h, body, lookup),
         (DatabasePolicy::MultiWriter, StreamKind::Direct) => authorize_writer(h, body, lookup),
-        _ => Some(RejectReason::Unauthorized(
-            "stream does not match the publication policy",
+        (DatabasePolicy::Publisher, StreamKind::Direct) => Some(RejectReason::Unauthorized(
+            "only the publisher signs direct entries",
+        )),
+        (DatabasePolicy::MultiWriter, StreamKind::Proposal) => Some(RejectReason::Unauthorized(
+            "multi-writer members publish direct records",
         )),
     }
 }

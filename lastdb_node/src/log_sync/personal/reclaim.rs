@@ -13,10 +13,8 @@
 //! (`blob.drop`).
 //!
 //! One file is the danger: committed, and not yet named. A device uploads a sealed file and then
-//! appends its entry. Two rules close it without a clock. The device that names a file asks for
-//! it again after the append and uploads it when it is gone (`send`, and step 5 of `snapshot`).
-//! And the drop is one step with the heads: an entry appended before the drop moved a head, so
-//! the drop does nothing, and an entry appended after it finds its file gone and puts it back.
+//! appends its entry. A drop is conditional on the published streams' heads. The sender also
+//! uploads the blob again if a drop preceded its append (`send`, step 5 of `snapshot`).
 //!
 //! A sweep runs inside a sync turn, after the send step, when the snapshot lane marked one as due
 //! on this relay and the newest snapshot on the relay is at or past it, or when
@@ -250,15 +248,14 @@ async fn trim_before_sweep(
     Ok(false)
 }
 
-/// Fence every published stream that could reference a record file. Share proposals
-/// use the existing publisher fence.
+/// Fence every stream that can publish record file references.
 fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Vec<HeadAt> {
     let multi_writer = !ctx.birth_entry.database_policy().is_publisher();
     streams
         .iter()
         .filter(|stream| {
-            let published = multi_writer || stream.writer == ctx.publisher_hex;
-            published && !stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex)
+            (multi_writer || stream.writer == ctx.publisher_hex)
+                && !stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex)
         })
         .map(|stream| HeadAt {
             writer_key: (stream.writer != ctx.publisher_hex).then(|| stream.writer.clone()),

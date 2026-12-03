@@ -122,9 +122,9 @@ async fn described(host: &Host, id: &str, mut value: Value) -> Value {
     };
     if let Ok((held, role)) = Box::pin(crate::log_sync::held(host, id, &database.store)).await {
         value["may"] = json!(held);
-        if let Some((_, _, policy)) = crate::database_author::of(&host.home, id)
-            .and_then(|author| author.birth())
-            .filter(|(_, _, policy)| !policy.is_publisher())
+        if let Some(policy) = crate::database_author::of(&host.home, id)
+            .map(|author| author.policy())
+            .filter(|policy| !policy.is_publisher())
         {
             value["policy"] = json!(policy);
         }

@@ -990,7 +990,6 @@
               },
               "policy": {
                 "$ref": "#/components/schemas/DatabasePolicy",
-                "default": "publisher",
                 "description": "Publication policy. Older births use the publisher's streams."
               },
               "prev_hash": {

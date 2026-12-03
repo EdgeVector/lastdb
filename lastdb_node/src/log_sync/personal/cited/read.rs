@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use fold_db::fold_db_core::FoldDB;
-use mutation_log::{DeviceHead, EntryHash, GrantBook, NodeKey, RelayUrl, SignedEntry};
+use mutation_log::{DeviceHead, EntryHash, GrantBook, RelayUrl, SignedEntry};
 
 use super::{decode, failed, Mine, Stub, BIRTH, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE, RELAYS};
 

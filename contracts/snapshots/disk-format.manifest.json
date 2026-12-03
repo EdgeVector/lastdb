@@ -689,10 +689,10 @@
     },
     "BirthPolicy": {
       "description": "Publication mode stored when a database is minted with member publishing.",
-      "type": "string",
       "enum": [
         "multi_writer"
-      ]
+      ],
+      "type": "string"
     },
     "CasDeleteIntentFile": {
       "additionalProperties": false,

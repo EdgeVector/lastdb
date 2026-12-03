@@ -205,8 +205,8 @@ impl DatabaseAuthor {
     }
 
     /// The birth that every entry cites, once it is known.
-    pub(crate) fn birth(&self) -> Option<Birth> {
-        self.birth.get().copied()
+    pub(crate) fn birth(&self) -> Option<(EntryHash, u64)> {
+        self.birth.get().map(|(hash, order, _)| (*hash, *order))
     }
 
     /// Set the birth a second device of the owner pulled. A birth already set stays.
@@ -215,7 +215,8 @@ impl DatabaseAuthor {
     }
 
     pub(crate) fn policy(&self) -> DatabasePolicy {
-        self.birth()
+        self.birth
+            .get()
             .map_or(DatabasePolicy::Publisher, |birth| birth.2)
     }
 }
@@ -241,7 +242,7 @@ impl CaptureAuthor for DatabaseAuthor {
         file_sha256: Option<&str>,
         note: Option<&[u8]>,
     ) -> Result<SignedLocal, String> {
-        let (birth_hash, birth_order, _) = self.birth().ok_or(NO_BIRTH)?;
+        let (birth_hash, birth_order) = self.birth().ok_or(NO_BIRTH)?;
         if order >= LAMPORT_LIMIT {
             return Err("the order value of a write is at or past the lamport limit".into());
         }
