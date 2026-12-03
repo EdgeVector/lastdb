@@ -2,11 +2,11 @@
 //! restarts the relay, so it runs on a `reference_relay` process of its own (`--relay-bin`).
 //!
 //! The owner appends the birth on a stream of its own, then a grant, a sealed direct write and a
-//! `heads` entry on a second stream; a member with a `write` grant appends two sealed proposals.
-//! One owner snapshot names every writer's streams. `log/trim` drops the grant, the write, the
-//! heads and both proposals and keeps the birth. After a restart the member is still admitted
-//! although its grant entry is gone. `blob/drop` names the publisher's streams, as for a personal
-//! database, and the file goes.
+//! `heads` entry on a second stream; a member with a `write` grant appends two sealed direct
+//! entries. One owner snapshot names every writer's streams. `log/trim` drops the grant, the
+//! write, the heads and both member entries and keeps the birth. After a restart the member is
+//! still admitted although its grant entry is gone (kept grants). `blob/drop` fences every
+//! writer stream when a write grant exists, and the file goes.
 //!
 //! Real nodes prove the same sweep with real snapshots (`shared_database_proof.py`, step 8 and 9).
 //! They cannot restart the relay under a deployed service, and a node never reads a stream from 1
@@ -111,9 +111,9 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
     let write = work_stream.sealed(StreamKind::Direct, "row")?;
     let tips = work_stream.chain.tip().into_iter().collect();
     let heads = work_stream.signer.heads(&mut work_stream.chain, tips)?;
-    let proposals = [
-        member.sealed(StreamKind::Proposal, "row")?,
-        member.sealed(StreamKind::Proposal, "row")?,
+    let member_writes = [
+        member.sealed(StreamKind::Direct, "row")?,
+        member.sealed(StreamKind::Direct, "row")?,
     ];
     let owner_client = root.client(http, &relay.base_url);
     owner_client
@@ -121,7 +121,7 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
         .await?;
     member
         .client(http, &relay.base_url)
-        .append(&proposals)
+        .append(&member_writes)
         .await?;
 
     // A file and the manifest of the snapshot, as blobs.
@@ -149,7 +149,7 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
     let trimmed = owner_client.trim(&snap.chain.device_id.to_hex(), 1).await?;
     if !trimmed.done || trimmed.entries_deleted != 5 {
         return Err(format!(
-            "trim answered done={} entries_deleted={}, expected true and 5 (grant, write, heads, two proposals)",
+            "trim answered done={} entries_deleted={}, expected true and 5 (grant, write, heads, two member writes)",
             trimmed.done, trimmed.entries_deleted
         ));
     }
@@ -164,19 +164,24 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
 
     // Admission survives the dropped grant entry across a restart.
     relay.restart()?;
-    let late = member.sealed(StreamKind::Proposal, "row")?;
+    let late = member.sealed(StreamKind::Direct, "row")?;
     member
         .client(http, &relay.base_url)
         .append(std::slice::from_ref(&late))
         .await
         .map_err(|e| format!("the member's append after the trim and a restart: {e}"))?;
 
-    // blob.drop names the publisher's streams, as for a personal database.
+    // blob.drop fences every writer when a write grant is in force (kept after trim).
     let owner_client = root.client(http, &relay.base_url);
+    let member_head = {
+        let mut at = member.position()?;
+        at.writer_key = Some(member.signer.actor.node_key.to_hex());
+        at
+    };
     let request = BlobDropRequest {
         database_id: db.to_hex(),
         snapshot: snap.position()?,
-        heads: vec![root.position()?, work_stream.position()?],
+        heads: vec![root.position()?, work_stream.position()?, member_head],
         sha256: vec![file_digest.to_hex()],
     };
     let dropped = owner_client.call::<BlobDrop>(&request).await?;

@@ -1,8 +1,9 @@
 //! Grants against the relay, with entries a real node never sends.
 //!
-//! A `write` member whose grant has an end deposits a proposal. The relay refuses a proposal from
-//! a `read` member, and a bundle entry and a `blob.put` from a `submit` member. Once the grant's
-//! end has passed the relay refuses the member's next `log.append` and `blob.put` with HTTP 403.
+//! A `write` member whose grant has an end deposits a direct entry. The relay refuses a proposal
+//! from a `read` member, and a bundle entry and a `blob.put` from a `submit` member. Once the
+//! grant's end has passed the relay refuses the member's next `log.append` and `blob.put` with
+//! HTTP 403.
 //! Grants only add and there is no revoke; access ends only when `until_ms` passes. A node key
 //! that was never granted gets 403 on `log.append` and on `log.read`.
 //!
@@ -82,7 +83,7 @@ impl Member {
 }
 
 /// The member reads the publisher's root stream, checks every signature, finds its own `write`
-/// grant, and appends one proposal. The relay refuses a proposal from a `read` member, and a
+/// grant, and appends one direct entry. The relay refuses a proposal from a `read` member, and a
 /// bundle entry and a blob from a `submit` member.
 pub async fn propose_as_member(
     scene: &Scene<'_>,
@@ -128,9 +129,9 @@ pub async fn propose_as_member(
     submit_refusals(scene, submit).await?;
     let first = member.author(
         scene.database_id,
-        StreamKind::Proposal,
+        StreamKind::Direct,
         MEMBER_KEY,
-        "proposed by a write member",
+        "written by a write member",
     )?;
     client.append(std::slice::from_ref(&first)).await?;
     member.chain.advance(&first)?;
@@ -214,9 +215,9 @@ pub async fn expect_ended(scene: &Scene<'_>, member: &Member, until_ms: u64) -> 
     let client = scene.client(&member.actor, member.chain.device_id);
     let late = member.author(
         scene.database_id,
-        StreamKind::Proposal,
+        StreamKind::Direct,
         "late",
-        "proposed after the grant ended",
+        "written after the grant ended",
     )?;
     refused(
         "member whose grant ended",

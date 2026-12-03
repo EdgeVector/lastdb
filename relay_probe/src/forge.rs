@@ -71,10 +71,7 @@ pub fn prove(birth: &SignedEntry, first: &SignedEntry) -> Result<(), String> {
             StreamKind::Direct,
             "only the publisher signs direct entries",
         ),
-        (
-            StreamKind::Proposal,
-            "proposal requires submit or write grant",
-        ),
+        (StreamKind::Proposal, "proposal requires a submit grant"),
     ] {
         let stranger = Actor::generate();
         let ctx = AuthorCtx {

@@ -14,7 +14,9 @@
 //! - A caller deposits only entries that its own node key signed.
 //! - A member holds the strongest role among its grants in force at the time of the call.
 //!   `read` reads. `submit` deposits proposals on the member's own stream. `write` deposits
-//!   direct entries on the member's own stream and puts blobs. No grant means no writes.
+//!   direct entries on the member's own stream and puts blobs. A write member may still deposit
+//!   proposals it already signed under submit, so a promotion does not block the device stream.
+//!   No grant means no writes.
 //! - The `any` grant gives every caller `read` while it is in force, and nothing more.
 //! - Stream discovery lists every stream when the caller may read: every member holding a
 //!   write grant has a discoverable direct stream, and every submit member a proposal stream.
@@ -97,14 +99,13 @@ pub fn admit(
     let admitted = match operation {
         Operation::Deposit(SignedEntry::Data { body, .. }) => match body.stream {
             StreamKind::Direct => role == Some(Role::Write),
-            StreamKind::Proposal => may_propose(role),
+            // Submit authors proposals; write may finish uploading ones signed under submit.
+            StreamKind::Proposal => matches!(role, Some(Role::Submit | Role::Write)),
         },
         Operation::Deposit(_) => false,
         Operation::Propose => may_propose(role),
-        Operation::WriteDirect => role == Some(Role::Write),
-        Operation::ListStreams => grants.may_read_at(caller, at_ms),
-        Operation::Read => grants.may_read_at(caller, at_ms),
-        Operation::BlobPut => role == Some(Role::Write),
+        Operation::WriteDirect | Operation::BlobPut => role == Some(Role::Write),
+        Operation::ListStreams | Operation::Read => grants.may_read_at(caller, at_ms),
         Operation::DepositSegment | Operation::Trim | Operation::BlobDrop => {
             return Err(Refused::OwnerOnly);
         }
