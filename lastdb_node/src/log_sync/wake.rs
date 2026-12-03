@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 
 use crate::profile::private_fs as disk;
 
-const WAKE_FILE: &str = "wake";
+const WAKE_FILE: &str = disk_format::layout::LOG_SYNC_WAKE_FILE;
 /// How often a sleeping sync turn checks for the marker of another process.
 const WAKE_POLL: Duration = Duration::from_millis(50);
 
@@ -59,7 +59,7 @@ pub(super) fn consume_wake(home: &Path) -> bool {
 }
 
 fn wake_path(home: &Path) -> PathBuf {
-    home.join("log-sync").join(WAKE_FILE)
+    home.join(disk_format::layout::LOG_SYNC_DIR).join(WAKE_FILE)
 }
 
 fn wake_pending(home: &Path) -> bool {

@@ -2,6 +2,7 @@
 
 use super::{load_catalog, parse_catalog_env, saved_private_locators, Catalog, CatalogSource};
 use crate::app_registry_index::{self as registry, Resolution};
+use app_identity_crypto::DependencyDeclaration;
 use std::path::Path;
 
 pub(super) fn resolution_candidates(

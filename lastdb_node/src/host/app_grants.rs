@@ -8,8 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde::{Deserialize, Serialize};
-
 use crate::profile::private_fs;
 
 /// File name beside `folddb.sock` and `apps.sock`.
@@ -88,29 +86,10 @@ pub(crate) enum RegisterError {
 
 /// A name list, or the string `"*"`. Untagged, so a list serializes as a list.
 /// An older node expects a list and rejects the string instead of seeing no names.
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum StoredSchemas {
-    Names(BTreeSet<String>),
-    All(String),
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredGrant {
-    read: StoredSchemas,
-    write: StoredSchemas,
-    extensions: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    data: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Catalog {
-    version: u32,
-    apps: BTreeMap<String, StoredGrant>,
-}
+use disk_format::dto_home::{
+    AppGrantsCatalogFile as Catalog, StoredAppGrantFile as StoredGrant,
+    StoredSchemasFile as StoredSchemas,
+};
 
 struct Store {
     grants: BTreeMap<String, Arc<AppGrant>>,

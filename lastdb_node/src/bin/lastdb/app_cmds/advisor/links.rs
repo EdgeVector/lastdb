@@ -2,6 +2,7 @@
 //! of other apps, and indexer opt-ins when the `indexers` field is present.
 
 use super::review::advice_messages_for_manifest;
+use app_identity_crypto::DependencyDeclaration;
 use serde_json::Value;
 use std::path::Path;
 

@@ -52,7 +52,7 @@ use mutation_log::SignedEntry;
 use crate::host::cloud_sync::{CloudSyncStatus, CloudUsage};
 use crate::profile::private_fs as disk;
 
-const FILE: &str = "cloud-usage.json";
+const FILE: &str = disk_format::layout::LOG_SYNC_CLOUD_USAGE_FILE;
 const LIMIT: usize = 4 * 1024 * 1024;
 
 /// One writer at a time: the lane and the sync turn both put things.
@@ -68,7 +68,9 @@ pub(super) struct Ledger {
 }
 
 fn path(home: &Path, database_id: &str) -> PathBuf {
-    home.join("log-sync").join(database_id).join(FILE)
+    home.join(disk_format::layout::LOG_SYNC_DIR)
+        .join(database_id)
+        .join(FILE)
 }
 
 fn had_prior_uploads(home: &Path, database_id: &str, spool_acked: u64) -> bool {
@@ -79,9 +81,9 @@ fn had_prior_uploads(home: &Path, database_id: &str, spool_acked: u64) -> bool {
     owned
         && (spool_acked > 0
             || home
-                .join("log-sync")
+                .join(disk_format::layout::LOG_SYNC_DIR)
                 .join(database_id)
-                .join("snapshot-last.json")
+                .join(disk_format::layout::LOG_SYNC_SNAPSHOT_LAST_FILE)
                 .is_file())
 }
 
@@ -333,7 +335,7 @@ fn read(home: &Path, database_id: &str, spool_acked: u64) -> Option<CloudUsage> 
 
 /// Put the totals of every database of `home` into the status of the node.
 pub(crate) fn fill(home: &Path, spool_acked: &HashMap<String, u64>, status: &mut CloudSyncStatus) {
-    let Ok(dirs) = std::fs::read_dir(home.join("log-sync")) else {
+    let Ok(dirs) = std::fs::read_dir(home.join(disk_format::layout::LOG_SYNC_DIR)) else {
         return;
     };
     for dir in dirs.flatten() {

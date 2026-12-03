@@ -202,7 +202,38 @@ fn layout_section() -> Value {
             "device_id_file": layout::DEVICE_ID_FILE,
             "log_sync_wake_file": layout::LOG_SYNC_WAKE_FILE,
             "ops_history_dir": layout::OPS_HISTORY_DIR,
-            "upgrade_dir": layout::UPGRADE_DIR
+            "logs_dir": layout::LOGS_DIR,
+            "programs_dir": layout::PROGRAMS_DIR,
+            "upgrade_dir": layout::UPGRADE_DIR,
+            "private_lists_file": layout::PRIVATE_LISTS_FILE
+        },
+        "log_sync_files": {
+            "birth": layout::LOG_SYNC_BIRTH_FILE,
+            "cloud_usage": layout::LOG_SYNC_CLOUD_USAGE_FILE,
+            "incoming_dir": layout::LOG_SYNC_INCOMING_DIR,
+            "snapshot_last": layout::LOG_SYNC_SNAPSHOT_LAST_FILE,
+            "snapshot_known": layout::LOG_SYNC_SNAPSHOT_KNOWN_FILE,
+            "snapshot_request": layout::LOG_SYNC_SNAPSHOT_REQUEST_FILE,
+            "snapshot_result": layout::LOG_SYNC_SNAPSHOT_RESULT_FILE,
+            "snapshot_error": layout::LOG_SYNC_SNAPSHOT_ERROR_FILE,
+            "snapshot_unverified": layout::LOG_SYNC_SNAPSHOT_UNVERIFIED_FILE,
+            "reclaim_due": layout::LOG_SYNC_RECLAIM_DUE_FILE,
+            "reclaim_last": layout::LOG_SYNC_RECLAIM_LAST_FILE,
+            "reclaim_named": layout::LOG_SYNC_RECLAIM_NAMED_FILE,
+            "reclaim_request": layout::LOG_SYNC_RECLAIM_REQUEST_FILE,
+            "reclaim_result": layout::LOG_SYNC_RECLAIM_RESULT_FILE,
+            "reclaim_error": layout::LOG_SYNC_RECLAIM_ERROR_FILE,
+            "restore_pending": layout::LOG_SYNC_RESTORE_PENDING_FILE,
+            "restore_own_dir": layout::LOG_SYNC_RESTORE_OWN_DIR
+        },
+        "upgrade_files": {
+            "config": layout::UPGRADE_CONFIG_FILE,
+            "history": layout::UPGRADE_HISTORY_FILE,
+            "lock": layout::UPGRADE_LOCK_FILE,
+            "install_id": layout::UPGRADE_INSTALL_ID_FILE,
+            "rejected": layout::UPGRADE_REJECTED_FILE,
+            "setup_pending": layout::UPGRADE_SETUP_PENDING_FILE,
+            "list_cache_dir": layout::UPGRADE_LIST_CACHE_DIR
         },
         "database_data_entries": {
             "node_marker": layout::NODE_MARKER,

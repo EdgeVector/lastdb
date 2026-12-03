@@ -29,6 +29,10 @@ pub const MAX_REGISTRY_JSON_BYTES: usize = 262_144;
 pub const MAX_INDEX_OBJECT_BYTES: usize = 2_097_152;
 /// Supported signed interface list grammar version.
 pub const INTERFACE_LIST_VERSION: u32 = 1;
+/// Versioned release-history catalogue grammar.
+pub const INTERFACE_RELEASE_LIST_VERSION: u32 = 2;
+/// Bound for a base64 catalogue and signature delivered in one atomic object.
+pub const MAX_SIGNED_INDEX_OBJECT_BYTES: usize = 3_145_728;
 /// Supported signed rank document grammar version.
 pub const RANK_DOCUMENT_VERSION: u32 = 1;
 
@@ -57,14 +61,48 @@ pub enum InterfaceSchemaSet {
     All(String),
 }
 
+impl Default for InterfaceSchemaSet {
+    fn default() -> Self {
+        Self::Named(BTreeMap::new())
+    }
+}
+
+impl InterfaceSchemaSet {
+    /// The name-to-definition map, or `None` when this side is a wildcard string.
+    #[must_use]
+    pub fn named(&self) -> Option<&BTreeMap<String, String>> {
+        match self {
+            Self::Named(map) => Some(map),
+            Self::All(_) => None,
+        }
+    }
+}
+
 /// Signed access declaration carried in publish requests and interface listings.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct InterfaceAccess {
     pub read: InterfaceSchemaSet,
     pub write: InterfaceSchemaSet,
     pub extensions: Vec<String>,
+}
+
+/// Dependency declaration, retaining the exact historical signature shape.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged)]
+pub enum Dependencies {
+    /// Historical app ids without version requirements.
+    Legacy(Vec<String>),
+    /// App ids mapped to npm-compatible version ranges.
+    Ranges(BTreeMap<String, String>),
+}
+
+impl Default for Dependencies {
+    fn default() -> Self {
+        Self::Legacy(Vec::new())
+    }
 }
 
 /// Request body for `POST /v1/apps`.
@@ -85,7 +123,11 @@ pub struct PublishAppRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience: Option<String>,
     #[serde(default)]
-    pub dependencies: Vec<String>,
+    pub dependencies: Dependencies,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexers: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexer: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub publisher_key: String,
@@ -180,7 +222,11 @@ pub struct InterfaceListEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<InterfaceAccess>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependencies: Option<Vec<String>>,
+    pub dependencies: Option<Dependencies>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexers: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexer: Option<bool>,
 }
 
 /// Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`
@@ -198,6 +244,17 @@ pub struct InterfaceListDoc {
     pub environment: Option<String>,
     pub seq: u64,
     pub apps: Vec<InterfaceListEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub releases: Vec<InterfaceListEntry>,
+}
+
+/// Atomic signed catalogue object; payload is base64 of exact list bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SignedInterfaceListEnvelope {
+    pub payload: String,
+    pub signature: IndexSignatureEnvelope,
 }
 
 /// Link counts in a signed rank document.

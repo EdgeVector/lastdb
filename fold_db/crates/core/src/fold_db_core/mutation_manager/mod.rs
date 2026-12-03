@@ -272,7 +272,8 @@ fn collect_erasure_audits(
             } else {
                 format!("<bulk:{} keys>", recs.len())
             };
-            let mut entry = RecordDeleteLedgerEntry::erasure(verb, caller, schema_name, &desc);
+            let mut entry =
+                crate::db_operations::erasure_ledger_entry(verb, caller, schema_name, &desc);
             entry.records_erased = recs.len() as u64;
             entry.file_records_erased = recs.iter().filter(|(_, f)| *f).count() as u64;
             entry

@@ -13,6 +13,7 @@ pub mod crypto;
 pub mod dto_home;
 pub mod dto_ops;
 pub mod dto_store;
+pub mod dto_store_replay;
 pub mod dto_sync;
 pub mod kv;
 pub mod layout;

@@ -76,7 +76,9 @@ pub(crate) struct BirthMaterial {
 }
 
 fn path(home: &std::path::Path, database_id: &str) -> std::path::PathBuf {
-    home.join("log-sync").join(database_id).join("birth.json")
+    home.join(disk_format::layout::LOG_SYNC_DIR)
+        .join(database_id)
+        .join(disk_format::layout::LOG_SYNC_BIRTH_FILE)
 }
 
 /// Record birth material for a database just minted from `db_seed`. A keyed

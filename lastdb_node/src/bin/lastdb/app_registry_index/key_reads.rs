@@ -107,7 +107,7 @@ pub(crate) fn declared(root: &Path, receipt: &ManagedReceipt) -> Result<Vec<KeyR
     let Some(access) = receipt.listing.access.as_ref() else {
         return Ok(Vec::new());
     };
-    let readable = access.read.registration_value();
+    let readable = app_identity_crypto::registration_value(&access.read);
     let path = root.join("current/source/lastdb-app.json");
     let raw = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let manifest: Value = serde_json::from_slice(&raw)

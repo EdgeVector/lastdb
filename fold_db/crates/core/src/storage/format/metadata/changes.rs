@@ -13,7 +13,7 @@ use lastdb_model::hex::sha256_hex;
 use lastdb_model::portable_mutation::{Stamp, StreamId};
 
 /// Newest entries kept. The write that adds entry N deletes entry N - KEEP.
-pub const CHANGES_KEEP: u64 = 250_000;
+pub const CHANGES_KEEP: u64 = disk_format::versions::CHANGES_KEEP;
 /// Most entries one read examines.
 pub const CHANGES_PAGE: usize = 500;
 /// Estimated JSON value size of a trimmed `changes:` row.

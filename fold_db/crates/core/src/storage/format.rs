@@ -56,17 +56,7 @@ pub(crate) const SCHEMA_RELEASE_ROWS: usize = 512;
 pub const MAX_ALTERNATE_ENTRIES: usize = disk_format::versions::MAX_ALTERNATE_ENTRIES;
 pub(in crate::storage) use lastdb_model::field_key_codec::KEY_FORMAT as CURRENT_KEY_FORMAT_VALUE;
 
-/// Mirrors `disk_format::dto_store::RecordDeleteLedgerRow`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RecordDeleteLedgerEntry {
-    pub verb: String,
-    pub at: String,
-    pub caller: String,
-    pub schema: String,
-    pub key_fingerprint: String,
-    pub records_erased: u64,
-    pub file_records_erased: u64,
-}
+pub use disk_format::dto_store::RecordDeleteLedgerRow as RecordDeleteLedgerEntry;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -307,24 +297,28 @@ pub(crate) mod current_keys {
 
     pub(crate) fn validate(namespace: &str, key: &[u8]) -> StorageResult<()> {
         let is_journal = std::str::from_utf8(key).is_ok_and(|text| match namespace {
-            "metadata" => META_PFX.iter().any(|prefix| text.starts_with(prefix)),
-            "main" => text.starts_with("ade:"),
+            super::METADATA_NAMESPACE => META_PFX.iter().any(|prefix| text.starts_with(prefix)),
+            super::MAIN_NAMESPACE => text.starts_with(disk_format::kv::RETIRED_ADE_PREFIX),
             _ => false,
         });
         if is_journal {
             return Err(StorageError::RetiredFormat(JOURNAL_RETIRED));
         }
-        if namespace != "main" {
+        if namespace != super::MAIN_NAMESPACE {
             return Ok(());
         }
         let key = std::str::from_utf8(key).map_err(|_| unsupported("non-UTF-8 main key"))?;
-        if key == "layout:keys" {
+        if key == super::CURRENT_KEY_FORMAT_KEY {
             return Ok(());
         }
         if !FAMILIES.contains(&key.split([':', '\0']).next().unwrap_or_default()) {
             return Err(unsupported("unknown key family"));
         }
-        let rest = if let Some(rec) = key.strip_prefix("ad:").or_else(|| key.strip_prefix("fi:")) {
+        let rest = if let Some(rec) = key
+            .strip_prefix(disk_format::kv::APPLIED_DELETE_FAMILY)
+            .or_else(|| key.strip_prefix(disk_format::kv::INLINE_FILE_FAMILY))
+            .and_then(|s| s.strip_prefix(':'))
+        {
             Some(
                 rec.strip_prefix(RECORD_PREFIX)
                     .ok_or_else(|| unsupported("invalid ad/fi key"))?,

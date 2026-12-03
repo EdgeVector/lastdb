@@ -3,16 +3,9 @@
 use std::path::Path;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use serde::Deserialize;
+use exemem_cloud_api::registry::{SignedInterfaceListEnvelope, MAX_SIGNED_INDEX_OBJECT_BYTES};
 
 use super::{fetch_url_capped, registry_http_client, validate_channel, IndexLocation, ABSENT};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SignedCatalogue {
-    payload: String,
-    signature: app_identity_crypto::IndexSignature,
-}
 
 impl IndexLocation {
     pub(super) fn releases_address(&self, channel: &str, api: u32) -> String {
@@ -38,7 +31,7 @@ impl IndexLocation {
             if std::fs::metadata(&address)
                 .map_err(|e| format!("{shown}: {e}"))?
                 .len()
-                > 3_145_728
+                > MAX_SIGNED_INDEX_OBJECT_BYTES as u64
             {
                 return Err("signed release catalogue exceeds 3 MiB".into());
             }
@@ -47,9 +40,15 @@ impl IndexLocation {
             if !address.starts_with("https://") {
                 return Err("registry list URL must use HTTPS".into());
             }
-            fetch_url_capped(registry_http_client()?, &address, &shown, 3_145_728).await?
+            fetch_url_capped(
+                registry_http_client()?,
+                &address,
+                &shown,
+                MAX_SIGNED_INDEX_OBJECT_BYTES as u64,
+            )
+            .await?
         };
-        let bundle: SignedCatalogue = serde_json::from_slice(&encoded)
+        let bundle: SignedInterfaceListEnvelope = serde_json::from_slice(&encoded)
             .map_err(|e| format!("invalid signed release catalogue: {e}"))?;
         let bytes = BASE64
             .decode(bundle.payload)

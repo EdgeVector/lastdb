@@ -2,21 +2,35 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+pub use exemem_cloud_api::registry::Dependencies;
+use exemem_cloud_api::registry::InterfaceListEntry;
 
-/// Preserve the exact declaration shape when verifying historical signatures.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Dependencies {
-    /// Older declarations required presence but made no compatibility promise.
-    Legacy(Vec<String>),
-    /// Each app id maps to an npm-compatible version range.
-    Ranges(BTreeMap<String, String>),
+/// Validate a dependency declaration without adding policy to its wire DTO.
+pub trait DependencyDeclaration {
+    /// Validated npm requirements for one app declaration.
+    fn requirements(&self, app_id: &str) -> Result<BTreeMap<String, String>, String>;
+    /// Whether the declaration requires a version-aware catalogue.
+    fn is_versioned(&self) -> bool;
 }
 
-impl Dependencies {
+/// Read validated requirements from a signed canonical listing.
+pub trait DependencyRequirements {
+    /// Validated npm requirements; historical absence means no declared dependencies.
+    fn dependency_requirements(&self) -> Result<BTreeMap<String, String>, String>;
+}
+
+impl DependencyRequirements for InterfaceListEntry {
+    fn dependency_requirements(&self) -> Result<BTreeMap<String, String>, String> {
+        self.dependencies.as_ref().map_or_else(
+            || Ok(BTreeMap::new()),
+            |deps| deps.requirements(&self.app_id),
+        )
+    }
+}
+
+impl DependencyDeclaration for Dependencies {
     /// Validate app ids, uniqueness, size and every npm range before use.
-    pub fn requirements(&self, app_id: &str) -> Result<BTreeMap<String, String>, String> {
+    fn requirements(&self, app_id: &str) -> Result<BTreeMap<String, String>, String> {
         let requirements: BTreeMap<String, String> = match self {
             Self::Legacy(names) => {
                 if !crate::valid_dependencies(app_id, names) {
@@ -48,8 +62,7 @@ impl Dependencies {
     }
 
     /// Versioned declarations require the v2 catalogue; old clients cannot ignore them.
-    #[must_use]
-    pub const fn is_versioned(&self) -> bool {
+    fn is_versioned(&self) -> bool {
         matches!(self, Self::Ranges(_))
     }
 }

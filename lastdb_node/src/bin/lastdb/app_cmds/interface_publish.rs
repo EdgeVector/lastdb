@@ -4,6 +4,7 @@ use super::owner_app::record_published_location;
 use super::publish_credentials::{self, RegistryAuth};
 use super::*;
 use crate::app_registry_index as registry;
+use app_identity_crypto::DependencyDeclaration;
 use app_identity_crypto::{canonicalize, sign};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fold_db::schema::types::DeclarativeSchemaDefinition;
@@ -167,11 +168,9 @@ pub(super) fn declared_access(listed: &[ListedSchema], decl: &Value) -> Result<V
     });
     let parsed: app_identity_crypto::Access =
         serde_json::from_value(access.clone()).map_err(|e| format!("manifest `access`: {e}"))?;
-    if parsed.well_formed() {
-        Ok(access)
-    } else {
-        Err("manifest `access` has an invalid schema name or extension name".into())
-    }
+    app_identity_crypto::access_well_formed(&parsed)
+        .then_some(access)
+        .ok_or_else(|| "manifest `access` has an invalid schema name or extension name".into())
 }
 
 fn manifest_side(decl: &Value, key: &str) -> Result<ManifestSide, String> {
@@ -306,8 +305,10 @@ pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value,
     if let Some(d) = m
         .get("description")
         .or_else(|| m.pointer("/metadata/description"))
+        .filter(|v| !v.is_null())
     {
-        payload["description"] = d.clone();
+        let text = d.as_str().ok_or("manifest description must be a string")?;
+        payload["description"] = json!(text);
     }
     if !input.dry_run {
         let env = input.env.as_deref().unwrap_or("prod");

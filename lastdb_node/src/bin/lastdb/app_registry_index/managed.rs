@@ -149,7 +149,7 @@ pub(super) fn stage_version(
         ));
     }
     if let Some(access) = &entry.access {
-        let unknown = access.unknown_extensions();
+        let unknown = app_identity_crypto::unknown_extensions(access);
         if !unknown.is_empty() {
             return Err(format!(
                 "app '{}' names app API extensions this node does not have: {}",

@@ -16,10 +16,7 @@ pub(crate) struct SchemaRetentionAgeEntry {
     pub(crate) written_at: u64,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-pub(crate) struct SchemaRetentionHashPartition {
-    pub(crate) hash: String,
-}
+pub(crate) use disk_format::dto_store_replay::SchemaRetentionHashPartitionRow as SchemaRetentionHashPartition;
 
 #[derive(Clone, Copy)]
 pub(crate) enum StateKey {

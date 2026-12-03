@@ -23,17 +23,23 @@ pub enum RegistryReadKeyFile {
 }
 
 /// One database row in `<home>/databases/registry.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RegistryEntryFile {
     pub id: String,
+    #[serde(default)]
     pub name: Option<String>,
     pub read_key: RegistryReadKeyFile,
+    /// Legacy pre-format-16 field accepted on read and omitted on write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<Value>,
+    #[serde(default)]
     pub relay: Option<String>,
 }
 
 /// Owned and received database registry at `<home>/databases/registry.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseRegistryFile {
@@ -103,8 +109,53 @@ pub struct PrivateListsFile {
     pub lists: BTreeMap<String, String>,
 }
 
+/// Schema access map or `"*"` inside [`ManagedAccessFile`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged)]
+pub enum ManagedSchemaSetFile {
+    Named(BTreeMap<String, String>),
+    All(String),
+}
+
+/// Signed access declaration embedded inside [`ManagedListingFile`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ManagedAccessFile {
+    pub read: ManagedSchemaSetFile,
+    pub write: ManagedSchemaSetFile,
+    pub extensions: Vec<String>,
+}
+
+/// Publisher-signed listing record embedded inside [`ManagedAppReceiptFile`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct ManagedListingFile {
+    pub app_id: String,
+    pub channel: String,
+    pub app_version: String,
+    pub source: String,
+    pub sha: String,
+    pub api_version: u32,
+    pub lastdb_build: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbox_format_version: Option<u32>,
+    pub publisher_account: String,
+    pub publisher_key: String,
+    pub publisher_sig: String,
+    pub status: String,
+    pub published_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<ManagedAccessFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<Vec<String>>,
+}
+
 /// Installed managed app receipt at `<apps_root>/<app_id>/<version>/receipt.json`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct ManagedAppReceiptFile {
     pub app_id: String,
@@ -117,5 +168,5 @@ pub struct ManagedAppReceiptFile {
     pub consent_hash: String,
     pub inactive: bool,
     pub installed_at: String,
-    pub listing: Value,
+    pub listing: ManagedListingFile,
 }

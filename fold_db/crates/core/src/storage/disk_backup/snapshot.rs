@@ -26,7 +26,7 @@ fn awaits_first_snapshot(status: accepted::Status) -> bool {
 
 /// The row prefix of the head row of one device stream. The rest of the key
 /// names the stream.
-const HEAD_PREFIX: &str = "signed-replay-head:";
+const HEAD_PREFIX: &str = disk_format::kv::REPLAY_HEAD_PREFIX;
 /// A snapshot lists every stream it covers in one signed entry, so the number is bounded.
 const MAX_STREAMS: usize = 1024;
 

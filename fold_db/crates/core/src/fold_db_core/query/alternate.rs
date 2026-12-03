@@ -141,7 +141,11 @@ impl QueryExecutor {
         let spec = (&schema.name, key, &name, &filter);
         let spec_bytes = serde_json::to_vec(&spec)
             .map_err(|_| alternate_keys::invalid("invalid alternate comparison"))?;
-        let comparison = format!("ak2:{}", sha256_hex(spec_bytes));
+        let comparison = format!(
+            "{}{}",
+            disk_format::crypto::ALTERNATE_CURSOR_PREFIX,
+            sha256_hex(spec_bytes)
+        );
         let after = parse_alternate_cursor(cursor, &comparison)?;
         let mut entries = self
             .db_ops

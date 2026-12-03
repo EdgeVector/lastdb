@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app_registry_index::{managed::ManagedReceipt, ListEntry, Resolution};
+use app_identity_crypto::DependencyRequirements;
 
 type Selected = BTreeMap<String, Resolution>;
 type Requirements = BTreeMap<String, Vec<(String, String)>>;

@@ -2,19 +2,12 @@
 
 use super::{read_err, ReplayStamp, ReplayTarget, Res, CREATED_CTX, SAVED_FIELDS_CTX};
 use crate::storage::format::metadata::Metadata;
-use serde::{Deserialize, Serialize};
 
 /// The first write of a record's current live epoch: the lowest stamp of a write
 /// above the record's newest delete, and the writer that the record names as its
 /// creator. Every node that holds the same entries holds the same row, whatever
 /// the order in which they arrived.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ReplayCreation {
-    pub(crate) stamp: ReplayStamp,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) created_by: Option<String>,
-}
+pub(crate) use disk_format::dto_store_replay::ReplayCreationRow as ReplayCreation;
 
 impl Metadata {
     pub(crate) async fn replay_creation(&self, address: &str) -> Res<Option<ReplayCreation>> {

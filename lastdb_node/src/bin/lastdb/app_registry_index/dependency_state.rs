@@ -5,6 +5,7 @@ use std::fs::{self, File};
 
 use super::managed::{self, ManagedReceipt};
 use super::{str_err, ListEntry, RECEIPT_FILE};
+use app_identity_crypto::DependencyRequirements;
 
 pub(crate) fn lock() -> Result<File, String> {
     let root = managed::apps_root()?;

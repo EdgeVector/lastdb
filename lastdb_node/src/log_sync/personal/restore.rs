@@ -62,13 +62,16 @@ fn named(ids: &[String], default_id: &str) -> Result<Vec<String>, String> {
 /// Refuse a home that holds a registry or a store: a restore goes into a home that holds only
 /// the identity key.
 fn require_fresh(home: &Path) -> Result<(), String> {
-    let databases = home.join("databases");
+    let databases = home.join(disk_format::layout::DATABASES_DIR);
     let held = match std::fs::read_dir(&databases) {
         Ok(entries) => {
-            databases.join("registry.json").exists()
-                || entries
-                    .flatten()
-                    .any(|entry| entry.path().join("data").exists())
+            databases.join(disk_format::layout::REGISTRY_FILE).exists()
+                || entries.flatten().any(|entry| {
+                    entry
+                        .path()
+                        .join(disk_format::layout::DATABASE_DATA_DIR)
+                        .exists()
+                })
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(format!("cannot read {}: {error}", databases.display())),

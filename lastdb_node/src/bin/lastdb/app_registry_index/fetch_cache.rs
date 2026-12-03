@@ -94,7 +94,8 @@ fn read_cached_list(
     if v.payload_sha256 != fold_db::hex::sha256_hex(&v.bytes) {
         return Err("registry cache digest mismatch".into());
     }
-    let list = InterfaceList::load(&v.bytes, &v.signature, trust, channel, api)?;
+    let list =
+        app_identity_crypto::load_interface_list(&v.bytes, &v.signature, trust, channel, api)?;
     Ok(Some((v.payload_sha256, list)))
 }
 
@@ -111,7 +112,7 @@ fn write_cached_list(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        opts.mode(0o600);
+        opts.mode(disk_format::layout::PRIVATE_FILE_MODE);
     }
     let mut file = opts.open(&tmp).map_err(str_err)?;
     file.write_all(&encoded).map_err(str_err)?;
@@ -138,15 +139,16 @@ async fn fetch_list(
     };
     let download = match fetched {
         Ok((bytes, signature)) => {
-            match InterfaceList::load(&bytes, &signature, trust, channel, api).and_then(|list| {
-                check_list_constraints(location, &list)?;
-                if releases != (list.list_version == 2) {
-                    return Err(
-                        "registry catalogue grammar does not match the requested path".into(),
-                    );
-                }
-                Ok(list)
-            }) {
+            match app_identity_crypto::load_interface_list(&bytes, &signature, trust, channel, api)
+                .and_then(|list| {
+                    check_list_constraints(location, &list)?;
+                    if releases != (list.list_version == 2) {
+                        return Err(
+                            "registry catalogue grammar does not match the requested path".into(),
+                        );
+                    }
+                    Ok(list)
+                }) {
                 Ok(list) => {
                     let payload_sha256 = fold_db::hex::sha256_hex(&bytes);
                     Download::Verified(Box::new((

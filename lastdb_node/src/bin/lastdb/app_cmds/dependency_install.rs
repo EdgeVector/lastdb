@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 
+use app_identity_crypto::DependencyRequirements;
 use serde_json::{json, Value};
 
 use super::{catalog_candidates, dependency_resolve, print_pretty_json, CatalogSource};
