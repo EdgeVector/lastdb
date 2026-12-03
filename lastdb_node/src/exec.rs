@@ -4,7 +4,6 @@ use std::future::Future;
 use std::time::Duration;
 
 use fold_db::access::AccessContext;
-use serde::Deserialize;
 use serde_json::json;
 
 use crate::host::Host;

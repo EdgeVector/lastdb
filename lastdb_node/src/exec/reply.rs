@@ -47,7 +47,7 @@ pub(in crate::exec) fn envelope<T: Serialize>(data: &T, user_hash: &str) -> Valu
     Value::Object(map)
 }
 
-pub(in crate::exec) fn json_ok(body: &Value) -> UdsResponse {
+pub(in crate::exec) fn json_ok<T: serde::Serialize + ?Sized>(body: &T) -> UdsResponse {
     serde_json::to_vec(body).map_or_else(
         |_| content_free(500, "Internal Server Error"),
         |bytes| UdsResponse::new(200, "OK", bytes).with_header("Content-Type", "application/json"),
