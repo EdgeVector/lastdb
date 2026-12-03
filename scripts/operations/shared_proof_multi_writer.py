@@ -7,7 +7,7 @@ import signal
 from urllib.parse import urlsplit
 
 from shared_database_proof import (
-    Member, SCHEMA, cli, converge, definition, enroll_publisher, require, wait,
+    Member, SCHEMA, cli, converge, definition, dump, enroll_publisher, held, require, wait,
 )
 from shared_proof_relay import held_entries
 from shared_proof_restore import known
@@ -62,8 +62,8 @@ def race(args, a, b, reader):
          and len(held_entries(args.relay_url, b, b.db)[0]) >= 1)
     def converged():
         rows = [node.row("race") for node in (a, b, reader)]
-        keys = {row.get("updated_by") for row in rows if row}
-        return all(rows) and len(keys) == 1 and keys <= {a.key, b.key}
+        facts = {(held(row["record"]).get("note"), row.get("updated_by")) for row in rows if row}
+        return all(rows) and (facts == {("from A", a.key)} or facts == {("from B", b.key)})
     wait("the same conflict winner on both writers and the reader", converged)
 
 
@@ -80,6 +80,9 @@ def exercise(args, owner, a, b, reader, restored):
     join(owner, a, "write")
     owner.node.stop()
     applied(plain(a, "first", "while the owner is offline", a.db))
+    wait("the writer's first entry on the relay", lambda:
+         any(entry.get("node_key") == a.key and entry.get("stream") == "direct"
+             for entry in held_entries(args.relay_url, a, a.db)[0]))
     converge((reader,), "first", "while the owner is offline", a.key, a.key)
     status, reply = plain(reader, "refused", "read only", reader.db)
     require(status == 403, f"a reader could write: HTTP {status} {reply!r}")
@@ -128,6 +131,9 @@ def main():
         for node in nodes:
             node.start()
         exercise(args, *nodes)
+    except Exception:
+        dump(nodes, {})
+        raise
     finally:
         for node in nodes:
             node.node.stop()

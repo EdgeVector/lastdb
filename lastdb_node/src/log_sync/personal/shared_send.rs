@@ -1,12 +1,7 @@
-//! The send step of a member's replica: its proposals go up from the replica's
-//! spool with the personal sender (`outgoing`).
+//! The send step of a member's replica, using the database's publication policy.
 //!
-//! The relay takes entries only from a member whose grant lets it propose. When
-//! the grants the replica holds give this node `read` or nothing, the proposals
-//! stay in the spool and the status says why; no request is made. When the
-//! relay refuses them (`HTTP 403`), the refusal is this database's status, the
-//! sends wait for 30 seconds or until the grants change, and the turn does not
-//! fail, so the other databases keep their pace.
+//! Queued proposals and direct writes use the same signed spool. If the current
+//! grant no longer permits the write, keep it queued and report the refusal.
 
 use mutation_log::Operation;
 
@@ -15,7 +10,7 @@ use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::log_sync::publish_state;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
-/// Send the proposals of the replica, and keep its publish report.
+/// Send the signed entries of the replica, and keep its publish report.
 pub(super) async fn member(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -37,8 +32,19 @@ pub(super) async fn member(
             .refresh_upload_queue(id, status.head, status.acked);
         return Ok(());
     }
-    if !ctx.admits(&book, Operation::Propose) {
-        let message = cannot_deposit(pending, status.acked + 1);
+    let (operation, entry_name, entry_names, roles) =
+        if ctx.birth_entry.database_policy().is_publisher() {
+            (
+                Operation::Propose,
+                "proposal",
+                "proposals",
+                "write or submit",
+            )
+        } else {
+            (Operation::WriteDirect, "write", "writes", "write")
+        };
+    if !ctx.admits(&book, operation) {
+        let message = cannot_deposit(pending, status.acked + 1, entry_name, entry_names, roles);
         ctx.host.cloud_sync.record_upload(
             id,
             status.head,
@@ -66,7 +72,7 @@ pub(super) async fn member(
                 target: "lastdbd::log_sync",
                 %id,
                 %error,
-                "the relay refused this member's proposals; sends wait"
+                "the relay refused this member's entries; sends wait"
             );
             publish_state::note_pending(id, left);
             publish_state::note_failure(id, &error);
@@ -81,17 +87,16 @@ pub(super) async fn member(
     }
 }
 
-/// Why proposals wait when this node's role does not let it propose.
-fn cannot_deposit(count: u64, seq: u64) -> String {
+/// Explain why the member's signed entries are still queued.
+fn cannot_deposit(count: u64, seq: u64, singular: &str, plural: &str, roles: &str) -> String {
     let what = if count == 1 {
-        "1 proposal of this device stream is not uploaded".to_owned()
+        format!("1 {singular} of this device stream is not uploaded")
     } else {
-        format!("{count} proposals of this device stream are not uploaded")
+        format!("{count} {plural} of this device stream are not uploaded")
     };
     format!(
         "{what}, from entry {seq}: this node's role is read or removed, and the relay takes \
-         entries only from a member that holds write or submit. Reading and other databases are \
-         not affected. They are uploaded when the publisher grants this node write or submit \
-         again."
+         entries only from a member that holds {roles}. Reading and other databases are \
+         not affected. They are uploaded when the publisher grants this node {roles} again."
     )
 }
