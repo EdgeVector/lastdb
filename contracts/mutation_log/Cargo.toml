@@ -3,6 +3,7 @@ name = "mutation_log"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+autotests = false
 description = "The signed log of LastDB: entry wire format, signing, AcceptEntry and the grant book. No clock, no I/O."
 
 [lints]

@@ -3,14 +3,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Minimal owner-socket envelope reply.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct EnvelopeOkReply {
-    pub ok: bool,
-    pub user_hash: String,
-}
-
 /// `POST /api/cloud/wake` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

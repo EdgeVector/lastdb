@@ -14,7 +14,7 @@ use lastdb_api::{
 
 use super::app_api;
 use super::app_bindings::AppBinding;
-use super::reply::{json_ok, render, HostError};
+use super::reply::{render_typed, HostError};
 use crate::host::app_grants::{AppGrant, RegisterError, SchemaGrant};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
@@ -99,10 +99,7 @@ pub(in crate::exec) fn register_route(
             app,
         })
     })();
-    match result {
-        Ok(reply) => json_ok(&reply),
-        Err(err) => render(Err(err), ctx),
-    }
+    render_typed(result, ctx)
 }
 
 fn register_error(error: &RegisterError) -> HostError {
@@ -148,10 +145,7 @@ pub(in crate::exec) fn unregister_route(
             removed,
         })
     })();
-    match result {
-        Ok(reply) => json_ok(&reply),
-        Err(err) => render(Err(err), ctx),
-    }
+    render_typed(result, ctx)
 }
 
 /// Serve one request on the app socket.

@@ -109,7 +109,7 @@ export interface DatabasesAcceptLinkRequest {
   action: 'accept';
   /** Opaque lastdb-read-v1 token. */
   link: string;
-  name?: string;
+  name?: string | null;
   databaseId?: never;
   database?: never;
   include_definition_ids?: never;
@@ -137,7 +137,7 @@ export interface DatabasesBootstrapRelayReply {
 /** Return the first signed relay URL. 404 when no relays entry is held. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
 export interface DatabasesBootstrapRelayRequest {
   action: 'bootstrap_relay';
-  database?: DatabaseSelector;
+  database?: DatabaseSelector | null;
   databaseId?: never;
   name?: never;
   link?: never;
@@ -159,7 +159,7 @@ export interface DatabasesBootstrapRelayRequest {
 export interface DatabasesCreateRequest {
   action: 'create';
   /** A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After. */
-  databaseId?: string;
+  databaseId?: string | null;
   name: string;
   link?: never;
   database?: never;
@@ -199,10 +199,10 @@ export interface DatabasesDeclareReply {
 export interface DatabasesDeclareRequest {
   action: 'declare_schema';
   /** Schema namespace. On the app socket, omit it to use the calling app id. On the owner socket it is required. */
-  app_id?: string;
-  database?: DatabaseSelector;
-  intent?: 'catalog_sync';
-  retention?: DatabasesRetention;
+  app_id?: string | null;
+  database?: DatabaseSelector | null;
+  intent?: 'catalog_sync' | null;
+  retention?: DatabasesRetention | null;
   schema: DatabasesSchema;
   databaseId?: never;
   name?: never;
@@ -251,16 +251,16 @@ export interface DatabasesGrantReply {
 /** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
 export interface DatabasesGrantRequest {
   action: 'grant';
-  database?: DatabaseSelector;
+  database?: DatabaseSelector | null;
   /** 64 lowercase hex characters (a node key), or any. */
   grantee: string;
-  /** The grant period: a default of this call, not a field of the signed grant, which carries its end (until_ms) only. It sets the end when until_ms is omitted, and it is the most that until_ms may be ahead. Default 86400000 (24 hours). Integer. Minimum 1000. Maximum 31622400000. */
-  period_ms?: number;
-  /** Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts. Integer. Minimum 1. */
-  renew_until_ms?: number;
+  /** The grant period: a default of this call, not a field of the signed grant, which carries its end (until_ms) only. It sets the end when until_ms is omitted, and it is the most that until_ms may be ahead. Default 86400000 (24 hours). Minimum 1000. Maximum 31622400000. */
+  period_ms?: number | null;
+  /** Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts. Minimum 1. */
+  renew_until_ms?: number | null;
   role: 'read' | 'submit' | 'write';
-  /** The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed. Integer. Minimum 1. */
-  until_ms?: number;
+  /** The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed. Minimum 1. */
+  until_ms?: number | null;
   databaseId?: never;
   name?: never;
   link?: never;
@@ -295,7 +295,7 @@ export interface DatabasesGrantsReply {
 /** Read the folded grants. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
 export interface DatabasesGrantsRequest {
   action: 'grants';
-  database?: DatabaseSelector;
+  database?: DatabaseSelector | null;
   databaseId?: never;
   name?: never;
   link?: never;
@@ -331,7 +331,7 @@ export interface DatabasesHeadsReply {
 /** Read the publisher-signed stream tips this node holds. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
 export interface DatabasesHeadsRequest {
   action: 'heads';
-  database?: DatabaseSelector;
+  database?: DatabaseSelector | null;
   databaseId?: never;
   name?: never;
   link?: never;
@@ -431,7 +431,7 @@ export interface DatabasesRelaysReply {
 /** Read the relay URLs of the latest publisher-signed relays entry. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
 export interface DatabasesRelaysRequest {
   action: 'relays';
-  database?: DatabaseSelector;
+  database?: DatabaseSelector | null;
   databaseId?: never;
   name?: never;
   link?: never;
@@ -452,7 +452,7 @@ export interface DatabasesRelaysRequest {
 /** Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply. */
 export interface DatabasesRemoveMemberRequest {
   action: 'remove_member';
-  database?: DatabaseSelector;
+  database?: DatabaseSelector | null;
   /** 64 lowercase hex characters (a node key), or any. */
   grantee: string;
   databaseId?: never;
@@ -479,11 +479,11 @@ export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | D
 
 /** ttl_days or ttl_seconds, not both. It sits beside schema, not inside it. */
 export interface DatabasesRetention {
-  confirm_expire_existing?: boolean;
-  /** Integer. Minimum 0. */
-  ttl_days?: number;
-  /** Integer. Minimum 0. */
-  ttl_seconds?: number;
+  confirm_expire_existing?: boolean | null;
+  /** Minimum 0. */
+  ttl_days?: number | null;
+  /** Minimum 0. */
+  ttl_seconds?: number | null;
 }
 
 /** The schema object the owner declare-schema route parses. name is required. Other fields are that object's fields. */
@@ -503,9 +503,9 @@ export interface DatabasesSchemasReply {
 
 export interface DatabasesSchemasRequest {
   action: 'schemas';
-  database?: DatabaseSelector;
-  include_definition_ids?: boolean;
-  include_full?: boolean;
+  database?: DatabaseSelector | null;
+  include_definition_ids?: boolean | null;
+  include_full?: boolean | null;
   databaseId?: never;
   name?: never;
   link?: never;
@@ -533,7 +533,7 @@ export interface DatabasesShareLinkReply {
 /** POST /api/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call ExeMem blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy. */
 export interface DatabasesShareLinkRequest {
   action: 'share_link';
-  database?: DatabaseSelector;
+  database?: DatabaseSelector | null;
   databaseId?: never;
   name?: never;
   link?: never;
@@ -561,7 +561,7 @@ export interface DatabasesStatusReply {
 /** POST /api/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database. */
 export interface DatabasesWriteStatusRequest {
   action: 'write_status';
-  database?: DatabaseSelector;
+  database?: DatabaseSelector | null;
   /** The mutation_id of the pending answer: a non-nil lowercase UUID. */
   mutation_id: string;
   databaseId?: never;

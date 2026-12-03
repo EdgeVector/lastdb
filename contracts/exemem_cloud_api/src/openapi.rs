@@ -93,8 +93,8 @@ pub fn document() -> Value {
 }
 
 fn normalize_definitions(defs: &mut serde_json::Map<String, Value>) {
-    // Generic wire structs share fields; stable aliases preserve the v1
-    // component references and expose the new grammar separately.
+    // Generic release entry shares fields; stable aliases preserve the v1
+    // component reference and expose the versioned grammar separately.
     let aliases = [
         (
             registry::InterfaceListEntry::schema_name().into_owned(),
@@ -103,14 +103,6 @@ fn normalize_definitions(defs: &mut serde_json::Map<String, Value>) {
         (
             registry::VersionedInterfaceListEntry::schema_name().into_owned(),
             "VersionedInterfaceListEntry",
-        ),
-        (
-            registry::InterfaceListDoc::schema_name().into_owned(),
-            "InterfaceListDoc",
-        ),
-        (
-            registry::VersionedInterfaceListDoc::schema_name().into_owned(),
-            "VersionedInterfaceListDoc",
         ),
     ];
     for (source, target) in &aliases {

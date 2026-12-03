@@ -180,8 +180,6 @@ pub struct CliOpsSinceJson {
     pub window: Value,
     pub calls: Vec<OpsCallRow>,
     pub schemas: Vec<OpsSchemaRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub write_phases: Option<OpsWritePhases>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_phases: OpsWritePhases,
     pub commit_log: Option<Value>,
 }

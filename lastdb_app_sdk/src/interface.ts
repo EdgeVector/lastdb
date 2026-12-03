@@ -1,5 +1,5 @@
 /**
- * Every app API call of `lastdb_node/app-api.json` and the function of this SDK that makes it.
+ * Every app API call of `contracts/snapshots/lastdb-app-api.openapi.json` and the function of this SDK that makes it.
  * `scripts/lints/sdk_interface.py` fails when a call has no row, a row names a call the node no
  * longer serves, or a named function does not exist. `databases.<action>` is one action of
  * `POST /v1/x/databases`; the generic `databases()` sends any of them, and each has a typed request.

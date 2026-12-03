@@ -49,10 +49,10 @@ pub(in crate::exec) async fn execute_database_request(
     // Every database of this node is reached through the one selector of the `/v1` calls.
     let target = match super::app_api::target(Some(&selector), host) {
         Ok(target) => target,
-        Err(error) => return render(Err(error), ctx),
+        Err(error) => return render_err(&error, ctx),
     };
     if let Some(refusal) = schema_change_refusal(route, &target, host).await {
-        return render(Err(refusal), ctx);
+        return render_err(&refusal, ctx);
     }
     host.with_records(
         target.store,

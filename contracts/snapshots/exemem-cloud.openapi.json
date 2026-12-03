@@ -298,7 +298,7 @@
         "type": "object"
       },
       "InterfaceListDoc": {
-        "description": "Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`\nand `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.",
+        "description": "Legacy signed app interface list (`list_version = 1`) served at\n`GET /v1/lists/{channel}/api/{api_version}.json` and\n`GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.\n\nLegacy v1 lists never emit `releases` or npm range maps.",
         "properties": {
           "api_version": {
             "format": "uint32",
@@ -333,12 +333,6 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
-          },
-          "releases": {
-            "items": {
-              "$ref": "#/components/schemas/InterfaceListEntry"
-            },
-            "type": "array"
           },
           "seq": {
             "format": "uint64",
@@ -1027,7 +1021,7 @@
         "type": "object"
       },
       "VersionedInterfaceListDoc": {
-        "description": "Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`\nand `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.",
+        "description": "Versioned signed release catalogue (`list_version = 2`) served at\n`GET /v1/lists/{channel}/api/{api_version}/releases.json` (and private/atomic\n`releases.signed.json` equivalents).\n\nCarries both latest `apps` entries and historical `releases` with npm range maps.",
         "properties": {
           "api_version": {
             "format": "uint32",
@@ -1270,6 +1264,16 @@
               }
             },
             "description": "Invalid Ed25519 signature, timestamp, or device_id"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
           }
         },
         "summary": "Self-register a node identity and issue an account API key"
@@ -1298,6 +1302,16 @@
             },
             "description": "Hosted checkout URL"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid billing checkout request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1307,6 +1321,16 @@
               }
             },
             "description": "Rejected cloud API key"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
           }
         },
         "security": [
@@ -1340,6 +1364,16 @@
             },
             "description": "Hosted billing portal URL"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid billing portal request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1349,6 +1383,26 @@
               }
             },
             "description": "Rejected cloud API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "No billing profile for account"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
           }
         },
         "security": [
@@ -1414,6 +1468,16 @@
             },
             "description": "Revoked confirmation"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid key prefix"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1423,6 +1487,16 @@
               }
             },
             "description": "Rejected cloud API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Developer API key prefix not found"
           }
         },
         "security": [
@@ -1484,6 +1558,16 @@
             },
             "description": "Newly created developer API key"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid developer API key request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1503,6 +1587,16 @@
               }
             },
             "description": "Paid subscription required (code: PAID_ACCOUNT_REQUIRED)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
           }
         },
         "security": [
@@ -1536,6 +1630,16 @@
             },
             "description": "App release listed"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid app declaration, signature, or dependencies"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1565,6 +1669,16 @@
               }
             },
             "description": "Stale publisher key or conflicting listing"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
           }
         },
         "security": [
@@ -1584,6 +1698,7 @@
             "name": "app_id",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9-]{1,40}$",
               "type": "string"
             }
           }
@@ -1609,6 +1724,16 @@
             },
             "description": "Rejected developer API key"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not owned by caller"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -1617,7 +1742,7 @@
                 }
               }
             },
-            "description": "App not found or not owned by caller"
+            "description": "App not found"
           }
         },
         "security": [
@@ -1637,6 +1762,7 @@
             "name": "app_id",
             "required": true,
             "schema": {
+              "pattern": "^[a-z0-9-]{1,40}$",
               "type": "string"
             }
           }
@@ -1662,6 +1788,16 @@
             },
             "description": "Withdrawal confirmation"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid channel or API version"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -1671,6 +1807,16 @@
               }
             },
             "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not owned by caller"
           },
           "404": {
             "content": {
@@ -1717,6 +1863,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{32}$",
               "type": "string"
             }
           },
@@ -1726,6 +1873,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -1735,7 +1886,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -1769,6 +1921,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{32}$",
               "type": "string"
             }
           },
@@ -1778,6 +1931,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -1787,7 +1944,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -1821,6 +1979,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{32}$",
               "type": "string"
             }
           },
@@ -1830,6 +1989,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -1839,7 +2002,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -1873,6 +2037,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{32}$",
               "type": "string"
             }
           },
@@ -1882,6 +2047,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -1891,7 +2060,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -1925,6 +2095,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "pattern": "^[0-9a-f]{32}$",
               "type": "string"
             }
           },
@@ -1934,6 +2105,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -1943,7 +2118,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -1977,6 +2153,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -1986,7 +2166,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -2020,6 +2201,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -2029,7 +2214,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -2063,6 +2249,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -2072,7 +2262,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -2106,6 +2297,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -2115,7 +2310,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -2149,6 +2345,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -2158,7 +2358,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -2192,6 +2393,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "nightly"
+              ],
               "type": "string"
             }
           },
@@ -2201,6 +2406,11 @@
             "name": "target",
             "required": true,
             "schema": {
+              "enum": [
+                "aarch64-apple-darwin",
+                "x86_64-unknown-linux-gnu",
+                "aarch64-unknown-linux-gnu"
+              ],
               "type": "string"
             }
           }
@@ -2235,6 +2445,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "nightly"
+              ],
               "type": "string"
             }
           },
@@ -2244,6 +2458,11 @@
             "name": "target",
             "required": true,
             "schema": {
+              "enum": [
+                "aarch64-apple-darwin",
+                "x86_64-unknown-linux-gnu",
+                "aarch64-unknown-linux-gnu"
+              ],
               "type": "string"
             }
           }
@@ -2278,6 +2497,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -2287,7 +2510,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -2321,6 +2545,10 @@
             "name": "channel",
             "required": true,
             "schema": {
+              "enum": [
+                "stable",
+                "next"
+              ],
               "type": "string"
             }
           },
@@ -2330,7 +2558,8 @@
             "name": "api_version",
             "required": true,
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],

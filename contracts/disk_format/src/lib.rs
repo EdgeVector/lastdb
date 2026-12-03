@@ -8,6 +8,8 @@
 //! The `disk-format-manifest` binary (feature `schema`) emits
 //! `contracts/snapshots/disk-format.manifest.json`.
 
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
+
 pub mod binary;
 pub mod crypto;
 pub mod dto_home;

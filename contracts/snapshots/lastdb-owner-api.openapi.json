@@ -201,10 +201,10 @@
             "type": "string"
           },
           "intent": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "enum": [
+              "catalog_sync"
+            ],
+            "type": "string"
           },
           "retention": true,
           "schema": true
@@ -503,6 +503,112 @@
           "uptime_secs",
           "calls",
           "schemas"
+        ],
+        "type": "object"
+      },
+      "CliOpsSinceJson": {
+        "description": "Historical `lastdb ops --since <window> --json` output shape.",
+        "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/OpsCallRow"
+            },
+            "type": "array"
+          },
+          "commit_log": true,
+          "schemas": {
+            "items": {
+              "$ref": "#/components/schemas/OpsSchemaRow"
+            },
+            "type": "array"
+          },
+          "window": true,
+          "write_phases": {
+            "$ref": "#/components/schemas/OpsWritePhases"
+          }
+        },
+        "required": [
+          "window",
+          "calls",
+          "schemas",
+          "write_phases"
+        ],
+        "type": "object"
+      },
+      "CliStatusJson": {
+        "description": "`lastdb status --json` output shape.",
+        "properties": {
+          "app_socket": {
+            "type": "string"
+          },
+          "build_agreement": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cli_build": {
+            "type": "string"
+          },
+          "cloud_sync": true,
+          "daemon_build": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "daemon_pid_alive": {
+            "type": "boolean"
+          },
+          "daemon_status": {
+            "type": "string"
+          },
+          "databases": true,
+          "health_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "home": {
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "relay_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "socket": {
+            "type": "string"
+          },
+          "telemetry_enabled": {
+            "type": "boolean"
+          },
+          "upgrade": {
+            "type": "string"
+          },
+          "warm_set": true
+        },
+        "required": [
+          "home",
+          "socket",
+          "app_socket",
+          "running",
+          "daemon_status",
+          "daemon_pid_alive",
+          "cli_build",
+          "notes",
+          "upgrade"
         ],
         "type": "object"
       },
@@ -1145,22 +1251,6 @@
         },
         "type": "object"
       },
-      "EnvelopeOkReply": {
-        "description": "Minimal owner-socket envelope reply.",
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ok",
-          "user_hash"
-        ],
-        "type": "object"
-      },
       "Error": {
         "description": "code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is \"this node has no cloud account\"; do not retry. The message \"share configuration is not confirmed\" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict.",
         "properties": {
@@ -1773,7 +1863,7 @@
   "info": {
     "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Tier 2 owner-only control and maintenance API served on `folddb.sock` (min_supported_api_version=52). The owner socket also serves all Tier 1 `/v1/*` routes defined in `contracts/snapshots/lastdb-app-api.openapi.json` without `X-LastDB-App` or the 8 MiB body cap. Changes to the owner surface are tracked against `API_VERSION` by `scripts/lints/api_surface.py`.",
     "title": "LastDB owner socket API",
-    "version": "55"
+    "version": "56"
   },
   "openapi": "3.1.0",
   "paths": {

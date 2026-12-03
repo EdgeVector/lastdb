@@ -104,39 +104,32 @@ fn validate_interface_list(
         return Err("release history requires registry list version 2".into());
     }
     let mut seen = HashSet::new();
+    let mut identities = BTreeMap::new();
     for entry in &list.apps {
         if !seen.insert(&entry.app_id) {
             return Err("registry list has an invalid or duplicate app entry".into());
         }
         validate_entry(list, entry, channel, api_version)?;
+        let key = (&entry.app_id, &entry.app_version);
+        let identity = (&entry.source, &entry.sha, &entry.publisher_key);
+        identities.insert(key, identity);
     }
     let mut releases = HashSet::new();
-    let mut identities = BTreeMap::new();
-    for entry in list.apps.iter().chain(&list.releases) {
+    for entry in &list.releases {
         if !seen.contains(&entry.app_id) {
             return Err("release history names an unlisted app".into());
         }
-        validate_entry(list, entry, channel, api_version)?;
-        if entry
-            .dependencies
-            .as_ref()
-            .is_some_and(crate::Dependencies::is_versioned)
-        {
-            let key = (&entry.app_id, &entry.app_version);
-            let identity = (&entry.source, &entry.sha, &entry.publisher_key);
-            if identities
-                .insert(key, identity)
-                .is_some_and(|old| old != identity)
-            {
-                return Err(
-                    "one app version names different source or publisher identities".into(),
-                );
-            }
-        }
-    }
-    for entry in &list.releases {
         if !releases.insert((&entry.app_id, &entry.app_version)) {
             return Err("registry release history contains duplicate versions".into());
+        }
+        validate_entry(list, entry, channel, api_version)?;
+        let key = (&entry.app_id, &entry.app_version);
+        let identity = (&entry.source, &entry.sha, &entry.publisher_key);
+        if identities
+            .insert(key, identity)
+            .is_some_and(|old| old != identity)
+        {
+            return Err("one app version names different source or publisher identities".into());
         }
     }
     Ok(())

@@ -26,7 +26,7 @@ pub(super) async fn write_status(
     };
     let target = match super::app_api::target(Some(selector), host) {
         Ok(target) => target,
-        Err(error) => return render(Err(error), ctx),
+        Err(error) => return render_err(&error, ctx),
     };
     match crate::log_sync::write_status(host, &target.id, &id).await {
         Ok(status) => json_ok(&lastdb_api::DatabasesStatusReply {

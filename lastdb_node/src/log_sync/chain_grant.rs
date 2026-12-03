@@ -22,7 +22,7 @@ use crate::host::Host;
 
 /// The grant period when a request names none: 24 hours. The period is a default of
 /// the grant call, not a field of the signed grant: a grant carries its end only.
-pub(crate) const DEFAULT_PERIOD_MS: u64 = 24 * 60 * 60 * 1000;
+pub(crate) const DEFAULT_PERIOD_MS: u64 = lastdb_api::limits::DEFAULT_GRANT_PERIOD_MS;
 
 /// What a grant request asks for.
 pub(crate) struct GrantRequest {

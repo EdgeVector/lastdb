@@ -16,7 +16,7 @@ impl IndexLocation {
         }
     }
 
-    pub(super) async fn fetch_releases(
+    pub(crate) async fn fetch_releases(
         &self,
         channel: &str,
         api: u32,

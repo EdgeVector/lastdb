@@ -69,7 +69,7 @@ def check_owner_coverage(surface: dict, owner_head: Path, app_head: Path) -> lis
     errors: list[str] = []
 
     expected_surface = {
-        "/api/schema/{name}" if r == "/api/schema" else r
+        f"{r}/{{name}}" if r in ("/api/schema", "/api/databases/{database}/schema") else r
         for r in surface["routes"]
         if not r.startswith("/v1/")
     }

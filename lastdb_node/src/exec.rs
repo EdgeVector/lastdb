@@ -54,7 +54,7 @@ mod schema_routes;
 mod uds_server;
 mod wire;
 
-use reply::{content_free, error_response, json_ok, render, HostError};
+use reply::{content_free, error_response, json_ok, render_err, HostError};
 
 pub use schema_declare::normalize_app_manifest_schema;
 pub use uds_server::UdsServer;
@@ -69,12 +69,12 @@ pub(in crate::exec) async fn with_handler_timeout_budget<F: Future<Output = UdsR
             timeout_secs = budget.as_secs(),
             "uds handler deadline exceeded; returning 503"
         );
-        render(
-            Err(HostError::new(
+        render_err(
+            &HostError::new(
                 503,
                 "node is busy: handler deadline exceeded; retry after 1s",
             )
-            .with_retry_after(1)),
+            .with_retry_after(1),
             ctx,
         )
     })

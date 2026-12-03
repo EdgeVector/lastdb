@@ -248,13 +248,14 @@ pub type InterfaceListEntry = RegistryReleaseEntry<Vec<String>>;
 /// Versioned catalogue entries also accept npm range maps.
 pub type VersionedInterfaceListEntry = RegistryReleaseEntry<Dependencies>;
 
-/// Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`
-/// and `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.
+/// Legacy signed app interface list (`list_version = 1`) served at
+/// `GET /v1/lists/{channel}/api/{api_version}.json` and
+/// `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.
+///
+/// Legacy v1 lists never emit `releases` or npm range maps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "RegistryListDoc_{E}"))]
-#[serde(bound(deserialize = "E: Deserialize<'de>"))]
-pub struct RegistryListDoc<E> {
+pub struct InterfaceListDoc {
     pub list_version: u32,
     pub channel: String,
     pub api_version: u32,
@@ -264,15 +265,30 @@ pub struct RegistryListDoc<E> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
     pub seq: u64,
-    pub apps: Vec<E>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub releases: Vec<E>,
+    pub apps: Vec<InterfaceListEntry>,
 }
 
-/// Legacy response grammar; it never emits npm range maps.
-pub type InterfaceListDoc = RegistryListDoc<InterfaceListEntry>;
-/// Versioned release catalogue grammar, authenticated as an atomic envelope.
-pub type VersionedInterfaceListDoc = RegistryListDoc<VersionedInterfaceListEntry>;
+/// Versioned signed release catalogue (`list_version = 2`) served at
+/// `GET /v1/lists/{channel}/api/{api_version}/releases.json` (and private/atomic
+/// `releases.signed.json` equivalents).
+///
+/// Carries both latest `apps` entries and historical `releases` with npm range maps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct VersionedInterfaceListDoc {
+    pub list_version: u32,
+    pub channel: String,
+    pub api_version: u32,
+    pub generated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    pub seq: u64,
+    pub apps: Vec<VersionedInterfaceListEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub releases: Vec<VersionedInterfaceListEntry>,
+}
 
 /// Atomic signed catalogue object; payload is base64 of exact list bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-"""Check /v1 app API calls against lastdb_node/app-api.json.
+"""Check /v1 app API calls against contracts/snapshots/lastdb-app-api.openapi.json.
 
 record_app_api installs one wrapper on send_unix_request. Every /v1 request
 and every reply passes through it. A reply that does not match fails the

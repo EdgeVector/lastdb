@@ -35,8 +35,16 @@ pub mod error_fields {
     pub const ENTRIES: &str = "entries";
     /// An entry's `database_id` disagrees with the request's `database_id`.
     pub const ENTRIES_DATABASE_ID: &str = "entries.database_id";
+    /// An entry's `kind` does not match what the verification step requires.
+    pub const ENTRIES_KIND: &str = "entries.kind";
     /// An entry's `writer_seq` is missing, non-monotonic, or conflicts with stored history.
     pub const ENTRIES_WRITER_SEQ: &str = "entries.writer_seq";
+    /// An entry's `prev_hash` does not match the expected chain predecessor.
+    pub const ENTRIES_PREV_HASH: &str = "entries.prev_hash";
+    /// An entry's Ed25519 signature failed verification.
+    pub const ENTRIES_SIGNATURE: &str = "entries.signature";
+    /// A `birth` entry's `birth_signature` failed verification.
+    pub const ENTRIES_BIRTH_SIGNATURE: &str = "entries.birth_signature";
     /// An entry names a file blob that is not committed on the relay.
     pub const ENTRIES_FILE: &str = "entries.file";
     /// A `birth` entry conflicts with the database's installed birth or another birth in the batch.
@@ -45,6 +53,8 @@ pub mod error_fields {
     pub const ENTRIES_NODE_KEY: &str = "entries.node_key";
     /// An entry's `device_id` is not 64 lowercase hex.
     pub const ENTRIES_DEVICE_ID: &str = "entries.device_id";
+    /// A public (`any`) grant named a role other than `read`.
+    pub const GRANTS_ANY_ROLE: &str = "grants.any.role";
 
     /// `segment` object is missing, duplicated with `entries`, or malformed.
     pub const SEGMENT: &str = "segment";
@@ -82,6 +92,10 @@ pub mod error_fields {
     pub const PUBLISHER: &str = "publisher";
     /// Caller's grant role does not permit the requested operation.
     pub const ROLE: &str = "role";
+    /// Caller lacks an active grant for the database.
+    pub const GRANT: &str = "grant";
+    /// Account subscription payment is required before storing more relay data.
+    pub const PAYMENT_SUBSCRIPTION: &str = "payment.subscription";
 
     /// `blob.drop` `snapshot` stream position is invalid or moved.
     pub const SNAPSHOT: &str = "snapshot";

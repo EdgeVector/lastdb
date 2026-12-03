@@ -119,6 +119,7 @@ export interface ListedDatabase {
   role?: 'read' | 'submit' | 'write';
   publish?: ReceivedPublish;
   publisher?: string;
+  /** @deprecated No longer emitted by `GET /api/databases`; kept optional for source compatibility. */
   snapshot?: string | null;
 }
 

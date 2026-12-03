@@ -145,7 +145,10 @@
             "type": "string"
           },
           "name": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -186,7 +189,14 @@
             "const": "bootstrap_relay"
           },
           "database": {
-            "$ref": "#/components/schemas/DatabaseSelector"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseSelector"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -203,7 +213,10 @@
           },
           "databaseId": {
             "description": "A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After.",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
@@ -278,16 +291,40 @@
           },
           "app_id": {
             "description": "Schema namespace. On the app socket, omit it to use the calling app id. On the owner socket it is required.",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "database": {
-            "$ref": "#/components/schemas/DatabaseSelector"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseSelector"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "intent": {
-            "const": "catalog_sync"
+            "oneOf": [
+              {
+                "const": "catalog_sync"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "retention": {
-            "$ref": "#/components/schemas/DatabasesRetention"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabasesRetention"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "schema": {
             "$ref": "#/components/schemas/DatabasesSchema"
@@ -399,7 +436,14 @@
             "const": "grant"
           },
           "database": {
-            "$ref": "#/components/schemas/DatabaseSelector"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseSelector"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "grantee": {
             "description": "64 lowercase hex characters (a node key), or any.",
@@ -409,12 +453,18 @@
             "description": "The grant period: a default of this call, not a field of the signed grant, which carries its end (until_ms) only. It sets the end when until_ms is omitted, and it is the most that until_ms may be ahead. Default 86400000 (24 hours).",
             "maximum": 31622400000,
             "minimum": 1000,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "renew_until_ms": {
             "description": "Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts.",
             "minimum": 1,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "role": {
             "enum": [
@@ -427,7 +477,10 @@
           "until_ms": {
             "description": "The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed.",
             "minimum": 1,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -499,7 +552,14 @@
             "const": "grants"
           },
           "database": {
-            "$ref": "#/components/schemas/DatabaseSelector"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseSelector"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -563,7 +623,14 @@
             "const": "heads"
           },
           "database": {
-            "$ref": "#/components/schemas/DatabaseSelector"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseSelector"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -791,7 +858,14 @@
             "const": "relays"
           },
           "database": {
-            "$ref": "#/components/schemas/DatabaseSelector"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseSelector"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -807,7 +881,14 @@
             "const": "remove_member"
           },
           "database": {
-            "$ref": "#/components/schemas/DatabaseSelector"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseSelector"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "grantee": {
             "description": "64 lowercase hex characters (a node key), or any.",
@@ -907,15 +988,24 @@
         "description": "ttl_days or ttl_seconds, not both. It sits beside schema, not inside it.",
         "properties": {
           "confirm_expire_existing": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "ttl_days": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "ttl_seconds": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -969,13 +1059,26 @@
             "const": "schemas"
           },
           "database": {
-            "$ref": "#/components/schemas/DatabaseSelector"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseSelector"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "include_definition_ids": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "include_full": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1016,7 +1119,14 @@
             "const": "share_link"
           },
           "database": {
-            "$ref": "#/components/schemas/DatabaseSelector"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseSelector"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1052,7 +1162,14 @@
             "const": "write_status"
           },
           "database": {
-            "$ref": "#/components/schemas/DatabaseSelector"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseSelector"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "mutation_id": {
             "description": "The mutation_id of the pending answer: a non-nil lowercase UUID.",
@@ -2085,7 +2202,7 @@
   "info": {
     "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves today: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version. Extensions carry no version: adding one does not change api_version, and removing one is refused. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. On the app socket a whole-request refusal uses the error object. A read that fails one item returns HTTP 200 and puts the same error object in that item.",
     "title": "LastDB app API",
-    "version": "55"
+    "version": "56"
   },
   "openapi": "3.1.0",
   "paths": {

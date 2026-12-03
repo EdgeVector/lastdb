@@ -160,22 +160,46 @@ impl RegistryClient {
     }
 
     fn load_list(&self) -> Result<InterfaceList, String> {
-        let url = format!(
-            "{}/{}/api/1.json",
-            registry_index_url_for(self.environment).trim_end_matches('/'),
-            self.channel
-        );
-        let (bytes, signature) = self.fetch_signed(&url)?;
+        let base = registry_index_url_for(self.environment).trim_end_matches('/');
+        let location = registry::IndexLocation::Url {
+            base: base.to_owned(),
+            locator: None,
+        };
         let trust = verifying_key_from_base64(registry_list_key_for(self.environment))
             .map_err(|error| format!("pinned registry list key is invalid: {error}"))?;
-        app_identity_crypto::load_interface_list(&bytes, &signature, &trust, &self.channel, 1)
-            .map_err(|error| {
-                format!(
-                    "registry list for {}/{} could not be verified: {error}",
-                    self.environment.as_str(),
-                    self.channel
+        let (bytes, signature, expected_version) = match crate::block_on(
+            "registry releases fetch",
+            location.fetch_releases(&self.channel, 1),
+        ) {
+            Ok((bytes, signature)) => (
+                bytes,
+                signature,
+                exemem_cloud_api::registry::INTERFACE_RELEASE_LIST_VERSION,
+            ),
+            Err(error) if error.starts_with(ABSENT) => {
+                let url = format!("{base}/{}/api/1.json", self.channel);
+                let (bytes, signature) = self.fetch_signed(&url)?;
+                (
+                    bytes,
+                    signature,
+                    exemem_cloud_api::registry::INTERFACE_LIST_VERSION,
                 )
-            })
+            }
+            Err(error) => return Err(error),
+        };
+        let list =
+            app_identity_crypto::load_interface_list(&bytes, &signature, &trust, &self.channel, 1)
+                .map_err(|error| {
+                    format!(
+                        "registry list for {}/{} could not be verified: {error}",
+                        self.environment.as_str(),
+                        self.channel
+                    )
+                })?;
+        if list.list_version != expected_version {
+            return Err("registry catalogue grammar does not match the requested path".into());
+        }
+        Ok(list)
     }
 
     fn fetch_signed(&self, url: &str) -> Result<(Vec<u8>, Vec<u8>), String> {

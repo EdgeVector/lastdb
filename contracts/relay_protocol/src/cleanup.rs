@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::{
-    BlobDropRequest, ErrorAnswer, ErrorCode, StreamPosition, MAX_DROP_DIGESTS, MAX_DROP_HEADS,
-    MINIMUM_PROTOCOL_VERSION,
+    error_fields, BlobDropRequest, ErrorAnswer, ErrorCode, StreamPosition, MAX_DROP_DIGESTS,
+    MAX_DROP_HEADS, MINIMUM_PROTOCOL_VERSION,
 };
 
 /// A refusal by a protocol rule: the code and the field of the error answer.
@@ -143,7 +143,7 @@ pub fn trim_permits(snapshot_stream: bool, item: TrimItem<'_>) -> bool {
 /// The refusal for a stored item that [`trim_permits`] does not permit.
 #[must_use]
 pub const fn trim_refused() -> Refusal {
-    Refusal::forbidden("namespace")
+    Refusal::forbidden(error_fields::NAMESPACE)
 }
 
 /// The first item a relay stores at or above a position: an entry at its own sequence number, or
@@ -186,7 +186,7 @@ pub fn trim_stop(
     expect: Option<&str>,
     holder: Option<Holder<'_>>,
 ) -> Result<TrimStop, Refusal> {
-    let refused = Refusal::invalid("through");
+    let refused = Refusal::invalid(error_fields::THROUGH);
     let Some(holder) = holder else {
         return Err(refused);
     };
@@ -234,13 +234,13 @@ impl BlobDropRequest {
     /// - `sha256`: none, more than [`MAX_DROP_DIGESTS`], not 64 hex, or a digest named twice.
     pub fn check(&self, publisher: &str) -> Result<(), Refusal> {
         if !is_hex64(&self.database_id) {
-            return Err(Refusal::invalid("database_id"));
+            return Err(Refusal::invalid(error_fields::DATABASE_ID));
         }
         if !is_hex64(&self.snapshot.device_id)
             || self.snapshot.writer_key.is_some()
             || self.snapshot.writer_seq == 0
         {
-            return Err(Refusal::invalid("snapshot"));
+            return Err(Refusal::invalid(error_fields::SNAPSHOT));
         }
         let mut streams = BTreeSet::new();
         let heads_fit = self.heads.len() <= MAX_DROP_HEADS
@@ -255,7 +255,7 @@ impl BlobDropRequest {
                     && streams.insert((head.writer_or(publisher), head.device_id.as_str()))
             });
         if !heads_fit {
-            return Err(Refusal::invalid("heads"));
+            return Err(Refusal::invalid(error_fields::HEADS));
         }
         let mut digests = BTreeSet::new();
         let digests_fit = !self.sha256.is_empty()
@@ -265,7 +265,7 @@ impl BlobDropRequest {
                 .iter()
                 .all(|digest| is_hex64(digest) && digests.insert(digest.as_str()));
         if !digests_fit {
-            return Err(Refusal::invalid("sha256"));
+            return Err(Refusal::invalid(error_fields::SHA256));
         }
         Ok(())
     }
@@ -291,10 +291,10 @@ impl BlobDropRequest {
         fence_members: bool,
     ) -> Vec<(&StreamPosition, &'static str)> {
         let mut streams = Vec::with_capacity(self.heads.len() + 1);
-        streams.push((&self.snapshot, "snapshot"));
+        streams.push((&self.snapshot, error_fields::SNAPSHOT));
         for head in &self.heads {
             if fence_members || head.writer_or(publisher) == publisher {
-                streams.push((head, "heads"));
+                streams.push((head, error_fields::HEADS));
             }
         }
         streams

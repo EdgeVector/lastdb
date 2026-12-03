@@ -10,9 +10,9 @@ use lastdb_api::{
     AdminShedReply, DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply,
     DbNativeStatusReply, DbNativeStatusRequest, DbSchemaRetentionPartitionsReply,
     DbSchemaRetentionPolicyReply, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
-    DeleteLedgerBody, SeedSystemSchemaReply, ShedOutcome,
+    DeleteLedgerBody, SeedSystemSchemaReply, SeedSystemSchemaRequest, ShedOutcome,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
 use super::reply::{json_ok, map_host_err, render_typed, HostError};
@@ -314,23 +314,12 @@ pub(super) async fn db_retention(
 }
 
 pub(super) async fn seed_system(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Req {
-        schema: DeclarativeSchemaDefinition,
-        #[serde(default)]
-        isolated_copy: bool,
-    }
     let res = async {
-        if let Some(schema) = serde_json::from_slice::<Value>(&req.body)
-            .ok()
-            .as_ref()
-            .and_then(|raw| raw.get("schema"))
-        {
-            schema_types::record_keys::refuse_named_keys(schema)
-                .map_err(|e| HostError::new(400, e))?;
-        }
-        let r: Req = serde_json::from_slice(&req.body)
+        let r: SeedSystemSchemaRequest = serde_json::from_slice(&req.body)
+            .map_err(|e| HostError::new(400, format!("invalid system seed setup request: {e}")))?;
+        schema_types::record_keys::refuse_named_keys(&r.schema)
+            .map_err(|e| HostError::new(400, e))?;
+        let schema: DeclarativeSchemaDefinition = serde_json::from_value(r.schema)
             .map_err(|e| HostError::new(400, format!("invalid system seed setup request: {e}")))?;
         if !r.isolated_copy || !fold_db::env_flag::var_truthy("LASTDB_ISOLATED_COPY") {
             return Err(HostError::new(
@@ -338,7 +327,7 @@ pub(super) async fn seed_system(req: &UdsRequest, ctx: &AccessContext, host: &Ho
                 "system seed setup requires isolated_copy=true and LASTDB_ISOLATED_COPY=1",
             ));
         }
-        if r.schema
+        if schema
             .owner_app_id
             .as_deref()
             .is_some_and(|o| !o.trim().is_empty())
@@ -348,15 +337,15 @@ pub(super) async fn seed_system(req: &UdsRequest, ctx: &AccessContext, host: &Ho
                 "system seed setup requires a schema without owner_app_id",
             ));
         }
-        fold_db::schema::require_logical_layout(&r.schema.schema_type)
+        fold_db::schema::require_logical_layout(&schema.schema_type)
             .map_err(|e| HostError::new(400, e.to_string()))?;
-        r.schema
+        schema
             .validate()
             .map_err(|e| map_host_err("system seed setup failed", e.into()))?;
-        let name = r.schema.name.clone();
+        let name = schema.name.clone();
         host.records()?
             .schema_manager()
-            .load_schema_internal(r.schema)
+            .load_schema_internal(schema)
             .await
             .map_err(|e| map_host_err("system seed setup failed", e.into()))?;
         Ok(SeedSystemSchemaReply {

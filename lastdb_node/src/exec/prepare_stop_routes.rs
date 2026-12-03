@@ -4,7 +4,7 @@ use fold_db::access::AccessContext;
 use lastdb_api::{PrepareStopCancelReply, PrepareStopReply, PrepareStopRequest};
 
 use super::admin_routes::{require_empty_json_body, require_owner};
-use super::reply::{json_ok, render, HostError};
+use super::reply::{json_ok, render_err, HostError};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
@@ -82,7 +82,7 @@ pub(super) async fn prepare_stop(
     })();
     let request = match parsed {
         Ok(request) => request,
-        Err(error) => return render(Err(error), ctx),
+        Err(error) => return render_err(&error, ctx),
     };
     let began = Instant::now();
     let deadline = Duration::from_millis(request.deadline_ms);
@@ -125,7 +125,7 @@ pub(super) fn prepare_stop_cancel(req: &UdsRequest, ctx: &AccessContext) -> UdsR
         Ok(())
     })();
     if let Err(error) = res {
-        return render(Err(error), ctx);
+        return render_err(&error, ctx);
     }
     let was = crate::prepare_stop::cancel();
     tracing::info!(target: "lastdbd::prepare_stop", was_holding = was, "prepare-stop cancelled");

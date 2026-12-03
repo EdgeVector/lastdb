@@ -1,27 +1,36 @@
 //! Shared Ed25519, JCS (RFC 8785), and signed registry-list helpers for
 //! `lastdb_node`.
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #![warn(missing_docs)]
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use ed25519_dalek::{Signature, Signer};
+#[cfg(feature = "registry")]
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+#[cfg(feature = "registry")]
 mod access;
+#[cfg(feature = "registry")]
 mod dependencies;
+#[cfg(feature = "registry")]
 mod list;
 
+#[cfg(feature = "registry")]
 pub use access::{
     access_well_formed, registration_value, unknown_extensions, Access, SchemaSet, ALL_SCHEMAS,
     KNOWN_EXTENSIONS,
 };
+#[cfg(feature = "registry")]
 pub use dependencies::{
     npm_satisfies, Dependencies, DependencyDeclaration, DependencyRequirements,
 };
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
+#[cfg(feature = "registry")]
 pub use exemem_cloud_api::registry::IndexSignatureEnvelope as IndexSignature;
+#[cfg(feature = "registry")]
 pub use list::{
     github_repo, interface_list_path, load_interface_list, valid_app_id, valid_dependencies,
     valid_source, validate_channel, InterfaceList, ListEntry, MAX_DEPENDENCIES,
@@ -31,9 +40,11 @@ const PUBLIC_KEY_LEN: usize = ed25519_dalek::PUBLIC_KEY_LENGTH;
 pub(crate) const SIGNATURE_LEN: usize = ed25519_dalek::SIGNATURE_LENGTH;
 
 /// The channels a registry list can name.
+#[cfg(feature = "registry")]
 pub const LIST_CHANNELS: [&str; 2] = ["stable", "next"];
 
 /// The largest list (or list signature) a reader accepts, in bytes.
+#[cfg(feature = "registry")]
 pub const MAX_LIST_BYTES: usize = exemem_cloud_api::registry::MAX_INDEX_OBJECT_BYTES;
 
 /// Failure parsing a base64-encoded Ed25519 public key into a [`VerifyingKey`].
@@ -70,6 +81,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Canonicalize a JSON value per RFC 8785 (JCS).
+#[cfg(feature = "registry")]
 pub fn canonicalize(value: &Value) -> Result<Vec<u8>, serde_json::Error> {
     json_canon::to_vec(value)
 }
@@ -134,6 +146,7 @@ pub fn key_id(verifying_key: &VerifyingKey) -> String {
 ///
 /// The signature covers the hex SHA-256 of `payload_bytes` (UTF-8), matching
 /// the KMS envelope used for `v1/lists` and `v1/rank`.
+#[cfg(feature = "registry")]
 pub fn verify_signed_bytes(
     trust: &VerifyingKey,
     payload_bytes: &[u8],

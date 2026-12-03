@@ -51,7 +51,7 @@ observability = { workspace = true }
 schema_types = { workspace = true }
 schema_service_core = { workspace = true }
 semver = { workspace = true }
-app_identity_crypto = { workspace = true }
+app_identity_crypto = { workspace = true, features = ["registry"] }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

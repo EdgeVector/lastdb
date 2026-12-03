@@ -23,7 +23,7 @@ normative wire or disk specification.
 1. **Zero shadow types:** runtime crates serialize/deserialize the structs and constants defined here directly.
 2. **Expand-and-contract:** add new fields/routes alongside old ones, adopt across the compatibility floor (`MIN_SUPPORTED_*` / pinned nightly), mark deprecated, and retire into permanent `retired_*` tombstones.
 3. **Break-glass workflow:** applying a `*-break-approved` label on a PR and re-running `contracts` queries PR labels live via GitHub API (no dummy commit needed); post-merge `main` pushes inherit the merged PR's labels so releases stay green.
-4. **CLI `--json` scope:** `contracts/lastdb_api/` defines the Unix-socket HTTP API contract plus three explicitly modeled CLI `--json` shapes (`CliStatusJson`, `CliOpsJson`, `CliOpsSinceJson`, with `CliOpsJson` also snapshotted via `GET /api/ops`); other CLI `--json` outputs are outside the OpenAPI snapshots unless promoted.
+4. **CLI `--json` scope:** `contracts/lastdb_api/` defines the Unix-socket HTTP API contract plus three explicitly modeled CLI `--json` shapes (`CliStatusJson`, `CliOpsJson`, `CliOpsSinceJson`), all three snapshotted and breaking-checked in `lastdb-owner-api.openapi.json`; other CLI `--json` outputs are outside the OpenAPI snapshots unless promoted.
 
 ## Synchronizing Snapshots & SDK Bindings
 
@@ -39,10 +39,10 @@ python3 scripts/ci/sync_contracts.py --local
 
 ## Purity Rules
 
-Every library crate under `contracts/` (plus `app_identity_crypto` and `cloud_backup_protocol`) is checked by `scripts/lints/contracts_purity.py` (invoked by `source_lints.py`) and crate-local `clippy.toml` (`-F clippy::disallowed_methods -F clippy::disallowed_types`, plus `--features schema` and `relay_protocol --features presigned` / `--features schema,presigned` Clippy in CI):
+Every library crate under `contracts/` (plus `app_identity_crypto` and `cloud_backup_protocol`) is checked by `scripts/lints/contracts_purity.py` (invoked by `source_lints.py`) and crate-local `clippy.toml` (`-F clippy::disallowed_methods -F clippy::disallowed_types`, plus `--features schema`, `app_identity_crypto` default vs `--features registry`, and `relay_protocol --features presigned` / `--features schema,presigned` Clippy in CI):
 - Per-crate dependency allowlist (no `dev-dependencies`, `build-dependencies`, `build.rs`, or renamed runtime crates).
 - No filesystem, network, process, thread, clock, environment, randomness, or global static calls.
-- `schemars` (feature `schema`) and `url` (feature `presigned` on `relay_protocol`) must stay `optional = true` and off in `[features].default`.
+- `schemars` (feature `schema`), `url` (feature `presigned` on `relay_protocol`), and `exemem_cloud_api`/`json-canon`/`node-semver`/`serde_json` (feature `registry` on `app_identity_crypto`) must stay `optional = true` and off in `[features].default`.
 
 ## Downstream Submodule Note (`EdgeVector/exemem-infra`)
 
