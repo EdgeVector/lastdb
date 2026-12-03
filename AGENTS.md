@@ -99,6 +99,17 @@ This authorizes only:
 
 The same limits apply: CI only, generated data, no primary copy. Keep every other test target retired.
 
+### Scoped extension: format-16 upgrade and rollback (Tom, 2026-12-02)
+
+Tom approved the pinned-nightly compatibility operation in LastDB PR #2103.
+The existing macOS upgrade job in `.github/workflows/installed-apps.yml` runs
+`scripts/operations/pinned_home_proof.py` against a fresh synthetic encrypted
+home on a hosted Apple Silicon runner. It verifies the pinned archive, upgrades
+to the candidate, writes a record, rolls back, and reads back both records.
+
+This scope covers this CI operation and its step in the existing job. It
+does not authorize more test targets, local runs, primary access, or a release.
+
 ### Scoped extension: sharing CI and daily integration (Tom, 2026-11-10)
 
 Tom requested: "update CI so that it's always testing for the sharing feature.

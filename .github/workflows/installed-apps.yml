@@ -156,6 +156,10 @@ jobs:
           python3 scripts/operations/upgrade_format_proof.py bump
           build "bench-$GITHUB_SHA-format" next-format
           git checkout -- contracts/disk_format/src/versions.rs
+      - name: Pinned home reads candidate writes after rollback
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/operations/pinned_home_proof.py "$RUNNER_TEMP/pairs/base"
       - name: The upgrade rolls back from the build that refuses the reads and keeps the one that serves them
         run: |
           set -euo pipefail
