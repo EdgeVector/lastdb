@@ -923,7 +923,110 @@
         ],
         "type": "object"
       },
-      "RegistryListDoc2": {
+      "Release": {
+        "additionalProperties": false,
+        "description": "One candidate or withdrawn LastDB node release inside [`NodeList`].",
+        "properties": {
+          "archive_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "archive_sha256": {
+            "type": "string"
+          },
+          "archive_url": {
+            "type": "string"
+          },
+          "binaries": {
+            "items": {
+              "$ref": "#/components/schemas/Binary"
+            },
+            "type": "array"
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "rollout": {
+            "$ref": "#/components/schemas/Rollout"
+          },
+          "signing": {
+            "type": "string"
+          },
+          "source_git_oid": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "withdrawn_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "withdrawn_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "version",
+          "source_git_oid",
+          "published_at",
+          "archive_url",
+          "archive_sha256",
+          "archive_bytes",
+          "binaries",
+          "signing",
+          "rollout",
+          "status"
+        ],
+        "type": "object"
+      },
+      "Rollout": {
+        "additionalProperties": false,
+        "description": "Staged rollout window inside [`Release`].",
+        "properties": {
+          "percent": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "percent",
+          "started_at"
+        ],
+        "type": "object"
+      },
+      "SignedInterfaceListEnvelope": {
+        "additionalProperties": false,
+        "description": "Atomic signed catalogue object; payload is base64 of exact list bytes.",
+        "properties": {
+          "payload": {
+            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`].",
+            "type": "string"
+          },
+          "signature": {
+            "$ref": "#/components/schemas/IndexSignatureEnvelope"
+          }
+        },
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "type": "object"
+      },
+      "VersionedInterfaceListDoc": {
         "description": "Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`\nand `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.",
         "properties": {
           "api_version": {
@@ -933,7 +1036,7 @@
           },
           "apps": {
             "items": {
-              "$ref": "#/components/schemas/RegistryReleaseEntry2"
+              "$ref": "#/components/schemas/VersionedInterfaceListEntry"
             },
             "type": "array"
           },
@@ -962,7 +1065,7 @@
           },
           "releases": {
             "items": {
-              "$ref": "#/components/schemas/RegistryReleaseEntry2"
+              "$ref": "#/components/schemas/VersionedInterfaceListEntry"
             },
             "type": "array"
           },
@@ -982,7 +1085,7 @@
         ],
         "type": "object"
       },
-      "RegistryReleaseEntry2": {
+      "VersionedInterfaceListEntry": {
         "description": "One publisher-signed release, parameterized by the dependency wire grammar.",
         "properties": {
           "access": {
@@ -1086,109 +1189,6 @@
           "publisher_sig",
           "status",
           "published_at"
-        ],
-        "type": "object"
-      },
-      "Release": {
-        "additionalProperties": false,
-        "description": "One candidate or withdrawn LastDB node release inside [`NodeList`].",
-        "properties": {
-          "archive_bytes": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "archive_sha256": {
-            "type": "string"
-          },
-          "archive_url": {
-            "type": "string"
-          },
-          "binaries": {
-            "items": {
-              "$ref": "#/components/schemas/Binary"
-            },
-            "type": "array"
-          },
-          "published_at": {
-            "type": "string"
-          },
-          "rollout": {
-            "$ref": "#/components/schemas/Rollout"
-          },
-          "signing": {
-            "type": "string"
-          },
-          "source_git_oid": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "version": {
-            "type": "string"
-          },
-          "withdrawn_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "withdrawn_reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "version",
-          "source_git_oid",
-          "published_at",
-          "archive_url",
-          "archive_sha256",
-          "archive_bytes",
-          "binaries",
-          "signing",
-          "rollout",
-          "status"
-        ],
-        "type": "object"
-      },
-      "Rollout": {
-        "additionalProperties": false,
-        "description": "Staged rollout window inside [`Release`].",
-        "properties": {
-          "percent": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "started_at": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "percent",
-          "started_at"
-        ],
-        "type": "object"
-      },
-      "SignedInterfaceListEnvelope": {
-        "additionalProperties": false,
-        "description": "Atomic signed catalogue object; payload is base64 of exact list bytes.",
-        "properties": {
-          "payload": {
-            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`].",
-            "type": "string"
-          },
-          "signature": {
-            "$ref": "#/components/schemas/IndexSignatureEnvelope"
-          }
-        },
-        "required": [
-          "payload",
-          "signature"
         ],
         "type": "object"
       },
