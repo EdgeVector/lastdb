@@ -96,7 +96,7 @@ fn normalize(value: &mut Value) {
             normalize(child);
         }
     }
-    for key in ["anyOf", "oneOf", "allOf"] {
+    for key in ["anyOf", "oneOf", "allOf", "prefixItems"] {
         if let Some(Value::Array(items)) = obj.get_mut(key) {
             for child in items {
                 normalize(child);

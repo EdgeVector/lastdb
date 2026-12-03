@@ -47,7 +47,7 @@ fn path_param(name: &str, description: &str) -> Value {
     })
 }
 
-fn signed_get(summary: &str, schema_name: &str, params: Vec<Value>) -> Value {
+fn signed_get(summary: &str, schema_name: &str, params: &[Value]) -> Value {
     json!({
         "get": {
             "summary": summary,
@@ -244,34 +244,31 @@ fn add_signed_index_paths(map: &mut Map<String, Value>) {
             "Fetch signed public app interface list",
             "Fetch Ed25519 signature envelope for public app interface list",
             "InterfaceListDoc",
-            list_params.clone(),
+            list_params.as_slice(),
         ),
         (
             REGISTRY_PRIVATE_LIST_PATH_TEMPLATE,
             "Fetch signed private app interface list",
             "Fetch Ed25519 signature envelope for private app interface list",
             "InterfaceListDoc",
-            private_params,
+            private_params.as_slice(),
         ),
         (
             REGISTRY_RANK_PATH_TEMPLATE,
             "Fetch signed app and schema dependency rank document",
             "Fetch Ed25519 signature envelope for rank document",
             "RankDocumentDto",
-            list_params,
+            list_params.as_slice(),
         ),
         (
             NODE_LIST_PATH_TEMPLATE,
             "Fetch signed LastDB node release list",
             "Fetch Ed25519 signature envelope for node release list",
             "NodeList",
-            node_params,
+            node_params.as_slice(),
         ),
     ] {
-        map.insert(
-            template.to_owned(),
-            signed_get(doc_summary, schema, params.clone()),
-        );
+        map.insert(template.to_owned(), signed_get(doc_summary, schema, params));
         map.insert(
             format!("{template}.sig"),
             signed_get(sig_summary, "IndexSignatureEnvelope", params),
