@@ -20,6 +20,18 @@ pub const REGISTRY_LIST_PATH_TEMPLATE: &str = "/v1/lists/{channel}/api/{api_vers
 /// Signed private app interface list path template (`GET`, paired with `.sig`).
 pub const REGISTRY_PRIVATE_LIST_PATH_TEMPLATE: &str =
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}.json";
+/// Public versioned release projection (`GET`, paired with `.sig`).
+pub const REGISTRY_RELEASE_LIST_PATH_TEMPLATE: &str =
+    "/v1/lists/{channel}/api/{api_version}/releases.json";
+/// Private versioned release projection (`GET`, paired with `.sig`).
+pub const REGISTRY_PRIVATE_RELEASE_LIST_PATH_TEMPLATE: &str =
+    "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.json";
+/// Atomic public versioned catalogue and signature (`GET`).
+pub const REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str =
+    "/v1/lists/{channel}/api/{api_version}/releases.signed.json";
+/// Atomic private versioned catalogue and signature (`GET`).
+pub const REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str =
+    "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.signed.json";
 /// Signed schema/app dependency rank document path template (`GET`, paired with `.sig`).
 pub const REGISTRY_RANK_PATH_TEMPLATE: &str = "/v1/rank/{channel}/api/{api_version}.json";
 
@@ -29,6 +41,10 @@ pub const MAX_REGISTRY_JSON_BYTES: usize = 262_144;
 pub const MAX_INDEX_OBJECT_BYTES: usize = 2_097_152;
 /// Supported signed interface list grammar version.
 pub const INTERFACE_LIST_VERSION: u32 = 1;
+/// Versioned release-history catalogue grammar.
+pub const INTERFACE_RELEASE_LIST_VERSION: u32 = 2;
+/// Bound for a base64 catalogue and signature delivered in one atomic object.
+pub const MAX_SIGNED_INDEX_OBJECT_BYTES: usize = 3_145_728;
 /// Supported signed rank document grammar version.
 pub const RANK_DOCUMENT_VERSION: u32 = 1;
 
@@ -84,6 +100,23 @@ pub struct InterfaceAccess {
     pub extensions: Vec<String>,
 }
 
+/// Dependency declaration, retaining the exact historical signature shape.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged)]
+pub enum Dependencies {
+    /// Historical app ids without version requirements.
+    Legacy(Vec<String>),
+    /// App ids mapped to npm-compatible version ranges.
+    Ranges(BTreeMap<String, String>),
+}
+
+impl Default for Dependencies {
+    fn default() -> Self {
+        Self::Legacy(Vec::new())
+    }
+}
+
 /// Request body for `POST /v1/apps`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -102,7 +135,11 @@ pub struct PublishAppRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience: Option<String>,
     #[serde(default)]
-    pub dependencies: Vec<String>,
+    pub dependencies: Dependencies,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexers: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexer: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub publisher_key: String,
@@ -174,10 +211,12 @@ pub struct OwnerAppResponse {
     pub interfaces: Vec<OwnerAppInterface>,
 }
 
-/// One publisher-signed entry inside [`InterfaceListDoc`].
+/// One publisher-signed release, parameterized by the dependency wire grammar.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct InterfaceListEntry {
+#[cfg_attr(feature = "schema", schemars(rename = "RegistryReleaseEntry_{D}"))]
+#[serde(bound(deserialize = "D: Deserialize<'de>"))]
+pub struct RegistryReleaseEntry<D> {
     pub app_id: String,
     pub channel: String,
     pub app_version: String,
@@ -197,14 +236,25 @@ pub struct InterfaceListEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<InterfaceAccess>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependencies: Option<Vec<String>>,
+    pub dependencies: Option<D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexers: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexer: Option<bool>,
 }
+
+/// Legacy list entries retain array-shaped dependency declarations.
+pub type InterfaceListEntry = RegistryReleaseEntry<Vec<String>>;
+/// Versioned catalogue entries also accept npm range maps.
+pub type VersionedInterfaceListEntry = RegistryReleaseEntry<Dependencies>;
 
 /// Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`
 /// and `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct InterfaceListDoc {
+#[cfg_attr(feature = "schema", schemars(rename = "RegistryListDoc_{E}"))]
+#[serde(bound(deserialize = "E: Deserialize<'de>"))]
+pub struct RegistryListDoc<E> {
     pub list_version: u32,
     pub channel: String,
     pub api_version: u32,
@@ -214,7 +264,24 @@ pub struct InterfaceListDoc {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
     pub seq: u64,
-    pub apps: Vec<InterfaceListEntry>,
+    pub apps: Vec<E>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub releases: Vec<E>,
+}
+
+/// Legacy response grammar; it never emits npm range maps.
+pub type InterfaceListDoc = RegistryListDoc<InterfaceListEntry>;
+/// Versioned release catalogue grammar, authenticated as an atomic envelope.
+pub type VersionedInterfaceListDoc = RegistryListDoc<VersionedInterfaceListEntry>;
+
+/// Atomic signed catalogue object; payload is base64 of exact list bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SignedInterfaceListEnvelope {
+    /// Base64 of the exact bytes of a [`VersionedInterfaceListDoc`].
+    pub payload: String,
+    pub signature: IndexSignatureEnvelope,
 }
 
 /// Link counts in a signed rank document.

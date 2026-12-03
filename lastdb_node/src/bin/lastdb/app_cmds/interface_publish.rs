@@ -4,6 +4,7 @@ use super::owner_app::record_published_location;
 use super::publish_credentials::{self, RegistryAuth};
 use super::*;
 use crate::app_registry_index as registry;
+use app_identity_crypto::DependencyDeclaration;
 use app_identity_crypto::{canonicalize, sign};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fold_db::schema::types::DeclarativeSchemaDefinition;
@@ -300,6 +301,7 @@ pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value,
         payload["audience"] = aud.clone();
     }
     payload["dependencies"] = json!(manifest_dependencies(&m, app_id)?);
+    super::publish_links::copy_relationships(&m, app_id, &mut payload)?;
     if let Some(d) = m
         .get("description")
         .or_else(|| m.pointer("/metadata/description"))
@@ -316,35 +318,21 @@ pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value,
 }
 
 /// Required manifest `dependencies`: app ids only, no self, no repeats, at most 256.
-fn manifest_dependencies(manifest: &Value, app_id: &str) -> Result<Vec<String>, String> {
+fn manifest_dependencies(
+    manifest: &Value,
+    app_id: &str,
+) -> Result<app_identity_crypto::Dependencies, String> {
     let Some(value) = manifest.get("dependencies") else {
         return Err(
-            "manifest requires dependencies: a list of app ids this app depends on (empty when none)"
+            "manifest requires dependencies: an object mapping app ids to npm version ranges (empty when none)"
                 .into(),
         );
     };
-    let Some(items) = value.as_array() else {
-        return Err("manifest dependencies must be a list of app ids".into());
-    };
-    if items.len() > app_identity_crypto::MAX_DEPENDENCIES {
-        return Err(format!(
-            "manifest dependencies must list at most {} app ids",
-            app_identity_crypto::MAX_DEPENDENCIES
-        ));
-    }
-    let mut deps = Vec::with_capacity(items.len());
-    for item in items {
-        let Some(name) = item.as_str() else {
-            return Err("manifest dependencies entries must be app id strings".into());
-        };
-        deps.push(name.to_owned());
-    }
-    if !app_identity_crypto::valid_dependencies(app_id, &deps) {
-        return Err(
-            "manifest dependencies must be valid app ids with no self-reference and no repeats"
-                .into(),
-        );
-    }
+    let deps: app_identity_crypto::Dependencies =
+        serde_json::from_value(value.clone()).map_err(|_| {
+            "dependencies must map app ids to npm ranges, or be a historical app id list"
+        })?;
+    deps.requirements(app_id)?;
     Ok(deps)
 }
 

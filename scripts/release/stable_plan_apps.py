@@ -20,11 +20,11 @@ def surface():
     return json.loads(Path("contracts/snapshots/lastdb-api-surface.json").read_text())
 
 
-def download(url):
+def download(url, limit=2 * 1024 ** 2):
     import urllib.request
     with urllib.request.urlopen(url, timeout=30) as response:
-        raw = response.read(2 * 1024 ** 2 + 1)
-    if len(raw) > 2 * 1024 ** 2:
+        raw = response.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError("Registry response exceeds the signed-list bound")
     return raw
 
@@ -35,8 +35,21 @@ def catalog(api_version):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     prod = json.loads(PROFILE.read_text())["environments"]["prod"]
     base = prod["registry_index"]
-    raw = download(f"{base}/stable/api/{api_version}.json")
-    envelope = json.loads(download(f"{base}/stable/api/{api_version}.json.sig"))
+    path = f"{base}/stable/api/{api_version}/releases.signed.json"
+    grammar = 2
+    try:
+        bundle = json.loads(download(path, limit=3 * 1024 ** 2))
+        raw = base64.b64decode(bundle["payload"], validate=True)
+        if len(raw) > 2 * 1024 ** 2:
+            raise ValueError("Decoded registry catalogue exceeds 2 MiB")
+        envelope = bundle["signature"]
+    except HTTPError as error:
+        if error.code not in (403, 404):
+            raise
+        path = f"{base}/stable/api/{api_version}.json"
+        grammar = 1
+        raw = download(path)
+        envelope = json.loads(download(f"{path}.sig"))
     digest = hashlib.sha256(raw).hexdigest()
     key = base64.b64decode(prod["registry_list_key"], validate=True)
     if (envelope.get("alg") != "ed25519" or envelope.get("payload_sha256") != digest
@@ -46,7 +59,7 @@ def catalog(api_version):
         base64.b64decode(envelope["sig"], validate=True), digest.encode())
     listing = json.loads(raw)
     if (listing.get("api_version") != api_version or listing.get("channel") != "stable"
-            or listing.get("list_version") != 1):
+            or listing.get("list_version") != grammar):
         raise ValueError("Registry list belongs to another interface")
     return listing
 
@@ -105,7 +118,7 @@ def app_sources():
         sha = listed.get(app)
         if sha is not None:
             row = next((item for item in rows if item.get("app_id") == app and item.get("sha") == sha), None)
-            if not isinstance((row or {}).get("dependencies"), list):
+            if not isinstance((row or {}).get("dependencies"), (list, dict)):
                 sha = None
         result[app] = sha or api(f"repos/EdgeVector/{app}/commits/main")["sha"]
     return result

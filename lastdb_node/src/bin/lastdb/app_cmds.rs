@@ -5,6 +5,12 @@ use std::path::{Path, PathBuf};
 
 #[path = "app_cmds/advisor/mod.rs"]
 mod advisor;
+#[path = "app_cmds/catalog_candidates.rs"]
+mod catalog_candidates;
+#[path = "app_cmds/dependency_install.rs"]
+mod dependency_install;
+#[path = "app_cmds/dependency_resolve.rs"]
+mod dependency_resolve;
 #[path = "app_cmds/dev_install.rs"]
 mod dev_install;
 #[path = "app_cmds/interface_publish.rs"]
@@ -15,6 +21,8 @@ mod lifecycle;
 mod owner_app;
 #[path = "app_cmds/publish_credentials.rs"]
 mod publish_credentials;
+#[path = "app_cmds/publish_links.rs"]
+mod publish_links;
 #[path = "app_cmds/publish_preview.rs"]
 mod publish_preview;
 
@@ -122,24 +130,39 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             source,
             accept_install,
             accept_publisher,
+            accept_dependency_plan,
             inactive,
+            json,
             ..
         } => {
             pin_app_env(&home, source.env.as_deref())?;
-            let accept = (accept_install, accept_publisher.as_deref());
-            install_apps(&home, accept, inactive, &app_ids, &source)
+            let accept = (
+                accept_install,
+                accept_publisher.as_deref(),
+                accept_dependency_plan.as_deref(),
+                json,
+            );
+            dependency_install::install_command(&home, accept, inactive, &app_ids, &source)
         }
         AppCommand::Upgrade {
             app_ids,
             all,
             accept_install,
             accept_publisher,
+            accept_dependency_plan,
             source,
+            json,
             ..
         } => {
             pin_app_env(&home, source.env.as_deref())?;
-            let accept = (accept_install, accept_publisher.as_deref());
-            lifecycle::upgrade_apps(&home, all, accept, &app_ids, &source)
+            let consent = dependency_install::Consent {
+                install: accept_install,
+                publisher: accept_publisher.as_deref(),
+                dependency_plan: accept_dependency_plan.as_deref(),
+                json,
+                report: true,
+            };
+            lifecycle::upgrade_apps(&home, all, consent, &app_ids, &source)
         }
         AppCommand::Remove {
             app_id,
@@ -284,53 +307,7 @@ fn list_apps(
     Ok(())
 }
 
-pub(super) fn resolutions(
-    home: &Path,
-    channel: &str,
-    index: Option<&str>,
-    env_override: Option<Environment>,
-    trust_key: Option<&str>,
-) -> Result<Vec<registry::Resolution>, String> {
-    if trust_key.is_some() || std::env::var_os(registry::TRUST_KEY_ENV).is_some() {
-        return Err("managed installs require the pinned registry key".into());
-    }
-    let Catalog {
-        list,
-        location,
-        trust,
-        ..
-    } = load_catalog(home, Some(channel), index, env_override, None)?;
-    let raw_base = location.raw_url_base().map(str::to_owned);
-    Ok(list
-        .apps
-        .into_iter()
-        .map(|entry| registry::Resolution {
-            index: location.describe_interface(&entry.channel, entry.api_version),
-            raw_base: raw_base.clone(),
-            entry,
-            trust: trust.clone(),
-        })
-        .collect())
-}
-
-fn install_apps(
-    home: &Path,
-    (accept_install, accept_publisher): (bool, Option<&str>),
-    inactive: bool,
-    app_ids: &[String],
-    src: &CatalogSource,
-) -> Result<(), String> {
-    let results = install_selected(
-        home,
-        (accept_install, accept_publisher),
-        inactive,
-        app_ids,
-        src,
-    )?;
-    print_pretty_json(&results);
-    host::install_poll()
-}
-
+/// Setup uses the same resolver and never accepts a dependency upgrade implicitly.
 pub(crate) fn install_selected(
     home: &Path,
     (accept_install, accept_publisher): (bool, Option<&str>),
@@ -338,61 +315,17 @@ pub(crate) fn install_selected(
     app_ids: &[String],
     src: &CatalogSource,
 ) -> Result<Vec<host::ManagedReceipt>, String> {
-    lifecycle::one_app_for_publisher(accept_publisher, app_ids.len())?;
-    let env_override = parse_catalog_env(src.env.as_deref())?;
-    let ch = src.channel.as_deref().unwrap_or(registry::DEFAULT_CHANNEL);
-    let explicit = registry::IndexLocation::has_explicit_source(src.index.as_deref());
-    let (_, _, api, _, min_api) = registry::running_node(home)?;
-    let range = (min_api, api);
-    let mut rows = match resolutions(
+    dependency_install::install(
         home,
-        ch,
-        src.index.as_deref(),
-        env_override,
-        src.trust_key.as_deref(),
-    ) {
-        Ok(rows) => rows,
-        Err(e) if !explicit && e.starts_with(registry::NO_LIST_PREFIX) => Vec::new(),
-        Err(e) => return Err(e),
-    };
-    if !explicit
-        && app_ids
-            .iter()
-            .any(|app| !rows.iter().any(|r| &r.entry.app_id == app))
-    {
-        for loc in saved_private_locators(home, env_override)? {
-            match resolutions(home, ch, Some(&loc), env_override, src.trust_key.as_deref()) {
-                Ok(priv_rows) => {
-                    for row in priv_rows {
-                        if !rows.iter().any(|r| r.entry.app_id == row.entry.app_id) {
-                            rows.push(row);
-                        }
-                    }
-                }
-                Err(e) if e.starts_with(registry::NO_LIST_PREFIX) => {}
-                Err(e) => return Err(e),
-            }
-            if app_ids
-                .iter()
-                .all(|app| rows.iter().any(|r| &r.entry.app_id == app))
-            {
-                break;
-            }
-        }
-    }
-    let mut results = Vec::with_capacity(app_ids.len());
-    for app in app_ids {
-        let row = rows
-            .iter()
-            .find(|r| &r.entry.app_id == app)
-            .ok_or_else(|| missing_app_error(app, range, explicit))?;
-        results.push(host::install(
-            row,
-            home,
-            accept_install,
-            inactive,
-            accept_publisher,
-        )?);
-    }
-    Ok(results)
+        dependency_install::Consent {
+            install: accept_install,
+            publisher: accept_publisher,
+            dependency_plan: None,
+            json: true,
+            report: true,
+        },
+        inactive,
+        app_ids,
+        src,
+    )
 }

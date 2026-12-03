@@ -144,7 +144,7 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
         if (app_dir / ".last-stack").exists():
             raise SystemExit("scaffold must not emit internal .last-stack directory")
         body = json.loads(manifest.read_text())
-        if body.get("app_id") != "advisor-proof-app" or body.get("dependencies") != []:
+        if body.get("app_id") != "advisor-proof-app" or body.get("dependencies") != {}:
             raise SystemExit(f"unexpected scaffold manifest: {body!r}")
         install = body.get("install") or {}
         if not (install.get("prepare") and install.get("links") and install.get("probe")):

@@ -91,17 +91,19 @@ def local_catalog(directory, listing, catalog):
                  publisher_key=encode(publisher.public_key().public_bytes_raw()),
                  publisher_account="local-quickstart-proof", status="listed", published_at=now)
     api = entry["api_version"]
-    payload = json_bytes({"list_version": 1, "channel": "next", "api_version": api,
-                          "generated_at": now, "seq": 1, "apps": [entry]})
+    payload = json_bytes({"list_version": 2, "channel": "next", "api_version": api,
+                          "generated_at": now, "seq": 1, "apps": [entry], "releases": [entry]})
     digest = hashlib.sha256(payload).hexdigest()
     public = catalog.public_key().public_bytes_raw()
-    target = directory / "next" / "api" / f"{api}.json"
+    target = directory / "next" / "api" / str(api) / "releases.json"
     target.parent.mkdir(parents=True)
     target.write_bytes(payload)
-    target.with_suffix(".json.sig").write_bytes(json_bytes({
+    signature = {
         "alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
         "payload_sha256": digest, "sig": encode(catalog.sign(digest.encode("ascii"))),
-    }))
+    }
+    target.with_suffix(".json.sig").write_bytes(json_bytes(signature))
+    target.with_suffix(".signed.json").write_bytes(json_bytes({"payload": encode(payload), "signature": signature}))
 
 
 def preview(source, rev):

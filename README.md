@@ -240,11 +240,32 @@ on the public list, without storing raw private URLs in install receipts. Run
 `lastdb app show <app>` (or `--save` to omit the raw URL) to inspect an owned app
 and its list location.
 
-Every manifest must declare `dependencies`: a list of app ids this app depends
-on (empty when there are none). Publish copies that list into the signed body.
-A missing field, a self-reference, or a repeated id is an error at prepare and
-publish time. The registry ranks public apps from these signed dependencies
-(and from access) and publishes `v1/rank/{channel}/api/1.json`.
+Every manifest declares `dependencies` as an object mapping app ids to npm
+version ranges, for example `{"people":"^1.0.15"}`, or `{}` when there are none.
+Caret, tilde, exact versions, comparisons, wildcards, unions and npm's prerelease
+rules are supported. A missing declaration, invalid range or self-reference is
+an error before publication. Historical app-id arrays remain signed as written
+and require presence without a minimum version. Indexer opt-ins are declared
+separately with `indexers`; they do not become installation dependencies.
+
+`lastdb app install org --channel next` resolves and installs missing dependencies
+before Org. A compatible installed People stays in place. If People must change,
+the installer displays the exact versions and asks for approval. In an unattended
+command, it returns the plan and its hash; repeat with
+`--accept-dependency-plan <hash>` as well as any required `--accept-install`.
+`--accept-install` alone does not approve an upgrade of another installed app.
+Declining leaves the app set unchanged. Other installed apps' requirements are
+checked before an upgrade, rollback or removal. Implicit downgrades and channel
+or publisher changes are refused.
+
+Versioned publications use the signed `<channel>/api/<n>/releases.signed.json` catalogue
+with grammar version 2, under the existing public or private index. It includes
+current eligible release history. Versioned app releases bind an app version to
+one source commit and publisher. The old grammar-version-1 latest list retains
+legacy publications only, so older clients cannot ignore a new release's ranges.
+Dependency resolution requires a current signed catalogue, not cached history.
+The payload and signature arrive in one object, so a concurrent publication
+cannot mix the payload of one catalogue with the signature of another.
 
 Scaffold a new app with `lastdb app new <id>`. Design schemas with
 `lastdb app review` (and `plan` / `recommend` / `rank`): the CLI runs the

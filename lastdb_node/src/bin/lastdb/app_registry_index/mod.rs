@@ -7,6 +7,8 @@ use std::time::Duration;
 use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
 
 mod command_names;
+pub(crate) mod dependency_state;
+pub(crate) mod dependency_transaction;
 mod fetch_cache;
 mod install_poll;
 pub mod key_reads;
@@ -33,6 +35,7 @@ mod managed_steps;
 mod place_schemas;
 pub mod private_lists;
 mod register_grant;
+mod releases;
 pub mod remove;
 mod reserved;
 mod transition;

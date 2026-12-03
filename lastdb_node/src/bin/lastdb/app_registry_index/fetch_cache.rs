@@ -17,7 +17,12 @@ struct StoredList {
     signature: Vec<u8>,
 }
 
-fn cache_file(location: &IndexLocation, channel: &str, api: u32) -> Result<PathBuf, String> {
+fn cache_file(
+    location: &IndexLocation,
+    channel: &str,
+    api: u32,
+    releases: bool,
+) -> Result<PathBuf, String> {
     let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
     let state =
         state.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")));
@@ -28,7 +33,12 @@ fn cache_file(location: &IndexLocation, channel: &str, api: u32) -> Result<PathB
         let key = fold_db::hex::sha256_hex(location.fetch_address(channel, api).as_bytes());
         root = root.join("sources").join(key);
     }
-    Ok(root.join(channel).join("api").join(format!("{api}.json")))
+    let name = if releases {
+        format!("{api}.releases.json")
+    } else {
+        format!("{api}.json")
+    };
+    Ok(root.join(channel).join("api").join(name))
 }
 
 enum Download {
@@ -119,13 +129,24 @@ async fn fetch_list(
     channel: &str,
     api: u32,
     trust: &VerifyingKey,
+    releases: bool,
 ) -> Result<InterfaceList, String> {
     validate_channel(channel)?;
-    let download = match location.fetch_interface(channel, api).await {
+    let fetched = if releases {
+        location.fetch_releases(channel, api).await
+    } else {
+        location.fetch_interface(channel, api).await
+    };
+    let download = match fetched {
         Ok((bytes, signature)) => {
             match app_identity_crypto::load_interface_list(&bytes, &signature, trust, channel, api)
                 .and_then(|list| {
                     check_list_constraints(location, &list)?;
+                    if releases != (list.list_version == 2) {
+                        return Err(
+                            "registry catalogue grammar does not match the requested path".into(),
+                        );
+                    }
                     Ok(list)
                 }) {
                 Ok(list) => {
@@ -144,7 +165,7 @@ async fn fetch_list(
         }
         Err(err) => Download::Transport(err),
     };
-    let path = cache_file(location, channel, api)?;
+    let path = cache_file(location, channel, api, releases)?;
     let parent = path.parent().ok_or("registry cache parent missing")?;
     std::fs::create_dir_all(parent).map_err(str_err)?;
     let mut opts = std::fs::OpenOptions::new();
@@ -177,6 +198,15 @@ async fn fetch_list(
         }
         Download::Rejected(err) => Err(format!("registry list verification failed: {err}")),
         Download::Transport(err) => {
+            // Historical releases are selectable only from a fresh signed eligibility view.
+            // The cache is an anti-rollback witness, never authority to resurrect a withdrawal.
+            if releases {
+                return Err(if cached.is_some() {
+                    format!("current signed release catalogue is required; refusing cached history: {err}")
+                } else {
+                    err
+                });
+            }
             let Some((_, old)) = cached else {
                 return Err(err);
             };
@@ -201,7 +231,13 @@ pub async fn fetch_supported(
     let mut merged: Option<InterfaceList> = None;
     let mut newest: Option<String> = None;
     for level in (min_api.min(api)..=api).rev() {
-        let list = match fetch_list(location, channel, level, trust).await {
+        let fetched = match fetch_list(location, channel, level, trust, true).await {
+            Err(e) if e.starts_with(ABSENT) => {
+                fetch_list(location, channel, level, trust, false).await
+            }
+            result => result,
+        };
+        let list = match fetched {
             Ok(list) => list,
             Err(e) if e.starts_with(ABSENT) => continue,
             Err(e) => return Err(e),
@@ -213,6 +249,16 @@ pub async fn fetch_supported(
                     top.apps.push(entry);
                 }
             }
+            for entry in list.releases {
+                if !top
+                    .releases
+                    .iter()
+                    .any(|old| old.app_id == entry.app_id && old.app_version == entry.app_version)
+                {
+                    top.releases.push(entry);
+                }
+            }
+            top.list_version = top.list_version.max(list.list_version);
         } else {
             merged = Some(list);
         }

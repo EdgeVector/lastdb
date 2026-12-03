@@ -52,6 +52,9 @@ pub(crate) fn remove(
     delete_data: bool,
     post_install_stopped: bool,
 ) -> Result<Value, String> {
+    let _set_lock = super::dependency_state::lock()?;
+    super::dependency_transaction::recover(home)?;
+    super::dependency_state::check_change(app, None)?;
     let root = managed::app_root(app)?;
     refuse_root_symlink(&root)?;
     if !installed(&root) && !has_artifacts(&root) {

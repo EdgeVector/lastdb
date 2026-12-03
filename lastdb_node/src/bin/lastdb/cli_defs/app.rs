@@ -175,6 +175,9 @@ pub(crate) enum AppCommand {
         source: CatalogSource,
         #[arg(long)]
         accept_install: bool,
+        /// Approve exactly the displayed dependency upgrade plan. Never read from the environment.
+        #[arg(long, value_name = "SHA256")]
+        accept_dependency_plan: Option<String>,
         /// Accept a changed publisher key for one installed app. The value must equal
         /// the publisher key of the listing. Never read from the environment.
         #[arg(long, value_name = "PUBLISHER_KEY")]
@@ -191,6 +194,9 @@ pub(crate) enum AppCommand {
         all: bool,
         #[arg(long)]
         accept_install: bool,
+        /// Approve exactly the displayed dependency upgrade plan. Never read from the environment.
+        #[arg(long, value_name = "SHA256")]
+        accept_dependency_plan: Option<String>,
         /// Accept a changed publisher key for one installed app. The value must equal
         /// the publisher key of the listing. Not with `--all`; never read from the environment.
         #[arg(long, value_name = "PUBLISHER_KEY", conflicts_with = "all")]

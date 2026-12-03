@@ -30,6 +30,8 @@ struct ExememCloudContract {
     registry_health_res: registry::RegistryHealthResponse,
     owner_app_res: registry::OwnerAppResponse,
     interface_list: registry::InterfaceListDoc,
+    versioned_interface_list: registry::VersionedInterfaceListDoc,
+    signed_interface_list: registry::SignedInterfaceListEnvelope,
     rank_doc: registry::RankDocumentDto,
     node_list: node_release::NodeList,
 }
@@ -48,9 +50,7 @@ pub fn document() -> Value {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    for schema in defs.values_mut() {
-        normalize(schema);
-    }
+    normalize_definitions(&mut defs);
 
     json!({
         "openapi": "3.1.0",
@@ -92,7 +92,38 @@ pub fn document() -> Value {
     })
 }
 
-fn normalize(value: &mut Value) {
+fn normalize_definitions(defs: &mut serde_json::Map<String, Value>) {
+    // Generic wire structs share fields; stable aliases preserve the v1
+    // component references and expose the new grammar separately.
+    let aliases = [
+        (
+            registry::InterfaceListEntry::schema_name().into_owned(),
+            "InterfaceListEntry",
+        ),
+        (
+            registry::VersionedInterfaceListEntry::schema_name().into_owned(),
+            "VersionedInterfaceListEntry",
+        ),
+        (
+            registry::InterfaceListDoc::schema_name().into_owned(),
+            "InterfaceListDoc",
+        ),
+        (
+            registry::VersionedInterfaceListDoc::schema_name().into_owned(),
+            "VersionedInterfaceListDoc",
+        ),
+    ];
+    for (source, target) in &aliases {
+        if let Some(schema) = defs.remove(source) {
+            defs.insert((*target).to_owned(), schema);
+        }
+    }
+    for schema in defs.values_mut() {
+        normalize(schema, &aliases);
+    }
+}
+
+fn normalize(value: &mut Value, aliases: &[(String, &str)]) {
     let Value::Object(obj) = value else {
         return;
     };
@@ -100,6 +131,10 @@ fn normalize(value: &mut Value) {
     if let Some(Value::String(target)) = obj.get_mut("$ref") {
         for prefix in ["#/$defs/", "#/definitions/"] {
             if let Some(name) = target.strip_prefix(prefix) {
+                let name = aliases
+                    .iter()
+                    .find(|(source, _)| source == name)
+                    .map_or(name, |(_, alias)| *alias);
                 *target = format!("#/components/schemas/{name}");
                 break;
             }
@@ -108,19 +143,19 @@ fn normalize(value: &mut Value) {
     for key in ["properties", "$defs", "definitions"] {
         if let Some(Value::Object(map)) = obj.get_mut(key) {
             for child in map.values_mut() {
-                normalize(child);
+                normalize(child, aliases);
             }
         }
     }
     for key in ["items", "additionalProperties"] {
         if let Some(child) = obj.get_mut(key) {
-            normalize(child);
+            normalize(child, aliases);
         }
     }
     for key in ["anyOf", "oneOf", "allOf"] {
         if let Some(Value::Array(items)) = obj.get_mut(key) {
             for child in items {
-                normalize(child);
+                normalize(child, aliases);
             }
         }
     }

@@ -129,7 +129,7 @@ pub fn install(
     res
 }
 
-fn stage_version(
+pub(super) fn stage_version(
     resolution: &Resolution,
     stage: &Path,
     home: &Path,
@@ -165,7 +165,11 @@ fn stage_version(
         )
     })?;
     let source = stage.join("source");
-    managed_manifest::clone_source(&source, entry)?;
+    if source.exists() {
+        managed_manifest::verify_git_source(&source, &entry.sha)?;
+    } else {
+        managed_manifest::clone_source(&source, entry)?;
+    }
     let plan = InstallPlan::load(&source, &entry.app_id)?;
     let hash = plan.consent_hash()?;
     if prior.is_none_or(|r| r.consent_hash != hash || r.inactive != inactive) && !accept_install {
@@ -264,7 +268,12 @@ pub(super) fn apply_links(
     Ok(())
 }
 
-fn activate(root: &Path, version: &Path, home: &Path, new: &ManagedReceipt) -> Result<(), String> {
+pub(super) fn activate(
+    root: &Path,
+    version: &Path,
+    home: &Path,
+    new: &ManagedReceipt,
+) -> Result<(), String> {
     let old = fs::read_link(root.join("current")).ok();
     let plan = InstallPlan::load(&version.join("source"), &new.app_id)?;
     let owned = super::command_names::owned_commands(root, &new.app_id)?;
@@ -301,6 +310,8 @@ fn activate(root: &Path, version: &Path, home: &Path, new: &ManagedReceipt) -> R
 }
 
 pub fn rollback(app: &str, home: &Path) -> Result<ManagedReceipt, String> {
+    let _set_lock = super::dependency_state::lock()?;
+    super::dependency_transaction::recover(home)?;
     let root = app_root(app)?;
     let _lock = lock(&root)?;
     let rejected = receipt(&root.join("current"))?;
@@ -315,6 +326,7 @@ fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceipt, String> 
         return Err("rollback target is outside app versions".into());
     }
     let prior = receipt(&target)?;
+    super::dependency_state::check_change(&prior.app_id, Some(&prior.listing))?;
     if fs::read_to_string(root.join("rejected-source")).is_ok_and(|s| s.trim() == prior.sha) {
         return Err(
             "previous source is held after rollback; explicit install consent is required".into(),
@@ -344,7 +356,7 @@ fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceipt, String> 
     Ok(prior)
 }
 
-fn prune(root: &Path) -> Result<(), String> {
+pub(super) fn prune(root: &Path) -> Result<(), String> {
     let cur = fs::canonicalize(root.join("current")).ok();
     let prev = fs::canonicalize(root.join("previous")).ok();
     let mut versions = Vec::new();

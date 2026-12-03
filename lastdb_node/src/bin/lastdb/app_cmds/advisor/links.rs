@@ -2,6 +2,7 @@
 //! of other apps, and indexer opt-ins when the `indexers` field is present.
 
 use super::review::advice_messages_for_manifest;
+use app_identity_crypto::DependencyDeclaration;
 use serde_json::Value;
 use std::path::Path;
 
@@ -44,12 +45,18 @@ pub(crate) fn print_publish_notes(
 /// Collect the links implied by a validated manifest.
 fn listing_links(manifest: &Value, app_id: &str) -> Vec<ListingLink> {
     let mut links = Vec::new();
-    if let Some(deps) = manifest.get("dependencies").and_then(Value::as_array) {
-        for dep in deps.iter().filter_map(Value::as_str) {
+    if let Some(deps) = manifest
+        .get("dependencies")
+        .and_then(|value| {
+            serde_json::from_value::<app_identity_crypto::Dependencies>(value.clone()).ok()
+        })
+        .and_then(|deps| deps.requirements(app_id).ok())
+    {
+        for (dep, range) in deps {
             links.push(ListingLink {
                 kind: "dependency",
-                target: dep.to_owned(),
-                detail: None,
+                target: dep,
+                detail: Some(range),
             });
         }
     }
