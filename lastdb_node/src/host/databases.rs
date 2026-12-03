@@ -13,7 +13,8 @@
 //! recovery phrase names. It is data: the table holds that database as it holds any other.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::factory::{create_fold_db_with_options, FoldDbOptions};
@@ -136,15 +137,41 @@ impl Entry {
     }
 }
 
+/// How long a local read makes a database active.
+pub(crate) const READ_ACTIVITY_WINDOW: Duration = Duration::from_secs(30);
+
 /// One open database.
 pub(crate) struct Database {
     pub(crate) id: String,
     pub(crate) store: Arc<FoldDB>,
-    pub(crate) read_activity: crate::log_sync::ReadActivity,
+    last_read: Mutex<Option<Instant>>,
     /// The folder of the store.
     pub(crate) folder: PathBuf,
     /// Where the keys of the store come from.
     pub(crate) keys: KeySource,
+}
+
+impl Database {
+    /// Record a local read. The first read after a quiet period can wake sync.
+    pub(crate) fn note_read(&self) -> bool {
+        let mut last = self
+            .last_read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        last.replace(now).is_none_or(|at| !recent_read(at, now))
+    }
+
+    pub(crate) fn read_active(&self, now: Instant) -> bool {
+        self.last_read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|at| recent_read(at, now))
+    }
+}
+
+fn recent_read(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) < READ_ACTIVITY_WINDOW
 }
 
 /// Why a database did not open.
@@ -294,7 +321,7 @@ pub(crate) async fn open(
     Ok(Arc::new(Database {
         id,
         store,
-        read_activity: Default::default(),
+        last_read: Mutex::new(None),
         folder,
         keys,
     }))

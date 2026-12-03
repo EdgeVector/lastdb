@@ -41,7 +41,9 @@ pub(super) async fn run_read<T>(
     future: impl Future<Output = Result<T, HostError>>,
 ) -> Result<T, HostError> {
     let database = open(selector, host)?;
-    database.read_activity.note_read();
+    if database.note_read() {
+        crate::log_sync::wake_for_read();
+    }
     host.with_records(Arc::clone(&database.store), future).await
 }
 

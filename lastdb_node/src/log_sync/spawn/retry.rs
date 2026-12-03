@@ -2,7 +2,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use super::{ACTIVE_POLL, IDLE_POLL, RETRY_BASE};
+use super::{IDLE_POLL, RETRY_BASE};
+use crate::host::databases::READ_ACTIVITY_WINDOW;
 use crate::host::Host;
 
 const MAX_IDLE_POLL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -51,8 +52,8 @@ impl Retries {
                 let Some(database) = host.databases.get(id) else {
                     return false;
                 };
-                if database.read_activity.active(now) {
-                    poll.at = poll.at.min(poll.checked_at + ACTIVE_POLL);
+                if database.read_active(now) {
+                    poll.at = poll.at.min(poll.checked_at + READ_ACTIVITY_WINDOW);
                 }
                 return true;
             }
@@ -76,16 +77,15 @@ impl Retries {
         renewal_after: Option<Duration>,
     ) {
         self.streaks.remove(id);
-        let (wait, quiet_wait) = match active_wait {
-            Some(wait) => (wait, None),
-            None => {
-                let previous = match self.blocked.get(id) {
-                    Some(Until::Poll(poll)) => poll.quiet_wait,
-                    _ => None,
-                };
-                let wait = previous.map_or(IDLE_POLL, |wait| (wait * 2).min(MAX_IDLE_POLL));
-                (wait, Some(wait))
-            }
+        let (wait, quiet_wait) = if let Some(wait) = active_wait {
+            (wait, None)
+        } else {
+            let previous = match self.blocked.get(id) {
+                Some(Until::Poll(poll)) => poll.quiet_wait,
+                _ => None,
+            };
+            let wait = previous.map_or(IDLE_POLL, |wait| (wait * 2).min(MAX_IDLE_POLL));
+            (wait, Some(wait))
         };
         let wait = renewal_after.map_or(wait, |renewal| wait.min(renewal));
         let checked_at = Instant::now();

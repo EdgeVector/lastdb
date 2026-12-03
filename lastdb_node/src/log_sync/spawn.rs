@@ -12,10 +12,9 @@ use std::time::{Duration, Instant};
 
 use tracing::Instrument;
 
-use crate::host::databases::Database;
+use crate::host::databases::{Database, READ_ACTIVITY_WINDOW};
 use crate::host::Host;
 
-use super::activity::ACTIVE_POLL;
 use super::relay::RelayClient;
 use super::wake;
 
@@ -217,15 +216,14 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
         }
         match turn {
             Ok(outcome) => {
-                let active_now = outcome.received
-                    || one.was_pending
-                    || one.database.read_activity.active(Instant::now());
+                let active_now =
+                    outcome.received || one.was_pending || one.database.read_active(Instant::now());
                 let wait = if one.ready(host) {
                     Some(Duration::ZERO)
                 } else if fast_proof {
                     Some(RETRY_BASE)
                 } else {
-                    active_now.then_some(ACTIVE_POLL)
+                    active_now.then_some(READ_ACTIVITY_WINDOW)
                 };
                 let renewal_after = outcome.renewal_at_ms.map(|due| {
                     Duration::from_millis(due.saturating_sub(super::chain_grant::now_ms()))

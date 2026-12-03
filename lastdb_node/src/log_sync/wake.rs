@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::Notify;
@@ -41,12 +41,12 @@ fn signal(reason: u8) {
 pub(crate) fn wake_loop(database_id: &str) {
     DATABASES
         .lock()
-        .unwrap_or_else(|error| error.into_inner())
+        .unwrap_or_else(PoisonError::into_inner)
         .insert(database_id.to_owned());
     signal(WORK);
 }
 
-pub(super) fn wake_for_read() {
+pub(crate) fn wake_for_read() {
     signal(READ);
 }
 
@@ -72,7 +72,7 @@ pub(super) enum Wake {
 pub(super) fn consume_wake(home: &Path) -> Wake {
     let reasons = PENDING.swap(0, Ordering::AcqRel);
     let work = (reasons & WORK != 0)
-        .then(|| std::mem::take(&mut *DATABASES.lock().unwrap_or_else(|error| error.into_inner())));
+        .then(|| std::mem::take(&mut *DATABASES.lock().unwrap_or_else(PoisonError::into_inner)));
     let marked = std::fs::remove_file(wake_path(home)).is_ok();
     if reasons & EXPLICIT != 0 || marked {
         Wake::Explicit
