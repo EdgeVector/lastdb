@@ -68,9 +68,9 @@ fn finish_shutdown(
     rt: tokio::runtime::Runtime,
     home: &Path,
     host: &Arc<Host>,
-    pool: &UdsWorkerPool,
-    app_pool: &UdsWorkerPool,
+    (pool, app_pool): (&UdsWorkerPool, &UdsWorkerPool),
     tasks: Vec<(&'static str, JoinHandle<()>)>,
+    signal_task: &JoinHandle<()>,
     accept_err: Result<(), String>,
 ) -> Result<(), String> {
     let clock = shutdown::Clock::begin();
@@ -132,6 +132,7 @@ fn finish_shutdown(
             errs.join("; ")
         ))
     };
+    signal_task.abort();
     rt.shutdown_timeout(Duration::from_secs(1));
     res?;
     println!("lastdbd: shutdown signal received, exiting");
@@ -295,8 +296,15 @@ fn serve_node(
     let accept_err = combine_accept_errors(owner_err, app_thread.join());
     server.stop_app_bindings();
     shutdown::stage_since_stop("accept loops closed, since the stop signal");
-    signal_task.abort();
-    finish_shutdown(rt, home, &host, &pool, &app_pool, tasks, accept_err)?;
+    finish_shutdown(
+        rt,
+        home,
+        &host,
+        (&pool, &app_pool),
+        tasks,
+        &signal_task,
+        accept_err,
+    )?;
     drop(server);
     drop(host);
     drop(socket);

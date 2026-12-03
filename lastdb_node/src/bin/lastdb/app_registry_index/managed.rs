@@ -335,7 +335,9 @@ fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceipt, String> 
     let source = target.join("source");
     let plan = InstallPlan::load(&source, &prior.app_id)?;
     let restricted = prior.listing.access.is_some();
-    if !prior.inactive {
+    // A restricted app is probed by `activate` -> `verify` after its prior schemas
+    // and grant are restored, matching `stage`.
+    if !restricted && !prior.inactive {
         steps(&source, home, &prior.app_id, &plan.probe, restricted)?;
     }
     activate(root, &target, home, &prior)?;

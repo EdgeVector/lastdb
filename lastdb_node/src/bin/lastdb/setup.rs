@@ -82,6 +82,41 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), Stri
         if let Some(id) = args.app {
             println!("App {id} is ready.");
         }
+        if result["database"]["action"].as_str() == Some("installed") {
+            println!("Save your 24-word recovery phrase offline: lastdb identity recovery-phrase");
+        }
+        print_path_hint();
     }
     outcome
+}
+
+fn print_path_hint() {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return;
+    };
+    let local_bin = home.join(".local/bin");
+    if !local_bin.join("lastdb").exists() {
+        return;
+    }
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs = std::env::split_paths(&path_var);
+    let local_canon = std::fs::canonicalize(&local_bin).ok();
+    for dir in &mut dirs {
+        let same = dir == local_bin
+            || local_canon.is_some() && std::fs::canonicalize(&dir).ok() == local_canon;
+        if same {
+            return;
+        }
+        if dir.join("lastdb").is_file() {
+            println!(
+                "Note: {} precedes {} on PATH. Put ~/.local/bin first (export PATH=\"$HOME/.local/bin:$PATH\") so 'lastdb' uses the managed install.",
+                dir.display(),
+                local_bin.display()
+            );
+            return;
+        }
+    }
+    println!(
+        "Note: add ~/.local/bin to your PATH (export PATH=\"$HOME/.local/bin:$PATH\") to run 'lastdb' from any shell."
+    );
 }

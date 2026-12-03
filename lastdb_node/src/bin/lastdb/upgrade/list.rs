@@ -123,6 +123,27 @@ impl NodeList {
         target: &str,
         env_name: &str,
     ) -> Result<(), String> {
+        self.validate_inner(channel, target, env_name, true)
+    }
+
+    /// Structural validation without enforcing `expires_at > now`, used when
+    /// reading the local anti-rollback cache after its validity window elapsed.
+    pub(super) fn validate_cached(
+        &self,
+        channel: &str,
+        target: &str,
+        env_name: &str,
+    ) -> Result<(), String> {
+        self.validate_inner(channel, target, env_name, false)
+    }
+
+    fn validate_inner(
+        &self,
+        channel: &str,
+        target: &str,
+        env_name: &str,
+        check_expiry: bool,
+    ) -> Result<(), String> {
         if self.list_version != 1 || self.kind != "lastdb-node" {
             return Err("the list is not a LastDB node list version 1".into());
         }
@@ -149,7 +170,7 @@ impl NodeList {
             if exp <= generated {
                 return Err("the list expires_at is not after generated_at".into());
             }
-            if chrono::Utc::now() > exp {
+            if check_expiry && chrono::Utc::now() > exp {
                 return Err(format!("the signed release list expired at {expires_at}"));
             }
         }

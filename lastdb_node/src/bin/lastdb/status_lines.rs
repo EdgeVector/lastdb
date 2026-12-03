@@ -122,6 +122,23 @@ pub(crate) fn print_local(warm: Option<&Value>, status: Option<&Value>) {
     }
 }
 
+/// Print upgrade, telemetry, and layout lines at the end of `lastdb status`.
+pub(super) fn print_tail(home: &Path) {
+    println!("{}", super::upgrade::status_line(home));
+    let telemetry = if observability::user_telemetry_opted_in(Some(home)) {
+        "Telemetry: on (opt-in; run 'lastdb telemetry off' to disable)"
+    } else {
+        "Telemetry: off (opt-in; run 'lastdb telemetry on' to enable scrubbed crash reports)"
+    };
+    println!("{telemetry}");
+    if has_record_store_marker(home) {
+        println!(
+            "Layout: format {} record home (disk-run for records, disk-cas for file blobs, typed range keys)",
+            fold_db::storage::disk_pack::HOME_FORMAT
+        );
+    }
+}
+
 /// What this node's key may do in a database now: the words of the row's `may` that are
 /// true. A database whose store is not open reports none.
 pub(super) fn held_words(database: &Value) -> String {
@@ -135,7 +152,7 @@ pub(super) fn held_words(database: &Value) -> String {
     }
 }
 
-pub(super) fn has_record_store_marker(home: &Path) -> bool {
+fn has_record_store_marker(home: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(home.join("databases")) else {
         return false;
     };
@@ -183,6 +200,7 @@ pub(super) fn status_json(input: StatusJsonInput<'_>) -> lastdb_api::CliStatusJs
         warm_set: input.warm_set,
         notes: vec![note.to_owned()],
         databases: input.databases,
+        telemetry_enabled: observability::user_telemetry_opted_in(Some(input.home)),
         upgrade: super::upgrade::status_line(input.home),
     }
 }

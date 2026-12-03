@@ -158,6 +158,45 @@ pub(super) fn print_backup(value: &Value, json: bool) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn wake_and_check_restart(data_dir_explicit: bool, home: &Path) -> bool {
+    let socket = setup::daemon_socket(data_dir_explicit, home);
+    let timeout = Duration::from_millis(500);
+    let uncaptured = status_captures_accepted(&socket, timeout) == Some(false);
+    let restarting = post_json_with_timeout(
+        &socket,
+        lastdb_node::lastdb_uds::CLOUD_WAKE_PATH,
+        &serde_json::json!({}),
+        timeout,
+    )
+    .ok()
+    .and_then(|raw| parse_json_response(&raw, "cloud wake").ok())
+    .and_then(|body| body.get("restarting")?.as_bool())
+        == Some(true);
+    if !uncaptured {
+        return false;
+    }
+    if restarting {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(200));
+            if status_captures_accepted(&socket, timeout) == Some(true) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn status_captures_accepted(socket: &Path, timeout: Duration) -> Option<bool> {
+    get_path_retry(socket, "/api/status", timeout)
+        .ok()
+        .and_then(|raw| parse_json_response(&raw, "status").ok())
+        .and_then(|body| {
+            body.pointer("/status/cloud_sync/captures_accepted")?
+                .as_bool()
+        })
+}
+
 pub(super) fn print_connect_guidance(restart_required: bool, json: bool) {
     if json {
         return;

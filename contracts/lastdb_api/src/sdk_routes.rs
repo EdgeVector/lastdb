@@ -107,6 +107,8 @@ pub struct CliStatusJson {
     pub warm_set: Option<Value>,
     pub notes: Vec<String>,
     pub databases: Option<Value>,
+    #[serde(default)]
+    pub telemetry_enabled: bool,
     pub upgrade: String,
 }
 

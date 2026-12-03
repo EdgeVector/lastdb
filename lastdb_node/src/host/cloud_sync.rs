@@ -150,6 +150,16 @@ impl CloudSyncTracker {
         self.wake_notify.notify_one();
     }
 
+    /// Trigger a clean in-place soft restart when the daemon booted without
+    /// capture and relay credentials now exist, then wake the sync loop.
+    pub(crate) fn wake_or_restart_if_uncaptured(&self, home: &Path) -> bool {
+        let restarting = !self.snapshot().captures_accepted
+            && crate::cloud::relay_base_url(home).is_some()
+            && crate::soft_restart::request();
+        self.wake();
+        restarting
+    }
+
     pub(crate) fn record_error(&self, error: impl Into<String>) {
         let message = error.into();
         let mut guard = self.lock();

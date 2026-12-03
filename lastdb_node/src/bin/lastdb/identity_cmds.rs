@@ -56,7 +56,13 @@ fn show_recovery_phrase(data_dir: Option<PathBuf>, yes: bool) -> Result<(), Stri
         confirm_display()?;
     }
     let home = lastdb_node::host::resolve_home(data_dir)?;
-    let dir = Directory::open(&home).map_err(|e| e.to_string())?;
+    let opened = match (home.parent(), home.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
+            std::fs::canonicalize(parent).map_or_else(|_| home.clone(), |p| p.join(name))
+        }
+        _ => home.clone(),
+    };
+    let dir = Directory::open(&opened).map_err(|e| e.to_string())?;
     let seed = dir.identity_seed()?.ok_or_else(|| {
         format!(
             "no identity.key found in {}; run 'lastdb setup' first",

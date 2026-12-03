@@ -163,13 +163,22 @@ fn own_schemas(
     let catalog = cached_manifest(loaded, source, app_id)?;
     for item in catalog.unnamed(named)? {
         let name = item.schema.name.clone();
+        let is_own = name.split_once('/').map(|(ns, _)| ns) == Some(app_id);
         let id = definition_id::portable_id(&item.schema).map_err(|error| {
             format!("schema '{name}': definition id could not be computed: {error}")
         })?;
         if held.get(&name).and_then(Option::as_deref) == Some(id.as_str())
-            && !marks_differ(&item.schema, marks.get(&name))
+            && (!is_own || !marks_differ(&item.schema, marks.get(&name)))
         {
             continue;
+        }
+        if !is_own {
+            return Err(refused(
+                &name,
+                &format!(
+                    "app '{app_id}' may not declare or alter schema '{name}' outside namespace '{app_id}/'"
+                ),
+            ));
         }
         pending.push(Pending {
             schema: item.schema,
