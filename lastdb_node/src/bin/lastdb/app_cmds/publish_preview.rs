@@ -21,7 +21,10 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<Value, (&'static str, Str
         .ok_or(("declaration", "manifest requires app_id".into()))?;
     let checkout = super::interface_publish::git(root, &["rev-parse", "--show-toplevel"])
         .map_err(|error| ("install_plan", error))?;
-    if Path::new(&checkout).join("lastdb-app.json") != manifest {
+    let checkout_root = Path::new(&checkout)
+        .canonicalize()
+        .map_err(|error| ("install_plan", error.to_string()))?;
+    if checkout_root.join("lastdb-app.json") != manifest {
         return Err(("install_plan", "use lastdb-app.json at the Git root".into()));
     }
     let plan = registry::local_install_plan(root, app).map_err(|error| ("install_plan", error))?;

@@ -8,8 +8,9 @@ over that connection.
 ## Create an app and write a record
 
 Install a [LastDB release](../README.md#install-on-an-apple-silicon-mac) with
-`lastdb dev init`, Python 3, and [Bun](https://bun.sh/) 1.2 or newer. Use Bun to
-resolve the SDK and commit the resulting `bun.lock` with the app.
+`lastdb dev init` (or `lastdb app new`, which creates the same starter),
+Python 3, and [Bun](https://bun.sh/) 1.2 or newer. Use Bun to resolve the SDK
+and commit the resulting `bun.lock` with the app.
 
 ```sh
 lastdb dev init notes-demo
@@ -33,26 +34,24 @@ exercises the actual app API and the manifest's grants on that build.
 
 ### Add a title field
 
-In `lastdb-app.json`, add `note_title` to the `Note` schema's field list,
-types, and descriptions. Keep the existing `note_text` entries.
+In `lastdb-app.json`, add `note_title` to the `Note` schema's `fields` object
+alongside `note_id` and `note_text`.
 
 ```json
-"fields": ["note_text", "note_title"],
-"field_types": {"note_text": "String", "note_title": "String"},
-"field_descriptions": {
-  "note_text": "Text of the note.",
-  "note_title": "Title of the note."
+"note_title": {
+  "type": "String",
+  "description": "Title of the note."
 }
 ```
 
-In `app.ts`, replace the `db.write` line with a write that includes both
-fields.
+In `app.ts`, replace the `db.write` call with a write that includes `note_id`,
+`note_text`, and `note_title`.
 
 ```ts
 const title = 'My first note';
-const write = await db.write([{
-  schema, op: 'create', key, record: { note_text: text, note_title: title },
-}]);
+const write = await db.write([
+  { schema, op: 'create', key, record: { note_id: id, note_text: text, note_title: title } },
+]);
 ```
 
 Extend the readback check and print the title and text from the returned

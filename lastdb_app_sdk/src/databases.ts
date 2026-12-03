@@ -117,6 +117,8 @@ export interface ListedDatabase {
   may?: DatabasePermissions;
   /** The role the grants give this node's key, when they give one. */
   role?: 'read' | 'submit' | 'write';
+  /** Signed publication policy when the database publishes member writes (`multi_writer`). */
+  policy?: 'publisher' | 'multi_writer' | string;
   publish?: ReceivedPublish;
   publisher?: string;
   snapshot?: string | null;
@@ -212,6 +214,9 @@ function parseListedDatabase(value: unknown): ListedDatabase {
   const role = value['role'];
   if (role === 'read' || role === 'submit' || role === 'write') {
     listed.role = role;
+  }
+  if (typeof value['policy'] === 'string' && value['policy'].length > 0) {
+    listed.policy = value['policy'];
   }
   if (value['publish'] !== undefined) {
     listed.publish = parseReceivedPublish(value['publish']);

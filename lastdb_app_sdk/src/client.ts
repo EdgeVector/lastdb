@@ -8,6 +8,7 @@
  */
 
 import { existsSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
 
 import { LASTDB_SDK_API_VERSION } from './apiVersion.generated.js';
 import { executeAppChanges, executeAppDatabases, executeAppRead, executeAppWrite } from './appApi.js';
@@ -60,6 +61,13 @@ function buildClientHeaders(
   return headers;
 }
 
+/** True for the shared app socket (`apps.sock`) or a database-bound app socket (`.../lastdb-app-<id>/<N>`). */
+function isAppSocketPath(socketPath: string): boolean {
+  const name = basename(socketPath);
+  if (name === 'apps.sock') return true;
+  return basename(dirname(socketPath)).startsWith('lastdb-app-') && /^\d+$/.test(name);
+}
+
 /** Connect to a LastDB node over its Unix-domain socket and verify protocol compatibility. */
 export async function connect<DatabaseId extends string | undefined = undefined>(
   options: Types.ConnectOptions<DatabaseId>,
@@ -72,8 +80,13 @@ export async function connect<DatabaseId extends string | undefined = undefined>
   const client = new LastDbClient<DatabaseId>(options.appId, transport, {
     databaseId: options.databaseId,
   });
-  const required =
-    options.requireApiVersion ?? (process.env.LASTDB_APP ? 0 : LASTDB_SDK_API_VERSION);
+  const resolvedSocketPath =
+    options.socketPath ??
+    (transport.target.startsWith('unix:')
+      ? transport.target.slice('unix:'.length)
+      : transport.target);
+  const skipVersionCheck = Boolean(process.env.LASTDB_APP) || isAppSocketPath(resolvedSocketPath);
+  const required = options.requireApiVersion ?? (skipVersionCheck ? 0 : LASTDB_SDK_API_VERSION);
   if (required > 0) {
     await client.requireApiVersion(required, options.appLabel ?? options.appId);
   }

@@ -82,21 +82,23 @@ See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting) for details.
 ├── .github/workflows/          # CI gates and GitHub release train (tag push → Homebrew)
 ├── app_identity_crypto/        # Ed25519 + JCS + signed registry-list helpers
 ├── cloud_backup_protocol/      # canonical native cloud backup wire contract
+├── contracts/                  # canonical wire & on-disk contracts + OpenAPI/manifest snapshots
+│   └── {disk_format,exemem_cloud_api,lastdb_api,mutation_log,relay_protocol,snapshots}
+├── docs/                       # app API contract, home format, developer guide, and designs
+├── examples/                   # schema-advisor example inputs
 ├── fold_db/                    # core LastDB engine, pure model, and observability
 │   └── crates/{core,model,observability}
-├── lastdb_app_sdk/             # TypeScript app SDK (data client)
+├── lastdb_app_client/          # blocking Rust app client (Unix-socket app API)
+├── lastdb_app_sdk/             # TypeScript app SDK (Unix-socket app API)
 ├── lastdb_node/                # Mini product: lastdb + lastdbd (host, UDS, sync)
-├── mutation_log/               # the signed log: entry wire format, signing, AcceptEntry, grant book
 ├── reference_relay/            # in-repo relay for the CI proofs
 ├── relay_probe/                # relay checks a real node cannot make (raw signed entries, no model)
-├── relay_protocol/             # the relay routes, requests, answers and errors
 ├── relay_transfer/             # presigned blob uploads and downloads
 ├── schema_service/             # shared schema types + offline advice vocabulary
 │   └── crates/{schema_types,core}
 ├── scripts/                    # CI lints, benchmarks, release, and cloud checks
-├── shared_record/ # shared record values and keys against the store
-├── vendor/laststore/           # disk engine: disk format v2 (`laststore::disk_run`)
-└── docs/                       # designs for work in progress
+├── shared_record/              # shared record values and keys against the store
+└── vendor/laststore/           # disk engine: disk format v2 (`laststore::disk_run`)
 ```
 
 ## What's deployed where
@@ -110,9 +112,9 @@ or desktop-app channel.
 
 ## Record size limit
 
-A local write uses the 64 KiB record cap. An oversized record returns HTTP 413
-`field_value_too_large` with `scope: "record"`. `lastdb status` also prints
-`max_peer_field_value`. No write path reads that number.
+A record write (`POST /v1/write`) enforces a 64 KiB record cap. An oversized
+record returns HTTP 413 with app API error code `too_large`. Store larger
+payloads as a record file (or an inline file up to 64 KiB).
 
 ## Build
 

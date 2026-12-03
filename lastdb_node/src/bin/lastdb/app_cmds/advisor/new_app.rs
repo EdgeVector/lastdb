@@ -9,8 +9,11 @@ use std::path::{Path, PathBuf};
 const SDK_VERSION: &str = "0.27.0";
 
 pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
-    if !valid_app_id(&args.app_id) {
-        return Err(format!("invalid app_id '{}'", args.app_id));
+    if !is_valid_scaffold_app_id(&args.app_id) {
+        return Err(format!(
+            "invalid app_id '{}': use 1-40 lowercase letters, digits, or hyphens, beginning with a letter",
+            args.app_id
+        ));
     }
     let root = args.dir.unwrap_or_else(|| PathBuf::from(&args.app_id));
     if root.exists() {
@@ -43,8 +46,13 @@ pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
     println!("  bun install");
     println!("  lastdb app review lastdb-app.json");
     println!("  lastdb dev check");
-    println!("  lastdb app publish");
+    println!("  # Initialize git, commit, and add an HTTPS origin remote (.git), then:");
+    println!("  lastdb app publish --manifest lastdb-app.json");
     Ok(())
+}
+
+fn is_valid_scaffold_app_id(value: &str) -> bool {
+    valid_app_id(value) && value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
 }
 
 fn manifest(app_id: &str) -> serde_json::Value {
