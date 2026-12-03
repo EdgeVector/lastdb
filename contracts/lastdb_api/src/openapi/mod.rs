@@ -10,7 +10,11 @@ use crate::limits::{
 use crate::version::{API_VERSION, LAUNCHER_ENVIRONMENT};
 
 mod normalize;
+mod owner;
+mod owner_paths;
 mod paths;
+
+pub use owner::owner_api_document;
 
 /// Marker present in `info.description` so breaking-change tooling distinguishes
 /// crate-generated OpenAPI snapshots from legacy hand-written JSON.

@@ -1,9 +1,11 @@
-//! Every app API call of `lastdb_node/app-api.json` and the function of this crate that makes it.
+//! Every app API call of `contracts/snapshots/lastdb-app-api.openapi.json` and the function of
+//! this crate that makes it.
 //!
 //! `scripts/lints/sdk_interface.py` fails when a call has no row, a row names a call the node no
 //! longer serves, or a named function does not exist. The TypeScript SDK holds the same table
 //! (`lastdb_app_sdk/src/interface.ts`). `databases.<action>` is one action of
-//! `POST /v1/x/databases`; [`crate::Client::databases`] sends any of them.
+//! `POST /v1/x/databases`; [`crate::Client::databases`] and the typed helpers in `databases.rs`
+//! send them.
 
 /// Call and function, one row each.
 pub const CALLS: &[(&str, &str)] = &[
@@ -11,18 +13,18 @@ pub const CALLS: &[(&str, &str)] = &[
     ("read", "Client::read"),
     ("write", "Client::write"),
     ("changes", "Client::changes"),
-    ("databases.list", "Client::databases"),
-    ("databases.create", "Client::databases"),
-    ("databases.accept", "Client::databases"),
+    ("databases.list", "Client::list_databases"),
+    ("databases.create", "Client::create_database"),
+    ("databases.accept", "Client::accept_database"),
     ("databases.schemas", "Client::list_schemas"),
-    ("databases.declare_schema", "Client::databases"),
-    ("databases.grant", "Client::databases"),
-    ("databases.remove_member", "Client::databases"),
-    ("databases.grants", "Client::databases"),
-    ("databases.heads", "Client::databases"),
-    ("databases.relays", "Client::databases"),
-    ("databases.bootstrap_relay", "Client::databases"),
-    ("databases.share_link", "Client::databases"),
-    ("databases.write_status", "Client::databases"),
+    ("databases.declare_schema", "Client::declare_schema"),
+    ("databases.grant", "Client::grant_member"),
+    ("databases.remove_member", "Client::remove_member"),
+    ("databases.grants", "Client::list_grants"),
+    ("databases.heads", "Client::list_heads"),
+    ("databases.relays", "Client::list_relays"),
+    ("databases.bootstrap_relay", "Client::bootstrap_relay"),
+    ("databases.share_link", "Client::share_link"),
+    ("databases.write_status", "Client::write_status"),
     // sdk-calls:end
 ];

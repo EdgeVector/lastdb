@@ -87,6 +87,8 @@ jobs:
           python3 scripts/lints/api_surface.py "${args[@]}"
       - name: App API SDK types
         run: python3 scripts/lints/app_api_types.py --check
+      - name: Rust App Client contract types
+        run: python3 scripts/lints/app_client_types.py --check
       - name: App SDKs name every app API call
         run: python3 scripts/lints/sdk_interface.py
       - name: cargo fmt --check
@@ -361,21 +363,29 @@ jobs:
         with:
           shared-key: lastdb-app-api-contract
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Generate the contract from the crate
+      - name: Generate the contracts from the crate
         run: |
           cargo run --locked --quiet -p lastdb_api --features schema \
             --bin lastdb-api-openapi >"$RUNNER_TEMP/lastdb-app-api.openapi.json"
-      - name: Keep the generated contract
+          cargo run --locked --quiet -p lastdb_api --features schema \
+            --bin lastdb-api-openapi -- --owner >"$RUNNER_TEMP/lastdb-owner-api.openapi.json"
+      - name: Keep the generated contracts
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: lastdb-app-api-openapi-${{ github.run_id }}
-          path: ${{ runner.temp }}/lastdb-app-api.openapi.json
+          name: lastdb-api-openapi-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/lastdb-app-api.openapi.json
+            ${{ runner.temp }}/lastdb-owner-api.openapi.json
           retention-days: 14
-      - name: The committed contract is the generated one
+      - name: Committed contracts match generated ones
         run: |
           if ! diff -u contracts/snapshots/lastdb-app-api.openapi.json "$RUNNER_TEMP/lastdb-app-api.openapi.json"; then
             echo "::error::contracts/snapshots/lastdb-app-api.openapi.json is not what lastdb_api generates. Run: cargo run -p lastdb_api --features schema --bin lastdb-api-openapi > contracts/snapshots/lastdb-app-api.openapi.json (or take the artifact of this run)."
+            exit 1
+          fi
+          if ! diff -u contracts/snapshots/lastdb-owner-api.openapi.json "$RUNNER_TEMP/lastdb-owner-api.openapi.json"; then
+            echo "::error::contracts/snapshots/lastdb-owner-api.openapi.json is not what lastdb_api generates. Run: cargo run -p lastdb_api --features schema --bin lastdb-api-openapi -- --owner > contracts/snapshots/lastdb-owner-api.openapi.json (or take the artifact of this run)."
             exit 1
           fi
       - name: Install oasdiff (pinned, checksum checked)
@@ -387,7 +397,7 @@ jobs:
           echo "$OASDIFF_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
           mkdir -p "$RUNNER_TEMP/oasdiff"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/oasdiff" oasdiff
-      - name: Only additions under /v1/
+      - name: Check Tier 1 additions-only and Tier 2 coverage + changelog
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
           BREAK_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-app-api-break-approved') }}
@@ -396,6 +406,7 @@ jobs:
           if [ "$BREAK_APPROVED" = "true" ]; then approved=(--break-approved); fi
           python3 scripts/ci/lastdb_api_breaking.py --base "$BASE_SHA" \
             --head-file "$RUNNER_TEMP/lastdb-app-api.openapi.json" \
+            --owner-head-file "$RUNNER_TEMP/lastdb-owner-api.openapi.json" \
             --oasdiff "$RUNNER_TEMP/oasdiff/oasdiff" "${approved[@]}"
 
   # Starts EdgeVector/people DEV sharing on people main against this LastDB

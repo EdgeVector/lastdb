@@ -53,6 +53,11 @@ fn normalize_schema(value: &mut Value) {
             normalize_schema(branch);
         }
     }
+    if let Some(Value::Array(branches)) = obj.get_mut("allOf") {
+        for branch in branches {
+            normalize_schema(branch);
+        }
+    }
 }
 
 fn error_status_codes() -> Value {

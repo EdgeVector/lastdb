@@ -2,22 +2,26 @@
 
 use std::fmt;
 
+use crate::contract::{
+    ERR_BIRTH_PENDING, ERR_BUSY, ERR_KEY_FILLING, ERR_SCHEMA_ABSENT, ERR_UPGRADING,
+};
+
 /// The result of a call of this crate.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// `Error.properties.code` of a read through an alternate key that the node is still filling,
 /// after its own wait. Read again: the same read answers when the fill ends.
-pub const KEY_FILLING_CODE: &str = "key_filling";
+pub const KEY_FILLING_CODE: &str = ERR_KEY_FILLING;
 
 /// `Error.properties.code` of a request that names a schema no schema on this node has. The
 /// schema is not installed or not loaded here. Declare or install it; a retry does not help.
-pub const SCHEMA_ABSENT_CODE: &str = "schema_absent";
+pub const SCHEMA_ABSENT_CODE: &str = ERR_SCHEMA_ABSENT;
 
 /// The codes of a refusal made before the node changed anything, for a node that is loaded
 /// (`busy`), holding writes during an upgrade (`upgrading`), or still waiting for a
 /// database's birth (`birth_pending`). HTTP 503 with no code is `busy`. The same call, sent again
 /// after `Retry-After`, can succeed. See [`crate::retry_busy`].
-pub const BUSY_CODES: [&str; 3] = ["busy", "upgrading", "birth_pending"];
+pub const BUSY_CODES: [&str; 3] = [ERR_BUSY, ERR_UPGRADING, ERR_BIRTH_PENDING];
 
 /// A refusal of the node, from `{ "error": { "code", "message", "index", "reason" } }`.
 #[derive(Debug, Clone, PartialEq, Eq)]

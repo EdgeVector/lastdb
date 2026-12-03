@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check each app SDK against the interface file, in both directions.
 
-The interface file is `lastdb_node/app-api.json`. A call is an APP call when the app
-socket serves it: a path of that file. `api_surface.py` keeps the file equal to the
+The interface file is `contracts/snapshots/lastdb-app-api.openapi.json`. A call is an APP call
+when the app socket serves it: a path of that file. `api_surface.py` keeps the file equal to the
 node's `/v1/*` routes and `/v1/x/<extension>` extensions. Every `/api/*` route and
 `/health` is an OWNER call; an SDK names the few it uses in `LASTDB_API_ROUTES`, and
 `api_surface.py --check` already fails when one is not served. This check covers the
@@ -19,7 +19,7 @@ The check fails when:
   * a row names a call the interface file no longer has (a function for a dead call);
   * a row names a function that the SDK source does not define;
   * the SDK source names a `/v1/` path that the interface file does not have;
-  * (TypeScript) the request type of an action is not exported by the package;
+  * a `DatabasesRequest` member type is not exported by the TypeScript or Rust SDK;
   * the SDKs differ in version (`package.json` and `lastdb_app_client/Cargo.toml`).
 
 A pull request that adds or removes a call therefore fails until each SDK table, and
@@ -39,20 +39,24 @@ BEGIN, END = "sdk-calls:begin", "sdk-calls:end"
 ROW = re.compile(r"""^\s*\(?\s*['"]([a-z_.]+)['"]\s*[:,]\s*['"]([A-Za-z_]+(?:\.|::)[A-Za-z_]+)['"]""")
 
 
-def typescript_exports(sdk, calls):
-    """Every request type of the databases actions is exported by the package."""
-    index = (ROOT / "lastdb_app_sdk/src/index.ts").read_text()
+def _check_exports(sdk, entry_path):
+    """Every request type of the databases actions is exported by the package entrypoint."""
+    entrypoint = (ROOT / entry_path).read_text()
     spec = json.loads((ROOT / APP_API).read_text())
     errors = []
     for member in spec["components"]["schemas"]["DatabasesRequest"]["oneOf"]:
         name = member["$ref"].rsplit("/", 1)[-1]
-        if not re.search(rf"\b{name}\b", index):
-            errors.append(f"{sdk['name']}: lastdb_app_sdk/src/index.ts does not export the request type {name}")
+        if not re.search(rf"\b{name}\b", entrypoint):
+            errors.append(f"{sdk['name']}: {entry_path} does not export the request type {name}")
     return errors
 
 
-def nothing(sdk, calls):
-    return []
+def typescript_exports(sdk, calls):
+    return _check_exports(sdk, "lastdb_app_sdk/src/index.ts")
+
+
+def rust_exports(sdk, calls):
+    return _check_exports(sdk, "lastdb_app_client/src/lib.rs")
 
 
 SDKS = [
@@ -70,13 +74,16 @@ SDKS = [
     {
         "name": "Rust",
         "table": "lastdb_app_client/src/interface.rs",
-        "source": ["lastdb_app_client/src/client.rs"],
+        "source": [
+            "lastdb_app_client/src/client.rs",
+            "lastdb_app_client/src/databases.rs",
+        ],
         "class": r"impl {owner}\b",
         "method": r"^\s+(?:pub\s+)?fn {method}\s*[<(]",
         "sources": "lastdb_app_client/src/*.rs",
         "route": r'"(/v1/[A-Za-z0-9_/-]*)"',
         "version": ("lastdb_app_client/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
-        "extra": nothing,
+        "extra": rust_exports,
     },
 ]
 
