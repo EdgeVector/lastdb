@@ -76,7 +76,9 @@ pub(crate) fn prepare(
     managed_manifest::clone_source(&source, &prepared.row.entry)?;
     check_manifest(&source, &prepared.row.entry)?;
     let plan = InstallPlan::load(&source, &prepared.row.entry.app_id)?;
-    managed_manifest::validate_sources(&source, &plan)?;
+    // A prepare step may build the command (for example dist/lastseek).
+    // Validate its declared relative path now, and its resulting file after
+    // the approved prepare steps in managed::stage_version.
     let hash = plan.consent_hash()?;
     prepared.consent_needed = prepared
         .prior

@@ -245,8 +245,8 @@ version ranges, for example `{"people":"^1.0.15"}`, or `{}` when there are none.
 Caret, tilde, exact versions, comparisons, wildcards, unions and npm's prerelease
 rules are supported. A missing declaration, invalid range or self-reference is
 an error before publication. Historical app-id arrays remain signed as written
-and require presence without a minimum version. The registry also uses these
-signed dependencies and access declarations to rank public apps.
+and require presence without a minimum version. Indexer opt-ins are declared
+separately with `indexers`; they do not become installation dependencies.
 
 `lastdb app install org --channel next` resolves and installs missing dependencies
 before Org. A compatible installed People stays in place. If People must change,

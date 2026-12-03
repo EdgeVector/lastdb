@@ -36,9 +36,9 @@ impl Dependencies {
             if !crate::valid_app_id(name) || name == app_id {
                 return Err(format!("invalid dependency app id '{name}'"));
             }
-            if range.trim().is_empty() || range.len() > 512 {
+            if range.trim().is_empty() || range.len() > 256 {
                 return Err(format!(
-                    "dependency '{name}' needs an npm range of 1 to 512 bytes"
+                    "dependency '{name}' needs an npm range of 1 to 256 bytes"
                 ));
             }
             node_semver::Range::parse(range)

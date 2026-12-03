@@ -172,19 +172,18 @@ fn approve(
     roots: &BTreeSet<String>,
     consent: &Consent<'_>,
 ) -> Result<bool, String> {
-    let upgrades: Vec<_> = prepared
-        .iter()
-        .filter(|p| p.prior.is_some() && !roots.contains(&p.row.entry.app_id))
-        .collect();
     let needs_install = prepared.iter().any(|p| p.consent_needed) && !consent.install;
-    let needs_upgrade = !upgrades.is_empty() && consent.dependency_plan != Some(hash);
+    let needs_upgrade = prepared
+        .iter()
+        .any(|p| p.prior.is_some() && !roots.contains(&p.row.entry.app_id))
+        && consent.dependency_plan != Some(hash);
     if consent
         .dependency_plan
         .is_some_and(|accepted| accepted != hash)
     {
         return Err(report_pending(
             consent.report,
-            json!({"state":"dependency_plan_changed", "plan": document}),
+            &json!({"state":"dependency_plan_changed", "plan": document}),
             "the accepted dependency plan does not match; nothing was changed".into(),
         ));
     }
@@ -246,15 +245,19 @@ fn approve(
     } else {
         "review install instructions and repeat with --accept-install".into()
     };
-    Err(report_pending(consent.report && !polling, pending, message))
+    Err(report_pending(
+        consent.report && !polling,
+        &pending,
+        message,
+    ))
 }
 
-fn report_pending(report: bool, document: Value, message: String) -> String {
+fn report_pending(report: bool, document: &Value, message: String) -> String {
     if report {
-        print_pretty_json(&document);
+        print_pretty_json(document);
         message
     } else {
-        format!("dependency_approval:{}", document)
+        format!("dependency_approval:{document}")
     }
 }
 

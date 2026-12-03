@@ -21,7 +21,7 @@ pub(super) fn resolve(
             .push(row);
     }
     for rows in candidates.values_mut() {
-        rows.sort_by(|a, b| version(&b.entry).cmp(&version(&a.entry)));
+        rows.sort_by_key(|row| std::cmp::Reverse(version(&row.entry)));
     }
     let mut selected: Selected = installed
         .iter()
@@ -180,7 +180,7 @@ fn search(
     if roots.contains(app) {
         return Err(conflict());
     }
-    let options = candidates.get(app).map(Vec::as_slice).unwrap_or(&[]);
+    let options: &[Resolution] = candidates.get(app).map_or(&[], Vec::as_slice);
     let mut last_error = conflict();
     for row in options {
         if !matches(&row.entry, constraints)? || !permitted(row, installed.get(app), channel) {

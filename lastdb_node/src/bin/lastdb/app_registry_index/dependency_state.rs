@@ -16,9 +16,11 @@ pub(crate) fn lock() -> Result<File, String> {
         .truncate(false)
         .open(root.join("dependency-install.lock"))
         .map_err(str_err)?;
-    file.try_lock().map_err(|e| {
-        format!("another app install, upgrade, rollback or removal is running: {e}")
-    })?;
+    // Concurrent first-party installs share commands and reverse constraints.
+    // Serialize the entire app-set transaction with the operating system lock,
+    // rather than failing another valid install merely because it arrived first.
+    file.lock()
+        .map_err(|e| format!("cannot lock the installed app set: {e}"))?;
     Ok(file)
 }
 

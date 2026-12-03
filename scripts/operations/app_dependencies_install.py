@@ -40,7 +40,17 @@ class Operation:
         self.publisher = Ed25519PrivateKey.generate()
         self.seq, self.entries = 0, []
         self.prefix = [self.cli, "dev", "--session", "dependencies"]
-        state = json.loads(self.command(*self.prefix, "up", "--json").stdout)
+        try:
+            state = json.loads(self.command(*self.prefix, "up", "--json").stdout)
+        except RuntimeError:
+            sessions = self.home / ".local/state/lastdb/sessions"
+            for log in sessions.glob("*/owner/process.log"):
+                with log.open("rb") as stream:
+                    stream.seek(max(0, log.stat().st_size - 4096))
+                    print(stream.read().decode(errors="replace"), file=sys.stderr)
+            subprocess.run([*self.prefix, "down", "--delete"], cwd=self.root, env=self.env,
+                           text=True, capture_output=True, timeout=180, check=False)
+            raise
         require(state["relay"]["kind"] == "local", "dependency operation needs a local relay")
         node = state["nodes"][0]
         home = Path(node["home"])
@@ -267,8 +277,10 @@ def main():
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
     catalog = Ed25519PrivateKey.from_private_bytes(args.catalog_key.read_bytes())
-    with tempfile.TemporaryDirectory(prefix="ldb-deps-", dir="/tmp") as temporary:
-        for name, actions in (("fresh", (fresh_install,)), ("upgrade", (approval, refusals_and_recovery))):
+    # macOS needs space for the socket's atomic .tmp sibling, inside the
+    # HOME-based dev session path. Keep both the root and scenario names short.
+    with tempfile.TemporaryDirectory(prefix="d-", dir="/tmp") as temporary:
+        for name, actions in (("f", (fresh_install,)), ("u", (approval, refusals_and_recovery))):
             root = Path(temporary) / name
             root.mkdir()
             operation = Operation(root, cli, catalog)

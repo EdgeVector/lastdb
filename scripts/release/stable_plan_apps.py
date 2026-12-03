@@ -20,11 +20,11 @@ def surface():
     return json.loads(Path("contracts/snapshots/lastdb-api-surface.json").read_text())
 
 
-def download(url):
+def download(url, limit=2 * 1024 ** 2):
     import urllib.request
     with urllib.request.urlopen(url, timeout=30) as response:
-        raw = response.read(2 * 1024 ** 2 + 1)
-    if len(raw) > 2 * 1024 ** 2:
+        raw = response.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError("Registry response exceeds the signed-list bound")
     return raw
 
@@ -35,17 +35,21 @@ def catalog(api_version):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     prod = json.loads(PROFILE.read_text())["environments"]["prod"]
     base = prod["registry_index"]
-    path = f"{base}/stable/api/{api_version}/releases.json"
+    path = f"{base}/stable/api/{api_version}/releases.signed.json"
     grammar = 2
     try:
-        raw = download(path)
+        bundle = json.loads(download(path, limit=3 * 1024 ** 2))
+        raw = base64.b64decode(bundle["payload"], validate=True)
+        if len(raw) > 2 * 1024 ** 2:
+            raise ValueError("Decoded registry catalogue exceeds 2 MiB")
+        envelope = bundle["signature"]
     except HTTPError as error:
         if error.code not in (403, 404):
             raise
         path = f"{base}/stable/api/{api_version}.json"
         grammar = 1
         raw = download(path)
-    envelope = json.loads(download(f"{path}.sig"))
+        envelope = json.loads(download(f"{path}.sig"))
     digest = hashlib.sha256(raw).hexdigest()
     key = base64.b64decode(prod["registry_list_key"], validate=True)
     if (envelope.get("alg") != "ed25519" or envelope.get("payload_sha256") != digest
