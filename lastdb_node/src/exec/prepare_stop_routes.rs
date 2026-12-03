@@ -82,7 +82,7 @@ pub(super) async fn prepare_stop(
     })();
     let request = match parsed {
         Ok(request) => request,
-        Err(error) => return render_err(error, ctx),
+        Err(error) => return render_err(&error, ctx),
     };
     let began = Instant::now();
     let deadline = Duration::from_millis(request.deadline_ms);
@@ -125,7 +125,7 @@ pub(super) fn prepare_stop_cancel(req: &UdsRequest, ctx: &AccessContext) -> UdsR
         Ok(())
     })();
     if let Err(error) = res {
-        return render_err(error, ctx);
+        return render_err(&error, ctx);
     }
     let was = crate::prepare_stop::cancel();
     tracing::info!(target: "lastdbd::prepare_stop", was_holding = was, "prepare-stop cancelled");

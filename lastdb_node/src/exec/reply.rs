@@ -263,11 +263,11 @@ pub(in crate::exec) fn render_typed<T: Serialize>(
 ) -> UdsResponse {
     match result {
         Ok(reply) => json_ok(&reply),
-        Err(err) => render_err(err, ctx),
+        Err(err) => render_err(&err, ctx),
     }
 }
 
-pub(in crate::exec) fn render_err(e: HostError, ctx: &AccessContext) -> UdsResponse {
+pub(in crate::exec) fn render_err(e: &HostError, ctx: &AccessContext) -> UdsResponse {
     let retry_after = e.retry_after;
     if e.status == 507 {
         tracing::warn!(target: "lastdb_node::exec", status = e.status, "handler storage full: {}", e.message);
@@ -279,7 +279,7 @@ pub(in crate::exec) fn render_err(e: HostError, ctx: &AccessContext) -> UdsRespo
     } else if !OWNER_VISIBLE_STATUSES.contains(&e.status) {
         content_free(500, "Internal Server Error")
     } else {
-        owner_error_response(&e)
+        owner_error_response(e)
     };
     attach_retry(response, retry_after)
 }
@@ -308,7 +308,7 @@ fn attach_retry(response: UdsResponse, retry_after: Option<u64>) -> UdsResponse 
 }
 
 pub(in crate::exec) fn error_response(status: u16, msg: &str, ctx: &AccessContext) -> UdsResponse {
-    render_err(HostError::new(status, msg), ctx)
+    render_err(&HostError::new(status, msg), ctx)
 }
 
 pub(in crate::exec) fn map_host_err(op: &str, err: FoldDbError) -> HostError {

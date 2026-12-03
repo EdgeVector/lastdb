@@ -154,6 +154,29 @@ pub struct DatabasesSchemasRequest {
     pub include_definition_ids: Option<bool>,
 }
 
+#[cfg(feature = "schema")]
+struct NullableIntentCatalogSync;
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for NullableIntentCatalogSync {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "NullableIntentCatalogSync".into()
+    }
+
+    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "oneOf": [
+                { "const": "catalog_sync" },
+                { "type": "null" }
+            ]
+        })
+    }
+}
+
 /// On the app socket app_id is optional. A present string is passed to the owner handler as the schema namespace. Omit it and app_id is the calling app. On the owner socket app_id is required. The databases extension is the permission for declare_schema. The read list and the write list are not consulted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -164,6 +187,7 @@ pub struct DatabasesDeclareRequest {
     pub database: Option<DatabaseSelector>,
     pub schema: DatabasesSchema,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "NullableIntentCatalogSync"))]
     pub intent: Option<IntentCatalogSync>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention: Option<DatabasesRetention>,

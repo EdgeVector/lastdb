@@ -40,7 +40,7 @@ pub(in crate::exec) fn list_schemas(
     let full = query_flag(&req.target, "include_full");
     let mgr = match host.records() {
         Ok(records) => records.schema_manager(),
-        Err(unavailable) => return render_err(unavailable.into(), ctx),
+        Err(unavailable) => return render_err(&unavailable.into(), ctx),
     };
     let rows = if full {
         mgr.get_schemas_with_states()

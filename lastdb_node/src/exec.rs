@@ -70,7 +70,7 @@ pub(in crate::exec) async fn with_handler_timeout_budget<F: Future<Output = UdsR
             "uds handler deadline exceeded; returning 503"
         );
         render_err(
-            HostError::new(
+            &HostError::new(
                 503,
                 "node is busy: handler deadline exceeded; retry after 1s",
             )
