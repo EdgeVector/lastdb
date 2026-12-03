@@ -136,12 +136,14 @@ def diff_schema_node(base, head, prefix: str, breaking: list[str], additive: lis
 
     for branch_key in ("oneOf", "anyOf", "allOf"):
         if branch_key in base or branch_key in head:
-            b_list, h_list = base.get(branch_key) or [], head.get(branch_key) or []
-            if b_list != h_list:
-                if branch_key in ("oneOf", "anyOf") and all(x in h_list for x in b_list):
-                    additive.append(f"{prefix}.{branch_key}: added branch(es)")
-                else:
-                    breaking.append(f"{prefix}.{branch_key}: variant branches changed")
+            _diff_branches(
+                base.get(branch_key) or [],
+                head.get(branch_key) or [],
+                f"{prefix}.{branch_key}",
+                branch_key == "allOf",
+                breaking,
+                additive,
+            )
 
     handled = SCHEMA_DOC_KEYS | {
         "$ref", "type", "required", "additionalProperties", "enum", "const",
@@ -150,6 +152,71 @@ def diff_schema_node(base, head, prefix: str, breaking: list[str], additive: lis
     for key in sorted((set(base) | set(head)) - handled):
         if base.get(key) != head.get(key):
             breaking.append(f"{prefix}.{key}: changed ({base.get(key)!r} -> {head.get(key)!r})")
+
+
+def _branch_key(branch) -> tuple | None:
+    if not isinstance(branch, dict):
+        return None
+    if "$ref" in branch:
+        return ("ref", branch["$ref"])
+    props = branch.get("properties")
+    if isinstance(props, dict):
+        for name in sorted(props):
+            spec = props[name]
+            if isinstance(spec, dict):
+                if "const" in spec:
+                    return ("tag", name, spec["const"])
+                if isinstance(spec.get("enum"), list) and len(spec["enum"]) == 1:
+                    return ("tag", name, spec["enum"][0])
+    if isinstance(branch.get("type"), str):
+        return ("type", branch["type"])
+    return None
+
+
+def _diff_branches(
+    b_list: list, head_list: list, prefix: str, is_all_of: bool, breaking: list[str], additive: list[str]
+) -> None:
+    if b_list == head_list:
+        return
+    unmatched_h = list(range(len(head_list)))
+    unmatched_b: list[int] = []
+    for b_idx, b_item in enumerate(b_list):
+        hit = next((h_idx for h_idx in unmatched_h if head_list[h_idx] == b_item), None)
+        if hit is not None:
+            unmatched_h.remove(hit)
+        else:
+            unmatched_b.append(b_idx)
+    still_b: list[int] = []
+    for b_idx in unmatched_b:
+        key = _branch_key(b_list[b_idx])
+        hit = next(
+            (h_idx for h_idx in unmatched_h if key is not None and _branch_key(head_list[h_idx]) == key),
+            None,
+        )
+        if hit is not None:
+            unmatched_h.remove(hit)
+            label = f"{prefix}[{key[-1]}]" if key else f"{prefix}[{b_idx}]"
+            diff_schema_node(b_list[b_idx], head_list[hit], label, breaking, additive)
+        else:
+            still_b.append(b_idx)
+    for b_idx in still_b:
+        matched = None
+        for h_idx in unmatched_h:
+            probe_b, probe_a = [], []
+            diff_schema_node(b_list[b_idx], head_list[h_idx], f"{prefix}[{b_idx}]", probe_b, probe_a)
+            if not probe_b:
+                matched = (h_idx, probe_a)
+                break
+        if matched is not None:
+            unmatched_h.remove(matched[0])
+            additive.extend(matched[1])
+        else:
+            breaking.append(f"{prefix}[{b_idx}]: removed or incompatibly changed branch")
+    if unmatched_h:
+        if is_all_of:
+            breaking.append(f"{prefix}: added {len(unmatched_h)} constraint branch(es)")
+        else:
+            additive.append(f"{prefix}: added {len(unmatched_h)} variant branch(es)")
 
 
 def diff_schemas(base: dict, head: dict, breaking: list[str], additive: list[str]) -> None:
