@@ -280,6 +280,15 @@ impl CloudSyncTracker {
         self.lock().maintenance(database_id).snapshot = snapshot;
     }
 
+    /// The recorded snapshot status of one database (empty when none is recorded yet).
+    pub(crate) fn snapshot_for(&self, database_id: &str) -> SnapshotStatus {
+        self.lock()
+            .maintenance
+            .get(database_id)
+            .map(|kept| kept.snapshot.clone())
+            .unwrap_or_default()
+    }
+
     /// Mark the snapshot of the database as `state` (in progress or blocked), keeping the facts
     /// of the newest one.
     pub(crate) fn mark_snapshot(

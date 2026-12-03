@@ -68,6 +68,7 @@ mod mark;
 mod replace;
 pub(in crate::log_sync) use join::{abandon as abandon_join, prepare as prepare_join, Asked};
 use keep::keep;
+pub(super) use mark::{has_mark, replacing_birth};
 use mark::{now_ms, read_mark, show, write_mark, Mark};
 use replace::{adopt_and_apply, finish, hand_over};
 
@@ -218,6 +219,7 @@ pub(super) async fn start(
         Some(Mark::Replacing {
             own,
             base: Some(base),
+            ..
         }) => {
             if let Err(error) = adopt_and_apply(&ctx, client, &base, own).await {
                 if matches!(read_mark(home, &id), Ok(Some(Mark::Replacing { .. }))) {
@@ -307,6 +309,7 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
     let mark = Mark::Replacing {
         own,
         base: Some(Box::new(base)),
+        birth: None,
     };
     write_mark(ctx.host, id, &mark)
 }

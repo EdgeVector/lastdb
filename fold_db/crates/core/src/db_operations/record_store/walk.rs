@@ -128,6 +128,10 @@ impl RecordStore {
         schema: &Schema,
     ) -> Result<SchemaRelease, SchemaError> {
         let mut out = SchemaRelease::default();
+        let replay_slots = self
+            .format
+            .active_record_replay_slots(schema.file_required)
+            .await?;
         let mut families: Vec<ReleaseFamily> = release_families(schema)?;
         for work in self.key_work_rows().await? {
             if work.schema == schema.name {
@@ -150,7 +154,11 @@ impl RecordStore {
                 if !rows.is_empty() {
                     let keys = rows.into_iter().map(|(k, _)| k).collect();
                     count += self
-                        .in_write_scope(self.format.release_schema_batch(keys, &family))
+                        .in_write_scope(self.format.release_schema_batch(
+                            keys,
+                            &family,
+                            &replay_slots,
+                        ))
                         .await?;
                 }
             }

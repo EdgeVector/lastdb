@@ -81,6 +81,10 @@ impl RelayClient {
     ) -> Result<(E::Answer, bool), CallError> {
         let path = E::ROUTE.path();
         let database_id = E::database_id(request);
+        self.permanent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(database_id);
         let raw =
             serde_json::to_vec(request).map_err(|_| CallError::text("cannot encode relay body"))?;
         let url = format!("{}{path}", self.base);

@@ -110,6 +110,7 @@ impl MutationManager {
             let groups = self.prepare_write_groups(&mut mutations, &keys);
             let groups = phases::step(Step::OldRecords, groups).await?;
             let captured = accepted::capture_enabled(&runtime);
+            let replaying = accepted::is_replaying(&runtime);
             let (previous, replay, stamps) = phases::step(Step::Stamps, async {
                 let previous = if captured {
                     self.db_ops
@@ -119,9 +120,15 @@ impl MutationManager {
                 } else {
                     None
                 };
-                self.prepare_mutation_author_clocks(&mut mutations, previous.as_ref(), captured)
-                    .await?;
-                let replay = self.local_replay_stamps(&mutations, previous.as_ref(), captured)?;
+                self.prepare_mutation_author_clocks(
+                    &mut mutations,
+                    previous.as_ref(),
+                    captured,
+                    replaying,
+                )
+                .await?;
+                let replay =
+                    self.local_replay_stamps(&mutations, previous.as_ref(), captured, replaying)?;
                 let listed: Vec<_> = mutations
                     .iter()
                     .map(|m| {

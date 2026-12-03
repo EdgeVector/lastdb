@@ -231,7 +231,6 @@ fn about_the_proposal(error: &SchemaError) -> bool {
     matches!(
         error,
         SchemaError::NotFound(_)
-            | SchemaError::Blocked(_)
             | SchemaError::InvalidField(_)
             | SchemaError::InvalidData(_)
             | SchemaError::CasConflict { .. }

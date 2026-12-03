@@ -56,6 +56,11 @@ pub(crate) enum StateDelete<'a> {
         kind: Tracking,
         keys: Vec<String>,
     },
+    Trimmed {
+        schema: &'a str,
+        kind: Tracking,
+        keys: Vec<(String, u64)>,
+    },
 }
 
 pub(crate) enum StateChange<'a> {
@@ -136,11 +141,28 @@ pub(super) fn encode_state(change: StateChange<'_>) -> StorageResult<(&str, KvMu
     }
 }
 
+fn validate_tracking_key(prefix: &str, kind: Tracking, key: &str) -> StorageResult<()> {
+    let bad = || StorageError::invalid("retention delete key differs from its owner/family");
+    let suffix = key.strip_prefix(prefix).ok_or_else(bad)?;
+    let digest = if matches!(kind, Tracking::Age) {
+        let (clock, dig) = suffix.split_once('\0').ok_or_else(bad)?;
+        if clock.len() != 20 || clock.parse::<u64>().is_err() {
+            return Err(bad());
+        }
+        dig
+    } else {
+        suffix
+    };
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(bad());
+    }
+    Ok(())
+}
+
 pub(super) fn encode_delete(
     change: StateDelete<'_>,
     out: &mut Vec<KvMutation>,
 ) -> StorageResult<()> {
-    let bad = || StorageError::invalid("retention delete key differs from its owner/family");
     match change {
         StateDelete::Key { schema, kind } => {
             require_name(schema)?;
@@ -154,20 +176,16 @@ pub(super) fn encode_delete(
             require_name(schema)?;
             let prefix = kind.prefix(schema);
             for key in keys {
-                let suffix = key.strip_prefix(&prefix).ok_or_else(bad)?;
-                let digest = if matches!(kind, Tracking::Age) {
-                    let (clock, dig) = suffix.split_once('\0').ok_or_else(bad)?;
-                    if clock.len() != 20 || clock.parse::<u64>().is_err() {
-                        return Err(bad());
-                    }
-                    dig
-                } else {
-                    suffix
-                };
-                if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err(bad());
-                }
+                validate_tracking_key(&prefix, kind, &key)?;
                 out.push(KvMutation::delete(key));
+            }
+        }
+        StateDelete::Trimmed { schema, kind, keys } => {
+            require_name(schema)?;
+            let prefix = kind.prefix(schema);
+            for (key, hides) in keys {
+                validate_tracking_key(&prefix, kind, &key)?;
+                out.push(KvMutation::trim(key, hides));
             }
         }
     }

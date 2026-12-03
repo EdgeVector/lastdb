@@ -354,7 +354,10 @@ impl PackNamespacedStore {
             root: current,
             revision: 0,
         };
+        static NEXT_INSTANCE_ID: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
         let runtime = Arc::new(PackRuntime {
+            instance_id: NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             physical,
             cleanup_job,
             accepted,
@@ -376,5 +379,20 @@ impl PackNamespacedStore {
         crate::storage::local_file_ref::reconcile_on_open(&runtime, main_frontier)?;
         runtime.spawn_merges();
         Ok(Self { runtime })
+    }
+}
+
+impl PackRuntime {
+    /// Process-unique id of this open runtime instance, distinct across reopen and snapshot replace.
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
+    /// The folder of this store: the one that holds `disk-run` and `disk-cas`.
+    pub fn folder(&self) -> Option<std::path::PathBuf> {
+        self.physical
+            .path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
     }
 }

@@ -3,8 +3,10 @@
 
 use std::sync::Arc;
 
+use mutation_log::SignedEntry;
+
 use super::database::held_birth;
-use super::{catch_up, engine, SyncDatabase};
+use super::{catch_up, cited, engine, SyncDatabase};
 use crate::host::databases::Database;
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
@@ -23,35 +25,91 @@ async fn start(
     if !database.store.db_ops().native_runtime().captures_accepted() {
         return Ok(());
     }
-    let Some(birth) = held_birth(host, database).await? else {
+    let birth = match held_birth(host, database).await? {
+        Some(birth) => Some(birth),
+        None => catch_up::replacing_birth(&host.home, &database.id)?,
+    };
+    let Some(birth) = birth else {
         return Ok(());
     };
-    let target = Arc::new(SyncDatabase::of(host, database, birth)?);
+    let target = Arc::new(SyncDatabase::of(host, database, birth.clone())?);
     let place = catch_up::Place {
         store: database.folder.clone(),
     };
-    Box::pin(catch_up::start(host, client, target, &place, ask)).await
+    Box::pin(catch_up::start(host, client, target, &place, ask)).await?;
+    if cited::birth(&database.store).await?.is_none() {
+        cited::keep_birth(&database.store, &birth).await?;
+    }
+    Ok(())
 }
 
 /// The startup step of the one database `database_id`, right after its store opened for the
 /// first time on the snapshot that [`catch_up::prepare_join`] installed: adopt the snapshot.
 /// The node serves, and nothing reached this store yet. Returns `Err` when adoption failed
 /// so the caller keeps the store closed instead of releasing an unadopted snapshot.
-pub(in crate::log_sync) async fn start_joined(
+pub(in crate::log_sync) fn start_joined<'a>(
+    host: &'a Host,
+    client: &'a RelayClient,
+    database_id: &'a str,
+    joined_birth: Option<Box<SignedEntry>>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+    Box::pin(start_joined_inner(host, client, database_id, joined_birth))
+}
+
+async fn start_joined_inner(
     host: &Host,
     client: &RelayClient,
     database_id: &str,
+    joined_birth: Option<Box<SignedEntry>>,
 ) -> Result<(), String> {
-    // Only the mark starts the catch-up here: the relay is not asked again.
-    let mut ask = false;
-    let started = match host.databases.get(database_id) {
-        Some(database) => start(host, client, &database, &mut ask).await,
-        None => Err("its store is not open on this node".to_owned()),
-    };
+    let started = Box::pin(adopt_joined(host, client, database_id, joined_birth)).await;
     catch_up::settle(host, database_id);
     if let Err(error) = started {
         tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "a database this node joined did not adopt its snapshot");
         return Err(error);
+    }
+    Ok(())
+}
+
+async fn adopt_joined(
+    host: &Host,
+    client: &RelayClient,
+    database_id: &str,
+    joined_birth: Option<Box<SignedEntry>>,
+) -> Result<(), String> {
+    let Some(database) = host.databases.get(database_id) else {
+        return Err("its store is not open on this node".to_owned());
+    };
+    let lock = engine::turn_lock(&host.home, database_id);
+    let _turn = lock.lock().await;
+    if !database.store.db_ops().native_runtime().captures_accepted() {
+        return Err("the joined database store does not capture accepted writes".to_owned());
+    }
+    let birth = match joined_birth {
+        Some(birth) => Some(birth),
+        None => catch_up::replacing_birth(&host.home, database_id)?.map(Box::new),
+    };
+    let birth = match birth {
+        Some(birth) => birth,
+        None => held_birth(host, &database)
+            .await?
+            .map(Box::new)
+            .ok_or_else(|| {
+                "the joined database has no verified birth to adopt its snapshot".to_owned()
+            })?,
+    };
+    let target = Arc::new(SyncDatabase::of(host, &database, (*birth).clone())?);
+    let place = catch_up::Place {
+        store: database.folder.clone(),
+    };
+    // Only the mark starts the catch-up here: the relay is not asked again.
+    let mut ask = false;
+    Box::pin(catch_up::start(host, client, target, &place, &mut ask)).await?;
+    if catch_up::has_mark(&host.home, database_id)? {
+        return Err("the joined database did not finish adopting its snapshot".to_owned());
+    }
+    if Box::pin(cited::birth(&database.store)).await?.is_none() {
+        Box::pin(cited::keep_birth(&database.store, &birth)).await?;
     }
     Ok(())
 }
@@ -71,7 +129,7 @@ pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &Re
         if mutation_log::DatabaseId::from_hex(&database.id).is_err() {
             continue;
         }
-        if let Err(error) = start(host, client, &database, &mut ask).await {
+        if let Err(error) = Box::pin(start(host, client, &database, &mut ask)).await {
             tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "a database did not catch up at start");
         }
         catch_up::settle(host, &database.id);

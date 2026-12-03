@@ -216,7 +216,7 @@ pub(super) async fn run_first(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(),
             return Err(message);
         }
     }
-    let prior = ctx.host.cloud_sync.snapshot().snapshot;
+    let prior = ctx.host.cloud_sync.snapshot_for(&ctx.database_id);
     known::mark(ctx, SnapshotState::InProgress, None);
     let outcome = run_first_inner(ctx, client).await;
     match outcome {
@@ -262,7 +262,7 @@ async fn run_first_inner(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Report, 
 async fn freeze(ctx: &Ctx<'_>, first: bool) -> Result<Option<Frozen>, String> {
     let work = NativeCloudWorkGuard::acquire().map_err(|error| error.to_string())?;
     let started = Instant::now();
-    let held = ctx.host.cloud_sync.snapshot().snapshot;
+    let held = ctx.host.cloud_sync.snapshot_for(&ctx.database_id);
     let db = ctx.store.db_ops();
     let captured = if first {
         db.capture_initial_snapshot().await

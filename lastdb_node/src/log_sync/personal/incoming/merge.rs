@@ -23,15 +23,7 @@ pub(super) async fn apply(
     {
         if cursors.len() == 1 && batchable(&entry) {
             let mut entries = vec![entry.clone()];
-            while entries.len() < 90 && cursors[index].reader.front_entry().is_some_and(batchable) {
-                entries.push(
-                    cursors[index]
-                        .reader
-                        .front_entry()
-                        .expect("checked front entry")
-                        .clone(),
-                );
-            }
+            entries.extend(cursors[index].reader.peek_batch(89, batchable));
             if entries.len() > 1 && apply_batch(ctx, &mut cursors[index], &entries, applied).await?
             {
                 for _ in 1..entries.len() {
@@ -106,9 +98,17 @@ async fn apply_batch(
         if invalid_file_reason(data, &change).is_some() {
             return Ok(false);
         }
-        let body::Change::Record(record) = change else {
+        let body::Change::Record(mut record) = change else {
             return Ok(false);
         };
+        match record.file {
+            body::RecordFile::Keep => {}
+            body::RecordFile::Clear => {
+                record.mutation.file_write = Some(fold_db::schema::types::FileWrite::Clear);
+            }
+            body::RecordFile::Put(_) => return Ok(false),
+        }
+        record.mutation.inline_write = record.inline.take();
         let next = entry_apply::head_of(entry.header(), &hash);
         head = Some(next.clone());
         records.push(entry_apply::ReplayRecord {

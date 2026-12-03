@@ -66,8 +66,17 @@ impl StreamReader {
         self.buffered.pop_front()
     }
 
-    pub(super) fn front_entry(&self) -> Option<&SignedEntry> {
-        self.buffered.front()
+    pub(super) fn peek_batch(
+        &self,
+        limit: usize,
+        pred: impl Fn(&SignedEntry) -> bool,
+    ) -> Vec<SignedEntry> {
+        self.buffered
+            .iter()
+            .take(limit)
+            .take_while(|entry| pred(entry))
+            .cloned()
+            .collect()
     }
 
     pub(super) async fn fill(

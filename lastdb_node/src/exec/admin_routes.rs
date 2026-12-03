@@ -355,7 +355,7 @@ pub(super) async fn backup_snapshot(
             };
             HostError::new(status, e)
         })?;
-        crate::log_sync::wake_loop();
+        crate::log_sync::wake_retry_now();
         host.cloud_sync.wake();
         Ok(json!({ "database_id": id, "nonce": nonce }))
     }
@@ -368,7 +368,7 @@ pub(super) fn cloud_wake(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> 
         require_owner(ctx, "cloud wake is owner-only")?;
         let msg = "invalid /api/cloud/wake body: expected an empty JSON object";
         require_empty_json_body(&req.body, msg)?;
-        crate::log_sync::wake_loop();
+        crate::log_sync::wake_retry_now();
         let restarting = host.cloud_sync.wake_or_restart_if_uncaptured(&host.home);
         Ok(json!({ "restarting": restarting }))
     })();

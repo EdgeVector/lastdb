@@ -7,8 +7,8 @@
 
 use super::creator::MergedEntry;
 use super::saved_fields::{
-    apply_attachment_patch, as_mutation, has_file, mutation_from_saved, saved_from_live,
-    saved_from_mutation,
+    apply_attachment_patch, as_mutation, has_file, mutation_from_saved, patch_saved_inline,
+    resolve_saved_inline, saved_from_live, saved_from_mutation,
 };
 use super::{slots_of, MutationManager};
 use crate::schema::types::{cas::CasExpectation, FileWrite, Mutation, MutationType, Schema};
@@ -218,7 +218,10 @@ impl MutationManager {
             let before = self.replay_preimage(address).await?;
             let live = before.as_deref().filter(|record| record.is_live());
             if !has_file(&mutation, live) {
-                let saved = saved_from_mutation(schema, &mutation, stamp, live)?;
+                let inline =
+                    resolve_saved_inline(self, address, mutation.inline_write.as_ref(), live)
+                        .await?;
+                let saved = saved_from_mutation(schema, &mutation, stamp, live, inline)?;
                 metadata
                     .stage_saved_replay_fields(address, Some(&saved))
                     .await?;
@@ -253,18 +256,26 @@ impl MutationManager {
         );
         let Some(live) = before.as_deref().filter(|record| record.is_live()) else {
             if schema.file_required && !deletes && parts.file && has_file(&mutation, None) {
-                self.try_restore_saved_file(schema, address, mutation)
+                self.try_restore_saved_file(schema, address, mutation, parts)
                     .await?;
+            } else if schema.file_required && parts.inline {
+                patch_saved_inline(self, address, &mutation, deletes).await?;
             }
             return Ok(());
         };
-        let clears = deletes
-            || matches!(mutation.file_write, Some(FileWrite::Clear))
-            || matches!(
-                mutation.inline_write,
-                Some(lastdb_model::record_value::InlineWrite::Clear)
+        let puts_file = !deletes
+            && parts.file
+            && matches!(
+                mutation.file_write,
+                Some(FileWrite::Put(_) | FileWrite::LocalPath(_))
             );
-        if clears && live.file.is_none() && live.inline_file.is_none() {
+        let puts_inline = !deletes
+            && parts.inline
+            && matches!(
+                mutation.inline_write,
+                Some(lastdb_model::record_value::InlineWrite::Put(_))
+            );
+        if !puts_file && !puts_inline && live.file.is_none() && live.inline_file.is_none() {
             return Ok(());
         }
         let mut patched = as_mutation(&schema.name, live.key.clone(), Some(live.clone()));
@@ -276,7 +287,10 @@ impl MutationManager {
             .or(mutation.writer.as_deref())
             .unwrap_or(&stamp.writer_key);
         if schema.file_required && !has_file(&patched, Some(live)) {
-            let saved = saved_from_live(live, writer);
+            let inline =
+                resolve_saved_inline(self, address, patched.inline_write.as_ref(), Some(live))
+                    .await?;
+            let saved = saved_from_live(live, writer, inline);
             metadata
                 .stage_saved_replay_fields(address, Some(&saved))
                 .await?;
@@ -292,6 +306,7 @@ impl MutationManager {
         schema: &Schema,
         address: &str,
         mutation: Mutation,
+        parts: ReplayAttachmentSlots,
     ) -> Result<(), SchemaError> {
         let metadata = self.db_ops.metadata();
         if let Some(drop_stamp) = metadata.replay_drop_winner(&schema.name).await? {
@@ -310,6 +325,9 @@ impl MutationManager {
         let mut restored = mutation_from_saved(&schema.name, key, &saved);
         restored.file = mutation.file;
         restored.file_write = mutation.file_write;
+        if parts.inline {
+            restored.inline_write = mutation.inline_write;
+        }
         if self.replay_compatible_address(schema, &restored).is_none() {
             return metadata.stage_saved_replay_fields(address, None).await;
         }

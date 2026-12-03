@@ -40,6 +40,9 @@ pub(super) enum Mark {
         /// The snapshot that is installed: what the adopt checks the store against.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<Box<SnapshotBase>>,
+        /// Verified birth learned during first-snapshot join, retained until stored in the DB.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        birth: Option<Box<mutation_log::SignedEntry>>,
     },
     /// The restored store holds the own stream again. Its entries through `through` are still
     /// to be applied.
@@ -116,6 +119,23 @@ pub(super) fn read_mark(home: &Path, database_id: &str) -> Result<Option<Mark>, 
                 .map_err(|_| "the catch-up mark of this database is not valid".to_owned())
         })
         .transpose()
+}
+
+pub(in crate::log_sync::personal) fn has_mark(
+    home: &Path,
+    database_id: &str,
+) -> Result<bool, String> {
+    Ok(read_mark(home, database_id)?.is_some())
+}
+
+pub(in crate::log_sync::personal) fn replacing_birth(
+    home: &Path,
+    database_id: &str,
+) -> Result<Option<mutation_log::SignedEntry>, String> {
+    match read_mark(home, database_id)? {
+        Some(Mark::Replacing { birth, .. }) => Ok(birth.map(|entry| *entry)),
+        _ => Ok(None),
+    }
 }
 
 pub(super) fn write_mark(host: &Host, database_id: &str, mark: &Mark) -> Result<(), String> {

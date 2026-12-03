@@ -52,7 +52,7 @@ pub(crate) const RETENTION_AGE_LATEST_PREFIX: &str = disk_format::kv::RETENTION_
 
 pub(crate) const CURRENT_KEY_FORMAT_KEY: &str = disk_format::kv::CURRENT_KEY_FORMAT_KEY;
 pub(crate) const DELETE_AUDIT_FAMILY: &str = disk_format::kv::DELETE_AUDIT_FAMILY;
-pub(crate) const SCHEMA_RELEASE_ROWS: usize = 256;
+pub(crate) const SCHEMA_RELEASE_ROWS: usize = 512;
 pub const MAX_ALTERNATE_ENTRIES: usize = disk_format::versions::MAX_ALTERNATE_ENTRIES;
 pub(in crate::storage) use lastdb_model::field_key_codec::KEY_FORMAT as CURRENT_KEY_FORMAT_VALUE;
 

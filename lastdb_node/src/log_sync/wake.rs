@@ -24,6 +24,8 @@ const WAKE_POLL: Duration = Duration::from_millis(50);
 
 /// A wake asked inside this process and not yet taken by a turn.
 static WOKEN: AtomicBool = AtomicBool::new(false);
+/// Explicit wake asking the sync loop to drop timed retry backoffs immediately.
+static RETRY_NOW: AtomicBool = AtomicBool::new(false);
 /// Ends the sleep of the loop as soon as [`WOKEN`] is set.
 static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
 
@@ -33,17 +35,27 @@ pub(crate) fn wake_loop() {
     WAKE.notify_waiters();
 }
 
+/// Ask the sync loop to run now and drop timed retry backoffs (used on explicit user/admin
+/// wakes, grant changes, and newly opened/joined databases).
+pub(crate) fn wake_retry_now() {
+    RETRY_NOW.store(true, Ordering::Release);
+    wake_loop();
+}
+
 /// Ask the sync loop of the daemon that serves `home` to run a turn, from another process.
 /// Creates the empty marker when it is absent; nothing waits for the drive.
 pub fn request_wake(home: &Path) {
     let _ = disk::touch_marker(&wake_path(home));
 }
 
-/// Take every pending wake, from this process and from the marker.
+/// Take every pending wake, from this process and from the marker. Returns true when an
+/// explicit wake (in-process [`wake_retry_now`] or cross-process [`request_wake`] marker)
+/// requested dropping timed backoff deadlines.
 pub(super) fn consume_wake(home: &Path) -> bool {
-    let woken = WOKEN.swap(false, Ordering::AcqRel);
+    let _ = WOKEN.swap(false, Ordering::AcqRel);
+    let retry = RETRY_NOW.swap(false, Ordering::AcqRel);
     let marked = std::fs::remove_file(wake_path(home)).is_ok();
-    woken || marked
+    retry || marked
 }
 
 fn wake_path(home: &Path) -> PathBuf {

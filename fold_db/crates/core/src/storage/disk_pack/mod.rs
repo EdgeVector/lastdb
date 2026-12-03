@@ -66,6 +66,7 @@ pub(in crate::storage) async fn run_blocking<T: Send + 'static>(
 }
 
 pub struct PackRuntime {
+    pub(in crate::storage) instance_id: u64,
     pub(in crate::storage) physical: physical::V2Home,
     pub(in crate::storage) cleanup_job: Arc<CleanupJob>,
     pub(in crate::storage) accepted: Option<crate::storage::disk_backup::accepted::Log>,
@@ -88,14 +89,6 @@ pub struct PackRuntime {
 }
 
 impl PackRuntime {
-    /// The folder of this store: the one that holds `disk-run` and `disk-cas`.
-    pub fn folder(&self) -> Option<std::path::PathBuf> {
-        self.physical
-            .path()
-            .parent()
-            .map(std::path::Path::to_path_buf)
-    }
-
     pub fn requires_recovery(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }

@@ -2,7 +2,6 @@
 //! inbox, decisions, a member's own proposals, relays and device heads.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use fold_db::fold_db_core::FoldDB;
@@ -11,9 +10,9 @@ use mutation_log::{DeviceHead, EntryHash, GrantBook, NodeKey, RelayUrl, SignedEn
 use super::{decode, failed, Mine, Stub, BIRTH, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE, RELAYS};
 
 const MAX_CACHED_GRANT_BOOKS: usize = 64;
-static GRANT_BOOK_CACHE: OnceLock<Mutex<HashMap<PathBuf, (u64, GrantBook)>>> = OnceLock::new();
+static GRANT_BOOK_CACHE: OnceLock<Mutex<HashMap<u64, (u64, GrantBook)>>> = OnceLock::new();
 
-fn grant_cache() -> &'static Mutex<HashMap<PathBuf, (u64, GrantBook)>> {
+fn grant_cache() -> &'static Mutex<HashMap<u64, (u64, GrantBook)>> {
     GRANT_BOOK_CACHE.get_or_init(Mutex::default)
 }
 
@@ -60,20 +59,19 @@ fn grant_hash(key: &str) -> Result<EntryHash, String> {
         .ok_or_else(|| "a grant row key of this database is not valid".to_owned())
 }
 
-/// The grant book of the database, cached by store folder and published frontier so idle
+/// The grant book of the database, cached by runtime instance and published frontier so idle
 /// sync turns do not rescan every `share/grant/` row.
 pub(in crate::log_sync) async fn grant_book(store: &FoldDB) -> Result<GrantBook, String> {
     let runtime = store.db_ops().native_runtime();
-    let key = runtime
-        .folder()
-        .map(|dir| (dir, runtime.published_frontier()));
-    if let Some((dir, frontier)) = key.as_ref() {
+    let instance_id = runtime.instance_id();
+    let frontier = runtime.published_frontier();
+    {
         let guard = grant_cache()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((_, book)) = guard
-            .get(dir)
-            .filter(|(cached_frontier, _)| cached_frontier == frontier)
+            .get(&instance_id)
+            .filter(|(cached_frontier, _)| *cached_frontier == frontier)
         {
             return Ok(book.clone());
         }
@@ -84,14 +82,19 @@ pub(in crate::log_sync) async fn grant_book(store: &FoldDB) -> Result<GrantBook,
             .into_iter()
             .filter_map(|(hash, stub)| stub.book_grant(hash)),
     );
-    if let Some((dir, frontier)) = key {
+    {
         let mut guard = grant_cache()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() >= MAX_CACHED_GRANT_BOOKS && !guard.contains_key(&dir) {
-            guard.clear();
+        let stale = guard
+            .get(&instance_id)
+            .is_some_and(|(cached_frontier, _)| *cached_frontier > frontier);
+        if !stale {
+            if guard.len() >= MAX_CACHED_GRANT_BOOKS && !guard.contains_key(&instance_id) {
+                guard.clear();
+            }
+            guard.insert(instance_id, (frontier, book.clone()));
         }
-        guard.insert(dir, (frontier, book.clone()));
     }
     Ok(book)
 }

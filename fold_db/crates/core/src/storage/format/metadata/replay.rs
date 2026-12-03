@@ -17,11 +17,10 @@ use super::{read_err, Metadata};
 use crate::schema::types::SchemaError;
 use crate::storage::disk_backup::accepted::LocalEntry;
 use crate::storage::disk_pack::{transaction, PackRuntime};
+use crate::storage::{KvMutation, StorageError};
 use lastdb_model::hex::{hex_decode_array, hex_lower, sha256_hex};
-use lastdb_model::record_value::RecordMeta;
+use lastdb_model::kind_partition::exact_prefix_bounds;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 type Res<T = ()> = Result<T, SchemaError>;
@@ -52,28 +51,14 @@ const SAVED_FIELDS_CTX: &str = "fields";
 const CREATED_CTX: &str = "created";
 
 mod creation;
+mod saved;
 pub(crate) use creation::ReplayCreation;
+pub(crate) use saved::SavedReplayFields;
 
 pub(crate) struct SchemaReplayDrop<'a> {
     pub(crate) id: &'a [u8; 32],
     pub(crate) digest: &'a [u8; 32],
     pub(crate) stamp: &'a ReplayStamp,
-}
-
-/// Winning record payload held while a `file_required` record awaits its file.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SavedReplayFields {
-    pub(crate) fields: BTreeMap<String, Value>,
-    #[serde(default, rename = "alternates", skip_serializing)]
-    pub(crate) _old_alternates: lastdb_model::record_value::DroppedOnRead,
-    pub(crate) writer: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) created_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) meta: Option<RecordMeta>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) ordering_ms: Option<u64>,
 }
 
 impl ReplayTarget<'_> {
@@ -251,17 +236,26 @@ impl Metadata {
             .map_err(read_err)
     }
 
-    /// The stamp of the captured write that is entry `seq` of this device's stream.
+    /// The stamp of a local write. A captured write names its device stream and
+    /// sequence (`seq > 0`); a local write before cloud capture uses `"local"`
+    /// (or the registered capture device) and `seq = 0`, without writing `chain_key`.
     pub(crate) fn local_replay_stamp(
         &self,
         writer: &str,
         seq: u64,
         order: u64,
     ) -> Res<ReplayStamp> {
+        let writer_device = if seq == 0 {
+            self.runtime
+                .capture_author()
+                .map_or("local", |author| author.device())
+        } else {
+            self.capture_device()?
+        };
         Ok(ReplayStamp {
             ordering_ms: order,
             writer_key: writer_hex(writer)?,
-            writer_device: self.capture_device()?.to_owned(),
+            writer_device: writer_device.to_owned(),
             writer_seq: seq,
         })
     }
@@ -340,57 +334,61 @@ impl Metadata {
             .transpose()
     }
 
-    pub(crate) async fn saved_replay_fields(
-        &self,
-        address: &str,
-    ) -> Res<Option<SavedReplayFields>> {
-        self.require_scope().map_err(read_err)?;
-        let key = ReplayTarget::Record(address).key(SAVED_FIELDS_CTX);
-        self.store
-            .get(key.as_bytes())
-            .await
-            .map_err(read_err)?
-            .map(|bytes| serde_json::from_slice(&bytes).map_err(read_err))
-            .transpose()
-    }
-
-    pub(crate) async fn stage_saved_replay_fields(
-        &self,
-        address: &str,
-        saved: Option<&SavedReplayFields>,
-    ) -> Res {
-        let key = ReplayTarget::Record(address).key(SAVED_FIELDS_CTX);
-        let value = saved
-            .map(serde_json::to_vec)
-            .transpose()
-            .map_err(read_err)?;
-        self.stage(vec![(key, value)]).await.map_err(read_err)
+    /// Record replay slots that currently hold at least one row in this store.
+    /// Probing once after a schema is blocked skips absent optional slots across
+    /// every release batch of that schema.
+    pub(in crate::storage::format) async fn active_record_replay_slots(
+        runtime: &Arc<PackRuntime>,
+        file_required: bool,
+    ) -> Res<Vec<&'static str>> {
+        let store = runtime.open_store(super::METADATA_NAMESPACE);
+        let mut candidates = vec!["winner", FILE_SLOT, INLINE_SLOT, DELETE_SLOT, CREATED_CTX];
+        if file_required {
+            candidates.push(SAVED_FIELDS_CTX);
+        }
+        let mut active = Vec::with_capacity(candidates.len());
+        for slot in candidates {
+            let (start, end) = exact_prefix_bounds(&format!("signed-replay-{slot}:record:"));
+            match store
+                .scan_range_yielding(start.as_bytes(), end.as_bytes(), 1, 1)
+                .await
+            {
+                Ok(scan) if scan.rows.is_empty() && scan.resume.is_none() => {}
+                Ok(_) | Err(StorageError::ReadResourceLimit { .. }) => active.push(slot),
+                Err(error) => return Err(read_err(error)),
+            }
+        }
+        Ok(active)
     }
 
     pub(in crate::storage::format) async fn clear_released_record_replay(
         runtime: &Arc<PackRuntime>,
         record_keys: &[String],
+        slots: &[&'static str],
     ) -> Res {
-        if record_keys.is_empty() {
+        const STAMP_HIDES_BYTES: u64 = 160;
+        if record_keys.is_empty() || slots.is_empty() {
             return Ok(());
         }
         let store = runtime.open_store(super::METADATA_NAMESPACE);
         let meta = Self::new(store, Arc::clone(runtime));
-        let mut staged = Vec::with_capacity(record_keys.len() * 6);
+        meta.require_scope().map_err(read_err)?;
+        let mut ops = Vec::with_capacity(record_keys.len() * slots.len());
         for addr in record_keys {
-            let target = ReplayTarget::Record(addr);
-            for slot in [
-                "winner",
-                FILE_SLOT,
-                INLINE_SLOT,
-                SAVED_FIELDS_CTX,
-                DELETE_SLOT,
-                CREATED_CTX,
-            ] {
-                staged.push((target.key(slot), None));
+            let digest = sha256_hex(addr);
+            for &slot in slots {
+                let hides = if matches!(slot, "winner" | CREATED_CTX) {
+                    STAMP_HIDES_BYTES
+                } else {
+                    0
+                };
+                ops.push(KvMutation::trim(
+                    format!("signed-replay-{slot}:record:{digest}"),
+                    hides,
+                ));
             }
         }
-        meta.stage(staged).await.map_err(read_err)
+        meta.store.batch_mutate(ops).await.map_err(read_err)
     }
 }
 
