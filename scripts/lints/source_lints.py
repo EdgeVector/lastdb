@@ -376,6 +376,8 @@ def main() -> int:
     ok = _check_schema_core_statics(repo) and ok
     ok = _check_model_purity(repo) and ok
     ok = _check_contracts_purity(repo) and ok
+    from workflows_lint import check_workflows
+    ok = check_workflows(repo) and ok
     if not ok:
         print("ERROR: one or more source lints failed", file=sys.stderr)
         return 1

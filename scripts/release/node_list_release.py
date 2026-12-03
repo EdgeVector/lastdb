@@ -39,7 +39,9 @@ def find_release(args):
     channel = args.latest
     rows = gh_json(f"repos/{REPOS[channel]}/releases?per_page=100")
     pattern = NIGHTLY_TAG if channel == "nightly" else STABLE_TAG
-    rows = [row for row in rows if not row.get("draft") and pattern.fullmatch(row.get("tag_name", ""))
+    rows = [row for row in rows if not row.get("draft")
+            and (channel != "stable" or not row.get("prerelease"))
+            and pattern.fullmatch(row.get("tag_name", ""))
             and row.get("published_at")]
     if not rows:
         raise ListError(f"No published {channel} release was found")
@@ -61,6 +63,8 @@ def build_entry(channel, repo, release, target):
     tag = release["tag_name"]
     if release.get("draft"):
         raise ListError(f"Release {tag} is a draft")
+    if channel == "stable" and release.get("prerelease"):
+        raise ListError(f"Stable release {tag} is still a prerelease")
     manifest_name, archive_name = f"lastdb-{target}.manifest.json", f"lastdb-{target}.tar.gz"
     assets = {row["name"]: row for row in release.get("assets", [])}
     if manifest_name not in assets:

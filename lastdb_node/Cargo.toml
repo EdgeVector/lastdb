@@ -28,9 +28,9 @@ name = "log_sync_relay_timeout_probe"
 path = "src/bin/log_sync_relay_timeout_probe.rs"
 
 [features]
-# Sentry fault reporting is compiled in by default and always on. User-device
-# builds embed the public lastdb-mini DSN and report with environment=user.
-# There is no runtime switch to disable reporting.
+# Sentry fault reporting is compiled in by default, but runtime reporting is
+# strictly opt-in (off by default). Enable via LASTDB_TELEMETRY=1 or
+# `<home>/telemetry-opt-in`. See README.md and SECURITY.md for disclosures.
 default = ["sentry-telemetry"]
 sentry-telemetry = ["observability/sentry"]
 
