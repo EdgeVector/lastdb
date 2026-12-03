@@ -594,8 +594,6 @@ dependencies = [
 name = "disk_format"
 version = "0.1.0"
 dependencies = [
- "schemars",
- "serde",
  "serde_json",
 ]
 
