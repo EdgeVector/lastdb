@@ -152,6 +152,49 @@ def relay_streams(relay, database):
     return found
 
 
+def wait_for_device_trim(relay, database, device_id, seconds=90):
+    """Wait until the old device stream's post-snapshot trim stops changing.
+
+    `backup snapshot --wait` returns once the snapshot entry is on the relay. A later sync
+    turn of the still-running node calls `log/trim` and drops the entries that snapshot
+    covers. The floor moves, then the stored count falls (to zero when nothing was written
+    after the snapshot). Two matching reads after the floor has moved means that call has
+    finished. Returns `(settled, floor, stored entries)`. A slow trim does not fail the proof:
+    the sample is whatever the relay holds when the wait ends.
+    """
+    deadline = time.monotonic() + seconds
+    previous = None
+    floor, count = 0, None
+    while time.monotonic() < deadline:
+        floor = relay.stream_floor(database, device_id)
+        count = len(relay.stream_entries(database, device_id))
+        current = (floor, count)
+        if floor > 0 and snapshots_on(relay, database) == 1 and previous == current:
+            return True, floor, count
+        previous = current
+        time.sleep(1)
+    return False, floor, count
+
+
+def relay_unchanged_or_trimmed(before, after, snapshots, device_id):
+    """The snapshot is still on the relay, and stream counts are equal or only the old device log shrank.
+
+    Publisher trim removes covered entries and leaves the stream directory, the snapshot entry,
+    and every other stream's count. A missing snapshot, an extra snapshot, a stream that
+    appeared or disappeared, a higher count, or a change to any stream but the old device is
+    not this.
+    """
+    if snapshots != 1 or set(before) != set(after):
+        return False
+    matched = [key for key in before if key.endswith("/" + device_id[:8])]
+    if len(matched) != 1:
+        return before == after
+    old_key = matched[0]
+    if after[old_key] > before[old_key]:
+        return False
+    return all(after[key] == before[key] for key in before if key != old_key)
+
+
 def cloud_first_start(args, previous, work):
     """The owner's build backs up to a relay; the same identity continues on a new home of the build under test."""
     relay = Relay(Path(args.relay_bin), args.output)
@@ -173,9 +216,13 @@ def cloud_first_start(args, previous, work):
         wait("the old build to upload every write", old.synced_up, seconds=600)
         old.snapshot_now()
         require(snapshots_on(relay, old.database) == 1, "the old build's snapshot is not on the relay")
+        # Trim is a later sync turn. Sample once it settles so a refused copy is not judged
+        # against the pre-trim entry count.
+        settled, floor, held = wait_for_device_trim(relay, old.database, old.device_id())
         before = relay_streams(relay, old.database)
         print(f"C1. the old build ({previous['version']}) holds {records} records, backed up to the relay under "
-              f"its own sealing: streams {before}, snapshots {snapshots_on(relay, old.database)}", flush=True)
+              f"its own sealing: streams {before}, snapshots {snapshots_on(relay, old.database)}, "
+              f"old device log floor {floor} holding {held} entries, trim settled: {settled}", flush=True)
         # The same identity on a new home. No relay while the records are copied.
         new.node.home.mkdir(mode=0o700)
         shutil.copy2(old.node.home / "identity.key", new.node.home / "identity.key")
@@ -217,8 +264,12 @@ def cloud_first_start(args, previous, work):
             print("    " + line[:600], flush=True)
         published = bool(seen.get("snapshot_last")) and new.synced_up()
         refused = "cannot publish an initial snapshot: the relay already holds device streams" in str(seen["error"])
+        snaps = snapshots_on(relay, new.database)
         require(published or refused, f"the new home neither published nor was refused as expected: {seen!r}")
-        require(after == before or published, f"the old streams on the relay changed: {before} -> {after}")
+        # A refused home publishes nothing. The still-running old node may still trim the log
+        # its snapshot covers. That keeps the snapshot and does not touch the other streams.
+        kept = relay_unchanged_or_trimmed(before, after, snaps, old.device_id())
+        require(published or kept, f"the old streams on the relay changed: {before} -> {after}, snapshots {snaps}")
         copy(old.node, new.node, "verify", work / "cloud-files", work / "cloud-verify2.json")
         try:
             third.restore(phrase)
@@ -232,7 +283,8 @@ def cloud_first_start(args, previous, work):
             third.start()
             copy(new.node, third.node, "verify", work / "third-files", work / "third-verify.json")
         return (f"Cloud first start: old streams {before}; after {seen['seconds']} s on the new home {after}; "
-                f"published: {published}; refused with existing streams: {refused}; restore from the phrase: {restored}.")
+                f"published: {published}; refused with existing streams: {refused}; "
+                f"old device log trim settled before the copy: {settled}; restore from the phrase: {restored}.")
     finally:
         cleanup_owned((third, new, old), (relay,))
 
