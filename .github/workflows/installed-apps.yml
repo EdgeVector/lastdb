@@ -115,8 +115,8 @@ jobs:
     # It proves the commit of the event. A run that names another commit proves the apps only.
     if: ${{ inputs.lastdb_ref == '' }}
     runs-on: macos-15
-    # A safety cap. A run with a warm build cache takes less than 10 minutes.
-    timeout-minutes: 25
+    # Four candidate binaries can compile for more than 30 minutes on a cold runner.
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: "3"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -166,4 +166,3 @@ jobs:
           python3 scripts/operations/upgrade_apps_proof.py run --base "$RUNNER_TEMP/pairs/base" \
             --good "$RUNNER_TEMP/pairs/good" --bad "$RUNNER_TEMP/pairs/bad" \
             --next-format "$RUNNER_TEMP/pairs/next-format"
-
