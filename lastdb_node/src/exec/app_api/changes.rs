@@ -3,8 +3,8 @@
 
 use fold_db::access::AccessContext;
 use fold_db::db_operations::CHANGES_PAGE;
-use serde::Deserialize;
-use serde_json::{json, Value};
+use lastdb_api::{ChangeEntry, ChangesReply, ChangesRequest, Key};
+use serde_json::Value;
 
 use super::{
     bad, database, declared_reads, fail, ok, require_exact_name, require_extension, require_read,
@@ -13,19 +13,6 @@ use crate::exec::reply::HostError;
 use crate::exec::schema_routes::resolve_schema_name;
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ChangesBody {
-    #[serde(default)]
-    database: Option<String>,
-    #[serde(default)]
-    after: u64,
-    #[serde(default)]
-    limit: Option<usize>,
-    #[serde(default)]
-    schemas: Vec<String>,
-}
 
 pub(in crate::exec) async fn changes_route(
     req: &UdsRequest,
@@ -40,15 +27,16 @@ pub(in crate::exec) async fn changes_route(
 
 async fn changes(host: &Host, body: &[u8]) -> Result<Value, HostError> {
     require_extension("changes")?;
-    let mut request: ChangesBody = serde_json::from_slice(body)
+    let request: ChangesRequest = serde_json::from_slice(body)
         .map_err(|error| bad(format!("invalid /v1/x/changes body: {error}")))?;
-    if request.schemas.iter().any(String::is_empty) {
+    let mut filter_schemas = request.schemas.unwrap_or_default();
+    if filter_schemas.iter().any(String::is_empty) {
         return Err(bad("a schema name must not be empty"));
     }
     // An app sees the schemas its read grant allows. Without a filter, a named
     // grant returns those names, and `"*"` returns every schema. An empty named
     // grant is refused. The owner socket has no grant and returns every schema.
-    let implicit_declared = if request.schemas.is_empty() {
+    let implicit_declared = if filter_schemas.is_empty() {
         if let Some(declared) = declared_reads() {
             if declared.is_empty() {
                 return Err(HostError::new(
@@ -56,27 +44,29 @@ async fn changes(host: &Host, body: &[u8]) -> Result<Value, HostError> {
                     "the app declared no schema that it reads",
                 ));
             }
-            request.schemas = declared;
+            filter_schemas = declared;
             true
         } else {
             false
         }
     } else {
-        for schema in &request.schemas {
+        for schema in &filter_schemas {
             require_read(schema)?;
         }
         false
     };
     // Zero reads the head without entries.
+    let after = request.after.unwrap_or(0);
     let limit = request.limit.map_or(CHANGES_PAGE, |n| n.min(CHANGES_PAGE));
-    database::run_in(request.database.as_deref(), host, async {
+    let db = request.database.as_ref().map(|d| d.0.as_str());
+    database::run_in(db, host, async {
         // Entries carry the runtime schema name. On the owner socket a name
         // that resolves to no schema stays as written and matches nothing.
         // On the app socket an explicit schema filter must name a loaded schema;
         // when the filter comes implicitly from the app's declared reads, absent
         // schemas stay as exact names and simply match no entries.
-        let mut schemas = Vec::with_capacity(request.schemas.len());
-        for name in &request.schemas {
+        let mut schemas = Vec::with_capacity(filter_schemas.len());
+        for name in &filter_schemas {
             if implicit_declared {
                 schemas.push(name.clone());
             } else {
@@ -87,23 +77,30 @@ async fn changes(host: &Host, body: &[u8]) -> Result<Value, HostError> {
         let page = host
             .records()?
             .db_ops()
-            .changes_after(request.after, limit, &schemas)
+            .changes_after(after, limit, &schemas)
             .await?;
-        let entries: Vec<Value> = page
+        let entries = page
             .changes
-            .iter()
-            .map(|change| {
-                json!({
-                    "seq": change.seq, "schema": change.schema,
-                    "key": { "hash": change.hash, "range": change.range },
-                    "deleted": change.deleted,
-                })
+            .into_iter()
+            .map(|change| ChangeEntry {
+                seq: change.seq,
+                schema: change.schema,
+                key: Key {
+                    hash: change.hash,
+                    range: change.range,
+                },
+                deleted: change.deleted,
             })
             .collect();
-        Ok(json!({
-            "id": page.id, "head": page.head, "through": page.through,
-            "gap": page.gap, "changes": entries,
-        }))
+        let reply = ChangesReply {
+            id: page.id,
+            head: page.head,
+            through: page.through,
+            gap: page.gap,
+            changes: entries,
+        };
+        serde_json::to_value(reply)
+            .map_err(|_| HostError::internal("failed to encode changes reply"))
     })
     .await
 }

@@ -13,7 +13,7 @@ other keyword at load, so a constraint in the file cannot be silently ignored.
 import json
 from pathlib import Path
 
-SPEC = Path(__file__).resolve().parents[2] / "lastdb_node" / "app-api.json"
+SPEC = Path(__file__).resolve().parents[2] / "contracts" / "snapshots" / "lastdb-app-api.openapi.json"
 ALLOWED = {
     "$ref", "type", "enum", "const", "minimum", "maximum", "minItems", "maxItems",
     "items", "required", "properties", "additionalProperties", "oneOf",

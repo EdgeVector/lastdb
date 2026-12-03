@@ -22,6 +22,8 @@ members = [
     # Canonical native cloud backup wire contract; no runtime activation.
     "cloud_backup_protocol",
     # Canonical contracts under contracts/ (no I/O).
+    # The LastDB Unix-socket API contract: versions, capabilities, extensions, limits, and DTOs. No I/O.
+    "contracts/lastdb_api",
     # The relay protocol: the one definition of every relay route, request, answer and error. No I/O.
     "contracts/relay_protocol",
     # Presigned blob uploads and downloads: the one uploader of the node and the relay probe.
@@ -61,6 +63,7 @@ default-members = [
     "app_identity_crypto",
     "lastdb_app_client",
     "cloud_backup_protocol",
+    "contracts/lastdb_api",
     "contracts/relay_protocol",
     "contracts/mutation_log",
     "reference_relay",

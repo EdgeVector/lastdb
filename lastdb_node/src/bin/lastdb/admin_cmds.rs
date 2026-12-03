@@ -165,19 +165,20 @@ pub(super) fn status(
         |()| String::from("serving"),
     );
     if json {
-        let cli_build = lastdb_node::version::build_version();
-        let agree = daemon_build.map(|b| if b == cli_build { "match" } else { "mismatch" });
-        let note = "daemon_build is what the PROCESS reports; cli_build is this binary. null daemon_build = no status reply, build unknown — not agreement";
-        print_pretty_json(&json!({
-            "home": home.display().to_string(), "socket": socket.display().to_string(),
-            "relay_url": lastdb_node::cloud::relay_base_url(&home),
-            "app_socket": socket.with_file_name(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME).display().to_string(),
-            "running": running, "daemon_status": daemon_status, "daemon_pid_alive": running,
-            "health_error": health.as_ref().err(), "daemon_build": daemon_build, "cli_build": cli_build,
-            "build_agreement": agree, "cloud_sync": cloud_sync, "warm_set": warm, "notes": [note],
-            "databases": status_val.as_ref().and_then(|s| s.get("databases")),
-            "upgrade": super::upgrade::status_line(&home),
-        }));
+        let payload = super::status_lines::status_json(super::status_lines::StatusJsonInput {
+            home: &home,
+            socket: &socket,
+            running,
+            daemon_status,
+            health_error: health.err(),
+            daemon_build,
+            cloud_sync,
+            warm_set: warm,
+            databases: status_val
+                .as_ref()
+                .and_then(|s| s.get("databases").cloned()),
+        });
+        print_pretty_json(&serde_json::to_value(payload).unwrap_or_else(|_| json!({})));
     } else {
         println!(
             "{}\nHome: {}\nSocket: {}",

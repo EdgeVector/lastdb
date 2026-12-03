@@ -16,7 +16,7 @@ use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::lastdb_uds::uds_router::valid_selector;
 use crate::lastdb_uds::{admin_handler_timeout, handler_timeout, DATABASES_PATH};
 
-const ACCEPT_PATH: &str = "/api/databases/accept";
+const ACCEPT_PATH: &str = lastdb_api::limits::routes::DATABASES_ACCEPT;
 
 struct OwnerCall {
     method: &'static str,
@@ -149,10 +149,12 @@ fn create_request(body: &Map<String, Value>, req: &UdsRequest) -> Result<OwnerCa
     copy_string(body, &mut owner, "name")?;
     copy_present(body, &mut owner, &["databaseId"]);
     let call = OwnerCall::json("POST", DATABASES_PATH.to_owned(), &Value::Object(owner))?;
-    Ok(match req.header("Idempotency-Key") {
-        Some(key) => call.header("Idempotency-Key", key),
-        None => call,
-    })
+    Ok(
+        match req.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY) {
+            Some(key) => call.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY, key),
+            None => call,
+        },
+    )
 }
 
 fn accept_request(body: &Map<String, Value>) -> Result<OwnerCall, HostError> {

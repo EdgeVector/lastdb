@@ -9,24 +9,19 @@ use std::time::{Duration, Instant};
 
 use super::uds_http::{UdsRequest, UdsResponse};
 
-/// The only hand-edited interface version. ci-required fails a change to the
-/// socket surface that leaves it unchanged; after an edit run
-/// `python3 scripts/lints/api_surface.py --write`.
-pub const API_VERSION: u32 = 53;
-pub const SOCKET_FILE_NAME: &str = "folddb.sock";
-/// The socket for installed apps. It serves only the app API, to a caller
-/// the node has registered by app id.
-pub const APP_SOCKET_FILE_NAME: &str = "apps.sock";
-/// The owner creates or reuses a database-bound app socket here.
-pub const APP_BIND_PATH: &str = "/api/apps/bind";
-pub const DATABASES_PATH: &str = "/api/databases";
-pub const DATABASE_SCOPE_PREFIX: &str = "/api/databases/";
-pub const CLOUD_WAKE_PATH: &str = "/api/cloud/wake";
+pub use lastdb_api::limits::routes::{
+    APP_BIND as APP_BIND_PATH, CLOUD_WAKE as CLOUD_WAKE_PATH, DATABASES as DATABASES_PATH,
+    DATABASE_SCOPE_PREFIX,
+};
+pub use lastdb_api::limits::sockets::{
+    APP_SOCKET_FILE_NAME, OWNER_SOCKET_FILE_NAME as SOCKET_FILE_NAME,
+};
+pub use lastdb_api::version::API_VERSION;
 
 const SOCKET_TMP_SUFFIX: &str = ".tmp";
 const MAX_SOCKET_PATH_LEN: usize = 103;
-const CAPABILITIES_JSON: &str = r#"{"owned_app_schemas_v1":true,"atomic_owned_mutations_v1":true,"compound_alternate_keys_v1":true,"independent_hash_range_v1":true,"named_schema_write_grants_v1":true,"whole_database_create_retry_v1":true}"#;
-const EXTENSIONS_JSON: &str = r#"["changes","databases"]"#;
+const CAPABILITIES_JSON: &str = lastdb_api::version::CAPABILITIES_JSON;
+const EXTENSIONS_JSON: &str = lastdb_api::version::EXTENSIONS_JSON;
 
 pub fn socket_path(home: &Path) -> PathBuf {
     home.join(SOCKET_FILE_NAME)

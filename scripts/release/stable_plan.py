@@ -328,7 +328,7 @@ def prove_sdk_compatibility(plan_path, bundles, output):
     validate_bundle(bundles, TARGET, plan)
     output.mkdir()
     work = output.resolve()
-    contract = (Path(__file__).resolve().parents[2] / "lastdb_node/src/version.rs").read_text()
+    contract = (Path(__file__).resolve().parents[2] / "contracts/lastdb_api/src/version.rs").read_text()
     if f"pub const MIN_SUPPORTED_API_VERSION: u32 = {FLOOR_API};" not in contract.splitlines():
         raise ValueError("Update the pinned oldest stable node when the socket API floor changes")
     floor_bundle = work / f"{NODE_ASSET}.tar.gz"
