@@ -306,7 +306,8 @@ def prove_sdk_consumer(directory, bundle, manifest, node_version, source, expect
         owner_env = node.environment | {"LASTDB_SOCKET_PATH": str(node.socket)}
         app_env = node.environment | {"LASTDB_SOCKET_PATH": str(node.home / "apps.sock"), "LASTDB_APP": app}
         for command in commands:
-            run_sdk_command([*command, "--version"], directory, owner_env)
+            # Query the owner's observed API before exercising the normal app connection.
+            run_sdk_command([*command, "--version", str(api_version)], directory, owner_env)
             run_sdk_command(command, directory, app_env)
         return api_version
     finally:
@@ -317,7 +318,9 @@ SDK_REPO = Path(__file__).resolve().parents[2]
 SDK_TYPESCRIPT_CONSUMER = r'''import assert from 'node:assert/strict';
 import { connect } from '@lastdb/app-sdk';
 
-const db = await connect({ appId: 'sdkcompat', socketPath: process.env.LASTDB_SOCKET_PATH });
+const version = process.argv[3];
+const db = await connect({ appId: 'sdkcompat', socketPath: process.env.LASTDB_SOCKET_PATH,
+                           requireApiVersion: version === undefined ? undefined : Number(version) });
 if (process.argv[2] !== '--version') {
   const schema = 'sdkcompat/Item';
   const key = { hash: 'typescript' };
@@ -331,13 +334,13 @@ if (process.argv[2] !== '--version') {
   assert.equal(page.records[0].revision, receipt.revisions[0]);
 }
 '''
-SDK_RUST_CONSUMER = r'''use lastdb_app_client::{API_VERSION, Client, Key, Read, Write, Written};
+SDK_RUST_CONSUMER = r'''use lastdb_app_client::{Client, Key, Read, Write, Written};
 use serde_json::json;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::connect("sdkcompat")?;
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        client.require_api_version(API_VERSION)?;
+    if let Some(required) = std::env::args().nth(2) {
+        client.require_api_version(required.parse()?)?;
         return Ok(());
     }
     let schema = "sdkcompat/Item";
