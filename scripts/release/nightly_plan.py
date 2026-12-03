@@ -33,15 +33,23 @@ class MetadataError(RuntimeError):
 
     The message is the `message` field of the API's JSON error body (for example "Resource not
     accessible by integration"), bounded and limited to printable text. Child stderr is never shown.
+    `reset_at` is the `X-RateLimit-Reset` epoch when that header was present. `retry_after` is an
+    integer `Retry-After` delay in seconds when that header was present.
     """
 
-    def __init__(self, exit_code, http_status=None, message=None):
+    def __init__(self, exit_code, http_status=None, message=None, reset_at=None, retry_after=None):
         if type(exit_code) is not int:
             raise ValueError("The metadata exit code is invalid")
         if http_status is not None and (type(http_status) is not int or not 100 <= http_status <= 599):
             raise ValueError("The metadata HTTP status is invalid")
+        if reset_at is not None and (type(reset_at) is not int or reset_at < 0):
+            raise ValueError("The metadata rate-limit reset is invalid")
+        if retry_after is not None and (type(retry_after) is not int or retry_after < 0):
+            raise ValueError("The metadata rate-limit delay is invalid")
         self.http_status = http_status
         self.message = message
+        self.reset_at = reset_at
+        self.retry_after = retry_after
         suffix = f" (HTTP {http_status})" if http_status is not None else ""
         detail = f": {message}" if message else ""
         super().__init__(f"A nightly metadata command failed with exit code {exit_code}{suffix}{detail}")
@@ -60,6 +68,45 @@ def _api_message(raw):
     if not isinstance(message, str):
         return None
     return "".join(char for char in message if char.isprintable())[:300] or None
+
+
+def _uint(text):
+    if isinstance(text, str) and re.fullmatch(r"[0-9]{1,12}", text):
+        return int(text)
+    return None
+
+
+def _http_envelope(raw):
+    """Headers and body from `gh api --include`, or `(None, raw)` when stdout is not an HTTP envelope."""
+    if not isinstance(raw, (bytes, bytearray)) or not bytes(raw).startswith(b"HTTP/"):
+        return None, raw
+    parts = re.split(br"\r?\n\r?\n", bytes(raw), maxsplit=1)
+    if len(parts) != 2:
+        return None, raw
+    headers = {}
+    for line in parts[0].splitlines()[1:]:
+        key, sep, value = line.partition(b":")
+        if sep:
+            headers[key.strip().lower().decode("ascii", errors="replace")] = (
+                value.strip().decode("ascii", errors="replace"))
+    return headers, parts[1]
+
+
+def _status_line(raw):
+    if not isinstance(raw, (bytes, bytearray)) or not bytes(raw).startswith(b"HTTP/"):
+        return None
+    match = re.match(rb"HTTP/[0-9.]+ ([1-5][0-9]{2})\b", bytes(raw))
+    return int(match.group(1)) if match else None
+
+
+def _metadata_error(out, err, code):
+    statuses = re.findall(rb"\bHTTP ([1-5][0-9]{2})\b", err)
+    headers, body = _http_envelope(out)
+    http_status = int(statuses[-1]) if statuses else _status_line(out)
+    reason = _api_message(body) or _api_message(err)
+    fields = headers or {}
+    return MetadataError(code, http_status, reason, _uint(fields.get("x-ratelimit-reset")),
+                         _uint(fields.get("retry-after")))
 
 
 def _capture(command, body=b"", timeout=45):
@@ -91,9 +138,7 @@ def _capture(command, body=b"", timeout=45):
                         raise RuntimeError("A nightly metadata command exceeded its output bound")
             code = process.wait(timeout=max(.1, deadline - time.monotonic()))
             if code:
-                statuses = re.findall(rb"\bHTTP ([1-5][0-9]{2})\b", buffers["err"])
-                reason = _api_message(buffers["out"]) or _api_message(buffers["err"])
-                raise MetadataError(code, int(statuses[-1]) if statuses else None, reason)
+                raise _metadata_error(buffers["out"], buffers["err"], code)
             return bytes(buffers["out"]).decode("utf-8")
     finally:
         streams.close()
