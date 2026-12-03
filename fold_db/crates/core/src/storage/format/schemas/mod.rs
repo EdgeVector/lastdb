@@ -81,6 +81,13 @@ impl ReleaseFamily {
     }
 }
 
+pub(crate) fn alternate_release_family(key_id: &str) -> ReleaseFamily {
+    ReleaseFamily {
+        prefix: format!("{ALTERNATE_ENTRY_PREFIX}{key_id}:"),
+        kind: ReleaseKind::Alternates,
+    }
+}
+
 pub(crate) fn release_families(schema: &Schema) -> Result<Vec<ReleaseFamily>, SchemaError> {
     let base = format!("{RECORD_PREFIX}{}:", record_space_uuid(&schema.name));
     let applied_delete = format!("{}:{base}", applied_deletes::APPLIED_DELETE_FAMILY);
@@ -102,10 +109,7 @@ pub(crate) fn release_families(schema: &Schema) -> Result<Vec<ReleaseFamily>, Sc
     let keys = schema.require_record_keys()?.alternates.iter();
     for (name, key) in keys.filter_map(|(name, def)| Some((name, def.fields.as_ref()?))) {
         let field_key = alternate_field_key_id(&schema.name, name, key);
-        out.push(ReleaseFamily {
-            prefix: format!("{ALTERNATE_ENTRY_PREFIX}{field_key}:"),
-            kind: ReleaseKind::Alternates,
-        });
+        out.push(alternate_release_family(&field_key));
     }
     Ok(out)
 }

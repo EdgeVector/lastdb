@@ -132,3 +132,34 @@ pub(super) fn write_catalog(
     }
     sync_dir(node)
 }
+
+pub(super) fn sweep_temp_files(node: &Path) {
+    let Ok(entries) = fs::read_dir(node) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with("local-file-refs.") && name.ends_with(".tmp") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Retain only entries live at `frontier` and drop settled pending-frontier tags.
+/// Returns `true` when any entry was dropped or updated.
+pub(super) fn reconcile_entries(catalog: &mut Catalog, frontier: u64) -> bool {
+    let before_len = catalog.files.len();
+    catalog.files.retain(|_, entry| entry.is_live_at(frontier));
+    let mut changed = catalog.files.len() != before_len;
+    for entry in catalog.files.values_mut() {
+        if entry.added_after_frontier.take().is_some()
+            || entry.removed_after_frontier.take().is_some()
+        {
+            changed = true;
+        }
+    }
+    changed
+}

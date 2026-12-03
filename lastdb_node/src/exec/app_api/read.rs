@@ -232,13 +232,19 @@ async fn read_in(
         response_format,
     };
     let (keys_only, with_paths) = (item.keys_only, item.file);
-    let mut page = execute_query(host, request).await?;
-    let mut out = shape(&mut page, keys_only)?;
-    if !keys_only {
-        let dir = owner_dir.as_deref();
-        super::file_place::attach(host, &schema, &page, &mut out, with_paths, dir).await?;
-    }
-    Ok(out)
+    let store = host.records().map_err(HostError::from)?;
+    let scope = store.db_ops().read_scope().await?;
+    scope
+        .run_result(async {
+            let mut page = execute_query(host, request).await?;
+            let mut out = shape(&mut page, keys_only)?;
+            if !keys_only {
+                let dir = owner_dir.as_deref();
+                super::file_place::attach(host, &schema, &page, &mut out, with_paths, dir).await?;
+            }
+            Ok(out)
+        })
+        .await
 }
 
 /// `file_dir` is an owner-socket folder. An app's folder is its grant.

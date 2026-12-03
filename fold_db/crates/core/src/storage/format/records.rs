@@ -6,7 +6,9 @@ mod key_work;
 pub(crate) use key_work::{KeyWork, WorkPhase};
 
 pub(crate) use super::metadata::decrypt_file_row;
-pub(crate) use super::schemas::{applied_deletes, release_families, ReleaseFamily, ReleaseKind};
+pub(crate) use super::schemas::{
+    alternate_release_family, applied_deletes, release_families, ReleaseFamily, ReleaseKind,
+};
 pub(crate) use super::{alternate_bounds, AlternateAddress, RecordAddress};
 pub use super::{AlternateEntry, RecordDeleteLedgerEntry, MAX_ALTERNATE_ENTRIES};
 
@@ -212,8 +214,10 @@ impl RecordFormat {
             transaction::stage_local_file_refs(
                 &self.runtime,
                 local_file_ref::SidecarPlan {
-                    additions: Vec::new(),
-                    removals,
+                    ops: removals
+                        .into_iter()
+                        .map(local_file_ref::SidecarOp::Remove)
+                        .collect(),
                 },
             )?;
         }

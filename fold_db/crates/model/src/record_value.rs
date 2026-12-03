@@ -18,7 +18,7 @@ pub const RECORD_VALUE_VERSION: u8 = 3;
 pub const MAX_RECORD_BYTES: usize = 64 * 1024;
 pub const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
 pub const MAX_INLINE_LABEL_BYTES: usize = 255;
-pub const MAX_INLINE_STORED_BYTES: usize = MAX_INLINE_FILE_BYTES.div_ceil(3) * 4 + 1024;
+pub const MAX_INLINE_STORED_BYTES: usize = MAX_INLINE_FILE_BYTES.div_ceil(3) * 4 + 4096;
 pub const RECORD_TOO_LARGE_HINT: &str = "A record holds every field of one key, and its \
     encoded value must fit the 64 KiB record cap. Store large bytes as the record's one file, \
     or write a list that grows as one record per entry in a HashRange schema \
@@ -84,7 +84,11 @@ impl InlineFile {
         if !self.is_well_formed() {
             return Err("the inline file has an invalid marker, size or encoding".into());
         }
-        serde_json::to_vec(self).map_err(|e| format!("encode inline file: {e}"))
+        let encoded = serde_json::to_vec(self).map_err(|e| format!("encode inline file: {e}"))?;
+        if encoded.len() > MAX_INLINE_STORED_BYTES {
+            return Err("the encoded inline file exceeds its stored bound".into());
+        }
+        Ok(encoded)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {

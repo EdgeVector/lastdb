@@ -116,33 +116,44 @@ impl RecordStore {
                     .into_iter()
                     .filter(|work| work.schema != schema_name)
                     .collect();
-                self.fills.reconcile(&remaining);
+                let fills = Arc::clone(&self.fills);
+                transaction::after_commit(&self.runtime, async move {
+                    fills.reconcile(&remaining);
+                    Ok::<_, StorageError>(())
+                })?;
             }
             Ok::<_, SchemaError>(())
         })
         .await
     }
 
-    /// Delete any lingering removal work rows for alternate keys declared by a
-    /// newly created schema, in the caller's write scope.
+    /// Convert any lingering removal work rows for alternate keys declared by a
+    /// newly created schema into fills (whose `Rows` phase sweeps orphans), in
+    /// the caller's write scope.
     pub(crate) async fn clear_declared_removals(&self, schema: &Schema) -> Result<(), SchemaError> {
         let declared = key_ids(schema);
         if declared.is_empty() {
             return Ok(());
         }
-        let mut stale = Vec::new();
-        for id in declared.values() {
+        let mut refills = Vec::new();
+        for (name, id) in declared {
             if self
                 .format
-                .key_work(id)
+                .key_work(&id)
                 .await?
                 .is_some_and(|work| !work.is_fill())
             {
-                stale.push(id.clone());
+                refills.push(KeyWork::fill(&schema.name, &name, id));
             }
         }
-        if !stale.is_empty() {
-            self.format.stage_key_work(&[], &stale).await?;
+        if !refills.is_empty() {
+            self.fills.mark(&refills);
+            self.format.stage_key_work(&refills, &[]).await?;
+            let fills = Arc::clone(&self.fills);
+            transaction::after_commit(&self.runtime, async move {
+                fills.wake();
+                Ok::<_, StorageError>(())
+            })?;
         }
         Ok(())
     }
@@ -315,6 +326,10 @@ impl RecordStore {
             return Ok(());
         }
         match &next {
+            Some(next) if next.is_fill() && !work.is_fill() => {
+                self.fills.mark(std::slice::from_ref(next));
+                self.fills.wake();
+            }
             Some(next) => self.fills.progress(next),
             None if work.is_fill() => self.fills.clear(&work.id),
             None => {}
