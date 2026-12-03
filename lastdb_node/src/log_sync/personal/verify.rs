@@ -116,7 +116,6 @@ fn context<'a>(
     static NO_GRANTS: std::sync::LazyLock<GrantState> = std::sync::LazyLock::new(GrantState::empty);
     AcceptContext {
         database_id: ctx.database,
-        policy: ctx.birth_entry.database_policy(),
         owner: Some(ctx.birth_entry.header().node_key),
         stream_head: head,
         stream_frozen: false,

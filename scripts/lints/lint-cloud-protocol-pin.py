@@ -270,13 +270,13 @@ def _report(sha: str, errors: list[str]) -> None:
     print(f"cloud_backup_protocol matches the storage service pinned by exemem-infra main (fold @{sha}).")
 
 
-def _gh_tokens() -> list[str]:
-    seen: list[str] = []
-    for name in ("GITHUB_TOKEN", "GH_TOKEN", "GH_PAT"):
+def _gh_tokens() -> list[tuple[str, str]]:
+    tokens: dict[str, list[str]] = {}
+    for name in ("GITHUB_TOKEN", "GH_TOKEN", "PROTOCOL_PIN_READ_TOKEN", "GH_PAT"):
         val = os.environ.get(name, "").strip()
-        if val and val not in seen:
-            seen.append(val)
-    return [*seen, ""]
+        if val:
+            tokens.setdefault(val, []).append(name)
+    return [("/".join(names), token) for token, names in tokens.items()] + [("anonymous", "")]
 
 
 def _gh_open(url: str, token: str):
@@ -287,34 +287,57 @@ def _gh_open(url: str, token: str):
 
 
 def _remote_service_sources() -> list[str] | None:
-    for token in _gh_tokens():
+    for name, token in _gh_tokens():
         try:
             with _gh_open(SERVICE_TARBALL_API, token) as resp, tarfile.open(fileobj=io.BytesIO(resp.read()), mode="r:gz") as tar:
                 sources = [norm_code(f.read().decode("utf-8")) for m in tar.getmembers() if m.isfile() and "/exemem_service/" in m.name and m.name.endswith(".rs") and (f := tar.extractfile(m)) is not None]
             if sources:
                 return sources
-        except (OSError, tarfile.TarError, UnicodeDecodeError):
-            continue
+            _credential_status("service source", name, "no Rust service sources in response")
+        except urllib.error.HTTPError as exc:
+            _credential_status("service source", name, _http_status(exc))
+        except (OSError, tarfile.TarError, UnicodeDecodeError, ValueError):
+            _credential_status("service source", name, "request or archive could not be read")
     return None
 
 
+def _credential_status(resource: str, name: str, status: str) -> str:
+    # Only fixed resource/credential names and status codes reach logs. Never
+    # include a token, request headers, response body or transport error text.
+    message = f"{resource} via {name}: {status}"
+    print(f"cloud-protocol-pin: {message}", file=sys.stderr)
+    return message
+
+
+def _http_status(error: urllib.error.HTTPError) -> str:
+    status = f"HTTP {error.code}"
+    if error.headers.get("X-RateLimit-Remaining") == "0":
+        return f"{status} (GitHub API rate limit exhausted)"
+    if error.headers.get("X-GitHub-SSO"):
+        return f"{status} (organization SSO authorization required)"
+    return status
+
+
 def pin_sha() -> str:
-    last = "no response"
-    for token in _gh_tokens():
+    attempts: list[str] = []
+    for name, token in _gh_tokens():
         try:
             with _gh_open(PIN_API, token) as resp:
                 payload = json.load(resp)
         except urllib.error.HTTPError as exc:
-            last = f"HTTP {exc.code}"
+            attempts.append(_credential_status("fold gitlink", name, _http_status(exc)))
             continue
-        except urllib.error.URLError as exc:
-            last = str(exc.reason)
+        except (OSError, UnicodeDecodeError, ValueError):
+            attempts.append(_credential_status("fold gitlink", name, "request or JSON response could not be read"))
             continue
-        if payload.get("type") == "submodule" and payload.get("sha"):
-            return payload["sha"]
-        last = f"unexpected type {payload.get('type')}"
+        sha = payload.get("sha") if isinstance(payload, dict) else None
+        if isinstance(sha, str) and payload.get("type") == "submodule" and re.fullmatch(r"[0-9a-f]{40}", sha):
+            _credential_status("fold gitlink", name, "read succeeded")
+            return sha
+        attempts.append(_credential_status("fold gitlink", name, "response was not a submodule with a valid commit SHA"))
     raise SystemExit(
-        f"Could not read EdgeVector/exemem-infra main's fold gitlink ({last}). "
+        f"Could not read EdgeVector/exemem-infra main's fold gitlink. Credential attempts: {'; '.join(attempts)}. "
+        "PROTOCOL_PIN_READ_TOKEN or GH_PAT must have contents-read access to this private repository. "
         "The storage-service pin is that submodule. This check fails closed until the pin can be read."
     )
 

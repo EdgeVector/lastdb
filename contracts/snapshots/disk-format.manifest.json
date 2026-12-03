@@ -955,9 +955,6 @@
         },
         "db_salt": {
           "type": "string"
-        },
-        "policy": {
-          "$ref": "#/schemas/BirthPolicy"
         }
       },
       "required": [
@@ -966,14 +963,6 @@
         "authored_at_ms"
       ],
       "type": "object"
-    },
-    "BirthPolicy": {
-      "description": "Publication mode stored in `<home>/log-sync/<id>/birth.json`\n(omitted on write when `publisher`, matching `mutation_log::DatabasePolicy`).",
-      "enum": [
-        "publisher",
-        "multi_writer"
-      ],
-      "type": "string"
     },
     "CasDeleteIntentFile": {
       "additionalProperties": false,

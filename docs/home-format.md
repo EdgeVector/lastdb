@@ -135,7 +135,7 @@ not decided (`designs/one-database-type.md`, section 9).
     device-id                  the device id of this installation
     wake                       wakes the daemon's sync loop from the `lastdb` command
     <database id>/
-      birth.json               birth salt, signature, and author time for an owned shareable database Multi-writer births store a signed publication-policy marker. Older births omit it.
+      birth.json               birth salt, signature, and author time for an owned shareable database.
       cloud-usage.json         cumulative relay request and byte counts for the database
       incoming/                sealed blobs downloaded while applying another device's stream
       snapshot-last.json       the last snapshot this device published

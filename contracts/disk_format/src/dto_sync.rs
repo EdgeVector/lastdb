@@ -171,29 +171,7 @@ pub struct BirthMaterialFile {
     pub db_salt: String,
     pub birth_signature: String,
     pub authored_at_ms: u64,
-    #[serde(default, skip_serializing_if = "BirthPolicy::is_publisher")]
-    pub policy: BirthPolicy,
 }
-
-/// Publication mode stored in `<home>/log-sync/<id>/birth.json`
-/// (omitted on write when `publisher`, matching `mutation_log::DatabasePolicy`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum BirthPolicy {
-    #[default]
-    Publisher,
-    MultiWriter,
-}
-
-impl BirthPolicy {
-    /// True when the database uses the default publisher-only publication policy.
-    #[must_use]
-    pub const fn is_publisher(&self) -> bool {
-        matches!(self, Self::Publisher)
-    }
-}
-
 /// One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].
 /// Mirrors `mutation_log::SnapshotThrough`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

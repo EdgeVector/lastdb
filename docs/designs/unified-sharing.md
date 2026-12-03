@@ -3,8 +3,10 @@
 Date: 2026-11-28, updated 2026-11-30. Author: Claude, for Tom. Status: accepted; every stage of section 7 is built. What comes next is `one-database-type.md`.
 Related: `shared-databases.md` (shared databases as built), `signed-log-on-local-machinery.md`
 and `personal-database-signed-log.md` (the personal database as built), `relay-protocol.md`
-(the relay). Write leases and member direct writes are retired (design
-`design-lastdb-cloud-definitive`, decision D9): only the owner's key signs entries that count.
+(the relay). Write leases are retired (design `design-lastdb-cloud-definitive`,
+decision D9). Tom, 2026-12-03: direct versus proposal writes are decided by grants
+only (`write` = direct on own stream, `submit` = proposal); no birth policy, no
+database kinds.
 
 ## 1. The idea
 
@@ -19,11 +21,12 @@ set of database writes, and permissions decide two things:
 | Kind | Grants | Who writes directly | Who proposes |
 |---|---|---|---|
 | Personal | None. Every device of the owner signs under the one node key | Every device of the owner | Nobody |
-| Share | One grant for each person, chosen by the owner | The owner | `submit` and `write` members |
-| Org | An owner, and the same grants, set from People's Org preset, for many members | The same | The same |
+| Share | One grant for each person, chosen by the owner | The owner, and any member holding `write` | `submit` members |
+| Org | An owner, and the same grants, set from People's Org preset, for many members | The owner and `write` members | `submit` members |
 
-Org is a share with more members and a preset of roles. It needs no code path of its own. What it
-does need beyond a share is in section 6.
+Org is a share with more members and a preset of roles. It needs no code path of its own: Org
+writers get `write` grants; proposal-only Share members get `submit`. What it does need beyond a
+share is in section 6.
 
 ## 2. Trust
 

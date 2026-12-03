@@ -17,20 +17,20 @@ use crate::identity::{new_device_id, now_ms, Actor};
 use crate::relay::RelayClient;
 
 impl Stage<'_> {
-    /// The member proposes on a second device. One read by writer, with no device, returns the
-    /// proposals of both devices, and so do two pages of one entry. Returns how many entries of
-    /// the member the owner read.
+    /// The write member publishes on a second device. One read by writer, with no device,
+    /// returns the direct entries of both devices, and so do two pages of one entry. Returns how
+    /// many entries of the member the owner read.
     pub(super) async fn second_device(
         &self,
         root: &RelayClient,
         member: &Member,
     ) -> Result<usize, String> {
         let chain = Chain::new(new_device_id());
-        let entry = member.proposal(self.database_id, &chain, "second_device")?;
+        let entry = member.direct(self.database_id, &chain, "second_device")?;
         self.client(&member.actor, chain.device_id)
             .append(std::slice::from_ref(&entry))
             .await
-            .map_err(|e| format!("grant union: a proposal on a second device: {e}"))?;
+            .map_err(|e| format!("grant union: a direct entry on a second device: {e}"))?;
         let read = root.read_writer(&member.actor.node_key.to_hex()).await?;
         let devices: std::collections::BTreeSet<String> = read
             .iter()
@@ -38,7 +38,7 @@ impl Stage<'_> {
             .collect();
         if devices.len() != 2 || !read.contains(&entry) {
             return Err(format!(
-                "grant union: a read by writer returned {} entries of {} devices, not both devices' proposals",
+                "grant union: a read by writer returned {} entries of {} devices, not both devices' writes",
                 read.len(),
                 devices.len()
             ));

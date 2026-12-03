@@ -68,13 +68,26 @@ pub(in crate::log_sync) async fn live(
     }))
 }
 
-fn allowed(role: Option<Role>, proposer: &NodeKey, expected: &Expect, live: Option<&Live>) -> bool {
-    let base = match expected {
+fn base_of(expected: &Expect) -> ProposalBase<Option<ReplayStamp>> {
+    match expected {
         Expect::Absent => ProposalBase::Absent,
         Expect::Stamp(stamp) => ProposalBase::Record(stamp.clone().map(Some)),
-    };
+    }
+}
+
+fn allowed(role: Option<Role>, proposer: &NodeKey, expected: &Expect, live: Option<&Live>) -> bool {
     let winner = live.map(|live| (live.stamp.clone(), live.creator));
-    proposal_may_write(role, proposer, base, winner)
+    proposal_may_write(role, proposer, base_of(expected), winner)
+}
+
+/// Whether the expected state names the live record. Creator is not part of this check:
+/// a submit refusal that passes here and fails [`allowed`] is about who created the record.
+fn state_matches(expected: &Expect, live: Option<&Live>) -> bool {
+    match (expected, live) {
+        (Expect::Absent, None) => true,
+        (Expect::Stamp(Some(want)), Some(live)) => live.stamp.as_ref() == Some(want),
+        _ => false,
+    }
 }
 
 /// Whether the record rule lets `proposer` make this change, with the role its
@@ -100,9 +113,9 @@ pub(super) enum Refusal {
     ExpectedState,
 }
 
-/// [`may_write`], with the reason of a refusal. The rule answers yes or no. A
-/// refusal that the same rule lifts for a `write` role is about the creator;
-/// any other is about the record's state.
+/// [`may_write`], with the reason of a refusal. Write no longer proposes, so a
+/// submit refusal that matches the live state but not the creator is NotCreator;
+/// any other mismatch is ExpectedState.
 pub(super) fn check(
     book: &GrantBook,
     proposer: &NodeKey,
@@ -115,7 +128,7 @@ pub(super) fn check(
         Ok(())
     } else if !may_propose(role) {
         Err(Refusal::Role)
-    } else if allowed(Some(Role::Write), proposer, expected, live) {
+    } else if state_matches(expected, live) && live.is_some_and(|live| live.creator != *proposer) {
         Err(Refusal::NotCreator)
     } else {
         Err(Refusal::ExpectedState)

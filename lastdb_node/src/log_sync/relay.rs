@@ -234,8 +234,8 @@ impl RelayClient {
         self.streams_for(database_id, Some(writer_key)).await
     }
 
-    /// The streams of every writer in a database. Only an owner may request this view, and
-    /// only relays that announce [`relay_protocol::Feature::WriterQualifiedStreams`] accept it.
+    /// The streams of every writer in a database. Revision 7 admits every reader; older
+    /// relays answer this listing for the owner alone.
     pub(super) async fn all_streams(&self, database_id: &str) -> Result<Vec<StreamHead>, String> {
         self.streams_for(database_id, None).await
     }

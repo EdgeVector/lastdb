@@ -1,12 +1,13 @@
-//! Grants add up, end and are renewed; a member deposits proposals and nothing else.
+//! Grants add up, end and are renewed; `submit` deposits proposals and `write` deposits direct.
 //!
 //! One database, two members. `short` holds one `submit` grant with a short end. `unioned` holds
 //! three grants: `read` with a long end, `write` with the short end, and a later `read` with an
 //! earlier end. A member's access at a moment is the union of its grants in force then, so:
 //!
-//! - before the short end both read and propose, and `unioned` puts a blob;
+//! - before the short end `short` reads and proposes, `unioned` reads, writes direct, and puts a
+//!   blob;
 //! - after it `short` is refused everything, and `unioned` still reads (its long `read` grant;
-//!   the later grant with an earlier end shortens nothing) but no longer proposes or puts a blob;
+//!   the later grant with an earlier end shortens nothing) but no longer writes or puts a blob;
 //! - a new `submit` grant with a later end (a renewal, with `renew_until_ms`) gives `short` back
 //!   its read and its next proposal, on the same stream with no gap.
 //!
@@ -15,7 +16,7 @@
 //! also says what each answer must be, so a change of the rule itself fails here.
 //!
 //! Also here, because a node never sends them: the same batch of grants appended twice is
-//! stored once; a `write` member's proposals on two devices come back from one read by writer;
+//! stored once; a `write` member's direct entries on two devices come back from one read by writer;
 //! a member's `schema` and `bundle` entries are refused (HTTP 403); and an entry of a retired
 //! kind (`lease`) or a grant with a retired role (`revoked`) is refused as not an entry at all
 //! (HTTP 400), from the owner and from a member.
@@ -50,6 +51,7 @@ const NAMESPACE: &str = "relay_probe_grant_union";
 enum Tried {
     Read,
     Proposal,
+    Direct,
     BlobPut,
 }
 
@@ -58,6 +60,7 @@ impl Tried {
         match self {
             Self::Read => "read",
             Self::Proposal => "deposit_proposal",
+            Self::Direct => "deposit_direct",
             Self::BlobPut => "blob_put",
         }
     }
@@ -106,20 +109,40 @@ impl Member {
         })
     }
 
-    /// The member's next proposal on `chain`. It does not move the chain.
-    fn proposal(
+    /// The member's next data entry on `chain`. It does not move the chain.
+    fn data(
         &self,
         database_id: DatabaseId,
         chain: &Chain,
+        stream: StreamKind,
         key: &str,
+        plain: &[u8],
     ) -> Result<SignedEntry, String> {
-        let body = data_record(StreamKind::Proposal, NAMESPACE, key, b"proposed");
+        let body = data_record(stream, NAMESPACE, key, plain);
         author_data(
             &self.ctx(database_id, chain)?,
             &self.actor.signing_key,
             body,
         )
         .map_err(|e| e.to_string())
+    }
+
+    fn proposal(
+        &self,
+        database_id: DatabaseId,
+        chain: &Chain,
+        key: &str,
+    ) -> Result<SignedEntry, String> {
+        self.data(database_id, chain, StreamKind::Proposal, key, b"proposed")
+    }
+
+    fn direct(
+        &self,
+        database_id: DatabaseId,
+        chain: &Chain,
+        key: &str,
+    ) -> Result<SignedEntry, String> {
+        self.data(database_id, chain, StreamKind::Direct, key, b"written")
     }
 }
 
@@ -232,7 +255,7 @@ impl Stage<'_> {
         }
     }
 
-    /// Before the short end both members read and propose, and `unioned` puts a blob. Returns
+    /// Before the short end `short` proposes, `unioned` writes direct and puts a blob. Returns
     /// how many entries of `unioned` the owner read from its two devices.
     async fn before_end(
         &mut self,
@@ -243,7 +266,7 @@ impl Stage<'_> {
         for tried in [Tried::Read, Tried::Proposal] {
             self.check("before_end", short, tried, true).await?;
         }
-        for tried in [Tried::Read, Tried::Proposal, Tried::BlobPut] {
+        for tried in [Tried::Read, Tried::Direct, Tried::BlobPut] {
             self.check("before_end", unioned, tried, true).await?;
         }
         let two_devices = self.second_device(root, unioned).await?;
@@ -257,14 +280,14 @@ impl Stage<'_> {
             self.check("after_end", short, tried, false).await?;
         }
         self.check("after_end", unioned, Tried::Read, true).await?;
-        for tried in [Tried::Proposal, Tried::BlobPut] {
+        for tried in [Tried::Direct, Tried::BlobPut] {
             self.check("after_end", unioned, tried, false).await?;
         }
         Ok(())
     }
 
     /// One call as `member`. `admit` must say `expect`, and the relay must answer as `admit`
-    /// says. A stored proposal moves the member's chain.
+    /// says. A stored data entry moves the member's chain.
     async fn check(
         &mut self,
         when: &'static str,
@@ -275,10 +298,11 @@ impl Stage<'_> {
         let client = self.client(&member.actor, member.chain.device_id);
         let entry = match tried {
             Tried::Proposal => Some(member.proposal(self.database_id, &member.chain, when)?),
+            Tried::Direct => Some(member.direct(self.database_id, &member.chain, when)?),
             _ => None,
         };
         let operation = match (tried, &entry) {
-            (Tried::Proposal, Some(entry)) => Operation::Deposit(entry),
+            (Tried::Proposal | Tried::Direct, Some(entry)) => Operation::Deposit(entry),
             (Tried::BlobPut, _) => Operation::BlobPut,
             _ => Operation::Read,
         };
@@ -297,7 +321,9 @@ impl Stage<'_> {
             ));
         }
         let answer = match (tried, &entry) {
-            (Tried::Proposal, Some(entry)) => client.append(std::slice::from_ref(entry)).await,
+            (Tried::Proposal | Tried::Direct, Some(entry)) => {
+                client.append(std::slice::from_ref(entry)).await
+            }
             (Tried::BlobPut, _) => self.blob_put(&client).await,
             _ => client
                 .read(&self.owner.to_hex(), &self.root_device.to_hex(), 1)

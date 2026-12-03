@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Shared database proposals across real nodes and the reference relay.
 
-One publisher and three member nodes (A and B hold `write`, C holds `read`) run
+One publisher and three member nodes (A and B hold `submit`, C holds `read`) run
 as real `lastdbd` processes. Each syncs through the relay at --relay-url. The
 proof follows the People "direct" recipe:
 
 1. The publisher creates a whole-database share, declares a schema, writes a
-   seed record, and grants A write, B write, and C read. B signs nothing yet.
+   seed record, and grants A submit, B submit, and C read. B signs nothing yet.
 2. /v1/write applies, proposes (pending) or refuses by what the node's key may do.
 3. A proposes a create: `published`, on every node, created and updated by A.
 4. A and B both create one new key: one `published`, the other `not_accepted`
    (the publisher's decline path). C restarts and still holds what it held.
-5. Grants only add: the publisher grants A and B `submit`, and their short `write` grants end. B's own
-   device refuses its replace of A's record, and A's a stale change; A's own is `published`
-   (`shared_proof_rule.py`).
+5. At `submit`, B's own device refuses its replace of A's record, and A's a stale
+   change; A's own is `published`. A short `write` grant then lets B apply one
+   direct replace; that grant ends before later proposal steps (`shared_proof_rule.py`).
 6. A second publisher device joins by `databaseId`. A keyed create is born and retries to one id.
    Both publisher devices then create one key at the same time, before either sees the
    other's write. Every node ends with one record and the same creator, whatever the order
@@ -254,12 +254,12 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
         member.db = pub.db
         member.act(action="accept", link=link)
     write_end_ms = int(time.time() * 1000) + WRITE_GRANT_MS
-    for member, role, until_ms in ((a, "write", write_end_ms), (b, "write", write_end_ms),
+    for member, role, until_ms in ((a, "submit", write_end_ms), (b, "submit", write_end_ms),
                                    (c, "read", write_end_ms + LONG_GRANT_MS)):
         pub.act(action="grant", database=pub.db, grantee=member.key, role=role, until_ms=until_ms)
     for member in (a, b, c):
         wait(f"{member.name} to hold the seed record", lambda m=member: m.row("seed"))
-    print("1. publisher database shared with A (write), B (write), C (read)", flush=True)
+    print("1. publisher database shared with A (submit), B (submit), C (read)", flush=True)
 
     # 2. The plain write call applies, proposes or refuses by what the node's key may do.
     proposals["a-plain-write"] = (a, prove_write(pub, a, c, (pub, a, b, c), wait))
@@ -286,7 +286,8 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     converge((c,), "k2", note, winner.key, winner.key)
     print("4b. member C restarted and still holds the seed and k2", flush=True)
 
-    # 5. At `submit`, once `write` has ended, each device applies the record rule to its own changes.
+    # 5. At `submit`, each device applies the record rule to its own changes. Renew submit past
+    # the first grant end so the rule step still holds after write_end_ms.
     for member in (a, b):
         pub.act(action="grant", database=pub.db, grantee=member.key, role="submit",
                 until_ms=write_end_ms + LONG_GRANT_MS)

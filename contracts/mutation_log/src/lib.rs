@@ -63,7 +63,6 @@ mod ids;
 mod kinds;
 mod named_blobs;
 mod payload;
-mod policy;
 mod record_key;
 mod sealed;
 mod snapshot_body;
@@ -74,7 +73,7 @@ pub use accept::{
     verify_birth_signature, AcceptContext, AcceptOutcome, PendingReason, RejectReason, StreamHead,
     LAMPORT_LIMIT,
 };
-pub use admission::{admit, admit_with_policy, Operation, Refused};
+pub use admission::{admit, Operation, Refused};
 pub use author::{
     author_birth, author_bundle, author_data, author_grant, author_heads, author_schema,
     author_snapshot, data_record, data_record_with_file, grant_renewing, grant_until, hash_of,
@@ -101,7 +100,6 @@ pub use named_blobs::named_blobs;
 pub use payload::{
     decode_record_payload, encode_record_payload, PayloadError, RecordPayload, RecordPosition,
 };
-pub use policy::DatabasePolicy;
 pub use record_key::{join_record_key, split_record_key, RANGE_SEPARATOR};
 pub use sealed::{pack_hiding_namespace, unpack_hiding_namespace, SealOpener, SEALED_NAMESPACE};
 pub use wire::{

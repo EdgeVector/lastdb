@@ -14,6 +14,7 @@ pub(super) fn resolve(
     installed: &BTreeMap<String, ManagedReceipt>,
     roots: &BTreeSet<String>,
     channel: &str,
+    missing: &mut BTreeSet<String>,
 ) -> Result<Selected, String> {
     let mut solver = Solver {
         original: selected.clone(),
@@ -23,6 +24,7 @@ pub(super) fn resolve(
         channel,
         visited: BTreeSet::new(),
         choices: 0,
+        missing,
     };
     solver.solve(selected)
 }
@@ -35,6 +37,7 @@ struct Solver<'a> {
     channel: &'a str,
     visited: BTreeSet<String>,
     choices: usize,
+    missing: &'a mut BTreeSet<String>,
 }
 
 impl Solver<'_> {
@@ -69,6 +72,7 @@ impl Solver<'_> {
         let Some((app, constraints)) = unsatisfied else {
             return Ok(selected);
         };
+        self.missing.insert(app.clone());
         let direct = if self.roots.contains(app) {
             None
         } else {
@@ -81,6 +85,7 @@ impl Solver<'_> {
         // contributing the incompatible outgoing range. Its eligible upgrade
         // (or an eligible ancestor upgrade) can make the full graph satisfiable.
         for parent in repairable_parents(app, &requirements, &needed, self.roots) {
+            self.missing.insert(parent.clone());
             let constraints = requirements.get(&parent).map_or(&[][..], Vec::as_slice);
             if let Some(solution) = self.try_versions(&selected, &parent, constraints)? {
                 return Ok(solution);

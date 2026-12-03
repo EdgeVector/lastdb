@@ -243,10 +243,13 @@ pub(super) async fn list_streams(
     ctx: &Ctx<'_>,
     client: &RelayClient,
 ) -> Result<Option<Vec<RelayStream>>, String> {
-    let listing = if ctx.birth_entry.database_policy().is_publisher() {
-        client.streams(&ctx.database_id, &ctx.node_hex).await
-    } else {
+    let listing = if relay_protocol::supports(
+        client.announced_revision(),
+        relay_protocol::Feature::WriterQualifiedStreams,
+    ) {
         client.all_streams(&ctx.database_id).await
+    } else {
+        client.streams(&ctx.database_id, &ctx.node_hex).await
     };
     match listing {
         Ok(streams) => Ok(Some(streams)),

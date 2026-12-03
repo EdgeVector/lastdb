@@ -1,5 +1,6 @@
 //! The streams one turn of a database reads: the owner's, and those of every
-//! member a grant let propose. A database with no grants has no such member.
+//! member a grant let deposit on its own stream. A database with no grants has
+//! no such member.
 
 use super::{cited, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -12,49 +13,28 @@ pub(super) struct Listed {
     pub(super) members: Vec<String>,
 }
 
-/// The members whose streams a turn reads beside the owner's: every member a grant let propose.
+/// The members whose streams a turn reads beside the owner's: every member a
+/// grant let propose or publish directly.
 pub(super) async fn members(ctx: &Ctx<'_>) -> Result<Vec<String>, String> {
     let book = cited::grant_book(&ctx.store).await?;
-    let proposers: std::collections::BTreeSet<_> =
-        if ctx.birth_entry.database_policy().is_publisher() {
-            book.proposers()
-        } else {
-            book.state()
-                .members()
-                .filter_map(|(key, role)| (role == mutation_log::Role::Write).then_some(key))
-                .collect()
-        };
-    Ok(proposers
+    Ok(book
+        .proposers()
         .into_iter()
         .map(|key| key.to_hex())
         .filter(|key| *key != ctx.publisher_hex)
         .collect())
 }
 
-/// List the streams to read: the owner's and those of every member that may propose. An owner
-/// asks a current relay for that coordinated view once, then drops writers outside the active
-/// grant book. Other nodes, and older relays, keep the writer-scoped path.
+/// List the streams to read: the owner's and those of every member that may
+/// deposit. On revision 7+ (grant-only ListStreams for every reader), one
+/// whole-database listing covers the turn. Older relays keep the writer-scoped
+/// path: their ListStreams answer is still owner-only.
 pub(super) async fn list(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Listed, String> {
+    let book = cited::grant_book(&ctx.store).await?;
     let members = members(ctx).await?;
-    if !ctx.birth_entry.database_policy().is_publisher() {
-        let listed = client.all_streams(&ctx.database_id).await;
-        if client.announced_revision().is_some()
-            && !relay_protocol::supports(
-                client.announced_revision(),
-                relay_protocol::Feature::MultiWriter,
-            )
-        {
-            return Err("the relay does not support multi-writer databases".to_owned());
-        }
-        let streams = active(ctx, listed?, &members);
-        return Ok(Listed { streams, members });
-    }
     if !members.is_empty()
-        && ctx.may(Operation::ListStreams)
-        && relay_protocol::supports(
-            client.announced_revision(),
-            relay_protocol::Feature::WriterQualifiedStreams,
-        )
+        && ctx.admits(&book, Operation::ListStreams)
+        && client.announced_revision().unwrap_or(0) >= 7
     {
         let streams = active(ctx, client.all_streams(&ctx.database_id).await?, &members);
         return Ok(Listed { streams, members });

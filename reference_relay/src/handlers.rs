@@ -91,20 +91,15 @@ pub(crate) async fn log_append(
     let signed = gate::parse_entries(entries)?;
     let mut grants = state.grants.lock().await;
     let plan = gate::authorize_append(&grants, &db, &caller, &signed)?;
-    if grants
-        .birth(&db)
-        .is_some_and(|birth| !birth.policy.is_publisher())
-    {
-        for entry in &signed {
-            if let SignedEntry::Data { body, .. } = entry {
-                if let Some(file) = &body.file {
-                    if !state
-                        .store
-                        .record_file_exists(&req.database_id, &file.sha256.to_hex())
-                        .await
-                    {
-                        return Err(ApiError::not_found(error_fields::ENTRIES_FILE));
-                    }
+    for entry in &signed {
+        if let SignedEntry::Data { body, .. } = entry {
+            if let Some(file) = &body.file {
+                if !state
+                    .store
+                    .record_file_exists(&req.database_id, &file.sha256.to_hex())
+                    .await
+                {
+                    return Err(ApiError::not_found(error_fields::ENTRIES_FILE));
                 }
             }
         }

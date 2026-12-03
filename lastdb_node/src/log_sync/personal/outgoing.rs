@@ -352,9 +352,7 @@ async fn finish(
         &ctx.database_id,
         &batch.entries,
         &files,
-        if ctx.birth_entry.database_policy().is_publisher()
-            && ctx.may(mutation_log::Operation::DepositSegment)
-        {
+        if ctx.may(mutation_log::Operation::DepositSegment) {
             Transport::SegmentAfter(*relay_head)
         } else {
             Transport::Inline
