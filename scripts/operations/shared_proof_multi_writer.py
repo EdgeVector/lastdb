@@ -32,7 +32,7 @@ def join(owner, member, role):
 
 
 def attached_write(writer):
-    file = writer.node.home / "org-member.txt"
+    file = writer.out / "org-member.txt"
     file.write_bytes(FILE_BYTES)
     item = v1.create_item(SCHEMA, {"hash": "attachment"}, {"id": "attachment", "note": "file"},
                          database=writer.db, file={"path": str(file), "media_type": "text/plain"})
@@ -66,6 +66,7 @@ def race(args, a, b, reader):
         facts = {(held(row["record"]).get("note"), row.get("updated_by")) for row in rows if row}
         return all(rows) and (facts == {("from A", a.key)} or facts == {("from B", b.key)})
     wait("the same conflict winner on both writers and the reader", converged)
+    print("Both member writes reached the relay and all replicas agreed on the winner.", flush=True)
 
 
 def exercise(args, owner, a, b, reader, restored):
