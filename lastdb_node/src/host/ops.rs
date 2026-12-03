@@ -33,8 +33,6 @@ mod view;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use serde_json::{json, Value};
-
 pub(crate) use phases::WriteTimes;
 pub(crate) use scan::{call_of, CallLabel};
 
@@ -223,19 +221,23 @@ impl Ops {
         self.writes.add(times);
     }
 
-    pub(crate) fn snapshot(&self, uptime_secs: u64) -> Value {
+    pub(crate) fn snapshot(&self, uptime_secs: u64, user_hash: String) -> lastdb_api::CliOpsJson {
         let tables = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut calls: Vec<Value> = tables.calls.iter().map(view::call_value).collect();
-        let mut schemas: Vec<Value> = tables.schemas.iter().map(view::schema_value).collect();
+        let mut calls: Vec<lastdb_api::OpsCallRow> =
+            tables.calls.iter().map(view::call_row).collect();
+        let mut schemas: Vec<lastdb_api::OpsSchemaRow> =
+            tables.schemas.iter().map(view::schema_row).collect();
         drop(tables);
         view::sort_calls(&mut calls);
         view::sort_schemas(&mut schemas);
-        json!({
-            "uptime_secs": uptime_secs,
-            "calls": calls,
-            "schemas": schemas,
-            "write_phases": self.writes.value(),
-        })
+        lastdb_api::CliOpsJson {
+            ok: true,
+            user_hash,
+            uptime_secs,
+            calls,
+            schemas,
+            write_phases: Some(self.writes.value()),
+        }
     }
 }
 

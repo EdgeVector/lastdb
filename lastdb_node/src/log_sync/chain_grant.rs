@@ -11,8 +11,8 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use lastdb_api::DatabasesGrantReply;
 use mutation_log::{author_grant, GrantBody, GrantBook, Grantee, Role};
-use serde_json::{json, Value};
 
 use super::chain_author;
 use super::chain_error::{require_enrolled, ChainError};
@@ -40,7 +40,8 @@ pub(crate) async fn grant(
     host: &Host,
     selector: &str,
     request: GrantRequest,
-) -> Result<Value, ChainError> {
+    user_hash: String,
+) -> Result<DatabasesGrantReply, ChainError> {
     if request.grantee == Grantee::Any && request.role != Role::Read {
         return Err(ChainError::Invalid("public access can only be read"));
     }
@@ -48,6 +49,7 @@ pub(crate) async fn grant(
         host,
         selector,
         request.grantee,
+        user_hash,
         move |authored_at_ms, _| {
             Ok(GrantBody {
                 grantee: request.grantee,
@@ -69,11 +71,13 @@ pub(crate) async fn remove_member(
     host: &Host,
     selector: &str,
     grantee: Grantee,
-) -> Result<Value, ChainError> {
+    user_hash: String,
+) -> Result<DatabasesGrantReply, ChainError> {
     Box::pin(author(
         host,
         selector,
         grantee,
+        user_hash,
         move |authored_at_ms, book| {
             let newest = book
                 .newest()
@@ -94,8 +98,9 @@ pub(super) async fn author(
     host: &Host,
     selector: &str,
     grantee: Grantee,
+    user_hash: String,
     make: impl FnOnce(u64, &GrantBook) -> Result<GrantBody, ChainError> + Send,
-) -> Result<Value, ChainError> {
+) -> Result<DatabasesGrantReply, ChainError> {
     let id = chain_read::database_id(host, selector)?;
     // What this node's key may do is asked first, so a key that may not make a grant is told so.
     chain_author::may_sign(host, &id)?;
@@ -137,18 +142,17 @@ pub(super) async fn author(
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner)
         .ok_or(ChainError::Unconfirmed)?;
-    let mut reply = json!({
-        "databaseId": id,
-        "entryHash": authored.entry_hash.to_hex(),
-        "writerSeq": authored.writer_seq,
-        "role": body.role,
-        "until_ms": body.until_ms,
-        "period_ms": body.until_ms.saturating_sub(authored_at_ms),
-    });
-    if let Some(renew_until_ms) = body.renew_until_ms {
-        reply["renew_until_ms"] = json!(renew_until_ms);
-    }
-    Ok(reply)
+    Ok(DatabasesGrantReply {
+        ok: true,
+        user_hash,
+        database_id: id,
+        entry_hash: authored.entry_hash.to_hex(),
+        writer_seq: authored.writer_seq,
+        role: chain_read::api_role(body.role),
+        until_ms: body.until_ms,
+        period_ms: body.until_ms.saturating_sub(authored_at_ms),
+        renew_until_ms: body.renew_until_ms,
+    })
 }
 
 /// Milliseconds since the epoch by this node's clock.

@@ -13,6 +13,8 @@ use futures::StreamExt;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
+use relay_protocol::error_fields;
+
 use crate::error::ApiResult;
 use crate::handlers::AppState;
 use crate::presign;
@@ -64,7 +66,7 @@ pub(crate) async fn blob_upload(
         Some("400") if large => {
             let mut body = body.into_data_stream();
             while body.next().await.is_some() {}
-            return Err(crate::error::ApiError::invalid("sha256"));
+            return Err(crate::error::ApiError::invalid(error_fields::SHA256));
         }
         Some("close-once") if large && !state.upload_fault_done.swap(true, Ordering::SeqCst) => {
             close_after = Some(PROOF_MIN_BYTES / 2);
@@ -144,7 +146,7 @@ pub(crate) async fn blob_bytes(
         Some(start) => {
             file.seek(std::io::SeekFrom::Start(start))
                 .await
-                .map_err(|_| crate::error::ApiError::not_found("blob.sha256"))?;
+                .map_err(|_| crate::error::ApiError::not_found(error_fields::BLOB_SHA256))?;
             start
         }
         None => 0,

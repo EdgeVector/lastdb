@@ -121,7 +121,7 @@ pub struct CliStatusJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OpsCallRow {
     pub caller: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub client: Option<String>,
     pub call: String,
     pub count: u64,

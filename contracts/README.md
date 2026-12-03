@@ -13,7 +13,7 @@ normative wire or disk specification.
 | Path | Contract | Generated Snapshot(s) | Compatibility Mode & Gate | Break-Glass Label |
 |---|---|---|---|---|
 | `contracts/lastdb_api/` | LastDB Unix-socket API: versions, capabilities, extensions, limits, Tier 1 App API (`/v1/*`, `/v1/x/*`), and Tier 2 Owner Socket API (`/health`, `/api/*`, `/api/databases/{database}/*`) | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` | **Tier 1 (GA):** backward-compatible, additions-only (`oasdiff breaking` + `installed_app_gate`). **Tier 2 (skew-window):** blocking `oasdiff breaking` + `API_VERSION` / `MIN_SUPPORTED_API_VERSION`. TS (`app_api_types.py`) and Rust (`app_client_types.py`) SDK bindings are checked in CI. | `lastdb-app-api-break-approved` (Tier 1), `lastdb-owner-api-break-approved` (Tier 2) |
-| `contracts/relay_protocol/` | Exemem Relay v1 HTTP routes, headers, bodies, errors, revision/feature negotiation, and trim/drop rules | `exemem-relay.openapi.json` | **Full (negotiated):** additions-only under `/relay/v1/` (`oasdiff breaking` + semantic `REVISION` bump, ignoring doc-only edits). | `relay-contract-break-approved` |
+| `contracts/relay_protocol/` | Exemem Relay v1 HTTP routes, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules | `exemem-relay.openapi.json` | **Full (negotiated):** additions-only under `/relay/v1/` (`oasdiff breaking` + semantic `REVISION` bump, ignoring doc-only edits). | `relay-contract-break-approved` |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `exemem-relay.openapi.json` via feature `schema` | Governed by the same relay contract gate. | `relay-contract-break-approved` |
 | `contracts/exemem_cloud_api/` | Non-relay Exemem cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, and signed static list, rank, and node release documents | `exemem-cloud.openapi.json` | **Backward (deployed CLI skew):** blocking `oasdiff breaking` + tracked changelog (use expand-and-contract on Exemem before retiring fields). | `exemem-cloud-api-break-approved` |
 | `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 19 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` | **Full within Format 16 (upgrade + rollback):** blocking constant/list/schema diff (`disk_format_breaking.py`, including `format`, `required_files`/`retired_prefixes`, and rollback hazards on `deny_unknown_fields`). | `disk-format-break-approved` |
@@ -23,7 +23,7 @@ normative wire or disk specification.
 1. **Zero shadow types:** runtime crates serialize/deserialize the structs and constants defined here directly.
 2. **Expand-and-contract:** add new fields/routes alongside old ones, adopt across the compatibility floor (`MIN_SUPPORTED_*` / pinned nightly), mark deprecated, and retire into permanent `retired_*` tombstones.
 3. **Break-glass workflow:** applying a `*-break-approved` label on a PR and re-running `contracts` queries PR labels live via GitHub API (no dummy commit needed); post-merge `main` pushes inherit the merged PR's labels so releases stay green.
-4. **CLI `--json` scope:** `contracts/lastdb_api/` defines the Unix-socket HTTP API contract; general CLI `--json` formatting is outside this OpenAPI snapshot unless explicitly promoted.
+4. **CLI `--json` scope:** `contracts/lastdb_api/` defines the Unix-socket HTTP API contract plus three explicitly modeled CLI `--json` shapes (`CliStatusJson`, `CliOpsJson`, `CliOpsSinceJson`, with `CliOpsJson` also snapshotted via `GET /api/ops`); other CLI `--json` outputs are outside the OpenAPI snapshots unless promoted.
 
 ## Synchronizing Snapshots & SDK Bindings
 
@@ -39,10 +39,10 @@ python3 scripts/ci/sync_contracts.py --local
 
 ## Purity Rules
 
-Every library crate under `contracts/` is checked by `scripts/lints/contracts_purity.py` (invoked by `source_lints.py`) and crate-local `clippy.toml` (`-D clippy::disallowed_methods -D clippy::disallowed_types`, plus `--features schema` Clippy in CI):
+Every library crate under `contracts/` is checked by `scripts/lints/contracts_purity.py` (invoked by `source_lints.py`) and crate-local `clippy.toml` (`-D clippy::disallowed_methods -D clippy::disallowed_types`, plus `--features schema` and `relay_protocol --features schema,presigned` Clippy in CI):
 - Per-crate dependency allowlist (no `dev-dependencies`, `build-dependencies`, `build.rs`, or renamed runtime crates).
 - No filesystem, network, process, thread, clock, environment, randomness, or global static calls.
-- `schemars` must stay `optional = true` and off in `[features].default`.
+- `schemars` (feature `schema`) and `url` (feature `presigned` on `relay_protocol`) must stay `optional = true` and off in `[features].default`.
 
 ## Downstream Submodule Note (`EdgeVector/exemem-infra`)
 

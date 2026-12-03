@@ -114,7 +114,7 @@ pub(in crate::exec) fn fail(error: &HostError) -> UdsResponse {
     )
 }
 
-fn ok(body: &Value) -> UdsResponse {
+fn ok<T: serde::Serialize>(body: &T) -> UdsResponse {
     json_ok(body)
 }
 

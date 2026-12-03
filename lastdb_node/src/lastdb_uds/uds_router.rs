@@ -20,8 +20,6 @@ pub use lastdb_api::version::API_VERSION;
 
 const SOCKET_TMP_SUFFIX: &str = ".tmp";
 const MAX_SOCKET_PATH_LEN: usize = 103;
-const CAPABILITIES_JSON: &str = lastdb_api::version::CAPABILITIES_JSON;
-const EXTENSIONS_JSON: &str = lastdb_api::version::EXTENSIONS_JSON;
 
 pub fn socket_path(home: &Path) -> PathBuf {
     home.join(SOCKET_FILE_NAME)
@@ -245,29 +243,58 @@ fn instance_id() -> &'static str {
     })
 }
 
-fn json_200(body: String) -> UdsResponse {
-    UdsResponse::new(200, "OK", body.into_bytes()).with_header("Content-Type", "application/json")
+fn capabilities_map() -> std::collections::BTreeMap<String, bool> {
+    lastdb_api::version::CAPABILITIES
+        .iter()
+        .map(|&name| (name.to_owned(), true))
+        .collect()
+}
+
+fn extensions_vec() -> Vec<String> {
+    lastdb_api::version::EXTENSIONS
+        .iter()
+        .map(|&name| name.to_owned())
+        .collect()
+}
+
+fn json_200<T: serde::Serialize>(body: &T) -> UdsResponse {
+    let bytes = serde_json::to_vec(body).unwrap_or_default();
+    UdsResponse::new(200, "OK", bytes).with_header("Content-Type", "application/json")
 }
 
 pub fn health_response(requires_recovery: bool) -> UdsResponse {
     if requires_recovery {
-        let body = br#"{"status":"error","error":"storage_requires_recovery"}"#.to_vec();
-        return UdsResponse::new(503, "Service Unavailable", body)
+        let reply = lastdb_api::HealthErrorReply {
+            status: "error".to_owned(),
+            error: "storage_requires_recovery".to_owned(),
+        };
+        let bytes = serde_json::to_vec(&reply).unwrap_or_default();
+        return UdsResponse::new(503, "Service Unavailable", bytes)
             .with_header("Content-Type", "application/json");
     }
-    json_200(format!("{{\"status\":\"ok\",\"api_version\":{API_VERSION},\"capabilities\":{CAPABILITIES_JSON},\"extensions\":{EXTENSIONS_JSON},\"instance_id\":\"{}\"}}", instance_id()))
+    json_200(&lastdb_api::HealthOkReply {
+        status: "ok".to_owned(),
+        api_version: API_VERSION,
+        capabilities: capabilities_map(),
+        extensions: extensions_vec(),
+        instance_id: instance_id().to_owned(),
+    })
 }
 
 pub fn version_response() -> UdsResponse {
-    let build = serde_json::Value::String(crate::version::build_version().into());
-    let (min_api, app_api, min_app, out, min_out) = (
-        crate::version::MIN_SUPPORTED_API_VERSION,
-        crate::version::APP_API_VERSION,
-        crate::version::MIN_SUPPORTED_APP_API_VERSION,
-        crate::version::CURRENT_OUTBOX_FORMAT_VERSION,
-        crate::version::MIN_SUPPORTED_OUTBOX_FORMAT_VERSION,
-    );
-    json_200(format!("{{\"ok\":true,\"api_version\":{API_VERSION},\"build\":{build},\"capabilities\":{CAPABILITIES_JSON},\"extensions\":{EXTENSIONS_JSON},\"instance_id\":\"{}\",\"min_supported_api_version\":{min_api},\"app_api_version\":{app_api},\"min_supported_app_api_version\":{min_app},\"current_outbox_format_version\":{out},\"min_supported_outbox_format_version\":{min_out}}}", instance_id()))
+    json_200(&lastdb_api::VersionReply {
+        ok: true,
+        api_version: API_VERSION,
+        build: crate::version::build_version().to_owned(),
+        capabilities: capabilities_map(),
+        extensions: extensions_vec(),
+        instance_id: instance_id().to_owned(),
+        min_supported_api_version: crate::version::MIN_SUPPORTED_API_VERSION,
+        app_api_version: crate::version::APP_API_VERSION,
+        min_supported_app_api_version: crate::version::MIN_SUPPORTED_APP_API_VERSION,
+        current_outbox_format_version: crate::version::CURRENT_OUTBOX_FORMAT_VERSION,
+        min_supported_outbox_format_version: crate::version::MIN_SUPPORTED_OUTBOX_FORMAT_VERSION,
+    })
 }
 
 pub fn method_not_allowed_response(allow: &str) -> UdsResponse {

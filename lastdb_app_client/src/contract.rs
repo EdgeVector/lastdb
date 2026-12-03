@@ -176,14 +176,19 @@ pub struct DatabasesSchema {
 pub struct DatabasesListItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<bool>,
+    pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub may: Option<DatabasesMay>,
+    pub name: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publish: Option<DatabasesPublish>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
+    pub state: String,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }

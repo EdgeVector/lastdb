@@ -2,7 +2,7 @@
 
 use std::io::ErrorKind;
 
-use relay_protocol::LogReadRequest;
+use relay_protocol::{error_fields, LogReadRequest};
 use serde_json::Value;
 use tokio::fs;
 
@@ -19,17 +19,17 @@ impl Store {
         from_seq: u64,
         limit: usize,
     ) -> ApiResult<(Vec<Value>, Option<String>)> {
-        require_hex64(device_id, "entries.device_id")?;
+        require_hex64(device_id, error_fields::ENTRIES_DEVICE_ID)?;
         let limit = limit.clamp(1, MAX_BATCH);
         let mut seq = from_seq.max(1);
         if seq <= self.heads.floor(database_id, node_key, device_id) {
-            return Err(ApiError::trimmed("from_seq"));
+            return Err(ApiError::trimmed(error_fields::FROM_SEQ));
         }
         let entries = self
             .read_stream(database_id, node_key, device_id, &mut seq, limit)
             .await?;
         if entries.is_empty() && seq <= self.heads.floor(database_id, node_key, device_id) {
-            return Err(ApiError::trimmed("from_seq"));
+            return Err(ApiError::trimmed(error_fields::FROM_SEQ));
         }
         let cursor = if entries.len() == limit {
             Some(format!("d:{node_key}:{device_id}:{seq}"))
@@ -80,13 +80,13 @@ impl Store {
                         Ok(bytes) => (key, bytes),
                         // A trim removed it after the listing.
                         Err(err) if err.kind() == ErrorKind::NotFound => break,
-                        Err(_) => return Err(ApiError::unavailable("data_dir")),
+                        Err(_) => return Err(ApiError::unavailable(error_fields::DATA_DIR)),
                     }
                 }
-                Err(_) => return Err(ApiError::unavailable("data_dir")),
+                Err(_) => return Err(ApiError::unavailable(error_fields::DATA_DIR)),
             };
-            let item: Value =
-                serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid("entries"))?;
+            let item: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
             let (first, last) = crate::segment::covers(key, &item)?;
             if first > *seq {
                 break;
@@ -109,9 +109,9 @@ impl Store {
         from_seq: u64,
         limit: usize,
     ) -> ApiResult<(Vec<Value>, Option<String>)> {
-        require_hex64(writer_key, "writer_key")?;
+        require_hex64(writer_key, error_fields::WRITER_KEY)?;
         if let Some(device) = from_device {
-            require_hex64(device, "cursor")?;
+            require_hex64(device, error_fields::CURSOR)?;
         }
         let limit = limit.clamp(1, MAX_BATCH);
         let devices = self.list_devices(database_id, writer_key).await?;
@@ -144,18 +144,18 @@ impl Store {
         let mut rd = match fs::read_dir(&dir).await {
             Ok(rd) => rd,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(_) => return Err(ApiError::unavailable("data_dir")),
+            Err(_) => return Err(ApiError::unavailable(error_fields::DATA_DIR)),
         };
         let mut devices = Vec::new();
         while let Some(ent) = rd
             .next_entry()
             .await
-            .map_err(|_| ApiError::unavailable("data_dir"))?
+            .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?
         {
             if !ent
                 .file_type()
                 .await
-                .map_err(|_| ApiError::unavailable("data_dir"))?
+                .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?
                 .is_dir()
             {
                 continue;
@@ -177,13 +177,13 @@ pub(crate) async fn stored_keys(dir: &std::path::Path, min: u64) -> ApiResult<Ve
     let mut rd = match fs::read_dir(dir).await {
         Ok(rd) => rd,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err(ApiError::unavailable("data_dir")),
+        Err(_) => return Err(ApiError::unavailable(error_fields::DATA_DIR)),
     };
     let mut keys = Vec::new();
     while let Some(ent) = rd
         .next_entry()
         .await
-        .map_err(|_| ApiError::unavailable("data_dir"))?
+        .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?
     {
         let key = ent
             .file_name()
@@ -219,22 +219,22 @@ pub(crate) fn read_position(req: &LogReadRequest) -> ApiResult<ReadPosition> {
             || cursor.len() > relay_protocol::CURSOR_MAX_LEN
             || req.from_seq.is_some()
         {
-            return Err(ApiError::invalid("cursor"));
+            return Err(ApiError::invalid(error_fields::CURSOR));
         }
         let parsed = parse_cursor(cursor)?;
         if parsed.single_device == Some(false) && req.device_id.is_some() {
-            return Err(ApiError::invalid("cursor"));
+            return Err(ApiError::invalid(error_fields::CURSOR));
         }
         if let Some(req_writer) = req.writer_key.as_deref() {
-            require_hex64(req_writer, "writer_key")?;
+            require_hex64(req_writer, error_fields::WRITER_KEY)?;
             if req_writer != parsed.writer_key {
-                return Err(ApiError::invalid("cursor"));
+                return Err(ApiError::invalid(error_fields::CURSOR));
             }
         }
         if let Some(req_device) = req.device_id.as_deref() {
-            require_hex64(req_device, "device_id")?;
+            require_hex64(req_device, error_fields::DEVICE_ID)?;
             if req_device != parsed.device_id {
-                return Err(ApiError::invalid("cursor"));
+                return Err(ApiError::invalid(error_fields::CURSOR));
             }
         }
         let is_single = parsed.single_device.unwrap_or(req.device_id.is_some());
@@ -253,16 +253,16 @@ pub(crate) fn read_position(req: &LogReadRequest) -> ApiResult<ReadPosition> {
         };
     }
     if req.from_seq == Some(0) {
-        return Err(ApiError::invalid("from_seq"));
+        return Err(ApiError::invalid(error_fields::FROM_SEQ));
     }
     let writer_key = req
         .writer_key
         .clone()
-        .ok_or_else(|| ApiError::invalid("writer_key"))?;
-    require_hex64(&writer_key, "writer_key")?;
+        .ok_or_else(|| ApiError::invalid(error_fields::WRITER_KEY))?;
+    require_hex64(&writer_key, error_fields::WRITER_KEY)?;
     let from_seq = req.from_seq.unwrap_or(1);
     if let Some(device_id) = req.device_id.as_deref() {
-        require_hex64(device_id, "device_id")?;
+        require_hex64(device_id, error_fields::DEVICE_ID)?;
         Ok(ReadPosition::Device {
             writer_key,
             device_id: device_id.to_owned(),
@@ -295,14 +295,16 @@ fn parse_cursor(cursor: &str) -> ApiResult<ParsedCursor> {
     };
     let parts: Vec<&str> = rest.splitn(3, ':').collect();
     if parts.len() != 3 {
-        return Err(ApiError::invalid("cursor"));
+        return Err(ApiError::invalid(error_fields::CURSOR));
     }
-    let from_seq: u64 = parts[2].parse().map_err(|_| ApiError::invalid("cursor"))?;
+    let from_seq: u64 = parts[2]
+        .parse()
+        .map_err(|_| ApiError::invalid(error_fields::CURSOR))?;
     if from_seq < 1 {
-        return Err(ApiError::invalid("cursor"));
+        return Err(ApiError::invalid(error_fields::CURSOR));
     }
-    require_hex64(parts[0], "cursor")?;
-    require_hex64(parts[1], "cursor")?;
+    require_hex64(parts[0], error_fields::CURSOR)?;
+    require_hex64(parts[1], error_fields::CURSOR)?;
     Ok(ParsedCursor {
         single_device,
         writer_key: parts[0].to_owned(),

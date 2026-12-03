@@ -8,13 +8,13 @@ use std::sync::Arc;
 use fold_db::access::AccessContext;
 use lastdb_api::limits::headers::X_LASTDB_APP;
 use lastdb_api::{
-    AppRegisterAccess, AppRegisterNameList, AppRegisterRequest, AppUnregisterRequest,
+    AppRegisterAccess, AppRegisterNameList, AppRegisterReply, AppRegisterRequest,
+    AppUnregisterReply, AppUnregisterRequest,
 };
-use serde_json::json;
 
 use super::app_api;
 use super::app_bindings::AppBinding;
-use super::reply::{render, HostError};
+use super::reply::{json_ok, render, HostError};
 use crate::host::app_grants::{AppGrant, RegisterError, SchemaGrant};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
@@ -93,9 +93,16 @@ pub(in crate::exec) fn register_route(
                 data_dir,
             ))
             .map_err(|error| register_error(&error))?;
-        Ok(json!({ "app": app }))
+        Ok(AppRegisterReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            app,
+        })
     })();
-    render(result, ctx)
+    match result {
+        Ok(reply) => json_ok(&reply),
+        Err(err) => render(Err(err), ctx),
+    }
 }
 
 fn register_error(error: &RegisterError) -> HostError {
@@ -134,9 +141,17 @@ pub(in crate::exec) fn unregister_route(
             .app_grants
             .unregister(&body.app)
             .map_err(|error| register_error(&error))?;
-        Ok(json!({ "app": body.app, "removed": removed }))
+        Ok(AppUnregisterReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            app: body.app,
+            removed,
+        })
     })();
-    render(result, ctx)
+    match result {
+        Ok(reply) => json_ok(&reply),
+        Err(err) => render(Err(err), ctx),
+    }
 }
 
 /// Serve one request on the app socket.

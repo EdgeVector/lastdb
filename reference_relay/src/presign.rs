@@ -6,6 +6,8 @@ use base64::Engine as _;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use relay_protocol::error_fields;
+
 use crate::error::{ApiError, ApiResult};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -154,14 +156,14 @@ fn verify_target(
     now_ms: u64,
 ) -> ApiResult<()> {
     if now_ms > expires_at_ms {
-        return Err(ApiError::unauthorized("expires_at_ms"));
+        return Err(ApiError::unauthorized(error_fields::EXPIRES_AT_MS));
     }
     let raw = URL_SAFE_NO_PAD
         .decode(sig.as_bytes())
-        .map_err(|_| ApiError::unauthorized("signature"))?;
+        .map_err(|_| ApiError::unauthorized(error_fields::SIGNATURE))?;
     let mac = build_mac(secret, target, expires_at_ms);
     mac.verify_slice(&raw)
-        .map_err(|_| ApiError::unauthorized("signature"))
+        .map_err(|_| ApiError::unauthorized(error_fields::SIGNATURE))
 }
 
 fn sign(secret: &[u8], target: SignedTarget<'_>, expires_at_ms: u64) -> String {
@@ -205,12 +207,14 @@ fn fill_os(buf: &mut [u8]) -> Result<(), ()> {
 /// Decode a stored hex secret.
 pub(crate) fn secret_from_hex(hex: &str) -> ApiResult<Vec<u8>> {
     if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(ApiError::invalid("presign.secret"));
+        return Err(ApiError::invalid(error_fields::PRESIGN_SECRET));
     }
     let mut out = Vec::with_capacity(32);
     for chunk in hex.as_bytes().chunks(2) {
-        let hi = from_hex(chunk[0]).ok_or_else(|| ApiError::invalid("presign.secret"))?;
-        let lo = from_hex(chunk[1]).ok_or_else(|| ApiError::invalid("presign.secret"))?;
+        let hi =
+            from_hex(chunk[0]).ok_or_else(|| ApiError::invalid(error_fields::PRESIGN_SECRET))?;
+        let lo =
+            from_hex(chunk[1]).ok_or_else(|| ApiError::invalid(error_fields::PRESIGN_SECRET))?;
         out.push((hi << 4) | lo);
     }
     Ok(out)

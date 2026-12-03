@@ -458,8 +458,8 @@ the entry is appended).
   `{ "writer_key"?, "device_id", "writer_seq", "entry_hash", "order" }` (`writer_key` omitted
   for the publisher's own streams, present for member streams in a shared database): the last
   entry of each stream that the snapshot holds, its hash, and its order value (`lamport`).
-- **Signed bytes:** defined canonically in `contracts/mutation_log` (`encode::snapshot_signed_bytes`).
-  All integers big-endian; `entry_hash = SHA-256(signed_bytes ‖ signature_raw_64)` as for every kind.
+- **Signed bytes:** defined canonically in `contracts/mutation_log` (`encode::signed_bytes`,
+  internal `encode_snapshot`). All integers big-endian; `entry_hash = SHA-256(signed_bytes ‖ signature_raw_64)` as for every kind.
 - **Order value:** the normal rule, and above every `order` in `through`. A
   personal snapshot entry cites only the birth in `seen_heads`.
 - **The manifest** is `relay_protocol::SnapshotManifest`, JSON `{ "version"?: 1, "upload_id":
@@ -488,7 +488,10 @@ decodes entries refuses it (`log.append` answers 400 for the batch). A relay
 refuses a member's `data` entry with `stream = direct` and a member's `bundle`
 entry (403 `forbidden`). A node takes direct entries and bundles from the
 publisher only, and counts a member's change only once the publisher
-incorporates its proposal.
+incorporates its proposal. (Note: `SignedEntry::Bundle` remains in
+`contracts/mutation_log` for wire-decoding compatibility, while current nodes
+upload native `snapshot` entries and `relay_protocol` log segments rather than
+emitting `bundle` entries.)
 
 ### `blob.put` / `blob.get`
 

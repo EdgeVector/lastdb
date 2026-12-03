@@ -11,7 +11,7 @@ use tokio::fs;
 use crate::error::{ApiError, ApiResult};
 use crate::heads::{self, Heads};
 
-pub(crate) use relay_protocol::{is_hex64, MAX_BATCH};
+pub(crate) use relay_protocol::{error_fields, is_hex64, MAX_BATCH};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -27,7 +27,7 @@ impl Store {
         for sub in ["logs", "blobs", "staging"] {
             fs::create_dir_all(root.join(sub))
                 .await
-                .map_err(|_| ApiError::unavailable("data_dir"))?;
+                .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
         }
         let heads = Heads::scan(&root.join("logs")).await?;
         Ok(Self { root, heads })
@@ -54,10 +54,10 @@ impl Store {
         entries: &[Value],
     ) -> ApiResult<(u32, bool)> {
         if entries.is_empty() {
-            return Err(ApiError::invalid("entries"));
+            return Err(ApiError::invalid(error_fields::ENTRIES));
         }
         if entries.len() > MAX_BATCH {
-            return Err(ApiError::batch_too_large("entries"));
+            return Err(ApiError::batch_too_large(error_fields::ENTRIES));
         }
         let prepared = self.prepare_batch(database_id, entries).await?;
         let mut stored = 0u32;
@@ -85,7 +85,7 @@ impl Store {
         for entry in entries {
             let meta = EntryKey::from_value(entry)?;
             if meta.database_id != database_id {
-                return Err(ApiError::invalid("entries.database_id"));
+                return Err(ApiError::invalid(error_fields::ENTRIES_DATABASE_ID));
             }
             let hash = heads::hash_of(entry)?;
             let stream_key = (
@@ -95,7 +95,7 @@ impl Store {
             );
             if let Some(prev) = seen.get(&stream_key) {
                 if *prev != entry {
-                    return Err(ApiError::conflict("entries.writer_seq"));
+                    return Err(ApiError::conflict(error_fields::ENTRIES_WRITER_SEQ));
                 }
                 out.push(PreparedEntry::BatchDuplicate);
                 continue;
@@ -116,14 +116,14 @@ impl Store {
         let path = self.entry_path(meta);
         match fs::read(&path).await {
             Ok(raw) => {
-                let existing: Value =
-                    serde_json::from_slice(&raw).map_err(|_| ApiError::invalid("entries"))?;
+                let existing: Value = serde_json::from_slice(&raw)
+                    .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
                 // A segment that ends here holds the entry: a repeat, as on the Exemem relay.
                 if existing.get("segment").is_some() {
                     return Ok(PreparedEntry::BatchDuplicate);
                 }
                 if &existing != entry {
-                    return Err(ApiError::conflict("entries.writer_seq"));
+                    return Err(ApiError::conflict(error_fields::ENTRIES_WRITER_SEQ));
                 }
                 Ok(PreparedEntry::DiskDuplicate {
                     meta: meta.clone(),
@@ -141,7 +141,8 @@ impl Store {
                 if head.is_some_and(|head| head >= meta.writer_seq) {
                     return Ok(PreparedEntry::BatchDuplicate);
                 }
-                let bytes = serde_json::to_vec(entry).map_err(|_| ApiError::invalid("entries"))?;
+                let bytes = serde_json::to_vec(entry)
+                    .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
                 Ok(PreparedEntry::Write {
                     meta: meta.clone(),
                     hash: hash.to_owned(),
@@ -149,7 +150,7 @@ impl Store {
                     bytes,
                 })
             }
-            Err(_) => Err(ApiError::unavailable("data_dir")),
+            Err(_) => Err(ApiError::unavailable(error_fields::DATA_DIR)),
         }
     }
 
@@ -163,7 +164,7 @@ impl Store {
             return Ok(false);
         }
         if meta.writer_seq == floor && floor_hash.as_deref().is_some_and(|fh| fh != hash) {
-            return Err(ApiError::conflict("entries.writer_seq"));
+            return Err(ApiError::conflict(error_fields::ENTRIES_WRITER_SEQ));
         }
         Ok(true)
     }
@@ -190,7 +191,7 @@ impl Store {
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent)
                         .await
-                        .map_err(|_| ApiError::unavailable("data_dir"))?;
+                        .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
                 }
                 atomic_write(&path, &bytes).await?;
                 if self.check_floor_admission(&meta, &hash)? {
@@ -249,14 +250,14 @@ impl EntryKey {
         let database_id = str_field(entry, "database_id")?;
         let node_key = str_field(entry, "node_key")?;
         let device_id = str_field(entry, "device_id")?;
-        require_hex64(&database_id, "entries.database_id")?;
-        require_hex64(&node_key, "entries.node_key")?;
-        require_hex64(&device_id, "entries.device_id")?;
+        require_hex64(&database_id, error_fields::ENTRIES_DATABASE_ID)?;
+        require_hex64(&node_key, error_fields::ENTRIES_NODE_KEY)?;
+        require_hex64(&device_id, error_fields::ENTRIES_DEVICE_ID)?;
         let writer_seq = entry
             .get("writer_seq")
             .and_then(Value::as_u64)
             .filter(|&s| s >= 1)
-            .ok_or_else(|| ApiError::invalid("entries.writer_seq"))?;
+            .ok_or_else(|| ApiError::invalid(error_fields::ENTRIES_WRITER_SEQ))?;
         Ok(Self {
             database_id,
             node_key,
@@ -285,8 +286,8 @@ pub(crate) fn require_hex64(s: &str, field: &str) -> ApiResult<()> {
 pub(crate) async fn read_json(path: &Path) -> ApiResult<Value> {
     let bytes = fs::read(path)
         .await
-        .map_err(|_| ApiError::not_found("entries"))?;
-    serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid("entries"))
+        .map_err(|_| ApiError::not_found(error_fields::ENTRIES))?;
+    serde_json::from_slice(&bytes).map_err(|_| ApiError::invalid(error_fields::ENTRIES))
 }
 
 pub(crate) async fn atomic_write(path: &Path, bytes: &[u8]) -> ApiResult<()> {
@@ -295,11 +296,11 @@ pub(crate) async fn atomic_write(path: &Path, bytes: &[u8]) -> ApiResult<()> {
     let tmp = path.with_file_name(format!(".{name}.{id}.tmp"));
     if fs::write(&tmp, bytes).await.is_err() {
         let _ = fs::remove_file(&tmp).await;
-        return Err(ApiError::unavailable("data_dir"));
+        return Err(ApiError::unavailable(error_fields::DATA_DIR));
     }
     if fs::rename(&tmp, path).await.is_err() {
         let _ = fs::remove_file(&tmp).await;
-        return Err(ApiError::unavailable("data_dir"));
+        return Err(ApiError::unavailable(error_fields::DATA_DIR));
     }
     Ok(())
 }

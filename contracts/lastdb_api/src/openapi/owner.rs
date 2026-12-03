@@ -35,6 +35,7 @@ struct OwnerApiContract {
     ops_reply: crate::CliOpsJson,
     admin_shed_reply: crate::AdminShedReply,
     envelope_ok: crate::EnvelopeOkReply,
+    cloud_wake: crate::CloudWakeReply,
     db_schemas_reply: crate::DbSchemasReply,
     db_flush_reply: crate::DbFlushReply,
     db_cleanup_req: crate::DbCleanupRequest,

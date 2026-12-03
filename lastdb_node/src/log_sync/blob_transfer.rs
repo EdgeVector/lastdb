@@ -36,9 +36,10 @@ pub(super) const SIZE_REFUSED: &str = "the relay refused the blob size";
 
 /// True when `error` is the answer of a relay to a blob that is larger than it accepts.
 fn is_size_refusal(error: &CallError) -> bool {
-    error
-        .refusal(400)
-        .is_some_and(|answer| answer.code == ErrorCode::InvalidRequest && answer.field == "bytes")
+    error.refusal(400).is_some_and(|answer| {
+        answer.code == ErrorCode::InvalidRequest
+            && answer.field == relay_protocol::error_fields::BYTES
+    })
 }
 
 enum RawSource<'a> {

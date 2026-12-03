@@ -274,6 +274,16 @@ impl From<StorageError> for HostError {
     }
 }
 
+pub(in crate::exec) fn render_typed<T: Serialize>(
+    result: Result<T, HostError>,
+    ctx: &AccessContext,
+) -> UdsResponse {
+    match result {
+        Ok(reply) => json_ok(&reply),
+        Err(err) => render(Err(err), ctx),
+    }
+}
+
 pub(in crate::exec) fn render(
     result: Result<Value, HostError>,
     ctx: &AccessContext,

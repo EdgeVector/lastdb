@@ -35,6 +35,7 @@ mod log;
 mod manifest;
 #[cfg(feature = "schema")]
 pub mod openapi;
+#[cfg(feature = "presigned")]
 pub mod presigned;
 mod segment;
 mod validate;
@@ -62,7 +63,8 @@ pub const PROTOCOL: &str = "1";
 /// Revision 4 types `SignedEntry` in the generated OpenAPI document, tightens header patterns,
 /// and omits the never-sent `unknown` error sentinel from the schema.
 /// Revision 5 adds multi-writer database births and member publishing.
-pub const REVISION: u32 = 5;
+/// Revision 6 exposes `SnapshotManifest` and `SnapshotFileEntry` in the generated OpenAPI document.
+pub const REVISION: u32 = 6;
 
 /// The revision as a relay announces it and the OpenAPI document names it:
 /// `<PROTOCOL>.<REVISION>`, for example `1.1`.

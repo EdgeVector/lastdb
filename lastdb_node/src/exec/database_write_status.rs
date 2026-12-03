@@ -29,9 +29,11 @@ pub(super) async fn write_status(
         Err(error) => return render(Err(error), ctx),
     };
     match crate::log_sync::write_status(host, &target.id, &id).await {
-        Ok(status) => {
-            json_ok(&json!({"ok": true, "mutation_id": body.mutation_id, "status": status}))
-        }
+        Ok(status) => json_ok(&lastdb_api::DatabasesStatusReply {
+            ok: lastdb_api::tags::ConstTrue,
+            mutation_id: body.mutation_id,
+            status: status.to_owned(),
+        }),
         Err(_) => error_response(503, "write status is unavailable", ctx),
     }
 }

@@ -3,12 +3,21 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Minimal owner-socket envelope reply (`POST /api/cloud/wake`).
+/// Minimal owner-socket envelope reply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EnvelopeOkReply {
     pub ok: bool,
     pub user_hash: String,
+}
+
+/// `POST /api/cloud/wake` reply body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CloudWakeReply {
+    pub ok: bool,
+    pub user_hash: String,
+    pub restarting: bool,
 }
 
 /// Build metadata block inside [`NodeStatusBody`].
@@ -58,7 +67,7 @@ pub struct StatusReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ShedOutcome {
     pub target_met: bool,
-    pub records_purged: usize,
+    pub records_purged: u64,
     pub error: Option<String>,
 }
 

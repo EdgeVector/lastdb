@@ -6,8 +6,11 @@
 use std::sync::Arc;
 
 use fold_db::fold_db_core::FoldDB;
+use lastdb_api::{
+    AnyRole, DatabasesBootstrapRelayReply, DatabasesGrantMember, DatabasesGrantsReply,
+    DatabasesHead, DatabasesHeadsReply, DatabasesRelaysReply, DatabasesReply,
+};
 use mutation_log::{GrantBook, Grantee, NewestGrant};
-use serde_json::{json, Value};
 
 use super::chain_error::{require_enrolled, ChainError};
 use super::personal::cited;
@@ -24,6 +27,15 @@ pub(crate) enum View {
     Relays,
     /// The first signed relay URL.
     BootstrapRelay,
+}
+
+/// Convert a signed-log [`mutation_log::Role`] to the canonical [`lastdb_api::Role`].
+pub(crate) fn api_role(role: mutation_log::Role) -> lastdb_api::Role {
+    match role {
+        mutation_log::Role::Read => lastdb_api::Role::Read,
+        mutation_log::Role::Submit => lastdb_api::Role::Submit,
+        mutation_log::Role::Write => lastdb_api::Role::Write,
+    }
 }
 
 /// The id of the database `selector` names: any database of this node.
@@ -48,29 +60,37 @@ fn store_of(host: &Host, selector: &str) -> Result<(String, Arc<FoldDB>), ChainE
 }
 
 /// The answer of `view` for the database `selector` names.
-pub(crate) async fn read(host: &Host, selector: &str, view: View) -> Result<Value, ChainError> {
+pub(crate) async fn read(
+    host: &Host,
+    selector: &str,
+    view: View,
+    user_hash: String,
+) -> Result<DatabasesReply, ChainError> {
     let (id, store) = store_of(host, selector)?;
     match view {
         View::Grants => {
             let book = cited::grant_book(&store)
                 .await
                 .map_err(|_| ChainError::Unconfirmed)?;
-            Ok(grants(&id, &book))
+            Ok(DatabasesReply::Grants(grants(id, &book, user_hash)))
         }
         View::Heads => {
-            let heads: Vec<Value> = cited::heads(&store)
+            let heads: Vec<DatabasesHead> = cited::heads(&store)
                 .await
                 .map_err(|_| ChainError::Unconfirmed)?
                 .iter()
-                .map(|head| {
-                    json!({
-                        "deviceId": head.device_id.to_string(),
-                        "writerSeq": head.writer_seq,
-                        "entryHash": head.entry_hash.to_hex(),
-                    })
+                .map(|head| DatabasesHead {
+                    device_id: head.device_id.to_string(),
+                    writer_seq: head.writer_seq,
+                    entry_hash: head.entry_hash.to_hex(),
                 })
                 .collect();
-            Ok(json!({ "databaseId": id, "heads": heads }))
+            Ok(DatabasesReply::Heads(DatabasesHeadsReply {
+                ok: true,
+                user_hash,
+                database_id: id,
+                heads,
+            }))
         }
         View::Relays | View::BootstrapRelay => {
             let urls: Vec<String> = cited::relays(&store)
@@ -80,12 +100,24 @@ pub(crate) async fn read(host: &Host, selector: &str, view: View) -> Result<Valu
                 .map(|relay| relay.url)
                 .collect();
             if matches!(view, View::Relays) {
-                return Ok(json!({ "databaseId": id, "urls": urls }));
+                return Ok(DatabasesReply::Relays(DatabasesRelaysReply {
+                    ok: true,
+                    user_hash,
+                    database_id: id,
+                    urls,
+                }));
             }
-            let url = urls.first().ok_or(ChainError::NotFound(
+            let url = urls.into_iter().next().ok_or(ChainError::NotFound(
                 "no signed relays entry is held for this database",
             ))?;
-            Ok(json!({ "databaseId": id, "url": url }))
+            Ok(DatabasesReply::BootstrapRelay(
+                DatabasesBootstrapRelayReply {
+                    ok: true,
+                    user_hash,
+                    database_id: id,
+                    url,
+                },
+            ))
         }
     }
 }
@@ -95,45 +127,56 @@ pub(crate) async fn read(host: &Host, selector: &str, view: View) -> Result<Valu
 /// latest end among its grants of that role or stronger, plus `period_ms` and
 /// `renew_until_ms` from its newest grant. A grant's fields carry the names the
 /// signed entry and the grant call give them.
-fn grants(id: &str, book: &GrantBook) -> Value {
+fn grants(database_id: String, book: &GrantBook, user_hash: String) -> DatabasesGrantsReply {
     let now = crate::log_sync::chain_grant::now_ms();
     let folded = book.state();
     let newest = book.newest();
-    let members: Vec<Value> = folded
+    let members: Vec<DatabasesGrantMember> = folded
         .members_at(now)
         .map(|(key, role)| {
-            let mut member = json!({ "nodeKey": key.to_hex(), "role": role });
-            if let Some(end) = folded.end_of(&key, role) {
-                member["until_ms"] = json!(end);
+            let (period_ms, renew_until_ms) = renewal_fields(&newest, Grantee::Member(key));
+            DatabasesGrantMember {
+                node_key: key.to_hex(),
+                role: api_role(role),
+                until_ms: folded.end_of(&key, role).unwrap_or(0),
+                period_ms,
+                renew_until_ms,
             }
-            renewal_fields(&mut member, &newest, Grantee::Member(key));
-            member
         })
         .collect();
-    let mut out = json!({ "databaseId": id, "members": members });
-    if let Some(role) = folded.any_role_at(now) {
-        out["any"] = json!(role);
-        out["any_until_ms"] = json!(folded.any_end());
-        if let Some(grant) = newest.iter().find(|n| n.body.grantee == Grantee::Any) {
-            out["any_period_ms"] = json!(grant.period_ms());
-            if let Some(renew) = grant.body.renew_until_ms {
-                out["any_renew_until_ms"] = json!(renew);
-            }
-        }
+    let (any, any_until_ms, any_period_ms, any_renew_until_ms) =
+        if folded.any_role_at(now).is_some() {
+            let (period_ms, renew_until_ms) = renewal_fields(&newest, Grantee::Any);
+            (
+                Some(AnyRole::Read),
+                folded.any_end(),
+                period_ms,
+                renew_until_ms,
+            )
+        } else {
+            (None, None, None, None)
+        };
+    let tip = book.latest();
+    DatabasesGrantsReply {
+        ok: true,
+        user_hash,
+        database_id,
+        members,
+        any,
+        any_until_ms,
+        any_period_ms,
+        any_renew_until_ms,
+        entry_hash: tip.map(|tip| tip.entry_hash.to_hex()),
+        writer_seq: tip.map(|tip| tip.writer_seq),
     }
-    if let Some(tip) = book.latest() {
-        out["entryHash"] = json!(tip.entry_hash.to_hex());
-        out["writerSeq"] = json!(tip.writer_seq);
-    }
-    out
 }
 
 /// `period_ms` and `renew_until_ms` of `grantee`'s newest grant.
-fn renewal_fields(member: &mut Value, newest: &[NewestGrant], grantee: Grantee) {
-    if let Some(grant) = newest.iter().find(|grant| grant.body.grantee == grantee) {
-        member["period_ms"] = json!(grant.period_ms());
-        if let Some(renew) = grant.body.renew_until_ms {
-            member["renew_until_ms"] = json!(renew);
-        }
-    }
+fn renewal_fields(newest: &[NewestGrant], grantee: Grantee) -> (Option<u64>, Option<u64>) {
+    newest
+        .iter()
+        .find(|grant| grant.body.grantee == grantee)
+        .map_or((None, None), |grant| {
+            (Some(grant.period_ms()), grant.body.renew_until_ms)
+        })
 }

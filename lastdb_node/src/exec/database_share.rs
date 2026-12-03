@@ -6,6 +6,7 @@ use super::*;
 use crate::host::databases::Database;
 use crate::lastdb_uds::uds_router::method_not_allowed_response;
 use crate::log_sync::CloudState;
+use serde_json::json;
 use std::path::Path;
 
 const NO_ACCOUNT: &str = "this node has no cloud account";
@@ -92,7 +93,12 @@ fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database)
         return error_response(403, MAY_NOT_SHARE, ctx);
     }
     match crate::share_link::issue(host, database) {
-        Ok(token) => render(Ok(json!({ "databaseId": id, "link": token })), ctx),
+        Ok(token) => json_ok(&lastdb_api::DatabasesShareLinkReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            database_id: id.to_owned(),
+            link: token,
+        }),
         Err(error) => link_error(host, &error, ctx),
     }
 }

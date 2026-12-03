@@ -92,6 +92,17 @@ pub struct DatabasesMay {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
 pub struct DatabasesListItem {
+    /// 64 lowercase hex database identifier.
+    pub id: String,
+    /// Human-readable database name, or null when unnamed.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub name: Option<String>,
+    /// Lifecycle state (`"ready"` or `"restoring"`).
+    pub state: String,
+    /// 64 lowercase hex publisher node key on received databases; omitted on owned databases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub publisher: Option<String>,
     /// True for the one database a call reaches when it names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]

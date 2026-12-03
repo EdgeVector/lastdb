@@ -113,6 +113,10 @@ def _diff_nested_defs(base: dict, head: dict, prefix: str, breaking: list[str], 
                 diff_schema_node(b_defs[name], h_defs[name], path, breaking, additive)
 
 
+def _fmt_field(obj: dict, key: str) -> str:
+    return repr(obj[key]) if key in obj else "<absent>"
+
+
 def diff_schema_node(base, head, prefix: str, breaking: list[str], additive: list[str]) -> None:
     if not isinstance(base, dict) or not isinstance(head, dict):
         if base != head:
@@ -120,7 +124,7 @@ def diff_schema_node(base, head, prefix: str, breaking: list[str], additive: lis
         return
 
     if ("$ref" in base or "$ref" in head) and base.get("$ref") != head.get("$ref"):
-        breaking.append(f"{prefix}.$ref: changed ({base.get('$ref')!r} -> {head.get('$ref')!r})")
+        breaking.append(f"{prefix}.$ref: changed ({_fmt_field(base, '$ref')} -> {_fmt_field(head, '$ref')})")
         return
 
     b_types, h_types = _as_type_set(base.get("type")), _as_type_set(head.get("type"))
@@ -128,10 +132,10 @@ def diff_schema_node(base, head, prefix: str, breaking: list[str], additive: lis
         if b_types is not None and h_types is not None and b_types < h_types:
             additive.append(f"{prefix}.type: widened ({sorted(b_types)} -> {sorted(h_types)})")
         else:
-            breaking.append(f"{prefix}.type: changed ({base.get('type')!r} -> {head.get('type')!r})")
+            breaking.append(f"{prefix}.type: changed ({_fmt_field(base, 'type')} -> {_fmt_field(head, 'type')})")
 
     if ("format" in base or "format" in head) and base.get("format") != head.get("format"):
-        breaking.append(f"{prefix}.format: changed ({base.get('format')!r} -> {head.get('format')!r})")
+        breaking.append(f"{prefix}.format: changed ({_fmt_field(base, 'format')} -> {_fmt_field(head, 'format')})")
 
     b_req, h_req = set(base.get("required") or []), set(head.get("required") or [])
     for field in sorted(h_req - b_req):
@@ -152,10 +156,10 @@ def diff_schema_node(base, head, prefix: str, breaking: list[str], additive: lis
                 if item not in b_enum:
                     additive.append(f"{prefix}.enum: added value {item!r}")
         elif b_enum != h_enum:
-            breaking.append(f"{prefix}.enum: changed ({b_enum!r} -> {h_enum!r})")
+            breaking.append(f"{prefix}.enum: changed ({_fmt_field(base, 'enum')} -> {_fmt_field(head, 'enum')})")
 
     if ("const" in base) != ("const" in head) or base.get("const") != head.get("const"):
-        breaking.append(f"{prefix}.const: changed ({base.get('const')!r} -> {head.get('const')!r})")
+        breaking.append(f"{prefix}.const: changed ({_fmt_field(base, 'const')} -> {_fmt_field(head, 'const')})")
 
     _diff_properties(base, head, prefix, breaking, additive)
     if "items" in base or "items" in head:
@@ -187,7 +191,7 @@ def diff_schema_node(base, head, prefix: str, breaking: list[str], additive: lis
     }
     for key in sorted((set(base) | set(head)) - handled):
         if (key in base) != (key in head) or base.get(key) != head.get(key):
-            breaking.append(f"{prefix}.{key}: changed ({base.get(key)!r} -> {head.get(key)!r})")
+            breaking.append(f"{prefix}.{key}: changed ({_fmt_field(base, key)} -> {_fmt_field(head, key)})")
 
 
 def _branch_key(branch) -> tuple | None:

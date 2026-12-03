@@ -121,7 +121,7 @@ pub(crate) async fn blob_drop(
                     .all(|(at, _, _)| at.writer_or(&writer) != key || at.device_id != *device)
         });
     if unnamed {
-        return Err(ApiError::heads_moved("heads"));
+        return Err(ApiError::heads_moved(error_fields::HEADS));
     }
     let snapshot = snapshot_entry(
         &state.store,
@@ -133,9 +133,9 @@ pub(crate) async fn blob_drop(
         &writer,
     )
     .await
-    .map_err(|_| ApiError::invalid("snapshot"))?;
+    .map_err(|_| ApiError::invalid(error_fields::SNAPSHOT))?;
     if req.sha256.contains(&snapshot.manifest_sha256.to_hex()) {
-        return Err(ApiError::invalid("sha256"));
+        return Err(ApiError::invalid(error_fields::SHA256));
     }
     for (at, field, token) in tokens {
         if read(at) != Some(token) {
@@ -165,13 +165,13 @@ impl Store {
         let mut rd = match fs::read_dir(self.root.join("blobs").join(database_id)).await {
             Ok(rd) => rd,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(_) => return Err(ApiError::unavailable("data_dir")),
+            Err(_) => return Err(ApiError::unavailable(error_fields::DATA_DIR)),
         };
         let mut found = Vec::new();
         while let Some(ent) = rd
             .next_entry()
             .await
-            .map_err(|_| ApiError::unavailable("data_dir"))?
+            .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?
         {
             let name = ent.file_name().to_string_lossy().into_owned();
             if !is_hex64(&name) {
@@ -204,7 +204,7 @@ impl Store {
         let bytes = fs::metadata(&object).await.map_or(0, |meta| meta.len());
         fs::remove_file(&marker)
             .await
-            .map_err(|_| ApiError::unavailable("data_dir"))?;
+            .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
         self.clear_pending(database_id, sha256).await;
         if !self.owned_elsewhere(sha256).await {
             // The blob is no longer owned, so it is no longer counted, whatever the delete says.

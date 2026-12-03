@@ -147,7 +147,7 @@ pub(crate) fn note_pending(database_id: &str, replica: &FoldDB) {
     publish_state::note_pending(database_id, status.head.saturating_sub(status.acked));
 }
 
-pub(crate) fn publish_row(database_id: &str, signed_log: bool) -> serde_json::Value {
+pub(crate) fn publish_row(database_id: &str, signed_log: bool) -> lastdb_api::DatabasesPublish {
     publish_state::row(database_id, signed_log)
 }
 

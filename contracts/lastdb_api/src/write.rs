@@ -189,7 +189,7 @@ pub enum WriteItem {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WriteRequest {
-    #[cfg_attr(feature = "schema", schemars(extend("minItems" = 1)))]
+    #[cfg_attr(feature = "schema", schemars(extend("minItems" = 1, "maxItems" = 1024)))]
     pub mutations: Vec<WriteItem>,
 }
 

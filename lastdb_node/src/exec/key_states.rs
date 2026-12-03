@@ -34,11 +34,15 @@ pub(super) fn attach(host: &Host, mut rows: Vec<Value>) -> Vec<Value> {
 }
 
 /// `key_states` of one schema, from its report row. Empty for a schema with no alternate key.
-pub(super) fn of_schema(host: &Host, row: &Value) -> Value {
+pub(super) fn of_schema(host: &Host, row: &Value) -> std::collections::BTreeMap<String, Value> {
     let name = row.get("name").and_then(Value::as_str);
     let states = host.records().ok().and_then(|store| {
         let schema = store.schema_manager().get_schema_metadata(name?).ok()??;
         Some(store.alternate_key_states(&schema))
     });
-    json!(states.unwrap_or_default())
+    states
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(k, v)| serde_json::to_value(v).ok().map(|v| (k, v)))
+        .collect()
 }
