@@ -448,7 +448,7 @@ jobs:
           fi
       - name: Refuse unapproved breaking disk format changes
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
           BREAK_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'disk-format-break-approved') }}
         run: |
           approved=()
