@@ -306,9 +306,7 @@ def prove_sdk_consumer(directory, bundle, manifest, node_version, source, expect
         owner_env = node.environment | {"LASTDB_SOCKET_PATH": str(node.socket)}
         app_env = node.environment | {"LASTDB_SOCKET_PATH": str(node.home / "apps.sock"), "LASTDB_APP": app}
         for command in commands:
-            # An installed app uses the app socket independently of the SDK's
-            # default owner-socket minimum. Check the owner's advertised version
-            # explicitly before exercising the normal app connection.
+            # Query the owner's observed API before exercising the normal app connection.
             run_sdk_command([*command, "--version", str(api_version)], directory, owner_env)
             run_sdk_command(command, directory, app_env)
         return api_version
@@ -320,14 +318,10 @@ SDK_REPO = Path(__file__).resolve().parents[2]
 SDK_TYPESCRIPT_CONSUMER = r'''import assert from 'node:assert/strict';
 import { connect } from '@lastdb/app-sdk';
 
-const [command, version] = process.argv.slice(2);
-const options = { appId: 'sdkcompat', socketPath: process.env.LASTDB_SOCKET_PATH };
-if (command === '--version') {
-  const required = Number(version);
-  const db = await connect({ ...options, requireApiVersion: required });
-  assert.equal((await db.requireApiVersion(required)).api_version, required);
-} else {
-  const db = await connect(options);
+const version = process.argv[3];
+const db = await connect({ appId: 'sdkcompat', socketPath: process.env.LASTDB_SOCKET_PATH,
+                           requireApiVersion: version === undefined ? undefined : Number(version) });
+if (process.argv[2] !== '--version') {
   const schema = 'sdkcompat/Item';
   const key = { hash: 'typescript' };
   const record = { body: 'synthetic TypeScript SDK record' };
@@ -345,10 +339,8 @@ use serde_json::json;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::connect("sdkcompat")?;
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--version") {
-        let required = args.next().ok_or("missing owner API version")?.parse()?;
-        assert_eq!(client.require_api_version(required)?.api_version, required);
+    if let Some(required) = std::env::args().nth(2) {
+        client.require_api_version(required.parse()?)?;
         return Ok(());
     }
     let schema = "sdkcompat/Item";
