@@ -106,19 +106,17 @@ impl RecordStore {
         self.in_write_scope(async {
             let rows = self.format.key_work_rows().await?;
             let stale: Vec<String> = rows
-                .iter()
+                .into_iter()
                 .filter(|work| work.schema == schema_name)
-                .map(|work| work.id.clone())
+                .map(|work| work.id)
                 .collect();
             if !stale.is_empty() {
                 self.format.stage_key_work(&[], &stale).await?;
-                let remaining: Vec<KeyWork> = rows
-                    .into_iter()
-                    .filter(|work| work.schema != schema_name)
-                    .collect();
                 let fills = Arc::clone(&self.fills);
                 transaction::after_commit(&self.runtime, async move {
-                    fills.reconcile(&remaining);
+                    for id in stale {
+                        fills.clear(&id);
+                    }
                     Ok::<_, StorageError>(())
                 })?;
             }

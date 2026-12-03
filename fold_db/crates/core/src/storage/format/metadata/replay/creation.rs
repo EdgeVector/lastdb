@@ -57,6 +57,9 @@ impl Metadata {
         }
         for address in clear_saved_fields {
             staged.push((ReplayTarget::Record(address).key(SAVED_FIELDS_CTX), None));
+            if let Some(index_key) = super::saved::saved_fields_schema_key(address) {
+                staged.push((index_key, None));
+            }
         }
         if staged.is_empty() {
             return Ok(());

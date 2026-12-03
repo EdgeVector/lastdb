@@ -14,9 +14,7 @@ use types::{DatabaseSyncStatus, RelayStatus};
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-use tokio::sync::Notify;
+use std::sync::Mutex;
 
 struct TrackerState {
     connected: bool,
@@ -121,7 +119,6 @@ impl TrackerState {
 
 pub(crate) struct CloudSyncTracker {
     state: Mutex<TrackerState>,
-    wake_notify: Arc<Notify>,
 }
 
 impl CloudSyncTracker {
@@ -143,22 +140,15 @@ impl CloudSyncTracker {
                 maintenance: BTreeMap::new(),
                 relay: RelayStatus::default(),
             }),
-            wake_notify: Arc::new(Notify::new()),
         }
     }
 
-    pub(crate) fn wake(&self) {
-        self.wake_notify.notify_one();
-    }
-
     /// Trigger a clean in-place soft restart when the daemon booted without
-    /// capture and relay credentials now exist, then wake the sync loop.
+    /// capture and relay credentials now exist.
     pub(crate) fn wake_or_restart_if_uncaptured(&self, home: &Path) -> bool {
-        let restarting = !self.snapshot().captures_accepted
+        !self.snapshot().captures_accepted
             && crate::cloud::relay_base_url(home).is_some()
-            && crate::soft_restart::request();
-        self.wake();
-        restarting
+            && crate::soft_restart::request()
     }
 
     pub(crate) fn record_error(&self, error: impl Into<String>) {

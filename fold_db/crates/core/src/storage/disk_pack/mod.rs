@@ -17,6 +17,7 @@ mod kv;
 pub(in crate::storage) use kv::native_routing;
 pub(in crate::storage) mod physical;
 pub(in crate::storage) mod read;
+mod read_frontiers;
 pub(crate) mod record_warm;
 mod run_commit;
 pub(in crate::storage) mod run_node;
@@ -73,8 +74,8 @@ pub struct PackRuntime {
     /// The author that signs the captured writes of this store.
     pub(in crate::storage) capture_author:
         std::sync::OnceLock<Arc<dyn crate::storage::disk_backup::accepted::CaptureAuthor>>,
-    pub(in crate::storage) local_file_refs_lock: Mutex<()>,
-    pub(in crate::storage) local_file_refs_key: zeroize::Zeroizing<[u8; 32]>,
+    pub(in crate::storage) local_file_refs: crate::storage::local_file_ref::LocalFileRefsState,
+    pub(in crate::storage) active_read_frontiers: Arc<read_frontiers::ActiveReadFrontiers>,
     pub(in crate::storage) view: Arc<RwLock<NativeReadView>>,
     pub(in crate::storage::disk_pack) prepare_gate: Arc<tokio::sync::Mutex<()>>,
     pub(in crate::storage::disk_pack) write_gate: Arc<tokio::sync::Mutex<()>>,
@@ -91,6 +92,10 @@ pub struct PackRuntime {
 impl PackRuntime {
     pub fn requires_recovery(&self) -> bool {
         self.failed.load(Ordering::Acquire)
+    }
+
+    pub(in crate::storage) fn min_active_main_frontier(&self, fallback: u64) -> u64 {
+        self.active_read_frontiers.min_active_or(fallback)
     }
 
     pub fn published_frontier(&self) -> u64 {

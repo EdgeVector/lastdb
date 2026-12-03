@@ -14,7 +14,8 @@ pub use super::{AlternateEntry, RecordDeleteLedgerEntry, MAX_ALTERNATE_ENTRIES};
 
 use super::metadata::{encode_files, seal_row, Metadata};
 use super::{
-    read::ReadStore, CAS_COLLECTION, DELETE_AUDIT_FAMILY, MAIN_NAMESPACE, SCHEMA_RELEASE_ROWS,
+    read::ReadStore, CAS_COLLECTION, DELETE_AUDIT_FAMILY, MAIN_NAMESPACE, METADATA_NAMESPACE,
+    SCHEMA_RELEASE_ROWS,
 };
 use crate::error::FoldDbError;
 use crate::schema::types::{
@@ -72,6 +73,14 @@ impl RecordFormat {
 
     pub(crate) fn reader(&self) -> ReadStore {
         self.main.clone()
+    }
+
+    pub(crate) fn metadata_reader(&self) -> ReadStore {
+        self.runtime.open_store(METADATA_NAMESPACE)
+    }
+
+    pub(crate) fn saved_replay_prefix(&self, schema_name: &str) -> String {
+        super::metadata::saved_fields_schema_prefix(schema_name)
     }
 
     pub(crate) fn runtime(&self) -> Arc<PackRuntime> {
@@ -231,6 +240,17 @@ impl RecordFormat {
             )?;
         }
         Ok(count)
+    }
+
+    pub(crate) async fn release_schema_saved_replay_batch(
+        &self,
+        schema_name: &str,
+        index_keys: Vec<Vec<u8>>,
+        replay_slots: &[&'static str],
+    ) -> Result<(), SchemaError> {
+        self.require_scope()?;
+        Metadata::clear_released_saved_replay(&self.runtime, schema_name, index_keys, replay_slots)
+            .await
     }
 
     pub(crate) async fn stage_records(

@@ -4,7 +4,6 @@ use super::{
     cas_delete, kv, map, native_routing, physical, NativeReadView, PackNamespacedStore,
     PackRuntime, StorageError, StorageResult,
 };
-use crate::storage::content_key_proof;
 use crate::storage::current_keys::{JOURNAL_RETIRED, META_PFX};
 use crate::storage::disk_backup::accepted::Log;
 use crate::storage::disk_cleanup::CleanupJob;
@@ -17,6 +16,7 @@ use crate::storage::format::{
     RECORD_NODE_BYTES, RECORD_PROFILE, RETIRED_SHARED_DIR, RETIRED_SHARED_NODE_BYTES,
     STAGED_NODE_MARKER,
 };
+use crate::storage::{content_key_proof, local_file_ref};
 use lastdb_model::field_key_codec::current_key_format;
 use lastdb_model::kind_partition::exact_prefix_bounds;
 use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome, RunRead, LOCK};
@@ -362,8 +362,8 @@ impl PackNamespacedStore {
             cleanup_job,
             accepted,
             capture_author: std::sync::OnceLock::new(),
-            local_file_refs_lock: Mutex::default(),
-            local_file_refs_key: local_refs_key(node_key),
+            local_file_refs: local_file_ref::LocalFileRefsState::new(local_refs_key(node_key)),
+            active_read_frontiers: Arc::default(),
             view: Arc::new(RwLock::new(view)),
             prepare_gate: Arc::default(),
             write_gate: Arc::default(),

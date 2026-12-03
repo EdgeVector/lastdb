@@ -164,22 +164,25 @@ impl V2Read {
 
 impl PackRuntime {
     pub fn status_native(&self) -> NativeDiskStatus {
-        let queue = self.queue.lock().expect("native accepted queue");
+        let (accepted, accepted_sequence) = {
+            let queue = self.queue.lock().expect("native accepted queue");
+            (queue.requests.len(), queue.next_sequence)
+        };
         let root = self
             .view
             .try_read()
             .map_or_else(|_| self.physical.current_root(), |view| view.root.clone());
-        let accepted = queue.requests.len();
         let mut core_guard = unpoison(&self.core);
         let (core, core_warm_bytes) = (core_guard.stats(), core_guard.byte_stats());
         drop(core_guard);
+        let local_file_ref_bytes = crate::storage::local_file_ref::referenced_bytes(self);
         NativeDiskStatus {
             cleanup: self.status_cleanup(),
             generation: root.generation(),
             frontier: root.frontier(),
             accepted_batch: accepted > 0,
             accepted_batches: accepted,
-            accepted_sequence: queue.next_sequence,
+            accepted_sequence,
             completed_sequence: *self.completed.borrow(),
             writer_failed: self.requires_recovery(),
             cas_delete_recovery: self.physical.cas_delete_recovery,
@@ -189,7 +192,7 @@ impl PackRuntime {
             core_warm_misses: core.misses,
             core_warm_purged: core.purged,
             core_warm_bytes,
-            local_file_ref_bytes: crate::storage::local_file_ref::referenced_bytes(self),
+            local_file_ref_bytes,
         }
     }
 

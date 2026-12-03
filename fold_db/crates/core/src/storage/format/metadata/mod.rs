@@ -11,6 +11,7 @@ pub(crate) use changes::ChangedKey;
 pub use changes::{Change, ChangePage, CHANGES_PAGE};
 pub(crate) use files::{decrypt_file_row, seal_row};
 pub(in crate::storage::format) use files::{encode_files, FileChange};
+pub(in crate::storage::format) use replay::saved_fields_schema_prefix;
 pub use replay::ReplayStamp;
 pub(crate) use replay::{
     ReplayCreation, ReplayTarget, SavedReplayFields, SchemaReplayDrop, DELETE_SLOT, DROP_SLOT,

@@ -287,6 +287,7 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 |---|---|---|
 | `signed-replay-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write of a record's fields. An incoming entry replaces the fields only if its stamp is higher. |
 | `signed-replay-fields:record:<hash>` | `fields`, `writer`, `created_by`, `meta`, `ordering_ms` | Winning record payload held while a `file_required` record awaits its file. An `alternates` member of a row an older build wrote is ignored. |
+| `signed-replay-fields:schema:<space>:<hash>` | Empty marker. | Indexes pending `signed-replay-fields:record:<hash>` rows by schema space so dropping a `file_required` schema sweeps them and their replay stamps even when no record or applied-delete row was materialized yet. |
 | `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. |
 | `signed-replay-delete-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest delete of a record. A write at or below it is not part of the record's current life. |
 | `signed-replay-created:record:<hash>` | `stamp` (the four stamp fields), `created_by` | The first write of the record's current life: the lowest stamp of a write above its newest delete, and the writer the record names as `created_by`. |

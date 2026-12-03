@@ -168,20 +168,59 @@ impl RecordStore {
                 ReleaseKind::AppliedDeletes | ReleaseKind::InlineFiles => {}
             }
         }
+        if schema.file_required {
+            self.release_saved_replay_rows(&schema.name, &replay_slots)
+                .await?;
+        }
         self.clear_schema_key_work(&schema.name).await?;
         Ok(out)
+    }
+
+    async fn release_saved_replay_rows(
+        &self,
+        schema_name: &str,
+        replay_slots: &[&'static str],
+    ) -> Result<(), SchemaError> {
+        let prefix = self.format.saved_replay_prefix(schema_name);
+        let (start, end) = exact_prefix_bounds(&prefix);
+        let store = self.format.metadata_reader();
+        let mut walk = RangeWalk::new(
+            start.as_bytes(),
+            end.as_bytes(),
+            crate::storage::format::SCHEMA_RELEASE_ROWS,
+        );
+        while !walk.done() {
+            let rows = self.walk_store_step(&store, &mut walk).await?;
+            if !rows.is_empty() {
+                let keys = rows.into_iter().map(|(k, _)| k).collect();
+                self.in_write_scope(self.format.release_schema_saved_replay_batch(
+                    schema_name,
+                    keys,
+                    replay_slots,
+                ))
+                .await?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn walk_step(
         &self,
         walk: &mut RangeWalk,
     ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, SchemaError> {
+        self.walk_store_step(self.reader(), walk).await
+    }
+
+    async fn walk_store_step(
+        &self,
+        store: &crate::storage::format::read::ReadStore,
+        walk: &mut RangeWalk,
+    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, SchemaError> {
         loop {
             let Some((start, end, asked)) = walk.request() else {
                 return Ok(Vec::new());
             };
-            match self
-                .reader()
+            match store
                 .scan_range_yielding(&start, &end, asked, 0)
                 .await
                 .map_err(SchemaError::from)

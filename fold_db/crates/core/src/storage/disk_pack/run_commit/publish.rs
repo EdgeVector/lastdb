@@ -125,10 +125,11 @@ impl PackRuntime {
             return Err(error);
         }
         let next_root = v2.current_root();
-        if prune_refs {
-            crate::storage::local_file_ref::prune_if_empty(self, next_root.main.frontier());
-        }
+        let next_main_frontier = next_root.main.frontier();
         self.install_committed(next_root, hidden, reqs)?;
+        if prune_refs {
+            crate::storage::local_file_ref::prune_if_empty(self, next_main_frontier);
+        }
         drop(space);
         self.failed.store(false, Ordering::Release);
         self.spawn_merges();

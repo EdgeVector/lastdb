@@ -97,12 +97,18 @@ async fn one_round(
     retries: &mut Retries,
     cached: &mut Option<(String, RelayClient)>,
 ) {
+    if crate::soft_restart::requested() {
+        return;
+    }
     let base = crate::cloud::relay_base_url(&host.home);
     retries.select(base.as_deref());
     match base {
         None => {
             *cached = None;
             let _ = wake::consume_wake(&host.home);
+            if crate::soft_restart::requested() {
+                return;
+            }
             tracing::trace!(
                 target: "lastdbd::log_sync",
                 "no relay URL configured; signed-log sync idle"
@@ -162,6 +168,9 @@ async fn run_turn_and_pause(
         }
         wake::Wake::None => {}
     }
+    if crate::soft_restart::requested() {
+        return;
+    }
     if cached.as_ref().is_some_and(|(url, _)| url != base) {
         *cached = None;
     }
@@ -171,7 +180,9 @@ async fn run_turn_and_pause(
             Err(err) => {
                 tracing::warn!(target: "lastdbd::log_sync", %err, "sync turn failed");
                 host.cloud_sync.record_error(err);
-                tokio::time::sleep(RETRY_BASE).await;
+                if !crate::soft_restart::requested() {
+                    wake::pause_unless_wake(&host.home, RETRY_BASE).await;
+                }
                 return;
             }
         }
@@ -180,6 +191,9 @@ async fn run_turn_and_pause(
         return;
     };
     client.refresh_usage(host);
+    if crate::soft_restart::requested() {
+        return;
+    }
     host.cloud_sync.clear_turn_error();
     retries.begin_round(host);
     one_turn(host, client, retries, fast_proof_relay(base)).await;
@@ -193,6 +207,9 @@ async fn run_turn_and_pause(
 async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries, fast_proof: bool) {
     // A database that waits for its birth opens when the relay gives it. Its turn runs below.
     for waiting in host.databases.waiting() {
+        if crate::soft_restart::requested() {
+            return;
+        }
         if retries.due(&waiting.id) {
             match Box::pin(super::waiting::open_waiting(host, &waiting.id)).await {
                 super::Waited::Waits => retries.back_off_waiting(&waiting.id),
@@ -204,6 +221,9 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
     for database in databases {
+        if crate::soft_restart::requested() {
+            return;
+        }
         if !retries.due(&database.id) || mutation_log::DatabaseId::from_hex(&database.id).is_err() {
             continue;
         }

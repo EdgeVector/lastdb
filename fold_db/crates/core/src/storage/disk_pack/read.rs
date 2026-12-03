@@ -29,7 +29,6 @@ struct WriteReadCache {
     used_bytes: usize,
 }
 
-#[derive(Clone)]
 pub(in crate::storage) struct ReadContext {
     pub(in crate::storage::disk_pack) reader: Arc<Mutex<V2Read>>,
     pub(in crate::storage::disk_pack) accepted_batches: Arc<Vec<Arc<PendingBatch>>>,
@@ -39,6 +38,7 @@ pub(in crate::storage) struct ReadContext {
     failure: FailureSlot,
     write_owner: Option<Arc<PendingBatch>>,
     write_reads: Option<Arc<Mutex<WriteReadCache>>>,
+    _frontier_pin: super::read_frontiers::ReadFrontierPin,
 }
 
 tokio::task_local! {
@@ -80,6 +80,7 @@ impl ReadContext {
         let reader = Arc::new(Mutex::new(rt.physical.read(&view.root, prep)));
         let revision = view.revision;
         let main_frontier = view.root.main.frontier();
+        let frontier_pin = rt.active_read_frontiers.pin(main_frontier);
         drop(view);
         Ok(Arc::new(Self {
             reader,
@@ -90,6 +91,7 @@ impl ReadContext {
             failure: Arc::default(),
             write_owner,
             write_reads: prep.then(Arc::default),
+            _frontier_pin: frontier_pin,
         }))
     }
 

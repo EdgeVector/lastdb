@@ -1,13 +1,14 @@
 //! Encrypted on-disk persistence and legacy migration for the local file reference catalog.
 
-use super::invalid;
+use super::{invalid, SidecarOp, SidecarPlan};
 use crate::crypto::envelope::{decrypt_envelope_with_aad, encrypt_envelope_with_aad};
 use crate::storage::disk_pack::admit;
-use crate::storage::error::StorageResult;
+use crate::storage::error::{StorageError, StorageResult};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use zeroize::Zeroizing;
 
 pub(super) use disk_format::dto_ops::{
@@ -17,6 +18,116 @@ pub(super) use disk_format::dto_ops::{
 const CATALOG_FILE: &str = disk_format::layout::LOCAL_FILE_REFS_FILE;
 const LEGACY_CATALOG_FILE: &str = disk_format::layout::LEGACY_LOCAL_FILE_REFS_FILE;
 const CATALOG_AAD: &[u8] = disk_format::crypto::LOCAL_FILE_REFS_AAD;
+
+#[derive(Clone)]
+pub(super) struct CachedCatalog {
+    pub(super) catalog: Arc<Catalog>,
+    pub(super) had_legacy: bool,
+}
+
+pub(in crate::storage) struct LocalFileRefsState {
+    lock: Mutex<()>,
+    key: Zeroizing<[u8; 32]>,
+    cache: RwLock<Option<CachedCatalog>>,
+}
+
+impl LocalFileRefsState {
+    pub(in crate::storage) fn new(key: Zeroizing<[u8; 32]>) -> Self {
+        Self {
+            lock: Mutex::new(()),
+            key,
+            cache: RwLock::new(None),
+        }
+    }
+
+    pub(super) fn lock(&self) -> StorageResult<MutexGuard<'_, ()>> {
+        self.lock
+            .lock()
+            .map_err(|_| StorageError::backend("local file reference catalog lock"))
+    }
+
+    pub(super) fn key(&self) -> &[u8; 32] {
+        &self.key
+    }
+
+    pub(super) fn cached_entry(&self) -> Option<CachedCatalog> {
+        self.cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(super) fn cached(&self) -> Option<Arc<Catalog>> {
+        self.cached_entry().map(|entry| entry.catalog)
+    }
+
+    pub(super) fn store_cache(&self, catalog: Catalog, had_legacy: bool) -> Arc<Catalog> {
+        let shared = Arc::new(catalog);
+        let mut guard = self
+            .cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some(CachedCatalog {
+            catalog: Arc::clone(&shared),
+            had_legacy,
+        });
+        shared
+    }
+
+    pub(super) fn clear_cache(&self) {
+        let mut guard = self
+            .cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = None;
+    }
+
+    pub(super) fn read_catalog(
+        &self,
+        node: impl FnOnce() -> StorageResult<PathBuf>,
+    ) -> StorageResult<Arc<Catalog>> {
+        if let Some(catalog) = self.cached() {
+            return Ok(catalog);
+        }
+        let _guard = self.lock()?;
+        if let Some(catalog) = self.cached() {
+            return Ok(catalog);
+        }
+        let dir = node()?;
+        let (catalog, had_legacy) = load_catalog(&dir, self.key())?;
+        Ok(self.store_cache(catalog, had_legacy))
+    }
+
+    pub(super) fn load_for_write(&self, node: &Path) -> StorageResult<(Catalog, bool)> {
+        if let Some(cached) = self.cached_entry() {
+            return Ok(((*cached.catalog).clone(), cached.had_legacy));
+        }
+        let (catalog, had_legacy) = load_catalog(node, self.key())?;
+        self.store_cache(catalog.clone(), had_legacy);
+        Ok((catalog, had_legacy))
+    }
+
+    pub(super) fn write_and_cache(
+        &self,
+        node: &Path,
+        catalog: Catalog,
+        remove_legacy: bool,
+    ) -> StorageResult<()> {
+        if let Err(err) = write_catalog(node, self.key(), &catalog, remove_legacy) {
+            self.clear_cache();
+            return Err(err);
+        }
+        self.store_cache(catalog, false);
+        Ok(())
+    }
+}
+
+pub(super) fn empty_catalog() -> Catalog {
+    Catalog {
+        version: disk_format::versions::LOCAL_FILE_REFS_VERSION,
+        files: BTreeMap::new(),
+    }
+}
 
 fn parse_catalog(bytes: &[u8]) -> StorageResult<Catalog> {
     let catalog: Catalog = serde_json::from_slice(bytes)
@@ -49,13 +160,7 @@ pub(super) fn load_catalog(node: &Path, key: &[u8; 32]) -> StorageResult<(Catalo
     if let Some(raw) = read_file_nofollow(&legacy_path)? {
         return Ok((parse_catalog(&raw)?, true));
     }
-    Ok((
-        Catalog {
-            version: disk_format::versions::LOCAL_FILE_REFS_VERSION,
-            files: BTreeMap::new(),
-        },
-        false,
-    ))
+    Ok((empty_catalog(), false))
 }
 
 fn remove_if_exists(path: &Path) -> StorageResult<()> {
@@ -125,18 +230,108 @@ pub(super) fn sweep_temp_files(node: &Path) {
     }
 }
 
-/// Retain only entries live at `frontier` and drop settled pending-frontier tags.
+/// True when `entry` is live at `committed_frontier` or remains visible to an
+/// active reader pinned at or after `min_active_frontier` (`<= committed_frontier`).
+pub(super) fn entry_needed(
+    entry: &Entry,
+    committed_frontier: u64,
+    min_active_frontier: u64,
+) -> bool {
+    if entry
+        .added_after_frontier
+        .is_some_and(|added| added >= committed_frontier)
+    {
+        return false;
+    }
+    match entry.removed_after_frontier {
+        Some(removed) if removed < committed_frontier => {
+            min_active_frontier <= removed
+                && entry
+                    .added_after_frontier
+                    .is_none_or(|added| removed > added)
+        }
+        _ => true,
+    }
+}
+
+/// Scrub uncommitted pending-frontier tags against `committed_frontier`, drop
+/// committed removals no longer visible to any reader at or above
+/// `min_active_frontier`, and clear settled tags.
 /// Returns `true` when any entry was dropped or updated.
-pub(super) fn reconcile_entries(catalog: &mut Catalog, frontier: u64) -> bool {
+pub(super) fn reconcile_entries(
+    catalog: &mut Catalog,
+    committed_frontier: u64,
+    min_active_frontier: u64,
+) -> bool {
+    let min_active = min_active_frontier.min(committed_frontier);
     let before_len = catalog.files.len();
-    catalog.files.retain(|_, entry| entry.is_live_at(frontier));
+    catalog
+        .files
+        .retain(|_, entry| entry_needed(entry, committed_frontier, min_active));
     let mut changed = catalog.files.len() != before_len;
     for entry in catalog.files.values_mut() {
-        if entry.added_after_frontier.take().is_some()
-            || entry.removed_after_frontier.take().is_some()
+        if entry
+            .removed_after_frontier
+            .is_some_and(|removed| removed >= committed_frontier)
         {
+            entry.removed_after_frontier = None;
+            changed = true;
+        }
+        if entry
+            .added_after_frontier
+            .is_some_and(|added| added < min_active)
+        {
+            entry.added_after_frontier = None;
             changed = true;
         }
     }
     changed
+}
+
+/// Apply staged additions and removals against `before_main_frontier`.
+/// Returns `(changed, has_removals)`.
+pub(super) fn apply_plan_ops(
+    catalog: &mut Catalog,
+    before_main_frontier: u64,
+    plan: &SidecarPlan,
+) -> StorageResult<(bool, bool)> {
+    let mut changed = false;
+    let mut has_removals = false;
+    for op in &plan.ops {
+        match op {
+            SidecarOp::Remove(key) => {
+                if let Some(entry) = catalog.files.get_mut(key) {
+                    if entry.added_after_frontier == Some(before_main_frontier) {
+                        catalog.files.remove(key);
+                        changed = true;
+                    } else if entry.removed_after_frontier.is_none() {
+                        entry.removed_after_frontier = Some(before_main_frontier);
+                        has_removals = true;
+                        changed = true;
+                    } else {
+                        has_removals = true;
+                    }
+                }
+            }
+            SidecarOp::Add(addition) => {
+                let path_text = addition
+                    .path
+                    .to_str()
+                    .ok_or_else(|| invalid("non-UTF-8 path"))?
+                    .to_owned();
+                catalog.files.insert(
+                    addition.cas_key.clone(),
+                    Entry {
+                        path: path_text,
+                        sha256: addition.sha256.clone(),
+                        size_bytes: addition.size_bytes,
+                        added_after_frontier: Some(before_main_frontier),
+                        removed_after_frontier: None,
+                    },
+                );
+                changed = true;
+            }
+        }
+    }
+    Ok((changed, has_removals))
 }
