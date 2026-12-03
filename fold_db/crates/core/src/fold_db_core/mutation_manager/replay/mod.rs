@@ -78,14 +78,15 @@ impl MutationManager {
         Ok(())
     }
 
-    /// Give each mutation its author time. A captured write takes a
-    /// millisecond of its own, floored above `previous.order` and below
-    /// `MAX_ORDERING_MS`, before staging the updated clock.
+    /// Give each mutation its author time. Every local write takes a
+    /// millisecond of its own, floored above `previous.order` when captured
+    /// and below `MAX_ORDERING_MS`, before staging the updated clock.
     pub(super) async fn prepare_mutation_author_clocks(
         &self,
         mutations: &mut [Mutation],
         previous: Option<&LocalEntry>,
         captured: bool,
+        replaying: bool,
     ) -> Result<(), SchemaError> {
         let exhausted = || SchemaError::InvalidData("mutation author-clock range exhausted".into());
         let mut state = self
@@ -94,17 +95,7 @@ impl MutationManager {
             .author_clock(&self.writer_id)
             .await?
             .unwrap_or_default();
-        if captured {
-            if let Some(prev) = previous {
-                state.floor_above_order(prev.order).ok_or_else(exhausted)?;
-            }
-            let (first, _) = state
-                .advance_local_batch_spaced(clock::unix_nanos(), mutations.len())
-                .ok_or_else(exhausted)?;
-            for (m, step) in mutations.iter_mut().zip(0u64..) {
-                m.imported_written_at = Some(first + step * NANOS_PER_MILLI);
-            }
-        } else {
+        if replaying {
             let (mut times, _) = state
                 .advance_local_batch(clock::unix_nanos(), mutations.len())
                 .ok_or_else(exhausted)?;
@@ -114,6 +105,18 @@ impl MutationManager {
                     m.imported_written_at = Some(reserved);
                 }
             }
+        } else {
+            if let Some(prev) = previous.filter(|_| captured) {
+                state.floor_above_order(prev.order).ok_or_else(exhausted)?;
+            }
+            let (first, _) = state
+                .advance_local_batch_spaced(clock::unix_nanos(), mutations.len())
+                .ok_or_else(exhausted)?;
+            for (m, step) in mutations.iter_mut().zip(0u64..) {
+                if captured || m.imported_written_at.is_none() {
+                    m.imported_written_at = Some(first + step * NANOS_PER_MILLI);
+                }
+            }
         }
         self.db_ops
             .metadata()
@@ -121,30 +124,41 @@ impl MutationManager {
             .await
     }
 
-    /// The stamp each write has in the signed log, in commit order.
+    /// The replay stamp of each local write in commit order. Remote replays
+    /// carry their own remote stamp, so they return `None` here.
     pub(super) fn local_replay_stamps(
         &self,
         mutations: &[Mutation],
         previous: Option<&LocalEntry>,
         captured: bool,
+        replaying: bool,
     ) -> Result<Vec<Option<ReplayStamp>>, SchemaError> {
-        if !captured {
+        if replaying {
             return Ok(vec![None; mutations.len()]);
         }
         let metadata = self.db_ops.metadata();
-        let mut seq = previous.map_or(0, |held| held.seq);
+        let mut seq = if captured {
+            previous.map_or(0, |held| held.seq)
+        } else {
+            0
+        };
         let mut stamps = Vec::with_capacity(mutations.len());
         for mutation in mutations {
             let order = mutation
                 .imported_written_at
                 .map(|nanos| nanos / NANOS_PER_MILLI)
                 .ok_or_else(|| {
-                    SchemaError::InvalidData("a captured write has no author time".into())
+                    SchemaError::InvalidData("a local write has no author time".into())
                 })?;
-            seq += 1;
+            let writer_seq = if captured {
+                seq += 1;
+                seq
+            } else {
+                0
+            };
             stamps.push(Some(metadata.local_replay_stamp(
                 &self.writer_id,
-                seq,
+                writer_seq,
                 order,
             )?));
         }

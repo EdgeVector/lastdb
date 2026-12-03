@@ -36,8 +36,12 @@ pub(in crate::log_sync) enum Asked {
     Waits(String),
     /// The birth is learned, or the store was opened before: the store opens. `snapshot`:
     /// the newest snapshot is installed beside the place of the store, the open moves it
-    /// in, and the startup step of the database adopts it.
-    Opens { snapshot: bool },
+    /// in, and the startup step of the database adopts it. `birth`: the verified birth
+    /// learned from the relay when freshly fetched.
+    Opens {
+        snapshot: bool,
+        birth: Option<Box<mutation_log::SignedEntry>>,
+    },
 }
 
 /// The relay does not let this node read the database: the owner gave it no grant yet, or
@@ -62,7 +66,10 @@ pub(in crate::log_sync) async fn prepare(
     // the database goes on from the mark.
     let marked = read_mark(&host.home, database_id)?.is_some();
     if marked || store.join(NODE_MARKER).exists() {
-        return Ok(Asked::Opens { snapshot: marked });
+        return Ok(Asked::Opens {
+            snapshot: marked,
+            birth: None,
+        });
     }
     let streams = match client.streams(database_id, owner).await {
         Err(error) if is_unborn_403(&error) => return Ok(Asked::Waits(NO_GRANT.to_owned())),
@@ -95,7 +102,10 @@ pub(in crate::log_sync) async fn prepare(
         std::fs::create_dir_all(parent).map_err(folders)?;
     }
     let Some(base) = install_database_snapshot(&staged, &stream, client, &streams).await? else {
-        return Ok(Asked::Opens { snapshot: false });
+        return Ok(Asked::Opens {
+            snapshot: false,
+            birth: Some(Box::new(birth)),
+        });
     };
     // The move is marked first: a stop before the mark leaves installed files that no mark
     // names, and the next join removes them.
@@ -105,6 +115,7 @@ pub(in crate::log_sync) async fn prepare(
             let mark = Mark::Replacing {
                 own: None,
                 base: Some(Box::new(base)),
+                birth: Some(Box::new(birth.clone())),
             };
             write_mark(host, database_id, &mark)
         });
@@ -112,7 +123,10 @@ pub(in crate::log_sync) async fn prepare(
         abandon(host, database_id, store);
         return Err(error);
     }
-    Ok(Asked::Opens { snapshot: true })
+    Ok(Asked::Opens {
+        snapshot: true,
+        birth: Some(Box::new(birth)),
+    })
 }
 
 /// The join did not go on after [`prepare`]: remove the installed files and the mark, so a

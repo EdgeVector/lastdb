@@ -56,8 +56,8 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
         }
         Err(error) => Err(error),
     };
-    let (client, snapshot) = match asked {
-        Ok((client, Asked::Opens { snapshot })) => (client, snapshot),
+    let (client, snapshot, birth) = match asked {
+        Ok((client, Asked::Opens { snapshot, birth })) => (client, snapshot, birth),
         Ok((_, Asked::Waits(cause))) => {
             host.databases.still_waits(database_id, cause);
             return Waited::Waits;
@@ -74,7 +74,12 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
         host.databases.hold(database_id);
     }
     let folder = entry.folder.clone();
-    if let Err(error) = host.install(entry).await {
+    let installed = if snapshot {
+        host.install_restored(entry).await
+    } else {
+        host.install(entry).await
+    };
+    if let Err(error) = installed {
         tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "a database this node joined did not open");
         if snapshot {
             personal::abandon_join(host, database_id, &folder);
@@ -86,11 +91,24 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
     if snapshot {
         // Adopt the snapshot, as after any catch-up. Fail closed if adoption fails so an
         // unadopted or wrong-birth snapshot never opens to live traffic.
-        if let Err(error) = personal::start_joined(host, &client, database_id).await {
+        if let Err(error) =
+            personal::start_joined(host, &client, database_id, birth.map(|entry| *entry)).await
+        {
             if let Some(database) = host.databases.evict_held(database_id, error.clone()) {
                 let _ = database.store.shutdown().await;
             }
             return Waited::Failed(error);
+        }
+    } else if let Some(birth) = birth {
+        if let Some(database) = host.databases.get(database_id) {
+            if personal::cited::birth(&database.store)
+                .await
+                .ok()
+                .flatten()
+                .is_none()
+            {
+                let _ = personal::cited::keep_birth(&database.store, &birth).await;
+            }
         }
     }
     host.databases.release(database_id);

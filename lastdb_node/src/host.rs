@@ -194,10 +194,20 @@ impl Host {
     /// Open the database of `entry` with the one open, and add it to the table. A request
     /// that makes or accepts a database calls it. One that is already open stays.
     pub(crate) async fn install(&self, entry: databases::Entry) -> Result<(), String> {
+        self.install_inner(entry, false).await
+    }
+
+    /// Open a database whose files were just installed from a relay snapshot, skipping
+    /// pre-capture first-snapshot staging (`restore = true`).
+    pub(crate) async fn install_restored(&self, entry: databases::Entry) -> Result<(), String> {
+        self.install_inner(entry, true).await
+    }
+
+    async fn install_inner(&self, entry: databases::Entry, restore: bool) -> Result<(), String> {
         if self.databases.get(&entry.id).is_some() {
             return Ok(());
         }
-        let database = databases::open(&self.home, &self.keypair, entry, false)
+        let database = databases::open(&self.home, &self.keypair, entry, restore)
             .await
             .map_err(databases::OpenError::text)?;
         self.databases.insert(database);

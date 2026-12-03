@@ -354,7 +354,10 @@ impl PackNamespacedStore {
             root: current,
             revision: 0,
         };
+        static NEXT_INSTANCE_ID: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
         let runtime = Arc::new(PackRuntime {
+            instance_id: NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             physical,
             cleanup_job,
             accepted,

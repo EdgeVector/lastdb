@@ -51,6 +51,13 @@ impl Retries {
         self.streaks.remove(id);
     }
 
+    /// Clear timed backoff deadlines on an explicit wake while preserving `Upgrade` holds.
+    pub(super) fn clear_timers(&mut self) {
+        self.blocked
+            .retain(|_, until| matches!(until, Until::Upgrade));
+        self.streaks.clear();
+    }
+
     pub(super) fn back_off_waiting(&mut self, id: &str) {
         self.blocked
             .insert(id.to_owned(), Until::Time(Instant::now() + ACTIVE));

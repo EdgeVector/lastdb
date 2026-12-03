@@ -18,10 +18,7 @@ use crate::schema::types::SchemaError;
 use crate::storage::disk_backup::accepted::LocalEntry;
 use crate::storage::disk_pack::{transaction, PackRuntime};
 use lastdb_model::hex::{hex_decode_array, hex_lower, sha256_hex};
-use lastdb_model::record_value::RecordMeta;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 type Res<T = ()> = Result<T, SchemaError>;
@@ -52,28 +49,14 @@ const SAVED_FIELDS_CTX: &str = "fields";
 const CREATED_CTX: &str = "created";
 
 mod creation;
+mod saved;
 pub(crate) use creation::ReplayCreation;
+pub(crate) use saved::SavedReplayFields;
 
 pub(crate) struct SchemaReplayDrop<'a> {
     pub(crate) id: &'a [u8; 32],
     pub(crate) digest: &'a [u8; 32],
     pub(crate) stamp: &'a ReplayStamp,
-}
-
-/// Winning record payload held while a `file_required` record awaits its file.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SavedReplayFields {
-    pub(crate) fields: BTreeMap<String, Value>,
-    #[serde(default, rename = "alternates", skip_serializing)]
-    pub(crate) _old_alternates: lastdb_model::record_value::DroppedOnRead,
-    pub(crate) writer: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) created_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) meta: Option<RecordMeta>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) ordering_ms: Option<u64>,
 }
 
 impl ReplayTarget<'_> {
@@ -251,17 +234,26 @@ impl Metadata {
             .map_err(read_err)
     }
 
-    /// The stamp of the captured write that is entry `seq` of this device's stream.
+    /// The stamp of a local write. A captured write names its device stream and
+    /// sequence (`seq > 0`); a local write before cloud capture uses `"local"`
+    /// (or the registered capture device) and `seq = 0`, without writing `chain_key`.
     pub(crate) fn local_replay_stamp(
         &self,
         writer: &str,
         seq: u64,
         order: u64,
     ) -> Res<ReplayStamp> {
+        let writer_device = if seq == 0 {
+            self.runtime
+                .capture_author()
+                .map_or("local", |author| author.device())
+        } else {
+            self.capture_device()?
+        };
         Ok(ReplayStamp {
             ordering_ms: order,
             writer_key: writer_hex(writer)?,
-            writer_device: self.capture_device()?.to_owned(),
+            writer_device: writer_device.to_owned(),
             writer_seq: seq,
         })
     }
@@ -338,33 +330,6 @@ impl Metadata {
             .map_err(read_err)?
             .map(|bytes| serde_json::from_slice(&bytes).map_err(read_err))
             .transpose()
-    }
-
-    pub(crate) async fn saved_replay_fields(
-        &self,
-        address: &str,
-    ) -> Res<Option<SavedReplayFields>> {
-        self.require_scope().map_err(read_err)?;
-        let key = ReplayTarget::Record(address).key(SAVED_FIELDS_CTX);
-        self.store
-            .get(key.as_bytes())
-            .await
-            .map_err(read_err)?
-            .map(|bytes| serde_json::from_slice(&bytes).map_err(read_err))
-            .transpose()
-    }
-
-    pub(crate) async fn stage_saved_replay_fields(
-        &self,
-        address: &str,
-        saved: Option<&SavedReplayFields>,
-    ) -> Res {
-        let key = ReplayTarget::Record(address).key(SAVED_FIELDS_CTX);
-        let value = saved
-            .map(serde_json::to_vec)
-            .transpose()
-            .map_err(read_err)?;
-        self.stage(vec![(key, value)]).await.map_err(read_err)
     }
 
     pub(in crate::storage::format) async fn clear_released_record_replay(

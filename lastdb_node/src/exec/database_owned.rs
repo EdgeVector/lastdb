@@ -45,7 +45,7 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
             if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &entry.id).await {
                 return error_response(503, &format!("the database did not open: {error}"), ctx);
             }
-            crate::log_sync::wake_loop();
+            crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
             json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
         }
@@ -138,7 +138,7 @@ pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
                 );
                 return fail(OwnedError::Unavailable, ctx);
             }
-            crate::log_sync::wake_loop();
+            crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
             json_ok(&envelope(&json!({ "database": database }), &ctx.user_id))
         }
