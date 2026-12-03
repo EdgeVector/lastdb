@@ -11,9 +11,7 @@ name: CI required
 # proof (every app of the PROD registry `next` lists installed and exercised on
 # this build), the cloud_backup_protocol check against the
 # exemem-infra main fold pin, the installed-app proof for a socket surface or
-# interface version change, and the People DEV sharing proof (dispatch
-# EdgeVector/people `dev-sharing.yml` for this LastDB SHA). No coverage check
-# is required.
+# interface version change, and the People sharing proof on a local reference relay.
 # The single required check is the `ci-required` job at the bottom.
 
 on:
@@ -23,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       lastdb_source_sha:
-        description: "Optional 40-hex LastDB SHA for People DEV sharing (default: the event SHA)"
+        description: "Optional 40-hex LastDB SHA for the People reference-relay check (default: the event SHA)"
         type: string
         required: false
 
@@ -370,27 +368,30 @@ jobs:
             --oasdiff "$RUNNER_TEMP/oasdiff/oasdiff" \
             "${flags[@]}"
 
-  # Starts EdgeVector/people DEV sharing on people main against this LastDB
-  # SHA (PR head, push SHA, or workflow_dispatch input). People keeps the
-  # recipes and the DEV publisher secrets; this job only dispatches and waits.
-  # PEOPLE_DISPATCH_TOKEN (fallback GH_PAT) needs workflow_dispatch on people `dev-sharing.yml`.
-  people_dev_sharing:
-    name: People DEV sharing proof
+  people_reference_sharing:
+    name: People sharing on the reference relay
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    permissions:
-      contents: read
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.lastdb_source_sha || github.event.pull_request.head.sha || github.sha }}
+          path: lastdb
           persist-credentials: false
-      - name: Dispatch People DEV sharing and wait
-        env:
-          GH_TOKEN: ${{ secrets.PEOPLE_DISPATCH_TOKEN || secrets.GH_PAT }}
-          LASTDB_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.lastdb_source_sha || github.event.pull_request.head.sha || github.sha }}
-        # The direct flow uses a fixed set of participants and records. The
-        # all-modes run includes a 3,000-grant scale workload against DEV.
-        run: python3 scripts/ci/people_dev_sharing_gate.py --sha "$LASTDB_SHA" --mode people-direct
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: EdgeVector/people
+          ref: 252fc203cbe163205d5e2213b4a58b3a730c8bd3
+          path: people
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: lastdb -> target
+          shared-key: people-reference-sharing
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Run People direct sharing on loopback
+        working-directory: lastdb
+        run: bash scripts/ci/people_reference_sharing.sh "$GITHUB_WORKSPACE/people"
 
   ci-required:
     name: ci-required
@@ -407,7 +408,7 @@ jobs:
       - protocol_pin
       - contracts
       - installed_app_gate
-      - people_dev_sharing
+      - people_reference_sharing
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
