@@ -104,6 +104,14 @@ impl GrantState {
             .filter_map(|key| Some((*key, self.role_of(key)?)))
     }
 
+    /// Whether any named member was ever granted write (direct streams and files).
+    #[must_use]
+    pub fn has_writer(&self) -> bool {
+        self.members
+            .values()
+            .any(|ends| ends.contains_key(&Role::Write))
+    }
+
     /// Members and their strongest role in force at `at_ms`, ascending by node key.
     pub fn members_at(&self, at_ms: u64) -> impl Iterator<Item = (NodeKey, Role)> + '_ {
         self.members

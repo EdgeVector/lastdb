@@ -89,9 +89,9 @@ pub(crate) async fn blob_drop(
     let _blob_guard = state.blob_lock.lock().await;
     let grants = state.grants.lock().await;
     gate::admit(&grants, &db, &verified.node_key, Operation::BlobDrop)?;
-    let multi_writer = grants
-        .birth(&db)
-        .is_some_and(|birth| !birth.policy.is_publisher());
+    let fence_members = grants
+        .grants(&db)
+        .is_some_and(mutation_log::GrantState::has_writer);
     let read = |at: &StreamPosition| {
         state
             .store
@@ -99,23 +99,24 @@ pub(crate) async fn blob_drop(
             .token(&req.database_id, at.writer_or(&writer), &at.device_id)
     };
     let mut tokens = Vec::with_capacity(req.heads.len() + 1);
-    for (at, field) in req.fenced_for(&writer, multi_writer) {
+    for (at, field) in req.fenced_for(&writer, fence_members) {
         let token = read(at)
             .filter(|token| token.seq == at.writer_seq && !token.beyond)
             .ok_or_else(|| ApiError::heads_moved(field))?;
         tokens.push((at, field, token));
     }
-    // A stream of the publisher that the caller did not name: an entry on it may name a file of
-    // the list, and no condition would see it. Only the publisher's streams: in a shared
-    // database a member's file goes with the entry that owns it, and the next snapshot cleans
-    // up (decision-2026-11-02-lastdb-cloud-c2-devices-never-delete-cloud-objects).
+    // A stream of a publisher (or write-grant member) that the caller did not name: an entry on
+    // it may name a file of the list, and no condition would see it. Submit-only member streams
+    // do not put blobs; write-grant member streams do, so the fence covers them when any write
+    // grant exists (decision-2026-11-02-lastdb-cloud-c2-devices-never-delete-cloud-objects;
+    // Tom, 2026-12-03: grants decide direct vs proposal).
     let unnamed = state
         .store
         .heads
         .stored_streams(&req.database_id)
         .iter()
         .any(|(key, device)| {
-            (multi_writer || *key == writer)
+            (fence_members || *key == writer)
                 && tokens
                     .iter()
                     .all(|(at, _, _)| at.writer_or(&writer) != key || at.device_id != *device)

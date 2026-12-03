@@ -71,8 +71,8 @@ def race(args, a, b, reader):
 
 def exercise(args, owner, a, b, reader, restored):
     enroll_publisher(owner)
-    row = owner.act(action="create", name="organization", multi_writer=True)["database"]
-    require(row.get("policy") == "multi_writer", "signed multi-writer birth is missing")
+    row = owner.act(action="create", name="organization")["database"]
+    require("policy" not in row, "birth policy must stay retired")
     owner.db = row["id"]
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Organization proof ")
     schema.pop("source", None)

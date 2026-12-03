@@ -1,17 +1,16 @@
 //! Who may sign what (AcceptEntry step 6).
 //!
-//! Only the publisher signs entries that change a database: direct data,
-//! bundles, and the publisher kinds. A member signs proposals. A proposal has
-//! no effect until the publisher incorporates it, so a member's grant decides
-//! only whether it may propose.
+//! The owner signs direct data, bundles, and the publisher kinds. A member with
+//! a write grant signs direct entries on its own stream. A member with a submit
+//! grant signs proposals. A proposal has no effect until the owner incorporates
+//! it.
 
 use crate::accept::RejectReason;
 use crate::entry::{BundleBody, DataBody, EntryHeader, SignedEntry};
 use crate::grant_book::may_propose;
 use crate::grants::{AcceptedMeta, GrantState};
 use crate::ids::{EntryHash, NodeKey};
-use crate::kinds::{Grantee, Role, StreamKind};
-use crate::DatabasePolicy;
+use crate::kinds::{Role, StreamKind};
 
 /// Authorize a bundle entry: the publisher's alone.
 pub fn authorize_bundle(
@@ -32,28 +31,21 @@ pub fn authorize_bundle(
     None
 }
 
-/// Authorize a data entry: a direct entry is the publisher's alone; a
-/// proposal needs a submit or write grant.
+/// Authorize a data entry: the owner and write-grant members sign direct
+/// entries; a submit grant signs proposals.
 pub fn authorize_data<'s>(
     entry: &SignedEntry,
     body: &DataBody,
     owner: Option<NodeKey>,
-    policy: DatabasePolicy,
     lookup: &dyn Fn(&EntryHash) -> Option<&'s AcceptedMeta>,
 ) -> Option<RejectReason> {
     let h = entry.header();
     if owner == Some(h.node_key) {
         return authorize_publisher_data(h, body, lookup);
     }
-    match (policy, body.stream) {
-        (DatabasePolicy::Publisher, StreamKind::Proposal) => authorize_proposal(h, body, lookup),
-        (DatabasePolicy::MultiWriter, StreamKind::Direct) => authorize_writer(h, body, lookup),
-        (DatabasePolicy::Publisher, StreamKind::Direct) => Some(RejectReason::Unauthorized(
-            "only the publisher signs direct entries",
-        )),
-        (DatabasePolicy::MultiWriter, StreamKind::Proposal) => Some(RejectReason::Unauthorized(
-            "multi-writer members publish direct records",
-        )),
+    match body.stream {
+        StreamKind::Direct => authorize_writer(h, body, lookup),
+        StreamKind::Proposal => authorize_proposal(h, body, lookup),
     }
 }
 
@@ -130,20 +122,13 @@ fn authorize_proposal<'s>(
         None
     } else {
         Some(RejectReason::Unauthorized(
-            "proposal requires submit or write grant",
+            "proposal requires a submit grant",
         ))
     }
 }
 
 /// Public (`any`) grants may carry `read` only.
-pub fn check_grant(body: &crate::entry::GrantBody, policy: DatabasePolicy) -> Option<RejectReason> {
-    if policy == DatabasePolicy::MultiWriter
-        && (body.role == Role::Submit || body.grantee == Grantee::Any)
-    {
-        return Some(RejectReason::Unauthorized(
-            "multi-writer grants name a reader or writer",
-        ));
-    }
+pub fn check_grant(body: &crate::entry::GrantBody) -> Option<RejectReason> {
     if body.grantee == crate::kinds::Grantee::Any && body.role != Role::Read {
         return Some(RejectReason::Malformed("any grant role must be read"));
     }

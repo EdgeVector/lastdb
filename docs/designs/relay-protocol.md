@@ -130,19 +130,14 @@ Bad, replayed, weak-key, out-of-skew, or missing signature headers → **401** `
 
 ### Relay-side access gating (from grant entries)
 
-A birth with `policy: "multi_writer"` adds member publication in relay revision
-1.5. The policy is covered by both birth signatures. Older births keep the
-publisher policy and their original signed bytes. The owning node probes the
-relay revision before minting a multi-writer database.
-
-In a multi-writer database, the publisher signs named `read` and `write`
-grants. Members with `write` append sealed direct record entries to their own
-device streams, citing an owner-signed grant in `seen_heads`. Readers discover
-the publisher's stream and all published member streams with `log.streams`.
-Past writers' entries remain part of the database after their grants expire.
-Nodes verify the cited grant and writer signature, and resolve the existing
-record positions. Snapshots and trim remain publisher-controlled. Blob cleanup
-fences the published streams of every writer, including members.
+Tom, 2026-12-03: direct versus proposal writes are decided by grants only
+(`write` = direct on the member's own stream, `submit` = proposal); no birth
+policy, no database kinds. Readers and the publisher discover every write-grant
+member's direct stream with `log.streams`. Members with `write` append sealed
+direct record entries to their own device streams, citing an owner-signed grant
+in `seen_heads`. Snapshots and trim remain publisher-controlled. Blob cleanup
+fences the published streams of every writer when any write grant exists,
+including members.
 
 The relay keeps a **per-`database_id` grant index**, updated as it accepts
 publisher-signed `birth` / `grant` entries. The index is the union of the
@@ -155,14 +150,13 @@ the birth signature.
 **`log.append`.** Accepted only when the signing `node_key` is the
 publisher, **or** a publisher-signed grant in that database’s chain
 gives that key **`submit`** or **`write`** and is in force (its `until_ms`,
-if any, has not passed by the relay's clock). A member holding `submit` or
-`write` may append only `data` entries with `stream = proposal` to its own
-stream. Everything else, member direct entries, member bundles and the publisher
-kinds, is the publisher’s alone (403 `forbidden`). Only the owner's key signs
-entries that count; a member changes records through proposals that the owner's
-node accepts (see "No `lease` kind"). When the last such grant ends, new appends
-get **403** `forbidden`. Entries the relay already stored before the end
-**stay**; the relay does **not** retroactively delete them.
+if any, has not passed by the relay's clock). A member holding `submit` may
+append only `data` entries with `stream = proposal` to its own stream. A member
+holding `write` may append only `data` entries with `stream = direct` to its own
+stream. Member bundles and the publisher kinds remain the publisher’s alone
+(403 `forbidden`). When the last such grant ends, new appends get **403**
+`forbidden`. Entries the relay already stored before the end **stay**; the
+relay does **not** retroactively delete them.
 
 **`blob.put`.** Accepted for the publisher, or for a key with a **`write`**
 grant in force.

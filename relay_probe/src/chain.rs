@@ -86,7 +86,6 @@ impl Publisher {
                 self.actor.node_key,
                 birth.db_salt,
                 birth.birth_signature.clone(),
-                mutation_log::DatabasePolicy::Publisher,
             )
         })
     }

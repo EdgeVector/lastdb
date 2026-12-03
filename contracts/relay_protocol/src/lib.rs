@@ -62,9 +62,11 @@ pub const PROTOCOL: &str = "1";
 /// Revision 3 adds publisher-wide stream listings and writer-qualified snapshot positions.
 /// Revision 4 types `SignedEntry` in the generated OpenAPI document, tightens header patterns,
 /// and omits the never-sent `unknown` error sentinel from the schema.
-/// Revision 5 adds multi-writer database births and member publishing.
+/// Revision 5 added member publishing under a birth-signed multi-writer policy (retired in 7).
 /// Revision 6 exposes `SnapshotManifest` and `SnapshotFileEntry` in the generated OpenAPI document.
-pub const REVISION: u32 = 6;
+/// Revision 7 retires birth-signed database policy: direct versus proposal writes follow grants
+/// only (`write` = direct on the member's stream, `submit` = proposal).
+pub const REVISION: u32 = 7;
 
 /// The revision as a relay announces it and the OpenAPI document names it:
 /// `<PROTOCOL>.<REVISION>`, for example `1.1`.
@@ -101,20 +103,17 @@ pub mod answer_headers {
 pub enum Feature {
     /// The publisher can list and fence stream positions by writer and device.
     WriterQualifiedStreams,
-    /// Members can publish and discover their streams under a multi-writer birth.
-    MultiWriter,
 }
 
 impl Feature {
     /// Every feature, oldest first. A node reports each one for its relay.
-    pub const ALL: [Self; 2] = [Self::WriterQualifiedStreams, Self::MultiWriter];
+    pub const ALL: [Self; 1] = [Self::WriterQualifiedStreams];
 
     /// The revision that first serves the feature.
     #[must_use]
     pub const fn since(self) -> u32 {
         match self {
             Self::WriterQualifiedStreams => 3,
-            Self::MultiWriter => 5,
         }
     }
 
@@ -123,7 +122,6 @@ impl Feature {
     pub const fn name(self) -> &'static str {
         match self {
             Self::WriterQualifiedStreams => "writer_qualified_streams",
-            Self::MultiWriter => "multi_writer",
         }
     }
 }

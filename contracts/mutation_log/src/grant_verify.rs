@@ -13,8 +13,6 @@ pub struct VerifiedBirth {
     pub owner: NodeKey,
     /// Salt in the database key's birth proof.
     pub db_salt: Hex32,
-    /// Publication policy authenticated by the database and owner keys.
-    pub policy: crate::DatabasePolicy,
 }
 
 /// Verify a `birth` entry: entry signature, owner == signer, genesis position, and db-key birth proof.
@@ -35,18 +33,11 @@ pub fn verify_birth(db: &DatabaseId, entry: &SignedEntry) -> Result<VerifiedBirt
         return Err("entries.prev_hash");
     }
     verify_entry_signature(entry).map_err(|_| "entries.signature")?;
-    verify_birth_signature(
-        *db,
-        body.owner,
-        body.db_salt,
-        &body.birth_signature,
-        body.policy,
-    )
-    .map_err(|_| "entries.birth_signature")?;
+    verify_birth_signature(*db, body.owner, body.db_salt, &body.birth_signature)
+        .map_err(|_| "entries.birth_signature")?;
     Ok(VerifiedBirth {
         owner: body.owner,
         db_salt: body.db_salt,
-        policy: body.policy,
     })
 }
 

@@ -45,7 +45,6 @@ impl DatabaseAuthor {
             });
         }
         let grant: MemberWrite = note
-            .filter(|_| !self.policy().is_publisher())
             .and_then(|bytes| serde_json::from_slice(bytes).ok())
             .ok_or(NOT_OWNER)?;
         if order <= grant.lamport || order >= grant.until_ms {

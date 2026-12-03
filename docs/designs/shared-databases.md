@@ -14,8 +14,8 @@ Related: `unified-sharing.md` (one path for every database), `signed-log-on-loca
 
 | Fact | Owner | Rule |
 |---|---|---|
-| Does an entry count? | `AcceptEntry` in `mutation_log` | A function of the entry and the publisher's grants. Only the publisher's direct entries, bundles and publisher kinds change records. |
-| May a node deposit an entry? | Relay | The publisher, or a member holding `submit` or `write` that appends proposal `data` entries to its own stream. |
+| Does an entry count? | `AcceptEntry` in `mutation_log` | A function of the entry and the publisher's grants. The owner's direct entries, bundles and publisher kinds change records; a write-grant member's direct entries change records on their own stream. |
+| May a node deposit an entry? | Relay | The publisher; a member holding `submit` that appends proposal `data`; or a member holding `write` that appends direct `data` on its own stream. |
 | Order and continuity | The device stream | Consecutive `writer_seq`, each naming the previous hash. |
 | A record's value, author and revision | The store | The latest stamp wins for each part of a record. The revision is node local. |
 | Who created a record | The store | `created_by`, kept beside the record. |
@@ -28,10 +28,13 @@ Related: `unified-sharing.md` (one path for every database), `signed-log-on-loca
 | Role | May do | Publisher accepts |
 |---|---|---|
 | `read` | Read the log. | Nothing. |
-| `submit` | Propose. | A create, and a change to a record the member created. |
-| `write` | Propose. | A change to any record. |
+| `submit` | Propose on the member's own stream. | A create, and a change to a record the member created. |
+| `write` | Sign direct entries on the member's own stream; put blobs. | Not via proposal: the member publishes directly. |
 
-A member never signs a direct entry. A `write` grant does not let a member write; it widens what the publisher accepts from it. `any` carries `read` only.
+Tom, 2026-12-03: direct versus proposal writes are decided by grants only
+(`write` = direct on own stream, `submit` = proposal); no birth policy, no
+database kinds. Readers and the publisher discover every write-grant member's
+direct stream. `any` carries `read` only.
 
 ## Publisher write path
 
@@ -90,7 +93,7 @@ A device that is behind what the relay kept after the owner's snapshot (`log.rea
 
 ## What is not built
 
-- Member direct writes. They are retired (design `design-lastdb-cloud-definitive`, decision D9): a member changes records only through proposals, and there is no `lease` entry kind. There is no revoke either: grants only add, and a grant ends only when its `until_ms` passes (Tom, 2026-11-28).
+- There is no `lease` entry kind. There is no revoke either: grants only add, and a grant ends only when its `until_ms` passes (Tom, 2026-11-28). Member direct writes are grant-driven (`write`), not a separate database kind (Tom, 2026-12-03).
 
 ## Files (built)
 

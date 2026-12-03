@@ -144,10 +144,10 @@ fn list_request(body: &Map<String, Value>) -> Result<OwnerCall, HostError> {
 }
 
 fn create_request(body: &Map<String, Value>, req: &UdsRequest) -> Result<OwnerCall, HostError> {
-    allow(body, &["name", "databaseId", "multi_writer"])?;
+    allow(body, &["name", "databaseId"])?;
     let mut owner = Map::new();
     copy_string(body, &mut owner, "name")?;
-    copy_present(body, &mut owner, &["databaseId", "multi_writer"]);
+    copy_present(body, &mut owner, &["databaseId"]);
     let call = OwnerCall::json("POST", DATABASES_PATH.to_owned(), &Value::Object(owner))?;
     Ok(
         match req.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY) {
