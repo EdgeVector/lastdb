@@ -39,8 +39,8 @@ jobs:
   apps:
     name: Apps on this build
     runs-on: macos-15
-    # A safety cap. A run with a warm build cache takes less than 10 minutes.
-    timeout-minutes: 20
+    # External app dependencies can take up to ten minutes on a cold runner.
+    timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: "3"
       CARGO_PROFILE_DEV_DEBUG: "0"
