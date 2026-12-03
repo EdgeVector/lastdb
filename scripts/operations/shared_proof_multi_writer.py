@@ -7,9 +7,10 @@ import signal
 from urllib.parse import urlsplit
 
 from shared_database_proof import (
-    Member, SCHEMA, cli, converge, definition, enroll_publisher, known, require, wait,
+    Member, SCHEMA, cli, converge, definition, enroll_publisher, require, wait,
 )
 from shared_proof_relay import held_entries
+from shared_proof_restore import known
 from shared_proof_write import plain
 import v1_records as v1
 
