@@ -62,6 +62,13 @@ def unwrap_nullable(schema: dict) -> tuple[dict, bool]:
         non_null = [b for b in branches if b.get("type") != "null"]
         if len(non_null) == 1:
             return non_null[0], True
+    raw_type = schema.get("type")
+    if isinstance(raw_type, list) and "null" in raw_type:
+        non_null = [t for t in raw_type if t != "null"]
+        if len(non_null) == 1:
+            unwrapped = dict(schema)
+            unwrapped["type"] = non_null[0]
+            return unwrapped, True
     return schema, False
 
 
@@ -198,7 +205,7 @@ def emit_struct(
         inner_ref = unwrap_nullable(prop_schema)[0].get("$ref", "").rsplit("/", 1)[-1]
         if inner_ref in eq_map and not eq_map[inner_ref]:
             has_eq = False
-        if is_req and inner_ref in default_map and not default_map[inner_ref]:
+        if is_req and not rust_ty.startswith("Option<") and inner_ref in default_map and not default_map[inner_ref]:
             has_default = False
         if is_req and non_def:
             has_default = False
@@ -247,6 +254,34 @@ def emit_struct(
     return lines
 
 
+def _collect_refs(node) -> set[str]:
+    found: set[str] = set()
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str):
+            found.add(ref.rsplit("/", 1)[-1])
+        for val in node.values():
+            found |= _collect_refs(val)
+    elif isinstance(node, list):
+        for item in node:
+            found |= _collect_refs(item)
+    return found
+
+
+def topological_order(names: list[str], schemas: dict) -> list[str]:
+    remaining = set(names)
+    deps = {n: (_collect_refs(schemas[n]) & remaining) - {n} for n in names}
+    ordered: list[str] = []
+    while remaining:
+        ready = sorted(n for n in remaining if not (deps[n] & remaining))
+        if not ready:
+            ordered.extend(sorted(remaining))
+            break
+        ordered.extend(ready)
+        remaining -= set(ready)
+    return ordered
+
+
 def emit_request_enum(schemas: dict, req_names: list[str]) -> list[str]:
     lines = [
         "",
@@ -267,11 +302,7 @@ def emit_request_enum(schemas: dict, req_names: list[str]) -> list[str]:
 def render(spec: dict) -> str:
     schemas = spec["components"]["schemas"]
     helpers, req_names, reply_names = collect_db_schemas(schemas)
-    # Order helpers so dependencies come first for eq_map/default_map calculation.
-    ordered_helpers = sorted(
-        helpers,
-        key=lambda n: (1 if n in ("DatabasesPublish", "DatabasesListItem") else 0, n),
-    )
+    ordered_helpers = topological_order(helpers, schemas)
     eq_map: dict[str, bool] = {}
     default_map: dict[str, bool] = {}
 

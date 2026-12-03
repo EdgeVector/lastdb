@@ -171,6 +171,14 @@ pub struct DatabasesSchema {
     pub extra: Map<String, Value>,
 }
 
+/// `DatabasesPublish` from `contracts/snapshots/lastdb-app-api.openapi.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DatabasesPublish {
+    #[serde(rename = "lastAttempt")]
+    pub last_attempt: Option<DatabasesPublishAttempt>,
+    pub pending: Option<u64>,
+}
+
 /// `DatabasesListItem` from `contracts/snapshots/lastdb-app-api.openapi.json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DatabasesListItem {
@@ -179,7 +187,7 @@ pub struct DatabasesListItem {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub may: Option<DatabasesMay>,
-    pub name: Value,
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publish: Option<DatabasesPublish>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,14 +197,6 @@ pub struct DatabasesListItem {
     pub state: String,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
-}
-
-/// `DatabasesPublish` from `contracts/snapshots/lastdb-app-api.openapi.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DatabasesPublish {
-    #[serde(rename = "lastAttempt")]
-    pub last_attempt: Option<DatabasesPublishAttempt>,
-    pub pending: Option<u64>,
 }
 
 /// `DatabasesListRequest` from `contracts/snapshots/lastdb-app-api.openapi.json`.

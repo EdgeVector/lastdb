@@ -49,13 +49,17 @@ def git_show_base(base: str, rel_path: str) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
-def strip_doc_keys(obj):
-    """Return a deep copy of JSON-like `obj` with doc-only keys removed."""
+def strip_doc_keys(obj, *, in_properties: bool = False):
+    """Return a deep copy of JSON-like `obj` with doc-only metadata keys removed.
+
+    Keys directly inside a JSON Schema `"properties"` mapping are wire field names
+    (e.g. a real field named `description` or `title`) and are never stripped.
+    """
     if isinstance(obj, dict):
         return {
-            key: strip_doc_keys(val)
+            key: strip_doc_keys(val, in_properties=(key == "properties"))
             for key, val in obj.items()
-            if key not in DOC_ONLY_KEYS
+            if in_properties or key not in DOC_ONLY_KEYS
         }
     if isinstance(obj, list):
         return [strip_doc_keys(item) for item in obj]
@@ -137,45 +141,71 @@ def run_oasdiff_changelog(oasdiff: str, base_path: Path, head_path: Path) -> tup
     return True, _normalize_changelog_text(res.stdout)
 
 
-def fetch_live_labels(
-    repo: str,
-    event_name: str,
-    pr_number: str,
-    head_sha: str,
-    fallback: set[str],
-) -> set[str]:
-    """Resolve PR labels live via `gh api` so re-runs and main pushes stay accurate.
-
-    - On `pull_request`: queries current labels on `pr_number` (picks up labels
-      added before clicking "Re-run failed jobs").
-    - On `push`: inherits labels from any merged PR associated with `head_sha`
-      so post-merge `main` runs stay green after an approved breaking PR merges.
-    - Falls back to `fallback` when offline or without `GH_TOKEN`.
-    """
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if not token or not repo:
-        return set(fallback)
-    if event_name == "pull_request" and pr_number:
-        endpoint = f"repos/{repo}/issues/{pr_number}/labels"
-        jq = ".[].name"
-    elif event_name == "push" and head_sha:
-        endpoint = f"repos/{repo}/commits/{head_sha}/pulls"
-        jq = "[.[] | select(.merged_at != null)] | .[].labels[].name"
-    else:
-        return set(fallback)
-
-    res = subprocess.run(
-        ["gh", "api", endpoint, "--jq", jq],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+def _gh_api_lines(endpoint: str, jq: str, *, paginate: bool = False) -> list[str] | None:
+    cmd = ["gh", "api"]
+    if paginate:
+        cmd.append("--paginate")
+    cmd.extend([endpoint, "--jq", jq])
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=30)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        print(
+            f"contracts: warning: live label lookup ({endpoint}) failed ({exc}), "
+            "using workflow event labels",
+            flush=True,
+        )
+        return None
     if res.returncode != 0:
         print(
             f"contracts: warning: live label lookup ({endpoint}) failed, "
             f"using workflow event labels: {res.stderr.strip()[:200]}",
             flush=True,
         )
+        return None
+    return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+
+
+def _push_commits(base_sha: str, head_sha: str) -> list[str]:
+    if base_sha and set(base_sha) != {"0"}:
+        res = subprocess.run(
+            ["git", "rev-list", "--max-count=20", f"{base_sha}..{head_sha}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        commits = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+        if res.returncode == 0 and commits:
+            return commits
+    return [head_sha]
+
+
+def fetch_live_labels(
+    repo: str,
+    event_name: str,
+    pr_number: str,
+    head_sha: str,
+    fallback: set[str],
+    base_sha: str = "",
+) -> set[str]:
+    """Resolve PR labels live via `gh api` so re-runs and main pushes stay accurate.
+
+    - On `pull_request`: queries `pulls/{pr_number}` (matches `pull-requests: read`).
+    - On `push`: inherits labels from merged PRs into `main` across `base_sha..head_sha`.
+    - Falls back to `fallback` when offline, timed out, or without `GH_TOKEN`.
+    """
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token or not repo:
         return set(fallback)
-    return {line.strip() for line in res.stdout.splitlines() if line.strip()}
+    if event_name == "pull_request" and pr_number:
+        lines = _gh_api_lines(f"repos/{repo}/pulls/{pr_number}", ".labels[].name")
+        return set(fallback) if lines is None else set(lines)
+    if event_name == "push" and head_sha:
+        labels: set[str] = set()
+        jq = '[.[] | select(.merged_at != null and .base.ref == "main")] | .[].labels[].name'
+        for sha in _push_commits(base_sha, head_sha):
+            lines = _gh_api_lines(f"repos/{repo}/commits/{sha}/pulls", jq, paginate=True)
+            if lines is None:
+                return set(fallback) | labels
+            labels.update(lines)
+        return labels
+    return set(fallback)
