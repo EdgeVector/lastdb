@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fold_db::storage::disk_backup::accepted::{Entry, EntryFile, LocalEntry, OwnStream};
+use fold_db::storage::disk_backup::accepted::{Entry, EntryFile, OwnStream};
 use serde::{Deserialize, Serialize};
 
 use super::super::snapshot_manifest as manifest;
