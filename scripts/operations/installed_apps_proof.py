@@ -45,7 +45,8 @@ INACTIVE = {
 }
 # Installed before the others: other apps read their schemas.
 FIRST = ("brain",)
-INSTALL_SECONDS = 300
+# A listed app can fetch external dependencies on a cold CI runner.
+INSTALL_SECONDS = 600
 # What `lastdb app list` answers for a channel that has no list (NO_LIST_PREFIX).
 NO_LIST = "the registry has no "
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_PAT", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
