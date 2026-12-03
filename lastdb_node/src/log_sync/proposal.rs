@@ -224,7 +224,7 @@ pub(crate) async fn submit(
     let seq = append_proposal(&store, identity, &draft).await?;
     let status = store.db_ops().native_runtime().accepted_status();
     super::publish_state::note_pending(database_id, status.head.saturating_sub(status.acked));
-    super::wake::wake_loop();
+    super::wake::wake_loop(database_id);
     Ok(seq)
 }
 

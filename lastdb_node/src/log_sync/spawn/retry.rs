@@ -1,9 +1,11 @@
 //! Sync deadlines belong to a database and to its current relay.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use super::{IDLE_POLL, RETRY_BASE};
+use super::{ACTIVE_POLL, IDLE_POLL, RETRY_BASE};
 use crate::host::Host;
+
+const MAX_IDLE_POLL: Duration = Duration::from_secs(24 * 60 * 60);
 
 const TRANSIENT_MAX: Duration = Duration::from_secs(60);
 const FORBIDDEN_BASE: Duration = Duration::from_secs(15);
@@ -20,8 +22,14 @@ pub(super) struct Retries {
 
 enum Until {
     Retry(Instant),
-    Poll(Instant),
+    Poll(Poll),
     Upgrade,
+}
+
+struct Poll {
+    at: Instant,
+    checked_at: Instant,
+    quiet_wait: Option<Duration>,
 }
 
 impl Retries {
@@ -39,25 +47,67 @@ impl Retries {
             host.databases.get(id).is_some() || host.databases.waiting_entry(id).is_some()
         };
         self.blocked.retain(|id, until| {
-            !matches!(until, Until::Retry(at) | Until::Poll(at) if *at <= now) && alive(id)
+            if let Until::Poll(poll) = until {
+                let Some(database) = host.databases.get(id) else {
+                    return false;
+                };
+                if database.read_activity.active(now) {
+                    poll.at = poll.at.min(poll.checked_at + ACTIVE_POLL);
+                }
+                return true;
+            }
+            !matches!(until, Until::Retry(at) if *at <= now) && alive(id)
         });
         self.streaks.retain(|id, _| alive(id));
     }
 
     pub(super) fn due(&self, id: &str) -> bool {
-        !self.blocked.contains_key(id)
+        match self.blocked.get(id) {
+            None => true,
+            Some(Until::Poll(poll)) => poll.at <= Instant::now(),
+            Some(Until::Retry(_) | Until::Upgrade) => false,
+        }
     }
 
-    pub(super) fn poll_after(&mut self, id: &str, wait: Duration) {
+    pub(super) fn poll_after(
+        &mut self,
+        id: &str,
+        active_wait: Option<Duration>,
+        renewal_after: Option<Duration>,
+    ) {
         self.streaks.remove(id);
-        self.blocked
-            .insert(id.to_owned(), Until::Poll(Instant::now() + wait));
+        let (wait, quiet_wait) = match active_wait {
+            Some(wait) => (wait, None),
+            None => {
+                let previous = match self.blocked.get(id) {
+                    Some(Until::Poll(poll)) => poll.quiet_wait,
+                    _ => None,
+                };
+                let wait = previous.map_or(IDLE_POLL, |wait| (wait * 2).min(MAX_IDLE_POLL));
+                (wait, Some(wait))
+            }
+        };
+        let wait = renewal_after.map_or(wait, |renewal| wait.min(renewal));
+        let checked_at = Instant::now();
+        self.blocked.insert(
+            id.to_owned(),
+            Until::Poll(Poll {
+                at: checked_at + wait,
+                checked_at,
+                quiet_wait,
+            }),
+        );
     }
 
-    /// Local work can wake sleeping polls without interrupting any error backoff.
-    pub(super) fn clear_polls(&mut self) {
-        self.blocked
-            .retain(|_, until| !matches!(until, Until::Poll(_)));
+    /// Local work wakes its own databases without interrupting any error backoff.
+    pub(super) fn wake_polls(&mut self, databases: &HashSet<String>) {
+        let now = Instant::now();
+        for id in databases {
+            if let Some(Until::Poll(poll)) = self.blocked.get_mut(id) {
+                poll.at = now;
+                poll.quiet_wait = None;
+            }
+        }
     }
 
     /// Clear timed deadlines on an explicit wake while preserving `Upgrade` holds.
@@ -104,7 +154,8 @@ impl Retries {
         self.blocked
             .values()
             .filter_map(|until| match until {
-                Until::Retry(at) | Until::Poll(at) => Some(at.saturating_duration_since(now)),
+                Until::Retry(at) => Some(at.saturating_duration_since(now)),
+                Until::Poll(poll) => Some(poll.at.saturating_duration_since(now)),
                 Until::Upgrade => None,
             })
             .min()

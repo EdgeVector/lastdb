@@ -24,6 +24,8 @@
 pub(crate) mod birth {
     pub(crate) use crate::database_birth::mint;
 }
+mod activity;
+pub(crate) use activity::ReadActivity;
 mod blob_transfer;
 mod chain_author;
 pub(crate) mod chain_error;

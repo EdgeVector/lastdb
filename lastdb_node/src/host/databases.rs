@@ -140,6 +140,7 @@ impl Entry {
 pub(crate) struct Database {
     pub(crate) id: String,
     pub(crate) store: Arc<FoldDB>,
+    pub(crate) read_activity: crate::log_sync::ReadActivity,
     /// The folder of the store.
     pub(crate) folder: PathBuf,
     /// Where the keys of the store come from.
@@ -293,6 +294,7 @@ pub(crate) async fn open(
     Ok(Arc::new(Database {
         id,
         store,
+        read_activity: Default::default(),
         folder,
         keys,
     }))

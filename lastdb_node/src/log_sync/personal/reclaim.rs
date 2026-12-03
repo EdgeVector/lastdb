@@ -117,7 +117,7 @@ pub(super) async fn run(
             }
         }
         Ok(Pass::Again | Pass::Dropped) => {
-            crate::log_sync::wake::wake_loop();
+            crate::log_sync::wake::wake_loop(database_id);
             Ok(())
         }
         Ok(Pass::NotDue) => {
