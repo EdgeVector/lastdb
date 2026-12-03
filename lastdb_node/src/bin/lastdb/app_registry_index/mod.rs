@@ -164,15 +164,11 @@ impl IndexLocation {
             .filter(|s| !s.is_empty());
         let target_env = env_override
             .unwrap_or_else(lastdb_node::profile::endpoints::Environment::from_env_or_prod);
-        let Some(raw) = raw else {
-            let base = lastdb_node::profile::endpoints::registry_index_url_for(target_env)
-                .trim_end_matches('/')
-                .to_owned();
-            return Ok(Self::Url {
-                base,
-                locator: None,
-            });
-        };
+        // A configured default is the same kind of index location as an
+        // explicit source. The production profile remains the pinned HTTPS
+        // registry; CI can compile an owned signed directory as its default.
+        let raw = raw
+            .unwrap_or_else(|| lastdb_node::profile::endpoints::registry_index_url_for(target_env));
         let raw = raw.trim_end_matches('/');
         if raw == "private" || raw.starts_with("private:") {
             let (_resolved_env, locator, base) = private_lists::resolve_locator(raw, target_env)?;

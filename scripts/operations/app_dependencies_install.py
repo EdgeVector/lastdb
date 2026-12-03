@@ -299,11 +299,57 @@ def upgrade_dependency_parent(operation):
     print("The resolver upgraded an already-range-compatible parent to satisfy the full child graph, proposed both dependency upgrades and activated them only after exact plan approval.")
 
 
+def default_registry_isolation(op):
+    legacy, base = "dependency-legacy-local", "dependency-public-base"
+    public, upgrade, consumer = "dependency-public-root", "dependency-new-major", "dependency-needs-legacy"
+    op.release(base, "1.0.0")
+    op.release(legacy, "1.0.0", {base: "^1.0.0"})
+    op.catalog_entries()
+    op.install(legacy, "--accept-install")
+    # Metadata only: represent a previously installed app whose private index
+    # predates account locators. The value names no secret and is never resolved.
+    receipt = op.receipt(legacy)
+    receipt["index"] = "lastsecrets://ci-unsupported-private-index"
+    (op.apps / legacy / "current/lastdb-app-install.json").write_text(json.dumps(receipt))
+    before = op.snapshot()
+    op.release(public, "1.0.0")
+    eligible = lambda: [entry for entry in op.entries if entry["app_id"] != legacy]
+    op.catalog_entries(eligible())
+    require("LASTDB_REGISTRY_INDEX" not in op.env, "the default registry proof has an explicit index override")
+    flags = ("--env", "prod", "--channel", "next", "--accept-install", "--json")
+    # The CI-only profile embeds this signed directory as its default index;
+    # passing --index or LASTDB_REGISTRY_INDEX would miss the actual caller path.
+    op.app("install", public, *flags)
+    op.run_app(public, "1.0.0")
+    current = op.snapshot()
+    require(current["installed"][legacy] == before["installed"][legacy]
+            and current["links"][legacy] == before["links"][legacy],
+            "the default public install changed an unrelated legacy app")
+    op.run_app(legacy, "1.0.0")
+    op.release(base, "2.0.0")
+    op.release(upgrade, "1.0.0", {base: "^2.0.0"})
+    op.catalog_entries(eligible())
+    before = op.snapshot()
+    conflict = op.app("install", upgrade, *flags, succeeds=False)
+    refused(conflict, "no compatible dependency solution")
+    refused(conflict, legacy)
+    op.unchanged(before, "ignoring an unrelated registry locator lost its reverse dependency constraint")
+    op.release(consumer, "1.0.0", {legacy: "^1.0.0"})
+    op.catalog_entries(eligible())
+    for target in (legacy, consumer):
+        refusal = op.app("install", target, *flags, succeeds=False)
+        for word in (legacy, "app show", "--save"):
+            refused(refusal, word)
+        op.unchanged(before, "an unsupported requested legacy registry locator changed active apps")
+    print("Default public installation ignored an unrelated legacy private locator while preserving its receipt, command and reverse constraint; requested or reachable legacy apps named their account-locator remediation.")
+
+
 def main():
     require(os.environ.get("GITHUB_ACTIONS") == "true", "Run this dependency operation in GitHub Actions.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--catalog-key", type=Path, required=True)
+    parser.add_argument("--default-index", type=Path, required=True)
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
     catalog = Ed25519PrivateKey.from_private_bytes(args.catalog_key.read_bytes())
@@ -311,11 +357,13 @@ def main():
     # HOME-based dev session path. Keep both the root and scenario names short.
     with tempfile.TemporaryDirectory(prefix="d-", dir="/tmp") as temporary:
         scenarios = (("f", (fresh_install,)), ("u", (approval, refusals_and_recovery)),
-                     ("p", (upgrade_dependency_parent,)))
+                     ("p", (upgrade_dependency_parent,)), ("d", (default_registry_isolation,)))
         for name, actions in scenarios:
             root = Path(temporary) / name
             root.mkdir()
             operation = Operation(root, cli, catalog)
+            if name == "d":
+                operation.index = args.default_index.resolve()
             try:
                 for action in actions:
                     action(operation)

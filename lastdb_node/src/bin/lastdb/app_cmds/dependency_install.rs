@@ -7,7 +7,7 @@ use std::path::Path;
 use app_identity_crypto::DependencyRequirements;
 use serde_json::{json, Value};
 
-use super::{catalog_candidates, dependency_resolve, print_pretty_json, CatalogSource};
+use super::{catalog_candidates, print_pretty_json, CatalogSource};
 use crate::app_registry_index::{
     dependency_state, dependency_transaction as transaction, managed as host,
 };
@@ -32,12 +32,7 @@ pub(super) fn install(
     let _lock = dependency_state::lock()?;
     transaction::recover(home)?;
     let installed = dependency_state::installed()?;
-    let candidates = catalog_candidates::resolution_candidates(home, source)?;
-    let channel = source
-        .channel
-        .as_deref()
-        .unwrap_or(crate::app_registry_index::DEFAULT_CHANNEL);
-    let selected = dependency_resolve::resolve(&installed, candidates, ids, channel)?;
+    let selected = catalog_candidates::resolve(home, source, ids, &installed)?;
     let roots: BTreeSet<_> = ids.iter().cloned().collect();
     let mut approval_roots = roots.clone();
     if std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1") {
@@ -65,13 +60,7 @@ pub(super) fn install(
             "installed app state changed after resolution; resolve and approve the new plan".into(),
         );
     }
-    let eligible = catalog_candidates::resolution_candidates(home, source)?;
-    if selected
-        .iter()
-        .any(|selected| !eligible.iter().any(|row| row.entry == selected.entry))
-    {
-        return Err("registry release eligibility changed after approval; resolve and approve the new plan; nothing was changed".into());
-    }
+    catalog_candidates::revalidate(home, source, &selected)?;
     let mut results = transaction::activate_all(&prepared, home, accepted)?;
     for receipt in unchanged {
         if roots.contains(&receipt.app_id) {
