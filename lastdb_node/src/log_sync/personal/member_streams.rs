@@ -26,18 +26,15 @@ pub(super) async fn members(ctx: &Ctx<'_>) -> Result<Vec<String>, String> {
 }
 
 /// List the streams to read: the owner's and those of every member that may
-/// deposit. An owner (or any reader) asks a current relay for that coordinated
-/// view once, then drops writers outside the active grant book. Other nodes,
-/// and older relays, keep the writer-scoped path.
+/// deposit. On revision 7+ (grant-only ListStreams for every reader), one
+/// whole-database listing covers the turn. Older relays keep the writer-scoped
+/// path: their ListStreams answer is still owner-only.
 pub(super) async fn list(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Listed, String> {
     let book = cited::grant_book(&ctx.store).await?;
     let members = members(ctx).await?;
     if !members.is_empty()
         && ctx.admits(&book, Operation::ListStreams)
-        && relay_protocol::supports(
-            client.announced_revision(),
-            relay_protocol::Feature::WriterQualifiedStreams,
-        )
+        && client.announced_revision().unwrap_or(0) >= 7
     {
         let streams = active(ctx, client.all_streams(&ctx.database_id).await?, &members);
         return Ok(Listed { streams, members });

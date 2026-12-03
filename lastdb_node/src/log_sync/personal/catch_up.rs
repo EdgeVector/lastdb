@@ -280,7 +280,11 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
     manifest::remove_tree(&staged)
         .map_err(|error| format!("remove an earlier restore of this database: {error}"))?;
     let book = cited::grant_book(&ctx.store).await?;
-    let mut streams = if ctx.admits(&book, mutation_log::Operation::ListStreams) {
+    // Revision 7 opened ListStreams to every reader; older relays still answer
+    // whole-database listings for the owner alone.
+    let list_all = ctx.admits(&book, mutation_log::Operation::ListStreams)
+        && client.announced_revision().unwrap_or(0) >= 7;
+    let mut streams = if list_all {
         client.all_streams(id).await?
     } else {
         client.streams(id, &ctx.publisher_hex).await?
@@ -294,7 +298,7 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
         ));
     };
     // A node that may not list every stream of the database asks for its own.
-    if !ctx.admits(&book, mutation_log::Operation::ListStreams) {
+    if !list_all {
         streams.extend(client.streams(id, &ctx.node_hex).await?);
     }
     let relay = streams
