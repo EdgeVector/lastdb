@@ -54,6 +54,8 @@ fn upgrade_one(
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|d| d.as_secs() < 3600)
     {
+        let _set_lock = registry::dependency_state::lock()?;
+        registry::dependency_transaction::recover(home)?;
         let _lock = host::lock(&root)?;
         host::verify_or_restore(&root, home, &host::receipt(&root.join("current"))?)?;
         return Ok(None);
@@ -68,8 +70,16 @@ fn upgrade_one(
             .or_else(|| env_override.is_none().then(|| cur.index.clone())),
         trust_key: src.trust_key.clone(),
     };
-    let receipts =
-        dependency_install::install(home, consent, cur.inactive, &[app.to_owned()], &effective)?;
+    let receipts = dependency_install::install(
+        home,
+        dependency_install::Consent {
+            report: false,
+            ..consent
+        },
+        cur.inactive,
+        &[app.to_owned()],
+        &effective,
+    )?;
     std::fs::write(&stamp, chrono::Utc::now().to_rfc3339()).map_err(|e| e.to_string())?;
     let changed = receipts.iter().any(|r| r.app_id == app && r.sha != cur.sha);
     Ok((!polling || changed).then(|| json!({"app":app,"state":"current","receipts":receipts})))
@@ -107,6 +117,11 @@ pub(super) fn upgrade_apps(
             Ok(None) => {}
             Err(error) => {
                 failed = true;
+                if let Some(mut pending) = dependency_install::pending_error(&error) {
+                    pending["app"] = json!(app);
+                    results.push(pending);
+                    continue;
+                }
                 let blocked = error.contains("--accept-dependency-plan")
                     || error.contains("--accept-install");
                 results.push(json!({"app": app, "state": if blocked { "blocked" } else { "red" }, "error": error}));

@@ -134,16 +134,13 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             ..
         } => {
             pin_app_env(&home, source.env.as_deref())?;
-            let consent = dependency_install::Consent {
-                install: accept_install,
-                publisher: accept_publisher.as_deref(),
-                dependency_plan: accept_dependency_plan.as_deref(),
+            let accept = (
+                accept_install,
+                accept_publisher.as_deref(),
+                accept_dependency_plan.as_deref(),
                 json,
-            };
-            let receipts =
-                dependency_install::install(&home, consent, inactive, &app_ids, &source)?;
-            print_pretty_json(&receipts);
-            host::install_poll()
+            );
+            dependency_install::install_command(&home, accept, inactive, &app_ids, &source)
         }
         AppCommand::Upgrade {
             app_ids,
@@ -161,6 +158,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
                 publisher: accept_publisher.as_deref(),
                 dependency_plan: accept_dependency_plan.as_deref(),
                 json,
+                report: true,
             };
             lifecycle::upgrade_apps(&home, all, consent, &app_ids, &source)
         }
@@ -307,35 +305,6 @@ fn list_apps(
     Ok(())
 }
 
-pub(super) fn resolutions(
-    home: &Path,
-    channel: &str,
-    index: Option<&str>,
-    env_override: Option<Environment>,
-    trust_key: Option<&str>,
-) -> Result<Vec<registry::Resolution>, String> {
-    if trust_key.is_some() || std::env::var_os(registry::TRUST_KEY_ENV).is_some() {
-        return Err("managed installs require the pinned registry key".into());
-    }
-    let Catalog {
-        list,
-        location,
-        trust,
-        ..
-    } = load_catalog(home, Some(channel), index, env_override, None)?;
-    let raw_base = location.raw_url_base().map(str::to_owned);
-    Ok(list
-        .apps
-        .into_iter()
-        .map(|entry| registry::Resolution {
-            index: location.describe_interface(&entry.channel, entry.api_version),
-            raw_base: raw_base.clone(),
-            entry,
-            trust: trust.clone(),
-        })
-        .collect())
-}
-
 /// Setup uses the same resolver and never accepts a dependency upgrade implicitly.
 pub(crate) fn install_selected(
     home: &Path,
@@ -351,6 +320,7 @@ pub(crate) fn install_selected(
             publisher: accept_publisher,
             dependency_plan: None,
             json: true,
+            report: true,
         },
         inactive,
         app_ids,

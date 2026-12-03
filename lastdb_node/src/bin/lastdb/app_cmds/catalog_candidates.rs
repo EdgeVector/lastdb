@@ -85,16 +85,16 @@ fn append_candidates(
         let same_version = rows.iter().find(|row| {
             row.entry.app_id == entry.app_id && row.entry.app_version == entry.app_version
         });
-        if let Some(old) = same_version.filter(|_| versioned) {
-            if old.entry.source != entry.source
-                || old.entry.sha != entry.sha
-                || old.entry.publisher_key != entry.publisher_key
-            {
-                return Err(format!(
-                    "registry disagrees on immutable release {} {}",
-                    entry.app_id, entry.app_version
-                ));
-            }
+        if same_version.is_some_and(|old| {
+            versioned
+                && (old.entry.source != entry.source
+                    || old.entry.sha != entry.sha
+                    || old.entry.publisher_key != entry.publisher_key)
+        }) {
+            return Err(format!(
+                "registry disagrees on immutable release {} {}",
+                entry.app_id, entry.app_version
+            ));
         }
         if rows.iter().any(|row| row.entry == entry) {
             continue;

@@ -74,6 +74,7 @@ pub(crate) fn prepare(
     let source = prepared.stage.join("source");
     fs::create_dir_all(&prepared.stage).map_err(str_err)?;
     managed_manifest::clone_source(&source, &prepared.row.entry)?;
+    check_manifest(&source, &prepared.row.entry)?;
     let plan = InstallPlan::load(&source, &prepared.row.entry.app_id)?;
     managed_manifest::validate_sources(&source, &plan)?;
     let hash = plan.consent_hash()?;
@@ -85,6 +86,30 @@ pub(crate) fn prepare(
             .is_ok_and(|sha| sha.trim() == prepared.row.entry.sha);
     prepared.instructions = serde_json::to_value(plan).map_err(str_err)?;
     Ok(prepared)
+}
+
+pub(crate) fn check_manifest(source: &Path, entry: &super::ListEntry) -> Result<(), String> {
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(source.join("lastdb-app.json")).map_err(str_err)?)
+            .map_err(str_err)?;
+    if manifest["version"].as_str() != Some(entry.app_version.as_str()) {
+        return Err("source manifest version differs from the signed listing".into());
+    }
+    let declared = manifest
+        .get("dependencies")
+        .filter(|v| !v.is_null())
+        .map(|value| {
+            serde_json::from_value::<app_identity_crypto::Dependencies>(value.clone())
+                .map_err(str_err)
+        })
+        .transpose()?
+        .map(|dependencies| dependencies.requirements(&entry.app_id))
+        .transpose()?
+        .unwrap_or_default();
+    if declared != entry.dependency_requirements()? {
+        return Err("source manifest dependency ranges differ from the signed listing".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn plan_document(
@@ -158,7 +183,10 @@ pub(crate) fn activate_all(
                 let restored = recover(home);
                 return Err(format!(
                     "dependency installation failed: {error}; executable recovery: {}; schema, data and service effects of install steps may remain",
-                    restored.map_or_else(|e| format!("incomplete ({e}); retry the command to recover"), |()| "completed".to_owned())
+                    restored.map_or_else(
+                        |e| format!("incomplete ({e}); retry the command to recover"),
+                        |()| "completed".to_owned()
+                    )
                 ));
             }
         }

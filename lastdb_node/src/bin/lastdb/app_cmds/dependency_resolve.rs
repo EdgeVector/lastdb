@@ -11,6 +11,7 @@ pub(super) fn resolve(
     installed: &BTreeMap<String, ManagedReceipt>,
     available: Vec<Resolution>,
     requested: &[String],
+    channel: &str,
 ) -> Result<Vec<Resolution>, String> {
     let mut candidates = BTreeMap::<String, Vec<Resolution>>::new();
     for row in available {
@@ -30,6 +31,8 @@ pub(super) fn resolve(
                 .and_then(|rows| {
                     rows.iter().find(|row| {
                         row.entry.sha == r.sha
+                            && row.entry.app_version == r.version
+                            && row.entry.source == r.listing.source
                             && row.entry.publisher_key == r.publisher
                             && row.entry.channel == r.channel
                     })
@@ -43,7 +46,7 @@ pub(super) fn resolve(
     for app in requested {
         let row = candidates
             .get(app)
-            .and_then(|rows| rows.first())
+            .and_then(|rows| rows.iter().find(|row| row.entry.channel == channel))
             .ok_or_else(|| {
                 format!("no eligible signed release of '{app}' in the selected registry")
             })?;
@@ -58,7 +61,14 @@ pub(super) fn resolve(
         selected.insert(app.clone(), row.clone());
     }
     let mut attempts = 0;
-    let solved = search(selected, &candidates, installed, &roots, &mut attempts)?;
+    let solved = search(
+        selected,
+        &candidates,
+        installed,
+        &roots,
+        channel,
+        &mut attempts,
+    )?;
     let mut ordered = Vec::new();
     let mut done = BTreeSet::new();
     let mut stack = Vec::new();
@@ -121,6 +131,7 @@ fn search(
     candidates: &BTreeMap<String, Vec<Resolution>>,
     installed: &BTreeMap<String, ManagedReceipt>,
     roots: &BTreeSet<String>,
+    channel: &str,
     attempts: &mut usize,
 ) -> Result<Selected, String> {
     *attempts += 1;
@@ -137,6 +148,8 @@ fn search(
             candidates.get(app).is_some_and(|rows| {
                 rows.iter().any(|available| {
                     available.entry.sha == row.entry.sha
+                        && available.entry.app_version == row.entry.app_version
+                        && available.entry.source == row.entry.source
                         && available.entry.publisher_key == row.entry.publisher_key
                         && available.entry.channel == row.entry.channel
                 })
@@ -160,7 +173,9 @@ fn search(
             .map(|(parent, range)| format!("{parent} requires {app} {range}"))
             .collect::<Vec<_>>()
             .join("; ");
-        format!("no compatible dependency solution: {reasons}; no eligible release preserves the installed channel, publisher and version floor")
+        format!(
+            "no compatible dependency solution: {reasons}; no eligible release preserves the installed channel, publisher and version floor"
+        )
     };
     if roots.contains(app) {
         return Err(conflict());
@@ -168,7 +183,7 @@ fn search(
     let options = candidates.get(app).map(Vec::as_slice).unwrap_or(&[]);
     let mut last_error = conflict();
     for row in options {
-        if !matches(&row.entry, constraints)? || !permitted(row, installed.get(app)) {
+        if !matches(&row.entry, constraints)? || !permitted(row, installed.get(app), channel) {
             continue;
         }
         if selected.get(app).is_some_and(|r| {
@@ -178,7 +193,7 @@ fn search(
         }
         let mut next = selected.clone();
         next.insert(app.clone(), row.clone());
-        match search(next, candidates, installed, roots, attempts) {
+        match search(next, candidates, installed, roots, channel, attempts) {
             Ok(solution) => return Ok(solution),
             Err(error) => last_error = error,
         }
@@ -186,12 +201,15 @@ fn search(
     Err(last_error)
 }
 
-fn permitted(row: &Resolution, installed: Option<&ManagedReceipt>) -> bool {
-    installed.is_none_or(|prior| {
-        row.entry.channel == prior.channel
-            && row.entry.publisher_key == prior.publisher
-            && version(&row.entry) >= version(&prior.listing)
-    })
+fn permitted(row: &Resolution, installed: Option<&ManagedReceipt>, channel: &str) -> bool {
+    installed.map_or_else(
+        || row.entry.channel == channel,
+        |prior| {
+            row.entry.channel == prior.channel
+                && row.entry.publisher_key == prior.publisher
+                && version(&row.entry) >= version(&prior.listing)
+        },
+    )
 }
 
 fn visit(
