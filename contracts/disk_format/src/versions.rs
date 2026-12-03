@@ -12,11 +12,31 @@ pub const RETIRED_SHARED_NODE_BYTES: &[u8] =
 
 /// Compile-time guard tying `RECORD_NODE_BYTES` to `HOME_FORMAT`.
 const _: () = {
-    assert!(HOME_FORMAT == 16);
-    assert!(RECORD_NODE_BYTES.len() == 37);
-    assert!(RECORD_NODE_BYTES[0] == b'f' && RECORD_NODE_BYTES[6] == b'=');
-    assert!(RECORD_NODE_BYTES[7] == b'1' && RECORD_NODE_BYTES[8] == b'6');
-    assert!(RECORD_NODE_BYTES[9] == b'\n');
+    const PREFIX: &[u8] = b"format=";
+    const SUFFIX: &[u8] = b"\nhome=disk-run\ncas=disk-cas\n";
+    let bytes = RECORD_NODE_BYTES;
+    assert!(bytes.len() > PREFIX.len() + SUFFIX.len());
+    let mut i = 0;
+    while i < PREFIX.len() {
+        assert!(bytes[i] == PREFIX[i]);
+        i += 1;
+    }
+    let digits_end = bytes.len() - SUFFIX.len();
+    assert!(bytes[PREFIX.len()] != b'0' || digits_end == PREFIX.len() + 1);
+    let mut parsed: u32 = 0;
+    let mut j = PREFIX.len();
+    while j < digits_end {
+        let b = bytes[j];
+        assert!(b.is_ascii_digit());
+        parsed = parsed * 10 + (b - b'0') as u32;
+        j += 1;
+    }
+    assert!(parsed == HOME_FORMAT);
+    let mut k = 0;
+    while k < SUFFIX.len() {
+        assert!(bytes[digits_end + k] == SUFFIX[k]);
+        k += 1;
+    }
 };
 
 /// Record profile number recorded in format metadata.
