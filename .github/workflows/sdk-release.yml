@@ -14,7 +14,7 @@ name: SDK release
 # Credentials (owner-created, see the runbook): either npm "trusted publishing" for this
 # repository and workflow (no secret), or the repository secret NPM_TOKEN. The workflow uses
 # NPM_TOKEN when it exists and the GitHub OIDC token otherwise. The Rust job
-# uses CARGO_REGISTRY_TOKEN for the first release, then crates.io trusted publishing.
+# uses crates.io trusted publishing (no secret). CARGO_REGISTRY_TOKEN is only a fallback if set.
 on:
   pull_request:
     paths:

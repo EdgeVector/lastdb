@@ -27,7 +27,7 @@ The workflow cannot create accounts, scopes or tokens. Someone with the owner's 
    - A token. Create a granular access token on npmjs.com limited to the package (or scope `@lastdb`) with read and write
      permission and "bypass 2FA" for publishing, then store it as the repository secret `NPM_TOKEN`
      (Settings, Secrets and variables, Actions) in `EdgeVector/lastdb`. The workflow uses `NPM_TOKEN` when the secret exists.
-3. For the first crates.io release, sign in with the owning GitHub account, verify its email, and create a short-lived token scoped to `lastdb_app_client` with `publish-new`. Set the repository secret `CARGO_REGISTRY_TOKEN`. Run the release workflow on `main` with `publish_rust` selected, then set up Trusted Publishing in the crate settings for `EdgeVector/lastdb`, workflow `sdk-release.yml`, with no environment. Remove the bootstrap secret and revoke its token once Trusted Publishing is configured.
+3. For crates.io, use Trusted Publishing. In the crate settings for `lastdb_app_client`, add a GitHub publisher for `EdgeVector/lastdb`, workflow `sdk-release.yml`, with no environment. No secret is needed. The first release used a short-lived `publish-new` token, which has since been removed and revoked. Do not create a new `CARGO_REGISTRY_TOKEN` unless Trusted Publishing is unavailable.
 
 ## Release the SDK
 
