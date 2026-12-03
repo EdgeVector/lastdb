@@ -147,7 +147,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: nightly-release-${{ matrix.target }}
+          shared-key: release-${{ matrix.target }}
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build, sign, verify, and package the matched numeric stable CLI and daemon
         env:
@@ -207,7 +207,7 @@ jobs:
           node-version: '22'
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: '1.3.2'
+          bun-version: '1.3.10'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: stable-plan-${{ github.run_id }}
@@ -236,9 +236,10 @@ jobs:
   sdk-compatibility:
     name: SDK compatibility with supported nodes
     needs: [plan, build]
-    if: github.event_name == 'pull_request'
     runs-on: macos-15
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -332,8 +333,9 @@ jobs:
       && needs.listed-apps.result == 'success'
     # The smoke test runs the shipped Apple silicon bundle, signed and notarized on main.
     runs-on: macos-15
-    # A safety cap only. The smoke test waits for no time to pass; it takes a minute or two.
-    timeout-minutes: 10
+    # A safety cap only. The smoke test waits for no time to pass; it takes a minute or two,
+    # with headroom for a transient Bun install retry (up to 600s per attempt).
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -347,7 +349,7 @@ jobs:
           node-version: '22'
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: '1.3.2'
+          bun-version: '1.3.10'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: stable-plan-${{ github.run_id }}
@@ -385,7 +387,7 @@ jobs:
           fi
 
   attest:
-    needs: [plan, build, source-gates, smoke]
+    needs: [plan, build, source-gates, sdk-compatibility, smoke]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -410,7 +412,7 @@ jobs:
             ${{ runner.temp }}/stable-smoke/smoke.json
 
   publish:
-    needs: [plan, build, source-gates, smoke, attest]
+    needs: [plan, build, source-gates, sdk-compatibility, smoke, attest]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     environment: node-release
     runs-on: ubuntu-24.04
@@ -451,12 +453,12 @@ jobs:
 
   notify:
     name: Notify on failure
-    needs: [plan, source-gates, build, app-compatibility, listed-apps, smoke, attest, publish]
-    if: always() && github.event_name == 'schedule'
+    needs: [plan, source-gates, build, app-compatibility, sdk-compatibility, listed-apps, smoke, attest, publish]
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       issues: write
     uses: ./.github/workflows/notify-scheduled-failure.yml
     with:
       workflow_file: stable-release.yml
-      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.app-compatibility.result }} ${{ needs.listed-apps.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}
+      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.app-compatibility.result }} ${{ needs.sdk-compatibility.result }} ${{ needs.listed-apps.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}
