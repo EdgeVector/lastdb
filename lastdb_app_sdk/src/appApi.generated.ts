@@ -359,11 +359,19 @@ export interface DatabasesHeadsRequest {
 export interface DatabasesListItem {
   /** True for the one database a call reaches when it names none. */
   default?: boolean;
+  /** 64 lowercase hex database identifier. */
+  id: string;
   may?: DatabasesMay;
+  /** Human-readable database name, or null when unnamed. */
+  name: string | null;
   /** Signed policy when this database publishes member writes (multi_writer). */
   policy?: string;
   publish?: DatabasesPublish;
+  /** 64 lowercase hex publisher node key on received databases; omitted on owned databases. */
+  publisher?: string;
   role?: 'read' | 'submit' | 'write';
+  /** Lifecycle state (`"ready"` or `"restoring"`). */
+  state: string;
   [key: string]: unknown;
 }
 
@@ -909,7 +917,7 @@ export interface WriteReplace {
 
 /** Every mutation names the same database. The list commits all or nothing. An empty list is HTTP 400. */
 export interface WriteRequest {
-  /** Minimum items 1. */
+  /** Minimum items 1. Maximum items 1024. */
   mutations: WriteItem[];
 }
 

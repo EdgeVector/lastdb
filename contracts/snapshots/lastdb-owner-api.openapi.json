@@ -506,6 +506,26 @@
         ],
         "type": "object"
       },
+      "CloudWakeReply": {
+        "description": "`POST /api/cloud/wake` reply body.",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "restarting": {
+            "type": "boolean"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "restarting"
+        ],
+        "type": "object"
+      },
       "CreateDatabaseRequest": {
         "additionalProperties": false,
         "description": "`POST /api/databases` request body.",
@@ -571,8 +591,19 @@
             "description": "True for the one database a call reaches when it names none.",
             "type": "boolean"
           },
+          "id": {
+            "description": "64 lowercase hex database identifier.",
+            "type": "string"
+          },
           "may": {
             "$ref": "#/components/schemas/DatabasesMay"
+          },
+          "name": {
+            "description": "Human-readable database name, or null when unnamed.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "policy": {
             "description": "Signed policy when this database publishes member writes (multi_writer).",
@@ -581,6 +612,10 @@
           "publish": {
             "$ref": "#/components/schemas/DatabasesPublish"
           },
+          "publisher": {
+            "description": "64 lowercase hex publisher node key on received databases; omitted on owned databases.",
+            "type": "string"
+          },
           "role": {
             "enum": [
               "read",
@@ -588,8 +623,17 @@
               "write"
             ],
             "type": "string"
+          },
+          "state": {
+            "description": "Lifecycle state (`\"ready\"` or `\"restoring\"`).",
+            "type": "string"
           }
         },
+        "required": [
+          "id",
+          "name",
+          "state"
+        ],
         "type": "object"
       },
       "DatabasesListReply": {
@@ -1110,7 +1154,7 @@
         "type": "object"
       },
       "EnvelopeOkReply": {
-        "description": "Minimal owner-socket envelope reply (`POST /api/cloud/wake`).",
+        "description": "Minimal owner-socket envelope reply.",
         "properties": {
           "ok": {
             "type": "boolean"
@@ -2059,7 +2103,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeOkReply"
+                  "$ref": "#/components/schemas/CloudWakeReply"
                 }
               }
             },
@@ -3797,7 +3841,7 @@
                 }
               }
             },
-            "description": "Success."
+            "description": "Daemon unavailable or worker queue saturated."
           }
         },
         "summary": "Liveness and protocol capabilities probe."

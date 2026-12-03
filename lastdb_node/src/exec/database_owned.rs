@@ -9,6 +9,7 @@ use lastdb_api::{
 use super::*;
 use crate::host::owned::{self, Entry, OwnedError, ReadKey};
 use crate::log_sync::Waited;
+use serde_json::Value;
 
 pub(super) const ACCEPT_PATH: &str = "/api/databases/accept";
 const BODY_LIMIT: usize = 4 * 1024;

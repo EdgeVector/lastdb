@@ -579,8 +579,19 @@
             "description": "True for the one database a call reaches when it names none.",
             "type": "boolean"
           },
+          "id": {
+            "description": "64 lowercase hex database identifier.",
+            "type": "string"
+          },
           "may": {
             "$ref": "#/components/schemas/DatabasesMay"
+          },
+          "name": {
+            "description": "Human-readable database name, or null when unnamed.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "policy": {
             "description": "Signed policy when this database publishes member writes (multi_writer).",
@@ -589,6 +600,10 @@
           "publish": {
             "$ref": "#/components/schemas/DatabasesPublish"
           },
+          "publisher": {
+            "description": "64 lowercase hex publisher node key on received databases; omitted on owned databases.",
+            "type": "string"
+          },
           "role": {
             "enum": [
               "read",
@@ -596,8 +611,17 @@
               "write"
             ],
             "type": "string"
+          },
+          "state": {
+            "description": "Lifecycle state (`\"ready\"` or `\"restoring\"`).",
+            "type": "string"
           }
         },
+        "required": [
+          "id",
+          "name",
+          "state"
+        ],
         "type": "object"
       },
       "DatabasesListReply": {
@@ -2011,6 +2035,7 @@
             "items": {
               "$ref": "#/components/schemas/WriteItem"
             },
+            "maxItems": 1024,
             "minItems": 1,
             "type": "array"
           }
@@ -2071,6 +2096,17 @@
     "/v1/read": {
       "post": {
         "operationId": "read",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2130,6 +2166,15 @@
       "post": {
         "operationId": "write",
         "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Optional lowercase hyphenated UUID naming a submitted proposal so retries return the same proposal.",
             "in": "header",
@@ -2208,6 +2253,17 @@
     "/v1/x/changes": {
       "post": {
         "operationId": "changes",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2267,6 +2323,15 @@
       "post": {
         "operationId": "databases",
         "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Optional retry key (1 to 128 visible ASCII bytes) forwarded on action=create to derive a deterministic database id and birth.",
             "in": "header",

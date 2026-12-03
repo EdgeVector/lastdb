@@ -67,7 +67,7 @@ pub struct StatusReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ShedOutcome {
     pub target_met: bool,
-    pub records_purged: usize,
+    pub records_purged: u64,
     pub error: Option<String>,
 }
 

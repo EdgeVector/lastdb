@@ -1773,6 +1773,63 @@
           }
         ]
       },
+      "SnapshotFileEntry": {
+        "additionalProperties": false,
+        "description": "One native file listed by a [`SnapshotManifest`].",
+        "properties": {
+          "bytes": {
+            "description": "Length of the file in bytes (strictly positive; relays do not store empty blobs).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "description": "Relative path under the database data directory, e.g. `disk-run/runs/<uuid>.ldrun`.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "SHA-256 digest of the file bytes, 64 lowercase hex characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "bytes",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "SnapshotManifest": {
+        "additionalProperties": false,
+        "description": "The manifest blob of a snapshot.",
+        "properties": {
+          "files": {
+            "description": "Listed files, ascending by path.",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotFileEntry"
+            },
+            "type": "array"
+          },
+          "upload_id": {
+            "description": "Unique identifier for this upload. Two manifests of equal files still differ by it.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Format version when present; omitted on legacy v1 manifests for rollout compatibility.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "upload_id",
+          "files"
+        ],
+        "type": "object"
+      },
       "SnapshotThrough": {
         "description": "One stream position a snapshot covers.",
         "properties": {
@@ -1924,7 +1981,7 @@
   "info": {
     "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md.",
     "title": "LastDB relay protocol",
-    "version": "1.5"
+    "version": "1.6"
   },
   "openapi": "3.1.0",
   "paths": {
