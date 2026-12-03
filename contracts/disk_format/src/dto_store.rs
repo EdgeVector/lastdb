@@ -36,15 +36,12 @@ pub struct StampRow {
     pub position: PositionRow,
 }
 
-/// Optional metadata map stored inside [`StoredRecordRow`].
+/// Optional metadata stored inside [`StoredRecordRow`] (`lastdb_model::portable_mutation::record_replacement::RecordMetadata`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RecordMetadataRow {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_file_name: Option<String>,
     pub metadata: BTreeMap<String, String>,
 }
 
@@ -90,66 +87,65 @@ pub struct StoredRecordRow {
     pub inline_file: Option<FileMarkerRow>,
 }
 
-/// Applied delete tombstone stored under `records/ad:<schema>:<key>`.
+/// Applied delete tombstone stored under `records/ad:<schema>:<key>` (`lastdb_model::portable_mutation::AppliedDelete`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AppliedDeleteRow {
-    pub stamp: StampRow,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mutation_id: Option<String>,
+    pub authored_at_ms: u64,
+    pub delete_position: PositionRow,
 }
 
-/// Delete ledger entry stored under `records/dl:<schema>:<key>`.
+/// Delete audit ledger entry stored under `records/da:<ts>:<id>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct RecordDeleteLedgerRow {
-    pub schema_name: String,
-    pub key_value: KeyValueRow,
-    pub deleted_at_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mutation_id: Option<String>,
+    pub verb: String,
+    pub at: String,
+    pub caller: String,
+    pub schema: String,
+    pub key_fingerprint: String,
+    pub records_erased: u64,
+    pub file_records_erased: u64,
 }
 
-/// Alternate-key index row stored under `records/ak:<schema>:<index>:<key>`.
+/// Alternate-key index row stored under `records/a:<schema>:<index>:<key>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AlternateEntryRow {
-    pub primary_key: KeyValueRow,
-    pub stamp: StampRow,
+    pub primary: KeyValueRow,
+    pub matched: KeyValueRow,
 }
 
-/// Monotonic author clock row stored under `metadata/author_clock:<stream>`.
+/// Monotonic author clock row stored under `metadata/mutation-author-clock:<stream>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AuthorClockRow {
-    pub last_authored_at_ms: u64,
-    pub last_sequence: u64,
+    pub physical_nanos: u64,
+    pub logical_counter: u64,
 }
 
-/// Change feed entry stored under `metadata/changes:<seq>`.
+/// Change feed entry stored under `metadata/changes:<stream>:<seq>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ChangeFeedRow {
-    pub seq: u64,
-    pub schema: String,
-    pub key: KeyValueRow,
-    pub kind: String,
+    pub s: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revision: Option<String>,
-    pub at_ms: u64,
+    pub h: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub d: bool,
 }
 
-/// Cloud upload scope embedded in [`SpoolUploadCheckpointRow`].
+/// Cloud upload scope embedded in [`SpoolUploadCheckpointRow`] (`cloud_backup_protocol::CloudScope`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CloudScopeRow {
     pub account_id: String,
-    pub generation: u64,
+    pub account_generation: String,
 }
 
 /// Confirmed upload checkpoint inside [`SpoolStateRow`].
@@ -243,25 +239,46 @@ pub struct AcceptedBodyRow {
     pub contribution: Option<Value>,
 }
 
-/// Local signing author row stored under `metadata/signed-log:author`.
+/// Stream progress embedded in [`LocalAuthorRow`] (`lastdb_model::portable_mutation::StreamProgress`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StreamProgressRow {
+    pub applied_through: u64,
+    pub applied_through_ms: Option<u64>,
+    pub uploaded_through: Option<u64>,
+}
+
+/// Local portable author row stored under `metadata/portable-local-author`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LocalAuthorRow {
-    pub database_id: String,
-    pub writer_key: String,
-    pub device_id: String,
-    pub head_seq: u64,
-    pub head_hash: String,
+    pub stream: String,
+    pub progress: StreamProgressRow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_floor_ms: Option<u64>,
 }
 
-/// Replay stream head row stored under `metadata/replay:head:<stream>`.
+/// Replay stream head row stored under `metadata/signed-replay-head:<stream>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReplayStreamHeadRow {
     pub seq: u64,
     pub hash: String,
+    pub order: u64,
+    #[serde(default)]
+    pub frozen: bool,
+}
+
+/// Origin of a [`SchemaRetentionPolicyRow`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RetentionSourceRow {
+    Operator,
+    Manifest,
 }
 
 /// Schema retention policy row stored under `schema_states/\0ret:policy:<schema>`.
@@ -269,6 +286,9 @@ pub struct ReplayStreamHeadRow {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct SchemaRetentionPolicyRow {
     pub ttl_seconds: u64,
-    pub source: String,
-    pub updated_at: u64,
+    pub source: RetentionSourceRow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overridden_manifest_ttl_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hash_partitions: Vec<String>,
 }

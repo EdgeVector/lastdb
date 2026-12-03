@@ -180,17 +180,22 @@ pub struct BirthMaterialFile {
     pub authored_at_ms: u64,
 }
 
-/// One stream frontier entry inside [`SnapshotLastFile`].
+/// One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].
+/// Mirrors `mutation_log::SnapshotThrough`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotThroughFile {
-    pub writer_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_key: Option<String>,
     pub device_id: String,
     pub writer_seq: u64,
+    pub entry_hash: String,
+    pub order: u64,
 }
 
 /// One file digest row inside [`SnapshotManifestFile`].
+/// Mirrors `relay_protocol::SnapshotFileEntry`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -201,11 +206,14 @@ pub struct SnapshotFileEntryFile {
 }
 
 /// Snapshot manifest object embedded in `<home>/log-sync/<id>/snapshot-last.json`.
+/// Mirrors `relay_protocol::SnapshotManifest` (`version` omitted on v1 manifests, `upload_id` required).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotManifestFile {
-    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+    pub upload_id: String,
     pub files: Vec<SnapshotFileEntryFile>,
 }
 
@@ -222,22 +230,71 @@ pub struct SnapshotLastFile {
     pub report: SnapshotReportFile,
 }
 
-/// Persisted snapshot base checkpoint in `<home>/log-sync/<id>/snapshot-base.json`.
+/// Snapshot metadata embedded in [`CatchUpMarkFile::Replacing`] while restoring a store.
+/// Mirrors `lastdb_node::log_sync::personal::snapshot_restore::SnapshotBase`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct SnapshotBaseFile {
+    pub snapshot_seq: u64,
+    pub files: usize,
+    pub bytes: u64,
+    pub download_ms: u64,
+    pub publisher: String,
+    pub birth_hash: String,
+    pub through: Vec<SnapshotThroughFile>,
+    pub taken_at_ms: u64,
+    pub manifest_sha256: String,
+    pub relay: String,
+}
+
+/// One entry of the device stream signed by this store (`accepted::author::LocalEntry`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-pub struct SnapshotBaseFile {
-    pub snapshot_seq: u64,
-    pub through: Vec<SnapshotThroughFile>,
+pub struct LocalEntryFile {
+    pub seq: u64,
+    pub hash: String,
+    pub order: u64,
 }
 
-/// Persisted catch-up progress marker in `<home>/log-sync/<id>/catch-up.json`.
+/// One unsent own-stream entry kept under `<home>/log-sync/<id>/restore-own/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct CatchUpMarkFile {
-    pub recorded_at_ms: u64,
-    pub own_acked: u64,
-    pub own_unsent: u64,
-    #[serde(default)]
-    pub relay_streams: BTreeMap<String, u64>,
+pub struct CatchUpUnsentEntryFile {
+    pub sequence: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<(String, u64)>,
+}
+
+/// Retained own-stream state carried inside [`CatchUpMarkFile::Replacing`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct CatchUpOwnStreamFile {
+    pub head: LocalEntryFile,
+    pub sent: u64,
+    pub unsent: Vec<CatchUpUnsentEntryFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mine: Vec<(String, Vec<u8>)>,
+}
+
+/// Persisted catch-up recovery mark in `<home>/log-sync/<id>/restore-pending`.
+/// Mirrors `lastdb_node::log_sync::personal::catch_up::mark::Mark`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub enum CatchUpMarkFile {
+    Behind {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<String>,
+        at_ms: u64,
+    },
+    Replacing {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own: Option<CatchUpOwnStreamFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<Box<SnapshotBaseFile>>,
+    },
+    Applying {
+        through: u64,
+    },
 }
