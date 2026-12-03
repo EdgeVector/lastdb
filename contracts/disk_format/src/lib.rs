@@ -10,8 +10,14 @@
 
 pub mod binary;
 pub mod crypto;
+pub mod dto_home;
+pub mod dto_ops;
+pub mod dto_store;
+pub mod dto_sync;
 pub mod kv;
 pub mod layout;
 #[cfg(feature = "schema")]
 pub mod manifest;
+#[cfg(feature = "schema")]
+mod manifest_schemas;
 pub mod versions;

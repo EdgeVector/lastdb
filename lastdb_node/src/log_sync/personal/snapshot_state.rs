@@ -24,26 +24,7 @@ use crate::profile::private_fs as disk;
 pub(super) const LAST_LIMIT: usize = 8 * 1024 * 1024;
 
 /// What a published snapshot looked like. It is also the answer to a request.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Report {
-    /// The sequence number of the `snapshot` entry on the snapshot stream.
-    pub(super) snapshot_seq: u64,
-    /// Files in the manifest.
-    pub(super) files: usize,
-    /// Total length of the files.
-    pub(super) snapshot_bytes: u64,
-    /// Files uploaded for this snapshot (the others were already on the relay).
-    pub(super) uploaded_files: usize,
-    /// Length of the files uploaded for this snapshot.
-    pub(super) uploaded_bytes: u64,
-    /// Streams the snapshot covers.
-    pub(super) streams: usize,
-    /// Milliseconds from the freeze to the end of the hashing of the files.
-    pub(super) capture_ms: u64,
-    /// Milliseconds to upload the files, the manifest and the entry.
-    pub(super) upload_ms: u64,
-}
+pub(super) use disk_format::dto_sync::SnapshotReportFile as Report;
 
 /// The last snapshot this device published, kept beside the request files. It is
 /// not part of the store, so a restored device starts with none.
@@ -158,19 +139,20 @@ impl RequestFiles {
                 .flatten()
         };
         if let Some(result) = read(self.result) {
-            let value: Value =
+            let parsed: disk_format::dto_sync::AsyncOpResultFile<Value> =
                 serde_json::from_slice(&result).map_err(|_| format!("bad {} result", self.what))?;
-            if value["request"].as_str() == Some(nonce) {
-                return Ok(json!({ "ready": true, "database_id": database_id, "report": value }));
+            if parsed.request == nonce {
+                let report = serde_json::to_value(&parsed)
+                    .map_err(|_| format!("bad {} result", self.what))?;
+                return Ok(json!({ "ready": true, "database_id": database_id, "report": report }));
             }
         }
-        let error =
-            read(self.error).and_then(|bytes| match serde_json::from_slice::<Value>(&bytes) {
-                Ok(value) => (value["request"].as_str() == Some(nonce))
-                    .then(|| value["error"].as_str().map(str::to_owned))
-                    .flatten(),
+        let error = read(self.error).and_then(|bytes| {
+            match serde_json::from_slice::<disk_format::dto_sync::AsyncOpErrorFile>(&bytes) {
+                Ok(entry) => (entry.request == nonce).then_some(entry.error),
                 Err(_) => String::from_utf8(bytes).ok(),
-            });
+            }
+        });
         Ok(match error {
             Some(error) => json!({ "ready": false, "error": error }),
             None => json!({ "ready": false }),
@@ -185,8 +167,10 @@ impl RequestFiles {
         nonce: &str,
         report: &T,
     ) -> Result<(), String> {
-        let mut answer = serde_json::to_value(report).map_err(|_| "cannot encode the report")?;
-        answer["request"] = Value::String(nonce.to_owned());
+        let answer = disk_format::dto_sync::AsyncOpResultFile {
+            request: nonce.to_owned(),
+            report,
+        };
         let bytes = serde_json::to_vec(&answer).map_err(|_| "cannot encode the report")?;
         disk::write_private(&file_of(home, database_id, self.result), &bytes)
             .map_err(|_| format!("cannot record the {} result", self.what))?;
@@ -199,7 +183,11 @@ impl RequestFiles {
     pub(super) fn fail(&self, home: &Path, database_id: &str, nonce: &str, error: &str) {
         let path = file_of(home, database_id, self.request);
         if disk::read_limited(&path, 64).ok().flatten().as_deref() == Some(nonce.as_bytes()) {
-            if let Ok(bytes) = serde_json::to_vec(&json!({ "request": nonce, "error": error })) {
+            let entry = disk_format::dto_sync::AsyncOpErrorFile {
+                request: nonce.to_owned(),
+                error: error.to_owned(),
+            };
+            if let Ok(bytes) = serde_json::to_vec(&entry) {
                 let _ = disk::write_private(&file_of(home, database_id, self.error), &bytes);
             }
             let _ = self.retire(home, database_id, nonce);

@@ -322,6 +322,6 @@ pub fn disk_format_manifest() -> Value {
         "crypto_domains": crypto_domains_section(),
         "layout": layout_section(),
         "kv": kv_section(),
-        "schemas": {}
+        "schemas": crate::manifest_schemas::schemas_section()
     })
 }

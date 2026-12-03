@@ -6,7 +6,7 @@ use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use disk_format::dto_ops::UpgradeHistoryEntry;
 
 pub(super) const DEFAULT_LABEL: &str = "com.edgevector.lastdbd";
 
@@ -218,11 +218,18 @@ impl Attempt {
         detail: &str,
     ) -> Result<(), String> {
         let detail: String = detail.chars().take(DETAIL_CAP).collect();
-        let line = json!({
-            "started_at": self.started_at, "finished_at": now_rfc3339(),
-            "from": self.from, "to": self.to, "trigger": self.trigger,
-            "result": result, "step": step, "detail": detail,
-        });
+        let entry = UpgradeHistoryEntry {
+            started_at: self.started_at.clone(),
+            finished_at: now_rfc3339(),
+            from: self.from.clone(),
+            to: self.to.clone(),
+            trigger: self.trigger.to_owned(),
+            result: result.to_owned(),
+            step: step.to_owned(),
+            detail,
+        };
+        let line = serde_json::to_string(&entry)
+            .map_err(|e| format!("cannot encode upgrade history entry: {e}"))?;
         let path = paths.dir().join("history.jsonl");
         let mut file = fs::OpenOptions::new()
             .create(true)
@@ -237,7 +244,7 @@ impl Attempt {
 }
 
 /// The last history line, if any.
-pub(super) fn last_history(paths: &Paths) -> Option<Value> {
+pub(super) fn last_history(paths: &Paths) -> Option<UpgradeHistoryEntry> {
     let text = fs::read_to_string(paths.dir().join("history.jsonl")).ok()?;
     let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
     serde_json::from_str(line).ok()

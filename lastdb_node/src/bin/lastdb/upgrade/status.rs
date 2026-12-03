@@ -45,13 +45,19 @@ pub(crate) fn status_line(home: &Path) -> String {
     };
     let (cfg, _) = Config::load(&paths).unwrap_or_else(|_| (Config::defaults(), false));
     if let Some(last) = state::last_history(&paths) {
-        let result = last["result"].as_str().unwrap_or("");
+        let result = last.result.as_str();
         if matches!(result, "rolled-back" | "needs-human") {
-            let at = last["finished_at"]
-                .as_str()
-                .map_or_else(String::new, |t| format!(" at {}", local_time(t)));
-            let from = last["to"].as_str().unwrap_or("?");
-            let why = last["step"].as_str().unwrap_or("");
+            let at = if last.finished_at.is_empty() {
+                String::new()
+            } else {
+                format!(" at {}", local_time(&last.finished_at))
+            };
+            let from = if last.to.is_empty() {
+                "?"
+            } else {
+                last.to.as_str()
+            };
+            let why = last.step.as_str();
             let word = if result == "rolled-back" {
                 "rolled back from"
             } else {
@@ -59,7 +65,7 @@ pub(crate) fn status_line(home: &Path) -> String {
             };
             return format!(
                 "Upgrade: {word} {from}{at} ({why}: {})",
-                first_sentence(last["detail"].as_str().unwrap_or(""))
+                first_sentence(&last.detail)
             );
         }
     }

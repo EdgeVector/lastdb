@@ -25,15 +25,7 @@ use crate::profile::private_fs as disk;
 const NAMED: &str = "reclaim-named.json";
 const LIMIT: usize = 1024 * 1024;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SavedCount {
-    named: BTreeMap<String, u64>,
-    #[serde(default)]
-    files: u64,
-    #[serde(default)]
-    bytes: u64,
-}
+use disk_format::dto_sync::ReclaimNamedFile as SavedCount;
 
 #[derive(Serialize)]
 struct SavedCountRef<'a> {

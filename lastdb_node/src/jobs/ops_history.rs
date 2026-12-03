@@ -18,13 +18,13 @@
 mod store;
 mod window;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use disk_format::dto_ops::{OpsCommitLogSample, OpsDatabaseSample, OpsHistorySample};
 use fold_db::fold_db_core::FoldDB;
-use serde_json::{json, Value};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
@@ -33,7 +33,7 @@ use crate::host::Host;
 pub use window::window;
 
 /// The folder of the history files in the node home.
-pub const DIR: &str = "ops-history";
+pub const DIR: &str = disk_format::layout::OPS_HISTORY_DIR;
 const INTERVAL: Duration = Duration::from_secs(60);
 
 /// Append one line a minute until `shutdown`, then one last line for the time since.
@@ -91,12 +91,10 @@ impl Marks {
         }
     }
 
-    /// What the commit log of the database `id` did since the previous line. `Null` when
+    /// What the commit log of the database `id` did since the previous line. `None` when
     /// its store has no commit log.
-    fn commit_log_since(&mut self, id: &str, store: &FoldDB) -> Value {
-        let Some(stats) = store.db_ops().native_runtime().commit_log_stats() else {
-            return Value::Null;
-        };
+    fn commit_log_since(&mut self, id: &str, store: &FoldDB) -> Option<OpsCommitLogSample> {
+        let stats = store.db_ops().native_runtime().commit_log_stats()?;
         let (mut flushes, mut flush_micros) = self.commit_logs.get(id).copied().unwrap_or_default();
         // A log opened again counts from zero.
         if stats.flushes < flushes {
@@ -104,11 +102,11 @@ impl Marks {
         }
         self.commit_logs
             .insert(id.to_owned(), (stats.flushes, stats.total_flush_micros));
-        json!({
-            "flushes": stats.flushes - flushes,
-            "flush_micros": stats.total_flush_micros.saturating_sub(flush_micros),
-            "memory_commits": stats.memory_commits,
-            "memory_bytes": stats.memory_bytes,
+        Some(OpsCommitLogSample {
+            flushes: stats.flushes - flushes,
+            flush_micros: stats.total_flush_micros.saturating_sub(flush_micros),
+            memory_commits: stats.memory_commits,
+            memory_bytes: stats.memory_bytes,
         })
     }
 }
@@ -122,29 +120,32 @@ fn sample_line(host: &Host, marks: &mut Marks) -> (u64, Vec<u8>) {
     let ops = host.ops.sample();
     // `commit_log` is of the default database, as before. `databases` has every open one.
     let default_id = host.owned.default_id();
-    let mut commit_log = Value::Null;
-    let mut databases = serde_json::Map::new();
+    let mut commit_log = None;
+    let mut databases = BTreeMap::new();
     for database in host.databases.all() {
-        let value = marks.commit_log_since(&database.id, &database.store);
+        let sample = marks.commit_log_since(&database.id, &database.store);
         if database.id == default_id {
-            commit_log = value.clone();
+            commit_log = sample.clone();
         }
-        databases.insert(database.id.clone(), json!({ "commit_log": value }));
+        databases.insert(
+            database.id.clone(),
+            OpsDatabaseSample { commit_log: sample },
+        );
     }
-    let value = json!({
-        "ts": now,
-        "pid": std::process::id(),
-        "start_ts": host.process_start_ts,
-        "uptime_secs": uptime_secs,
-        "interval_secs": interval_secs,
-        "build": crate::version::build_version(),
-        "calls": ops.get("calls"),
-        "schemas": ops.get("schemas"),
-        "write_phases": ops.get("write_phases"),
-        "commit_log": commit_log,
-        "databases": databases,
-    });
-    let mut bytes = serde_json::to_vec(&value).unwrap_or_default();
+    let sample = OpsHistorySample {
+        ts: now,
+        pid: std::process::id(),
+        start_ts: host.process_start_ts,
+        uptime_secs,
+        interval_secs,
+        build: Some(crate::version::build_version().to_owned()),
+        calls: ops.calls,
+        schemas: ops.schemas,
+        write_phases: ops.write_phases,
+        commit_log,
+        databases,
+    };
+    let mut bytes = serde_json::to_vec(&sample).unwrap_or_default();
     bytes.push(b'\n');
     (now, bytes)
 }

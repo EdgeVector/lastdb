@@ -7,7 +7,11 @@ revision's manifest with the candidate:
 - Any removal or value change of an existing version constant, binary format descriptor,
   crypto domain, layout path, snapshot whitelist entry, collection, or KV prefix is
   classified as BREAKING.
-- Purely additive keys or appended list items are allowed without a label.
+- Inside `schemas.*` (JSON Schemas of persisted on-disk DTOs): removing a schema,
+  removing a property, adding a new `required` property, tightening `type`/`enum`/
+  `additionalProperties`, or changing `$ref` is classified as BREAKING. Adding an
+  optional property, relaxing `required`/`additionalProperties`, or editing docstrings
+  (`description`/`title`) is non-breaking.
 - Intentional breaking disk-format changes require the PR label
   `disk-format-break-approved`.
 """
@@ -21,6 +25,7 @@ from pathlib import Path
 
 MANIFEST = "contracts/snapshots/disk-format.manifest.json"
 GENERATED_MARK = "Generated from the disk_format crate"
+SCHEMA_DOC_KEYS = frozenset({"description", "title"})
 
 
 def base_manifest(base: str) -> dict | None:
@@ -49,10 +54,113 @@ def sanity_check(doc: dict) -> list[str]:
         errors.append(
             f"record_node_bytes ({node_utf8!r}) does not match home_format ({home_format!r})"
         )
-    req_files = set(((doc.get("layout") or {}).get("snapshot_whitelist") or {}).get("required_files") or [])
+    req_files = set(
+        ((doc.get("layout") or {}).get("snapshot_whitelist") or {}).get("required_files") or []
+    )
     if len(req_files) < 5:
         errors.append("layout.snapshot_whitelist.required_files has fewer than 5 entries")
+    schemas = doc.get("schemas")
+    if not isinstance(schemas, dict) or len(schemas) < 30:
+        errors.append("schemas section must contain the generated disk DTO JSON schemas (>= 30)")
     return errors
+
+
+def _as_type_set(value) -> set[str] | None:
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return set(value)
+    return None
+
+
+def diff_schema_node(base, head, prefix: str, breaking: list[str], additive: list[str]) -> None:
+    if not isinstance(base, dict) or not isinstance(head, dict):
+        if base != head:
+            breaking.append(f"{prefix}: changed ({base!r} -> {head!r})")
+        return
+
+    b_ref, h_ref = base.get("$ref"), head.get("$ref")
+    if b_ref != h_ref:
+        breaking.append(f"{prefix}.$ref: changed ({b_ref!r} -> {h_ref!r})")
+        return
+
+    b_types, h_types = _as_type_set(base.get("type")), _as_type_set(head.get("type"))
+    if b_types != h_types:
+        if b_types is not None and h_types is not None and b_types < h_types:
+            additive.append(f"{prefix}.type: widened ({sorted(b_types)} -> {sorted(h_types)})")
+        else:
+            breaking.append(f"{prefix}.type: changed ({base.get('type')!r} -> {head.get('type')!r})")
+
+    b_req, h_req = set(base.get("required") or []), set(head.get("required") or [])
+    for field in sorted(h_req - b_req):
+        breaking.append(f"{prefix}.required: newly required field {field!r}")
+    for field in sorted(b_req - h_req):
+        additive.append(f"{prefix}.required: field {field!r} no longer required")
+
+    b_add, h_add = base.get("additionalProperties", True), head.get("additionalProperties", True)
+    if b_add != h_add:
+        if h_add is False and b_add is not False:
+            breaking.append(f"{prefix}.additionalProperties: tightened to false")
+        elif b_add is False and h_add is not False:
+            additive.append(f"{prefix}.additionalProperties: relaxed from false")
+        else:
+            diff_schema_node(b_add, h_add, f"{prefix}.additionalProperties", breaking, additive)
+
+    if "enum" in base or "enum" in head:
+        b_enum, h_enum = base.get("enum"), head.get("enum")
+        if isinstance(b_enum, list) and isinstance(h_enum, list):
+            for item in b_enum:
+                if item not in h_enum:
+                    breaking.append(f"{prefix}.enum: removed value {item!r}")
+            for item in h_enum:
+                if item not in b_enum:
+                    additive.append(f"{prefix}.enum: added value {item!r}")
+        elif b_enum != h_enum:
+            breaking.append(f"{prefix}.enum: changed ({b_enum!r} -> {h_enum!r})")
+
+    if base.get("const") != head.get("const"):
+        breaking.append(f"{prefix}.const: changed ({base.get('const')!r} -> {head.get('const')!r})")
+
+    b_props, h_props = base.get("properties") or {}, head.get("properties") or {}
+    for prop in sorted(set(b_props) | set(h_props)):
+        path = f"{prefix}.properties.{prop}"
+        if prop not in h_props:
+            breaking.append(f"{path}: removed")
+        elif prop not in b_props:
+            additive.append(f"{path}: added")
+        else:
+            diff_schema_node(b_props[prop], h_props[prop], path, breaking, additive)
+
+    if "items" in base or "items" in head:
+        diff_schema_node(base.get("items"), head.get("items"), f"{prefix}.items", breaking, additive)
+
+    for branch_key in ("oneOf", "anyOf", "allOf"):
+        if branch_key in base or branch_key in head:
+            b_list, h_list = base.get(branch_key) or [], head.get(branch_key) or []
+            if b_list != h_list:
+                if branch_key in ("oneOf", "anyOf") and all(x in h_list for x in b_list):
+                    additive.append(f"{prefix}.{branch_key}: added branch(es)")
+                else:
+                    breaking.append(f"{prefix}.{branch_key}: variant branches changed")
+
+    handled = SCHEMA_DOC_KEYS | {
+        "$ref", "type", "required", "additionalProperties", "enum", "const",
+        "properties", "items", "oneOf", "anyOf", "allOf", "format",
+    }
+    for key in sorted((set(base) | set(head)) - handled):
+        if base.get(key) != head.get(key):
+            breaking.append(f"{prefix}.{key}: changed ({base.get(key)!r} -> {head.get(key)!r})")
+
+
+def diff_schemas(base: dict, head: dict, breaking: list[str], additive: list[str]) -> None:
+    for name in sorted(set(base) | set(head)):
+        path = f"schemas.{name}"
+        if name not in head:
+            breaking.append(f"{path}: removed")
+        elif name not in base:
+            additive.append(f"{path}: added")
+        else:
+            diff_schema_node(base[name], head[name], path, breaking, additive)
 
 
 def diff_trees(base, head, prefix: str, breaking: list[str], additive: list[str]) -> None:
@@ -66,6 +174,8 @@ def diff_trees(base, head, prefix: str, breaking: list[str], additive: list[str]
                 breaking.append(f"{path}: removed")
             elif key not in base:
                 additive.append(f"{path}: added")
+            elif path == "schemas" and isinstance(base[key], dict) and isinstance(head[key], dict):
+                diff_schemas(base[key], head[key], breaking, additive)
             else:
                 diff_trees(base[key], head[key], path, breaking, additive)
     elif isinstance(base, list):
@@ -144,7 +254,7 @@ def main() -> int:
     print(
         "::error::The LastDB disk format contract changed in a breaking way. "
         "Existing homes on disk rely on these versions, binary headers, crypto domains, "
-        "collections, KV prefixes, and snapshot whitelist entries. "
+        "collections, KV prefixes, snapshot whitelist entries, and persisted DTO schemas. "
         "An intentional breaking change requires the PR label `disk-format-break-approved`."
     )
     return 1

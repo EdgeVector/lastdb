@@ -1,14 +1,19 @@
 # The format 16 home
 
+> **Non-normative guide.** The canonical machine-checked disk format contract lives
+> in [`contracts/disk_format/`](../contracts/disk_format/) (versions, binary headers,
+> crypto domains, layout paths, snapshot whitelist, KV collections/prefixes, and
+> persisted JSON DTOs), with its generated snapshot at
+> [`contracts/snapshots/disk-format.manifest.json`](../contracts/snapshots/disk-format.manifest.json).
+> When this guide and `contracts/disk_format` differ, `contracts/disk_format` wins.
+
 This page describes the home of a LastDB node as it is on disk: the files, the
 rows inside the store, and which of them travel in a snapshot. It describes
 what is built. It is not a design for work in progress.
 
 Written 2026-11-24, brought to format 16 on 2026-12-01 from main `7827da87e` (one folder shape, one registry,
-one read key, restore by id). The code is the authority:
-`fold_db/crates/core/src/storage/format.rs` declares the format, and
-`vendor/laststore/README.md` describes the run files. When this page and the
-code differ, the code wins. Fix the page.
+one read key, restore by id). `vendor/laststore/README.md` describes the run-file
+engine internals.
 
 How a write leaves the home and reaches the relay is in
 `designs/signed-log-on-local-machinery.md`. The relay is in
