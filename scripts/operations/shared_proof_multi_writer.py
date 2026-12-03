@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import signal
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from shared_database_proof import (
@@ -58,8 +59,8 @@ def race(args, a, b, reader):
     finally:
         os.kill(args.relay_pid, signal.SIGCONT)
     wait("both signed race entries to be visible", lambda:
-         len(held_entries(args.relay_url, a, a.db)[0]) >= 2
-         and len(held_entries(args.relay_url, b, b.db)[0]) >= 1)
+         len(held_entries(args.relay, a, a.db)[0]) >= 2
+         and len(held_entries(args.relay, b, b.db)[0]) >= 1)
     def converged():
         rows = [node.row("race") for node in (a, b, reader)]
         facts = {(held(row["record"]).get("note"), row.get("updated_by")) for row in rows if row}
@@ -82,7 +83,7 @@ def exercise(args, owner, a, b, reader, restored):
     applied(plain(a, "first", "while the owner is offline", a.db))
     wait("the writer's first entry on the relay", lambda:
          any(entry.get("node_key") == a.key and entry.get("stream") == "direct"
-             for entry in held_entries(args.relay_url, a, a.db)[0]))
+             for entry in held_entries(args.relay, a, a.db)[0]))
     converge((reader,), "first", "while the owner is offline", a.key, a.key)
     status, reply = plain(reader, "refused", "read only", reader.db)
     require(status == 403, f"a reader could write: HTTP {status} {reply!r}")
@@ -125,6 +126,7 @@ def main():
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or urlsplit(args.relay_url).hostname != "127.0.0.1":
         raise SystemExit("this product operation requires an isolated loopback CI runner")
+    args.relay = SimpleNamespace(url=args.relay_url.rstrip("/"), deployed=False)
     nodes = [Member(name, args, Path(args.output)) for name in
              ("publisher-org", "writer-a", "writer-b", "reader", "restored-reader")]
     try:
@@ -136,7 +138,7 @@ def main():
         raise
     finally:
         for node in nodes:
-            node.node.stop()
+            node.node.close()
 
 
 if __name__ == "__main__":
