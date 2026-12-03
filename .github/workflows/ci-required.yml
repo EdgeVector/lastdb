@@ -373,6 +373,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: Check out the workflow's CI helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: ci-tools
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.lastdb_source_sha || github.event.pull_request.head.sha || github.sha }}
@@ -391,7 +397,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run People direct sharing on loopback
         working-directory: lastdb
-        run: bash scripts/ci/people_reference_sharing.sh "$GITHUB_WORKSPACE/people"
+        run: bash "$GITHUB_WORKSPACE/ci-tools/scripts/ci/people_reference_sharing.sh" "$GITHUB_WORKSPACE/people"
 
   ci-required:
     name: ci-required
