@@ -6,7 +6,9 @@ Workflow: `.github/workflows/sdk-release.yml`. Package check: `scripts/release/s
 
 Before npm or crates.io publication, the workflow installs both packaged SDKs
 into clean consumers and verifies a grant-backed write and read on the oldest
-supported stable node. The separate LastDB stable PR job also verifies the
+supported stable node. This proves the installed-app socket contract. The SDK's
+default minimum for owner-socket connections can be newer. The separate LastDB
+stable PR job also verifies the
 previous SDKs on the packaged candidate node. Its result is independent of
 the registry app install checks.
 
