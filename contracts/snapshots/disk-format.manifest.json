@@ -563,18 +563,18 @@
     },
     "AlternateEntryRow": {
       "additionalProperties": false,
-      "description": "Alternate-key index row stored under `records/ak:<schema>:<index>:<key>`.",
+      "description": "Alternate-key index row stored under `records/a:<schema>:<index>:<key>`.",
       "properties": {
-        "primary_key": {
+        "matched": {
           "$ref": "#/schemas/KeyValueRow"
         },
-        "stamp": {
-          "$ref": "#/schemas/StampRow"
+        "primary": {
+          "$ref": "#/schemas/KeyValueRow"
         }
       },
       "required": [
-        "primary_key",
-        "stamp"
+        "primary",
+        "matched"
       ],
       "type": "object"
     },
@@ -602,20 +602,20 @@
     },
     "AppliedDeleteRow": {
       "additionalProperties": false,
-      "description": "Applied delete tombstone stored under `records/ad:<schema>:<key>`.",
+      "description": "Applied delete tombstone stored under `records/ad:<schema>:<key>` (`lastdb_model::portable_mutation::AppliedDelete`).",
       "properties": {
-        "mutation_id": {
-          "type": [
-            "string",
-            "null"
-          ]
+        "authored_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
-        "stamp": {
-          "$ref": "#/schemas/StampRow"
+        "delete_position": {
+          "$ref": "#/schemas/PositionRow"
         }
       },
       "required": [
-        "stamp"
+        "authored_at_ms",
+        "delete_position"
       ],
       "type": "object"
     },
@@ -636,23 +636,22 @@
       "type": "object"
     },
     "AuthorClockRow": {
-      "additionalProperties": false,
-      "description": "Monotonic author clock row stored under `metadata/author_clock:<stream>`.",
+      "description": "Monotonic author clock row stored under `metadata/mutation-author-clock:<stream>`.",
       "properties": {
-        "last_authored_at_ms": {
+        "logical_counter": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "last_sequence": {
+        "physical_nanos": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "last_authored_at_ms",
-        "last_sequence"
+        "physical_nanos",
+        "logical_counter"
       ],
       "type": "object"
     },
@@ -734,95 +733,204 @@
       "type": "object"
     },
     "CatchUpMarkFile": {
-      "description": "Persisted catch-up progress marker in `<home>/log-sync/<id>/catch-up.json`.",
-      "properties": {
-        "own_acked": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "own_unsent": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "recorded_at_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "relay_streams": {
-          "additionalProperties": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
+      "description": "Persisted catch-up recovery mark in `<home>/log-sync/<id>/restore-pending`.\nMirrors `lastdb_node::log_sync::personal::catch_up::mark::Mark`.",
+      "oneOf": [
+        {
+          "properties": {
+            "at_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cause": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "phase": {
+              "const": "behind",
+              "type": "string"
+            }
           },
-          "default": {},
+          "required": [
+            "phase",
+            "at_ms"
+          ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "base": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/SnapshotBaseFile"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "own": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/CatchUpOwnStreamFile"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "phase": {
+              "const": "replacing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "phase"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "phase": {
+              "const": "applying",
+              "type": "string"
+            },
+            "through": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "phase",
+            "through"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CatchUpOwnStreamFile": {
+      "description": "Retained own-stream state carried inside [`CatchUpMarkFile::Replacing`].",
+      "properties": {
+        "head": {
+          "$ref": "#/schemas/LocalEntryFile"
+        },
+        "mine": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "sent": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unsent": {
+          "items": {
+            "$ref": "#/schemas/CatchUpUnsentEntryFile"
+          },
+          "type": "array"
         }
       },
       "required": [
-        "recorded_at_ms",
-        "own_acked",
-        "own_unsent"
+        "head",
+        "sent",
+        "unsent"
+      ],
+      "type": "object"
+    },
+    "CatchUpUnsentEntryFile": {
+      "description": "One unsent own-stream entry kept under `<home>/log-sync/<id>/restore-own/`.",
+      "properties": {
+        "file": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sequence"
       ],
       "type": "object"
     },
     "ChangeFeedRow": {
-      "additionalProperties": false,
-      "description": "Change feed entry stored under `metadata/changes:<seq>`.",
+      "description": "Change feed entry stored under `metadata/changes:<stream>:<seq>`.",
       "properties": {
-        "at_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
+        "d": {
+          "type": "boolean"
         },
-        "key": {
-          "$ref": "#/schemas/KeyValueRow"
-        },
-        "kind": {
-          "type": "string"
-        },
-        "revision": {
+        "h": {
           "type": [
             "string",
             "null"
           ]
         },
-        "schema": {
-          "type": "string"
+        "r": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
-        "seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
+        "s": {
+          "type": "string"
         }
       },
       "required": [
-        "seq",
-        "schema",
-        "key",
-        "kind",
-        "at_ms"
+        "s"
       ],
       "type": "object"
     },
     "CloudScopeRow": {
       "additionalProperties": false,
-      "description": "Cloud upload scope embedded in [`SpoolUploadCheckpointRow`].",
+      "description": "Cloud upload scope embedded in [`SpoolUploadCheckpointRow`] (`cloud_backup_protocol::CloudScope`).",
       "properties": {
-        "account_id": {
+        "account_generation": {
           "type": "string"
         },
-        "generation": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
+        "account_id": {
+          "type": "string"
         }
       },
       "required": [
         "account_id",
-        "generation"
+        "account_generation"
       ],
       "type": "object"
     },
@@ -1028,32 +1136,51 @@
     },
     "LocalAuthorRow": {
       "additionalProperties": false,
-      "description": "Local signing author row stored under `metadata/signed-log:author`.",
+      "description": "Local portable author row stored under `metadata/portable-local-author`.",
       "properties": {
-        "database_id": {
-          "type": "string"
-        },
-        "device_id": {
-          "type": "string"
-        },
-        "head_hash": {
-          "type": "string"
-        },
-        "head_seq": {
+        "clock_floor_ms": {
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
-        "writer_key": {
+        "progress": {
+          "$ref": "#/schemas/StreamProgressRow"
+        },
+        "stream": {
           "type": "string"
         }
       },
       "required": [
-        "database_id",
-        "writer_key",
-        "device_id",
-        "head_seq",
-        "head_hash"
+        "stream",
+        "progress"
+      ],
+      "type": "object"
+    },
+    "LocalEntryFile": {
+      "additionalProperties": false,
+      "description": "One entry of the device stream signed by this store (`accepted::author::LocalEntry`).",
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "order": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "hash",
+        "order"
       ],
       "type": "object"
     },
@@ -2010,59 +2137,65 @@
       "type": "object"
     },
     "RecordDeleteLedgerRow": {
-      "description": "Delete ledger entry stored under `records/dl:<schema>:<key>`.",
+      "description": "Delete audit ledger entry stored under `records/da:<ts>:<id>`.",
       "properties": {
-        "deleted_at_ms": {
+        "at": {
+          "type": "string"
+        },
+        "caller": {
+          "type": "string"
+        },
+        "file_records_erased": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "key_value": {
-          "$ref": "#/schemas/KeyValueRow"
+        "key_fingerprint": {
+          "type": "string"
         },
-        "mutation_id": {
-          "type": [
-            "string",
-            "null"
-          ]
+        "records_erased": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
-        "schema_name": {
+        "schema": {
+          "type": "string"
+        },
+        "verb": {
           "type": "string"
         }
       },
       "required": [
-        "schema_name",
-        "key_value",
-        "deleted_at_ms"
+        "verb",
+        "at",
+        "caller",
+        "schema",
+        "key_fingerprint",
+        "records_erased",
+        "file_records_erased"
       ],
       "type": "object"
     },
     "RecordMetadataRow": {
-      "description": "Optional metadata map stored inside [`StoredRecordRow`].",
+      "additionalProperties": false,
+      "description": "Optional metadata stored inside [`StoredRecordRow`] (`lastdb_model::portable_mutation::record_replacement::RecordMetadata`).",
       "properties": {
-        "created_at": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "metadata": {
           "additionalProperties": {
             "type": "string"
           },
           "type": "object"
         },
-        "updated_at": {
-          "format": "uint64",
-          "minimum": 0,
+        "source_file_name": {
           "type": [
-            "integer",
+            "string",
             "null"
           ]
         }
       },
+      "required": [
+        "metadata"
+      ],
       "type": "object"
     },
     "RegistryEntryFile": {
@@ -2138,10 +2271,19 @@
     },
     "ReplayStreamHeadRow": {
       "additionalProperties": false,
-      "description": "Replay stream head row stored under `metadata/replay:head:<stream>`.",
+      "description": "Replay stream head row stored under `metadata/signed-replay-head:<stream>`.",
       "properties": {
+        "frozen": {
+          "default": false,
+          "type": "boolean"
+        },
         "hash": {
           "type": "string"
+        },
+        "order": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "seq": {
           "format": "uint64",
@@ -2151,9 +2293,18 @@
       },
       "required": [
         "seq",
-        "hash"
+        "hash",
+        "order"
       ],
       "type": "object"
+    },
+    "RetentionSourceRow": {
+      "description": "Origin of a [`SchemaRetentionPolicyRow`].",
+      "enum": [
+        "operator",
+        "manifest"
+      ],
+      "type": "string"
     },
     "SavedCloudConnectionFile": {
       "additionalProperties": false,
@@ -2210,15 +2361,24 @@
     "SchemaRetentionPolicyRow": {
       "description": "Schema retention policy row stored under `schema_states/\\0ret:policy:<schema>`.",
       "properties": {
-        "source": {
-          "type": "string"
+        "hash_partitions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
-        "ttl_seconds": {
+        "overridden_manifest_ttl_seconds": {
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
-        "updated_at": {
+        "source": {
+          "$ref": "#/schemas/RetentionSourceRow"
+        },
+        "ttl_seconds": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2226,8 +2386,7 @@
       },
       "required": [
         "ttl_seconds",
-        "source",
-        "updated_at"
+        "source"
       ],
       "type": "object"
     },
@@ -2263,10 +2422,41 @@
       "type": "object"
     },
     "SnapshotBaseFile": {
-      "additionalProperties": false,
-      "description": "Persisted snapshot base checkpoint in `<home>/log-sync/<id>/snapshot-base.json`.",
+      "description": "Snapshot metadata embedded in [`CatchUpMarkFile::Replacing`] while restoring a store.\nMirrors `lastdb_node::log_sync::personal::snapshot_restore::SnapshotBase`.",
       "properties": {
+        "birth_hash": {
+          "type": "string"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "download_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "manifest_sha256": {
+          "type": "string"
+        },
+        "publisher": {
+          "type": "string"
+        },
+        "relay": {
+          "type": "string"
+        },
         "snapshot_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "taken_at_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2280,13 +2470,21 @@
       },
       "required": [
         "snapshot_seq",
-        "through"
+        "files",
+        "bytes",
+        "download_ms",
+        "publisher",
+        "birth_hash",
+        "through",
+        "taken_at_ms",
+        "manifest_sha256",
+        "relay"
       ],
       "type": "object"
     },
     "SnapshotFileEntryFile": {
       "additionalProperties": false,
-      "description": "One file digest row inside [`SnapshotManifestFile`].",
+      "description": "One file digest row inside [`SnapshotManifestFile`].\nMirrors `relay_protocol::SnapshotFileEntry`.",
       "properties": {
         "bytes": {
           "format": "uint64",
@@ -2435,7 +2633,7 @@
     },
     "SnapshotManifestFile": {
       "additionalProperties": false,
-      "description": "Snapshot manifest object embedded in `<home>/log-sync/<id>/snapshot-last.json`.",
+      "description": "Snapshot manifest object embedded in `<home>/log-sync/<id>/snapshot-last.json`.\nMirrors `relay_protocol::SnapshotManifest` (`version` omitted on v1 manifests, `upload_id` required).",
       "properties": {
         "files": {
           "items": {
@@ -2443,14 +2641,20 @@
           },
           "type": "array"
         },
+        "upload_id": {
+          "type": "string"
+        },
         "version": {
           "format": "uint32",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
-        "version",
+        "upload_id",
         "files"
       ],
       "type": "object"
@@ -2574,13 +2778,24 @@
     },
     "SnapshotThroughFile": {
       "additionalProperties": false,
-      "description": "One stream frontier entry inside [`SnapshotLastFile`].",
+      "description": "One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].\nMirrors `mutation_log::SnapshotThrough`.",
       "properties": {
         "device_id": {
           "type": "string"
         },
-        "writer_key": {
+        "entry_hash": {
           "type": "string"
+        },
+        "order": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "writer_key": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "writer_seq": {
           "format": "uint64",
@@ -2589,9 +2804,10 @@
         }
       },
       "required": [
-        "writer_key",
         "device_id",
-        "writer_seq"
+        "writer_seq",
+        "entry_hash",
+        "order"
       ],
       "type": "object"
     },
@@ -2836,6 +3052,37 @@
         }
       ],
       "description": "Either an explicit schema-name set or `\"*\"` inside `<home>/app-grants.json`."
+    },
+    "StreamProgressRow": {
+      "additionalProperties": false,
+      "description": "Stream progress embedded in [`LocalAuthorRow`] (`lastdb_model::portable_mutation::StreamProgress`).",
+      "properties": {
+        "applied_through": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "applied_through_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "uploaded_through": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "applied_through"
+      ],
+      "type": "object"
     },
     "UpgradeHistoryEntry": {
       "description": "One JSONL record in `<home>/upgrade/history.jsonl`.",
