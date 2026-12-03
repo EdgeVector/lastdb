@@ -188,7 +188,7 @@ async fn received_row(host: &Host, entry: &Entry, owner: &str) -> DatabasesListI
 }
 
 fn fail(error: OwnedError, ctx: &AccessContext) -> UdsResponse {
-    render(Err(error.into()), ctx)
+    render_err(error.into(), ctx)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(req: &UdsRequest, limit: usize) -> Option<T> {

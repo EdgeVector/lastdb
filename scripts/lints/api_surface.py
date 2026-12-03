@@ -108,6 +108,45 @@ def served(route, routes, extensions=()):
     )
 
 
+UDS_ROUTER = "lastdb_node/src/lastdb_uds/uds_router.rs"
+DATABASE_ROUTES = "lastdb_node/src/exec/database_routes.rs"
+DATABASE_SHARE = "lastdb_node/src/exec/database_share.rs"
+
+
+def scoped_database_routes():
+    """Routes served under `/api/databases/{database}/...` in database_routes.rs and database_share.rs."""
+    router_text = (ROOT / UDS_ROUTER).read_text()
+    variant_to_route = {
+        variant: norm(route)
+        for route, variant in re.findall(
+            r'"(/api/[A-Za-z0-9_/-]+)"\s*=>[^{}\n]*\b([A-Z][A-Za-z0-9]+)\b', router_text
+        )
+    }
+    for route, variant in re.findall(
+        r'strip_prefix\("(/api/[A-Za-z0-9_/-]+/)"\)[\s\S]{0,160}?Some\(\("[^"]+",\s*([A-Z][A-Za-z0-9]+)\)\)',
+        router_text,
+    ):
+        variant_to_route[variant] = norm(route)
+    db_text = (ROOT / DATABASE_ROUTES).read_text()
+    share_text = (ROOT / DATABASE_SHARE).read_text()
+    found = set()
+    for block in re.findall(
+        r"fn is_(?:database_operation|store_operation|schema_change)\b[\s\S]*?\n\}", db_text
+    ):
+        for variant in re.findall(r"DataRoute::([A-Z][A-Za-z0-9]+)", block):
+            if variant not in variant_to_route:
+                raise SystemExit(
+                    f"api-surface: {DATABASE_ROUTES} scopes DataRoute::{variant}, "
+                    f"which was not mapped in {UDS_ROUTER}"
+                )
+            found.add(scoped(variant_to_route[variant]))
+    for sub in re.findall(r'path\s*==\s*"([A-Za-z0-9_/-]+)"', db_text):
+        found.add("/api/databases/{database}/" + sub.strip("/"))
+    for sub in re.findall(r'"([A-Za-z0-9_/-]+)"\s*=>\s*Some\(Self::', share_text):
+        found.add("/api/databases/{database}/" + sub.strip("/"))
+    return found
+
+
 def node_routes(app_routes):
     """The served routes, and the names of the app API extensions."""
     routes, source = set(), (ROOT / LIMITS).read_text()
@@ -117,8 +156,9 @@ def node_routes(app_routes):
     found = {norm(r) for r in ROUTE_LITERAL.findall(source)}
     extensions = sorted(r[len(EXTENSION_PREFIX):] for r in found if r.startswith(EXTENSION_PREFIX))
     routes.update(r for r in found if not r.startswith(EXTENSION_PREFIX))
+    routes.update(scoped_database_routes())
     # A route served only under a database scope appears in the source without
-    # the `/api/` prefix. Record the ones the SDK uses in their scoped form.
+    # the `/api/` prefix. Record any SDK routes matched that way too.
     for route in app_routes:
         if route.startswith("/api/") and route not in routes and f'"{route[len("/api/"):]}"' in source:
             routes.add(scoped(route))

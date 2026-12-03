@@ -177,22 +177,20 @@ pub fn route(req: &UdsRequest) -> ControlRoute {
             ControlRoute::MethodNotAllowed { allow }
         }
     };
+    let get_post = |d: DataRoute| {
+        if matches!(m, "GET" | "POST") {
+            ControlRoute::Data(d)
+        } else {
+            ControlRoute::MethodNotAllowed { allow: "GET, POST" }
+        }
+    };
     match path {
         "/health" => return check("GET", ControlRoute::Health),
         "/api/version" => return check("GET", ControlRoute::Version),
         APP_BIND_PATH => return check("POST", ControlRoute::AppBind),
-        "/api/db/native-status" | "/api/db/cleanup" | "/api/backup/snapshot" => {
-            let d = match path {
-                "/api/db/cleanup" => DbCleanup,
-                "/api/backup/snapshot" => BackupSnapshot,
-                _ => DbNativeStatus,
-            };
-            return if matches!(m, "GET" | "POST") {
-                ControlRoute::Data(d)
-            } else {
-                ControlRoute::MethodNotAllowed { allow: "GET, POST" }
-            };
-        }
+        "/api/db/native-status" => return get_post(DbNativeStatus),
+        "/api/db/cleanup" => return get_post(DbCleanup),
+        "/api/backup/snapshot" => return get_post(BackupSnapshot),
         _ => {}
     }
     let exact = match path {

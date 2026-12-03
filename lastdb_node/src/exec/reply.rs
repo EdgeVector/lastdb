@@ -30,23 +30,6 @@ const KEY_FILLING_RETRY_SECS: u64 = lastdb_api::limits::KEY_FILLING_RETRY_SECS;
 
 const OWNER_VISIBLE_STATUSES: &[u16] = &[400, 401, 402, 403, 404, 409, 413, 422, 423, 503, 507];
 
-pub(in crate::exec) fn envelope<T: Serialize>(data: &T, user_hash: &str) -> Value {
-    let mut map = serde_json::Map::new();
-    if let Ok(Value::Object(fields)) = serde_json::to_value(data) {
-        map.extend(
-            fields
-                .into_iter()
-                .filter(|(k, _)| k != "ok" && k != "user_hash"),
-        );
-    } else {
-        debug_assert!(false, "handler payload did not serialize to a JSON object");
-        map.insert("contract_violation".into(), "non_object_payload".into());
-    }
-    map.insert("ok".into(), Value::Bool(true));
-    map.insert("user_hash".into(), Value::String(user_hash.to_string()));
-    Value::Object(map)
-}
-
 pub(in crate::exec) fn json_ok<T: serde::Serialize + ?Sized>(body: &T) -> UdsResponse {
     serde_json::to_vec(body).map_or_else(
         |_| content_free(500, "Internal Server Error"),
@@ -280,18 +263,11 @@ pub(in crate::exec) fn render_typed<T: Serialize>(
 ) -> UdsResponse {
     match result {
         Ok(reply) => json_ok(&reply),
-        Err(err) => render(Err(err), ctx),
+        Err(err) => render_err(err, ctx),
     }
 }
 
-pub(in crate::exec) fn render(
-    result: Result<Value, HostError>,
-    ctx: &AccessContext,
-) -> UdsResponse {
-    let e = match result {
-        Ok(payload) => return json_ok(&envelope(&payload, ctx.user_id.as_str())),
-        Err(e) => e,
-    };
+pub(in crate::exec) fn render_err(e: HostError, ctx: &AccessContext) -> UdsResponse {
     let retry_after = e.retry_after;
     if e.status == 507 {
         tracing::warn!(target: "lastdb_node::exec", status = e.status, "handler storage full: {}", e.message);
@@ -332,7 +308,7 @@ fn attach_retry(response: UdsResponse, retry_after: Option<u64>) -> UdsResponse 
 }
 
 pub(in crate::exec) fn error_response(status: u16, msg: &str, ctx: &AccessContext) -> UdsResponse {
-    render(Err(HostError::new(status, msg)), ctx)
+    render_err(HostError::new(status, msg), ctx)
 }
 
 pub(in crate::exec) fn map_host_err(op: &str, err: FoldDbError) -> HostError {

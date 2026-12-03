@@ -5,7 +5,7 @@ use lastdb_api::{AlternateIndexBody, DbAlternateIndexReply, DbAlternateIndexRequ
 use serde_json::json;
 
 use super::admin_routes::require_owner;
-use super::reply::{json_ok, map_host_err, render, HostError};
+use super::reply::{map_host_err, render_typed, HostError};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
@@ -70,8 +70,5 @@ pub(super) async fn db_alternate_index(
         })
     }
     .await;
-    match res {
-        Ok(reply) => json_ok(&reply),
-        Err(err) => render(Err(err), ctx),
-    }
+    render_typed(res, ctx)
 }

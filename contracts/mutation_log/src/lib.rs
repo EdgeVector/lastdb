@@ -31,14 +31,18 @@
 //!
 //! # Who signs what
 //!
-//! Only the publisher signs entries that count: direct data, bundles and the
-//! publisher kinds. A member with a `submit` or `write` grant signs proposals
-//! (`stream = proposal`), which change nothing until the publisher signs a
-//! direct entry that cites one in `incorporated_from`, or a `heads` entry that
-//! records it as not accepted. A member's direct entry is refused.
-//! Grants only add: a grantee holds the strongest role among its grants still
-//! in force, and a grant ends only when its `until_ms` passes. There is no
-//! revoke and no early end.
+//! Direct versus proposal writes are decided by grants alone. The publisher
+//! (the node key that signed `birth`) signs direct data, publisher kinds
+//! (`birth`, `grant`, `schema`, `blob_delete`, `heads`, `relays`, `snapshot`),
+//! and bundles. A member holding a `write` grant signs direct data entries
+//! (`stream = direct`) on its own stream citing that grant, and may still
+//! upload proposals previously signed under `submit`. A member holding a
+//! `submit` grant signs proposals (`stream = proposal`), which change nothing
+//! until the publisher signs a direct entry that cites one in
+//! `incorporated_from`, or a `heads` entry that records it as not accepted.
+//! A `read` or `any` grant permits reading only. Grants only add: a grantee
+//! holds the strongest role among its grants still in force, and a grant ends
+//! only when its `until_ms` passes. There is no revoke and no early end.
 //!
 //! # Record LWW payload
 //!

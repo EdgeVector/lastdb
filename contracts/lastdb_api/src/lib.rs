@@ -5,6 +5,8 @@
 //! to these types and constants, and the `lastdb-api-openapi` binary (feature `schema`)
 //! emits `contracts/snapshots/lastdb-app-api.openapi.json`.
 
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
+
 pub mod access;
 pub mod changes;
 pub mod databases_reply;
@@ -56,8 +58,8 @@ pub use owner_admin::{
     DbAlternateIndexReply, DbAlternateIndexRequest, DbCleanupReply, DbCleanupRequest,
     DbDeleteLedgerReply, DbFlushReply, DbNativeStatusReply, DbNativeStatusRequest,
     DbSchemaRetentionPartitionsReply, DbSchemaRetentionPolicyReply, DbSchemaRetentionReply,
-    DbSchemaRetentionRequest, DbSchemasReply, DeleteLedgerBody, EnvelopeOkReply, NodeStatusBody,
-    ShedOutcome, StatusDatabasesSummary, StatusReply,
+    DbSchemaRetentionRequest, DbSchemasReply, DeleteLedgerBody, NodeStatusBody, ShedOutcome,
+    StatusDatabasesSummary, StatusReply,
 };
 pub use range::{
     Range, RangeAll, RangeBounds, RangeFieldFrom, RangeFieldPrefix, RangeFieldUntil, RangePrefix,
@@ -72,7 +74,7 @@ pub use sdk_routes::{
     CreateDatabaseRequest, OpsCallRow, OpsSchemaRow, OpsWritePhaseRow, OpsWritePhases,
     SchemaDetailReply, SchemasListReply, VersionReply,
 };
-pub use tags::{AnyRole, DeclareResolution, PublishOutcome, PublishStatus, Role};
+pub use tags::{AnyRole, DeclareIntent, DeclareResolution, PublishOutcome, PublishStatus, Role};
 pub use types::{
     DatabaseName, DatabaseSelector, FieldValues, Key, KeyInput, OrderValue, SchemaName,
 };

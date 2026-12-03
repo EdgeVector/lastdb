@@ -43,11 +43,15 @@ function stringArray(value: unknown): string[] {
     : [];
 }
 
+function nonNegInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
 /** Parse a `GET /api/version` 200 body. */
 function parseNodeVersion(body: unknown): NodeVersion {
   const b = isObject(body) ? body : {};
-  const apiVersion = b['api_version'];
-  if (typeof apiVersion !== 'number' || !Number.isInteger(apiVersion) || apiVersion < 0) {
+  const apiVersion = nonNegInt(b['api_version']);
+  if (apiVersion === null) {
     throw new UnexpectedResponseError('version returned no api_version', 200, body);
   }
   const capabilities: Record<string, boolean> = {};
@@ -56,16 +60,19 @@ function parseNodeVersion(body: unknown): NodeVersion {
       if (typeof v === 'boolean') capabilities[k] = v;
     }
   }
-  const minApi = b['min_supported_api_version'];
   const build = b['build'];
   const instanceId = b['instance_id'];
   return {
     apiVersion,
     build: typeof build === 'string' && build.length > 0 ? build : null,
     capabilities,
+    extensions: stringArray(b['extensions']),
     instanceId: typeof instanceId === 'string' && instanceId.length > 0 ? instanceId : null,
-    minSupportedApiVersion:
-      typeof minApi === 'number' && Number.isInteger(minApi) && minApi >= 0 ? minApi : null,
+    minSupportedApiVersion: nonNegInt(b['min_supported_api_version']),
+    appApiVersion: nonNegInt(b['app_api_version']),
+    minSupportedAppApiVersion: nonNegInt(b['min_supported_app_api_version']),
+    currentOutboxFormatVersion: nonNegInt(b['current_outbox_format_version']),
+    minSupportedOutboxFormatVersion: nonNegInt(b['min_supported_outbox_format_version']),
   };
 }
 

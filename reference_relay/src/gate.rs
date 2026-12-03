@@ -102,9 +102,13 @@ pub(crate) fn authorize_append(
         } else {
             batch_birth
         };
-        admit_with(index, db, caller, owner, Operation::Deposit(entry))?;
         if let (SignedEntry::Grant { .. }, Some(owner)) = (entry, owner) {
-            verify_publisher_grant(db, &owner.owner, entry).map_err(field_error)?;
+            if *caller == owner.owner && entry.header().node_key == *caller {
+                verify_publisher_grant(db, &owner.owner, entry).map_err(field_error)?;
+            }
+        }
+        admit_with(index, db, caller, owner, Operation::Deposit(entry))?;
+        if let (SignedEntry::Grant { .. }, Some(_)) = (entry, owner) {
             grants.push(entry.clone());
         }
     }

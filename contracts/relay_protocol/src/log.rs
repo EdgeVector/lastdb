@@ -66,7 +66,7 @@ impl LogAppendRequest {
         match (&self.entries, &self.segment) {
             (Some(entries), None) => Ok(AppendBody::Entries(entries)),
             (None, Some(segment)) => Ok(AppendBody::Segment(segment)),
-            _ => Err("segment"),
+            _ => Err(crate::error_fields::SEGMENT),
         }
     }
 }

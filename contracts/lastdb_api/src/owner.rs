@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::tags::DeclareResolution;
+use crate::tags::{DeclareIntent, DeclareResolution};
 
 /// Default `upload` value for [`PrepareStopRequest`].
 pub const PREPARE_STOP_DEFAULT_UPLOAD: bool = true;
@@ -137,8 +137,8 @@ pub struct AppUnregisterReply {
 pub struct AppDeclareSchemaRequest {
     pub app_id: String,
     pub schema: Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intent: Option<String>,
+    #[serde(default)]
+    pub intent: DeclareIntent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention: Option<Value>,
 }

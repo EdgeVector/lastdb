@@ -159,6 +159,10 @@ jobs:
           -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (canonical contracts with optional features)
         run: |
+          cargo clippy --locked -p app_identity_crypto -p mutation_log -p relay_protocol --lib \
+            -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
+          cargo clippy --locked -p app_identity_crypto --features registry --lib \
+            -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p disk_format -p exemem_cloud_api -p lastdb_api \
             -p mutation_log -p relay_protocol --features schema --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types

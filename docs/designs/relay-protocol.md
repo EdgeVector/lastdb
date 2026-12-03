@@ -8,7 +8,7 @@ Companion to `docs/designs/cloud-api.md`. What a node keeps on disk is in
 `docs/home-format.md`.
 
 > **Non-normative behavioral guide.** The canonical wire contract lives in code under
-> `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.5`).
+> `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.7`).
 > `contracts/snapshots/exemem-relay.openapi.json` is generated from those crates
 > (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`) and is never
 > edited by hand. If this prose ever disagrees with the crates or generated OpenAPI snapshot,
@@ -475,14 +475,16 @@ the entry is appended).
 
 ### No `lease` kind
 
-There is no `lease` entry and no member direct write (design
-`design-lastdb-cloud-definitive`, decision D9). An entry whose `kind` is `lease`
-does not decode as a `mutation_log::SignedEntry`, so a relay or a node that
-decodes entries refuses it (`log.append` answers 400 for the batch). A relay
-refuses a member's `data` entry with `stream = direct` and a member's `bundle`
-entry (403 `forbidden`). A node takes direct entries and bundles from the
-publisher only, and counts a member's change only once the publisher
-incorporates its proposal. (Note: `SignedEntry::Bundle` remains in
+There is no `lease` entry (design `design-lastdb-cloud-definitive`, decision D9).
+An entry whose `kind` is `lease` does not decode as a `mutation_log::SignedEntry`,
+so a relay or a node that decodes entries refuses it (`log.append` answers 400
+for the batch). Direct versus proposal writes are governed by publisher-signed
+grants alone: a member holding a `write` grant appends `data` entries with
+`stream = direct` on its own stream citing that grant (and may also upload
+proposals already signed under `submit`), a member holding a `submit` grant
+appends `data` entries with `stream = proposal`, and a relay refuses a member's
+direct entry without a `write` grant as well as any member `bundle` or publisher
+kind (403 `forbidden`). (Note: `SignedEntry::Bundle` remains in
 `contracts/mutation_log` for wire-decoding compatibility, while current nodes
 upload native `snapshot` entries and `relay_protocol` log segments rather than
 emitting `bundle` entries.)
@@ -577,17 +579,17 @@ length, and asks again after it appended the `snapshot` entry.
   that stored entry, checks its signature and kind, and refuses the call when a listed
   digest is the manifest that entry names (400 `invalid_request`, field `sha256`).
 - **`heads`** are the stream heads the node saw when it computed the list: every
-  stream of the publisher that `log.streams` listed, the snapshot stream not among
-  them (each `StreamPosition` may also carry an optional `writer_key` for a non-publisher
-  member stream, which is validated for form but is not a fencing condition). At most
+  stream of the publisher that `log.streams` listed (the snapshot stream not among
+  them), plus every member stream (`writer_key` set) when any `write` grant exists
+  (since write-grant members can publish record files). At most
   `relay_protocol::MAX_DROP_HEADS` (32), each stream once, each at an entry (400 field
-  `heads` otherwise). The list is empty only when the publisher has no other stream. A
-  stream of the publisher that the call names neither as the snapshot stream nor in
-  `heads` is refused like a head that moved (409 `heads`, field `heads`). The same in a
-  shared database: members' streams are not part of the fence, and the relay asks no
-  writer whether it still needs a file. A file goes with the snapshot or log entry that
-  owns it; when a newer snapshot is accepted the covered entries go, and so do their
-  files unless the snapshot names them.
+  `heads` otherwise). The list is empty only when there is no other fenced stream. Any
+  fenced stream that the call names neither as the snapshot stream nor in `heads` is
+  refused like a head that moved (409 `heads`, field `heads`). When no `write` grant
+  exists, non-publisher `writer_key` entries are still validated for form but are not
+  part of the fence. A file goes with the snapshot or log entry that owns it; when a
+  newer snapshot is accepted the covered entries go, and so do their files unless the
+  snapshot names them.
 - **`sha256`**: 1 to 25 digests, each once (400 field `sha256` otherwise).
 - **One step.** The relay reads the head of the snapshot stream and of each listed
   stream once. No head, another head than named, or an entry stored above the head

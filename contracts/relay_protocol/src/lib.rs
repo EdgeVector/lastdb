@@ -25,6 +25,8 @@
 //! included in the generated OpenAPI document under feature `schema`. There is no `lease` kind:
 //! `mutation_log` does not decode one, so a relay that decodes entries refuses it.
 
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod auth;
 mod blob;
 mod caps;

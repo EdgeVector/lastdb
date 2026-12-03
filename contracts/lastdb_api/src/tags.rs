@@ -133,6 +133,32 @@ impl schemars::JsonSchema for DeclareResolution {
     }
 }
 
+/// Allowed `intent` value on `POST /api/apps/declare-schema` (defaults to `"catalog_sync"`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeclareIntent {
+    #[default]
+    CatalogSync,
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for DeclareIntent {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "DeclareIntent".into()
+    }
+
+    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "enum": ["catalog_sync"]
+        })
+    }
+}
+
 /// Boolean marker matching only `true` (emits `{"type": "boolean", "enum": [true]}`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OnlyTrue;

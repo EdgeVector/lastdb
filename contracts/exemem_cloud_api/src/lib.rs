@@ -9,6 +9,8 @@
 //! The `exemem-cloud-openapi` binary (feature `schema`) emits
 //! `contracts/snapshots/exemem-cloud.openapi.json`.
 
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
+
 pub mod auth;
 pub mod node_release;
 #[cfg(feature = "schema")]

@@ -352,7 +352,7 @@ POST /api/cloud/v3/{fetch,push,manage,account}
 ```
 
 Product: `{database_id, intent, args|result}`. Account: no `database_id`.
-Canonical relay caps are defined in `contracts/relay_protocol/src/caps.rs` (`MAX_BATCH = 90`, `MAX_BODY_BYTES = 6 MiB`).
+Canonical relay caps are defined in `contracts/relay_protocol/src/caps.rs` (`MAX_BATCH = 90`, `PLATFORM_PAYLOAD_MAX_BYTES = 6 MiB`).
 
 | Action | Intents |
 |---|---|

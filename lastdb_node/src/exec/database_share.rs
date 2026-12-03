@@ -10,7 +10,7 @@ use serde_json::json;
 use std::path::Path;
 
 const NO_ACCOUNT: &str = "this node has no cloud account";
-pub(super) const RETRY_AFTER_SECS: u64 = 2;
+pub(super) const RETRY_AFTER_SECS: u64 = lastdb_api::limits::SHARE_RETRY_AFTER_SECS;
 
 #[derive(Clone, Copy)]
 enum ConfigError {
@@ -56,7 +56,7 @@ pub(super) fn execute(
     // Any database of this node, through the one selector.
     let database = match super::app_api::target(Some(selector), host) {
         Ok(target) => host.databases.get(&target.id),
-        Err(error) => return render(Err(error), ctx),
+        Err(error) => return render_err(error, ctx),
     };
     let Some(database) = database else {
         return error_response(503, "database store is unavailable", ctx);
@@ -87,7 +87,7 @@ fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database)
         return error_response(403, MAY_NOT_SHARE, ctx);
     }
     if let Err(error) = ensure_enrolled(host, id) {
-        return render(Err(host_error(error)), ctx);
+        return render_err(host_error(error), ctx);
     }
     if author.is_none() && !matches!(database.keys, crate::host::databases::KeySource::SeedAndId) {
         return error_response(403, MAY_NOT_SHARE, ctx);
@@ -126,7 +126,7 @@ fn link_error(
     let (status, message) = error.status();
     if error.is_cloud_connection() {
         let failure = cloud_failure(&host.home, message);
-        return render(Err(host_error(failure)), ctx);
+        return render_err(host_error(failure), ctx);
     }
     error_response(status, message, ctx)
 }

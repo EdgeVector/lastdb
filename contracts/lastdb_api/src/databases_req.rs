@@ -68,13 +68,10 @@ impl schemars::JsonSchema for GrantPeriodMs {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesRetention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub ttl_days: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub ttl_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub confirm_expire_existing: Option<bool>,
 }
 
@@ -129,7 +126,6 @@ pub struct DatabasesCreateRequest {
         default,
         skip_serializing_if = "Option::is_none"
     )]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub database_id: Option<String>,
 }
 
@@ -142,7 +138,6 @@ pub struct DatabasesAcceptLinkRequest {
     /// Opaque lastdb-read-v1 token.
     pub link: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub name: Option<String>,
 }
 
@@ -152,13 +147,10 @@ pub struct DatabasesAcceptLinkRequest {
 pub struct DatabasesSchemasRequest {
     pub action: ActionSchemas,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub include_full: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub include_definition_ids: Option<bool>,
 }
 
@@ -169,18 +161,14 @@ pub struct DatabasesSchemasRequest {
 pub struct DatabasesDeclareRequest {
     pub action: ActionDeclareSchema,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     pub schema: DatabasesSchema,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "IntentCatalogSync"))]
     pub intent: Option<IntentCatalogSync>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabasesRetention"))]
     pub retention: Option<DatabasesRetention>,
     /// Schema namespace. On the app socket, omit it to use the calling app id. On the owner socket it is required.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub app_id: Option<String>,
 }
 
@@ -191,22 +179,21 @@ pub struct DatabasesDeclareRequest {
 pub struct DatabasesGrantRequest {
     pub action: ActionGrant,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     /// 64 lowercase hex characters (a node key), or any.
     pub grantee: String,
     pub role: Role,
     /// The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "PositiveMs"))]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<PositiveMs>"))]
     pub until_ms: Option<u64>,
     /// The grant period: a default of this call, not a field of the signed grant, which carries its end (until_ms) only. It sets the end when until_ms is omitted, and it is the most that until_ms may be ahead. Default 86400000 (24 hours).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "GrantPeriodMs"))]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<GrantPeriodMs>"))]
     pub period_ms: Option<u64>,
     /// Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "PositiveMs"))]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<PositiveMs>"))]
     pub renew_until_ms: Option<u64>,
 }
 
@@ -217,7 +204,6 @@ pub struct DatabasesGrantRequest {
 pub struct DatabasesRemoveMemberRequest {
     pub action: ActionRemoveMember,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     /// 64 lowercase hex characters (a node key), or any.
     pub grantee: String,
@@ -230,7 +216,6 @@ pub struct DatabasesRemoveMemberRequest {
 pub struct DatabasesGrantsRequest {
     pub action: ActionGrants,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
 }
 
@@ -241,7 +226,6 @@ pub struct DatabasesGrantsRequest {
 pub struct DatabasesHeadsRequest {
     pub action: ActionHeads,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
 }
 
@@ -252,7 +236,6 @@ pub struct DatabasesHeadsRequest {
 pub struct DatabasesRelaysRequest {
     pub action: ActionRelays,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
 }
 
@@ -263,7 +246,6 @@ pub struct DatabasesRelaysRequest {
 pub struct DatabasesBootstrapRelayRequest {
     pub action: ActionBootstrapRelay,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
 }
 
@@ -274,7 +256,6 @@ pub struct DatabasesBootstrapRelayRequest {
 pub struct DatabasesShareLinkRequest {
     pub action: ActionShareLink,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
 }
 
@@ -285,7 +266,6 @@ pub struct DatabasesShareLinkRequest {
 pub struct DatabasesWriteStatusRequest {
     pub action: ActionWriteStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     /// The mutation_id of the pending answer: a non-nil lowercase UUID.
     pub mutation_id: String,

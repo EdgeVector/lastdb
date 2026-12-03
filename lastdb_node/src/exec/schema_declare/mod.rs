@@ -7,8 +7,6 @@ use std::collections::HashMap;
 use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use fold_db::schema::{ManifestRetention, ManifestRetentionPlan};
-use serde::Deserialize;
-use serde_json::Value;
 
 use self::retention::{
     check_retention, finish_retention, validate_manifest_retention, ManifestRetentionLayout,
@@ -25,13 +23,6 @@ struct Proposal {
     local_schema_id: String,
     catalog_schema: DeclarativeSchemaDefinition,
     retention: Option<ManifestRetention>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum SchemaSyncIntent {
-    #[default]
-    CatalogSync,
 }
 
 /// An app may list any schema in its manifest, not only ones under its own
@@ -71,21 +62,12 @@ pub(in crate::exec) async fn execute_apps_declare_schema_route(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Req {
-        app_id: String,
-        schema: DeclarativeSchemaDefinition,
-        #[serde(default)]
-        intent: SchemaSyncIntent,
-        #[serde(default)]
-        retention: Option<ManifestRetention>,
-    }
     let res = async {
-        let mut raw = serde_json::from_slice::<Value>(&req.body).map_err(|e| {
-            HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
-        })?;
-        if raw.pointer("/schema/retention").is_some() {
+        let mut b: lastdb_api::AppDeclareSchemaRequest = serde_json::from_slice(&req.body)
+            .map_err(|e| {
+                HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
+            })?;
+        if b.schema.get("retention").is_some() {
             return Err(HostError::new(
                 400,
                 "retention must sit beside `schema` in the declare body, not inside it",
@@ -93,17 +75,23 @@ pub(in crate::exec) async fn execute_apps_declare_schema_route(
         }
         // Expand field-object manifest syntax and refuse removed named keys
         // before deserializing into the stored declaration shape.
-        if let Some(schema) = raw.get_mut("schema") {
-            schema_types::expand_manifest_schema(schema).map_err(|e| HostError::new(400, e))?;
-        }
-        let b: Req = serde_json::from_value(raw).map_err(|e| {
-            HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
-        })?;
-        if let Some(ret) = b.retention {
+        schema_types::expand_manifest_schema(&mut b.schema).map_err(|e| HostError::new(400, e))?;
+        let schema: DeclarativeSchemaDefinition =
+            serde_json::from_value(b.schema).map_err(|e| {
+                HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
+            })?;
+        let retention: Option<ManifestRetention> = b
+            .retention
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| {
+                HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
+            })?;
+        if let Some(ret) = retention {
             ret.ttl().map_err(|e| HostError::new(400, e))?;
         }
-        let SchemaSyncIntent::CatalogSync = b.intent;
-        let d = normalize_proposal("app_id", &b.app_id, b.schema, b.retention)
+        let lastdb_api::DeclareIntent::CatalogSync = b.intent;
+        let d = normalize_proposal("app_id", &b.app_id, schema, retention)
             .map_err(|e| HostError::new(400, e))?;
         dispatch_declare(host, &d, &ctx.user_id).await
     }

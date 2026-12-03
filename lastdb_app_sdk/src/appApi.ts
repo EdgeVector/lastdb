@@ -336,7 +336,7 @@ export async function executeAppChanges(
   return parseChanges(body);
 }
 
-/** `POST /v1/x/databases`. Accepts 200 and 202. The body is the owner JSON. */
+/** `POST /v1/x/databases`. The body is the owner JSON. */
 export async function executeAppDatabases<T extends Api.DatabasesRequest>(
   ctx: ClientContext,
   body: T,

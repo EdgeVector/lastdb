@@ -45,7 +45,15 @@ CRATE_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "app_identity_crypto": frozenset({"base64", "ed25519-dalek", "exemem_cloud_api", "json-canon", "node-semver", "serde_json", "sha2", "thiserror"}),
 }
 DEFAULT_ALLOWED_DEPS = frozenset({"base64", "schemars", "serde", "serde_json", "sha2", "thiserror"})
-FORBIDDEN_DEFAULT_TOKENS = ("schema", "schemars", "dep:schemars", "presigned", "url", "dep:url")
+OPTIONAL_ONLY_DEPS: dict[str, frozenset[str]] = {
+    "app_identity_crypto": frozenset({"exemem_cloud_api", "json-canon", "node-semver", "serde_json"}),
+}
+FORBIDDEN_DEFAULT_TOKENS = (
+    "schema", "schemars", "dep:schemars",
+    "presigned", "url", "dep:url",
+    "registry", "exemem_cloud_api", "dep:exemem_cloud_api",
+    "json-canon", "dep:json-canon", "node-semver", "dep:node-semver",
+)
 
 
 def _is_top_level_bin(path: Path, src_dir: Path) -> bool:
@@ -98,6 +106,7 @@ def _check_manifest_deps(repo: Path, crate: Path) -> list[str]:
     rel = manifest_path.relative_to(repo).as_posix()
     data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     allowed = CRATE_ALLOWED_DEPS.get(crate.name, DEFAULT_ALLOWED_DEPS)
+    must_be_optional = frozenset({"schemars", "url"}) | OPTIONAL_ONLY_DEPS.get(crate.name, frozenset())
 
     pkg_build = (data.get("package") or {}).get("build")
     if (crate / "build.rs").exists() or (pkg_build is not None and pkg_build is not False):
@@ -123,7 +132,7 @@ def _check_manifest_deps(repo: Path, crate: Path) -> list[str]:
                         f"{rel}: dependency '{key}' (package '{pkg}') is outside pure allowlist "
                         f"({', '.join(sorted(allowed))})"
                     )
-                if pkg in ("schemars", "url") and kind == "normal":
+                if pkg in must_be_optional and kind == "normal":
                     if not (isinstance(spec, dict) and spec.get("optional") is True):
                         errors.append(
                             f"{rel}: {pkg} must be optional = true (gated behind an explicit feature)"
@@ -132,10 +141,13 @@ def _check_manifest_deps(repo: Path, crate: Path) -> list[str]:
     default_closure = _transitive_default_features(data.get("features") or {})
     bad_defaults = sorted(
         f for f in default_closure
-        if f in FORBIDDEN_DEFAULT_TOKENS or f.endswith("/schema") or f.endswith("/presigned")
+        if f in FORBIDDEN_DEFAULT_TOKENS
+        or f.endswith("/schema")
+        or f.endswith("/presigned")
+        or f.endswith("/registry")
     )
     if bad_defaults:
-        errors.append(f"{rel}: default features must not enable optional schema/url deps ({bad_defaults!r})")
+        errors.append(f"{rel}: default features must not enable optional schema/url/registry deps ({bad_defaults!r})")
     return errors
 
 

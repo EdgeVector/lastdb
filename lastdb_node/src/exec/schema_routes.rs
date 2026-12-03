@@ -9,7 +9,7 @@ use lastdb_api::{DropSchemaReply, DropSchemaRequest, SchemaDetailReply, SchemasL
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use super::reply::{content_free, error_response, json_ok, render, render_typed, HostError};
+use super::reply::{content_free, error_response, json_ok, render_err, render_typed, HostError};
 use super::wire::{query_flag, schema_name_from_target};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
@@ -40,7 +40,7 @@ pub(in crate::exec) fn list_schemas(
     let full = query_flag(&req.target, "include_full");
     let mgr = match host.records() {
         Ok(records) => records.schema_manager(),
-        Err(unavailable) => return render(Err(unavailable.into()), ctx),
+        Err(unavailable) => return render_err(unavailable.into(), ctx),
     };
     let rows = if full {
         mgr.get_schemas_with_states()
