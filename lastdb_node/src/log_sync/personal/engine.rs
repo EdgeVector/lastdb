@@ -20,6 +20,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use fold_db::storage::disk_pack::PackRuntime;
 use mutation_log::Operation;
 
+use super::turn::TurnOutcome;
 use super::{
     catch_up, incoming, is_unborn_403, member_streams, normalize_error, outgoing, reclaim,
     shared_send, snapshot, snapshot_lane, snapshot_state, Ctx, SyncDatabase,
@@ -45,12 +46,13 @@ pub(super) fn turn_lock(home: &Path, database_id: &str) -> Arc<tokio::sync::Mute
 
 /// One sync turn of `target`: list the streams, send what is in the spool, apply what the
 /// other streams hold, and, for a database that takes them, sweep the relay and freeze a
-/// snapshot. The caller holds the turn lock of the database.
+/// snapshot. Return incoming activity and the next grant renewal deadline.
+/// The caller holds the turn lock of the database.
 pub(super) async fn turn_of(
     host: &Arc<Host>,
     client: &RelayClient,
     target: Arc<SyncDatabase>,
-) -> Result<(), String> {
+) -> Result<TurnOutcome, String> {
     let ctx = Ctx { host, target };
     if !ctx.runtime.captures_accepted() {
         let error = CAPTURE_OFF.to_owned();
@@ -99,7 +101,7 @@ pub(super) async fn turn_of(
     let moderated = if ctx.may(Operation::DepositSegment) && read.is_ok() {
         crate::log_sync::incorporate::moderate(&ctx, &streams).await
     } else {
-        Ok(())
+        Ok(None)
     };
     let sent = send(&ctx, client, &streams).await;
     // A sweep that is due or asked for runs after the send step: the relay then drops every
@@ -117,11 +119,15 @@ pub(super) async fn turn_of(
     } else {
         Ok(())
     };
-    read.map(|_| ())
-        .and(moderated)
-        .and(sent)
-        .and(swept)
-        .and(snapped)
+    let applied = read?;
+    let renewal_at_ms = moderated?;
+    sent?;
+    swept?;
+    snapped?;
+    Ok(TurnOutcome {
+        received: applied.entries > 0,
+        renewal_at_ms,
+    })
 }
 
 /// The send step of a turn. A node that may send log segments sends its entries; any other

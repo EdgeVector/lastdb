@@ -1,8 +1,8 @@
-//! Retry deadlines belong to a database and to the relay that refused its request.
+//! Sync deadlines belong to a database and to its current relay.
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use super::ACTIVE;
+use super::{IDLE_POLL, RETRY_BASE};
 use crate::host::Host;
 
 const TRANSIENT_MAX: Duration = Duration::from_secs(60);
@@ -19,7 +19,8 @@ pub(super) struct Retries {
 }
 
 enum Until {
-    Time(Instant),
+    Retry(Instant),
+    Poll(Instant),
     Upgrade,
 }
 
@@ -37,8 +38,9 @@ impl Retries {
         let alive = |id: &String| {
             host.databases.get(id).is_some() || host.databases.waiting_entry(id).is_some()
         };
-        self.blocked
-            .retain(|id, until| !matches!(until, Until::Time(at) if *at <= now) && alive(id));
+        self.blocked.retain(|id, until| {
+            !matches!(until, Until::Retry(at) | Until::Poll(at) if *at <= now) && alive(id)
+        });
         self.streaks.retain(|id, _| alive(id));
     }
 
@@ -46,12 +48,19 @@ impl Retries {
         !self.blocked.contains_key(id)
     }
 
-    pub(super) fn clear(&mut self, id: &str) {
-        self.blocked.remove(id);
+    pub(super) fn poll_after(&mut self, id: &str, wait: Duration) {
         self.streaks.remove(id);
+        self.blocked
+            .insert(id.to_owned(), Until::Poll(Instant::now() + wait));
     }
 
-    /// Clear timed backoff deadlines on an explicit wake while preserving `Upgrade` holds.
+    /// Local work can wake sleeping polls without interrupting any error backoff.
+    pub(super) fn clear_polls(&mut self) {
+        self.blocked
+            .retain(|_, until| !matches!(until, Until::Poll(_)));
+    }
+
+    /// Clear timed deadlines on an explicit wake while preserving `Upgrade` holds.
     pub(super) fn clear_timers(&mut self) {
         self.blocked
             .retain(|_, until| matches!(until, Until::Upgrade));
@@ -60,11 +69,11 @@ impl Retries {
 
     pub(super) fn back_off_waiting(&mut self, id: &str) {
         self.blocked
-            .insert(id.to_owned(), Until::Time(Instant::now() + ACTIVE));
+            .insert(id.to_owned(), Until::Retry(Instant::now() + RETRY_BASE));
     }
 
     pub(super) fn back_off_transient(&mut self, id: &str) -> Duration {
-        self.schedule(id, ACTIVE, TRANSIENT_MAX)
+        self.schedule(id, RETRY_BASE, TRANSIENT_MAX)
     }
 
     pub(super) fn back_off_permanent(&mut self, id: &str, status: u16) -> Duration {
@@ -82,7 +91,7 @@ impl Retries {
         *streak = streak.saturating_add(1);
         let wait = base.checked_mul(1u32 << shift).map_or(max, |d| d.min(max));
         self.blocked
-            .insert(id.to_owned(), Until::Time(Instant::now() + wait));
+            .insert(id.to_owned(), Until::Retry(Instant::now() + wait));
         wait
     }
 
@@ -95,10 +104,10 @@ impl Retries {
         self.blocked
             .values()
             .filter_map(|until| match until {
-                Until::Time(at) => Some(at.saturating_duration_since(now)),
+                Until::Retry(at) | Until::Poll(at) => Some(at.saturating_duration_since(now)),
                 Until::Upgrade => None,
             })
             .min()
-            .map_or(ACTIVE, |wait| wait.min(ACTIVE))
+            .unwrap_or(IDLE_POLL)
     }
 }
