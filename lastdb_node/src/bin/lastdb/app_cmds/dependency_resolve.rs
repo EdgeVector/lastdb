@@ -16,6 +16,7 @@ pub(super) fn resolve(
     available: Vec<Resolution>,
     requested: &[String],
     channel: &str,
+    missing: &mut BTreeSet<String>,
 ) -> Result<Vec<Resolution>, String> {
     let mut candidates = BTreeMap::<String, Vec<Resolution>>::new();
     for row in available {
@@ -55,10 +56,12 @@ pub(super) fn resolve(
             .get(app)
             .and_then(|rows| rows.iter().find(|row| row.entry.channel == channel))
             .ok_or_else(|| {
+                missing.insert(app.clone());
                 format!("no eligible signed release of '{app}' in the selected registry")
             })?;
         if let Some(prior) = installed.get(app) {
             if version(&row.entry) < version(&prior.listing) {
+                missing.insert(app.clone());
                 return Err(format!(
                     "installing '{app}' would downgrade {}; choose a compatible release explicitly",
                     prior.version
@@ -67,7 +70,7 @@ pub(super) fn resolve(
         }
         selected.insert(app.clone(), row.clone());
     }
-    let solved = search::resolve(selected, &candidates, installed, &roots, channel)?;
+    let solved = search::resolve(selected, &candidates, installed, &roots, channel, missing)?;
     let mut ordered = Vec::new();
     let mut done = BTreeSet::new();
     let mut stack = Vec::new();

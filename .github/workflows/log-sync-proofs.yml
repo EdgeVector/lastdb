@@ -1039,13 +1039,14 @@ jobs:
           "$python" -m pip install --quiet cryptography==46.0.3
           proof=scripts/operations/dev_session_quickstart.py
           key="$RUNNER_TEMP/quickstart-index-key"
+          default_index="$RUNNER_TEMP/dependency-default-index"
           config=lastdb_node/environments.json
           backup="$RUNNER_TEMP/quickstart-original-environments.json"
           cp "$config" "$backup"
           trap 'cp "$backup" "$config"' EXIT
-          # Rebuild a CI-only CLI and daemon with this local catalog key pinned.
+          # Rebuild a CI-only CLI and daemon with a signed local default catalog.
           # Managed installs still run the production-style trust and signature checks.
-          "$python" "$proof" --catalog-key "$key" --configure "$config"
+          "$python" "$proof" --catalog-key "$key" --default-index "$default_index" --configure "$config"
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           cp "$backup" "$config"
       - name: Follow the developer guide and install the signed local listing
@@ -1059,19 +1060,26 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/quickstart-venv/bin/python" scripts/operations/app_dependencies_install.py \
-            --catalog-key "$RUNNER_TEMP/quickstart-index-key" --cli "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Restore registry configuration and delete the ephemeral catalog key
+            --catalog-key "$RUNNER_TEMP/quickstart-index-key" --default-index "$RUNNER_TEMP/dependency-default-index" \
+            --cli "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Restore registry configuration and delete the ephemeral catalog key and directory
         if: ${{ always() }}
         run: |
           set -euo pipefail
           config=lastdb_node/environments.json
           backup="$RUNNER_TEMP/quickstart-original-environments.json"
+          cleanup_rc=0
           if [[ -f "$backup" ]]; then
-            cp "$backup" "$config"
-            cmp "$backup" "$config"
+            cp "$backup" "$config" || cleanup_rc=1
+            cmp "$backup" "$config" || cleanup_rc=1
           fi
-          rm -f "$RUNNER_TEMP/quickstart-index-key"
-          test ! -e "$RUNNER_TEMP/quickstart-index-key"
+          rm -f "$RUNNER_TEMP/quickstart-index-key" || cleanup_rc=1
+          if [[ -d "$RUNNER_TEMP/dependency-default-index" ]]; then
+            rm -r "$RUNNER_TEMP/dependency-default-index" || cleanup_rc=1
+          fi
+          test ! -e "$RUNNER_TEMP/quickstart-index-key" || cleanup_rc=1
+          test ! -e "$RUNNER_TEMP/dependency-default-index" || cleanup_rc=1
+          exit "$cleanup_rc"
 
   complete:
     # The merge gate. Ruleset `log-sync-proofs-required` on main requires a check of this name.
