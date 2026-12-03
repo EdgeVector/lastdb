@@ -258,6 +258,16 @@ async fn apply_data(
         file::FetchedFile::InvalidEntry(reason) => {
             return freeze(ctx, cursor, reason).await.map(|()| false);
         }
+        file::FetchedFile::MissingBlob => {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                stream = %cursor.name,
+                seq = header.writer_seq,
+                "deferring member stream whose record file is not yet available on the relay"
+            );
+            cursor.reader.stop();
+            return Ok(false);
+        }
     };
     let outcome = apply::remote(
         ctx,

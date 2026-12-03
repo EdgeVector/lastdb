@@ -15,8 +15,10 @@ use crate::profile::private_fs as disk;
 pub(super) enum FetchedFile {
     /// No external file needed, or downloaded to the returned temporary path.
     Ready(Option<PathBuf>),
-    /// Member entry names a blob that is definitively missing or size-mismatched on the relay.
+    /// Member entry names a blob whose stored size permanently disagrees with the entry.
     InvalidEntry(&'static str),
+    /// Member entry is live on the relay, but its blob returned 404 (may still be in upload repair).
+    MissingBlob,
 }
 
 pub(super) fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'static str> {
@@ -102,8 +104,10 @@ async fn classify_fetch_error(
     if !is_missing_blob_404(&error) {
         return Err(error);
     }
-    // Confirm the entry was not concurrently trimmed by a snapshot sweep before
-    // attributing the 404 to the member and freezing its stream.
+    // Confirm the entry was not concurrently trimmed by a snapshot sweep (410). When the
+    // entry is still live, defer only this member stream for the current turn instead of
+    // permanently freezing it (an honest sender's `send_batch` repair upload may still be
+    // in flight) or aborting sync for other streams.
     match client
         .read(
             &ctx.database_id,
@@ -115,9 +119,7 @@ async fn classify_fetch_error(
         )
         .await
     {
-        Ok((entries, _)) if !entries.is_empty() => Ok(FetchedFile::InvalidEntry(
-            "a member's record file is missing on the relay",
-        )),
+        Ok((entries, _)) if !entries.is_empty() => Ok(FetchedFile::MissingBlob),
         Ok(_) => Err(error),
         Err(probe_err) => Err(probe_err),
     }
