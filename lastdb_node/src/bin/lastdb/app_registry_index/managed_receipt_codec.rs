@@ -206,3 +206,9 @@ pub(super) fn from_disk(file: ManagedAppReceiptFile) -> ManagedReceipt {
         listing: listing_from_disk(listing),
     }
 }
+
+impl serde::Serialize for ManagedReceipt {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        to_disk(self).serialize(serializer)
+    }
+}
