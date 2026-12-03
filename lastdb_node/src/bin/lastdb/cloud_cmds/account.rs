@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-const MAX_JSON_BYTES: u64 = 65_536;
+const MAX_JSON_BYTES: u64 = exemem_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64;
 
 pub(super) struct CloudSession {
     pub(super) env: Environment,
@@ -66,14 +66,14 @@ fn run_payment(
         }
         CloudPaymentCommand::Checkout { json } => payment_hosted_url(
             session,
-            "/api/auth/payments/checkout",
+            exemem_cloud_api::auth::PAYMENTS_CHECKOUT_PATH,
             "checkout.stripe.com",
             "payment checkout",
             json,
         ),
         CloudPaymentCommand::Portal { json } => payment_hosted_url(
             session,
-            "/api/auth/payments/portal",
+            exemem_cloud_api::auth::PAYMENTS_PORTAL_PATH,
             "billing.stripe.com",
             "payment portal",
             json,
@@ -89,10 +89,17 @@ fn payment_status(
 ) -> Result<(), String> {
     let (status, body) = crate::block_on(
         "payment status",
-        exchange_json(session, Method::GET, "/api/auth/payments/status", None),
+        exchange_json(
+            session,
+            Method::GET,
+            exemem_cloud_api::auth::PAYMENTS_STATUS_PATH,
+            None,
+        ),
     )?;
     ensure_ok(status, &body, "payment status")?;
-    let user_hash = str_field(&body, "user_hash", "payment status")?;
+    let parsed: exemem_cloud_api::auth::PaymentStatusResponse =
+        serde_json::from_value(body).map_err(|_| "payment status response had unexpected shape")?;
+    let user_hash = clean_str(&parsed.user_hash, "user_hash", "payment status")?;
     AccountId::try_from(user_hash.clone())
         .map_err(|_| "payment status returned an invalid account identifier".to_owned())?;
     if session
@@ -102,12 +109,12 @@ fn payment_status(
     {
         return Err("payment status returned a different account than this home's identity".into());
     }
-    let configured = bool_field(&body, "configured", "payment status")?;
-    let sub_status = str_field(&body, "status", "payment status")?;
-    let can_checkout = bool_field(&body, "can_checkout", "payment status")?;
-    let can_manage = bool_field(&body, "can_manage", "payment status")?;
-    let review_required = bool_field(&body, "review_required", "payment status")?;
-    if !configured || sub_status == "active" {
+    let configured = parsed.configured;
+    let sub_status = clean_str(&parsed.status, "status", "payment status")?;
+    let can_checkout = parsed.can_checkout;
+    let can_manage = parsed.can_manage;
+    let review_required = parsed.review_required;
+    if !configured || sub_status == exemem_cloud_api::auth::PAYMENT_ACTIVE_STATUS {
         lastdb_node::log_sync::request_wake(home);
         super::setup::poke_running_daemon(data_dir_explicit, home);
     }
@@ -136,13 +143,16 @@ fn payment_hosted_url(
     label: &str,
     json: bool,
 ) -> Result<(), String> {
-    let empty = json!({});
+    let empty = serde_json::to_value(exemem_cloud_api::auth::EmptyRequest {})
+        .map_err(|_| "cannot encode empty request")?;
     let (status, body) = crate::block_on(
         label,
         exchange_json(session, Method::POST, path, Some(&empty)),
     )?;
     ensure_ok(status, &body, label)?;
-    let url = str_field(&body, "url", label)?;
+    let parsed: exemem_cloud_api::auth::PaymentHostedUrlResponse = serde_json::from_value(body)
+        .map_err(|_| format!("{label} response missing valid 'url'"))?;
+    let url = clean_str(&parsed.url, "url", label)?;
     validate_stripe_url(&url, expected_host)?;
     if json {
         print_pretty_json(&json!({
@@ -225,19 +235,9 @@ pub(super) fn ensure_ok(status: u16, body: &Value, label: &str) -> Result<(), St
     ))
 }
 
-pub(super) fn str_field(body: &Value, key: &str, label: &str) -> Result<String, String> {
-    body.get(key)
-        .and_then(Value::as_str)
-        .and_then(|s| {
-            let trimmed = s.trim();
-            (!trimmed.is_empty() && !trimmed.chars().any(char::is_control))
-                .then(|| trimmed.to_owned())
-        })
+pub(super) fn clean_str(raw: &str, key: &str, label: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty() && !trimmed.chars().any(char::is_control))
+        .then(|| trimmed.to_owned())
         .ok_or_else(|| format!("{label} response missing valid '{key}'"))
-}
-
-pub(super) fn bool_field(body: &Value, key: &str, label: &str) -> Result<bool, String> {
-    body.get(key)
-        .and_then(Value::as_bool)
-        .ok_or_else(|| format!("{label} response missing boolean '{key}'"))
 }

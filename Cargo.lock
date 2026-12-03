@@ -673,6 +673,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exemem_cloud_api"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fiat-crypto"
 version = "0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1377,6 +1386,7 @@ dependencies = [
  "clap",
  "cloud_backup_protocol",
  "disk_format",
+ "exemem_cloud_api",
  "fold_db",
  "futures",
  "hkdf",

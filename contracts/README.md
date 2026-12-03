@@ -2,7 +2,8 @@
 
 This directory is the single source of truth for LastDB's external and on-disk contracts.
 Every contract is defined in pure, no-I/O Rust code here; generated machine-readable snapshots
-live under `contracts/snapshots/` and are checked in CI against the crates and against `main`.
+live under `contracts/snapshots/` and are checked in CI by the unified `contracts` job
+(`scripts/ci/check_contracts.py` in `.github/workflows/ci-required.yml`).
 
 Markdown documents under `docs/` explain behavior, workflows, and examples, and are never the
 normative wire or disk specification.
@@ -15,9 +16,12 @@ normative wire or disk specification.
 | `contracts/lastdb_api/` | LastDB Unix-socket API versions, capabilities, extensions, limits, Tier 1 App API (`/v1/*`, `/v1/x/*`), Tier 2 Owner Socket API (`/health`, `/api/*`, `/api/databases/{database}/*`), and CLI JSON outputs | `contracts/snapshots/lastdb-app-api.openapi.json`, `contracts/snapshots/lastdb-owner-api.openapi.json`, `contracts/snapshots/lastdb-api-surface.json` | Tier 1 App API is additions-only (`oasdiff`; intentional break requires label `lastdb-app-api-break-approved`); Tier 2 Owner API is snapshot-checked with tracked diff + `API_VERSION` bump; TS (`app_api_types.py`) and Rust (`app_client_types.py`) SDK bindings are checked in CI |
 | `contracts/relay_protocol/` | Exemem Relay v1 HTTP routes, headers, bodies, errors, revision/feature negotiation, and trim/drop rules | `contracts/snapshots/exemem-relay.openapi.json` | Additions-only under `/relay/v1/` (`oasdiff` + `REVISION` bump; intentional schema-tightening/break requires label `relay-contract-break-approved`) |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `contracts/snapshots/exemem-relay.openapi.json` via feature `schema` | Governed by the same relay contract gate |
+| `contracts/exemem_cloud_api/` | Non-relay Exemem cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, and signed static index, rank, and node release documents | `contracts/snapshots/exemem-cloud.openapi.json` | Snapshot-checked against crate output with tracked `oasdiff changelog` against base |
 
-Planned additions in this directory (stabilization plan):
-- `contracts/exemem_cloud_api/` → `contracts/snapshots/exemem-cloud.openapi.json` (non-relay Exemem auth/billing/dev-keys, app registry, rank, and node release lists)
+## CI Gate & Ownership
+
+- **Unified CI job (`contracts`)**: regenerates all 5 crate-backed snapshots into `$RUNNER_TEMP/contracts/`, uploads them as artifact `contracts-snapshots-<run_id>`, verifies byte-for-byte equality with `contracts/snapshots/`, enforces breaking-change rules, and writes a PR summary table to `$GITHUB_STEP_SUMMARY`.
+- **Ownership (`.github/CODEOWNERS`)**: changes under `/contracts/` automatically request maintainer review.
 
 ## Purity Rules
 
