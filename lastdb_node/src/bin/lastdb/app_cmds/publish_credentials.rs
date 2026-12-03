@@ -215,8 +215,12 @@ pub(super) async fn post_publish(
     key_source: &str,
     payload: &Value,
 ) -> Result<Value, String> {
-    let endpoint = reqwest::Url::parse(&format!("{}/v1/apps", url.trim_end_matches('/')))
-        .map_err(|_| "invalid registry URL".to_owned())?;
+    let endpoint = reqwest::Url::parse(&format!(
+        "{}{}",
+        url.trim_end_matches('/'),
+        exemem_cloud_api::registry::REGISTRY_APPS_PATH
+    ))
+    .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
         return Err("registry URL must use HTTPS".into());
     }
@@ -248,8 +252,12 @@ pub(super) async fn get_owned_app(
     if !crate::app_registry_index::valid_app_id(app_id) {
         return Err("invalid app_id".into());
     }
-    let endpoint = reqwest::Url::parse(&format!("{}/v1/apps/{app_id}", url.trim_end_matches('/')))
-        .map_err(|_| "invalid registry URL".to_owned())?;
+    let endpoint = reqwest::Url::parse(&format!(
+        "{}{}/{app_id}",
+        url.trim_end_matches('/'),
+        exemem_cloud_api::registry::REGISTRY_APPS_PATH
+    ))
+    .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
         return Err("registry URL must use HTTPS".into());
     }
@@ -275,9 +283,12 @@ async fn read_registry_json(
         return Err(format!("{action} request redirected unexpectedly"));
     }
     let status = resp.status();
-    let bytes = lastdb_node::cloud_backup_client::read_bounded_bytes(resp, 262_144)
-        .await
-        .map_err(|e| format!("failed to read registry response: {e}"))?;
+    let bytes = lastdb_node::cloud_backup_client::read_bounded_bytes(
+        resp,
+        exemem_cloud_api::registry::MAX_REGISTRY_JSON_BYTES as u64,
+    )
+    .await
+    .map_err(|e| format!("failed to read registry response: {e}"))?;
     if !status.is_success() {
         let error = format_registry_error(action, status.as_u16(), &bytes, key_source);
         if let Some((url, api_key, payload)) =
