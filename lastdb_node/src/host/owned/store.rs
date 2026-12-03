@@ -63,14 +63,7 @@ impl Tables {
         if !matches!(args.source, Source::Fresh) {
             let state = self.read()?;
             if let Some(existing) = state.rows.iter().find(|row| row.id == entry.id) {
-                let same_policy = if matches!(args.source, Source::Keyed(_)) {
-                    crate::database_birth::load(&host.home, &entry.id)
-                        .map_err(|_| OwnedError::Unavailable)?
-                        .is_some_and(|birth| birth.policy() == args.policy)
-                } else {
-                    true
-                };
-                return if existing == &entry && same_policy {
+                return if existing == &entry {
                     Ok(entry)
                 } else {
                     Err(OwnedError::AlreadyRegistered)
@@ -168,7 +161,7 @@ impl Tables {
             }
             Source::Keyed(key) => {
                 let node_seed = Zeroizing::new(signer.secret_key_bytes());
-                let keyed = crate::database_birth::keyed(&node_seed, key);
+                let keyed = crate::database_birth::keyed(&node_seed, key, args.policy);
                 let db_key = app_identity_crypto::SigningKey::from_bytes(&keyed.seed);
                 let id = app_identity_crypto::hex_lower(&db_key.verifying_key().to_bytes());
                 mutation_log::DatabaseId::from_hex(&id).map_err(|_| OwnedError::Unavailable)?;

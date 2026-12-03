@@ -54,11 +54,15 @@ fn expand(node_seed: &[u8; 32], prefix: &[u8], key: &[u8], out: &mut [u8; 32]) {
 /// The database key seed and birth salt of the shared database that a create
 /// with the retry key `key` makes. Both come from the node seed, so every device
 /// of the owner derives the same database for the same key.
-pub(crate) fn keyed(node_seed: &[u8; 32], key: &str) -> Keyed {
+pub(crate) fn keyed(node_seed: &[u8; 32], key: &str, policy: DatabasePolicy) -> Keyed {
+    // Retry keys contain visible ASCII. A zero byte gives multi-writer creates a
+    // disjoint key derivation and keeps publisher databases on their original IDs.
+    let scoped = (!policy.is_publisher()).then(|| [b"\0".as_slice(), key.as_bytes()].concat());
+    let key = scoped.as_deref().unwrap_or(key.as_bytes());
     let mut seed = zeroize::Zeroizing::new([0u8; 32]);
-    expand(node_seed, KEYED_SEED_PREFIX, key.as_bytes(), &mut seed);
+    expand(node_seed, KEYED_SEED_PREFIX, key, &mut seed);
     let mut salt = [0u8; 32];
-    expand(node_seed, KEYED_SALT_PREFIX, key.as_bytes(), &mut salt);
+    expand(node_seed, KEYED_SALT_PREFIX, key, &mut salt);
     Keyed { seed, salt }
 }
 
@@ -69,12 +73,6 @@ pub(crate) struct BirthMaterial {
     authored_at_ms: u64,
     #[serde(default, skip_serializing_if = "DatabasePolicy::is_publisher")]
     policy: DatabasePolicy,
-}
-
-impl BirthMaterial {
-    pub(crate) fn policy(&self) -> DatabasePolicy {
-        self.policy
-    }
 }
 
 fn path(home: &std::path::Path, database_id: &str) -> std::path::PathBuf {
