@@ -61,6 +61,7 @@ pub(super) fn resolve(
             })?;
         if let Some(prior) = installed.get(app) {
             if version(&row.entry) < version(&prior.listing) {
+                missing.insert(app.clone());
                 return Err(format!(
                     "installing '{app}' would downgrade {}; choose a compatible release explicitly",
                     prior.version

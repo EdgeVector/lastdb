@@ -342,6 +342,20 @@ def default_registry_isolation(op):
             refused(refusal, word)
         op.unchanged(before, "an unsupported requested legacy registry locator changed active apps")
     print("Default public installation ignored an unrelated legacy private locator while preserving its receipt, command and reverse constraint; requested or reachable legacy apps named their account-locator remediation.")
+    held = "dependency-held-current"
+    older = op.release(held, "1.0.0")
+    default_index = op.index
+    op.index = op.root / "held-index"
+    op.release(held, "2.0.0")
+    op.catalog_entries()
+    op.install(held, "--accept-install")
+    op.index = default_index
+    op.catalog_entries([entry for entry in eligible() if entry["app_id"] != held] + [older])
+    before = op.snapshot()
+    op.app("install", held, *flags)
+    op.unchanged(before, "an older default release bypassed discovery of the installed source")
+    op.run_app(held, "2.0.0")
+    print("A requested installed app retained its newer signed recorded-source release when the default catalogue listed an older version.")
 
 
 def main():
