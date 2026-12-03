@@ -26,8 +26,8 @@ const IDLE_POLL: Duration = Duration::from_secs(10 * 60);
 const STOP_POLL: Duration = Duration::from_millis(50);
 
 fn fast_proof_relay(base: &str) -> bool {
-    // Live proofs opt in only for nodes pointed at their explicit relay.
-    if std::env::var("LASTDB_SYNC_PROOF_FAST_POLL").as_deref() == Ok("1")
+    // The bounded live proofs in LastDB and People set an explicit relay in CI.
+    if std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
         && crate::cloud::explicit_relay_url().is_some()
     {
         return true;
