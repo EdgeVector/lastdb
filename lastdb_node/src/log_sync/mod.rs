@@ -106,7 +106,7 @@ pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
 pub use spawn::spawn;
 pub(crate) use waiting::{open_waiting, Waited};
 pub use wake::request_wake;
-pub(crate) use wake::{wake_loop, wake_retry_now};
+pub(crate) use wake::{wake_for_read, wake_loop, wake_retry_now};
 
 /// Catalog identity digest for a declared schema.
 pub(crate) fn schema_id(schema: &Schema) -> Result<Digest, String> {

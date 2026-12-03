@@ -8,11 +8,11 @@ use retry::Retries;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tracing::Instrument;
 
-use crate::host::databases::Database;
+use crate::host::databases::{Database, READ_ACTIVITY_WINDOW};
 use crate::host::Host;
 
 use super::relay::RelayClient;
@@ -20,7 +20,6 @@ use super::wake;
 
 const IDLE: Duration = Duration::from_secs(5);
 const RETRY_BASE: Duration = Duration::from_secs(2);
-const ACTIVE_POLL: Duration = Duration::from_secs(30);
 const IDLE_POLL: Duration = Duration::from_secs(10 * 60);
 /// How often a turn that is in flight looks at the stop flag.
 const STOP_POLL: Duration = Duration::from_millis(50);
@@ -41,16 +40,6 @@ fn fast_proof_relay(base: &str) -> bool {
             })
             .is_some_and(|ip| ip.is_loopback())
     })
-}
-
-fn next_poll(fast_proof: bool, active: bool) -> Duration {
-    if fast_proof {
-        RETRY_BASE
-    } else if active {
-        ACTIVE_POLL
-    } else {
-        IDLE_POLL
-    }
 }
 
 pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
@@ -167,7 +156,7 @@ async fn run_turn_and_pause(
 ) {
     match wake::consume_wake(&host.home) {
         wake::Wake::Explicit => retries.clear_timers(),
-        wake::Wake::Work => retries.clear_polls(),
+        wake::Wake::Work(databases) => retries.wake_polls(&databases),
         wake::Wake::None => {}
     }
     if cached.as_ref().is_some_and(|(url, _)| url != base) {
@@ -227,16 +216,19 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
         }
         match turn {
             Ok(outcome) => {
-                let mut wait = if one.ready(host) {
-                    Duration::ZERO
+                let active_now =
+                    outcome.received || one.was_pending || one.database.read_active(Instant::now());
+                let wait = if one.ready(host) {
+                    Some(Duration::ZERO)
+                } else if fast_proof {
+                    Some(RETRY_BASE)
                 } else {
-                    next_poll(fast_proof, outcome.received || one.was_pending)
+                    active_now.then_some(READ_ACTIVITY_WINDOW)
                 };
-                if let Some(due) = outcome.renewal_at_ms {
-                    let now = super::chain_grant::now_ms();
-                    wait = wait.min(Duration::from_millis(due.saturating_sub(now)));
-                }
-                retries.poll_after(id, wait);
+                let renewal_after = outcome.renewal_at_ms.map(|due| {
+                    Duration::from_millis(due.saturating_sub(super::chain_grant::now_ms()))
+                });
+                retries.poll_after(id, wait, renewal_after);
                 host.cloud_sync.record_turn(id, None);
             }
             Err(err) => {

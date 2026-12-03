@@ -130,7 +130,7 @@ pub(super) async fn run(
             };
             upload(&ctx, base, frozen, request).await;
             lane::finish_for(&done_key, lane_id);
-            crate::log_sync::wake::wake_loop();
+            crate::log_sync::wake::wake_loop(&ctx.database_id);
         })
     });
     Ok(())

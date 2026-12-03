@@ -21,6 +21,6 @@ pub(super) fn prepare_owned(host: &Host, database_id: &str) -> Result<(), HostEr
 }
 
 /// After the commit. The write is in the store's spool already, signed: sync wakes.
-pub(super) fn mirror_committed() {
-    wake_loop();
+pub(super) fn mirror_committed(database_id: &str) {
+    wake_loop(database_id);
 }

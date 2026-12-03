@@ -14,7 +14,7 @@ use fold_db::fold_db_core::FoldDB;
 
 use crate::exec::calling_app::active_database;
 use crate::exec::reply::HostError;
-use crate::host::Host;
+use crate::host::{databases::Database, Host};
 
 const STORE_UNAVAILABLE: &str = "database store is unavailable";
 
@@ -34,17 +34,38 @@ pub(super) async fn run_in<T>(
     host.with_records(target.store, future).await
 }
 
+/// Serve a local read and let an idle database refresh from its relay in the background.
+pub(super) async fn run_read<T>(
+    selector: Option<&str>,
+    host: &Host,
+    future: impl Future<Output = Result<T, HostError>>,
+) -> Result<T, HostError> {
+    let database = open(selector, host)?;
+    if database.note_read() {
+        crate::log_sync::wake_for_read();
+    }
+    host.with_records(Arc::clone(&database.store), future).await
+}
+
 /// The database `selector` names, by id or by name, or the default one when it names none:
 /// any database of this node.
 pub(in crate::exec) fn target(selector: Option<&str>, host: &Host) -> Result<Target, HostError> {
+    let database = open(selector, host)?;
+    Ok(Target {
+        id: database.id.clone(),
+        store: Arc::clone(&database.store),
+    })
+}
+
+fn open(selector: Option<&str>, host: &Host) -> Result<Arc<Database>, HostError> {
     let id = selected_id(selector, host)?;
-    let store = match host.databases.find(&id) {
-        Some(Ok(database)) => Arc::clone(&database.store),
+    let database = match host.databases.find(&id) {
+        Some(Ok(database)) => database,
         Some(Err(unavailable)) => return Err(unavailable.into()),
         None => return Err(HostError::new(503, STORE_UNAVAILABLE)),
     };
-    crate::log_sync::note_pending(&id, &store);
-    Ok(Target { id, store })
+    crate::log_sync::note_pending(&id, &database.store);
+    Ok(database)
 }
 
 /// Resolve aliases before comparing with the database of a bound app socket.

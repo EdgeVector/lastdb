@@ -191,7 +191,7 @@ async fn apply(
     let revisions = host.with_records(store, commit).await?;
     let committed = Instant::now();
     // The store signed the write in its commit: sync wakes to send it.
-    super::write_signed::mirror_committed();
+    super::write_signed::mirror_committed(&target.id);
     let core_total = core.lock_wait + core.read_and_stage + core.commit;
     *times = WriteTimes {
         prepare: committed.duration_since(begun).saturating_sub(core_total),
