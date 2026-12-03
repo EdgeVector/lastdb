@@ -43,6 +43,38 @@ pub(in crate::exec) fn accept(home: &Path, app: &str, data: &str) -> Result<Path
     Ok(canonical)
 }
 
+/// Create the app's persistent data and temporary directories for one database.
+pub(super) fn bound_dir(base: &Path, home: &Path, database: &str) -> Result<PathBuf, HostError> {
+    if !valid_hash(database) {
+        return Err(HostError::internal("database id is not 64 hex digits"));
+    }
+    let base = checked_data(base, home)?;
+    let scopes = private_child(&base, "databases")?;
+    let data = private_child(&scopes, database)?;
+    private_child(&data, "tmp")?;
+    Ok(data)
+}
+
+fn private_child(parent: &Path, name: &str) -> Result<PathBuf, HostError> {
+    let child = parent.join(name);
+    match fs::DirBuilder::new().mode(0o700).create(&child) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => {
+            return Err(HostError::internal(format!(
+                "could not create app data directory: {error}"
+            )))
+        }
+    }
+    if real_dir(&child) && fs::canonicalize(&child).is_ok_and(|real| real == child) {
+        Ok(child)
+    } else {
+        Err(HostError::internal(
+            "app data directory is not a real directory",
+        ))
+    }
+}
+
 /// The export path when a regular file matching `hash` and `size` is already there. Creates nothing.
 pub(in crate::exec) fn existing_export(
     data: &Path,

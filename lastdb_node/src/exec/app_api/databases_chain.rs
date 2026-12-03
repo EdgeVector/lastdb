@@ -27,9 +27,9 @@ const ACTIONS: [&str; 6] = [
 ];
 
 /// The longest grant period: 366 days.
-const MAX_PERIOD_MS: u64 = 366 * 24 * 60 * 60 * 1000;
+const MAX_PERIOD_MS: u64 = lastdb_api::limits::MAX_GRANT_PERIOD_MS;
 /// The shortest grant period: one second.
-const MIN_PERIOD_MS: u64 = 1_000;
+const MIN_PERIOD_MS: u64 = lastdb_api::limits::MIN_GRANT_PERIOD_MS;
 
 pub(super) fn handles(action: &str) -> bool {
     ACTIONS.contains(&action)

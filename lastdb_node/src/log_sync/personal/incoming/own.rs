@@ -11,7 +11,7 @@ use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_
 use crate::log_sync::stream_reader::StreamReader;
 
 /// The spool is read this many entries at a time.
-const SPOOL_PAGE: u32 = 90;
+const SPOOL_PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 
 /// Whether a stream that a turn of this database reads stands below what the relay kept after
 /// a snapshot: the read of its next entry answers 410. Nothing is applied. It asks for the

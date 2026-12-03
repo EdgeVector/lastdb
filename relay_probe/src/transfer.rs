@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use relay_transfer::DownloadAttempt;
-use reqwest::header::{HeaderName, HeaderValue};
 use serde_json::{json, Value};
 
 use crate::relay::RelayClient;
@@ -20,8 +19,11 @@ impl RelayClient {
         source: &relay_transfer::UploadSource,
         size: u64,
     ) -> Result<Vec<relay_transfer::Attempt>, String> {
-        let signed = signed_headers(headers, true)?;
-        let client = relay_transfer::upload_client()?;
+        relay_transfer::validate_presigned_url(&self.base, url)?;
+        let signed = relay_transfer::presigned_headers(headers, true)?;
+        let client = relay_transfer::upload_client_with_resolver(Some(
+            relay_transfer::dns_resolver(&self.base),
+        ))?;
         let place = relay_transfer::place(url);
         let note = |tried: u32, attempt: &relay_transfer::Attempt| {
             eprintln!(
@@ -32,6 +34,7 @@ impl RelayClient {
         let uploaded = relay_transfer::put_presigned(&client, url, &signed, source, size, &note)
             .await
             .map_err(|failed| format!("{} ({} tries)", failed.message, failed.attempts.len()))?;
+        relay_transfer::validate_presigned_url(&self.base, &uploaded.final_url)?;
         if !uploaded.status.is_success() {
             return Err(format!(
                 "blob upload HTTP {} ({} tries)",
@@ -48,14 +51,18 @@ impl RelayClient {
 /// slow connection is replaced, and the file is checked against `size` and `sha256`. Every
 /// connection that another one follows is printed to stderr, and all are returned.
 pub(crate) async fn download_file(
+    relay_base: &str,
     url: &str,
     headers: &BTreeMap<String, String>,
     sha256: &str,
     size: u64,
     dest: &Path,
 ) -> Result<Vec<DownloadAttempt>, String> {
-    let signed = signed_headers(headers, false)?;
-    let client = relay_transfer::download_client()?;
+    relay_transfer::validate_presigned_url(relay_base, url)?;
+    let signed = relay_transfer::presigned_headers(headers, false)?;
+    let client = relay_transfer::download_client_with_resolver(Some(
+        relay_transfer::dns_resolver(relay_base),
+    ))?;
     let mut file = tokio::fs::File::create(dest)
         .await
         .map_err(|e| format!("blob file: {e}"))?;
@@ -76,25 +83,6 @@ pub(crate) async fn download_file(
     relay_transfer::get_presigned_file(&client, &blob, &mut file, &note)
         .await
         .map_err(|failed| format!("{} ({} connections)", failed.message, failed.attempts.len()))
-}
-
-/// The relay's headers of a presigned request. An upload sets its own `content-length`.
-fn signed_headers(
-    headers: &BTreeMap<String, String>,
-    is_upload: bool,
-) -> Result<Vec<(HeaderName, HeaderValue)>, String> {
-    let mut signed = Vec::with_capacity(headers.len());
-    for (name, value) in headers {
-        if is_upload && name.eq_ignore_ascii_case("content-length") {
-            continue;
-        }
-        let name = HeaderName::from_bytes(name.as_bytes())
-            .map_err(|e| format!("presigned header name {name}: {e}"))?;
-        let value =
-            HeaderValue::from_str(value).map_err(|e| format!("presigned header {name}: {e}"))?;
-        signed.push((name, value));
-    }
-    Ok(signed)
 }
 
 /// One connection of a download in words.

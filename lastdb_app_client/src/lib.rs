@@ -2,8 +2,8 @@
 //!
 //! The Rust twin of `@lastdb/app-sdk`: it speaks `POST /v1/read`, `/v1/write`, `/v1/x/changes` and
 //! `/v1/x/databases`, finds the socket by the same rule, and checks the node's `api_version`. Both
-//! SDKs are checked against `lastdb_node/app-api.json` by `scripts/lints/sdk_interface.py`, and
-//! carry one version number.
+//! SDKs are checked against `contracts/snapshots/lastdb-app-api.openapi.json` by
+//! `scripts/lints/sdk_interface.py`, and carry one version number.
 //!
 //! Until the crate is published, an app depends on a commit of the public repository, in its
 //! `Cargo.toml`: `lastdb_app_client = { git = "https://github.com/EdgeVector/lastdb", rev = "<commit>" }`
@@ -81,6 +81,8 @@ mod api_version;
 mod batch;
 mod changes;
 mod client;
+pub mod contract;
+mod databases;
 mod discover;
 mod error;
 mod files;
@@ -95,6 +97,21 @@ pub use api_version::{API_VERSION, MIN_SUPPORTED_API_VERSION};
 pub use batch::{SplitWriteError, SplitWritten, WrittenBatch, BATCH_BYTES, MUTATIONS_PER_BATCH};
 pub use changes::{ChangeEntry, Changes, ChangesReply};
 pub use client::{Client, Version, READS_PER_REQUEST};
+pub use contract::{
+    AnyRole, DatabasesAcceptLinkRequest, DatabasesBootstrapRelayReply,
+    DatabasesBootstrapRelayRequest, DatabasesCreateRequest, DatabasesDatabaseReply,
+    DatabasesDeclareReply, DatabasesDeclareRequest, DatabasesGrantMember, DatabasesGrantReply,
+    DatabasesGrantRequest, DatabasesGrantsReply, DatabasesGrantsRequest, DatabasesHead,
+    DatabasesHeadsReply, DatabasesHeadsRequest, DatabasesListItem, DatabasesListReply,
+    DatabasesListRequest, DatabasesMay, DatabasesPublish, DatabasesPublishAttempt,
+    DatabasesRelaysReply, DatabasesRelaysRequest, DatabasesRemoveMemberRequest, DatabasesRequest,
+    DatabasesRetention, DatabasesSchema, DatabasesSchemasReply, DatabasesSchemasRequest,
+    DatabasesShareLinkReply, DatabasesShareLinkRequest, DatabasesStatusReply,
+    DatabasesWriteStatusRequest, DeclareResolution, PublishOutcome, Role, APP_API_CHANGES_KEPT,
+    APP_API_CHANGES_PAGE_CAP, APP_API_CHANGES_PAGE_DEFAULT, APP_API_ERROR_CODES,
+    APP_API_ERROR_REASONS, APP_API_MANIFEST_ACCESS_ENTRIES, APP_API_MAX_BODY_BYTES,
+    APP_API_READ_PAGE_CAP, APP_API_READ_PAGE_DEFAULT,
+};
 pub use discover::socket_path;
 pub use error::{ApiError, Error, Result, BUSY_CODES, KEY_FILLING_CODE, SCHEMA_ABSENT_CODE};
 pub use files::{FileInfo, FileLink, InlineFileInfo};

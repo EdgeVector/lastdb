@@ -95,7 +95,7 @@ pub(crate) async fn plan(
             Err(err) if err.kind() == ErrorKind::NotFound => {
                 inside_segment(&dir, current_floor, through).await?
             }
-            Err(_) => return Err(ApiError::invalid("data_dir")),
+            Err(_) => return Err(ApiError::unavailable("data_dir")),
         }
     } else if let Some(want) = expect {
         let raw = fs::read(dir.join(FLOOR_FILE))
@@ -187,7 +187,7 @@ pub(crate) async fn apply(
             seq: *seq,
             hash: hash.clone(),
         };
-        let bytes = serde_json::to_vec(&rec).map_err(|_| ApiError::invalid("floor"))?;
+        let bytes = serde_json::to_vec(&rec).map_err(|_| ApiError::unavailable("floor"))?;
         atomic_write(&plan.dir.join(FLOOR_FILE), &bytes).await?;
         let heads = &scope.store.heads;
         heads.set_floor(
@@ -225,7 +225,7 @@ pub(crate) async fn apply(
                 done.1 += length;
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(_) => return Err(ApiError::invalid("data_dir")),
+            Err(_) => return Err(ApiError::unavailable("data_dir")),
         }
     }
     Ok(())
@@ -242,9 +242,9 @@ async fn keep_grant(scope: &TrimScope<'_>, grant: &Value) -> ApiResult<()> {
     let dir = kept_grants_dir(&scope.store.root, scope.database_id);
     fs::create_dir_all(&dir)
         .await
-        .map_err(|_| ApiError::invalid("data_dir"))?;
+        .map_err(|_| ApiError::unavailable("data_dir"))?;
     let hash = crate::heads::hash_of(grant)?;
-    let bytes = serde_json::to_vec(grant).map_err(|_| ApiError::invalid("entries"))?;
+    let bytes = serde_json::to_vec(grant).map_err(|_| ApiError::unavailable("storage"))?;
     atomic_write(&dir.join(format!("{hash}.json")), &bytes).await
 }
 
@@ -252,11 +252,11 @@ async fn stored_seqs(dir: &Path, min: u64, max: u64) -> ApiResult<Vec<u64>> {
     let mut found = Vec::new();
     let mut files = fs::read_dir(dir)
         .await
-        .map_err(|_| ApiError::invalid("data_dir"))?;
+        .map_err(|_| ApiError::unavailable("data_dir"))?;
     while let Some(file) = files
         .next_entry()
         .await
-        .map_err(|_| ApiError::invalid("data_dir"))?
+        .map_err(|_| ApiError::unavailable("data_dir"))?
     {
         let seq = file
             .file_name()

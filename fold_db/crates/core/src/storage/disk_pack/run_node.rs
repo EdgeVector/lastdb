@@ -349,6 +349,7 @@ impl PackNamespacedStore {
             None
         };
         let initializing = AtomicBool::new(initializing_now);
+        let main_frontier = current.main.frontier();
         let view = NativeReadView {
             root: current,
             revision: 0,
@@ -372,6 +373,7 @@ impl PackNamespacedStore {
             failed_write: Mutex::new(None),
             space_policy,
         });
+        crate::storage::local_file_ref::reconcile_on_open(&runtime, main_frontier)?;
         runtime.spawn_merges();
         Ok(Self { runtime })
     }

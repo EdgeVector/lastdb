@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use fold_db::fold_db_core::FoldDB;
 
+use crate::exec::calling_app::active_database;
 use crate::exec::reply::HostError;
 use crate::host::Host;
 
@@ -36,11 +37,7 @@ pub(super) async fn run_in<T>(
 /// The database `selector` names, by id or by name, or the default one when it names none:
 /// any database of this node.
 pub(in crate::exec) fn target(selector: Option<&str>, host: &Host) -> Result<Target, HostError> {
-    let id = match selector {
-        // A request that names no database reaches the default one, as one that names its id.
-        None => host.owned.default_id().to_owned(),
-        Some(selector) => id_of(selector, host)?,
-    };
+    let id = selected_id(selector, host)?;
     let store = match host.databases.find(&id) {
         Some(Ok(database)) => Arc::clone(&database.store),
         Some(Err(unavailable)) => return Err(unavailable.into()),
@@ -48,6 +45,27 @@ pub(in crate::exec) fn target(selector: Option<&str>, host: &Host) -> Result<Tar
     };
     crate::log_sync::note_pending(&id, &store);
     Ok(Target { id, store })
+}
+
+/// Resolve aliases before comparing with the database of a bound app socket.
+pub(super) fn selected_id(selector: Option<&str>, host: &Host) -> Result<String, HostError> {
+    let bound = active_database();
+    match selector {
+        Some(selector) => {
+            let id = id_of(selector, host)?;
+            if bound.as_deref().is_some_and(|bound| bound != id) {
+                return Err(HostError::new(
+                    403,
+                    "this app socket is bound to another database",
+                ));
+            }
+            Ok(id)
+        }
+        None => Ok(bound
+            .as_deref()
+            .unwrap_or_else(|| host.owned.default_id())
+            .to_owned()),
+    }
 }
 
 /// The id of the database `selector` names, from the one selector of the host.

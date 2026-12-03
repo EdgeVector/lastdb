@@ -10,9 +10,9 @@ use relay_protocol::{
 use crate::log_sync::relay::{CallError, RelayClient};
 
 /// The most digests one `blob.drop` names.
-pub(in crate::log_sync) const DROP_BATCH: usize = 25;
+pub(in crate::log_sync) const DROP_BATCH: usize = relay_protocol::MAX_DROP_DIGESTS;
 /// The most stream heads one `blob.drop` names as its conditions.
-pub(in crate::log_sync) const DROP_HEADS: usize = 32;
+pub(in crate::log_sync) const DROP_HEADS: usize = relay_protocol::MAX_DROP_HEADS;
 
 /// A stream and the sequence number of its head, as a `blob.drop` names it.
 pub(in crate::log_sync) type HeadAt = relay_protocol::StreamPosition;

@@ -19,7 +19,7 @@ FLOOR_MANIFEST_SHA = "434f5dfc0eaf655f18734c9de0fdd4478f60c0be43ea03f8c82760edbe
 
 
 def prove(work):
-    contract = (Path(__file__).resolve().parents[2] / "lastdb_node/src/version.rs").read_text()
+    contract = (Path(__file__).resolve().parents[2] / "contracts/lastdb_api/src/version.rs").read_text()
     if f"pub const MIN_SUPPORTED_API_VERSION: u32 = {FLOOR_API};" not in contract.splitlines():
         raise ValueError("Update the pinned oldest stable node when the socket API floor changes")
     floor_bundle = work / f"{NODE_ASSET}.tar.gz"

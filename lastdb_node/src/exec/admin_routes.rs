@@ -6,6 +6,9 @@
 use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use fold_db::schema::SchemaRetentionPolicy;
+use lastdb_api::{
+    BackupSnapshotRequest, DbCleanupRequest, DbNativeStatusRequest, DbSchemaRetentionRequest,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -65,25 +68,26 @@ pub(super) async fn db_schemas(ctx: &AccessContext, host: &Host) -> UdsResponse 
 }
 
 pub(super) async fn db_cleanup(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
-    #[derive(Default, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Body {
-        request_id: Option<uuid::Uuid>,
-    }
     let res = async {
         require_owner(ctx, "native cleanup is owner-only")?;
         let rt = host.records()?.db_ops().native_runtime();
         if req.method == "GET" {
             return Ok(json!({ "cleanup": rt.status_cleanup() }));
         }
-        let b = if req.body.is_empty() {
-            Body::default()
+        let b: DbCleanupRequest = if req.body.is_empty() {
+            DbCleanupRequest::default()
         } else {
             serde_json::from_slice(&req.body)
                 .map_err(|e| HostError::new(400, format!("invalid cleanup request: {e}")))?
         };
+        let request_id = b
+            .request_id
+            .as_deref()
+            .map(uuid::Uuid::parse_str)
+            .transpose()
+            .map_err(|e| HostError::new(400, format!("invalid cleanup request: {e}")))?;
         let st = rt
-            .request_native_cleanup(b.request_id)
+            .request_native_cleanup(request_id)
             .await
             .map_err(|e| map_host_err("native cleanup request failed", e.into()))?;
         Ok(json!({ "cleanup": st }))
@@ -114,11 +118,6 @@ pub(super) async fn db_native_status(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    struct Opts {
-        #[serde(default)]
-        inventory: bool,
-    }
     let res = async {
         require_owner(ctx, "the native status route is owner-only")?;
         let rt = host.records()?.db_ops().native_runtime();
@@ -127,7 +126,7 @@ pub(super) async fn db_native_status(
             .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "on"))
         {
             let inv = !req.body.is_empty()
-                && serde_json::from_slice::<Opts>(&req.body)
+                && serde_json::from_slice::<DbNativeStatusRequest>(&req.body)
                     .map_err(|_| HostError::new(400, "invalid native-status diagnostic options"))?
                     .inventory;
             if let Some(r) = rt
@@ -173,21 +172,9 @@ pub(super) async fn db_retention(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    struct Body {
-        action: String,
-        schema: String,
-        ttl_seconds: Option<u64>,
-        #[serde(default)]
-        hash_partitions: Vec<String>,
-        #[serde(default)]
-        confirm_expire_existing: bool,
-        cursor: Option<String>,
-        limit: Option<usize>,
-    }
     let res = async {
         require_owner(ctx, "schema retention is owner-only")?;
-        let b: Body = serde_json::from_slice(&req.body).map_err(|e| {
+        let b: DbSchemaRetentionRequest = serde_json::from_slice(&req.body).map_err(|e| {
             HostError::new(400, format!("invalid /api/db/schema-retention body: {e}"))
         })?;
         if b.schema.is_empty() {
@@ -331,14 +318,6 @@ pub(super) async fn backup_snapshot(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Body {
-        #[serde(default)]
-        database: Option<String>,
-        #[serde(default)]
-        reclaim: bool,
-    }
     let res = async {
         require_owner(ctx, "backup snapshot is owner-only")?;
         if req.method == "GET" {
@@ -360,7 +339,7 @@ pub(super) async fn backup_snapshot(
             return crate::log_sync::snapshot_status(host, database.as_deref(), &nonce)
                 .map_err(|e| HostError::new(503, e));
         }
-        let body: Body = serde_json::from_slice(&req.body)
+        let body: BackupSnapshotRequest = serde_json::from_slice(&req.body)
             .map_err(|e| HostError::new(400, format!("invalid /api/backup/snapshot body: {e}")))?;
         let asked = if body.reclaim {
             crate::log_sync::request_reclaim(host, body.database.as_deref())

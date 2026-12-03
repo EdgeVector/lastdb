@@ -1,0 +1,2351 @@
+{
+  "components": {
+    "responses": {
+      "Error": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "Whole-request refusal. Status 422 is returned as 400, 401 as 403, and 423 and 429 as 503. Status 500 replaces message with \"internal error\". Status 507 stays 507 and its code is internal.",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait before retrying a retryable refusal (503 busy/upgrading/birth_pending, or 400 key_filling on a whole-request refusal).",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "AllSchemas": {
+        "description": "Every schema on the node. It names none of them. A listing may carry it at every app API version.",
+        "enum": [
+          "*"
+        ],
+        "type": "string"
+      },
+      "ChangeEntry": {
+        "additionalProperties": false,
+        "description": "One changed record key in commit order.",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "key": {
+            "$ref": "#/components/schemas/Key"
+          },
+          "schema": {
+            "type": "string"
+          },
+          "seq": {
+            "description": "Rises by one per changed record, in commit order.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "schema",
+          "key",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "ChangesReply": {
+        "additionalProperties": false,
+        "description": "`POST /v1/x/changes` reply body.",
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeEntry"
+            },
+            "type": "array"
+          },
+          "gap": {
+            "type": "boolean"
+          },
+          "head": {
+            "description": "Newest number in the list. Zero means no entry.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "sha256 hex of changes:<stream>. It changes when a restore replaces the database.",
+            "type": "string"
+          },
+          "through": {
+            "description": "Last number this read examined. The reader saves it as after on the next read.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "head",
+          "through",
+          "gap",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "ChangesRequest": {
+        "additionalProperties": false,
+        "description": "after defaults to 0, not to the oldest kept entry. The node keeps the newest 250000 entries. The oldest kept number is head - 250000 + 1, and at least 1. gap is true when after is above head, or when after + 1 is below that oldest number. When head is greater than 250000, after 0 is a gap and the reply has no entries. limit defaults to 500 and a larger value is capped at 500. limit 0 returns the head and no entries. An empty schemas list means every schema on the owner socket. On the app socket it means every schema when the app's read grant is *, and only the named schemas otherwise. An app whose read grant names nothing gets permission_denied. A schemas filter still limits the entries. An empty schema name is invalid_request.",
+        "properties": {
+          "after": {
+            "description": "Return entries numbered above this value. Omit it for 0.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName"
+          },
+          "limit": {
+            "description": "Most entries to examine. Omit it for 500. Values above 500 are capped at 500.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schemas": {
+            "description": "Schema names to keep. Omit it or send an empty array for the default filter described above.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "DatabaseName": {
+        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /v1/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /v1/x/changes serves every database of the node.",
+        "type": "string"
+      },
+      "DatabaseSelector": {
+        "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field, or send JSON null, to use the personal database. A bad value is invalid_request and its message is invalid database identifier. An unknown identifier is not_found and its message is database is not registered on this node. list, create, and accept do not take this field.",
+        "type": "string"
+      },
+      "DatabasesAcceptLinkRequest": {
+        "additionalProperties": false,
+        "description": "POST /api/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. People may wrap it as a consent code.",
+        "properties": {
+          "action": {
+            "const": "accept"
+          },
+          "link": {
+            "description": "Opaque lastdb-read-v1 token.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "link"
+        ],
+        "type": "object"
+      },
+      "DatabasesBootstrapRelayReply": {
+        "additionalProperties": true,
+        "properties": {
+          "databaseId": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "databaseId",
+          "url"
+        ],
+        "type": "object"
+      },
+      "DatabasesBootstrapRelayRequest": {
+        "additionalProperties": false,
+        "description": "Return the first signed relay URL. 404 when no relays entry is held. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "properties": {
+          "action": {
+            "const": "bootstrap_relay"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "DatabasesCreateRequest": {
+        "additionalProperties": false,
+        "description": "POST /api/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.",
+        "properties": {
+          "action": {
+            "const": "create"
+          },
+          "databaseId": {
+            "description": "A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "name"
+        ],
+        "type": "object"
+      },
+      "DatabasesDatabaseReply": {
+        "additionalProperties": true,
+        "description": "create and accept. database is the owner row.",
+        "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabasesListItem"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "database"
+        ],
+        "type": "object"
+      },
+      "DatabasesDeclareReply": {
+        "additionalProperties": true,
+        "description": "The owner declare-schema envelope.",
+        "properties": {
+          "definition_id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "resolution": {
+            "enum": [
+              "register",
+              "reuse"
+            ],
+            "type": "string"
+          },
+          "schema_name": {
+            "type": "string"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "schema_name",
+          "definition_id",
+          "resolution"
+        ],
+        "type": "object"
+      },
+      "DatabasesDeclareRequest": {
+        "additionalProperties": false,
+        "description": "On the app socket app_id is optional. A present string is passed to the owner handler as the schema namespace. Omit it and app_id is the calling app. On the owner socket app_id is required. The databases extension is the permission for declare_schema. The read list and the write list are not consulted.",
+        "properties": {
+          "action": {
+            "const": "declare_schema"
+          },
+          "app_id": {
+            "description": "Schema namespace. On the app socket, omit it to use the calling app id. On the owner socket it is required.",
+            "type": "string"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          },
+          "intent": {
+            "const": "catalog_sync"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/DatabasesRetention"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/DatabasesSchema"
+          }
+        },
+        "required": [
+          "action",
+          "schema"
+        ],
+        "type": "object"
+      },
+      "DatabasesGrantMember": {
+        "additionalProperties": false,
+        "properties": {
+          "nodeKey": {
+            "description": "64 lowercase hex characters.",
+            "type": "string"
+          },
+          "period_ms": {
+            "description": "The grant period of this member's newest grant.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "renew_until_ms": {
+            "description": "Renew-until of this member's newest grant. At or before now: the member is being removed.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "read",
+              "submit",
+              "write"
+            ],
+            "type": "string"
+          },
+          "until_ms": {
+            "description": "The latest end among this member's grants of this role or stronger.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nodeKey",
+          "role",
+          "until_ms"
+        ],
+        "type": "object"
+      },
+      "DatabasesGrantReply": {
+        "additionalProperties": true,
+        "description": "grant and remove_member. entryHash and writerSeq name the signed entry on this node's publisher stream. The grant fields carry the names of the request and of the signed entry: until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one.",
+        "properties": {
+          "databaseId": {
+            "type": "string"
+          },
+          "entryHash": {
+            "description": "64 lowercase hex characters.",
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "period_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "renew_until_ms": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "read",
+              "submit",
+              "write"
+            ],
+            "type": "string"
+          },
+          "until_ms": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "user_hash": {
+            "type": "string"
+          },
+          "writerSeq": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "databaseId",
+          "entryHash",
+          "writerSeq",
+          "role",
+          "until_ms",
+          "period_ms"
+        ],
+        "type": "object"
+      },
+      "DatabasesGrantRequest": {
+        "additionalProperties": false,
+        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "properties": {
+          "action": {
+            "const": "grant"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          },
+          "grantee": {
+            "description": "64 lowercase hex characters (a node key), or any.",
+            "type": "string"
+          },
+          "period_ms": {
+            "description": "The grant period: a default of this call, not a field of the signed grant, which carries its end (until_ms) only. It sets the end when until_ms is omitted, and it is the most that until_ms may be ahead. Default 86400000 (24 hours).",
+            "maximum": 31622400000,
+            "minimum": 1000,
+            "type": "integer"
+          },
+          "renew_until_ms": {
+            "description": "Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "read",
+              "submit",
+              "write"
+            ],
+            "type": "string"
+          },
+          "until_ms": {
+            "description": "The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "grantee",
+          "role"
+        ],
+        "type": "object"
+      },
+      "DatabasesGrantsReply": {
+        "additionalProperties": true,
+        "description": "The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entryHash and writerSeq name the latest signed grant.",
+        "properties": {
+          "any": {
+            "enum": [
+              "read"
+            ],
+            "type": "string"
+          },
+          "any_period_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "any_renew_until_ms": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "any_until_ms": {
+            "description": "The latest end of the public read grants; present with any.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "databaseId": {
+            "type": "string"
+          },
+          "entryHash": {
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/DatabasesGrantMember"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "user_hash": {
+            "type": "string"
+          },
+          "writerSeq": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "databaseId",
+          "members"
+        ],
+        "type": "object"
+      },
+      "DatabasesGrantsRequest": {
+        "additionalProperties": false,
+        "description": "Read the folded grants. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "properties": {
+          "action": {
+            "const": "grants"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "DatabasesHead": {
+        "additionalProperties": false,
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "entryHash": {
+            "type": "string"
+          },
+          "writerSeq": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deviceId",
+          "writerSeq",
+          "entryHash"
+        ],
+        "type": "object"
+      },
+      "DatabasesHeadsReply": {
+        "additionalProperties": true,
+        "properties": {
+          "databaseId": {
+            "type": "string"
+          },
+          "heads": {
+            "items": {
+              "$ref": "#/components/schemas/DatabasesHead"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "databaseId",
+          "heads"
+        ],
+        "type": "object"
+      },
+      "DatabasesHeadsRequest": {
+        "additionalProperties": false,
+        "description": "Read the publisher-signed stream tips this node holds. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "properties": {
+          "action": {
+            "const": "heads"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "DatabasesListItem": {
+        "additionalProperties": true,
+        "description": "One database from list, create, or accept. The row says what this node's key may do in the database, not what kind of database it is. may is absent while the store of the database is not open. role is the role the birth and the grants give this node's key, when they give one. publish is the state of this node's own uploads to a database it registered from a link.",
+        "properties": {
+          "default": {
+            "description": "True for the one database a call reaches when it names none.",
+            "type": "boolean"
+          },
+          "may": {
+            "$ref": "#/components/schemas/DatabasesMay"
+          },
+          "publish": {
+            "$ref": "#/components/schemas/DatabasesPublish"
+          },
+          "role": {
+            "enum": [
+              "read",
+              "submit",
+              "write"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DatabasesListReply": {
+        "additionalProperties": true,
+        "properties": {
+          "databases": {
+            "items": {
+              "$ref": "#/components/schemas/DatabasesListItem"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "databases"
+        ],
+        "type": "object"
+      },
+      "DatabasesListRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "list"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "DatabasesMay": {
+        "additionalProperties": false,
+        "description": "What the admission function lets this node's key do in a database now, from the birth and the grants the database holds.",
+        "properties": {
+          "attach_files": {
+            "type": "boolean"
+          },
+          "cleanup": {
+            "type": "boolean"
+          },
+          "grant": {
+            "type": "boolean"
+          },
+          "propose": {
+            "type": "boolean"
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "snapshot": {
+            "type": "boolean"
+          },
+          "write": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "propose",
+          "attach_files",
+          "grant",
+          "snapshot",
+          "cleanup"
+        ],
+        "type": "object"
+      },
+      "DatabasesPublish": {
+        "additionalProperties": false,
+        "description": "How many proposals of this member the relay has not acknowledged, and the last relay append attempt. pending is null until a path in this process reads the replica. Owned databases omit this object.",
+        "properties": {
+          "lastAttempt": {
+            "description": "Null until a publish attempt, and null again after a restart.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DatabasesPublishAttempt"
+              }
+            ]
+          },
+          "pending": {
+            "description": "Proposals in the replica's spool past the relay's acknowledgement. Null until this process has read the replica, including after a restart. Zero when the registration is not a signed log.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          }
+        },
+        "required": [
+          "pending",
+          "lastAttempt"
+        ],
+        "type": "object"
+      },
+      "DatabasesPublishAttempt": {
+        "additionalProperties": false,
+        "description": "The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at is RFC 3339 UTC with second precision. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "confirmed",
+              "refused",
+              "unconfirmed"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "outcome",
+          "status"
+        ],
+        "type": "object"
+      },
+      "DatabasesRelaysReply": {
+        "additionalProperties": true,
+        "properties": {
+          "databaseId": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "databaseId",
+          "urls"
+        ],
+        "type": "object"
+      },
+      "DatabasesRelaysRequest": {
+        "additionalProperties": false,
+        "description": "Read the relay URLs of the latest publisher-signed relays entry. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "properties": {
+          "action": {
+            "const": "relays"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "DatabasesRemoveMemberRequest": {
+        "additionalProperties": false,
+        "description": "Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply.",
+        "properties": {
+          "action": {
+            "const": "remove_member"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          },
+          "grantee": {
+            "description": "64 lowercase hex characters (a node key), or any.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "grantee"
+        ],
+        "type": "object"
+      },
+      "DatabasesReply": {
+        "description": "Success JSON for an action.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DatabasesListReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesDatabaseReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesSchemasReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesDeclareReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesGrantReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesGrantsReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesHeadsReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesRelaysReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesBootstrapRelayReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesShareLinkReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesStatusReply"
+          }
+        ]
+      },
+      "DatabasesRequest": {
+        "description": "One action. A field from another action is invalid_request.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DatabasesListRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesCreateRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesAcceptLinkRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesSchemasRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesDeclareRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesGrantRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesRemoveMemberRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesGrantsRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesHeadsRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesRelaysRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesBootstrapRelayRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesShareLinkRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesWriteStatusRequest"
+          }
+        ]
+      },
+      "DatabasesRetention": {
+        "additionalProperties": false,
+        "description": "ttl_days or ttl_seconds, not both. It sits beside schema, not inside it.",
+        "properties": {
+          "confirm_expire_existing": {
+            "type": "boolean"
+          },
+          "ttl_days": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ttl_seconds": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "DatabasesSchema": {
+        "additionalProperties": true,
+        "description": "The schema object the owner declare-schema route parses. name is required. Other fields are that object's fields.",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "DatabasesSchemasReply": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "schemas": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "schemas",
+          "count"
+        ],
+        "type": "object"
+      },
+      "DatabasesSchemasRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "schemas"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          },
+          "include_definition_ids": {
+            "type": "boolean"
+          },
+          "include_full": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "DatabasesShareLinkReply": {
+        "additionalProperties": true,
+        "description": "The owner open-material envelope. link is one opaque token People can wrap as a consent code, not a URL.",
+        "properties": {
+          "databaseId": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "databaseId",
+          "link"
+        ],
+        "type": "object"
+      },
+      "DatabasesShareLinkRequest": {
+        "additionalProperties": false,
+        "description": "POST /api/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call ExeMem blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy.",
+        "properties": {
+          "action": {
+            "const": "share_link"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "DatabasesStatusReply": {
+        "additionalProperties": true,
+        "properties": {
+          "mutation_id": {
+            "type": "string"
+          },
+          "ok": {
+            "const": true
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "mutation_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "DatabasesWriteStatusRequest": {
+        "additionalProperties": false,
+        "description": "POST /api/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database.",
+        "properties": {
+          "action": {
+            "const": "write_status"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          },
+          "mutation_id": {
+            "description": "The mutation_id of the pending answer: a non-nil lowercase UUID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "mutation_id"
+        ],
+        "type": "object"
+      },
+      "DefinitionMap": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "Schema name to the definition id of the one version the app was built against. At most 256 entries. A name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. A definition id is 64 lowercase hex characters.",
+        "type": "object"
+      },
+      "Error": {
+        "description": "code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is \"this node has no cloud account\"; do not retry. The message \"share configuration is not confirmed\" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict.",
+        "properties": {
+          "code": {
+            "enum": [
+              "invalid_request",
+              "permission_denied",
+              "not_found",
+              "conflict",
+              "no_cloud_account",
+              "too_large",
+              "busy",
+              "upgrading",
+              "birth_pending",
+              "key_filling",
+              "schema_absent",
+              "not_record_creator",
+              "expected_state_mismatch",
+              "internal"
+            ],
+            "type": "string"
+          },
+          "index": {
+            "description": "Zero-based position of the mutation this write refusal concerns. Omitted when the refusal is not about one mutation.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why a write condition failed. exists: a create found a record. absent: a replace or a delete found none. revision: the record is at another revision. The message is mutation <index>: followed by one sentence for that reason, or the sentence alone when index is omitted.",
+            "enum": [
+              "exists",
+              "absent",
+              "revision"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object",
+        "x-lastdb-status-codes": {
+          "400": "invalid_request. Status 422 is returned as 400. A read through an alternate key that is still being filled, after the node's 10 second wait, is key_filling with the same status; read again (Retry-After says 1 second on a whole-request refusal; an item of a /v1/read list carries the code only).",
+          "403": "permission_denied. Status 401 is returned as 403. A submit member's change to a record another node created, refused by this node before it is sent, is not_record_creator.",
+          "404": "not_found. A schema name that no schema on this node has (a read, a write or a changes request naming a schema that is not loaded) is schema_absent with the same status.",
+          "409": "conflict. A share call with no cloud account is no_cloud_account. A proposal whose expected record state this node's replica does not have, refused before it is sent, is expected_state_mismatch.",
+          "413": "too_large",
+          "500": "internal. message is replaced with \"internal error\".",
+          "503": "busy. Status 423 and 429 are returned as 503. A write refused while a prepare-stop upgrade hold is set is upgrading with Retry-After. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After.",
+          "507": "internal. The status stays 507 and the storage message is kept."
+        }
+      },
+      "ErrorEnvelope": {
+        "additionalProperties": false,
+        "description": "Whole-request refusal envelope or per-item `/v1/read` error entry.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/Error"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "FieldValues": {
+        "additionalProperties": true,
+        "description": "Field names and JSON values defined by the schema. This file cannot list them.",
+        "type": "object"
+      },
+      "FileInfo": {
+        "description": "Present when the record has a file. name and media_type are null when the marker has none. size is the byte length. local is the path on this device, or null when this device does not have the bytes. path is present only when the read set file to true: a string when this device has the file, null when LastDB holds the bytes and there is no folder to place them. On the app socket that folder is the grant's data folder. On the owner socket it is file_dir. Other properties are allowed.",
+        "properties": {
+          "local": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "media_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "media_type",
+          "size",
+          "local"
+        ],
+        "type": "object"
+      },
+      "FileLink": {
+        "additionalProperties": false,
+        "description": "A regular file outside the LastDB home. The request carries no bytes. A path the node cannot link is invalid_request, and the message does not say whether the path exists.",
+        "properties": {
+          "media_type": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "InlineFileInfo": {
+        "additionalProperties": false,
+        "description": "Present when the record has an inline file. name and media_type are null when the marker has none. size is the byte length. sha256 is the lowercase hex content hash of the inline bytes. data is standard base64 of the inline bytes, fetched along with the record. Inline bytes are not placed as a path.",
+        "properties": {
+          "data": {
+            "description": "Standard base64 of the inline bytes.",
+            "type": "string"
+          },
+          "media_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "description": "Lowercase hex SHA-256 of the inline bytes.",
+            "type": "string"
+          },
+          "size": {
+            "maximum": 65536,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "media_type",
+          "size",
+          "sha256",
+          "data"
+        ],
+        "type": "object"
+      },
+      "Key": {
+        "additionalProperties": false,
+        "description": "Key on a reply. Both fields are present. Each is a string or null. A key-list hash is a string, possibly empty. A key-list range is null when the record has no range.",
+        "properties": {
+          "hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "range": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "hash",
+          "range"
+        ],
+        "type": "object"
+      },
+      "KeyInput": {
+        "additionalProperties": false,
+        "description": "Primary or alternate key on a request. hash and range may be omitted. A null field is accepted. A keyed read requires a non-empty hash.",
+        "properties": {
+          "hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "range": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ListingAccess": {
+        "additionalProperties": false,
+        "description": "The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. * is allowed at every app API version. Unknown keys are rejected.",
+        "properties": {
+          "extensions": {
+            "description": "Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Unknown names fail install. This build grants changes and databases.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "read": {
+            "$ref": "#/components/schemas/ListingSchemaSide",
+            "description": "Schemas the app reads, or * for every schema."
+          },
+          "write": {
+            "$ref": "#/components/schemas/ListingSchemaSide",
+            "description": "Schemas the app writes, or * for every schema."
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "extensions"
+        ],
+        "type": "object"
+      },
+      "ListingSchemaSide": {
+        "description": "Schema name to definition id, or * for every schema.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AllSchemas"
+          },
+          {
+            "$ref": "#/components/schemas/DefinitionMap"
+          }
+        ]
+      },
+      "ManifestAccess": {
+        "description": "The access block a developer writes in the app manifest. Publish reads read, write, and extensions and ignores any other key. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here.",
+        "properties": {
+          "extensions": {
+            "$ref": "#/components/schemas/ManifestNameList",
+            "description": "Extension names the app calls. The list is not limited to changes and databases. Install refuses a name this build cannot grant. This build grants changes and databases. * is not a value here."
+          },
+          "read": {
+            "$ref": "#/components/schemas/ManifestSchemaSide",
+            "description": "Schemas the app reads. * means every schema and names none."
+          },
+          "write": {
+            "$ref": "#/components/schemas/ManifestSchemaSide",
+            "description": "Schemas the app writes. * means every schema and names none. It does not grant read."
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "extensions"
+        ],
+        "type": "object"
+      },
+      "ManifestNameList": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 256,
+        "type": "array"
+      },
+      "ManifestSchemaSide": {
+        "description": "Schema names the app asks for, or * for every schema.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AllSchemas"
+          },
+          {
+            "$ref": "#/components/schemas/ManifestNameList"
+          }
+        ]
+      },
+      "OrderValue": {
+        "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.",
+        "type": [
+          "string",
+          "integer",
+          "boolean"
+        ]
+      },
+      "Range": {
+        "description": "One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RangeAll"
+          },
+          {
+            "$ref": "#/components/schemas/RangePrefix"
+          },
+          {
+            "$ref": "#/components/schemas/RangeBounds"
+          },
+          {
+            "$ref": "#/components/schemas/RangeSorted"
+          },
+          {
+            "$ref": "#/components/schemas/RangeFieldPrefix"
+          },
+          {
+            "$ref": "#/components/schemas/RangeFieldFrom"
+          },
+          {
+            "$ref": "#/components/schemas/RangeFieldUntil"
+          }
+        ]
+      },
+      "RangeAll": {
+        "additionalProperties": false,
+        "description": "Every record under one hash.",
+        "properties": {
+          "hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hash"
+        ],
+        "type": "object"
+      },
+      "RangeBounds": {
+        "additionalProperties": false,
+        "description": "Ranges under one hash from start through end.",
+        "properties": {
+          "end": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hash",
+          "start",
+          "end"
+        ],
+        "type": "object"
+      },
+      "RangeFieldFrom": {
+        "additionalProperties": false,
+        "description": "A read through a field marked as an alternate key or as sorted, from start up to end. Each is a list of typed values, one for each order_by part from the left. start is included and end is not, both in the key's own order: after a largest_first part, start is the larger value. Without end the read runs to the last record.",
+        "properties": {
+          "end": {
+            "items": {
+              "$ref": "#/components/schemas/OrderValue"
+            },
+            "type": "array"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "start": {
+            "items": {
+              "$ref": "#/components/schemas/OrderValue"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "start"
+        ],
+        "type": "object"
+      },
+      "RangeFieldPrefix": {
+        "additionalProperties": false,
+        "description": "A read through a field marked as an alternate key or as sorted: the records whose first order_by parts equal these typed values, one value for each part from the left. hash is the marked field's value as text; a sorted field takes no hash.",
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "prefix": {
+            "items": {
+              "$ref": "#/components/schemas/OrderValue"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "prefix"
+        ],
+        "type": "object"
+      },
+      "RangeFieldUntil": {
+        "additionalProperties": false,
+        "description": "A read through a field marked as an alternate key or as sorted, from the first record up to end, which is not included.",
+        "properties": {
+          "end": {
+            "items": {
+              "$ref": "#/components/schemas/OrderValue"
+            },
+            "type": "array"
+          },
+          "hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "end"
+        ],
+        "type": "object"
+      },
+      "RangePrefix": {
+        "additionalProperties": false,
+        "description": "Ranges under one hash that start with prefix.",
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hash",
+          "prefix"
+        ],
+        "type": "object"
+      },
+      "RangeSorted": {
+        "additionalProperties": false,
+        "description": "Every record, in the order of a field marked as sorted. An empty object: a sorted field takes no hash.",
+        "properties": {},
+        "type": "object"
+      },
+      "ReadByKey": {
+        "additionalProperties": false,
+        "description": "A read by one key. A keyed read accepts limit 0. The page default is 100. A limit above 1000 is capped at 1000 and is not rejected. The cursor is URL-safe base64 with no padding.",
+        "properties": {
+          "cursor": {
+            "description": "Opaque token from next_cursor of the previous page.",
+            "type": "string"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName"
+          },
+          "file": {
+            "description": "When true, each record file includes path. Omit it for false. On the owner socket, file_dir names the folder that path is written into.",
+            "type": "boolean"
+          },
+          "file_dir": {
+            "description": "Owner socket only. Absolute path of a directory that exists, is owned by the calling user, and is not group or world writable. Requires file. The node writes a held file there as the content hash, mode 0600, and returns that path. Refused on the app socket.",
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/KeyInput"
+          },
+          "keys_only": {
+            "description": "Return keys instead of records. Omit it for false.",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/SchemaName"
+          },
+          "via": {
+            "description": "The name of a field marked as an alternate key or as sorted. Omit it to use the primary key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "key"
+        ],
+        "type": "object"
+      },
+      "ReadByRange": {
+        "additionalProperties": false,
+        "description": "A read by one of the three range forms. A range read accepts limit 0. The page default is 100. A limit above 1000 is capped at 1000 and is not rejected. The cursor is URL-safe base64 with no padding.",
+        "properties": {
+          "cursor": {
+            "description": "Opaque token from next_cursor of the previous page.",
+            "type": "string"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName"
+          },
+          "file": {
+            "description": "When true, each record file includes path. Omit it for false. On the owner socket, file_dir names the folder that path is written into.",
+            "type": "boolean"
+          },
+          "file_dir": {
+            "description": "Owner socket only. Absolute path of a directory that exists, is owned by the calling user, and is not group or world writable. Requires file. The node writes a held file there as the content hash, mode 0600, and returns that path. Refused on the app socket.",
+            "type": "string"
+          },
+          "keys_only": {
+            "description": "Return keys instead of records. Omit it for false.",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "range": {
+            "$ref": "#/components/schemas/Range"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/SchemaName"
+          },
+          "via": {
+            "description": "The name of a field marked as an alternate key or as sorted. Omit it to use the primary key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "range"
+        ],
+        "type": "object"
+      },
+      "ReadItem": {
+        "description": "One read. A key and a range together match none of these forms. The node still parses that combination and returns invalid_request on that item inside HTTP 200. A key list that also sets via, file, or file_dir does the same and also matches none of these forms. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ReadByKey"
+          },
+          {
+            "$ref": "#/components/schemas/ReadByRange"
+          },
+          {
+            "$ref": "#/components/schemas/ReadKeyList"
+          },
+          {
+            "$ref": "#/components/schemas/ReadWithoutKey"
+          }
+        ]
+      },
+      "ReadKeyList": {
+        "additionalProperties": false,
+        "description": "Lists the primary keys of the schema. The node returns invalid_request on that item inside HTTP 200 when limit is 0. The page default is 100. A limit above 1000 is capped at 1000 and is not rejected. The cursor is a storage key. via, file, and file_dir are not properties of this form. The node also returns that item error when a key list sets them.",
+        "properties": {
+          "cursor": {
+            "description": "Opaque storage key from next_cursor of the previous page.",
+            "type": "string"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName"
+          },
+          "keys_only": {
+            "description": "Must be true. This form lists primary keys.",
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000. Zero is invalid_request on this item.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/SchemaName"
+          }
+        },
+        "required": [
+          "schema",
+          "keys_only"
+        ],
+        "type": "object"
+      },
+      "ReadKeysPage": {
+        "additionalProperties": false,
+        "description": "One page of keys returned for a `keys_only` `/v1/read` item.",
+        "properties": {
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/Key"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Null when this is the last page. A schema key list uses a storage key. A keyed read uses URL-safe base64.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "keys",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ReadRecordsPage": {
+        "additionalProperties": false,
+        "description": "One page of records returned for a `/v1/read` item.",
+        "properties": {
+          "next_cursor": {
+            "description": "Null when this is the last page. Otherwise an opaque cursor.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "records",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ReadReply": {
+        "additionalProperties": false,
+        "description": "`POST /v1/read` reply body.",
+        "properties": {
+          "results": {
+            "description": "One entry per request item, in order.",
+            "items": {
+              "$ref": "#/components/schemas/ReadResult"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "type": "object"
+      },
+      "ReadRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/read` request body.",
+        "properties": {
+          "reads": {
+            "description": "At least one read and at most 64. An empty list or a longer list is HTTP 400.",
+            "items": {
+              "$ref": "#/components/schemas/ReadItem"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "reads"
+        ],
+        "type": "object"
+      },
+      "ReadResult": {
+        "description": "A records page, a keys page, or one item error.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ReadRecordsPage"
+          },
+          {
+            "$ref": "#/components/schemas/ReadKeysPage"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorEnvelope"
+          }
+        ]
+      },
+      "ReadWithoutKey": {
+        "additionalProperties": false,
+        "description": "No key and no range, and keys_only is absent or false. The node accepts this shape and returns invalid_request on that item inside HTTP 200. A read of records still names a key or a range.",
+        "properties": {
+          "cursor": {
+            "description": "Opaque token. This form does not run a read.",
+            "type": "string"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName"
+          },
+          "file": {
+            "description": "When set with no key and no range, the node returns invalid_request on this item.",
+            "type": "boolean"
+          },
+          "file_dir": {
+            "description": "When set with no key and no range, the node returns invalid_request on this item. On a keyed read it is owner-socket only and requires file.",
+            "type": "string"
+          },
+          "keys_only": {
+            "description": "Must be false when present. Omit it for the same item error.",
+            "enum": [
+              false
+            ],
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Page size. This form does not run a read.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/SchemaName"
+          },
+          "via": {
+            "description": "Name of a field marked as an alternate key or as sorted. With no key and no range the node returns invalid_request on this item.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema"
+        ],
+        "type": "object"
+      },
+      "Record": {
+        "additionalProperties": false,
+        "description": "One record. created_by and updated_by are lowercase hex node keys set by the database. The node omits each key when the record has no value for it. It does not send null. file is null when the record has no file. inline_file is null when the record has no inline file.",
+        "properties": {
+          "created_by": {
+            "description": "Lowercase hex node key of the creator. Omitted when the record has none.",
+            "type": "string"
+          },
+          "file": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FileInfo"
+              }
+            ]
+          },
+          "inline_file": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InlineFileInfo"
+              }
+            ]
+          },
+          "key": {
+            "$ref": "#/components/schemas/Key"
+          },
+          "record": {
+            "$ref": "#/components/schemas/FieldValues"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "updated_by": {
+            "description": "Lowercase hex node key of the writer of this revision. Omitted when the record has none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "revision",
+          "record",
+          "file",
+          "inline_file"
+        ],
+        "type": "object"
+      },
+      "SchemaName": {
+        "description": "Schema name. On the app socket the name must be exact. On the owner socket a loose form can resolve. An empty name is refused on changes.",
+        "type": "string"
+      },
+      "WriteCreate": {
+        "additionalProperties": false,
+        "description": "A create. It carries a record and no revision. A revision on a create is HTTP 400. A create may also link a file and an inline file by path.",
+        "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName"
+          },
+          "file": {
+            "$ref": "#/components/schemas/FileLink"
+          },
+          "inline_file": {
+            "$ref": "#/components/schemas/FileLink"
+          },
+          "key": {
+            "$ref": "#/components/schemas/KeyInput"
+          },
+          "op": {
+            "enum": [
+              "create"
+            ],
+            "type": "string"
+          },
+          "record": {
+            "$ref": "#/components/schemas/FieldValues"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/SchemaName"
+          }
+        },
+        "required": [
+          "schema",
+          "op",
+          "key",
+          "record"
+        ],
+        "type": "object"
+      },
+      "WriteDelete": {
+        "additionalProperties": false,
+        "description": "A delete. It carries the revision it deletes, no record, no file, and no inline_file. A record, a file, or an inline_file is HTTP 400. LastDB reads the stored record to find the entries to remove.",
+        "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName"
+          },
+          "key": {
+            "$ref": "#/components/schemas/KeyInput"
+          },
+          "op": {
+            "enum": [
+              "delete"
+            ],
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/SchemaName"
+          }
+        },
+        "required": [
+          "schema",
+          "op",
+          "key",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "WriteItem": {
+        "description": "One mutation: a create, a replace, or a delete. The node refuses a list that breaks those shapes with HTTP 400 and sets error.index. A condition that does not hold is HTTP 409. reason is exists, absent, or revision.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WriteCreate"
+          },
+          {
+            "$ref": "#/components/schemas/WriteReplace"
+          },
+          {
+            "$ref": "#/components/schemas/WriteDelete"
+          }
+        ]
+      },
+      "WritePending": {
+        "additionalProperties": false,
+        "description": "A write that became a proposal. The record changes when a node that may decide the proposal publishes it.",
+        "properties": {
+          "mutation_id": {
+            "description": "The id of the proposal: the Idempotency-Key of the request, or the id the node made.",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending"
+            ],
+            "type": "string"
+          },
+          "submission_sequence": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "mutation_id",
+          "submission_sequence"
+        ],
+        "type": "object"
+      },
+      "WriteReplace": {
+        "additionalProperties": false,
+        "description": "A replace. It carries a record and the revision it replaces. A replace without a revision or without a record is HTTP 400. A file path links that file. JSON null clears the record's file, and the node frees the bytes when no record names them. Omitting file keeps the record's file. inline_file follows the same Absent/Clear/Link rules and holds at most 64 KiB.",
+        "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseName"
+          },
+          "file": {
+            "description": "A path links that file. JSON null clears the record's file. Omitting the field keeps the record's file.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FileLink"
+              }
+            ]
+          },
+          "inline_file": {
+            "description": "A path links that inline file (at most 64 KiB). JSON null clears it. Omitting the field keeps the record's inline file.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FileLink"
+              }
+            ]
+          },
+          "key": {
+            "$ref": "#/components/schemas/KeyInput"
+          },
+          "op": {
+            "enum": [
+              "replace"
+            ],
+            "type": "string"
+          },
+          "record": {
+            "$ref": "#/components/schemas/FieldValues"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/SchemaName"
+          }
+        },
+        "required": [
+          "schema",
+          "op",
+          "key",
+          "record",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "WriteRequest": {
+        "additionalProperties": false,
+        "description": "Every mutation names the same database. The list commits all or nothing. An empty list is HTTP 400.",
+        "properties": {
+          "mutations": {
+            "items": {
+              "$ref": "#/components/schemas/WriteItem"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "mutations"
+        ],
+        "type": "object"
+      },
+      "WriteResult": {
+        "additionalProperties": false,
+        "description": "`POST /v1/write` 200 applied reply body.",
+        "properties": {
+          "revisions": {
+            "description": "The new revision of each mutation, in request order.",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "applied"
+            ],
+            "type": "string"
+          },
+          "written": {
+            "description": "The number of mutations committed. Equal to the length of revisions.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "written",
+          "revisions"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "app": {
+        "description": "Required on the app socket. The value is the app id. An app id the node has no grant for is permission_denied. The owner socket does not require this header. The root security list allows either socket.",
+        "in": "header",
+        "name": "X-LastDB-App",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves today: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version. Extensions carry no version: adding one does not change api_version, and removing one is refused. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. On the app socket a whole-request refusal uses the error object. A read that fails one item returns HTTP 200 and puts the same error object in that item.",
+    "title": "LastDB app API",
+    "version": "53"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/read": {
+      "post": {
+        "operationId": "read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadReply"
+                }
+              }
+            },
+            "description": "One result per read, in order. An item error is inside this body, not an HTTP error."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {},
+          {
+            "app": []
+          }
+        ],
+        "summary": "Read records or keys. Each item returns its own result or its own error."
+      }
+    },
+    "/v1/write": {
+      "post": {
+        "operationId": "write",
+        "parameters": [
+          {
+            "description": "Optional lowercase hyphenated UUID naming a submitted proposal so retries return the same proposal.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult"
+                }
+              }
+            },
+            "description": "The list is on disk. revisions follows request order."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WritePending"
+                }
+              }
+            },
+            "description": "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /v1/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {},
+          {
+            "app": []
+          }
+        ],
+        "summary": "Apply conditional mutations, or propose one. The call is the same for every database: the node does what the grants of the database let its key do. A key that may write directly commits the list, all or nothing (200, applied). A key that may only propose signs a proposal of one mutation (202, pending), and a node that may decide it publishes it or does not. A key that may do neither is refused (403). An Idempotency-Key header, a lowercase hyphenated UUID, names the proposal; without it the node makes the id."
+      }
+    },
+    "/v1/x/changes": {
+      "post": {
+        "operationId": "changes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangesReply"
+                }
+              }
+            },
+            "description": "A page of change entries, or a head with no entries."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {},
+          {
+            "app": []
+          }
+        ],
+        "summary": "Read the numbered list of changed record keys. This extension has no version."
+      }
+    },
+    "/v1/x/databases": {
+      "post": {
+        "operationId": "databases",
+        "parameters": [
+          {
+            "description": "Optional retry key (1 to 128 visible ASCII bytes) forwarded on action=create to derive a deterministic database id and birth.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabasesReply"
+                }
+              }
+            },
+            "description": "The owner route's success JSON for the action."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {},
+          {
+            "app": []
+          }
+        ],
+        "summary": "List and create databases, place a schema, and use a whole-database share. This extension has no version."
+      }
+    }
+  },
+  "security": [
+    {},
+    {
+      "app": []
+    }
+  ],
+  "x-lastdb-app-socket-max-body-bytes": 8388608,
+  "x-lastdb-extensions-carry-version": false,
+  "x-lastdb-launcher-environment": {
+    "LASTDB_APP": "The app id from the installed receipt. The app sends it as the X-LastDB-App header. POST /api/apps/register echoes the app id it was sent, and install sends this id.",
+    "LASTDB_APP_DATA": "The app data directory, <apps root>/<app>/data. It stays in place across an upgrade and a launch. The grant records this path at install.",
+    "LASTDB_SOCKET_PATH": "Absolute path of the app socket, apps.sock, under the node home. The launcher sets this without calling the node.",
+    "TMPDIR": "Temporary directory the launcher creates at LASTDB_APP_DATA/tmp."
+  },
+  "x-lastdb-limits": {
+    "changes_kept": 250000,
+    "changes_page_cap": 500,
+    "changes_page_default": 500,
+    "manifest_access_entries": 256,
+    "read_page_cap": 1000,
+    "read_page_default": 100,
+    "reads_per_request": 64
+  }
+}

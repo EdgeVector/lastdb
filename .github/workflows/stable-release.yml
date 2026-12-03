@@ -16,7 +16,7 @@ on:
       - 'scripts/release/sdk_floor.py'
       - 'lastdb_app_sdk/**'
       - 'lastdb_app_client/**'
-      - 'lastdb_node/app-api.json'
+      - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'scripts/operations/installed_apps_*'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
@@ -27,8 +27,8 @@ on:
       - 'lastdb_node/src/bin/lastdb/cli_defs/**'
       # A socket surface or interface version change: prove that the apps in
       # every supported signed list still operate against the PR build.
-      - 'lastdb_node/api-surface.json'
-      - 'lastdb_node/src/version.rs'
+      - 'contracts/snapshots/lastdb-api-surface.json'
+      - 'contracts/lastdb_api/src/version.rs'
 
 permissions:
   contents: read
@@ -307,7 +307,7 @@ jobs:
       - name: Install every listed app on the packaged candidate and exercise it
         env:
           APP_PRIVATE_INDEX: ${{ secrets.APP_REGISTRY_PRIVATE_INDEX_PROD }}
-          APP_SOURCE_TOKEN: ${{ secrets.GH_PAT }}
+          APP_SOURCE_TOKEN: ${{ secrets.APP_SOURCE_READ_TOKEN || secrets.GH_PAT }}
           CHANNEL: ${{ matrix.channel }}
         run: >-
           python3 scripts/release/stable_listed.py --plan "$RUNNER_TEMP/stable-plan.json"
@@ -417,6 +417,7 @@ jobs:
       contents: read
       checks: read
       actions: read
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -440,7 +441,8 @@ jobs:
           path: ${{ runner.temp }}/stable-smoke
       - name: Require the smoke test proof and merge the Homebrew PR through its normal gates
         env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.GH_PAT }}
+          GH_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.GH_PAT }}
         run: >-
           python3 scripts/release/stable_publish.py --plan "$RUNNER_TEMP/stable-plan.json"
           --bundles "$RUNNER_TEMP/stable-bundles" --proof "$RUNNER_TEMP/stable-smoke"

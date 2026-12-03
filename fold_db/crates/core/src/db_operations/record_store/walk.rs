@@ -3,7 +3,9 @@
 use super::reads::MIN_ROWS;
 use super::{invalid, RecordDeleteLedgerEntry, RecordStore};
 use crate::schema::types::{Schema, SchemaError};
-use crate::storage::format::records::{release_families, ReleaseFamily, ReleaseKind};
+use crate::storage::format::records::{
+    alternate_release_family, release_families, ReleaseFamily, ReleaseKind,
+};
 use lastdb_model::kind_partition::exact_prefix_bounds;
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -126,7 +128,15 @@ impl RecordStore {
         schema: &Schema,
     ) -> Result<SchemaRelease, SchemaError> {
         let mut out = SchemaRelease::default();
-        let families: Vec<ReleaseFamily> = release_families(schema)?;
+        let mut families: Vec<ReleaseFamily> = release_families(schema)?;
+        for work in self.key_work_rows().await? {
+            if work.schema == schema.name {
+                let extra = alternate_release_family(&work.id);
+                if families.iter().all(|f| f.prefix() != extra.prefix()) {
+                    families.push(extra);
+                }
+            }
+        }
         for family in families {
             let (start, end) = exact_prefix_bounds(family.prefix());
             let mut walk = RangeWalk::new(

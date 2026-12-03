@@ -1326,6 +1326,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lastdb_api"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lastdb_app_client"
 version = "0.27.0"
 dependencies = [
@@ -1359,6 +1368,7 @@ dependencies = [
  "fold_db",
  "futures",
  "hkdf",
+ "lastdb_api",
  "libc",
  "mutation_log",
  "observability",
@@ -1494,6 +1504,7 @@ version = "0.1.0"
 dependencies = [
  "app_identity_crypto",
  "base64",
+ "schemars",
  "serde",
  "sha2",
  "thiserror 1.0.69",
@@ -1889,7 +1900,6 @@ name = "relay_probe"
 version = "0.1.0"
 dependencies = [
  "app_identity_crypto",
- "base64",
  "bytes",
  "clap",
  "futures",
@@ -1907,9 +1917,14 @@ dependencies = [
 name = "relay_protocol"
 version = "0.1.0"
 dependencies = [
+ "app_identity_crypto",
+ "base64",
+ "mutation_log",
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
+ "url",
 ]
 
 [[package]]
@@ -1918,6 +1933,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "rand 0.8.8",
+ "relay_protocol",
  "reqwest 0.12.28",
  "sha2",
  "tokio",

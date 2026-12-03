@@ -1,9 +1,7 @@
 //! Send a batch of the database's signed entries and files to the relay.
 
-use super::record_files::sha256_hex;
 use super::relay::RelayClient;
-use mutation_log::{entry_hash, SignedEntry, StreamKind, SEALED_NAMESPACE};
-use relay_protocol::SegmentAppend;
+use mutation_log::{SignedEntry, StreamKind, SEALED_NAMESPACE};
 use std::path::Path;
 
 /// Entries that need the relay's individual admission checks travel inline. A sender
@@ -81,31 +79,20 @@ async fn send_segment(
     client: &RelayClient,
     entries: &[&SignedEntry],
 ) -> Result<(), String> {
-    let (Some(first), Some(last)) = (entries.first(), entries.last()) else {
+    if entries.is_empty() {
         return Ok(());
-    };
-    let mut bytes = Vec::new();
-    for entry in entries {
-        serde_json::to_writer(&mut bytes, entry)
-            .map_err(|_| "cannot encode signed entry".to_owned())?;
-        bytes.push(b'\n');
     }
-    let header = last.header();
-    let segment = SegmentAppend {
-        device_id: header.device_id.to_hex(),
-        first_seq: first.header().writer_seq,
-        last_seq: header.writer_seq,
-        last_hash: entry_hash(last).map_err(|e| e.to_string())?.to_hex(),
-        sha256: sha256_hex(&bytes),
-        bytes: bytes.len() as u64,
-    };
+    let encoded = relay_protocol::encode_segment(entries)?;
     let mut tried = 0;
     loop {
         tried += 1;
         client
-            .blob_put_bytes(database_id, &segment.sha256, &bytes)
+            .blob_put_bytes(database_id, &encoded.append.sha256, &encoded.bytes)
             .await?;
-        match client.append_segment(database_id, &segment, entries).await {
+        match client
+            .append_segment(database_id, &encoded.append, entries)
+            .await
+        {
             Ok(stored) => return expect_all(stored, entries.len()),
             Err(error) if tried < 2 && error.contains("HTTP 404") => {}
             Err(error) => return Err(error),

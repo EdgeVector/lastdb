@@ -11,7 +11,7 @@ use crate::log_sync::relay::StreamHead as RelayStream;
 use crate::profile::private_fs as disk;
 
 /// The spool is read this many entries at a time.
-const PAGE: u32 = 90;
+const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 
 /// Step 2: copy this device's own stream out of the store that the snapshot replaces. `None`
 /// when the device signed no entry of the database. `relay` is the relay's head of the stream.

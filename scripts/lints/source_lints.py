@@ -327,6 +327,44 @@ def _check_model_purity(repo: Path) -> bool:
     return ok
 
 
+CONTRACTS_PURITY_RE = re.compile(
+    r"\btokio\b|\bfutures\b|\breqwest\b|std::(?:fs|net|env|process|thread)\b|\benv::var"
+    r"|(?:SystemTime|Instant|Utc|Local)::now|\bunix_nanos\b"
+    r"|new_v4|\brand::|thread_rng|OsRng|getrandom"
+    r"|OnceLock|LazyLock|OnceCell|lazy_static|static mut|task_local|thread_local"
+    r"|^\s*(?:pub(?:\([^)]*\))?\s+)?static\s+[A-Za-z_]"
+    r"|\btracing::|\blog::(?:trace|debug|info|warn|error|log)!|\bprintln!|\beprintln!|\bdbg!"
+)
+CONTRACTS_BANNED_DEPS = ("axum", "futures", "log", "rand", "reqwest", "rustix", "tokio", "tracing")
+
+
+def _check_contracts_purity(repo: Path) -> bool:
+    contracts = repo / "contracts"
+    if not contracts.is_dir():
+        return True
+    crates = sorted(p for p in contracts.iterdir() if (p / "Cargo.toml").is_file() and (p / "src").is_dir())
+    hits = [
+        f"{path.relative_to(repo).as_posix()}:{idx}:{line}"
+        for crate in crates
+        for path in sorted((crate / "src").rglob("*.rs"))
+        if "bin" not in path.relative_to(crate / "src").parts
+        for idx, line in enumerate(path.read_text("utf-8", "replace").splitlines(), 1)
+        if not line.lstrip().startswith("//") and CONTRACTS_PURITY_RE.search(line)
+    ]
+    bad_deps = [
+        f"{(crate / 'Cargo.toml').relative_to(repo).as_posix()}: banned dep '{dep}'"
+        for crate in crates
+        for dep in tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8")).get("dependencies", {})
+        if dep in CONTRACTS_BANNED_DEPS
+    ]
+    if hits or bad_deps:
+        print("FAIL: impurity in contracts/ crate(s):", file=sys.stderr)
+        print("\n".join([*hits, *bad_deps]), file=sys.stderr)
+        return False
+    print(f"OK: contracts/ ({len(crates)} crate(s)) is pure (no I/O, clock, statics, or runtime deps)")
+    return True
+
+
 def main() -> int:
     argparse.ArgumentParser(description=__doc__).parse_args()
     repo = Path(__file__).resolve().parents[2]
@@ -337,6 +375,9 @@ def main() -> int:
     ok = _check_edition_inheritance(repo, tracked) and ok
     ok = _check_schema_core_statics(repo) and ok
     ok = _check_model_purity(repo) and ok
+    ok = _check_contracts_purity(repo) and ok
+    from workflows_lint import check_workflows
+    ok = check_workflows(repo) and ok
     if not ok:
         print("ERROR: one or more source lints failed", file=sys.stderr)
         return 1

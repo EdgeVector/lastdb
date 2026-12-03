@@ -327,7 +327,7 @@ impl Heads {
                     "reference_relay: unreadable {}: {err}",
                     floor_path.display()
                 );
-                Err(ApiError::invalid("floor"))
+                Err(ApiError::unavailable("floor"))
             }
         }
     }

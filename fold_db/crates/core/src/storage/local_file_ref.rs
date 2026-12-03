@@ -2,9 +2,9 @@
 
 mod catalog;
 
-use super::disk_pack::{admit, run_node, PackRuntime};
+use super::disk_pack::{admit, read::ReadContext, run_node, PackRuntime};
 use super::error::{StorageError, StorageResult};
-use catalog::{load_catalog, write_catalog, Entry};
+use catalog::{load_catalog, reconcile_entries, sweep_temp_files, write_catalog, Entry};
 use lastdb_model::hex::{hex_lower, sha256_hex};
 use lastdb_model::record_value::FileMarker;
 use lastdb_model::storage_policy::native_write::LOCAL_FILE_INPUT_MEMORY_BYTES;
@@ -32,15 +32,27 @@ pub(crate) struct SidecarAddition {
     pub(crate) size_bytes: u64,
 }
 
+pub(crate) enum SidecarOp {
+    Add(SidecarAddition),
+    Remove(String),
+}
+
 #[derive(Default)]
 pub(crate) struct SidecarPlan {
-    pub(crate) additions: Vec<SidecarAddition>,
-    pub(crate) removals: Vec<String>,
+    pub(crate) ops: Vec<SidecarOp>,
 }
 
 impl SidecarPlan {
     pub(crate) fn is_empty(&self) -> bool {
-        self.additions.is_empty() && self.removals.is_empty()
+        self.ops.is_empty()
+    }
+
+    pub(crate) fn has_additions(&self) -> bool {
+        self.ops.iter().any(|op| matches!(op, SidecarOp::Add(_)))
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.ops.extend(other.ops);
     }
 }
 
@@ -195,6 +207,19 @@ pub(crate) fn describe(runtime: &PackRuntime, path: &Path) -> StorageResult<Desc
     Ok((canonical, file_name, length, sha256))
 }
 
+/// Reconcile `local-file-refs.enc` against `main_frontier` on open, scrubbing any
+/// uncommitted additions/removals from a prior crash and sweeping orphan temp files.
+pub(crate) fn reconcile_on_open(runtime: &PackRuntime, main_frontier: u64) -> StorageResult<()> {
+    let _guard = catalog_lock(runtime)?;
+    let node = node_dir(runtime)?;
+    sweep_temp_files(&node);
+    let (mut catalog, had_legacy) = load_catalog(&node, &runtime.local_file_refs_key)?;
+    if reconcile_entries(&mut catalog, main_frontier) || had_legacy {
+        write_catalog(&node, &runtime.local_file_refs_key, &catalog, had_legacy)?;
+    }
+    Ok(())
+}
+
 /// Persist additions and removals bound to `before_main_frontier` before the main run commit.
 /// Entries only take effect once `disk-run`'s frontier advances past `before_main_frontier`.
 pub(crate) fn stage_for_commit(
@@ -208,47 +233,43 @@ pub(crate) fn stage_for_commit(
     let _guard = catalog_lock(runtime)?;
     let node = node_dir(runtime)?;
     let (mut catalog, had_legacy) = load_catalog(&node, &runtime.local_file_refs_key)?;
-    if catalog.files.is_empty() && !had_legacy && plan.additions.is_empty() {
+    if catalog.files.is_empty() && !had_legacy && !plan.has_additions() {
         return Ok(false);
     }
-    let mut changed = had_legacy;
-    let before_len = catalog.files.len();
-    catalog
-        .files
-        .retain(|_, entry| entry.is_live_at(before_main_frontier));
-    changed |= catalog.files.len() != before_len;
-    for entry in catalog.files.values_mut() {
-        if entry.added_after_frontier.take().is_some()
-            || entry.removed_after_frontier.take().is_some()
-        {
-            changed = true;
-        }
-    }
+    let mut changed = had_legacy | reconcile_entries(&mut catalog, before_main_frontier);
     let mut has_removals = false;
-    for key in &plan.removals {
-        if let Some(entry) = catalog.files.get_mut(key) {
-            entry.removed_after_frontier = Some(before_main_frontier);
-            changed = true;
-            has_removals = true;
+    for op in &plan.ops {
+        match op {
+            SidecarOp::Remove(key) => {
+                if let Some(entry) = catalog.files.get_mut(key) {
+                    if entry.added_after_frontier == Some(before_main_frontier) {
+                        catalog.files.remove(key);
+                    } else {
+                        entry.removed_after_frontier = Some(before_main_frontier);
+                        has_removals = true;
+                    }
+                    changed = true;
+                }
+            }
+            SidecarOp::Add(addition) => {
+                let path_text = addition
+                    .path
+                    .to_str()
+                    .ok_or_else(|| invalid("non-UTF-8 path"))?
+                    .to_owned();
+                catalog.files.insert(
+                    addition.cas_key.clone(),
+                    Entry {
+                        path: path_text,
+                        sha256: addition.sha256.clone(),
+                        size_bytes: addition.size_bytes,
+                        added_after_frontier: Some(before_main_frontier),
+                        removed_after_frontier: None,
+                    },
+                );
+                changed = true;
+            }
         }
-    }
-    for addition in &plan.additions {
-        let path_text = addition
-            .path
-            .to_str()
-            .ok_or_else(|| invalid("non-UTF-8 path"))?
-            .to_owned();
-        catalog.files.insert(
-            addition.cas_key.clone(),
-            Entry {
-                path: path_text,
-                sha256: addition.sha256.clone(),
-                size_bytes: addition.size_bytes,
-                added_after_frontier: Some(before_main_frontier),
-                removed_after_frontier: None,
-            },
-        );
-        changed = true;
     }
     if changed {
         write_catalog(&node, &runtime.local_file_refs_key, &catalog, had_legacy)?;
@@ -308,13 +329,15 @@ pub(crate) fn referenced_path(
     cas_key: &str,
     marker: &FileMarker,
 ) -> StorageResult<Option<(PathBuf, bool)>> {
-    let frontier = runtime
-        .view
-        .read()
-        .expect("local file ref read view")
-        .root
-        .main
-        .frontier();
+    let frontier = ReadContext::current_main_frontier(runtime).unwrap_or_else(|| {
+        runtime
+            .view
+            .read()
+            .expect("local file ref read view")
+            .root
+            .main
+            .frontier()
+    });
     let entry = {
         let _guard = catalog_lock(runtime)?;
         load_catalog(&node_dir(runtime)?, &runtime.local_file_refs_key)?
@@ -330,7 +353,8 @@ pub(crate) fn referenced_path(
         ));
     }
     let path = PathBuf::from(&entry.path);
-    let intact = fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == entry.size_bytes);
+    let intact = fs::symlink_metadata(&path)
+        .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink() && m.len() == entry.size_bytes);
     Ok(Some((path, intact)))
 }
 

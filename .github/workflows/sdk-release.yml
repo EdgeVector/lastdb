@@ -28,9 +28,8 @@ on:
       - 'scripts/release/sdk_floor.py'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
-      - 'scripts/release/stable_sdk_compatibility.*'
-      - 'lastdb_node/app-api.json'
-      - 'lastdb_node/src/version.rs'
+      - 'contracts/snapshots/lastdb-app-api.openapi.json'
+      - 'contracts/lastdb_api/src/**'
       - '.github/workflows/sdk-release.yml'
   push:
     tags: ['sdk-v*']
@@ -189,6 +188,8 @@ jobs:
       version: ${{ steps.package-version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Check SDK versions
         id: package-version
         run: |
@@ -229,6 +230,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Require a commit on main
         run: |
           git fetch origin main

@@ -61,10 +61,12 @@ def starter_manifest(app_id):
         "access": {"read": [schema], "write": [schema], "extensions": []},
         "schemas": [{
             "name": "Note",
-            "schema_type": "Hash",
             "purpose_statement": "A note created by this app.",
+            "schema_type": "Hash",
             "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-            "fields": {"note_text": {"type": "String", "description": "Text of the note."}},
+            "fields": ["note_text"],
+            "field_types": {"note_text": "String"},
+            "field_descriptions": {"note_text": "Text of the note."},
         }],
         "install": {
             "prepare": [{"argv": ["bun", "install", "--frozen-lockfile"], "timeout_s": 300}],

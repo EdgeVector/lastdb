@@ -13,30 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
-use crate::store::{atomic_write, is_hex64, EntryKey, Store};
-
-/// Check the fields of the `segment` of a `log.append`, each with its own error field.
-pub(crate) fn check(segment: &SegmentAppend, max_blob_bytes: Option<u64>) -> ApiResult<()> {
-    if !is_hex64(&segment.device_id) {
-        return Err(ApiError::invalid("segment.device_id"));
-    }
-    if segment.first_seq == 0 {
-        return Err(ApiError::invalid("segment.first_seq"));
-    }
-    if segment.last_seq < segment.first_seq {
-        return Err(ApiError::invalid("segment.last_seq"));
-    }
-    if !is_hex64(&segment.last_hash) {
-        return Err(ApiError::invalid("segment.last_hash"));
-    }
-    if !is_hex64(&segment.sha256) {
-        return Err(ApiError::invalid("segment.sha256"));
-    }
-    if segment.bytes == 0 || max_blob_bytes.is_some_and(|limit| segment.bytes > limit) {
-        return Err(ApiError::invalid("segment.bytes"));
-    }
-    Ok(())
-}
+use crate::store::{atomic_write, EntryKey, Store};
 
 /// The `segment` of a stored segment item (storage, not the wire): the appended segment and its
 /// writer. A read answers it as a `relay_protocol::SegmentRef` with the presigned URL of its blob.
@@ -153,7 +130,7 @@ impl Store {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
-                .map_err(|_| ApiError::invalid("data_dir"))?;
+                .map_err(|_| ApiError::unavailable("data_dir"))?;
         }
         let item = json!({ "segment": StoredSegment::new(node_key, segment) });
         let item = serde_json::to_vec(&item).map_err(|_| ApiError::invalid("segment"))?;

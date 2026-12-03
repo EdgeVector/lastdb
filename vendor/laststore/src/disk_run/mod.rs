@@ -217,12 +217,22 @@ pub(crate) mod footer {
         max: u64,
     ) -> Result<(Vec<BlockRef>, u64)> {
         let count = get_len(b, at, MAX_INDEX_ENTRIES)?;
-        let mut refs: Vec<BlockRef> = try_vec(count)?;
-        let sz = refs
-            .capacity()
+        let remaining = b.len().saturating_sub(*at);
+        // Each encoded BlockRef requires at least 5 bytes (shared, suffix_len, number, offset, len).
+        if count > remaining / 5 {
+            return Err(corrupt("block ref count exceeds remaining bytes"));
+        }
+        let est = count
             .checked_mul(std::mem::size_of::<BlockRef>())
             .ok_or(Error::ReadBudgetExceeded)?;
-        let mut used = admit(admit(0, b.len(), max)?, sz, max)?;
+        let mut used = admit(admit(0, b.len(), max)?, est, max)?;
+        let mut refs: Vec<BlockRef> = try_vec(count)?;
+        let extra = refs
+            .capacity()
+            .saturating_sub(count)
+            .checked_mul(std::mem::size_of::<BlockRef>())
+            .ok_or(Error::ReadBudgetExceeded)?;
+        used = admit(used, extra, max)?;
         for _ in 0..count {
             let prev = refs.last().map_or(&[][..], |e| e.first_key.as_slice());
             let shared = get_len(b, at, prev.len())?;

@@ -3,76 +3,55 @@
 //! names a registered app, serves it only the app API, and holds it to the
 //! grant.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use fold_db::access::AccessContext;
-use serde::Deserialize;
+use lastdb_api::limits::headers::X_LASTDB_APP;
+use lastdb_api::{
+    AppRegisterAccess, AppRegisterNameList, AppRegisterRequest, AppUnregisterRequest,
+};
 use serde_json::json;
 
 use super::app_api;
+use super::app_bindings::AppBinding;
 use super::reply::{render, HostError};
 use crate::host::app_grants::{AppGrant, RegisterError, SchemaGrant};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::lastdb_uds::uds_router::{self, ControlRoute, DataRoute};
 
-const HEADER: &str = "X-LastDB-App";
+const HEADER: &str = X_LASTDB_APP;
 const MAX_REGISTER_BODY: usize = 256 * 1024;
 
+struct AppCall {
+    grant: Arc<AppGrant>,
+    database: Option<Arc<str>>,
+}
+
 tokio::task_local! {
-    static ACTIVE_APP: Arc<AppGrant>;
+    static ACTIVE_APP: AppCall;
 }
 
 /// The app a request belongs to. `None` on the owner socket, which is not limited.
 pub(in crate::exec) fn active_app() -> Option<Arc<AppGrant>> {
-    ACTIVE_APP.try_with(Arc::clone).ok()
+    ACTIVE_APP.try_with(|call| Arc::clone(&call.grant)).ok()
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RegisterBody {
-    app: String,
-    #[serde(default)]
-    access: AccessBody,
-    /// Absolute path of `<apps root>/<app>/data`. Absent keeps today's path reply.
-    #[serde(default)]
-    data: Option<String>,
+pub(in crate::exec) fn active_database() -> Option<Arc<str>> {
+    ACTIVE_APP
+        .try_with(|call| call.database.clone())
+        .ok()
+        .flatten()
 }
 
-/// A list of schema names, or the string `"*"`. A missing field is an empty list.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum NameList {
-    Names(BTreeSet<String>),
-    All(String),
-}
-
-impl Default for NameList {
-    fn default() -> Self {
-        Self::Names(BTreeSet::new())
-    }
-}
-
-impl NameList {
-    fn into_grant(self) -> Result<SchemaGrant, HostError> {
-        match self {
-            Self::All(marker) if marker == app_identity_crypto::ALL_SCHEMAS => Ok(SchemaGrant::All),
-            Self::All(_) => Err(HostError::new(400, "invalid app grant")),
-            Self::Names(names) => Ok(SchemaGrant::Names(names)),
+fn into_grant(list: AppRegisterNameList) -> Result<SchemaGrant, HostError> {
+    match list {
+        AppRegisterNameList::All(marker) if marker == app_identity_crypto::ALL_SCHEMAS => {
+            Ok(SchemaGrant::All)
         }
+        AppRegisterNameList::All(_) => Err(HostError::new(400, "invalid app grant")),
+        AppRegisterNameList::Names(names) => Ok(SchemaGrant::Names(names)),
     }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AccessBody {
-    #[serde(default)]
-    read: NameList,
-    #[serde(default)]
-    write: NameList,
-    #[serde(default)]
-    extensions: BTreeSet<String>,
 }
 
 /// `POST /api/apps/register` on the owner socket: register one app.
@@ -89,7 +68,7 @@ pub(in crate::exec) fn register_route(
         if req.body.len() > MAX_REGISTER_BODY {
             return Err(HostError::new(413, "app registration request is too large"));
         }
-        let body: RegisterBody = serde_json::from_slice(&req.body).map_err(|error| {
+        let body: AppRegisterRequest = serde_json::from_slice(&req.body).map_err(|error| {
             HostError::new(400, format!("invalid app registration request: {error}"))
         })?;
         if !app_identity_crypto::valid_app_id(&body.app) {
@@ -100,7 +79,7 @@ pub(in crate::exec) fn register_route(
             Some(data) => Some(super::app_data::accept(&host.home, &body.app, data)?),
         };
         let app = body.app.clone();
-        let AccessBody {
+        let AppRegisterAccess {
             read,
             write,
             extensions,
@@ -108,8 +87,8 @@ pub(in crate::exec) fn register_route(
         host.app_grants
             .register(AppGrant::new(
                 body.app,
-                read.into_grant()?,
-                write.into_grant()?,
+                into_grant(read)?,
+                into_grant(write)?,
                 extensions,
                 data_dir,
             ))
@@ -125,12 +104,6 @@ fn register_error(error: &RegisterError) -> HostError {
         RegisterError::Limit => HostError::new(503, "app grant limit reached"),
         RegisterError::Store => HostError::internal("could not store the app grant"),
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UnregisterBody {
-    app: String,
 }
 
 /// `POST /api/apps/unregister` on the owner socket: drop one app's grant.
@@ -151,7 +124,7 @@ pub(in crate::exec) fn unregister_route(
         if req.body.len() > MAX_REGISTER_BODY {
             return Err(HostError::new(413, "app unregister request is too large"));
         }
-        let body: UnregisterBody = serde_json::from_slice(&req.body).map_err(|error| {
+        let body: AppUnregisterRequest = serde_json::from_slice(&req.body).map_err(|error| {
             HostError::new(400, format!("invalid app unregister request: {error}"))
         })?;
         if !app_identity_crypto::valid_app_id(&body.app) {
@@ -172,6 +145,7 @@ pub(in crate::exec) fn serve(
     req: &UdsRequest,
     ctx: &AccessContext,
     host: &Host,
+    binding: Option<&AppBinding>,
 ) -> UdsResponse {
     let Some(grant) = req
         .header(HEADER)
@@ -188,8 +162,21 @@ pub(in crate::exec) fn serve(
     else {
         return app_api::refuse(404, "the app socket serves only the app API");
     };
+    let call = match binding {
+        Some(binding) => match binding.grant(&grant) {
+            Ok(scoped) => AppCall {
+                grant: Arc::new(scoped),
+                database: Some(Arc::clone(&binding.database)),
+            },
+            Err(error) => return app_api::fail(&error),
+        },
+        None => AppCall {
+            grant,
+            database: None,
+        },
+    };
     handle.block_on(ACTIVE_APP.scope(
-        grant,
+        call,
         super::execute_data_route_with_timeout(route, req, ctx, host),
     ))
 }
