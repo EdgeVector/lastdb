@@ -387,10 +387,9 @@ pub(super) async fn backup_snapshot(
 pub(super) fn cloud_wake(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
     let res = (|| {
         require_owner(ctx, "cloud wake is owner-only")?;
-        require_empty_json_body(
-            &req.body,
-            "invalid /api/cloud/wake body: expected an empty JSON object",
-        )?;
+        let msg = "invalid /api/cloud/wake body: expected an empty JSON object";
+        require_empty_json_body(&req.body, msg)?;
+        crate::log_sync::wake_loop();
         let restarting = host.cloud_sync.wake_or_restart_if_uncaptured(&host.home);
         Ok(json!({ "restarting": restarting }))
     })();

@@ -58,9 +58,7 @@ fn show_recovery_phrase(data_dir: Option<PathBuf>, yes: bool) -> Result<(), Stri
     let home = lastdb_node::host::resolve_home(data_dir)?;
     let opened = match (home.parent(), home.file_name()) {
         (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
-            std::fs::canonicalize(parent)
-                .map(|p| p.join(name))
-                .unwrap_or_else(|_| home.clone())
+            std::fs::canonicalize(parent).map_or_else(|_| home.clone(), |p| p.join(name))
         }
         _ => home.clone(),
     };

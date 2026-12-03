@@ -156,7 +156,6 @@ impl CloudSyncTracker {
         let restarting = !self.snapshot().captures_accepted
             && crate::cloud::relay_base_url(home).is_some()
             && crate::soft_restart::request();
-        crate::log_sync::wake_loop();
         self.wake();
         restarting
     }

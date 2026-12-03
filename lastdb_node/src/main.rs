@@ -70,7 +70,7 @@ fn finish_shutdown(
     host: &Arc<Host>,
     (pool, app_pool): (&UdsWorkerPool, &UdsWorkerPool),
     tasks: Vec<(&'static str, JoinHandle<()>)>,
-    signal_task: JoinHandle<()>,
+    signal_task: &JoinHandle<()>,
     accept_err: Result<(), String>,
 ) -> Result<(), String> {
     let clock = shutdown::Clock::begin();
@@ -302,7 +302,7 @@ fn serve_node(
         &host,
         (&pool, &app_pool),
         tasks,
-        signal_task,
+        &signal_task,
         accept_err,
     )?;
     drop(server);
