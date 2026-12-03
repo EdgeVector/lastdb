@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the SDK app API types from lastdb_node/app-api.json.
-
---write regenerates lastdb_app_sdk/src/appApi.generated.ts.
---check fails when that file differs. No third-party packages.
-"""
+"""Generate SDK app API types from contracts/snapshots/lastdb-app-api.openapi.json (--write / --check)."""
 
 import argparse
 import json
@@ -23,6 +19,7 @@ ALLOWED = {
 TYPES = {"null", "boolean", "integer", "number", "string", "array", "object"}
 LIMITS = {
     "reads_per_request": "APP_API_READS_PER_REQUEST",
+    "mutations_per_request": "APP_API_MUTATIONS_PER_REQUEST",
     "read_page_default": "APP_API_READ_PAGE_DEFAULT",
     "read_page_cap": "APP_API_READ_PAGE_CAP",
     "changes_page_default": "APP_API_CHANGES_PAGE_DEFAULT",
@@ -36,9 +33,7 @@ HEADER = (
     "// Source: contracts/snapshots/lastdb-app-api.openapi.json.\n"
     "// Regenerate: python3 scripts/lints/app_api_types.py --write\n"
 )
-SIZE_OK = (
-    "// lint:file-size-ok generated from contracts/snapshots/lastdb-app-api.openapi.json; one type per schema\n"
-)
+SIZE_OK = "// lint:file-size-ok generated from contracts/snapshots/lastdb-app-api.openapi.json; one type per schema\n"
 
 
 def fail(where, message):

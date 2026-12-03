@@ -317,7 +317,7 @@ fn resolve_matches<'a>(
                 .join("; ");
             Err(HostError::new(
                 409,
-                format!("descriptive_name '{req}' is ambiguous; pin the schema by canonical hash. Candidates: {details}. Example: lastdb query <canonical-hash> --fields <fields>"),
+                format!("descriptive_name '{req}' is ambiguous; pin the schema by canonical name. Candidates: {details}. Example: lastdb get <canonical-name> --key-hash <hash>"),
             ))
         }
     }

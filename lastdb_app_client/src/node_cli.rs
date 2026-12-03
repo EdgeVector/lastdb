@@ -80,15 +80,16 @@ fn run_json(args: &[&str], timeout: Duration) -> Result<Value> {
 }
 
 fn command_path() -> Option<std::ffi::OsString> {
-    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    let mut dirs: Vec<std::path::PathBuf> = env::var_os("PATH")
+        .map(|old| env::split_paths(&old).collect())
+        .unwrap_or_default();
+    let mut fallbacks: Vec<std::path::PathBuf> = Vec::new();
     if let Some(home) = env::var_os("HOME") {
-        dirs.push(std::path::PathBuf::from(home).join(".local/bin"));
+        fallbacks.push(std::path::PathBuf::from(home).join(".local/bin"));
     }
-    if let Some(old) = env::var_os("PATH") {
-        dirs.extend(env::split_paths(&old));
-    }
-    for fallback in ["/opt/homebrew/bin", "/usr/local/bin"] {
-        let candidate = std::path::PathBuf::from(fallback);
+    fallbacks.push(std::path::PathBuf::from("/opt/homebrew/bin"));
+    fallbacks.push(std::path::PathBuf::from("/usr/local/bin"));
+    for candidate in fallbacks {
         if !dirs.contains(&candidate) {
             dirs.push(candidate);
         }

@@ -252,6 +252,7 @@ impl From<SchemaError> for HostError {
                     503,
                     json!({ "error": kind, "retryable": true, "retry_after_secs": 2, "message": detail }).to_string(),
                 )
+                .with_retry_after(2)
             }
             s @ SchemaError::StorageFull { .. } => Self::new(507, or_empty(s.storage_full_body())),
             other => Self::new(400, other.to_string()),

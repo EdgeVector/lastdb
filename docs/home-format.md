@@ -75,9 +75,15 @@ not decided (`designs/one-database-type.md`, section 9).
 <home>/
   identity.key               the node seed, 32 bytes. Never leaves the device.
   cloud-credentials.json     the saved relay connection (Exemem)
+  developer-api-key          optional mode-0600 saved ExeMem developer API key (`lastdb cloud developer-key create --save`; not in a snapshot)
   app-grants.json            local app grants (a node file, not a database file)
   telemetry-opt-in           optional empty marker file opting this home into Sentry fault reporting (not in a snapshot)
+  lastdbd.lock               single-owner daemon lock held while `lastdbd` is running (not in a snapshot)
+  .shutdown_flush_ready      clean-shutdown flush receipt written on graceful daemon exit (not in a snapshot)
+  last_boot_error.txt        human-readable startup error written when daemon boot fails (not in a snapshot)
+  .metadata_never_index      macOS Spotlight exclusion marker written at boot (not in a snapshot)
   folddb.sock, apps.sock     the daemon's sockets (node files)
+  logs/                      LaunchAgent stdout/stderr logs created by `lastdb service install` (not in a snapshot)
   programs/<version>/        the program pairs of `lastdb upgrade` (lastdb, lastdbd). Inside the home, not a database file
   current, previous          links to a folder of programs/; the service runs <home>/current/lastdbd
   upgrade/                   the updater's state: config.toml (channel, auto, window, service_label), history, lock,

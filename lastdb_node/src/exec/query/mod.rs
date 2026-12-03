@@ -103,20 +103,13 @@ async fn execute_query_scoped(host: &Host, mut req: QueryRequest) -> Result<Valu
             "offset paging is not supported; use a cursor",
         ));
     }
-    if let Some(canonical) = resolve_schema_name(host, &req.query.schema_name)? {
-        req.query.schema_name = canonical;
-    } else if req
-        .query
-        .schema_name
-        .trim()
-        .split_once('/')
-        .is_some_and(|(a, l)| !a.is_empty() && !l.is_empty() && !l.contains('/'))
-    {
+    let Some(canonical) = resolve_schema_name(host, &req.query.schema_name)? else {
         return Err(HostError::schema_absent(format!(
-            "App schema not loaded: {}; declare or load the app schema before querying",
+            "no schema is named {}",
             req.query.schema_name
         )));
-    }
+    };
+    req.query.schema_name = canonical;
     if req.query.filter.is_none() {
         return Err(HostError::new(400, "a query requires a key filter"));
     }

@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 
 use crate::limits::{
     APP_MAX_BODY_BYTES, CHANGES_KEPT, CHANGES_PAGE_CAP, CHANGES_PAGE_DEFAULT,
-    MANIFEST_ACCESS_ENTRIES, READS_PER_REQUEST, READ_PAGE_CAP, READ_PAGE_DEFAULT,
+    MANIFEST_ACCESS_ENTRIES, MAX_MUTATIONS, READS_PER_REQUEST, READ_PAGE_CAP, READ_PAGE_DEFAULT,
 };
 use crate::version::{API_VERSION, LAUNCHER_ENVIRONMENT};
 
@@ -72,6 +72,7 @@ pub fn app_api_document() -> Value {
         "x-lastdb-app-socket-max-body-bytes": APP_MAX_BODY_BYTES,
         "x-lastdb-limits": {
             "reads_per_request": READS_PER_REQUEST,
+            "mutations_per_request": MAX_MUTATIONS,
             "read_page_default": READ_PAGE_DEFAULT,
             "read_page_cap": READ_PAGE_CAP,
             "changes_page_default": CHANGES_PAGE_DEFAULT,

@@ -15,6 +15,9 @@ export const APP_API_CHANGES_PAGE_DEFAULT = 500;
 /** `x-lastdb-limits.manifest_access_entries` in contracts/snapshots/lastdb-app-api.openapi.json. */
 export const APP_API_MANIFEST_ACCESS_ENTRIES = 256;
 
+/** `x-lastdb-limits.mutations_per_request` in contracts/snapshots/lastdb-app-api.openapi.json. */
+export const APP_API_MUTATIONS_PER_REQUEST = 1024;
+
 /** `x-lastdb-limits.read_page_cap` in contracts/snapshots/lastdb-app-api.openapi.json. */
 export const APP_API_READ_PAGE_CAP = 1000;
 

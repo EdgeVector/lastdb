@@ -16,7 +16,7 @@ Policy: https://github.com/EdgeVector/.github/tree/main/generated-evidence.
 # CLAUDE.md — EdgeVector/lastdb monorepo
 
 For work on sharing, follow
-[Preserve whole-database sharing](AGENTS.md#preserve-whole-database-sharing-tom-2026-11-14).
+[Signed log and sharing (cloud API v3)](AGENTS.md#signed-log-and-sharing-cloud-api-v3).
 
 ## Owned values and alternate keys
 
