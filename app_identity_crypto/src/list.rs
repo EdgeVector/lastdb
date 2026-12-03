@@ -5,7 +5,7 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 pub use exemem_cloud_api::registry::{
-    InterfaceListDoc as InterfaceList, InterfaceListEntry as ListEntry,
+    VersionedInterfaceListDoc as InterfaceList, VersionedInterfaceListEntry as ListEntry,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};

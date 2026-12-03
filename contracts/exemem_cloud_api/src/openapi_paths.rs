@@ -10,7 +10,9 @@ use crate::node_release::NODE_LIST_PATH_TEMPLATE;
 use crate::registry::{
     REGISTRY_APPS_PATH, REGISTRY_APP_PATH_TEMPLATE, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE,
     REGISTRY_HEALTH_PATH, REGISTRY_LIST_PATH_TEMPLATE, REGISTRY_PRIVATE_LIST_PATH_TEMPLATE,
-    REGISTRY_RANK_PATH_TEMPLATE,
+    REGISTRY_PRIVATE_RELEASE_LIST_PATH_TEMPLATE,
+    REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_RANK_PATH_TEMPLATE,
+    REGISTRY_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
 };
 
 fn schema_ref(name: &str) -> Value {
@@ -238,6 +240,7 @@ fn add_signed_index_paths(map: &mut Map<String, Value>) {
         path_param("channel", "Node release channel (stable | nightly)"),
         path_param("target", "Target triple (e.g. aarch64-apple-darwin)"),
     ];
+    add_versioned_index_paths(map, &list_params, &private_params);
     for (template, doc_summary, sig_summary, schema, params) in [
         (
             REGISTRY_LIST_PATH_TEMPLATE,
@@ -272,6 +275,43 @@ fn add_signed_index_paths(map: &mut Map<String, Value>) {
         map.insert(
             format!("{template}.sig"),
             signed_get(sig_summary, "IndexSignatureEnvelope", params),
+        );
+    }
+}
+
+fn add_versioned_index_paths(map: &mut Map<String, Value>, public: &[Value], private: &[Value]) {
+    for (path, params) in [
+        (REGISTRY_RELEASE_LIST_PATH_TEMPLATE, public),
+        (REGISTRY_PRIVATE_RELEASE_LIST_PATH_TEMPLATE, private),
+    ] {
+        map.insert(
+            path.to_owned(),
+            signed_get(
+                "Fetch diagnostic versioned release catalogue",
+                "VersionedInterfaceListDoc",
+                params,
+            ),
+        );
+        map.insert(
+            format!("{path}.sig"),
+            signed_get(
+                "Fetch diagnostic catalogue signature",
+                "IndexSignatureEnvelope",
+                params,
+            ),
+        );
+    }
+    for (path, params) in [
+        (REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE, public),
+        (REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE, private),
+    ] {
+        map.insert(
+            path.to_owned(),
+            signed_get(
+                "Fetch atomic versioned catalogue and signature",
+                "SignedInterfaceListEnvelope",
+                params,
+            ),
         );
     }
 }
