@@ -322,6 +322,15 @@ pub(crate) async fn open(
                 ))
             })?;
     }
+    if capture && !crate::log_sync::has_replacing_mark(home, &id) {
+        if let Some(author) = crate::database_author::of(home, &id) {
+            if author.birth().is_none() {
+                if let Ok(Some(birth)) = crate::log_sync::persisted_birth(&store).await {
+                    let _ = author.bind_birth_entry(&birth);
+                }
+            }
+        }
+    }
     Ok(Arc::new(Database {
         id,
         store,

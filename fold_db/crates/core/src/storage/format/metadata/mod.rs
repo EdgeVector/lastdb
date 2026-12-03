@@ -154,6 +154,48 @@ impl Metadata {
             })
     }
 
+    /// The persisted clock floor from `LOCAL_AUTHOR_KEY`, used when seeding a
+    /// restored node's author clock after adopting a snapshot.
+    pub(crate) async fn local_author_clock_floor_ms(&self) -> Result<u64, SchemaError> {
+        self.require_replay_scope()?;
+        let state = decode_author(
+            self.store
+                .get(LOCAL_AUTHOR_KEY.as_bytes())
+                .await
+                .map_err(read_err)?
+                .as_deref(),
+        )
+        .map_err(read_err)?;
+        Ok(state
+            .clock_floor_ms
+            .unwrap_or(0)
+            .max(state.progress.applied_through_ms.unwrap_or(0)))
+    }
+
+    /// Take an order value for a non-record log entry (grant, heads, proposal): at
+    /// least `min_order` and wall clock time, without being pulled ahead by a remote
+    /// member's skewed clock, while still flooring `author_clock` so later local
+    /// record writes stay strictly above it.
+    pub(crate) async fn stage_stream_order_ms(
+        &self,
+        writer: &str,
+        min_order: u64,
+    ) -> Result<u64, SchemaError> {
+        let exhausted = || schema_inv("mutation author-clock range exhausted");
+        let wall_ms = crate::platform::clock::unix_nanos() / 1_000_000;
+        let order = wall_ms.max(min_order);
+        if order >= crate::schema::types::author_clock::MAX_ORDERING_MS {
+            return Err(exhausted());
+        }
+        let mut state = self.author_clock(writer).await?.unwrap_or_default();
+        let order_nanos = order.checked_mul(1_000_000).ok_or_else(exhausted)?;
+        if state.physical_nanos < order_nanos {
+            state.physical_nanos = order_nanos;
+            self.stage_author_clock(writer, &state).await?;
+        }
+        Ok(order)
+    }
+
     /// Take one author time from the clock that stamps record writes, as
     /// milliseconds. A captured schema change uses it as its order value, so a
     /// schema put or drop sits above everything this device has written or

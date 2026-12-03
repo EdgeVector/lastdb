@@ -90,8 +90,9 @@ impl DatabaseAuthor {
     }
 
     /// The author of the database `database_id` that this node received, sealing with its
-    /// read key. `owner` is the key the registration names as the signer of the birth. The
-    /// author never signs a record write here, so it needs no birth.
+    /// read key. `owner` is the key the registration names as the signer of the birth. Its
+    /// birth is bound from persisted `cited::birth` when opening an existing store or once
+    /// learned from the relay.
     pub(crate) fn of_received(
         home: &Path,
         node_seed: &[u8; 32],
@@ -204,6 +205,16 @@ impl DatabaseAuthor {
     /// Set the birth a second device of the owner pulled. A birth already set stays.
     pub(crate) fn bind_birth(&self, hash: EntryHash, order: u64) {
         let _ = self.birth.set((hash, order));
+    }
+
+    /// Bind a verified signed birth entry onto this author after checking its owner.
+    pub(crate) fn bind_birth_entry(&self, birth: &SignedEntry) -> Result<(), String> {
+        if birth.header().node_key != self.owner {
+            return Err("the birth of this database does not name its owner".into());
+        }
+        let hash = entry_hash(birth).map_err(|error| error.to_string())?;
+        self.bind_birth(hash, birth.header().lamport);
+        Ok(())
     }
 }
 

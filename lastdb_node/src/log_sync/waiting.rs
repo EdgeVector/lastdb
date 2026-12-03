@@ -103,11 +103,14 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
     }
     if snapshot {
         // Adopt the snapshot, as after any catch-up. Fail closed if adoption fails so an
-        // unadopted or wrong-birth snapshot never opens to live traffic.
+        // unadopted or wrong-birth snapshot never opens to live traffic, and remove the
+        // unadopted store folder so a restart does not treat it as holding a birth.
         if let Err(error) = personal::start_joined(host, &client, database_id, birth).await {
             if let Some(database) = host.databases.evict_held(database_id, error.clone()) {
                 let _ = database.store.shutdown().await;
+                drop(database);
             }
+            personal::abandon_join(host, database_id, &folder);
             return Waited::Failed(error);
         }
     } else if let Some(birth) = birth {
@@ -120,6 +123,9 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
             {
                 let _ = Box::pin(personal::cited::keep_birth(&database.store, &birth)).await;
             }
+        }
+        if let Some(author) = crate::database_author::of(&host.home, database_id) {
+            let _ = author.bind_birth_entry(&birth);
         }
     }
     host.databases.release(database_id);

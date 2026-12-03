@@ -12,6 +12,7 @@
 
 use fold_db::fold_db_core::FoldDB;
 
+use super::chain_error::ChainError;
 use super::chain_grant::{self, now_ms};
 use crate::host::Host;
 
@@ -42,7 +43,15 @@ pub(super) async fn renew_owned(
             database_id,
             grantee,
             String::new(),
-            move |authored_at_ms, _| Ok(newest.renewal(authored_at_ms)),
+            move |authored_at_ms, _| {
+                let body = newest.renewal(authored_at_ms);
+                if body.until_ms <= authored_at_ms {
+                    return Err(ChainError::Invalid(
+                        "grant renewal window has already passed",
+                    ));
+                }
+                Ok(body)
+            },
         ))
         .await;
         if let Err(error) = renewed {

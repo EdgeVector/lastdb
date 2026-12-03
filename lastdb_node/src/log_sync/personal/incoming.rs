@@ -22,21 +22,23 @@
 //! streams are listed again, a bounded number of times, so a grant read in one
 //! pass names the member streams of the next.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::log_sync::stream_reader::StreamReader;
 
 use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use mutation_log::{DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind};
 
-use super::body::{self, Change, RecordFile};
+use super::body::{self, Change};
 use super::verify::{self, Verdict};
-use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
+use super::{apply, cited, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
 
+mod file;
 mod merge;
 mod own;
+use file::invalid_file_reason;
 pub(super) use own::{apply_spooled, reads_behind};
 
 /// What one run applied.
@@ -251,7 +253,12 @@ async fn apply_data(
         apply::at_head(ctx, &cursor.name, next, header, rows).await?;
         return Ok(true);
     }
-    let blob = fetch_file(ctx, client, data, &change, cursor.spooled.as_deref()).await?;
+    let blob = match file::fetch(ctx, client, cursor, header, data, &change).await? {
+        file::FetchedFile::Ready(blob) => blob,
+        file::FetchedFile::InvalidEntry(reason) => {
+            return freeze(ctx, cursor, reason).await.map(|()| false);
+        }
+    };
     let outcome = apply::remote(
         ctx,
         &cursor.name,
@@ -287,67 +294,6 @@ fn clear_orphaned_incoming(ctx: &Ctx<'_>) {
             let _ = disk::remove_private(&entry.path());
         }
     }
-}
-
-fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'static str> {
-    let Change::Record(record) = change else {
-        return None;
-    };
-    let RecordFile::Put(marker) = &record.file else {
-        return None;
-    };
-    if data.file.is_none() {
-        return Some("a record sets a file that its entry does not name");
-    }
-    if marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES {
-        return Some("a record file exceeds the 32 MiB store value limit");
-    }
-    None
-}
-
-/// Fetch the sealed blob of the file a record write sets, into a file.
-async fn fetch_file(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    data: &DataBody,
-    change: &Change,
-    spooled: Option<&Path>,
-) -> Result<Option<PathBuf>, String> {
-    let Change::Record(record) = change else {
-        return Ok(None);
-    };
-    let RecordFile::Put(marker) = &record.file else {
-        return Ok(None);
-    };
-    let file = data
-        .file
-        .as_ref()
-        .ok_or("a record sets a file that its entry does not name")?;
-    let sha256 = file.sha256.to_hex();
-    let dest = ctx
-        .host
-        .home
-        .join(disk_format::layout::LOG_SYNC_DIR)
-        .join(&ctx.database_id)
-        .join(disk_format::layout::LOG_SYNC_INCOMING_DIR)
-        .join(&sha256);
-    if let Some(held) = spooled {
-        // The spool keeps its file for the sender. The apply takes a copy, which it removes.
-        let sealed = std::fs::read(held)
-            .map_err(|error| format!("cannot read the file of a spool entry: {error}"))?;
-        disk::write_private(&dest, &sealed)
-            .map_err(|error| format!("cannot copy the file of a spool entry: {error}"))?;
-        return Ok(Some(dest));
-    }
-    client
-        .blob_get(
-            &ctx.database_id,
-            &sha256,
-            marker.size_bytes + files::ENVELOPE_OVERHEAD,
-            &dest,
-        )
-        .await?;
-    Ok(Some(dest))
 }
 
 /// Mark a stream that carried an entry that is not valid. It is never read again.

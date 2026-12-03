@@ -220,6 +220,7 @@ pub(super) async fn adopt(
     base: &SnapshotBase,
     own: Option<OwnStream>,
 ) -> Result<(), String> {
+    let own_order = own.as_ref().map_or(0, |stream| stream.head.order);
     ctx.runtime
         .adopt_restored_snapshot(own)
         .await
@@ -252,6 +253,12 @@ pub(super) async fn adopt(
             );
         }
     }
+    let floor_ms = restored_clock_floor(ctx, base, own_order).await?;
+    ctx.store
+        .mutation_manager()
+        .seed_restored_author_clock(floor_ms)
+        .await
+        .map_err(|error| format!("the restored store author clock could not be seeded: {error}"))?;
     known::record(
         ctx,
         &Taken {
@@ -267,4 +274,37 @@ pub(super) async fn adopt(
         },
     );
     Ok(())
+}
+
+/// Floor for seeding a restored node's author clock: owner positions, grants, birth,
+/// and this device's own stream head are taken as-is; non-owner member positions are
+/// clamped to wall clock + 5 minutes so a skewed member cannot push a joining member's
+/// clock past its grant window.
+async fn restored_clock_floor(
+    ctx: &Ctx<'_>,
+    base: &SnapshotBase,
+    own_order: u64,
+) -> Result<u64, String> {
+    let through_floor = base
+        .through
+        .iter()
+        .map(|position| {
+            if position.publisher_device().is_some() {
+                position.order
+            } else {
+                super::apply::clamp_member_order(position.order)
+            }
+        })
+        .max()
+        .unwrap_or(0);
+    let grant_floor = super::cited::grant_book(&ctx.store)
+        .await?
+        .grants()
+        .map(|grant| grant.position.lamport)
+        .max()
+        .unwrap_or(0);
+    Ok(through_floor
+        .max(grant_floor)
+        .max(ctx.birth_entry.header().lamport)
+        .max(own_order))
 }

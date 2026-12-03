@@ -64,6 +64,35 @@ pub(super) async fn superseded(
         .map_err(|error| failed("a record of another device could not be checked", &error))
 }
 
+/// Maximum amount by which a remote non-owner member's entry may pull this node's
+/// local author clock ahead of wall clock time (5 minutes).
+pub(super) const MAX_MEMBER_CLOCK_SKEW_MS: u64 = 300_000;
+
+/// Clamp a remote member's ordering timestamp against local wall clock time.
+pub(super) fn clamp_member_order(order_ms: u64) -> u64 {
+    let ceiling = crate::log_sync::chain_grant::now_ms().saturating_add(MAX_MEMBER_CLOCK_SKEW_MS);
+    order_ms.min(ceiling)
+}
+
+/// Ordering timestamp passed to `observe_replay_time`: owner entries are trusted as-is,
+/// while non-owner member entries are clamped to wall clock + 5 minutes.
+pub(super) fn observed_order(ctx: &Ctx<'_>, signer: mutation_log::NodeKey, order_ms: u64) -> u64 {
+    if signer == ctx.owner_key() {
+        order_ms
+    } else {
+        clamp_member_order(order_ms)
+    }
+}
+
+/// Ordering timestamp for a `ReplayStamp`, clamping non-owner member stamps.
+pub(super) fn observed_stamp_order(ctx: &Ctx<'_>, stamp: &ReplayStamp) -> u64 {
+    if stamp.writer_key == ctx.publisher_hex {
+        stamp.ordering_ms
+    } else {
+        clamp_member_order(stamp.ordering_ms)
+    }
+}
+
 /// Advance a stream head and the replay clock for an entry that changes no record: one that is
 /// already superseded, or a shared database entry of another kind. `rows` commit with the head.
 pub(super) async fn at_head(
@@ -74,9 +103,10 @@ pub(super) async fn at_head(
     rows: &[LogRow],
 ) -> Result<(), String> {
     let manager = ctx.store.mutation_manager();
+    let observed = observed_order(ctx, header.node_key, header.lamport);
     manager
         .write_replay_at_head(stream, next, async {
-            manager.observe_replay_time(header.lamport).await?;
+            manager.observe_replay_time(observed).await?;
             stage(ctx, rows).await
         })
         .await
@@ -127,7 +157,8 @@ pub(super) async fn records_at_head(
     manager
         .write_replay_batch_at_head(stream, first_seq, next, async {
             for record in records {
-                apply_record(ctx, &record.stamp, record.mutation, &[]).await?;
+                let by_member = record.stamp.writer_key != ctx.publisher_hex;
+                apply_record(ctx, &record.stamp, record.mutation, &[], by_member).await?;
             }
             Ok(())
         })
@@ -150,6 +181,7 @@ pub(super) async fn remote(
 ) -> Result<ApplyOutcome, String> {
     let manager = ctx.store.mutation_manager();
     let stamp = stamp_of(header);
+    let by_member = header.node_key != ctx.owner_key();
     match change {
         Change::Record(mut record) => {
             if let Some(reason) = prepare(ctx, &mut record, header, blob)? {
@@ -167,7 +199,7 @@ pub(super) async fn remote(
                     .write_replay_at_head(
                         stream,
                         next,
-                        apply_record(ctx, &stamp, record.mutation.clone(), rows),
+                        apply_record(ctx, &stamp, record.mutation.clone(), rows, by_member),
                     )
                     .await
                 {
@@ -180,6 +212,9 @@ pub(super) async fn remote(
                                 .is_schema_blocked(&record.mutation.schema_name)
                                 .unwrap_or(false) => {}
                     Err(error) => {
+                        if let Some(reason) = invalid_record_error(&error, by_member) {
+                            return Ok(ApplyOutcome::InvalidEntry(reason));
+                        }
                         return Err(failed(
                             "a record of another device could not be applied",
                             &error,
@@ -195,6 +230,29 @@ pub(super) async fn remote(
         Change::Schema(schema) => {
             apply_schema::remote_schema(ctx, stream, next, header, *schema).await
         }
+    }
+}
+
+/// Classify a store error from applying a remote record entry: return an invalid-entry
+/// reason when the entry itself is malformed so only the offending stream freezes, and
+/// `None` for local storage, I/O, or transient errors.
+fn invalid_record_error(error: &SchemaError, by_member: bool) -> Option<&'static str> {
+    match error {
+        SchemaError::RecordTooLarge { .. } => {
+            Some("a record write exceeds the store record size limit")
+        }
+        SchemaError::NotFound(_) if by_member => Some("a member wrote to an undeclared schema"),
+        SchemaError::InvalidField(_) if by_member => {
+            Some("a member's record carries an invalid field")
+        }
+        SchemaError::InvalidData(msg)
+            if by_member
+                && (msg.starts_with("the record write is refused:")
+                    || msg.starts_with("a mutation requires a stable id")) =>
+        {
+            Some("a member's record write is invalid")
+        }
+        _ => None,
     }
 }
 
@@ -243,13 +301,15 @@ async fn apply_record(
     stamp: &ReplayStamp,
     mutation: Mutation,
     rows: &[LogRow],
+    by_member: bool,
 ) -> Result<(), SchemaError> {
     let manager = ctx.store.mutation_manager();
     // Raise the author clock past this entry, so a write made here after it is
-    // above it.
-    manager.observe_replay_time(stamp.ordering_ms).await?;
+    // above it. Member entries are clamped to wall clock + 5 minutes.
+    let observed = observed_stamp_order(ctx, stamp);
+    manager.observe_replay_time(observed).await?;
     stage(ctx, rows).await?;
-    if !schema_holds(ctx, &mutation).await? {
+    if !schema_holds(ctx, &mutation, by_member).await? {
         return Ok(());
     }
     manager.merge_replay_record(mutation, stamp).await
@@ -257,7 +317,11 @@ async fn apply_record(
 
 /// True when the schema of a record entry is installed. False when a newer
 /// schema drop removed it, so the entry changes nothing.
-async fn schema_holds(ctx: &Ctx<'_>, mutation: &Mutation) -> Result<bool, SchemaError> {
+async fn schema_holds(
+    ctx: &Ctx<'_>,
+    mutation: &Mutation,
+    by_member: bool,
+) -> Result<bool, SchemaError> {
     if ctx
         .store
         .schema_manager()
@@ -274,6 +338,8 @@ async fn schema_holds(ctx: &Ctx<'_>, mutation: &Mutation) -> Result<bool, Schema
         .await?;
     if dropped {
         Ok(false)
+    } else if by_member {
+        Err(SchemaError::NotFound(mutation.schema_name.clone()))
     } else {
         Err(SchemaError::InvalidData(format!(
             "Schema '{}' not found",

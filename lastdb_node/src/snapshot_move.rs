@@ -86,6 +86,11 @@ pub(crate) fn begin_before_first_open(store: &Path) -> std::io::Result<()> {
     std::fs::File::open(&staged)?.sync_all()
 }
 
+/// True when a snapshot move has been marked as begun and awaits the next store open.
+pub(crate) fn is_moving(store: &Path) -> bool {
+    staging_of(store).join(MOVING).is_file()
+}
+
 /// Before the store at `store` opens: when a move was marked as begun, move the marker,
 /// `disk-run` and `disk-cas` of the installed snapshot into the store's folder. A stop at any
 /// point leaves the mark of the move, and the next call goes on: a piece that is moved is no
