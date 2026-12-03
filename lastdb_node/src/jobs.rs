@@ -161,8 +161,15 @@ pub mod ttl_sweep {
         policy: SchemaRetentionPolicy,
         now: u64,
     ) -> Result<Option<Backlog>, String> {
-        let Some(schema) = host
-            .records()?
+        let store = host.records()?;
+        if store
+            .schema_manager()
+            .is_schema_blocked(schema_name)
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(None);
+        }
+        let Some(schema) = store
             .schema_manager()
             .get_schema_metadata(schema_name)
             .map_err(|e| e.to_string())?

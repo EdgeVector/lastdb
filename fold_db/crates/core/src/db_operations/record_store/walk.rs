@@ -150,7 +150,11 @@ impl RecordStore {
                 if !rows.is_empty() {
                     let keys = rows.into_iter().map(|(k, _)| k).collect();
                     count += self
-                        .in_write_scope(self.format.release_schema_batch(keys, &family))
+                        .in_write_scope(self.format.release_schema_batch(
+                            keys,
+                            &family,
+                            schema.file_required,
+                        ))
                         .await?;
                 }
             }

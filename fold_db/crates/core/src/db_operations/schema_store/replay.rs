@@ -7,7 +7,6 @@ use crate::schema::types::{Schema, SchemaError};
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::SchemaReplayDrop;
 use crate::storage::format::schemas::*;
-use crate::storage::format::SCHEMA_RELEASE_ROWS;
 use lastdb_model::kind_partition::exact_prefix_bounds;
 use std::sync::Arc;
 
@@ -70,9 +69,10 @@ impl SchemaStore {
         &self,
         schema_name: &str,
     ) -> Result<(), SchemaError> {
+        const RETENTION_SWEEP_ROWS: usize = 2_048;
         for kind in Tracking::ALL {
             let (start, end) = exact_prefix_bounds(&kind.prefix(schema_name));
-            let mut walk = RangeWalk::new(start.as_bytes(), end.as_bytes(), SCHEMA_RELEASE_ROWS);
+            let mut walk = RangeWalk::new(start.as_bytes(), end.as_bytes(), RETENTION_SWEEP_ROWS);
             while let Some((start, end, asked)) = walk.request() {
                 let scan = match self
                     .schema_states_store

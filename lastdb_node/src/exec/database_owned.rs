@@ -42,7 +42,9 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         Ok(entry) => {
             // A database this device joins opens once the relay gives its birth. Until then
             // it waits, and the reply names it as any registered database.
-            if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &entry.id).await {
+            if let Waited::Failed(error) =
+                Box::pin(crate::log_sync::open_waiting(host, &entry.id)).await
+            {
                 return error_response(503, &format!("the database did not open: {error}"), ctx);
             }
             crate::log_sync::wake_retry_now();
@@ -129,7 +131,9 @@ pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         .accept(&creating, host, &body.link, &opened, body.name.as_deref())
     {
         Ok(entry) => {
-            if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &entry.id).await {
+            if let Waited::Failed(error) =
+                Box::pin(crate::log_sync::open_waiting(host, &entry.id)).await
+            {
                 tracing::warn!(
                     target: "lastdbd::boot",
                     id = %entry.id,

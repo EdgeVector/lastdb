@@ -184,6 +184,7 @@ impl RecordFormat {
         &self,
         keys: Vec<Vec<u8>>,
         family: &ReleaseFamily,
+        file_required: bool,
     ) -> Result<u64, SchemaError> {
         self.require_scope()?;
         if keys.len() > SCHEMA_RELEASE_ROWS {
@@ -205,7 +206,8 @@ impl RecordFormat {
         }
         let count = batch.deletes.len() as u64;
         self.main.batch_mutate(batch.deletes).await?;
-        Metadata::clear_released_record_replay(&self.runtime, &batch.released).await?;
+        Metadata::clear_released_record_replay(&self.runtime, &batch.released, file_required)
+            .await?;
         if !batch.retired.is_empty() {
             let removals: Vec<String> = batch.retired.into_iter().collect();
             let retired_bytes: Vec<Vec<u8>> =

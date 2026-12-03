@@ -165,7 +165,7 @@ impl MutationManager {
         Ok(stamps)
     }
 
-    /// Write the stamp rows of each captured write of a commit, in the
+    /// Write the stamp rows of each local write of a commit, in the
     /// transaction of the commit.
     pub(in crate::fold_db_core::mutation_manager) async fn stamp_local_records(
         &self,
@@ -175,6 +175,8 @@ impl MutationManager {
     ) -> Result<(), SchemaError> {
         let metadata = self.db_ops.metadata();
         let mut rows = Vec::new();
+        let mut creations = Vec::new();
+        let mut clear_saved = Vec::new();
         for (address, (replay, slots, creation)) in addresses.iter().zip(local_replays) {
             let Some(stamp) = replay else {
                 continue;
@@ -184,19 +186,17 @@ impl MutationManager {
             match creation {
                 LocalCreation::Keeps => {}
                 LocalCreation::Starts(created_by) => {
-                    let row = ReplayCreation {
-                        stamp: stamp.clone(),
-                        created_by: created_by.clone(),
-                    };
-                    metadata
-                        .stage_replay_creation(address.as_str(), Some(&row))
-                        .await?;
+                    creations.push((
+                        address.as_str(),
+                        Some(ReplayCreation {
+                            stamp: stamp.clone(),
+                            created_by: created_by.clone(),
+                        }),
+                    ));
                 }
                 LocalCreation::Ends => {
                     rows.push((target, Some(DELETE_SLOT), stamp));
-                    metadata
-                        .stage_replay_creation(address.as_str(), None)
-                        .await?;
+                    creations.push((address.as_str(), None));
                 }
             }
             if slots.file {
@@ -206,15 +206,15 @@ impl MutationManager {
                 rows.push((target, Some(INLINE_SLOT), stamp));
             }
             if schema.file_required {
-                metadata
-                    .stage_saved_replay_fields(address.as_str(), None)
-                    .await?;
+                clear_saved.push(address.as_str());
             }
         }
-        if rows.is_empty() {
+        if rows.is_empty() && creations.is_empty() && clear_saved.is_empty() {
             return Ok(());
         }
-        metadata.stage_replay_stamps(rows).await
+        metadata
+            .stage_replay_batch(rows, creations, clear_saved)
+            .await
     }
 
     /// Greatest applied schema put or drop stamp in the current replay scope.

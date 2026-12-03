@@ -36,6 +36,10 @@ static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// the relay gives it. A request that joins a database calls it once, and the sync loop calls
 /// it each turn. It does nothing for a database that does not wait.
 pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
+    Box::pin(open_waiting_inner(host, database_id)).await
+}
+
+async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
     let _one = OPENING.lock().await;
     let Some(entry) = host.databases.waiting_entry(database_id) else {
         return match host.databases.get(database_id) {
@@ -46,8 +50,14 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
     let owner = entry.owner_hex(NodeKey::from_bytes(host.keypair.public_key_bytes()));
     let asked = match client_of(host) {
         Ok(client) => {
-            let result =
-                personal::prepare_join(host, &client, database_id, &owner, &entry.folder).await;
+            let result = Box::pin(personal::prepare_join(
+                host,
+                &client,
+                database_id,
+                &owner,
+                &entry.folder,
+            ))
+            .await;
             if let Some(reason) = client.take_upgrade(database_id) {
                 host.databases.still_waits(database_id, reason);
                 return Waited::NeedsUpgrade;
@@ -75,9 +85,9 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
     }
     let folder = entry.folder.clone();
     let installed = if snapshot {
-        host.install_restored(entry).await
+        Box::pin(host.install_restored(entry)).await
     } else {
-        host.install(entry).await
+        Box::pin(host.install(entry)).await
     };
     if let Err(error) = installed {
         tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "a database this node joined did not open");
@@ -92,7 +102,7 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
         // Adopt the snapshot, as after any catch-up. Fail closed if adoption fails so an
         // unadopted or wrong-birth snapshot never opens to live traffic.
         if let Err(error) =
-            personal::start_joined(host, &client, database_id, birth.map(|entry| *entry)).await
+            Box::pin(personal::start_joined(host, &client, database_id, birth)).await
         {
             if let Some(database) = host.databases.evict_held(database_id, error.clone()) {
                 let _ = database.store.shutdown().await;
@@ -101,13 +111,13 @@ pub(crate) async fn open_waiting(host: &Host, database_id: &str) -> Waited {
         }
     } else if let Some(birth) = birth {
         if let Some(database) = host.databases.get(database_id) {
-            if personal::cited::birth(&database.store)
+            if Box::pin(personal::cited::birth(&database.store))
                 .await
                 .ok()
                 .flatten()
                 .is_none()
             {
-                let _ = personal::cited::keep_birth(&database.store, &birth).await;
+                let _ = Box::pin(personal::cited::keep_birth(&database.store, &birth)).await;
             }
         }
     }

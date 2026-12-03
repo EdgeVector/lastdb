@@ -335,24 +335,22 @@ impl Metadata {
     pub(in crate::storage::format) async fn clear_released_record_replay(
         runtime: &Arc<PackRuntime>,
         record_keys: &[String],
+        file_required: bool,
     ) -> Res {
         if record_keys.is_empty() {
             return Ok(());
         }
         let store = runtime.open_store(super::METADATA_NAMESPACE);
         let meta = Self::new(store, Arc::clone(runtime));
-        let mut staged = Vec::with_capacity(record_keys.len() * 6);
+        let slots_per_record = if file_required { 6 } else { 5 };
+        let mut staged = Vec::with_capacity(record_keys.len() * slots_per_record);
         for addr in record_keys {
             let target = ReplayTarget::Record(addr);
-            for slot in [
-                "winner",
-                FILE_SLOT,
-                INLINE_SLOT,
-                SAVED_FIELDS_CTX,
-                DELETE_SLOT,
-                CREATED_CTX,
-            ] {
+            for slot in ["winner", FILE_SLOT, INLINE_SLOT, DELETE_SLOT, CREATED_CTX] {
                 staged.push((target.key(slot), None));
+            }
+            if file_required {
+                staged.push((target.key(SAVED_FIELDS_CTX), None));
             }
         }
         meta.stage(staged).await.map_err(read_err)
