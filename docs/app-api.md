@@ -306,11 +306,13 @@ app" names the two options that replace the key or the credential.
 
 An app published to the registry states the LastDB access it asks for and the
 apps it depends on. The developer writes both in the manifest. `dependencies` is
-required (an empty list when there are none). Publish copies it into the signed
-body with no inference and no default. Self-references and repeats are refused.
+required: an object of app ids to npm-compatible version ranges (`{}` when none).
+Publish copies it into the signed body with no inference or default. Invalid
+ranges and self-references are refused. Historical arrays remain readable as
+presence-only requirements.
 
 ```
-"dependencies": ["contacts"],
+"dependencies": {"contacts": "^1.0.0"},
 "access": { "read": ["notes/Note", "notes/Tag"], "write": ["notes/Note"], "extensions": ["changes"] }
 ```
 
@@ -318,7 +320,7 @@ An app that works on schemas it cannot name in advance writes `"*"` in place of
 the list, for `read`, for `write`, or for both:
 
 ```
-"dependencies": [],
+"dependencies": {},
 "access": { "read": "*", "write": ["notes/Note"], "extensions": ["changes"] }
 ```
 
@@ -404,6 +406,26 @@ API version. `lastdb app publish` sends the running node's `app_api_version`.
 A node reads the lists from `min_supported_app_api_version` through
 `app_api_version` and merges them. Today that range is the single list
 `api/1.json`.
+
+Dependency-aware clients first read the separately signed
+`<channel>/api/<n>/releases.json` catalogue (`list_version: 2`). Its `apps` array
+contains the latest entry per app, and `releases` contains currently eligible
+versions. Each entry retains its publisher signature. Withdrawals remove every
+selectable version in that interface. The client requires a live fetch and
+keeps a separate anti-rollback witness; cached history cannot authorize an
+installation. The legacy `<n>.json` projection contains only publications whose
+dependencies are arrays or absent. New range-bearing publications never enter
+that projection, so a pre-resolver client cannot install them ignoring ranges.
+
+Installation resolves the transitive graph against other installed apps before
+activation. Missing dependencies install first; a satisfying installed release
+stays. A required change to an installed dependency needs interactive approval
+or the exact `--accept-dependency-plan` hash printed by an unattended invocation.
+Instruction consent (`--accept-install`) does not grant that approval. The hash
+binds exact signed sources and installed state. A changed plan needs new consent.
+Upgrades, removals and rollbacks preserve dependent apps' version requirements.
+Failed activation restores executable state and reports any schema/data effects
+that remain; executable recovery is not a database rollback.
 
 `GET /api/version` reports `app_api_version` and `min_supported_app_api_version`
 beside `api_version` and `min_supported_api_version`. Those two existing members

@@ -1,0 +1,272 @@
+//! Prepare exact signed sources, then activate a dependency plan with recovery.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use super::managed::{self, ManagedReceipt};
+use super::managed_manifest::{self, InstallPlan};
+use super::{str_err, Resolution};
+
+pub(crate) struct Prepared {
+    pub row: Resolution,
+    pub inactive: bool,
+    pub prior: Option<ManagedReceipt>,
+    pub instructions: Value,
+    pub consent_needed: bool,
+    stage: PathBuf,
+    version: PathBuf,
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.stage);
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Original {
+    app: String,
+    current: Option<PathBuf>,
+    previous: Option<PathBuf>,
+    commands: Vec<(PathBuf, Option<PathBuf>)>,
+    stage: PathBuf,
+}
+
+pub(crate) fn prepare(
+    row: Resolution,
+    inactive: bool,
+    prior: Option<ManagedReceipt>,
+    accept_publisher: Option<&str>,
+) -> Result<Prepared, String> {
+    super::check_publisher(prior.as_ref(), &row, accept_publisher)?;
+    if !row.trust.starts_with("pinned:") {
+        return Err("managed activation requires the pinned registry key".into());
+    }
+    let root = managed::app_root(&row.entry.app_id)?;
+    fs::create_dir_all(&root).map_err(str_err)?;
+    let stage = root.join(format!("stage-{}", std::process::id()));
+    if stage.exists() {
+        return Err(format!(
+            "retained install staging directory: {}",
+            stage.display()
+        ));
+    }
+    let version = root.join("versions").join(format!(
+        "{}-{}",
+        row.entry.sha,
+        chrono::Utc::now().timestamp_micros()
+    ));
+    let mut prepared = Prepared {
+        row,
+        inactive,
+        prior,
+        instructions: Value::Null,
+        consent_needed: false,
+        stage,
+        version,
+    };
+    let source = prepared.stage.join("source");
+    fs::create_dir_all(&prepared.stage).map_err(str_err)?;
+    managed_manifest::clone_source(&source, &prepared.row.entry)?;
+    let plan = InstallPlan::load(&source, &prepared.row.entry.app_id)?;
+    managed_manifest::validate_sources(&source, &plan)?;
+    let hash = plan.consent_hash()?;
+    prepared.consent_needed = prepared
+        .prior
+        .as_ref()
+        .is_none_or(|prior| prior.consent_hash != hash || prior.inactive != inactive)
+        || fs::read_to_string(root.join("rejected-source"))
+            .is_ok_and(|sha| sha.trim() == prepared.row.entry.sha);
+    prepared.instructions = serde_json::to_value(plan).map_err(str_err)?;
+    Ok(prepared)
+}
+
+pub(crate) fn plan_document(
+    prepared: &[Prepared],
+    selected: &[Resolution],
+    installed: &BTreeMap<String, ManagedReceipt>,
+    roots: &BTreeSet<String>,
+) -> Result<(Value, String), String> {
+    let changes: Vec<_> = prepared
+        .iter()
+        .map(|p| {
+            json!({
+                "app": p.row.entry.app_id,
+                "from": p.prior.as_ref().map(|r| &r.version),
+                "to": p.row.entry.app_version,
+                "sha": p.row.entry.sha,
+                "publisher": p.row.entry.publisher_key,
+                "channel": p.row.entry.channel,
+                "dependency": !roots.contains(&p.row.entry.app_id),
+                "inactive": p.inactive,
+                "listing": p.row.entry,
+                "install": p.instructions,
+            })
+        })
+        .collect();
+    let mut plan = json!({
+        "changes": changes,
+        "selected": selected.iter().map(|r| &r.entry).collect::<Vec<_>>(),
+        "installed": installed,
+    });
+    let bytes = app_identity_crypto::canonicalize(&plan).map_err(str_err)?;
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    plan["plan_hash"] = json!(hash);
+    Ok((plan, hash))
+}
+
+fn journal_path() -> Result<PathBuf, String> {
+    Ok(managed::apps_root()?.join("dependency-transaction.json"))
+}
+
+fn write_journal(originals: &[Original]) -> Result<(), String> {
+    let path = journal_path()?;
+    let tmp = path.with_extension(format!("new-{}", std::process::id()));
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp).map_err(str_err)?;
+    let bytes = serde_json::to_vec(originals).map_err(str_err)?;
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(str_err)?;
+    fs::rename(tmp, path).map_err(str_err)
+}
+
+pub(crate) fn activate_all(
+    prepared: &[Prepared],
+    home: &Path,
+    accept_install: bool,
+) -> Result<Vec<ManagedReceipt>, String> {
+    let originals = snapshot(prepared)?;
+    write_journal(&originals)?;
+    let mut installed = Vec::new();
+    for p in prepared {
+        match activate_one(p, home, accept_install) {
+            Ok(receipt) => installed.push(receipt),
+            Err(error) => {
+                let restored = recover(home);
+                return Err(format!(
+                    "dependency installation failed: {error}; executable recovery: {}; schema, data and service effects of install steps may remain",
+                    restored.map_or_else(|e| format!("incomplete ({e}); retry the command to recover"), |()| "completed".to_owned())
+                ));
+            }
+        }
+    }
+    fs::remove_file(journal_path()?).map_err(str_err)?;
+    for p in prepared {
+        managed::prune(&managed::app_root(&p.row.entry.app_id)?)?;
+    }
+    Ok(installed)
+}
+
+fn snapshot(prepared: &[Prepared]) -> Result<Vec<Original>, String> {
+    let mut originals = Vec::new();
+    let mut commands = BTreeSet::new();
+    for p in prepared {
+        let root = managed::app_root(&p.row.entry.app_id)?;
+        let plan = InstallPlan::load(&p.stage.join("source"), &p.row.entry.app_id)?;
+        let owned = super::command_names::owned_commands(&root, &p.row.entry.app_id)?;
+        super::command_names::ensure_available(
+            &root,
+            &p.row.entry.app_id,
+            &plan,
+            p.row.entry.access.is_some(),
+            &owned,
+        )?;
+        for link in &plan.links {
+            if !commands.insert(link.command.clone()) {
+                return Err(format!(
+                    "two selected apps claim command '{}'",
+                    link.command
+                ));
+            }
+        }
+        originals.push(Original {
+            app: p.row.entry.app_id.clone(),
+            current: fs::read_link(root.join("current")).ok(),
+            previous: fs::read_link(root.join("previous")).ok(),
+            commands: managed_manifest::snapshot(&plan)?,
+            stage: p.stage.clone(),
+        });
+    }
+    Ok(originals)
+}
+
+fn activate_one(p: &Prepared, home: &Path, accept_install: bool) -> Result<ManagedReceipt, String> {
+    let root = managed::app_root(&p.row.entry.app_id)?;
+    let _lock = managed::lock(&root)?;
+    let receipt = managed::stage_version(
+        &p.row,
+        &p.stage,
+        home,
+        p.prior.as_ref(),
+        accept_install,
+        p.inactive,
+    )?;
+    fs::create_dir_all(root.join("versions")).map_err(str_err)?;
+    fs::rename(&p.stage, &p.version).map_err(str_err)?;
+    managed::activate(&root, &p.version, home, &receipt)?;
+    let rejected = root.join("rejected-source");
+    if rejected.exists() {
+        fs::remove_file(rejected).map_err(str_err)?;
+    }
+    Ok(receipt)
+}
+
+/// Called with the app-set lock held, before a new operation reads its state.
+pub(crate) fn recover(home: &Path) -> Result<(), String> {
+    let path = journal_path()?;
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(str_err(e)),
+    };
+    let originals: Vec<Original> = serde_json::from_slice(&bytes).map_err(str_err)?;
+    for original in &originals {
+        restore(original, home)?;
+    }
+    fs::remove_file(path).map_err(str_err)
+}
+
+fn restore(original: &Original, home: &Path) -> Result<(), String> {
+    let root = managed::app_root(&original.app)?;
+    if let Some(target) = &original.current {
+        if !target.starts_with(root.join("versions")) {
+            return Err("recovery target is outside the app version directory".into());
+        }
+        let receipt = managed::receipt(target)?;
+        managed::activate(&root, target, home, &receipt)?;
+    } else {
+        unlink(&root.join("current"))?;
+        super::register_grant::unregister(home, &original.app)?;
+    }
+    managed_manifest::restore(&original.commands)?;
+    if let Some(target) = &original.previous {
+        managed_manifest::flip(&root.join("previous"), target)?;
+    } else {
+        unlink(&root.join("previous"))?;
+    }
+    if original.stage.parent() == Some(root.as_path()) {
+        let _ = fs::remove_dir_all(&original.stage);
+    }
+    Ok(())
+}
+
+fn unlink(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(str_err(e)),
+    }
+}

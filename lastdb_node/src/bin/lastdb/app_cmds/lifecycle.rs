@@ -1,10 +1,9 @@
 //! Installed app status inspection and fleet/per-app upgrade operations.
 
-use super::{parse_catalog_env, print_pretty_json, resolutions, CatalogSource};
+use super::{dependency_install, parse_catalog_env, print_pretty_json, CatalogSource};
 use crate::app_registry_index::{self as registry, managed as host};
 use lastdb_node::profile::endpoints::Environment;
 use serde_json::json;
-use std::collections::HashMap;
 use std::path::Path;
 
 fn installed_app_ids() -> Result<Vec<String>, String> {
@@ -27,38 +26,21 @@ fn installed_app_ids() -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-type CachedLists = HashMap<(String, String), Result<Vec<registry::Resolution>, String>>;
-
 fn upgrade_one(
     home: &Path,
-    (accept_install, polling, accept_publisher): (bool, bool, Option<&str>),
+    consent: dependency_install::Consent<'_>,
+    polling: bool,
     src: &CatalogSource,
-    lists: &mut CachedLists,
     app: &str,
 ) -> Result<Option<serde_json::Value>, String> {
     let root = host::app_root(app)?;
     let cur = host::receipt(&root.join("current"))?;
     let env_override = parse_catalog_env(src.env.as_deref())?;
     let target_env = env_override.unwrap_or_else(Environment::from_env_or_prod);
-    let migrated_private = if src.index.is_none() && cur.index.trim().starts_with("lastsecrets://")
-    {
-        let Some(loc) = registry::private_lists::saved_locator_for_account(
-            target_env,
-            &cur.listing.publisher_account,
-        )?
-        else {
-            let err = format!(
-                "saved private registry index is no longer supported; run 'lastdb app show {app} --save' as the owner to save its private list locator"
-            );
-            if !polling {
-                return Err(err);
-            }
-            return Ok(Some(json!({
-                "app": app, "state": "blocked", "reason": "unsupported_saved_index",
-                "error": err, "installed_release": cur.sha
-            })));
-        };
-        Some(loc)
+    let migrated = if src.index.is_none() && cur.index.trim().starts_with("lastsecrets://") {
+        Some(registry::private_lists::saved_locator_for_account(
+            target_env, &cur.listing.publisher_account,
+        )?.ok_or_else(|| format!("saved private registry index is no longer supported; run 'lastdb app show {app} --save'"))?)
     } else {
         None
     };
@@ -76,25 +58,21 @@ fn upgrade_one(
         host::verify_or_restore(&root, home, &host::receipt(&root.join("current"))?)?;
         return Ok(None);
     }
-    let eff = src
-        .index
-        .as_deref()
-        .or(migrated_private.as_deref())
-        .or_else(|| env_override.is_none().then_some(cur.index.as_str()));
-    let key = eff.unwrap_or_else(|| env_override.map_or("", Environment::as_str));
-    let rows = lists
-        .entry((key.to_owned(), ch.to_owned()))
-        .or_insert_with(|| resolutions(home, ch, eff, env_override, src.trust_key.as_deref()))
-        .as_ref()
-        .map_err(Clone::clone)?;
-    std::fs::write(&stamp, chrono::Utc::now().to_rfc3339()).map_err(|e| e.to_string())?;
-    let Some(row) = rows.iter().find(|r| r.entry.app_id == app) else {
-        return Ok((!polling)
-            .then(|| json!({"app": app, "state": "no_row", "installed_release": cur.sha})));
+    let effective = CatalogSource {
+        env: src.env.clone(),
+        channel: Some(ch.to_owned()),
+        index: src
+            .index
+            .clone()
+            .or(migrated)
+            .or_else(|| env_override.is_none().then(|| cur.index.clone())),
+        trust_key: src.trust_key.clone(),
     };
-    let receipt = host::install(row, home, accept_install, cur.inactive, accept_publisher)?;
-    Ok((!polling || receipt.sha != cur.sha)
-        .then(|| json!({"app": app, "state": "current", "receipt": receipt})))
+    let receipts =
+        dependency_install::install(home, consent, cur.inactive, &[app.to_owned()], &effective)?;
+    std::fs::write(&stamp, chrono::Utc::now().to_rfc3339()).map_err(|e| e.to_string())?;
+    let changed = receipts.iter().any(|r| r.app_id == app && r.sha != cur.sha);
+    Ok((!polling || changed).then(|| json!({"app":app,"state":"current","receipts":receipts})))
 }
 
 /// `--accept-publisher` names one key, so it goes with exactly one app.
@@ -108,7 +86,7 @@ pub(super) fn one_app_for_publisher(accept: Option<&str>, apps: usize) -> Result
 pub(super) fn upgrade_apps(
     home: &Path,
     all: bool,
-    (accept_install, accept_publisher): (bool, Option<&str>),
+    consent: dependency_install::Consent<'_>,
     ids: &[String],
     src: &CatalogSource,
 ) -> Result<(), String> {
@@ -118,24 +96,20 @@ pub(super) fn upgrade_apps(
         ids.to_vec()
     };
     let polling = std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1");
-    if polling && accept_publisher.is_some() {
+    if polling && (consent.publisher.is_some() || consent.dependency_plan.is_some()) {
         return Err("the registry poll never accepts a changed publisher key".into());
     }
-    one_app_for_publisher(accept_publisher, names.len())?;
-    let (mut lists, mut results, mut failed) = (HashMap::new(), Vec::new(), false);
+    one_app_for_publisher(consent.publisher, names.len())?;
+    let (mut results, mut failed) = (Vec::new(), false);
     for app in &names {
-        match upgrade_one(
-            home,
-            (accept_install, polling, accept_publisher),
-            src,
-            &mut lists,
-            app,
-        ) {
+        match upgrade_one(home, consent, polling, src, app) {
             Ok(Some(res)) => results.push(res),
             Ok(None) => {}
             Err(error) => {
                 failed = true;
-                results.push(json!({"app": app, "state": "red", "error": error}));
+                let blocked = error.contains("--accept-dependency-plan")
+                    || error.contains("--accept-install");
+                results.push(json!({"app": app, "state": if blocked { "blocked" } else { "red" }, "error": error}));
             }
         }
     }

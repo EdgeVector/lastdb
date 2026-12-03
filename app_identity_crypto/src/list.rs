@@ -1,6 +1,6 @@
 //! Signed registry interface lists and listing shape checks.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -56,10 +56,18 @@ pub struct ListEntry {
     pub access: Option<Access>,
     /// App ids this listing depends on. Absent on older listings that predate the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependencies: Option<Vec<String>>,
+    pub dependencies: Option<crate::Dependencies>,
 }
 
 impl ListEntry {
+    /// Validated npm requirements. Historical names mean presence, with no minimum version.
+    pub fn dependency_requirements(&self) -> Result<BTreeMap<String, String>, String> {
+        self.dependencies.as_ref().map_or_else(
+            || Ok(BTreeMap::new()),
+            |deps| deps.requirements(&self.app_id),
+        )
+    }
+
     fn signed_fields(&self) -> Value {
         let mut fields = json!({
             "app_id": self.app_id, "channel": self.channel, "app_version": self.app_version,
@@ -99,7 +107,7 @@ impl ListEntry {
 /// The only install input for one channel and app API version.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InterfaceList {
-    /// List grammar version. Only `1` is accepted.
+    /// Grammar version: 1 is the historical latest list; 2 includes versioned releases.
     pub list_version: u32,
     /// The channel this list covers.
     pub channel: String,
@@ -117,6 +125,9 @@ pub struct InterfaceList {
     pub seq: u64,
     /// The listed apps, one entry per app id.
     pub apps: Vec<ListEntry>,
+    /// Currently eligible signed release history, present only in grammar version 2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub releases: Vec<ListEntry>,
 }
 
 impl InterfaceList {
@@ -141,7 +152,7 @@ impl InterfaceList {
     }
 
     fn validate(&self, channel: &str, api_version: u32) -> Result<(), String> {
-        if self.list_version != 1
+        if !matches!(self.list_version, 1 | 2)
             || self.channel != channel
             || self.api_version != api_version
             || api_version == 0
@@ -157,35 +168,78 @@ impl InterfaceList {
         {
             return Err("registry list names an unrecognized environment".into());
         }
-        if self.apps.len() > MAX_LIST_APPS {
+        if self.apps.len() > MAX_LIST_APPS || self.releases.len() > 4096 {
             return Err("registry list exceeds 500 apps".into());
+        }
+        if self.list_version == 1 && !self.releases.is_empty() {
+            return Err("release history requires registry list version 2".into());
         }
         let mut seen = HashSet::new();
         for entry in &self.apps {
-            if entry.channel != channel
-                || entry.api_version != api_version
-                || entry.status != "listed"
-                || !valid_app_id(&entry.app_id)
-                || !seen.insert(&entry.app_id)
-                || !valid_sha(&entry.sha)
-                || !valid_source(&entry.source)
-                || entry.outbox_format_version == Some(0)
-                || entry.publisher_account.is_empty()
-                || entry
-                    .audience
-                    .as_deref()
-                    .is_some_and(|v| v != "public" && v != "private")
-                || entry.access.as_ref().is_some_and(|a| !a.well_formed())
-                || entry
-                    .dependencies
-                    .as_ref()
-                    .is_some_and(|deps| !valid_dependencies(&entry.app_id, deps))
-            {
+            if !seen.insert(&entry.app_id) {
                 return Err("registry list has an invalid or duplicate app entry".into());
             }
-            entry.verify()?;
+            self.validate_entry(entry, channel, api_version)?;
+        }
+        let mut releases = HashSet::new();
+        let mut identities = BTreeMap::new();
+        for entry in self.apps.iter().chain(&self.releases) {
+            if !seen.contains(&entry.app_id) {
+                return Err("release history names an unlisted app".into());
+            }
+            self.validate_entry(entry, channel, api_version)?;
+            if entry
+                .dependencies
+                .as_ref()
+                .is_some_and(crate::Dependencies::is_versioned)
+            {
+                let key = (&entry.app_id, &entry.app_version);
+                let identity = (&entry.source, &entry.sha, &entry.publisher_key);
+                if identities
+                    .insert(key, identity)
+                    .is_some_and(|old| old != identity)
+                {
+                    return Err(
+                        "one app version names different source or publisher identities".into(),
+                    );
+                }
+            }
+        }
+        for entry in &self.releases {
+            if !releases.insert((&entry.app_id, &entry.app_version)) {
+                return Err("registry release history contains duplicate versions".into());
+            }
         }
         Ok(())
+    }
+
+    fn validate_entry(&self, entry: &ListEntry, channel: &str, api: u32) -> Result<(), String> {
+        if entry.channel != channel
+            || entry.api_version != api
+            || entry.status != "listed"
+            || !valid_app_id(&entry.app_id)
+            || !valid_sha(&entry.sha)
+            || !valid_source(&entry.source)
+            || entry.outbox_format_version == Some(0)
+            || entry.publisher_account.is_empty()
+            || entry
+                .audience
+                .as_deref()
+                .is_some_and(|v| v != "public" && v != "private")
+            || entry.access.as_ref().is_some_and(|a| !a.well_formed())
+        {
+            return Err("registry list has an invalid app entry".into());
+        }
+        entry.dependency_requirements()?;
+        if self.list_version == 1
+            && entry
+                .dependencies
+                .as_ref()
+                .is_some_and(crate::Dependencies::is_versioned)
+        {
+            return Err("versioned dependencies require registry list version 2".into());
+        }
+        entry.verify()
     }
 }
 

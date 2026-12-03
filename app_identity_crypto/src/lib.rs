@@ -11,9 +11,11 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 mod access;
+mod dependencies;
 mod list;
 
 pub use access::{Access, SchemaSet, ALL_SCHEMAS, KNOWN_EXTENSIONS};
+pub use dependencies::{npm_satisfies, Dependencies};
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 pub use list::{
     github_repo, interface_list_path, valid_app_id, valid_dependencies, valid_source,

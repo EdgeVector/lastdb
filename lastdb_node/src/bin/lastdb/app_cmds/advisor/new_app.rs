@@ -58,7 +58,7 @@ fn manifest(app_id: &str) -> serde_json::Value {
             "display_name": app_id,
             "description": format!("LastDB app {app_id}.")
         },
-        "dependencies": [],
+        "dependencies": {},
         "access": {
             "read": [schema],
             "write": [schema],

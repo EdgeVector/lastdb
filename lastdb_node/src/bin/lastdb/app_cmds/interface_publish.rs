@@ -316,35 +316,21 @@ pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value,
 }
 
 /// Required manifest `dependencies`: app ids only, no self, no repeats, at most 256.
-fn manifest_dependencies(manifest: &Value, app_id: &str) -> Result<Vec<String>, String> {
+fn manifest_dependencies(
+    manifest: &Value,
+    app_id: &str,
+) -> Result<app_identity_crypto::Dependencies, String> {
     let Some(value) = manifest.get("dependencies") else {
         return Err(
-            "manifest requires dependencies: a list of app ids this app depends on (empty when none)"
+            "manifest requires dependencies: an object mapping app ids to npm version ranges (empty when none)"
                 .into(),
         );
     };
-    let Some(items) = value.as_array() else {
-        return Err("manifest dependencies must be a list of app ids".into());
-    };
-    if items.len() > app_identity_crypto::MAX_DEPENDENCIES {
-        return Err(format!(
-            "manifest dependencies must list at most {} app ids",
-            app_identity_crypto::MAX_DEPENDENCIES
-        ));
-    }
-    let mut deps = Vec::with_capacity(items.len());
-    for item in items {
-        let Some(name) = item.as_str() else {
-            return Err("manifest dependencies entries must be app id strings".into());
-        };
-        deps.push(name.to_owned());
-    }
-    if !app_identity_crypto::valid_dependencies(app_id, &deps) {
-        return Err(
-            "manifest dependencies must be valid app ids with no self-reference and no repeats"
-                .into(),
-        );
-    }
+    let deps: app_identity_crypto::Dependencies =
+        serde_json::from_value(value.clone()).map_err(|_| {
+            "dependencies must map app ids to npm ranges, or be a historical app id list"
+        })?;
+    deps.requirements(app_id)?;
     Ok(deps)
 }
 
