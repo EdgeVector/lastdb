@@ -12,7 +12,7 @@ mod range_profile;
 pub mod typed_key;
 
 pub use declarative_schemas::DeclarativeSchemaDefinition;
-pub use manifest_schema::expand_manifest_schema;
+pub use manifest_schema::{expand_manifest_schema, FIELD_KEY_MARK_PROPS};
 pub use range_profile::{
     compute_field_hash, field_range_profile, key_comparison, PortableSchemaId,
 };

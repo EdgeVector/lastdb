@@ -363,8 +363,7 @@ impl CloudSyncTracker {
 }
 
 pub(crate) fn is_payment_refusal(error: &str) -> bool {
-    if error == crate::cloud::PAYMENT_REQUIRED_MESSAGE
-        || error.contains(crate::cloud::PAYMENT_REQUIRED_MESSAGE)
+    if error.contains(crate::cloud::PAYMENT_REQUIRED_MESSAGE)
         || error.contains("payment.subscription")
     {
         return true;
@@ -372,10 +371,14 @@ pub(crate) fn is_payment_refusal(error: &str) -> bool {
     if !error.contains("HTTP 403") && !error.contains("HTTP 402") {
         return false;
     }
+    let relay_payment = error
+        .find('{')
+        .and_then(|at| serde_json::from_str::<relay_protocol::ErrorAnswer>(&error[at..]).ok())
+        .is_some_and(|answer| answer.code == relay_protocol::ErrorCode::PaymentRequired);
     let body = error
         .split_once(": ")
         .map_or(error.as_bytes(), |(_, text)| text.as_bytes());
-    crate::cloud::is_payment_subscription_error(403, body)
+    relay_payment || crate::cloud::is_payment_subscription_error(403, body)
 }
 
 fn read_home_connection(home: &Path) -> (bool, Option<String>, Option<String>) {

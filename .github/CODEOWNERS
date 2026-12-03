@@ -1,5 +1,11 @@
-# Canonical contract definitions, generated snapshots, CI/lint gates, and SDK contract bindings.
+# Canonical contract definitions, generated snapshots, CI/lint gates, enforcement workflows, and SDK bindings.
+/.github/CODEOWNERS @shiba4life @iceh6
+/.github/workflows/ci-required.yml @shiba4life @iceh6
+/.github/workflows/log-sync-proofs.yml @shiba4life @iceh6
+/.github/workflows/stable-release.yml @shiba4life @iceh6
+/.github/workflows/sdk-release.yml @shiba4life @iceh6
 /contracts/ @shiba4life @iceh6
+/app_identity_crypto/ @shiba4life @iceh6
 /cloud_backup_protocol/ @shiba4life @iceh6
 /scripts/ci/check_contracts.py @shiba4life @iceh6
 /scripts/ci/contracts_lib.py @shiba4life @iceh6
@@ -7,15 +13,20 @@
 /scripts/ci/disk_schema_diff.py @shiba4life @iceh6
 /scripts/ci/installed_app_gate.py @shiba4life @iceh6
 /scripts/ci/lastdb_api_breaking.py @shiba4life @iceh6
+/scripts/ci/openapi_extra_checks.py @shiba4life @iceh6
 /scripts/ci/relay_contract_breaking.py @shiba4life @iceh6
 /scripts/ci/sync_contracts.py @shiba4life @iceh6
 /scripts/lints/api_surface.py @shiba4life @iceh6
 /scripts/lints/app_api_types.py @shiba4life @iceh6
 /scripts/lints/app_client_types.py @shiba4life @iceh6
 /scripts/lints/contracts_purity.py @shiba4life @iceh6
+/scripts/lints/lint-heavy-clippy-workspace-coverage.rb @shiba4life @iceh6
 /scripts/lints/sdk_interface.py @shiba4life @iceh6
 /scripts/lints/source_lints.py @shiba4life @iceh6
 /lastdb_app_sdk/src/apiVersion.generated.ts @shiba4life @iceh6
 /lastdb_app_sdk/src/appApi.generated.ts @shiba4life @iceh6
+/lastdb_app_sdk/src/databases.ts @shiba4life @iceh6
+/lastdb_app_sdk/src/interface.ts @shiba4life @iceh6
 /lastdb_app_client/src/api_version.rs @shiba4life @iceh6
 /lastdb_app_client/src/contract.rs @shiba4life @iceh6
+/lastdb_app_client/src/interface.rs @shiba4life @iceh6

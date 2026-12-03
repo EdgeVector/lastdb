@@ -28,9 +28,15 @@ MANIFEST = "contracts/snapshots/disk-format.manifest.json"
 GENERATED_MARK = "Generated from the disk_format crate"
 BREAKING_ON_ADD_LISTS = frozenset({
     "layout.snapshot_whitelist.required_files",
+    "layout.snapshot_whitelist.excluded_paths",
+    "layout.snapshot_whitelist.pieces",
+    "layout.snapshot_whitelist.run_roots",
     "layout.retired_paths",
     "kv.prefixes.metadata.retired_prefixes",
     "kv.prefixes.records.retired_prefixes",
+    "kv.collections.disk_run",
+    "kv.collections.disk_cas",
+    "kv.collections.disk_run_legacy_cleared",
 })
 
 
@@ -81,6 +87,8 @@ def diff_schemas(base: dict, head: dict, breaking: list[str], additive: list[str
 
 
 def diff_trees(base, head, prefix: str, breaking: list[str], additive: list[str]) -> None:
+    if prefix == "generated_by":
+        return
     if type(base) is not type(head):
         breaking.append(f"{prefix}: type changed ({type(base).__name__} -> {type(head).__name__})")
         return
@@ -96,15 +104,17 @@ def diff_trees(base, head, prefix: str, breaking: list[str], additive: list[str]
             else:
                 diff_trees(base[key], head[key], path, breaking, additive)
     elif isinstance(base, list):
-        removed = [item for item in base if item not in head]
-        added = [item for item in head if item not in base]
-        for item in removed:
-            breaking.append(f"{prefix}: removed item {item!r}")
-        for item in added:
-            if prefix in BREAKING_ON_ADD_LISTS:
-                breaking.append(f"{prefix}: added refusal/required item {item!r}")
-            else:
-                additive.append(f"{prefix}: added item {item!r}")
+        b_keys = {json.dumps(item, sort_keys=True): item for item in base}
+        h_keys = {json.dumps(item, sort_keys=True): item for item in head}
+        for key, item in b_keys.items():
+            if key not in h_keys:
+                breaking.append(f"{prefix}: removed item {item!r}")
+        for key, item in h_keys.items():
+            if key not in b_keys:
+                if prefix in BREAKING_ON_ADD_LISTS:
+                    breaking.append(f"{prefix}: added refusal/required item {item!r}")
+                else:
+                    additive.append(f"{prefix}: added item {item!r}")
     elif base != head:
         breaking.append(f"{prefix}: changed ({base!r} -> {head!r})")
 

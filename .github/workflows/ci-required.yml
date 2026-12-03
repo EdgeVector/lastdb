@@ -154,16 +154,18 @@ jobs:
             -- -D warnings
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
-          cargo clippy --locked -p schema_service_core -p mutation_log -p disk_format
-          -p exemem_cloud_api -p lastdb_api -p relay_protocol --lib
-          -- -D warnings -D clippy::disallowed_methods -D clippy::disallowed_types
-      - name: cargo clippy (canonical contracts with schema feature)
+          cargo clippy --locked -p schema_service_core -p app_identity_crypto -p mutation_log
+          -p disk_format -p exemem_cloud_api -p lastdb_api -p relay_protocol --lib
+          -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
+      - name: cargo clippy (canonical contracts with optional features)
         run: |
           cargo clippy --locked -p disk_format -p exemem_cloud_api -p lastdb_api \
             -p mutation_log -p relay_protocol --features schema --lib --bins \
-            -- -D warnings -D clippy::disallowed_methods -D clippy::disallowed_types
+            -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
+          cargo clippy --locked -p relay_protocol --features presigned --lib \
+            -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p relay_protocol --features schema,presigned --lib --bins \
-            -- -D warnings -D clippy::disallowed_methods -D clippy::disallowed_types
+            -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
 
   diff_file_size:
     name: Changed-file size lint
@@ -351,13 +353,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
           RELAY_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'relay-contract-break-approved') }}
           APP_API_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-app-api-break-approved') }}
           OWNER_API_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-owner-api-break-approved') }}
           DISK_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'disk-format-break-approved') }}
           CLOUD_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'exemem-cloud-api-break-approved') }}
         run: |
+          base="$BASE_SHA"
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && git rev-parse --verify -q HEAD^2 >/dev/null 2>&1; then
+            base="$(git rev-parse HEAD^1)"
+          fi
           flags=()
           if [ "$RELAY_APPROVED" = "true" ]; then flags+=(--relay-break-approved); fi
           if [ "$APP_API_APPROVED" = "true" ]; then flags+=(--app-api-break-approved); fi
@@ -365,7 +371,7 @@ jobs:
           if [ "$DISK_APPROVED" = "true" ]; then flags+=(--disk-format-break-approved); fi
           if [ "$CLOUD_APPROVED" = "true" ]; then flags+=(--cloud-break-approved); fi
           python3 scripts/ci/check_contracts.py \
-            --base "$BASE_SHA" \
+            --base "$base" \
             --generated-dir "$RUNNER_TEMP/contracts" \
             --oasdiff "$RUNNER_TEMP/oasdiff/oasdiff" \
             "${flags[@]}"

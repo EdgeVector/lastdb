@@ -26,6 +26,7 @@ from contracts_lib import (
     run_oasdiff_breaking,
     run_oasdiff_changelog,
 )
+from openapi_extra_checks import diff_unreferenced_schemas
 
 CRATE_SNAPSHOTS = (
     (
@@ -62,10 +63,10 @@ CLOUD_GENERATED_MARK = "Generated from the exemem_cloud_api crate"
 
 def check_orphan_snapshots() -> bool:
     snap_dir = Path("contracts/snapshots")
-    actual = {p.name for p in snap_dir.iterdir() if p.is_file()} if snap_dir.is_dir() else set()
+    actual = {p.name for p in snap_dir.iterdir()} if snap_dir.is_dir() else set()
     orphans = sorted(actual - EXPECTED_SNAPSHOT_FILES)
     if orphans:
-        print(f"::error::Unexpected file(s) in contracts/snapshots/: {', '.join(orphans)}")
+        print(f"::error::Unexpected entry in contracts/snapshots/: {', '.join(orphans)}")
         return False
     return True
 
@@ -145,12 +146,15 @@ def check_cloud_contract(
         err = report if not tool_ok else cl_report
         print(f"::error::exemem cloud API contract: {err}")
         return False, "oasdiff error"
+    extra_breaking, _ = diff_unreferenced_schemas(json.loads(base_text), doc, rollback_safe=False)
+    for item in extra_breaking:
+        print(f"error [contract-extra]: {item}")
     if cl_report:
         print("exemem cloud API contract changelog:")
         print(cl_report)
         with details_file.open("a", encoding="utf-8") as out:
             out.write(f"\n### Exemem Cloud API Changes\n\n```text\n{cl_report}\n```\n")
-    if not flagged:
+    if not flagged and not extra_breaking:
         print("exemem cloud API contract: no breaking changes")
         return True, "changed (compatible)" if cl_report else "unchanged"
     if approved:
@@ -218,6 +222,7 @@ def _resolve_labels(args: argparse.Namespace) -> set[str]:
         pr_number=os.environ.get("PR_NUMBER", ""),
         head_sha=os.environ.get("HEAD_SHA", ""),
         fallback=fallback,
+        base_sha=args.base,
     )
 
 

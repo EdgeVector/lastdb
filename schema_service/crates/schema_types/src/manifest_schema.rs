@@ -16,6 +16,9 @@
 use crate::FieldValueType;
 use serde_json::{Map, Value};
 
+/// Field-object properties that expand into `field_keys` marks on a schema.
+pub const FIELD_KEY_MARK_PROPS: &[&str] = &["alternate_key", "sorted"];
+
 const KNOWN: &[&str] = &[
     "alternate_key",
     "classifications",
@@ -146,9 +149,9 @@ fn read_field(
     copy_present(spec, "declaration", &mut maps.declarations, field);
     copy_present(spec, "hash", &mut maps.hashes, field);
     // The mark of a field: `alternate_key` or `sorted` (see `field_keys`).
-    let mark: Map<String, Value> = ["alternate_key", "sorted"]
-        .into_iter()
-        .filter_map(|prop| Some((prop.to_owned(), spec.get(prop)?.clone())))
+    let mark: Map<String, Value> = FIELD_KEY_MARK_PROPS
+        .iter()
+        .filter_map(|&prop| Some((prop.to_owned(), spec.get(prop)?.clone())))
         .collect();
     if !mark.is_empty() {
         maps.keys.insert(field.to_owned(), Value::Object(mark));

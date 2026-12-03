@@ -236,9 +236,9 @@ fn declares_field_keys(schema: &Value) -> bool {
         .is_some_and(|fields| {
             fields.values().any(|spec| {
                 spec.as_object().is_some_and(|obj| {
-                    obj.get("key")
-                        .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
-                        || obj.get("order").is_some_and(|v| !v.is_null())
+                    schema_types::FIELD_KEY_MARK_PROPS
+                        .iter()
+                        .any(|prop| obj.get(*prop).is_some_and(|v| !v.is_null()))
                 })
             })
         });
