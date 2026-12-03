@@ -267,8 +267,9 @@ jobs:
         run: python3 scripts/ci/installed_app_gate.py --base "$BASE_SHA" --head "$HEAD_SHA"
 
   # Compares cloud_backup_protocol with the fold gitlink on exemem-infra main.
-  # No cloud credentials. The default token is tried first. PROTOCOL_PIN_READ_TOKEN
-  # (fallback GH_PAT) is used when that token cannot see the repository. A missing pin fails closed.
+  # No cloud credentials. Try the default token, PROTOCOL_PIN_READ_TOKEN and
+  # GH_PAT independently; one stale credential must not suppress another.
+  # A missing pin fails closed and reports safe per-credential access statuses.
   protocol_pin:
     name: cloud protocol vs deployed storage
     runs-on: ubuntu-24.04
@@ -283,7 +284,8 @@ jobs:
       - name: Deployed storage must accept this protocol
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_PAT: ${{ secrets.PROTOCOL_PIN_READ_TOKEN || secrets.GH_PAT }}
+          PROTOCOL_PIN_READ_TOKEN: ${{ secrets.PROTOCOL_PIN_READ_TOKEN }}
+          GH_PAT: ${{ secrets.GH_PAT }}
         run: python3 scripts/lints/lint-cloud-protocol-pin.py
 
   # Canonical contracts: regenerate all machine-readable snapshots from `contracts/*`,
