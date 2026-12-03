@@ -137,6 +137,7 @@ function changesBody(options: Api.ChangesRequest): Record<string, unknown> {
   if (options.limit !== undefined) body.limit = options.limit;
   if (options.schemas !== undefined) body.schemas = options.schemas;
   if (options.database !== undefined) body.database = options.database;
+  if (options.refresh !== undefined) body.refresh = options.refresh;
   return body;
 }
 

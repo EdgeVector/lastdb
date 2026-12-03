@@ -15,6 +15,8 @@ pub struct Changes {
     schemas: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     database: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refresh: Option<bool>,
 }
 
 impl Changes {
@@ -43,6 +45,14 @@ impl Changes {
     #[must_use]
     pub fn database(mut self, database: &str) -> Self {
         self.database = Some(database.to_owned());
+        self
+    }
+
+    /// Record foreground demand for a relay refresh in the background.
+    /// The reply still uses the local feed immediately; later polls may reflect new data.
+    #[must_use]
+    pub fn refresh(mut self, refresh: bool) -> Self {
+        self.refresh = Some(refresh);
         self
     }
 }

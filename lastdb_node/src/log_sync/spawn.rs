@@ -156,7 +156,10 @@ async fn run_turn_and_pause(
 ) {
     match wake::consume_wake(&host.home) {
         wake::Wake::Explicit => retries.clear_timers(),
-        wake::Wake::Work(databases) => retries.wake_polls(&databases),
+        wake::Wake::Databases { work, reset } => {
+            retries.wake_polls(&work);
+            retries.reset_databases(&reset);
+        }
         wake::Wake::None => {}
     }
     if cached.as_ref().is_some_and(|(url, _)| url != base) {
@@ -216,8 +219,10 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
         }
         match turn {
             Ok(outcome) => {
+                // Keep reads arriving after this sample eligible to pull the deadline forward.
+                let checked_at = Instant::now();
                 let active_now =
-                    outcome.received || one.was_pending || one.database.read_active(Instant::now());
+                    outcome.received || one.was_pending || one.database.read_active(checked_at);
                 let wait = if one.ready(host) {
                     Some(Duration::ZERO)
                 } else if fast_proof {
@@ -228,7 +233,7 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
                 let renewal_after = outcome.renewal_at_ms.map(|due| {
                     Duration::from_millis(due.saturating_sub(super::chain_grant::now_ms()))
                 });
-                retries.poll_after(id, wait, renewal_after);
+                retries.poll_after(id, checked_at, wait, renewal_after);
                 host.cloud_sync.record_turn(id, None);
             }
             Err(err) => {

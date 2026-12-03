@@ -280,9 +280,12 @@ addresses the default database.
   `file` and `inline_file` are `{ path, name?, media_type? }`, a path on disk. On `replace`,
   JSON `null` clears the record's file or inline file. Omitting it keeps it. Every
   mutation in one list names the same database.
-- `changes({ after?, limit?, schemas?, database? })` posts that object to
+- `changes({ after?, limit?, schemas?, database?, refresh? })` posts that object to
   `POST /v1/x/changes` and returns `{ id, head, through, gap, changes }`.
-  Omit `after` and the read starts at 0.
+  Omit `after` and the read starts at 0. Set `refresh: true` to record
+  foreground demand for a background relay refresh. The reply still uses the
+  local feed immediately; later polls may reflect new data. Omit it for a
+  passive read.
 - `databases(body, timeoutMs?)` posts one action to `POST /v1/x/databases`.
   The reply type follows `body.action`. The body is the owner route's JSON.
 

@@ -177,7 +177,7 @@ and asks for everything newer.
 
 ```
 POST /v1/x/changes
-{ "after": 1200, "limit": 500, "schemas": ["brain/Design"] }
+{ "after": 1200, "limit": 500, "schemas": ["brain/Design"], "refresh": true }
 
 200
 { "id": "9f3c…", "head": 1234, "through": 1210, "gap": false,
@@ -188,6 +188,10 @@ POST /v1/x/changes
 - `after` is the last number the app handled. Omit it and the read starts at 0. The node keeps the newest 250000 entries. When the head is past that window, `after` 0 makes `gap` true and the reply has no entries.
 - `limit` is at most 500. Zero reads `head` only.
 - `schemas` is optional. Without it the read returns every schema.
+- `refresh` is optional. Set it to `true` to record foreground demand for a
+  relay refresh in the background. The reply still uses the local feed
+  immediately; later polls may reflect new data. Omit it or send `false` for
+  a passive read.
 - An entry holds no record values. The app reads the changed records through `/v1/read`.
 - The app saves `through` as its new position. When `id` differs from the one it
   saved, or `gap` is true, it rebuilds from key pages.

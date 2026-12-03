@@ -28,8 +28,14 @@ const READ: u8 = 1;
 const WORK: u8 = 2;
 const EXPLICIT: u8 = 4;
 static PENDING: AtomicU8 = AtomicU8::new(0);
-static DATABASES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+static DATABASES: LazyLock<Mutex<DatabaseWakes>> = LazyLock::new(Mutex::default);
 static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
+
+#[derive(Default)]
+struct DatabaseWakes {
+    work: HashSet<String>,
+    reset: HashSet<String>,
+}
 
 fn signal(reason: u8) {
     if PENDING.fetch_or(reason, Ordering::AcqRel) & reason == 0 {
@@ -42,6 +48,7 @@ pub(crate) fn wake_loop(database_id: &str) {
     DATABASES
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
+        .work
         .insert(database_id.to_owned());
     signal(WORK);
 }
@@ -50,10 +57,20 @@ pub(crate) fn wake_for_read() {
     signal(READ);
 }
 
-/// Ask the sync loop to run now and drop timed retry backoffs (used on explicit user/admin
-/// wakes, grant changes, and newly opened/joined databases).
+/// Ask the sync loop to run now and drop every timed retry backoff for an explicit user/admin
+/// wake or a newly opened/joined database.
 pub(crate) fn wake_retry_now() {
     signal(EXPLICIT);
+}
+
+/// Ask the sync loop to run this database now and drop only its retry backoff.
+pub(crate) fn wake_retry_database(database_id: &str) {
+    DATABASES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .reset
+        .insert(database_id.to_owned());
+    signal(WORK);
 }
 
 /// Ask the sync loop of the daemon that serves `home` to run a turn, from another process.
@@ -64,20 +81,24 @@ pub fn request_wake(home: &Path) {
 
 pub(super) enum Wake {
     None,
-    Work(HashSet<String>),
+    Databases {
+        work: HashSet<String>,
+        reset: HashSet<String>,
+    },
     Explicit,
 }
 
-/// Take every pending wake. Only explicit wakes may clear error backoff deadlines.
+/// Take every pending wake. Only explicit and scoped retry wakes clear error backoffs.
 pub(super) fn consume_wake(home: &Path) -> Wake {
     let reasons = PENDING.swap(0, Ordering::AcqRel);
-    let work = (reasons & WORK != 0)
-        .then(|| std::mem::take(&mut *DATABASES.lock().unwrap_or_else(PoisonError::into_inner)));
+    let DatabaseWakes { work, reset } = (reasons & WORK != 0)
+        .then(|| std::mem::take(&mut *DATABASES.lock().unwrap_or_else(PoisonError::into_inner)))
+        .unwrap_or_default();
     let marked = std::fs::remove_file(wake_path(home)).is_ok();
     if reasons & EXPLICIT != 0 || marked {
         Wake::Explicit
-    } else if let Some(work) = work {
-        Wake::Work(work)
+    } else if !work.is_empty() || !reset.is_empty() {
+        Wake::Databases { work, reset }
     } else {
         Wake::None
     }

@@ -54,7 +54,7 @@ impl Retries {
                 };
                 // A read since this check can wake its database even if another
                 // database kept the loop busy longer than the activity window.
-                if database.last_read().is_some_and(|at| at > poll.checked_at) {
+                if database.last_read().is_some_and(|at| at >= poll.checked_at) {
                     poll.at = poll.at.min(poll.checked_at + READ_ACTIVITY_WINDOW);
                 }
                 return true;
@@ -75,6 +75,7 @@ impl Retries {
     pub(super) fn poll_after(
         &mut self,
         id: &str,
+        checked_at: Instant,
         active_wait: Option<Duration>,
         renewal_after: Option<Duration>,
     ) {
@@ -90,7 +91,6 @@ impl Retries {
             (wait, Some(wait))
         };
         let wait = renewal_after.map_or(wait, |renewal| wait.min(renewal));
-        let checked_at = Instant::now();
         self.blocked.insert(
             id.to_owned(),
             Until::Poll(Poll {
@@ -108,6 +108,16 @@ impl Retries {
             if let Some(Until::Poll(poll)) = self.blocked.get_mut(id) {
                 poll.at = now;
                 poll.quiet_wait = None;
+            }
+        }
+    }
+
+    /// A new entry can make this database's previous refusal irrelevant.
+    pub(super) fn reset_databases(&mut self, databases: &HashSet<String>) {
+        for id in databases {
+            if !matches!(self.blocked.get(id), Some(Until::Upgrade)) {
+                self.blocked.remove(id);
+                self.streaks.remove(id);
             }
         }
     }
