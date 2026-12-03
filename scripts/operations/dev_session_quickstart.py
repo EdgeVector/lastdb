@@ -163,13 +163,16 @@ def proof(directory, catalog):
             run(source, "lastdb", "dev", "down", "--delete")
 
 
-def configure_catalog(environments, key_file):
-    """Pin an ephemeral public key in the CI-only build's registry configuration."""
+def configure_catalog(environments, key_file, default_index):
+    """Pin a local default catalog and its ephemeral key in the CI-only build."""
+    default_index = default_index.resolve()
+    default_index.mkdir(mode=0o700)
     catalog = Ed25519PrivateKey.generate()
     with os.fdopen(os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
         stream.write(catalog.private_bytes_raw())
     config = json.loads(environments.read_text())
     config["environments"]["prod"]["registry_list_key"] = encode(catalog.public_key().public_bytes_raw())
+    config["environments"]["prod"]["registry_index"] = str(default_index)
     environments.write_text(json.dumps(config, indent=2) + "\n")
 
 
@@ -178,12 +181,15 @@ def main():
         raise SystemExit("Run the developer quickstart operation in GitHub Actions.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog-key", type=Path, required=True)
+    parser.add_argument("--default-index", type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--configure", type=Path, metavar="ENVIRONMENTS")
     mode.add_argument("--cli", type=Path)
     args = parser.parse_args()
     if args.configure:
-        configure_catalog(args.configure, args.catalog_key)
+        if args.default_index is None:
+            parser.error("--configure requires --default-index")
+        configure_catalog(args.configure, args.catalog_key, args.default_index)
         return
     cli = args.cli.resolve(strict=True)
     catalog = Ed25519PrivateKey.from_private_bytes(args.catalog_key.read_bytes())
