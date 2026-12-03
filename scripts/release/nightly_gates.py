@@ -51,6 +51,10 @@ def classify_gate(check, run):
     succeeded and reported no check). A newer check run of the same name replaces an older one, so a
     rerun that succeeds replaces the cancelled attempt, and a rerun that is still running is awaited.
     """
+    # A rerun keeps its workflow run identity but creates fresh jobs and checks.  Until
+    # that rerun completes, an earlier failed check must not make the release give up.
+    if run is not None and run.get("status") != "completed":
+        return {"state": "running", "conclusion": run.get("status"), "url": run.get("html_url")}
     if check is not None:
         if check.get("status") != "completed":
             return {"state": "running", "conclusion": check.get("status"), "url": check.get("html_url")}
@@ -69,8 +73,9 @@ def classify_gate(check, run):
 def classify_gates(source):
     """Classify every gate at one exact source from its check runs and workflow runs."""
     latest = _latest_checks(source)
-    runs = {} if all(name in latest and latest[name].get("status") == "completed"
-                     and latest[name].get("conclusion") == "success" for name in CHECKS) else _workflow_runs(source)
+    # Check runs alone cannot identify an active rerun: GitHub leaves the previous
+    # completed check visible until the rerun creates its replacement.
+    runs = _workflow_runs(source)
     return {name: classify_gate(latest.get(name), runs.get(GATE_WORKFLOWS[name])) for name in CHECKS}
 
 
