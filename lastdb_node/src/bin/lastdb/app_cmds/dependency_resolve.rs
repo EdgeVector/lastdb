@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::app_registry_index::{managed::ManagedReceipt, ListEntry, Resolution};
 use app_identity_crypto::DependencyRequirements;
 
+#[path = "dependency_search.rs"]
+mod search;
+
 type Selected = BTreeMap<String, Resolution>;
 type Requirements = BTreeMap<String, Vec<(String, String)>>;
 
@@ -36,6 +39,9 @@ pub(super) fn resolve(
                             && row.entry.source == r.listing.source
                             && row.entry.publisher_key == r.publisher
                             && row.entry.channel == r.channel
+                            && row.entry.access == r.listing.access
+                            && row.entry.dependency_requirements().ok()
+                                == r.listing.dependency_requirements().ok()
                     })
                 })
                 .cloned()
@@ -61,15 +67,7 @@ pub(super) fn resolve(
         }
         selected.insert(app.clone(), row.clone());
     }
-    let mut attempts = 0;
-    let solved = search(
-        selected,
-        &candidates,
-        installed,
-        &roots,
-        channel,
-        &mut attempts,
-    )?;
+    let solved = search::resolve(selected, &candidates, installed, &roots, channel)?;
     let mut ordered = Vec::new();
     let mut done = BTreeSet::new();
     let mut stack = Vec::new();
@@ -92,7 +90,7 @@ fn version(entry: &ListEntry) -> Option<semver::Version> {
     semver::Version::parse(&entry.app_version).ok()
 }
 
-fn requirements(selected: &Selected, roots: &BTreeSet<String>) -> Result<Requirements, String> {
+fn reachable(selected: &Selected, roots: &BTreeSet<String>) -> Result<BTreeSet<String>, String> {
     let mut reachable = roots.clone();
     let mut pending: Vec<_> = roots.iter().cloned().collect();
     while let Some(app) = pending.pop() {
@@ -104,6 +102,11 @@ fn requirements(selected: &Selected, roots: &BTreeSet<String>) -> Result<Require
             }
         }
     }
+    Ok(reachable)
+}
+
+fn requirements(selected: &Selected, roots: &BTreeSet<String>) -> Result<Requirements, String> {
+    let reachable = reachable(selected, roots)?;
     let mut requirements = Requirements::new();
     for (app, row) in selected {
         for (dependency, range) in row.entry.dependency_requirements()? {
@@ -125,81 +128,6 @@ fn matches(entry: &ListEntry, requirements: &[(String, String)]) -> Result<bool,
         }
     }
     Ok(true)
-}
-
-fn search(
-    selected: Selected,
-    candidates: &BTreeMap<String, Vec<Resolution>>,
-    installed: &BTreeMap<String, ManagedReceipt>,
-    roots: &BTreeSet<String>,
-    channel: &str,
-    attempts: &mut usize,
-) -> Result<Selected, String> {
-    *attempts += 1;
-    if *attempts > 4096 {
-        return Err(
-            "dependency resolution exceeded 4096 choices; narrow the declared version ranges"
-                .into(),
-        );
-    }
-    let requirements = requirements(&selected, roots)?;
-    let mut unsatisfied = None;
-    for (app, constraints) in &requirements {
-        let eligible = selected.get(app).is_some_and(|row| {
-            candidates.get(app).is_some_and(|rows| {
-                rows.iter().any(|available| {
-                    available.entry.sha == row.entry.sha
-                        && available.entry.app_version == row.entry.app_version
-                        && available.entry.source == row.entry.source
-                        && available.entry.publisher_key == row.entry.publisher_key
-                        && available.entry.channel == row.entry.channel
-                })
-            })
-        });
-        if !eligible
-            || selected
-                .get(app)
-                .is_none_or(|row| !matches(&row.entry, constraints).unwrap_or(false))
-        {
-            unsatisfied = Some((app, constraints));
-            break;
-        }
-    }
-    let Some((app, constraints)) = unsatisfied else {
-        return Ok(selected);
-    };
-    let conflict = || {
-        let reasons = constraints
-            .iter()
-            .map(|(parent, range)| format!("{parent} requires {app} {range}"))
-            .collect::<Vec<_>>()
-            .join("; ");
-        format!(
-            "no compatible dependency solution: {reasons}; no eligible release preserves the installed channel, publisher and version floor"
-        )
-    };
-    if roots.contains(app) {
-        return Err(conflict());
-    }
-    let options: &[Resolution] = candidates.get(app).map_or(&[], Vec::as_slice);
-    let mut last_error = conflict();
-    for row in options {
-        if !matches(&row.entry, constraints)? || !permitted(row, installed.get(app), channel) {
-            continue;
-        }
-        if selected.get(app).is_some_and(|r| {
-            r.entry.sha == row.entry.sha && r.entry.api_version == row.entry.api_version
-        }) {
-            continue;
-        }
-        let mut next = selected.clone();
-        next.insert(app.clone(), row.clone());
-        match search(next, candidates, installed, roots, channel, attempts) {
-            Ok(solution) => return Ok(solution),
-            Err(error) => last_error = error,
-        }
-    }
-    Err(last_error)
 }
 
 fn permitted(row: &Resolution, installed: Option<&ManagedReceipt>, channel: &str) -> bool {

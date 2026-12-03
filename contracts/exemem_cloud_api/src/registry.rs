@@ -214,6 +214,7 @@ pub struct OwnerAppResponse {
 /// One publisher-signed release, parameterized by the dependency wire grammar.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "RegistryReleaseEntry_{D}"))]
 #[serde(bound(deserialize = "D: Deserialize<'de>"))]
 pub struct RegistryReleaseEntry<D> {
     pub app_id: String,
@@ -251,6 +252,7 @@ pub type VersionedInterfaceListEntry = RegistryReleaseEntry<Dependencies>;
 /// and `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "RegistryListDoc_{E}"))]
 #[serde(bound(deserialize = "E: Deserialize<'de>"))]
 pub struct RegistryListDoc<E> {
     pub list_version: u32,

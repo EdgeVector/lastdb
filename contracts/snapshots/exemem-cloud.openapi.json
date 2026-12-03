@@ -121,6 +121,25 @@
         },
         "type": "object"
       },
+      "Dependencies": {
+        "anyOf": [
+          {
+            "description": "Historical app ids without version requirements.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "App ids mapped to npm-compatible version ranges.",
+            "type": "object"
+          }
+        ],
+        "description": "Dependency declaration, retaining the exact historical signature shape."
+      },
       "DeveloperKeyCreateResponse": {
         "description": "2xx response body for `POST /api/developer/api-keys`.",
         "properties": {
@@ -315,6 +334,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/InterfaceListEntry"
+            },
+            "type": "array"
+          },
           "seq": {
             "format": "uint64",
             "minimum": 0,
@@ -332,7 +357,7 @@
         "type": "object"
       },
       "InterfaceListEntry": {
-        "description": "One publisher-signed entry inside [`InterfaceListDoc`].",
+        "description": "One publisher-signed release, parameterized by the dependency wire grammar.",
         "properties": {
           "access": {
             "anyOf": [
@@ -365,6 +390,21 @@
             "type": "string"
           },
           "dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "indexer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "indexers": {
             "items": {
               "type": "string"
             },
@@ -669,15 +709,27 @@
             "type": "string"
           },
           "dependencies": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
+            "$ref": "#/components/schemas/Dependencies",
+            "default": []
           },
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "indexer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "indexers": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -871,6 +923,172 @@
         ],
         "type": "object"
       },
+      "RegistryListDoc2": {
+        "description": "Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`\nand `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.",
+        "properties": {
+          "api_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/RegistryReleaseEntry2"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "list_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/RegistryReleaseEntry2"
+            },
+            "type": "array"
+          },
+          "seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "list_version",
+          "channel",
+          "api_version",
+          "generated_at",
+          "seq",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "RegistryReleaseEntry2": {
+        "description": "One publisher-signed release, parameterized by the dependency wire grammar.",
+        "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InterfaceAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Dependencies"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "indexer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "indexers": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "outbox_format_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "publisher_account": {
+            "type": "string"
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "channel",
+          "app_version",
+          "source",
+          "sha",
+          "api_version",
+          "lastdb_build",
+          "publisher_account",
+          "publisher_key",
+          "publisher_sig",
+          "status",
+          "published_at"
+        ],
+        "type": "object"
+      },
       "Release": {
         "additionalProperties": false,
         "description": "One candidate or withdrawn LastDB node release inside [`NodeList`].",
@@ -953,6 +1171,24 @@
         "required": [
           "percent",
           "started_at"
+        ],
+        "type": "object"
+      },
+      "SignedInterfaceListEnvelope": {
+        "additionalProperties": false,
+        "description": "Atomic signed catalogue object; payload is base64 of exact list bytes.",
+        "properties": {
+          "payload": {
+            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`].",
+            "type": "string"
+          },
+          "signature": {
+            "$ref": "#/components/schemas/IndexSignatureEnvelope"
+          }
+        },
+        "required": [
+          "payload",
+          "signature"
         ],
         "type": "object"
       },
@@ -1576,6 +1812,162 @@
         "summary": "Fetch Ed25519 signature envelope for private app interface list"
       }
     },
+    "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.json": {
+      "get": {
+        "parameters": [
+          {
+            "description": "32-character lowercase hex owner private list prefix",
+            "in": "path",
+            "name": "prefix",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionedInterfaceListDoc"
+                }
+              }
+            },
+            "description": "Fetch diagnostic versioned release catalogue"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch diagnostic versioned release catalogue"
+      }
+    },
+    "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.json.sig": {
+      "get": {
+        "parameters": [
+          {
+            "description": "32-character lowercase hex owner private list prefix",
+            "in": "path",
+            "name": "prefix",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
+                }
+              }
+            },
+            "description": "Fetch diagnostic catalogue signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch diagnostic catalogue signature"
+      }
+    },
+    "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.signed.json": {
+      "get": {
+        "parameters": [
+          {
+            "description": "32-character lowercase hex owner private list prefix",
+            "in": "path",
+            "name": "prefix",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic versioned catalogue and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic versioned catalogue and signature"
+      }
+    },
     "/v1/lists/{channel}/api/{api_version}.json": {
       "get": {
         "parameters": [
@@ -1660,6 +2052,135 @@
           }
         },
         "summary": "Fetch Ed25519 signature envelope for public app interface list"
+      }
+    },
+    "/v1/lists/{channel}/api/{api_version}/releases.json": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionedInterfaceListDoc"
+                }
+              }
+            },
+            "description": "Fetch diagnostic versioned release catalogue"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch diagnostic versioned release catalogue"
+      }
+    },
+    "/v1/lists/{channel}/api/{api_version}/releases.json.sig": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
+                }
+              }
+            },
+            "description": "Fetch diagnostic catalogue signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch diagnostic catalogue signature"
+      }
+    },
+    "/v1/lists/{channel}/api/{api_version}/releases.signed.json": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic versioned catalogue and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic versioned catalogue and signature"
       }
     },
     "/v1/node/{channel}/{target}.json": {

@@ -1030,7 +1030,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/operations/dev_org_session.py dev "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Follow the developer guide and install the signed local listing
+      - name: Build the CLI with the ephemeral local catalog key pinned
+        id: local_catalog_build
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/quickstart-venv"
@@ -1041,14 +1042,36 @@ jobs:
           config=lastdb_node/environments.json
           backup="$RUNNER_TEMP/quickstart-original-environments.json"
           cp "$config" "$backup"
-          trap 'cp "$backup" "$config"; rm -f "$key"' EXIT
+          trap 'cp "$backup" "$config"' EXIT
           # Rebuild a CI-only CLI and daemon with this local catalog key pinned.
           # Managed installs still run the production-style trust and signature checks.
           "$python" "$proof" --catalog-key "$key" --configure "$config"
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           cp "$backup" "$config"
-          "$python" "$proof" --catalog-key "$key" --cli "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
-          "$python" scripts/operations/app_dependencies_install.py --catalog-key "$key" --cli "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Follow the developer guide and install the signed local listing
+        if: ${{ steps.local_catalog_build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/quickstart-venv/bin/python" scripts/operations/dev_session_quickstart.py \
+            --catalog-key "$RUNNER_TEMP/quickstart-index-key" --cli "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Resolve signed app dependency plans with the real CLI
+        if: ${{ always() && steps.local_catalog_build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/quickstart-venv/bin/python" scripts/operations/app_dependencies_install.py \
+            --catalog-key "$RUNNER_TEMP/quickstart-index-key" --cli "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Restore registry configuration and delete the ephemeral catalog key
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          config=lastdb_node/environments.json
+          backup="$RUNNER_TEMP/quickstart-original-environments.json"
+          if [[ -f "$backup" ]]; then
+            cp "$backup" "$config"
+            cmp "$backup" "$config"
+          fi
+          rm -f "$RUNNER_TEMP/quickstart-index-key"
+          test ! -e "$RUNNER_TEMP/quickstart-index-key"
 
   complete:
     # The merge gate. Ruleset `log-sync-proofs-required` on main requires a check of this name.

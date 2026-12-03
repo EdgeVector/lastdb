@@ -269,6 +269,36 @@ def refusals_and_recovery(operation):
     print("Conflicts, cycles and the background updater changed no active apps; removal and rollback preserved reverse constraints; failed activation recovered working commands and receipts.")
 
 
+def upgrade_dependency_parent(operation):
+    op = operation
+    parent, child, root = "dependency-parent", "dependency-child", "dependency-new-root"
+    op.release(child, "1.0.0")
+    op.release(parent, "1.0.0", {child: "^1.0.0"})
+    op.catalog_entries()
+    op.install(parent, "--accept-install")
+    op.run_app(parent, "1.0.0")
+    op.run_app(child, "1.0.0")
+    before = op.snapshot()
+    op.release(child, "2.0.0")
+    op.release(parent, "2.0.0", {child: "^2.0.0"})
+    op.release(root, "1.0.0", {parent: ">=1.0.0", child: "^2.0.0"})
+    op.catalog_entries()
+    # Parent 1 already satisfies >=1, but its child range conflicts with the
+    # requested root. Resolve through Parent 2 instead of a false conflict.
+    pending = op.install(root, "--accept-install", succeeds=False)
+    document = json.loads(pending.stdout)
+    require(document["state"] == "needs_dependency_approval", "parent upgrades did not require approval")
+    changes = {row["app"]: row for row in document["plan"]["changes"]}
+    require(all(changes[app]["to"] == "2.0.0" and changes[app]["dependency"] for app in (parent, child)),
+            "the plan did not select the compatible parent and child upgrades")
+    op.unchanged(before, "parent backtracking changed an unapproved dependency plan")
+    op.install(root, "--accept-install", "--accept-dependency-plan", document["accept_dependency_plan"])
+    op.run_app(parent, "2.0.0")
+    op.run_app(child, "2.0.0")
+    op.run_app(root, "1.0.0")
+    print("The resolver upgraded an already-range-compatible parent to satisfy the full child graph, proposed both dependency upgrades and activated them only after exact plan approval.")
+
+
 def main():
     require(os.environ.get("GITHUB_ACTIONS") == "true", "Run this dependency operation in GitHub Actions.")
     parser = argparse.ArgumentParser(description=__doc__)
@@ -280,7 +310,9 @@ def main():
     # macOS needs space for the socket's atomic .tmp sibling, inside the
     # HOME-based dev session path. Keep both the root and scenario names short.
     with tempfile.TemporaryDirectory(prefix="d-", dir="/tmp") as temporary:
-        for name, actions in (("f", (fresh_install,)), ("u", (approval, refusals_and_recovery))):
+        scenarios = (("f", (fresh_install,)), ("u", (approval, refusals_and_recovery)),
+                     ("p", (upgrade_dependency_parent,)))
+        for name, actions in scenarios:
             root = Path(temporary) / name
             root.mkdir()
             operation = Operation(root, cli, catalog)
