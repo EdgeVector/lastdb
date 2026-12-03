@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde_json::Value;
 
-use crate::{dto_home, dto_ops, dto_store, dto_sync};
+use crate::{dto_home, dto_ops, dto_store, dto_store_replay, dto_sync};
 
 /// Root container referencing every canonical on-disk JSON DTO so a single
 /// `schemars::schema_for!` run emits all named schemas under `$defs`.
@@ -39,7 +39,7 @@ struct DiskFormatSchemas {
     private_lists_file: dto_home::PrivateListsFile,
     managed_app_receipt_file: dto_home::ManagedAppReceiptFile,
 
-    // Store KV row schemas (`dto_store`)
+    // Store KV row schemas (`dto_store` + `dto_store_replay`)
     stored_record_row: dto_store::StoredRecordRow,
     inline_file_row: dto_store::InlineFileRow,
     applied_delete_row: dto_store::AppliedDeleteRow,
@@ -53,6 +53,15 @@ struct DiskFormatSchemas {
     local_author_row: dto_store::LocalAuthorRow,
     replay_stream_head_row: dto_store::ReplayStreamHeadRow,
     schema_retention_policy_row: dto_store::SchemaRetentionPolicyRow,
+    replay_stamp_row: dto_store_replay::ReplayStampRow,
+    replay_creation_row: dto_store_replay::ReplayCreationRow,
+    saved_replay_fields_row: dto_store_replay::SavedReplayFieldsRow,
+    key_work_row: dto_store_replay::KeyWorkRow,
+    schema_state_row: dto_store_replay::SchemaStateRow,
+    schema_retention_age_row: dto_store_replay::SchemaRetentionAgeRow,
+    schema_retention_hash_partition_row: dto_store_replay::SchemaRetentionHashPartitionRow,
+    share_mine_row: dto_store_replay::ShareMineRow,
+    share_stub_row: dto_store_replay::ShareStubRow,
 }
 
 /// Emit all normalized on-disk JSON schemas keyed by Rust type name.

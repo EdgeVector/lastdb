@@ -1,9 +1,8 @@
 //! The LastDB access a listed app declares.
 
-use std::collections::BTreeMap;
-
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+pub use exemem_cloud_api::registry::{InterfaceAccess as Access, InterfaceSchemaSet as SchemaSet};
 
 /// The app API extensions this build can grant to a listed app.
 pub const KNOWN_EXTENSIONS: &[&str] = &["changes", "databases"];
@@ -15,91 +14,46 @@ pub const ALL_SCHEMAS: &str = "*";
 
 const MAX_ENTRIES: usize = 256;
 
-/// One side of an access block.
-///
-/// `Named` serializes as the inner map. This enum is untagged, so that case
-/// has the same JSON bytes as a `BTreeMap<String, String>` field. `All`
-/// serializes as a JSON string. `well_formed` accepts only [`ALL_SCHEMAS`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum SchemaSet {
-    /// Schema name to the definition id of the one version the app was built against.
-    Named(BTreeMap<String, String>),
-    /// A string in place of the map. Only [`ALL_SCHEMAS`] is well formed.
-    All(String),
-}
-
-impl Default for SchemaSet {
-    fn default() -> Self {
-        Self::Named(BTreeMap::new())
-    }
-}
-
-impl SchemaSet {
-    fn entries_ok(&self) -> bool {
-        match self {
-            Self::All(marker) => marker == ALL_SCHEMAS,
-            Self::Named(map) => {
-                map.len() <= MAX_ENTRIES
-                    && map
-                        .iter()
-                        .all(|(name, id)| schema_name(name) && definition_id(id))
-            }
-        }
-    }
-
-    /// The name-to-definition map, or `None` when this side is a string.
-    #[must_use]
-    pub fn named(&self) -> Option<&BTreeMap<String, String>> {
-        match self {
-            Self::Named(map) => Some(map),
-            Self::All(_) => None,
-        }
-    }
-
-    /// Registration value: `"*"` or the schema names, without definition ids.
-    #[must_use]
-    pub fn registration_value(&self) -> Value {
-        match self {
-            Self::Named(map) => json!(map.keys().collect::<Vec<_>>()),
-            Self::All(marker) => json!(marker),
+fn schema_set_entries_ok(set: &SchemaSet) -> bool {
+    match set {
+        SchemaSet::All(marker) => marker == ALL_SCHEMAS,
+        SchemaSet::Named(map) => {
+            map.len() <= MAX_ENTRIES
+                && map
+                    .iter()
+                    .all(|(name, id)| schema_name(name) && definition_id(id))
         }
     }
 }
 
-/// What a listed app asks to do on a node. The publisher signs it with the
-/// rest of the listing, so the registry cannot widen it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Access {
-    /// Schemas the app reads: a name-to-definition map, or `"*"`.
-    pub read: SchemaSet,
-    /// Schemas the app writes, in the same form.
-    pub write: SchemaSet,
-    /// App API extensions the app calls, by name (`POST /v1/x/<name>`).
-    pub extensions: Vec<String>,
+/// Registration value: `"*"` or the schema names, without definition ids.
+#[must_use]
+pub fn registration_value(set: &SchemaSet) -> Value {
+    match set {
+        SchemaSet::Named(map) => json!(map.keys().collect::<Vec<_>>()),
+        SchemaSet::All(marker) => json!(marker),
+    }
 }
 
-impl Access {
-    /// True when every schema name, definition ID and extension name is well formed.
-    /// A string other than [`ALL_SCHEMAS`] is not well formed.
-    #[must_use]
-    pub fn well_formed(&self) -> bool {
-        self.read.entries_ok()
-            && self.write.entries_ok()
-            && self.extensions.len() <= MAX_ENTRIES
-            && self.extensions.iter().all(|name| extension_name(name))
-    }
+/// True when every schema name, definition ID and extension name is well formed.
+/// A string other than [`ALL_SCHEMAS`] is not well formed.
+#[must_use]
+pub fn access_well_formed(access: &Access) -> bool {
+    schema_set_entries_ok(&access.read)
+        && schema_set_entries_ok(&access.write)
+        && access.extensions.len() <= MAX_ENTRIES
+        && access.extensions.iter().all(|name| extension_name(name))
+}
 
-    /// The declared extensions this build cannot grant.
-    #[must_use]
-    pub fn unknown_extensions(&self) -> Vec<&str> {
-        self.extensions
-            .iter()
-            .map(String::as_str)
-            .filter(|name| !KNOWN_EXTENSIONS.contains(name))
-            .collect()
-    }
+/// The declared extensions this build cannot grant.
+#[must_use]
+pub fn unknown_extensions(access: &Access) -> Vec<&str> {
+    access
+        .extensions
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !KNOWN_EXTENSIONS.contains(name))
+        .collect()
 }
 
 fn schema_name(value: &str) -> bool {

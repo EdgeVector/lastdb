@@ -38,12 +38,11 @@ pub(super) fn record_published_location(
         "app owner read",
         publish_credentials::get_owned_app(&target.url, api_key, key_source, app_id),
     )?;
-    let meta = &owned["metadata"];
-    let account = meta["account"]
-        .as_str()
-        .ok_or("registry owner metadata missing account")?;
-    let prefix = meta["private_prefix"]
-        .as_str()
+    let meta = &owned.metadata;
+    let account = meta.account.as_str();
+    let prefix = meta
+        .private_prefix
+        .as_deref()
         .filter(|p| registry::private_lists::valid_private_prefix(p))
         .ok_or("registry owner metadata missing valid 32-hex private_prefix")?;
     if let Some(env) = reg_env {
@@ -93,29 +92,22 @@ fn build_summary(
     app_id: &str,
     target_env: Environment,
     reg_env: Option<Environment>,
-    owned: &Value,
+    owned: &exemem_cloud_api::registry::OwnerAppResponse,
     save_only: bool,
 ) -> Result<Value, String> {
-    let meta = owned
-        .get("metadata")
-        .and_then(Value::as_object)
-        .ok_or("registry owner response missing metadata")?;
-    let str_f = |k: &str| meta.get(k).and_then(Value::as_str).unwrap_or("");
-    let audience = meta
-        .get("audience")
-        .and_then(Value::as_str)
-        .unwrap_or("public");
-    let status = str_f("status");
-    let account = str_f("account");
-    let publisher_key = str_f("publisher_key");
-    let source = str_f("source");
+    let meta = &owned.metadata;
+    let audience = meta.audience.as_deref().unwrap_or("public");
+    let status = meta.status.as_str();
+    let account = meta.account.as_str();
+    let publisher_key = meta.publisher_key.as_str();
+    let source = meta.source.as_deref().unwrap_or("");
     let mut index: Option<String> = None;
     let mut list_url: Option<String> = None;
     let mut saved = false;
     if audience == "private" {
         let prefix = meta
-            .get("private_prefix")
-            .and_then(Value::as_str)
+            .private_prefix
+            .as_deref()
             .filter(|p| registry::private_lists::valid_private_prefix(p))
             .ok_or("registry owner metadata missing valid 32-hex private_prefix")?;
         if let Some(env) = reg_env {
@@ -134,7 +126,7 @@ fn build_summary(
             list_url = Some(public);
         }
     }
-    let interfaces = clean_interfaces(owned.get("interfaces"));
+    let interfaces = clean_interfaces(&owned.interfaces);
     let mut out = json!({
         "app_id": app_id,
         "environment": reg_env.unwrap_or(target_env).as_str(),
@@ -153,30 +145,26 @@ fn build_summary(
     Ok(out)
 }
 
-fn clean_interfaces(raw: Option<&Value>) -> Vec<Value> {
-    let Some(rows) = raw.and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut items: Vec<Value> = rows
-        .iter()
+fn clean_interfaces(rows: &[exemem_cloud_api::registry::OwnerAppInterface]) -> Vec<Value> {
+    let mut sorted = rows.to_vec();
+    sorted.sort_by(|a, b| {
+        a.channel
+            .cmp(&b.channel)
+            .then_with(|| a.api_version.cmp(&b.api_version))
+    });
+    sorted
+        .into_iter()
         .map(|row| {
             json!({
-                "channel": row.get("channel").and_then(Value::as_str).unwrap_or(""),
-                "api_version": row.get("api_version").and_then(Value::as_u64).unwrap_or(0),
-                "app_version": row.get("app_version").and_then(Value::as_str).unwrap_or(""),
-                "sha": row.get("sha").and_then(Value::as_str).unwrap_or(""),
-                "status": row.get("status").and_then(Value::as_str).unwrap_or(""),
-                "published_at": row.get("published_at").and_then(Value::as_str).unwrap_or(""),
+                "channel": row.channel,
+                "api_version": row.api_version,
+                "app_version": row.app_version,
+                "sha": row.sha,
+                "status": row.status,
+                "published_at": row.published_at,
             })
         })
-        .collect();
-    items.sort_by(|a, b| {
-        let ca = a["channel"].as_str().unwrap_or("");
-        let cb = b["channel"].as_str().unwrap_or("");
-        ca.cmp(cb)
-            .then_with(|| a["api_version"].as_u64().cmp(&b["api_version"].as_u64()))
-    });
-    items
+        .collect()
 }
 
 fn print_human_summary(summary: &Value) {

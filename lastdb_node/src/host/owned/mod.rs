@@ -12,7 +12,6 @@ use std::sync::{Arc, RwLock};
 
 use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::FoldDB;
-use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::Host;
@@ -65,67 +64,14 @@ tokio::task_local! {
     static ACTIVE_STORE: Arc<FoldDB>;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum ReadKey {
-    Derived,
-    Given {
-        key: String,
-        owner: String,
-        link: String,
-    },
-}
+pub(crate) use disk_format::dto_home::RegistryReadKeyFile as ReadKey;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "EntryOnDisk")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Entry {
     pub id: String,
     pub name: Option<String>,
     pub read_key: ReadKey,
     pub relay: Option<String>,
-}
-
-/// A row as the file holds it. A build before this one wrote a `spec` member (null or set) on each
-/// row. It is read and dropped: nothing keeps it, reads it or writes it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EntryOnDisk {
-    id: String,
-    #[serde(default)]
-    name: Option<String>,
-    read_key: ReadKey,
-    #[serde(default)]
-    spec: DroppedOnRead,
-    #[serde(default)]
-    relay: Option<String>,
-}
-
-impl From<EntryOnDisk> for Entry {
-    fn from(row: EntryOnDisk) -> Self {
-        let EntryOnDisk {
-            id,
-            name,
-            read_key,
-            spec: DroppedOnRead,
-            relay,
-        } = row;
-        Self {
-            id,
-            name,
-            read_key,
-            relay,
-        }
-    }
-}
-
-/// A member that an older build wrote and this build only reads past.
-#[derive(Clone, Copy, Debug, Default)]
-struct DroppedOnRead;
-
-impl<'de> Deserialize<'de> for DroppedOnRead {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        serde::de::IgnoredAny::deserialize(deserializer).map(|_| Self)
-    }
 }
 
 pub(crate) enum OwnedError {
@@ -216,7 +162,9 @@ impl Tables {
 
     /// The data directory of the store of the owned database `id`.
     pub(crate) fn data_dir(home: &Path, id: &str) -> std::path::PathBuf {
-        home.join("databases").join(id).join("data")
+        home.join(disk_format::layout::DATABASES_DIR)
+            .join(id)
+            .join(disk_format::layout::DATABASE_DATA_DIR)
     }
 
     fn allocate(&self, name: &str) -> Result<(String, Zeroizing<[u8; 32]>), OwnedError> {

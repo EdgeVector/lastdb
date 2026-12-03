@@ -75,7 +75,8 @@ impl MutationAuthorClockState {
 #[must_use]
 pub fn mutation_author_clock_key(device_id: &str) -> String {
     format!(
-        "mutation_author_clock:{}",
+        "{}{}",
+        disk_format::kv::AUTHOR_CLOCK_PREFIX,
         crate::keys::canonical::hex::sha256_hex(device_id)
     )
 }

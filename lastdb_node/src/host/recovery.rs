@@ -82,16 +82,19 @@ pub(super) fn ensure_node_home(home: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(
+            home,
+            std::fs::Permissions::from_mode(disk_format::layout::DIR_MODE),
+        )?;
     }
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        let m = home.join(".metadata_never_index");
+        let m = home.join(disk_format::layout::METADATA_NEVER_INDEX_FILE);
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
+            .mode(disk_format::layout::PRIVATE_FILE_MODE)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&m)
         {
