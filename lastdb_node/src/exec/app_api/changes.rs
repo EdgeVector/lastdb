@@ -59,7 +59,7 @@ async fn changes(host: &Host, body: &[u8]) -> Result<Value, HostError> {
     let after = request.after.unwrap_or(0);
     let limit = request.limit.map_or(CHANGES_PAGE, |n| n.min(CHANGES_PAGE));
     let db = request.database.as_ref().map(|d| d.0.as_str());
-    database::run_in(db, host, async {
+    let read = async {
         // Entries carry the runtime schema name. On the owner socket a name
         // that resolves to no schema stays as written and matches nothing.
         // On the app socket an explicit schema filter must name a loaded schema;
@@ -101,6 +101,10 @@ async fn changes(host: &Host, body: &[u8]) -> Result<Value, HostError> {
         };
         serde_json::to_value(reply)
             .map_err(|_| HostError::internal("failed to encode changes reply"))
-    })
-    .await
+    };
+    if request.refresh.unwrap_or(false) {
+        database::run_read(db, host, read).await
+    } else {
+        database::run_in(db, host, read).await
+    }
 }

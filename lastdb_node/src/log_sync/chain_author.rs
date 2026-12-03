@@ -171,7 +171,7 @@ pub(super) async fn author_publisher(
         .unwrap_or_else(PoisonError::into_inner)
         .take()
         .ok_or(ChainError::Unconfirmed)?;
-    super::wake::wake_retry_now();
+    super::wake::wake_retry_database(&target.database_id);
     Ok(Authored {
         entry_hash: entry_hash(&entry).map_err(|_| ChainError::Unconfirmed)?,
         writer_seq: entry.header().writer_seq,
