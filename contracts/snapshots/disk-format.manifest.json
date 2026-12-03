@@ -361,13 +361,35 @@
       "last_boot_error": "last_boot_error.txt",
       "log_sync_dir": "log-sync",
       "log_sync_wake_file": "wake",
+      "logs_dir": "logs",
       "metadata_never_index": ".metadata_never_index",
       "ops_history_dir": "ops-history",
+      "private_lists_file": "private-lists.json",
+      "programs_dir": "programs",
       "registry_file": "registry.json",
       "restore_moving_file": "moving",
       "shutdown_flush_ready": ".shutdown_flush_ready",
       "telemetry_opt_in": "telemetry-opt-in",
       "upgrade_dir": "upgrade"
+    },
+    "log_sync_files": {
+      "birth": "birth.json",
+      "cloud_usage": "cloud-usage.json",
+      "incoming_dir": "incoming",
+      "reclaim_due": "reclaim-due.json",
+      "reclaim_error": "reclaim-error",
+      "reclaim_last": "reclaim-last.json",
+      "reclaim_named": "reclaim-named.json",
+      "reclaim_request": "reclaim-request",
+      "reclaim_result": "reclaim-result",
+      "restore_own_dir": "restore-own",
+      "restore_pending": "restore-pending",
+      "snapshot_error": "snapshot-error",
+      "snapshot_known": "snapshot-known.json",
+      "snapshot_last": "snapshot-last.json",
+      "snapshot_request": "snapshot-request",
+      "snapshot_result": "snapshot-result",
+      "snapshot_unverified": "snapshot-unverified"
     },
     "modes": {
       "dir_octal": "0o700",
@@ -406,6 +428,15 @@
         "disk-run",
         "disk-cas"
       ]
+    },
+    "upgrade_files": {
+      "config": "config.toml",
+      "history": "history.jsonl",
+      "install_id": "install-id",
+      "list_cache_dir": "list-cache",
+      "lock": "lock",
+      "rejected": "rejected",
+      "setup_pending": "setup-pending"
     }
   },
   "manifest_version": 1,
@@ -416,6 +447,9 @@
       "properties": {
         "action": {
           "type": "string"
+        },
+        "alternates": {
+          "description": "Legacy pre-marked-field alternate map accepted on read and omitted on write."
         },
         "contribution": true,
         "definition": true,
@@ -563,7 +597,7 @@
     },
     "AlternateEntryRow": {
       "additionalProperties": false,
-      "description": "Alternate-key index row stored under `records/a:<schema>:<index>:<key>`.",
+      "description": "Alternate-key index row stored under `records/ak:<key_id>:<value>:<primary>`.",
       "properties": {
         "matched": {
           "$ref": "#/schemas/KeyValueRow"
@@ -636,7 +670,7 @@
       "type": "object"
     },
     "AuthorClockRow": {
-      "description": "Monotonic author clock row stored under `metadata/mutation-author-clock:<stream>`.",
+      "description": "Monotonic author clock row stored under `metadata/mutation_author_clock:<stream>`.",
       "properties": {
         "logical_counter": {
           "format": "uint64",
@@ -787,6 +821,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "birth": {
+              "description": "Verified birth entry learned during first-snapshot join, retained until stored in the DB."
             },
             "own": {
               "anyOf": [
@@ -1134,21 +1171,94 @@
       "type": "object"
     },
     "KeyValueRow": {
+      "additionalProperties": false,
       "description": "Primary or alternate record key (`hash` / `range`).",
       "properties": {
         "hash": {
+          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "range": {
+          "default": null,
           "type": [
             "string",
             "null"
           ]
         }
       },
+      "type": "object"
+    },
+    "KeyWorkPhaseRow": {
+      "description": "Phase of an alternate-key background index work row (`records/ak:<WORK_ID>:<key_id>\\0`).",
+      "oneOf": [
+        {
+          "const": "count",
+          "description": "Fill: count live records of the schema for progress reporting.",
+          "type": "string"
+        },
+        {
+          "const": "rows",
+          "description": "Fill: delete each entry that no record owns.",
+          "type": "string"
+        },
+        {
+          "const": "records",
+          "description": "Fill: write the entry of each record that lacks it.",
+          "type": "string"
+        },
+        {
+          "const": "remove",
+          "description": "Remove: delete every entry under the key id.",
+          "type": "string"
+        }
+      ]
+    },
+    "KeyWorkRow": {
+      "additionalProperties": false,
+      "description": "Background alternate-key fill/remove work row stored under `records/ak:<WORK_ID>:<key_id>\\0`.",
+      "properties": {
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "done": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/schemas/KeyWorkPhaseRow"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "schema",
+        "name",
+        "phase"
+      ],
       "type": "object"
     },
     "LocalAuthorRow": {
@@ -1262,6 +1372,30 @@
       ],
       "type": "object"
     },
+    "ManagedAccessFile": {
+      "additionalProperties": false,
+      "description": "Signed access declaration embedded inside [`ManagedListingFile`].",
+      "properties": {
+        "extensions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "read": {
+          "$ref": "#/schemas/ManagedSchemaSetFile"
+        },
+        "write": {
+          "$ref": "#/schemas/ManagedSchemaSetFile"
+        }
+      },
+      "required": [
+        "read",
+        "write",
+        "extensions"
+      ],
+      "type": "object"
+    },
     "ManagedAppReceiptFile": {
       "description": "Installed managed app receipt at `<apps_root>/<app_id>/<version>/receipt.json`.",
       "properties": {
@@ -1283,7 +1417,9 @@
         "installed_at": {
           "type": "string"
         },
-        "listing": true,
+        "listing": {
+          "$ref": "#/schemas/ManagedListingFile"
+        },
         "publisher": {
           "type": "string"
         },
@@ -1311,6 +1447,111 @@
         "listing"
       ],
       "type": "object"
+    },
+    "ManagedListingFile": {
+      "description": "Publisher-signed listing record embedded inside [`ManagedAppReceiptFile`].",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ManagedAccessFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "api_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "app_id": {
+          "type": "string"
+        },
+        "app_version": {
+          "type": "string"
+        },
+        "audience": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channel": {
+          "type": "string"
+        },
+        "dependencies": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "lastdb_build": {
+          "type": "string"
+        },
+        "outbox_format_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "published_at": {
+          "type": "string"
+        },
+        "publisher_account": {
+          "type": "string"
+        },
+        "publisher_key": {
+          "type": "string"
+        },
+        "publisher_sig": {
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "app_id",
+        "channel",
+        "app_version",
+        "source",
+        "sha",
+        "api_version",
+        "lastdb_build",
+        "publisher_account",
+        "publisher_key",
+        "publisher_sig",
+        "status",
+        "published_at"
+      ],
+      "type": "object"
+    },
+    "ManagedSchemaSetFile": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "Schema access map or `\"*\"` inside [`ManagedAccessFile`]."
     },
     "NodeCleanupBoundaryFile": {
       "additionalProperties": false,
@@ -2154,7 +2395,7 @@
       "type": "object"
     },
     "RecordDeleteLedgerRow": {
-      "description": "Delete audit ledger entry stored under `records/da:<ts>:<id>`.",
+      "description": "Delete audit ledger entry stored under `records/dellog\\0<ts:020>:<uuid>`.",
       "properties": {
         "at": {
           "type": "string"
@@ -2216,12 +2457,14 @@
       "type": "object"
     },
     "RegistryEntryFile": {
+      "additionalProperties": false,
       "description": "One database row in `<home>/databases/registry.json`.",
       "properties": {
         "id": {
           "type": "string"
         },
         "name": {
+          "default": null,
           "type": [
             "string",
             "null"
@@ -2231,10 +2474,14 @@
           "$ref": "#/schemas/RegistryReadKeyFile"
         },
         "relay": {
+          "default": null,
           "type": [
             "string",
             "null"
           ]
+        },
+        "spec": {
+          "description": "Legacy pre-format-16 field accepted on read and omitted on write."
         }
       },
       "required": [
@@ -2285,6 +2532,54 @@
           "type": "object"
         }
       ]
+    },
+    "ReplayCreationRow": {
+      "additionalProperties": false,
+      "description": "First write of a record's current live epoch stored under `metadata/signed-replay-created:record:<hash>`.",
+      "properties": {
+        "created_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stamp": {
+          "$ref": "#/schemas/ReplayStampRow"
+        }
+      },
+      "required": [
+        "stamp"
+      ],
+      "type": "object"
+    },
+    "ReplayStampRow": {
+      "additionalProperties": false,
+      "description": "Last-writer replay order stamp stored under `metadata/signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...`.",
+      "properties": {
+        "ordering_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "writer_device": {
+          "type": "string"
+        },
+        "writer_key": {
+          "type": "string"
+        },
+        "writer_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ordering_ms",
+        "writer_key",
+        "writer_device",
+        "writer_seq"
+      ],
+      "type": "object"
     },
     "ReplayStreamHeadRow": {
       "additionalProperties": false,
@@ -2375,8 +2670,91 @@
       ],
       "type": "object"
     },
+    "SavedReplayFieldsRow": {
+      "additionalProperties": false,
+      "description": "Winning record payload held under `metadata/signed-replay-fields:record:<hash>`\nwhile a `file_required` record awaits its file.",
+      "properties": {
+        "alternates": true,
+        "created_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "inline_file": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/InlineFileRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "meta": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/RecordMetadataRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ordering_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "writer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fields",
+        "writer"
+      ],
+      "type": "object"
+    },
+    "SchemaRetentionAgeRow": {
+      "description": "Retention age tracking row stored under `schema_states/\\0retention_age\\0...`\nand `schema_states/\\0retention_age_latest\\0...`.",
+      "properties": {
+        "key": {
+          "$ref": "#/schemas/KeyValueRow"
+        },
+        "written_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "written_at"
+      ],
+      "type": "object"
+    },
+    "SchemaRetentionHashPartitionRow": {
+      "description": "Retention hash-partition marker stored under `schema_states/\\0retention_hash_partition\\0...`.",
+      "properties": {
+        "hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash"
+      ],
+      "type": "object"
+    },
     "SchemaRetentionPolicyRow": {
-      "description": "Schema retention policy row stored under `schema_states/\\0ret:policy:<schema>`.",
+      "description": "Schema retention policy row stored under `schema_states/\\0retention_policy\\0<schema>`.",
       "properties": {
         "hash_partitions": {
           "items": {
@@ -2404,6 +2782,80 @@
       "required": [
         "ttl_seconds",
         "source"
+      ],
+      "type": "object"
+    },
+    "SchemaStateRow": {
+      "description": "Availability state stored under `schema_states/<schema>`.",
+      "enum": [
+        "Available",
+        "Blocked"
+      ],
+      "type": "string"
+    },
+    "ShareMineRow": {
+      "description": "Member proposal idempotency row stored under `metadata/signed-log:share/mine/<key>`.",
+      "properties": {
+        "body_sha256": {
+          "type": "string"
+        },
+        "entry_hash": {
+          "type": "string"
+        },
+        "writer_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "writer_seq",
+        "entry_hash",
+        "body_sha256"
+      ],
+      "type": "object"
+    },
+    "ShareStubRow": {
+      "description": "Cited entry stub stored under `metadata/signed-log:share/cited/<hash>`\nand `metadata/signed-log:share/grant/<grantee>/<hash>`.",
+      "properties": {
+        "authored_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "grant": true,
+        "lamport": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "node_key": {
+          "type": "string"
+        },
+        "proposal": true,
+        "publisher": {
+          "type": "boolean"
+        },
+        "writer_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "lamport",
+        "node_key",
+        "device_id",
+        "publisher"
       ],
       "type": "object"
     },
@@ -2794,7 +3246,6 @@
       "type": "object"
     },
     "SnapshotThroughFile": {
-      "additionalProperties": false,
       "description": "One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].\nMirrors `mutation_log::SnapshotThrough`.",
       "properties": {
         "device_id": {
@@ -2829,7 +3280,7 @@
       "type": "object"
     },
     "SpoolEntryMetaRow": {
-      "description": "JSON header prefixed to each `accepted_entries/<be_u64>` value.",
+      "description": "JSON header prefixed to each `accepted_entries/<sequence:020>` value.",
       "properties": {
         "file_bytes": {
           "format": "uint64",
@@ -2989,8 +3440,11 @@
     },
     "StoredRecordRow": {
       "additionalProperties": false,
-      "description": "Record value row stored under `records/r:<schema>:<key>` (version `v = 3`).",
+      "description": "Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).",
       "properties": {
+        "alternates": {
+          "description": "Legacy pre-marked-field alternate map accepted on read and omitted on write."
+        },
         "fields": {
           "additionalProperties": true,
           "type": "object"

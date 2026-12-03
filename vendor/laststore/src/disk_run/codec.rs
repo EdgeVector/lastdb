@@ -107,7 +107,7 @@ pub(super) mod bloom {
     use super::{corrupt, get_len, get_slice, get_varint, put_varint};
     use crate::Result;
 
-    const PROBES: u64 = disk_format::binary::BLOOM_PROBES;
+    const PROBES: u64 = disk_format::binary::BLOOM_PROBES as u64;
     const MAX_FILTER_BYTES: usize = disk_format::binary::MAX_FILTER_BYTES;
 
     fn mix(mut z: u64) -> u64 {
