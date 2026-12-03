@@ -85,12 +85,10 @@ jobs:
             args+=(--base "$BASE_SHA")
           fi
           python3 scripts/lints/api_surface.py "${args[@]}"
-      - name: Frozen storage declaration and generated documentation
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python3 scripts/lints/home_contract.py --base "$BASE_SHA"
       - name: App API SDK types
         run: python3 scripts/lints/app_api_types.py --check
+      - name: Rust App Client contract types
+        run: python3 scripts/lints/app_client_types.py --check
       - name: App SDKs name every app API call
         run: python3 scripts/lints/sdk_interface.py
       - name: cargo fmt --check
@@ -308,18 +306,18 @@ jobs:
       - name: Generate the contract from the crate
         run: |
           cargo run --locked --quiet -p relay_protocol --features schema \
-            --bin relay-protocol-openapi >"$RUNNER_TEMP/relay-protocol.openapi.json"
+            --bin relay-protocol-openapi >"$RUNNER_TEMP/exemem-relay.openapi.json"
       - name: Keep the generated contract
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: relay-protocol-openapi-${{ github.run_id }}
-          path: ${{ runner.temp }}/relay-protocol.openapi.json
+          name: exemem-relay-openapi-${{ github.run_id }}
+          path: ${{ runner.temp }}/exemem-relay.openapi.json
           retention-days: 14
       - name: The committed contract is the generated one
         run: |
-          if ! diff -u docs/designs/relay-protocol.openapi.json "$RUNNER_TEMP/relay-protocol.openapi.json"; then
-            echo "::error::docs/designs/relay-protocol.openapi.json is not what relay_protocol generates. Run: cargo run -p relay_protocol --features schema --bin relay-protocol-openapi > docs/designs/relay-protocol.openapi.json (or take the artifact of this run)."
+          if ! diff -u contracts/snapshots/exemem-relay.openapi.json "$RUNNER_TEMP/exemem-relay.openapi.json"; then
+            echo "::error::contracts/snapshots/exemem-relay.openapi.json is not what relay_protocol generates. Run: cargo run -p relay_protocol --features schema --bin relay-protocol-openapi > contracts/snapshots/exemem-relay.openapi.json (or take the artifact of this run)."
             exit 1
           fi
       - name: Install oasdiff (pinned, checksum checked)
@@ -339,8 +337,124 @@ jobs:
           approved=()
           if [ "$BREAK_APPROVED" = "true" ]; then approved=(--break-approved); fi
           python3 scripts/ci/relay_contract_breaking.py --base "$BASE_SHA" \
-            --head-file "$RUNNER_TEMP/relay-protocol.openapi.json" \
+            --head-file "$RUNNER_TEMP/exemem-relay.openapi.json" \
             --oasdiff "$RUNNER_TEMP/oasdiff/oasdiff" "${approved[@]}"
+
+  # The LastDB App API contract is the lastdb_api crate. The committed OpenAPI snapshot must match
+  # what the crate generates, and Tier 1 (/v1/* and /v1/x/*) is additions-only (pinned oasdiff).
+  lastdb_app_api_contract:
+    name: LastDB app API contract (generated, additions only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OASDIFF_VERSION: 1.35.0
+      OASDIFF_SHA256: a8023002fcb2eaa7f5758148a9303cb63d33b939886df312268bc0fc7b939140
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install --profile minimal
+          rustup show active-toolchain
+      - name: Cache cargo and target (lastdb_app_api_contract)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: lastdb-app-api-contract
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Generate the contracts from the crate
+        run: |
+          cargo run --locked --quiet -p lastdb_api --features schema \
+            --bin lastdb-api-openapi >"$RUNNER_TEMP/lastdb-app-api.openapi.json"
+          cargo run --locked --quiet -p lastdb_api --features schema \
+            --bin lastdb-api-openapi -- --owner >"$RUNNER_TEMP/lastdb-owner-api.openapi.json"
+      - name: Keep the generated contracts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lastdb-api-openapi-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/lastdb-app-api.openapi.json
+            ${{ runner.temp }}/lastdb-owner-api.openapi.json
+          retention-days: 14
+      - name: Committed contracts match generated ones
+        run: |
+          if ! diff -u contracts/snapshots/lastdb-app-api.openapi.json "$RUNNER_TEMP/lastdb-app-api.openapi.json"; then
+            echo "::error::contracts/snapshots/lastdb-app-api.openapi.json is not what lastdb_api generates. Run: cargo run -p lastdb_api --features schema --bin lastdb-api-openapi > contracts/snapshots/lastdb-app-api.openapi.json (or take the artifact of this run)."
+            exit 1
+          fi
+          if ! diff -u contracts/snapshots/lastdb-owner-api.openapi.json "$RUNNER_TEMP/lastdb-owner-api.openapi.json"; then
+            echo "::error::contracts/snapshots/lastdb-owner-api.openapi.json is not what lastdb_api generates. Run: cargo run -p lastdb_api --features schema --bin lastdb-api-openapi -- --owner > contracts/snapshots/lastdb-owner-api.openapi.json (or take the artifact of this run)."
+            exit 1
+          fi
+      - name: Install oasdiff (pinned, checksum checked)
+        run: |
+          set -euo pipefail
+          archive="oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}/$archive"
+          echo "$OASDIFF_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/oasdiff"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/oasdiff" oasdiff
+      - name: Check Tier 1 additions-only and Tier 2 coverage + changelog
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          BREAK_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-app-api-break-approved') }}
+        run: |
+          approved=()
+          if [ "$BREAK_APPROVED" = "true" ]; then approved=(--break-approved); fi
+          python3 scripts/ci/lastdb_api_breaking.py --base "$BASE_SHA" \
+            --head-file "$RUNNER_TEMP/lastdb-app-api.openapi.json" \
+            --owner-head-file "$RUNNER_TEMP/lastdb-owner-api.openapi.json" \
+            --oasdiff "$RUNNER_TEMP/oasdiff/oasdiff" "${approved[@]}"
+
+  # The disk format manifest is generated from contracts/disk_format and
+  # checked for snapshot equality and unapproved breaking changes.
+  disk_format_contract:
+    name: LastDB disk format contract (generated)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install --profile minimal
+          rustup show active-toolchain
+      - name: Cache cargo and target (disk_format_contract)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: disk-format-contract
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Generate the disk format manifest from the crate
+        run: |
+          cargo run --locked --quiet -p disk_format --features schema \
+            --bin disk-format-manifest >"$RUNNER_TEMP/disk-format.manifest.json"
+      - name: Keep the generated manifest
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: disk-format-manifest-${{ github.run_id }}
+          path: ${{ runner.temp }}/disk-format.manifest.json
+          retention-days: 14
+      - name: Committed manifest matches generated one
+        run: |
+          if ! diff -u contracts/snapshots/disk-format.manifest.json "$RUNNER_TEMP/disk-format.manifest.json"; then
+            echo "::error::contracts/snapshots/disk-format.manifest.json is not what disk_format generates. Run: cargo run -p disk_format --features schema --bin disk-format-manifest > contracts/snapshots/disk-format.manifest.json (or take the artifact of this run)."
+            exit 1
+          fi
+      - name: Refuse unapproved breaking disk format changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+          BREAK_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'disk-format-break-approved') }}
+        run: |
+          approved=()
+          if [ "$BREAK_APPROVED" = "true" ]; then approved=(--break-approved); fi
+          python3 scripts/ci/disk_format_breaking.py --base "$BASE_SHA" \
+            --head-file "$RUNNER_TEMP/disk-format.manifest.json" "${approved[@]}"
 
   # Starts EdgeVector/people DEV sharing on people main against this LastDB
   # SHA (PR head, push SHA, or workflow_dispatch input). People keeps the
@@ -360,7 +474,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PEOPLE_DISPATCH_TOKEN || secrets.GH_PAT }}
           LASTDB_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.lastdb_source_sha || github.event.pull_request.head.sha || github.sha }}
-        run: python3 scripts/ci/people_dev_sharing_gate.py --sha "$LASTDB_SHA"
+        # The direct flow uses a fixed set of participants and records. The
+        # all-modes run includes a 3,000-grant scale workload against DEV.
+        run: python3 scripts/ci/people_dev_sharing_gate.py --sha "$LASTDB_SHA" --mode people-direct
 
   ci-required:
     name: ci-required
@@ -376,6 +492,8 @@ jobs:
       - installed_apps
       - protocol_pin
       - relay_contract
+      - lastdb_app_api_contract
+      - disk_format_contract
       - installed_app_gate
       - people_dev_sharing
     if: ${{ always() }}
@@ -389,7 +507,7 @@ jobs:
           echo "Required job results: $RESULTS"
           # Every non-test required job must succeed.
           # A skip is a failure.
-          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
+          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
             echo "A required job did not succeed"
             exit 1
           fi

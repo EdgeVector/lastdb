@@ -231,7 +231,7 @@ fn side_value(side: &ManifestSide, listed: &[ListedSchema]) -> Result<Value, Str
         .map(Value::Object)
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -244,7 +244,7 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
         .ok_or_else(|| format!("git {} failed", args.join(" ")))
 }
 
-fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
+pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
     let path = input.manifest.canonicalize().map_err(|e| e.to_string())?;
     let root = PathBuf::from(git(
         path.parent().ok_or("manifest parent is missing")?,
@@ -308,8 +308,10 @@ fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
     {
         payload["description"] = d.clone();
     }
-    let env = input.env.as_deref().unwrap_or("prod");
-    super::advisor::print_publish_notes(&input.manifest, env, channel)?;
+    if !input.dry_run {
+        let env = input.env.as_deref().unwrap_or("prod");
+        super::advisor::print_publish_notes(&input.manifest, env, channel)?;
+    }
     Ok(payload)
 }
 

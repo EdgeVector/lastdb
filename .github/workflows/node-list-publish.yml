@@ -33,7 +33,7 @@ jobs:
     if: >-
       !inputs.proof_only &&
       github.repository == 'EdgeVector/lastdb' &&
-      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event != 'pull_request' &&
         github.event.workflow_run.head_branch == 'main'))
@@ -87,7 +87,7 @@ jobs:
     if: >-
       !cancelled() && (needs.publish-dev.result == 'success' || needs.publish-dev.result == 'skipped') &&
       github.repository == 'EdgeVector/lastdb' &&
-      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event != 'pull_request' &&
         github.event.workflow_run.head_branch == 'main'))
@@ -151,10 +151,10 @@ jobs:
     needs: [plan, proof]
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
-      (needs.proof.result == 'success' || needs.plan.outputs.targets == '[]') &&
+      needs.proof.result == 'success' &&
       !inputs.proof_only &&
       github.repository == 'EdgeVector/lastdb' &&
-      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event != 'pull_request' &&
         github.event.workflow_run.head_branch == 'main'))

@@ -15,6 +15,8 @@ mod lifecycle;
 mod owner_app;
 #[path = "app_cmds/publish_credentials.rs"]
 mod publish_credentials;
+#[path = "app_cmds/publish_preview.rs"]
+mod publish_preview;
 
 /// The apps the running node can install, with where and how they were read.
 struct Catalog {
@@ -91,11 +93,9 @@ fn missing_app_error(app: &str, (min_api, api): (u32, u32), explicit_index: bool
 pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Result<(), String> {
     let home = lastdb_node::host::resolve_home(data_dir)?;
     match action {
-        AppCommand::Run {
-            app_id,
-            command,
-            args,
-        } => Err(crate::app_run::run(&home, &app_id, &command, args)),
+        AppCommand::Run { .. } | AppCommand::Prepare { .. } => {
+            unreachable!("app launch commands are dispatched before registry commands")
+        }
         AppCommand::Rollback { app_id, .. } => {
             print_pretty_json(&host::rollback(&app_id, &home)?);
             Ok(())
@@ -104,6 +104,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             lastdb_node::cloud::pin_environment_from_home(&home);
             lifecycle::status_apps(&home, app_id.as_deref(), check)
         }
+        AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),
         AppCommand::Publish(args) => interface_publish::publish_interface(&home, &args),
         AppCommand::DevInstall(args) => dev_install::install(&home, &args),
         AppCommand::Show(args) => owner_app::show_owned_app(&home, &args),

@@ -28,16 +28,16 @@ use crate::profile::private_fs as disk;
 const LIMIT: usize = 4096;
 /// The `info` of the birth device of a shared database is this prefix and the
 /// 64 hex characters of the database id.
-const OWNED_BIRTH_DEVICE_PREFIX: &[u8] = b"lastdb:owned-database:v1:birth-device:";
+const OWNED_BIRTH_DEVICE_PREFIX: &[u8] = disk_format::crypto::OWNED_BIRTH_DEVICE_PREFIX;
 /// The `info` of the snapshot device of a shared database is this prefix and the
 /// 64 hex characters of the database id. The key material is the birth device.
-const OWNED_SNAPSHOT_DEVICE_PREFIX: &[u8] = b"lastdb:owned-database:v1:snapshot-device:";
+const OWNED_SNAPSHOT_DEVICE_PREFIX: &[u8] = disk_format::crypto::OWNED_SNAPSHOT_DEVICE_PREFIX;
 /// The `info` of the database key of a keyed create is this prefix and the key.
-const KEYED_SEED_PREFIX: &[u8] = b"lastdb:shared-database:v1:keyed-seed:";
+const KEYED_SEED_PREFIX: &[u8] = disk_format::crypto::KEYED_SEED_PREFIX;
 /// The `info` of the birth salt of a keyed create is this prefix and the key.
-const KEYED_SALT_PREFIX: &[u8] = b"lastdb:shared-database:v1:keyed-salt:";
+const KEYED_SALT_PREFIX: &[u8] = disk_format::crypto::KEYED_SALT_PREFIX;
 /// The longest create key, in bytes.
-pub(crate) const MAX_CREATE_KEY: usize = 128;
+pub(crate) const MAX_CREATE_KEY: usize = lastdb_api::limits::MAX_CREATE_IDEMPOTENCY_KEY_BYTES;
 
 /// The database key seed and birth salt of a create with a retry key.
 pub(crate) struct Keyed {

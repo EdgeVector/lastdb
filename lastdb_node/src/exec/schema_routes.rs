@@ -5,7 +5,8 @@ use std::collections::{BTreeSet, HashSet};
 use fold_db::access::AccessContext;
 use fold_db::schema::types::{FieldValueType, Schema};
 use fold_db::schema::{SchemaState, SchemaWithState};
-use serde::{Deserialize, Serialize};
+use lastdb_api::DropSchemaRequest;
+use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::reply::{content_free, envelope, error_response, json_ok, render, HostError};
@@ -135,17 +136,8 @@ pub(in crate::exec) async fn drop_schema(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    struct Body {
-        #[serde(default)]
-        schema: String,
-        #[serde(default)]
-        owner_app: String,
-        #[serde(default)]
-        must_exist: bool,
-    }
     let res = async {
-        let b: Body = serde_json::from_slice(&req.body)
+        let b: DropSchemaRequest = serde_json::from_slice(&req.body)
             .map_err(|_| HostError::new(400, "invalid /api/schemas/drop body"))?;
         let (schema, app) = (b.schema.trim(), b.owner_app.trim());
         if schema.is_empty() == app.is_empty() {
@@ -325,7 +317,7 @@ fn resolve_matches<'a>(
                 .join("; ");
             Err(HostError::new(
                 409,
-                format!("descriptive_name '{req}' is ambiguous; pin the schema by canonical hash. Candidates: {details}. Example: lastdb query <canonical-hash> --fields <fields>"),
+                format!("descriptive_name '{req}' is ambiguous; pin the schema by canonical name. Candidates: {details}. Example: lastdb get <canonical-name> --key-hash <hash>"),
             ))
         }
     }

@@ -1,15 +1,49 @@
 # The app API: one read, one write
 
-The explicit definitions are in `lastdb_node/app-api.json`.
-When this document and that file differ, the file wins.
+> **Non-normative behavioral guide.** The canonical wire contract is defined in Rust
+> code under [`contracts/lastdb_api/`](../contracts/lastdb_api/) and exported as
+> generated OpenAPI 3.1.0 snapshots at
+> [`contracts/snapshots/lastdb-app-api.openapi.json`](../contracts/snapshots/lastdb-app-api.openapi.json)
+> (Tier 1 app API) and
+> [`contracts/snapshots/lastdb-owner-api.openapi.json`](../contracts/snapshots/lastdb-owner-api.openapi.json)
+> (Tier 2 owner socket API). When this guide and the code/snapshots differ, the code
+> and generated snapshots win.
 
-Status: this is the contract (Tom, 2026-11-16). This document describes
-what `lastdbd` serves today and names what is not built yet.
+This document explains behaviors, invariants, and examples for what `lastdbd` serves
+today.
 
 The app API is the interface for apps installed through the app registry. It
 has two routes plus the `changes` extension. Each takes a list; one item is a
 list of one. The owner socket also serves databases, sharing, status, the
 schema catalog, and admin. Record reads and writes go through these routes.
+
+## Launch an app on a database
+
+An installed app keeps using its standard Unix-socket interface. An ordinary
+launch uses `apps.sock`. To start it on a particular database, use its name
+or stable ID with the operator CLI:
+
+```sh
+lastdb --db work app prepare brain
+lastdb --db work app run brain brain get project-note
+```
+
+The prepare command places the installed app's declared schemas in the
+selected database using the same rules as app installation.
+
+The launcher asks the owner socket at `POST /api/apps/bind` with
+`{"app":"brain","database":"work"}` and gets `{"socket":"…","data_dir":"…"}`.
+LastDB binds the socket to the registered app and the database's ID. The
+launcher supplies the socket and its persistent database-specific data
+directory through `LASTDB_SOCKET_PATH` and `LASTDB_APP_DATA`.
+
+On a bound socket, a missing or null database means the bound database and an
+explicit selector must resolve to that same ID. The app's schema and extension
+grants and the node's rights to the database still apply. Database listing
+shows that database only and marks it as the socket's default. Creating or
+accepting another database requires an ordinary app socket. A daemon restart
+closes bound sockets. Relaunch the app
+to connect again with the same database-specific files.
 
 ## Read
 
@@ -50,7 +84,7 @@ POST /v1/read
   otherwise, and at most 1000. Follow `next_cursor` until it is null for all of
   them. It takes no `via`, no `file`, and no `file_dir`. An app that keeps
   something derived from a schema uses it to build and to rebuild.
-- `database` selects a database. Omit it to use the personal database. The read still returns one result per item.
+- `database` selects a database. Omit it to use the default of this socket. The read still returns one result per item.
 - A received database uses the same request and the same reply as an owned database: a keyed read, a range, `keys_only`, paging, and `via`. The node reads the receiver store. `via` uses the marked fields of that store's schema. A field the schema does not mark is the same error as on an owned database.
 - A received database is readable once its signed log has materialized into the receiver store. If the receiver store cannot be opened, the message is `database store is unavailable`.
 - An unknown identifier is `not_found`. Its message is `database is not registered on this node`. A registration that is not a signed log gets that same message. A bad identifier is `invalid_request` and its message is `invalid database identifier`.
@@ -82,7 +116,7 @@ Every write carries a condition, so two writers cannot overwrite each other with
 - A field marked as an alternate key or as sorted takes nothing: LastDB computes its entries from the record, in the transaction of the write. A delete needs only the primary key.
 - A write sends no `alternates`. A mutation that has an `alternates` member is refused with HTTP 400, and the message says that LastDB computes the keys of marked fields. A schema can no longer name a key in `record_keys.alternates` (removed in API version 51): a declaration that does is refused, and the message says to mark a field instead (see [A field marked as an alternate key](#a-field-marked-as-an-alternate-key)). A key may be added, changed or removed at any time by marking or unmarking a field.
 - Bytes written before the removal are still read. A named key in a stored schema or in a schema of a database's log is dropped when it is read. A value stored for a named key in a record, and an `alternates` member in another device's entry, are ignored and never written again. LastDB keeps no entry and no reader for them.
-- The list is all or nothing. Every mutation in one list names the same database. Omit `database` to use the personal database.
+- The list holds 1 to 1024 mutations (`x-lastdb-limits.mutations_per_request`) and commits all or nothing. Every mutation in one list names the same database. Omit `database` to use the personal database.
 - The write call is the same for every database. The node asks what the grants of the database let its own key do, and takes the first that applies. A key that may write directly commits the list: HTTP 200, `{ "status": "applied", "written", "revisions" }`. That is every database this node made, the personal one included. A key that may only propose (a member with `submit` or `write`) signs the write as a proposal and writes no record: HTTP 202, `{ "status": "pending", "mutation_id", "submission_sequence" }`. A node that may decide the proposal publishes it or signs that it is not accepted, and a read on the member's device shows the change only after that. The `write_status` action says what became of it. A write that waits is one mutation with no file: a list of two or more is HTTP 400, and so is a file. Both are limits of what a key that may only propose holds, on every database. A list is one commit, and a proposal is decided one record at a time, so a list could be half accepted. The signed proposal names no file, so a write with a file needs a key that may write directly. The device runs the record rule first, so a change the owner would not accept is refused at once (`not_record_creator`, `expected_state_mismatch`) and nothing is signed. An `Idempotency-Key` header (a lowercase hyphenated UUID) names the proposal, so a retry signs once; without it the node makes the id. A key that may do neither (a member with `read`) is refused: HTTP 403, code `permission_denied`, message `this node holds no permission to write in this database`.
 - The reply comes after the write is on disk. `revisions` holds the new revision of each record, in order.
 
@@ -210,7 +244,7 @@ POST /v1/x/databases
 - `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` ask the node for this database's cloud state before they author or read signed log. `share_link` needs saved local cloud credentials for environment and account scope, and does not call ExeMem. No cloud account is final: the code is `no_cloud_account`, do not retry. Connected and unconfirmed is `busy`: the signed entry or saved credentials could not be confirmed. An unpaid account is the existing payment answer.
 - Every row of `list`, and the `database` object of `create` and `accept`, says the same things about any database of this node. `default` is true for the one database a call reaches when it names none. `may` is what the node's key may do there now: `{ "read", "write", "propose", "attach_files", "grant", "snapshot", "cleanup" }`, each true or false. Each is one answer of the admission function the relays also run (`mutation_log::admit`), from the birth and the grants the store of the database holds. The key that signed the birth holds all of them. A key with a `submit` grant holds `read` and `propose`; one with `write` also holds `attach_files`. `role` is the role the grants give this node's key, when they give one. A database whose store is not open yet has no `may`. A row names no kind of database: the fields `kind`, `access` and `selfAccess` are removed in API version 50.
 - `grant`, `remove_member`, `share_link`, a schema declaration and `POST /api/backup/snapshot` are served on any database where `may` allows them, and are refused with 403 where it does not. The messages name the key: `this node's key may not sign that entry in this database` (grant, remove_member), `this node's key may not share this database` (share_link), `this node's key may not change the schemas of this database` (a schema declaration, seed or drop), `this node's key may not publish a snapshot or sweep the relay storage of this database`. `grants`, `heads`, `relays` and `bootstrap_relay` read the signed chain of any database of the node.
-- Every database — the default database included — follows one sharing rule with no exemptions: what the signed grants let this node's key do there (`may.grant`). A default database, a database this node made, and a database that a restore brought back are all the same case: the node holds the key that signed its birth, so it may make grants and mint a `share_link`. A node keeps no sharing spec and a restore needs none. A link is made only where an author is registered for the database on this node and it writes directly (what `admit` answers); otherwise the refusal is 403 `this node's key may not share this database`. Accepting a link that names a database this node already owns (default or otherwise) is refused uniformly with 400 `database selector already in use`. There is no per-app database scope, on purpose (the owner's decision of 2026-11-17: app access declarations track which apps use what; they do not contain).
+- Every database — the default database included — follows one sharing rule with no exemptions: what the signed grants let this node's key do there (`may.grant`). A default database, a database this node made, and a database that a restore brought back are all the same case: the node holds the key that signed its birth, so it may make grants and mint a `share_link`. A node keeps no sharing spec and a restore needs none. A link is made only where an author is registered for the database on this node and it writes directly (what `admit` answers); otherwise the refusal is 403 `this node's key may not share this database`. Accepting a link that names a database this node already owns (default or otherwise) is refused uniformly with 400 `database selector already in use`. App access declarations cover schemas and extensions. A database-bound launch sets the scope for that connection.
 - `role` is `read`, `submit` or `write`. The key that signed the birth reports `write`. A public `any` grant gives `read`. A key whose grants have all ended has no role, and the row omits `role` unless public `any: read` is in force. The list reads it from the grants the store holds. It does not call the cloud. The row field `state` is `ready` when this node holds the signed birth of the database, and `restoring` otherwise.
 - A received database in `list`, and the `database` object from `accept`, includes `publish`. An owned database omits it. `pending` is how many of this node's signed entries the relay has not yet acknowledged: the signed log entries past the upload cursor. It is null until a path in this process reads the log and records the count, including after a restart. It is 0 when the registration is not a signed log. A number is the count last recorded. The list does not open a store to read it. `lastAttempt` is null until this process tries to upload that log, and null again after a restart. It is `{at, outcome, status}`. `at` is RFC 3339 UTC with second precision. `outcome` is `confirmed`, `refused`, or `unconfirmed`. `status` is the HTTP status when the relay answered, or a string when the turn stopped before that answer (for example `no_credentials`), or null when the attempt failed before a status. `confirmed` means the relay accepted the append batch. `refused` is HTTP 401 or HTTP 403. Any other unconfirmed append stays past the upload cursor and is retried.
 - Record reads and writes in a named database stay on `/v1/read` and `/v1/write` under the app's schema grants. This extension adds none.

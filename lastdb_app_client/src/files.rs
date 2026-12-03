@@ -1,4 +1,4 @@
-//! File and inline-file request/reply types for `lastdb_node/app-api.json`.
+//! File and inline-file request/reply types for `contracts/snapshots/lastdb-app-api.openapi.json`.
 
 use serde::{Deserialize, Serialize};
 

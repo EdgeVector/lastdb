@@ -13,7 +13,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::gate;
 use crate::handlers::AppState;
 use crate::presign;
-use crate::segment::{self, Appended, StoredSegment};
+use crate::segment::{Appended, StoredSegment};
 use crate::store::now_ms;
 
 /// `log.append` of a segment: only the publisher, in order, naming a committed blob.
@@ -23,7 +23,7 @@ pub(crate) async fn append_segment(
     caller: &NodeKey,
     segment: &SegmentAppend,
 ) -> ApiResult<Json<LogAppendAnswer>> {
-    segment::check(segment, state.max_blob_bytes)?;
+    segment.check(state.max_blob_bytes)?;
     // The locks that `blob.drop` holds for its whole call, taken in its order, so the blob stays
     // until the item is stored, and the item is stored before the drop compares the heads.
     let _blob_guard = state.blob_lock.lock().await;

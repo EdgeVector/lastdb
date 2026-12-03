@@ -153,10 +153,9 @@ jobs:
           python3 scripts/operations/upgrade_apps_proof.py refuse
           build "bench-$GITHUB_SHA-bad" bad
           git checkout -- lastdb_node/src/exec/app_api/read.rs
-          synthetic=$(python3 scripts/operations/upgrade_format_proof.py bump)
+          python3 scripts/operations/upgrade_format_proof.py bump
           build "bench-$GITHUB_SHA-format" next-format
-          git checkout -- contracts/catalog.json
-          rm -- "$synthetic"
+          git checkout -- contracts/disk_format/src/versions.rs
       - name: Pinned home reads candidate writes after rollback
         env:
           GH_TOKEN: ${{ github.token }}

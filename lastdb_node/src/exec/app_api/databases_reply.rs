@@ -36,17 +36,17 @@ pub(super) fn pass_owner(response: UdsResponse) -> Result<UdsResponse, HostError
 fn owner_code(body: &[u8]) -> Option<&'static str> {
     let value = serde_json::from_slice::<Value>(body).ok()?;
     match text_at(&value, "error")?.as_str() {
-        "no_cloud_account" => Some("no_cloud_account"),
-        "birth_pending" => Some("birth_pending"),
-        "not_record_creator" => Some("not_record_creator"),
-        "expected_state_mismatch" => Some("expected_state_mismatch"),
+        "no_cloud_account" => Some(lastdb_api::ErrorCode::NoCloudAccount.as_str()),
+        "birth_pending" => Some(lastdb_api::ErrorCode::BirthPending.as_str()),
+        "not_record_creator" => Some(lastdb_api::ErrorCode::NotRecordCreator.as_str()),
+        "expected_state_mismatch" => Some(lastdb_api::ErrorCode::ExpectedStateMismatch.as_str()),
         _ => None,
     }
 }
 
 fn retry_after(response: &UdsResponse) -> Option<u64> {
     response.headers.iter().find_map(|(name, value)| {
-        name.eq_ignore_ascii_case("retry-after")
+        name.eq_ignore_ascii_case(lastdb_api::limits::headers::RETRY_AFTER)
             .then(|| value.parse().ok())
             .flatten()
     })

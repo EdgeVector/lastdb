@@ -25,9 +25,6 @@ pub(super) fn resolve_existing_home_path(home: &Path) -> Result<PathBuf, String>
     let name = home
         .file_name()
         .ok_or("native enrollment needs an explicit home name")?;
-    if home.is_absolute() {
-        return Ok(home.to_path_buf());
-    }
     let raw_parent = home
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

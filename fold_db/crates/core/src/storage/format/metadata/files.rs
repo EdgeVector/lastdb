@@ -6,7 +6,7 @@ use crate::error::FoldDbError;
 use crate::schema::types::{FileWrite, FileWriteIssuer, SchemaError};
 use crate::storage::current_keys::families::record_file_path;
 use crate::storage::format::RecordAddress;
-use crate::storage::local_file_ref::{SidecarAddition, SidecarPlan};
+use crate::storage::local_file_ref::{SidecarAddition, SidecarOp, SidecarPlan};
 use crate::storage::KvMutation;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -56,11 +56,14 @@ fn file_key(
     let mut nonce: [u8; NONCE_SIZE] = hash[..NONCE_SIZE]
         .try_into()
         .map_err(|_| crypto_err("nonce length"))?;
-    Hkdf::<Sha256>::new(Some(b"lastdb-file-blob-account-v2"), content_key)
-        .expand(&[b"file-dek\0", hash.as_slice()].concat(), key.as_mut())
+    Hkdf::<Sha256>::new(Some(disk_format::crypto::FILE_DEK_SALT), content_key)
+        .expand(
+            &[disk_format::crypto::FILE_DEK_INFO_PREFIX, hash.as_slice()].concat(),
+            key.as_mut(),
+        )
         .map_err(crypto_err)?;
-    Hkdf::<Sha256>::new(Some(b"lastdb-file-blob-account-v2:nonce"), key.as_slice())
-        .expand(b"aes-256-gcm-nonce", &mut nonce)
+    Hkdf::<Sha256>::new(Some(disk_format::crypto::FILE_NONCE_SALT), key.as_slice())
+        .expand(disk_format::crypto::FILE_NONCE_INFO, &mut nonce)
         .map_err(crypto_err)?;
     Ok((key, nonce))
 }
@@ -167,7 +170,7 @@ fn encode_file_change(
     if let Some(version) = prev {
         let path = record_file_path(record_key, version)?;
         staged.retired.insert(path.clone());
-        staged.sidecar.removals.push(path);
+        staged.sidecar.ops.push(SidecarOp::Remove(path));
     }
     let Some(version) = next else { return Ok(()) };
     let path = record_file_path(record_key, version)?;
@@ -193,12 +196,12 @@ fn encode_file_change(
             let local_path = issuer
                 .admit_local(&local)
                 .ok_or_else(|| schema_inv("foreign local file ref"))?;
-            staged.sidecar.additions.push(SidecarAddition {
+            staged.sidecar.ops.push(SidecarOp::Add(SidecarAddition {
                 cas_key: path,
                 path: local_path.to_path_buf(),
                 sha256: marker.sha256.clone(),
                 size_bytes: marker.size_bytes,
-            });
+            }));
             Ok(())
         }
         Some(FileWrite::LocalPath(_)) => Err(schema_inv("local file ref differs from marker")),

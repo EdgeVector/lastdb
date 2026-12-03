@@ -34,11 +34,10 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const DESCRIPTOR_MAGIC: &[u8; 8] = b"LDRHOME4";
+const DESCRIPTOR_MAGIC: &[u8; 8] = disk_format::binary::RUN_HOME_MAGIC;
 /// File name of the exclusive owner lock (flock).
-pub const LOCK: &str = "LOCK";
-/// Descriptor name checked against the product home contract.
-pub const RUN_HOME_MARKER: &str = "laststore-run-home-v2";
+pub const LOCK: &str = disk_format::layout::LOCK_FILE;
+const RUN_HOME_MARKER: &str = disk_format::binary::RUN_HOME_MARKER;
 
 fn invalid(msg: &str) -> Error {
     Error::Config(msg.into())

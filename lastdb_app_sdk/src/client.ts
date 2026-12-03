@@ -165,9 +165,9 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
    */
   databases<T extends DatabasesRequest>(
     body: T,
-    timeoutMs?: number,
+    options?: number | { timeoutMs?: number; idempotencyKey?: string },
   ): Promise<DatabasesReplyFor<T>> {
-    return executeAppDatabases(this.context, body, timeoutMs);
+    return executeAppDatabases(this.context, body, options);
   }
 
   /** `GET /api/schemas` — list schemas loaded on the selected database. */
@@ -191,8 +191,11 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
   }
 
   /** `POST /api/databases` — create an owned database on this node. */
-  createDatabase(request: CreateDatabaseRequest): Promise<ListedDatabase> {
-    return createNodeDatabase(this.baseTransport, request, this.appId);
+  createDatabase(
+    request: CreateDatabaseRequest,
+    options?: { idempotencyKey?: string },
+  ): Promise<ListedDatabase> {
+    return createNodeDatabase(this.baseTransport, request, this.appId, options);
   }
 
   /**

@@ -10,29 +10,25 @@ use std::collections::BTreeMap;
 
 pub(in crate::storage) mod native_routing {
     use crate::storage::error::{StorageError, StorageResult};
-    use crate::storage::format::{MAIN_NAMESPACE, RECORDS_COLLECTION};
     use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use disk_format::kv::B64_KEY_PREFIX;
 
     pub(in crate::storage) fn collection_for_namespace(ns: &str) -> &str {
-        if ns == MAIN_NAMESPACE {
-            RECORDS_COLLECTION
-        } else {
-            ns
-        }
+        disk_format::kv::collection_for_namespace(ns)
     }
 
     pub(in crate::storage) fn encode(key: &[u8]) -> String {
         match std::str::from_utf8(key)
             .ok()
-            .filter(|s| !s.starts_with("b64:"))
+            .filter(|s| !s.starts_with(B64_KEY_PREFIX))
         {
             Some(s) => s.to_owned(),
-            None => format!("b64:{}", STANDARD.encode(key)),
+            None => format!("{B64_KEY_PREFIX}{}", STANDARD.encode(key)),
         }
     }
 
     pub(in crate::storage) fn decode(key: &str) -> StorageResult<Vec<u8>> {
-        let Some(enc) = key.strip_prefix("b64:") else {
+        let Some(enc) = key.strip_prefix(B64_KEY_PREFIX) else {
             return Ok(key.as_bytes().to_vec());
         };
         STANDARD
@@ -67,7 +63,7 @@ fn utf8_non_b64<'a>(
     b64_err: &'static str,
 ) -> StorageResult<&'a str> {
     let text = std::str::from_utf8(bytes).map_err(|_| StorageError::invalid(utf8_err))?;
-    (!text.starts_with("b64:"))
+    (!text.starts_with(disk_format::kv::B64_KEY_PREFIX))
         .then_some(text)
         .ok_or_else(|| StorageError::invalid(b64_err))
 }

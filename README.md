@@ -9,7 +9,7 @@ An entry holds a number, the schema, the record key, and a delete flag. It holds
 An app reads `POST /v1/x/changes` with `after`, `limit`, and `schemas`, keeps the returned `id` and `through`, and reads the records by key.
 LastDB keeps the newest 250,000 entries and no state for a reader. When `gap` is true or `id` differs, the app rebuilds from key pages.
 
-The app API is defined in `lastdb_node/app-api.json`.
+The app API is defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
 
 The LastDB monorepo — one cargo workspace for the platform: `fold_db`
 (core library), `lastdb_node` (Mini product: `lastdb` + `lastdbd`),
@@ -60,9 +60,8 @@ Error and panic reporting to Sentry is **off by default**. Unless you explicitly
 opt in, `lastdb` and `lastdbd` do not initialize a Sentry client and send zero
 telemetry or crash traffic.
 
-- **Opt in per command or session:** set `LASTDB_TELEMETRY=1` (accepts `1`, `true`, `yes`, `on`).
-- **Opt in persistently for a home:** create an empty marker file at `${LASTDB_HOME:-$HOME/.lastdb}/telemetry-opt-in` and restart `lastdbd`.
-- **Opt out:** remove `telemetry-opt-in`, or set `LASTDB_TELEMETRY=0` (takes precedence over the marker file).
+- **Manage persistently for a home:** run `lastdb telemetry on`, `lastdb telemetry off`, or `lastdb telemetry status` (manages `${LASTDB_HOME:-$HOME/.lastdb}/telemetry-opt-in`; run `lastdb service restart` so `lastdbd` picks up the change).
+- **Override per command or session:** set `LASTDB_TELEMETRY=1` (`1`, `true`, `yes`, `on`) or `LASTDB_TELEMETRY=0` (takes precedence over the marker file).
 
 When opted in, outbound events pass a double allowlist (`fold_db/crates/observability`)
 and include **only**: the compile-time git release SHA, `environment=user`, OS name,
@@ -197,8 +196,10 @@ Use `lastdb --help` to see the commands in the installed release.
 | `share` | Export contacts and manage grants and share links on any database. |
 | `db` | Create and list databases on this node. |
 | `upgrade` | Safely upgrade the installed LastDB release with verification and automatic rollback. |
-| `service` | Install or take over the macOS LaunchAgent service for `lastdbd`. |
-| `dev` | Run isolated local developer nodes and a loopback relay (`--preset single\|org`). |
+| `service` | Install, restart, or take over the macOS LaunchAgent service for `lastdbd`. |
+| `identity` | Display the home's 24-word BIP39 recovery phrase (`identity recovery-phrase`, terminal-only). |
+| `telemetry` | Opt in or out of scrubbed Sentry crash reporting (`telemetry on\|off\|status`). |
+| `dev` | Run isolated local developer nodes, loopback relay, and manifest checks (`dev up\|check\|down`). |
 | `admin` | Diagnose or maintain a home. |
 
 Name a file by path in the same `mutate --request-file` operation as the record.
@@ -247,11 +248,13 @@ publish time. The registry ranks public apps from these signed dependencies
 
 Scaffold a new app with `lastdb app new <id>`. Design schemas with
 `lastdb app review` (and `plan` / `recommend` / `rank`): the CLI runs the
-advisor in-process, fetches the signed registry rank file for `--env`, and
-orders similar schemas by rank. An unverifiable rank file is an error for
-those commands. `lastdb app publish` and `--prepare` print the same advice as
-warnings plus the listing links (dependencies, reads of other apps' schemas,
-and indexer opt-ins when `indexers` is present); advice never blocks a publish.
+advisor in-process, fetches and verifies the signed registry rank file for
+`--env`, and orders similar schemas by rank (falling back to offline built-in
+vocabulary advice for `review`/`plan`/`recommend` when offline or before a rank
+file is published; `rank` always requires a verified rank file). `lastdb app
+publish` and `--prepare` print the same advice as warnings plus the listing
+links (dependencies, reads of other apps' schemas, and indexer opt-ins when
+`indexers` is present); advice never blocks a publish.
 
 Write each schema field once. In `schemas`, `fields` is an object from the
 field name to an object with a required `type` and optional `description`,
@@ -289,14 +292,14 @@ the records.
 [App SDK sharing guide](lastdb_app_sdk/README.md#set-up-sharing-with-people)
 
 Personal and shared databases sync through signed log (AcceptEntry) and a
-grant-gating relay. Connect a home with `lastdb cloud connect --env prod`
-(`--dev` selects DEV). `lastdb cloud restore`, `lastdb cloud snapshot`, and
+grant-gating relay. Connect a home with `lastdb cloud connect` (defaults to
+`prod`; pass `--dev` for DEV). `lastdb cloud restore`, `lastdb cloud snapshot`, and
 `lastdb cloud reclaim` manage restore and relay checkpoints; the equivalent
 `lastdb backup` commands remain available for existing scripts and guidance.
 The personal database is sealed: the relay stores the
 streams of every device of the owner and cannot read them, and a new device
 or a restore needs only the recovery phrase
-(`lastdb cloud restore --recovery-phrase-stdin`). Each write goes into the
+(`lastdb cloud restore --recovery-phrase-stdin --into <dir>`). Each write goes into the
 spool of accepted writes, is signed as the next entry of its device's stream,
 and is applied on the other devices by the store's last-writer stamp, so the
 later edit wins. A snapshot of the store's own files, named by a signed
@@ -310,11 +313,6 @@ sweeps now). See the
 [signed log on the local machinery](docs/designs/signed-log-on-local-machinery.md),
 [cloud API](docs/designs/cloud-api.md) and
 [relay protocol](docs/designs/relay-protocol.md).
-
-### Schema service deploys
-
-[EdgeVector/schema-infra](https://github.com/EdgeVector/schema-infra) owns the
-CDK and the deploy scripts for the advisory schema service Lambda. It consumes this repository as a git submodule.
 
 ### Downstream submodule pointer policy
 
@@ -358,8 +356,7 @@ deps** for every internal crate (`fold_db`, `observability`,
 ## Observability conventions
 
 When you touch any `tracing::*!`, `tokio::spawn`, `reqwest::Client::new()`,
-or sensitive-field log site, conventions live in the workspace brain /
-agent docs (observability-conventions). CI-enforced rules:
+or sensitive-field log site, `scripts/lints/source_lints.py` enforces these rules in CI:
 
 - **Structured fields** — `tracing::info!(field = %value, "msg")`.
 - **Redaction** — `password / token / api_key / secret / auth_token / email / phone / ssn` MUST go through `redact!()` / `redact_id!()`. Override per-line: `// lint:redaction-ok <reason>`.

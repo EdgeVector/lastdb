@@ -58,7 +58,7 @@ pub(super) fn definition_path(label: &str) -> Result<PathBuf, String> {
 }
 
 const LAUNCHCTL: &str = "/bin/launchctl";
-const SYSTEMCTL: &str = "/usr/bin/systemctl";
+pub(super) const SYSTEMCTL: &str = "/usr/bin/systemctl";
 
 pub(super) fn ctl(program: &str, args: &[&str]) -> Result<procs::Captured, String> {
     procs::run(Path::new(program), args, TOOL_LIMIT)
@@ -127,7 +127,7 @@ fn force_window(label: &str) -> Result<Option<u64>, String> {
     let path = definition_path(label)?;
     if is_mac() {
         let target = format!("{}/{label}", domain());
-        if let Ok(out) = ctl("launchctl", &["print", &target]) {
+        if let Ok(out) = ctl(LAUNCHCTL, &["print", &target]) {
             if out.ok {
                 if let Some(granted) = parse_exit_timeout(&out.stdout_text()) {
                     return Ok(Some(granted));

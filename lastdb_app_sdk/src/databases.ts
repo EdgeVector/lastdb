@@ -146,14 +146,19 @@ export async function createNodeDatabase(
   transport: Transport,
   request: CreateDatabaseRequest,
   appId = 'lastdb-sdk',
+  options?: { idempotencyKey?: string },
 ): Promise<ListedDatabase> {
+  const headers =
+    options?.idempotencyKey !== undefined
+      ? { 'Idempotency-Key': options.idempotencyKey }
+      : undefined;
   const body = await sendJsonObject(
     transport,
     'POST',
     LASTDB_API_ROUTES.databases,
     'database create',
     appId,
-    { body: buildCreateBody(request) },
+    headers ? { body: buildCreateBody(request), headers } : { body: buildCreateBody(request) },
   );
   return parseListedDatabase(body['database']);
 }

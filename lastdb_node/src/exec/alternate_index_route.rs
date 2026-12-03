@@ -1,7 +1,7 @@
 //! `POST /api/db/alternate-index`: check or rebuild the alternate-key index of a store.
 
 use fold_db::access::AccessContext;
-use serde::Deserialize;
+use lastdb_api::DbAlternateIndexRequest;
 use serde_json::json;
 
 use super::admin_routes::require_owner;
@@ -20,19 +20,12 @@ pub(super) async fn db_alternate_index(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Body {
-        action: String,
-        #[serde(default)]
-        schema: Option<String>,
-    }
     let res = async {
         require_owner(
             ctx,
             "the alternate-key index check and rebuild are owner-only",
         )?;
-        let b: Body = serde_json::from_slice(&req.body).map_err(|e| {
+        let b: DbAlternateIndexRequest = serde_json::from_slice(&req.body).map_err(|e| {
             HostError::new(400, format!("invalid /api/db/alternate-index body: {e}"))
         })?;
         let rebuild = match b.action.as_str() {

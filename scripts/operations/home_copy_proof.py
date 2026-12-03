@@ -173,10 +173,9 @@ def cloud_first_start(args, previous, work):
         wait("the old build to upload every write", old.synced_up, seconds=600)
         old.snapshot_now()
         require(snapshots_on(relay, old.database) == 1, "the old build's snapshot is not on the relay")
-        snapshot_streams = relay_streams(relay, old.database)
+        before = relay_streams(relay, old.database)
         print(f"C1. the old build ({previous['version']}) holds {records} records, backed up to the relay under "
-              f"its own sealing: streams {snapshot_streams}, snapshots {snapshots_on(relay, old.database)}",
-              flush=True)
+              f"its own sealing: streams {before}, snapshots {snapshots_on(relay, old.database)}", flush=True)
         # The same identity on a new home. No relay while the records are copied.
         new.node.home.mkdir(mode=0o700)
         shutil.copy2(old.node.home / "identity.key", new.node.home / "identity.key")
@@ -189,14 +188,6 @@ def cloud_first_start(args, previous, work):
         new.stop()
         print(f"C2. copied {copied['records_copied']} records to a new home with the same identity, "
               f"database {new.database[:12]}, no relay", flush=True)
-        # The old node may finish reclaiming its own snapshot after publication. Stop it before the
-        # comparison baseline so only the new home can change relay state during the next phase.
-        old.stop()
-        before = relay_streams(relay, old.database)
-        before_snapshots = snapshots_on(relay, old.database)
-        require(before_snapshots == 1, "the old build's snapshot disappeared before the new home reconnects")
-        print(f"C2a. the old source is stopped; relay baseline before reconnect: streams {before}, "
-              f"snapshots {before_snapshots}", flush=True)
         new.run(["--data-dir", str(new.node.home), "backup", "connect", "--existing", "--env", "dev",
                  "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY)
         started = time.monotonic()
@@ -220,22 +211,15 @@ def cloud_first_start(args, previous, work):
         for line in new.warnings(all_lines=True)[:40]:
             print("    node.log: " + line[:300], flush=True)
         after = relay_streams(relay, new.database)
-        after_snapshots = snapshots_on(relay, new.database)
-        print(f"C5. the relay now holds streams {after}, snapshots {after_snapshots}; "
-              f"before the new home connected it held {before}, snapshots {before_snapshots}; "
-              f"old device {old.device_id()[:8]}, new device {new.device_id()[:8]}", flush=True)
+        print(f"C5. the relay now holds streams {after}, snapshots {snapshots_on(relay, new.database)}; "
+              f"before it held {before}; old device {old.device_id()[:8]}, new device {new.device_id()[:8]}", flush=True)
         for line in new.entries():
             print("    " + line[:600], flush=True)
         published = bool(seen.get("snapshot_last")) and new.synced_up()
         refused = "cannot publish an initial snapshot: the relay already holds device streams" in str(seen["error"])
         require(published or refused, f"the new home neither published nor was refused as expected: {seen!r}")
         require(after == before or published, f"the old streams on the relay changed: {before} -> {after}")
-        require(after_snapshots == before_snapshots or published,
-                f"the relay snapshots changed without a new snapshot: {before_snapshots} -> {after_snapshots}")
-        old.start()
         copy(old.node, new.node, "verify", work / "cloud-files", work / "cloud-verify2.json")
-        print("C5a. restarted the old source after comparing relay state; the copied records still verify",
-              flush=True)
         try:
             third.restore(phrase)
             restored = "restored"

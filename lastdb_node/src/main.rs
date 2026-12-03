@@ -30,9 +30,6 @@ struct Cli {
     /// reads them before it stops the running node.
     #[arg(long)]
     accepted_home_format: bool,
-    /// Print the compiled storage contract as JSON, without opening a home.
-    #[arg(long, conflicts_with = "accepted_home_format")]
-    home_contract: bool,
 }
 
 fn spawn_background(
@@ -71,9 +68,9 @@ fn finish_shutdown(
     rt: tokio::runtime::Runtime,
     home: &Path,
     host: &Arc<Host>,
-    pool: &UdsWorkerPool,
-    app_pool: &UdsWorkerPool,
+    (pool, app_pool): (&UdsWorkerPool, &UdsWorkerPool),
     tasks: Vec<(&'static str, JoinHandle<()>)>,
+    signal_task: &JoinHandle<()>,
     accept_err: Result<(), String>,
 ) -> Result<(), String> {
     let clock = shutdown::Clock::begin();
@@ -135,6 +132,7 @@ fn finish_shutdown(
             errs.join("; ")
         ))
     };
+    signal_task.abort();
     rt.shutdown_timeout(Duration::from_secs(1));
     res?;
     println!("lastdbd: shutdown signal received, exiting");
@@ -270,8 +268,9 @@ fn serve_node(
         "uds worker pool enabled"
     );
     let server = UdsServer::new(Arc::clone(&host), rt.handle().clone(), pool.clone());
-    let tasks = spawn_background(&rt, &host, &stop);
     let app_server = server.for_apps();
+    let server = server.with_app_bindings(&app_server, Arc::clone(&stop));
+    let tasks = spawn_background(&rt, &host, &stop);
     let app_pool = app_server.worker_pool();
     let _ = host.app_uds_workers.set(app_pool.clone());
     let app_snap = app_pool.snapshot();
@@ -295,9 +294,17 @@ fn serve_node(
     let owner_err = server.serve(&socket, &stop);
     stop.store(true, Ordering::Release);
     let accept_err = combine_accept_errors(owner_err, app_thread.join());
+    server.stop_app_bindings();
     shutdown::stage_since_stop("accept loops closed, since the stop signal");
-    signal_task.abort();
-    finish_shutdown(rt, home, &host, &pool, &app_pool, tasks, accept_err)?;
+    finish_shutdown(
+        rt,
+        home,
+        &host,
+        (&pool, &app_pool),
+        tasks,
+        &signal_task,
+        accept_err,
+    )?;
     drop(server);
     drop(host);
     drop(socket);
@@ -316,8 +323,8 @@ fn run() -> Result<(), String> {
         let _ = writeln!(std::io::stderr().lock(), "lastdbd: invalid_arguments");
         std::process::exit(2);
     });
-    if cli.accepted_home_format || cli.home_contract {
-        return print_home_format(cli.home_contract).map_err(|e| e.to_string());
+    if cli.accepted_home_format {
+        return print_accepted_home_format().map_err(|e| e.to_string());
     }
     let home = host::resolve_home(cli.data_dir)?;
     let _sentry = host::init_daemon_logging(&home).map_err(|e| e.to_string())?;
@@ -343,24 +350,22 @@ fn run() -> Result<(), String> {
     serve_node(rt, &home, cli.socket_path)
 }
 
-/// Both queries run before home resolution. The updater still receives the exact marker bytes.
-fn print_home_format(json: bool) -> std::io::Result<()> {
-    use fold_db::storage::disk_pack::{home_contract, RECORD_NODE_BYTES};
+/// `lastdbd --accepted-home-format`: print the exact node marker bytes this build
+/// opens. `main` answers it as the first argument before logging, the home, any
+/// lock and the environment are touched, so it works while another node serves
+/// the home. `run` answers it in any other position, so the flag never boots a node.
+fn print_accepted_home_format() -> std::io::Result<()> {
     let mut out = std::io::stdout().lock();
-    out.write_all(if json {
-        home_contract::DECLARATION.as_bytes()
-    } else {
-        RECORD_NODE_BYTES
-    })?;
+    out.write_all(fold_db::storage::disk_pack::RECORD_NODE_BYTES)?;
     out.flush()
 }
 
 fn main() -> std::process::ExitCode {
-    if let Some(first) = std::env::args_os()
+    if std::env::args_os()
         .nth(1)
-        .filter(|arg| arg == "--accepted-home-format" || arg == "--home-contract")
+        .is_some_and(|first| first == "--accepted-home-format")
     {
-        return if print_home_format(first == "--home-contract").is_ok() {
+        return if print_accepted_home_format().is_ok() {
             std::process::ExitCode::SUCCESS
         } else {
             std::process::ExitCode::FAILURE

@@ -7,13 +7,13 @@ use crate::storage::disk_pack::physical::V2Home;
 use laststore::disk_run::home::{HomeMutation, ReadBudget};
 
 /// One record per entry, key the sequence as 20 digits so key order is sequence order.
-const ENTRIES: &str = "accepted_entries";
+const ENTRIES: &str = disk_format::kv::ACCEPTED_ENTRIES_COLLECTION;
 /// Legacy write-only id collections from earlier builds, still cleared on reset/restore.
-const IDS: &str = "accepted_ids";
-const ID_ORDER: &str = "accepted_id_order";
+const IDS: &str = disk_format::kv::LEGACY_ACCEPTED_IDS_COLLECTION;
+const ID_ORDER: &str = disk_format::kv::LEGACY_ACCEPTED_ID_ORDER_COLLECTION;
 /// The spool's state row.
-const STATE: &str = "accepted_state";
-const STATE_KEY: &str = "state";
+const STATE: &str = disk_format::kv::ACCEPTED_STATE_COLLECTION;
+const STATE_KEY: &str = disk_format::kv::ACCEPTED_STATE_KEY;
 
 /// The collections a reset empties. The state row is not deleted: the reset writes a new one.
 const CLEARED: [&str; 3] = [ENTRIES, IDS, ID_ORDER];

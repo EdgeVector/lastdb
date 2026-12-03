@@ -24,8 +24,9 @@ orders suggestions by usage and adds rank evidence. Canonical field names stay
 authoritative: usage only orders candidates and can flag widely used
 non-canonical names as promotion candidates (never auto-promoted).
 
-[EdgeVector/schema-advisor](https://github.com/EdgeVector/schema-advisor) depends
-on both crates for offline review and planning.
+The built-in `lastdb app review`, `plan`, `recommend`, `rank`, and `new`
+subcommands in `lastdb_node` consume both crates directly for schema review,
+planning, and scaffolding.
 
 ## Build
 

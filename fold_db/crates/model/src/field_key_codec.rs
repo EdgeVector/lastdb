@@ -6,12 +6,9 @@ use schema_types::field_range_profile::FieldRangeProfile;
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
-pub const BLIND_KEY_LABEL: &[u8] = b"lastdb-field-blind-key-v1";
-pub const STORAGE_HASH_PREFIX: &[u8] = b"hk|v1\0";
-pub const STORAGE_HASH_BYTES: usize = 16;
-pub const KEY_FORMAT: &[u8] = b"typed-ranges";
-const SEP: char = '\u{0}';
-const ESC: char = '\u{1}';
+pub const KEY_FORMAT: &[u8] = disk_format::versions::KEY_FORMAT_VALUE;
+const SEP: char = disk_format::kv::FIELD_KEY_SEP;
+const ESC: char = disk_format::kv::FIELD_KEY_ESC;
 
 pub fn current_key_format(marker: &[u8]) -> bool {
     marker == KEY_FORMAT
@@ -39,7 +36,8 @@ impl FieldKeyCodec {
         range_profile: FieldRangeProfile,
     ) -> Self {
         let mut extract =
-            Hmac::<Sha256>::new_from_slice(BLIND_KEY_LABEL).expect("HMAC accepts any key length");
+            Hmac::<Sha256>::new_from_slice(disk_format::crypto::FIELD_BLIND_KEY_DOMAIN)
+                .expect("HMAC accepts any key length");
         extract.update(node_key);
         let prk: Zeroizing<[u8; 32]> = Zeroizing::new(extract.finalize().into_bytes().into());
         let mut expand =
@@ -68,11 +66,11 @@ impl FieldKeyCodec {
         }
         let mut mac = Hmac::<Sha256>::new_from_slice(self.blind_key.as_slice())
             .expect("HMAC accepts any key length");
-        mac.update(STORAGE_HASH_PREFIX);
+        mac.update(disk_format::crypto::STORAGE_HASH_PREFIX);
         mac.update(field_key_id.as_bytes());
         mac.update(b"\0");
         mac.update(api_hash.as_bytes());
-        Ok(URL_SAFE_NO_PAD.encode(&mac.finalize().into_bytes()[..STORAGE_HASH_BYTES]))
+        Ok(URL_SAFE_NO_PAD.encode(&mac.finalize().into_bytes()[..16]))
     }
 
     pub fn storage_range(&self, api_range: &str) -> Result<String, FieldKeyCodecError> {
@@ -179,7 +177,7 @@ pub mod field_key_id {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     use sha2::{Digest, Sha256};
 
-    pub const ALTERNATE_ENTRY_PREFIX: &str = "ak:";
+    pub const ALTERNATE_ENTRY_PREFIX: &str = disk_format::kv::ALTERNATE_ENTRY_PREFIX;
 
     #[must_use]
     pub fn is_canonical_field_key_id(field_key_id: &str) -> bool {
@@ -201,7 +199,7 @@ pub mod field_key_id {
         let bytes = serde_json::to_vec(key).expect("key fields serialize");
         let revision = format!("fields:{}", crate::keys::canonical::hex::sha256_hex(bytes));
         let mut hash = Sha256::new();
-        hash.update(b"lastdb:alternate-key:v1");
+        hash.update(disk_format::crypto::ALTERNATE_KEY_DOMAIN);
         for part in [schema_name, revision.as_str(), name] {
             hash.update((part.len() as u64).to_be_bytes());
             hash.update(part.as_bytes());
@@ -224,12 +222,15 @@ pub mod record_space {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     use sha2::{Digest, Sha256};
 
-    pub const RECORD_PREFIX: &str = "rk:";
+    pub const RECORD_PREFIX: &str = disk_format::kv::RECORD_PREFIX;
 
     #[must_use]
     pub fn record_space_uuid(schema_name: &str) -> String {
         let mut hasher = Sha256::new();
-        for part in [b"lastdb:record-space:v1".as_slice(), schema_name.as_bytes()] {
+        for part in [
+            disk_format::crypto::RECORD_SPACE_DOMAIN,
+            schema_name.as_bytes(),
+        ] {
             crate::keys::canonical::push_field(&mut hasher, part);
         }
         URL_SAFE_NO_PAD.encode(hasher.finalize())

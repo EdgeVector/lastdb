@@ -20,6 +20,7 @@
 
 mod body;
 mod download;
+mod guard;
 mod head;
 mod sink;
 mod slow_start;
@@ -30,6 +31,7 @@ pub use download::{
     get_presigned_bytes, get_presigned_file, Blob, DownloadAttempt, DownloadFailed,
     MAX_MEMORY_BLOB_BYTES,
 };
+pub use guard::{dns_resolver, presigned_headers, validate_presigned_url};
 pub use slow_start::SLOW_LINK_MEMORY;
 pub use slow_window::{MAX_REPLACEMENTS, SLOW_FLOOR_BYTES_PER_SECOND, SLOW_WINDOW};
 

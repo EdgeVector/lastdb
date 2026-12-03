@@ -94,7 +94,7 @@ SCAN_PREFIXES: tuple[str, ...] = (
     "fold_db/",
     "lastdb_node/",
     "cloud_backup_protocol/",
-    "mutation_log/",
+    "contracts/",
     "lastdb_app_sdk/src/",
     "lastdb_host/",
     "lastdb_uds/",

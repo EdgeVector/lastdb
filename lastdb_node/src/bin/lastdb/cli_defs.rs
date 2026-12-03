@@ -104,6 +104,9 @@ pub(super) enum Command {
     /// Inspect this home's cryptographic identity and recovery phrase.
     #[command(subcommand)]
     Identity(crate::identity_cmds::IdentityCommand),
+    /// Enable, disable, or inspect opt-in crash and error reporting.
+    #[command(subcommand)]
+    Telemetry(crate::telemetry_cmds::TelemetryCommand),
     #[command(subcommand)]
     Share(ShareCommand),
     #[command(subcommand)]

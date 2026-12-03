@@ -1,5 +1,6 @@
 //! The client: one blocking call for each app API call.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -7,6 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::changes::{Changes, ChangesReply};
+use crate::contract::APP_API_READS_PER_REQUEST;
 use crate::discover;
 use crate::error::{ApiError, Error, Result};
 use crate::http::{self, Request, Response};
@@ -14,7 +16,7 @@ use crate::schemas::LoadedSchema;
 use crate::wire::{read_body, write_body, Answer, Read, Write, Written};
 
 /// The most reads one `read` list holds (`x-lastdb-limits.reads_per_request`).
-pub const READS_PER_REQUEST: usize = 64;
+pub const READS_PER_REQUEST: usize = APP_API_READS_PER_REQUEST;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -24,6 +26,13 @@ pub struct Version {
     pub api_version: u32,
     pub min_supported_api_version: Option<u32>,
     pub build: Option<String>,
+    pub capabilities: BTreeMap<String, bool>,
+    pub extensions: Vec<String>,
+    pub instance_id: Option<String>,
+    pub app_api_version: Option<u32>,
+    pub min_supported_app_api_version: Option<u32>,
+    pub current_outbox_format_version: Option<u32>,
+    pub min_supported_outbox_format_version: Option<u32>,
 }
 
 /// A connection to a node's Unix socket. Each call opens the socket, sends one request and reads
@@ -65,6 +74,13 @@ impl Client {
         }
     }
 
+    /// Set the app identifier sent in `X-LastDB-App`, overriding `LASTDB_APP`.
+    #[must_use]
+    pub fn with_app_id(mut self, app_id: &str) -> Self {
+        self.app = (!app_id.is_empty()).then(|| app_id.to_owned());
+        self
+    }
+
     /// The longest one socket read or write of a call waits for the node. The default is 30
     /// seconds. A call that times out leaves the outcome of a write unknown: read the records
     /// before a write is sent again (the retry helpers never resend after a timeout).
@@ -93,13 +109,40 @@ impl Client {
                 .and_then(Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
         };
+        let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
         let api_version = number("api_version").ok_or_else(|| {
             Error::Unexpected(format!("the version reply has no api_version: {body}"))
         })?;
+        let capabilities = body
+            .get("capabilities")
+            .and_then(Value::as_object)
+            .map(|map| {
+                map.iter()
+                    .filter_map(|(k, v)| v.as_bool().map(|on| (k.clone(), on)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let extensions = body
+            .get("extensions")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(Version {
             api_version,
             min_supported_api_version: number("min_supported_api_version"),
-            build: body.get("build").and_then(Value::as_str).map(str::to_owned),
+            build: text("build"),
+            capabilities,
+            extensions,
+            instance_id: text("instance_id"),
+            app_api_version: number("app_api_version"),
+            min_supported_app_api_version: number("min_supported_app_api_version"),
+            current_outbox_format_version: number("current_outbox_format_version"),
+            min_supported_outbox_format_version: number("min_supported_outbox_format_version"),
         })
     }
 
@@ -149,21 +192,23 @@ impl Client {
     /// names a proposal: a retry with the same key and body finds the one already signed.
     ///
     /// # Errors
-    /// [`Error::Request`] for an empty list; [`Error::Conflict`] when a condition did not hold
-    /// (`reason` `exists`, `absent` or `revision`, and the `index` of the mutation); other refusals
-    /// as [`Error::Api`].
+    /// [`Error::Request`] for an empty or over-limit list; [`Error::Conflict`] when a condition did
+    /// not hold (`reason` `exists`, `absent` or `revision`, and the `index` of the mutation); other
+    /// refusals as [`Error::Api`].
     pub fn write(&self, mutations: &[Write], idempotency_key: Option<&str>) -> Result<Written> {
-        if mutations.is_empty() {
-            return Err(Error::Request(
-                "a write list holds at least one mutation".into(),
-            ));
+        let limit = crate::batch::MAX_MUTATIONS_PER_REQUEST;
+        if mutations.is_empty() || mutations.len() > limit {
+            return Err(Error::Request(format!(
+                "a write list holds 1 to {limit} mutations, not {}",
+                mutations.len()
+            )));
         }
         let headers: Vec<(&str, String)> = idempotency_key
             .map(|key| ("Idempotency-Key", key.to_owned()))
             .into_iter()
             .collect();
         let reply = self.app_call("/v1/write", &write_body(mutations), &headers)?;
-        Written::parse(reply.status, &json(&reply)?)
+        Written::parse(reply.status, &json(&reply)?, mutations.len())
     }
 
     /// `POST /v1/x/changes`: the changed record keys after a saved position.
@@ -179,12 +224,29 @@ impl Client {
     }
 
     /// `POST /v1/x/databases`: one action of the databases extension (`list`, `create`, `grant`,
-    /// `write_status`, and so on). `request` and the reply are the JSON of `app-api.json`.
+    /// `write_status`, and so on). `request` and the reply are the JSON of
+    /// `contracts/snapshots/lastdb-app-api.openapi.json`.
     ///
     /// # Errors
     /// A transport failure or the node's refusal.
     pub fn databases(&self, request: &Value) -> Result<Value> {
-        json(&self.app_call("/v1/x/databases", request, &[])?)
+        self.databases_with_idempotency_key(request, None)
+    }
+
+    /// [`Client::databases`] with an optional `Idempotency-Key` header (used by `action: "create"`).
+    ///
+    /// # Errors
+    /// A transport failure or the node's refusal.
+    pub fn databases_with_idempotency_key(
+        &self,
+        request: &Value,
+        idempotency_key: Option<&str>,
+    ) -> Result<Value> {
+        let headers: Vec<(&str, String)> = idempotency_key
+            .map(|key| ("Idempotency-Key", key.to_owned()))
+            .into_iter()
+            .collect();
+        json(&self.app_call("/v1/x/databases", request, &headers)?)
     }
 
     /// The schemas the node holds in the default database: the `schemas` action of
@@ -224,8 +286,13 @@ impl Client {
         extra: &[(&str, String)],
     ) -> Result<Response> {
         let mut headers: Vec<(&str, String)> = vec![("X-LastDB-Client", self.client_name.clone())];
-        if let Some(app) = &self.app {
-            headers.push(("X-LastDB-App", app.clone()));
+        let app_header = self.app.as_deref().or_else(|| {
+            let is_app_socket =
+                self.socket.file_name().and_then(|n| n.to_str()) == Some("apps.sock");
+            (is_app_socket && !self.client_name.is_empty()).then_some(self.client_name.as_str())
+        });
+        if let Some(app) = app_header {
+            headers.push(("X-LastDB-App", app.to_owned()));
         }
         headers.extend(extra.iter().cloned());
         let request = Request {

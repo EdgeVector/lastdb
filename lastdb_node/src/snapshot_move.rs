@@ -20,12 +20,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use fold_db::storage::disk_pack::{store_is_released, CAS_DIR, NODE_MARKER, RUN_DIR};
+use fold_db::storage::disk_pack::store_is_released;
 
 /// The file in the staging folder that says the move into the store began.
-const MOVING: &str = "moving";
+const MOVING: &str = disk_format::layout::RESTORE_MOVING_FILE;
 /// What the snapshot replaces. Everything else in the store's folder stays where it is.
-const PIECES: [&str; 3] = [NODE_MARKER, RUN_DIR, CAS_DIR];
+const PIECES: [&str; 3] = disk_format::layout::SNAPSHOT_PIECES;
 
 /// How long a start waits for the stores it closed to let go of their files.
 const RELEASE: Duration = Duration::from_secs(30);
@@ -121,6 +121,7 @@ pub(crate) fn move_in(store: &Path) -> Result<(), String> {
         }
         std::fs::rename(&from, store.join(piece)).map_err(failed)?;
     }
+    clear_local_file_refs(store).map_err(failed)?;
     std::fs::File::open(store)
         .and_then(|folder| folder.sync_all())
         .map_err(failed)?;
@@ -128,6 +129,25 @@ pub(crate) fn move_in(store: &Path) -> Result<(), String> {
         remove(&old(piece)).map_err(failed)?;
     }
     remove(&staged).map_err(failed)
+}
+
+/// Drop any pre-replacement local file reference sidecars so reads and future snapshots use the
+/// snapshot's own sealed CAS bytes rather than stale device-local references.
+fn clear_local_file_refs(store: &Path) -> std::io::Result<()> {
+    for name in ["local-file-refs.enc", "local-file-refs.json"] {
+        remove(&store.join(name))?;
+    }
+    for entry in std::fs::read_dir(store)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name
+            .to_str()
+            .is_some_and(|s| s.starts_with("local-file-refs.") && s.ends_with(".tmp"))
+        {
+            remove(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Remove a file or a folder. Nothing there is not an error.

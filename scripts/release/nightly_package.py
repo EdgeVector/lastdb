@@ -181,8 +181,12 @@ def build_target(args):
             raise RuntimeError(f"{', '.join(overriding)} would drop the hardware AES cfgs of "
                                ".cargo/config.toml; unset it for the release build")
     subprocess.run(["rustup", "target", "add", args.target], env=env, check=True, timeout=300)
-    if args.target == "aarch64-apple-darwin" and env.get("APPLE_TEAM_ID"):
-        env["LASTDB_APPLE_TEAM_ID"] = env["APPLE_TEAM_ID"]
+    if args.target == "aarch64-apple-darwin":
+        team_id = os.environ.get("APPLE_TEAM_ID", "").strip()
+        if args.macos_signing == "developer-id" and not team_id:
+            raise RuntimeError("APPLE_TEAM_ID is required for developer-id release builds")
+        if team_id:
+            env["LASTDB_APPLE_TEAM_ID"] = team_id
     cmd = ["cargo", "build", "--locked", "--release", "--target", args.target,
            "-p", "lastdb_node", "--bin", "lastdb", "--bin", "lastdbd"]
     if args.build_log is not None:

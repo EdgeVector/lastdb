@@ -147,14 +147,15 @@ pub(crate) mod frame {
     use uuid::Uuid;
     use zeroize::{Zeroize, Zeroizing};
 
-    const MAGIC: [u8; 4] = *b"LSF1";
-    const VERSION: u8 = 2;
-    const FLAG_ZSTD: u8 = 1;
-    const LEN_BYTES: usize = 8;
-    const HEADER_SIZE: usize = 48;
-    const TAG_SIZE: usize = 16;
-    pub(crate) const MAX_DECOMPRESSED_FRAME_BYTES: usize = 64 << 20;
-    pub(crate) const MIN_ENCODED_LEN: usize = HEADER_SIZE + TAG_SIZE;
+    const MAGIC: [u8; 4] = disk_format::binary::FRAME_MAGIC;
+    const VERSION: u8 = disk_format::binary::FRAME_VERSION;
+    const FLAG_ZSTD: u8 = disk_format::binary::FRAME_FLAG_ZSTD;
+    const LEN_BYTES: usize = disk_format::binary::FRAME_LEN_BYTES;
+    const HEADER_SIZE: usize = disk_format::binary::FRAME_HEADER_SIZE;
+    const TAG_SIZE: usize = disk_format::binary::FRAME_TAG_SIZE;
+    pub(crate) const MAX_DECOMPRESSED_FRAME_BYTES: usize =
+        disk_format::binary::FRAME_MAX_DECOMPRESSED_BYTES;
+    pub(crate) const MIN_ENCODED_LEN: usize = disk_format::binary::FRAME_MIN_ENCODED_LEN;
 
     pub(crate) type DecodeCtx<'a> = (Option<(Uuid, &'a Aes256Gcm)>, Option<&'a mut DecodeScratch>);
 
@@ -165,7 +166,7 @@ pub(crate) mod frame {
     fn chunk_key(data_key: &[u8; 32], chunk_uuid: Uuid) -> Result<Zeroizing<[u8; 32]>> {
         let mut out = Zeroizing::new([0u8; 32]);
         Hkdf::<Sha256>::new(Some(chunk_uuid.as_bytes()), data_key)
-            .expand(b"laststore/frame/aes-256-gcm/v1", out.as_mut())
+            .expand(disk_format::crypto::FRAME_KEY_INFO, out.as_mut())
             .map_err(|_| Error::Config("hkdf expand failed".into()))?;
         Ok(out)
     }

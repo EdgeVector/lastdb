@@ -25,7 +25,7 @@ pub use logging::init_daemon_logging;
 pub use recovery::{lock_home, HomeLock};
 pub(crate) use select::NoDatabase;
 
-const SHUTDOWN_FLUSH_READY_FILE: &str = ".shutdown_flush_ready";
+const SHUTDOWN_FLUSH_READY_FILE: &str = disk_format::layout::SHUTDOWN_FLUSH_READY_FILE;
 /// What a store says when another process holds its folder (`laststore`, the run home).
 const HELD_BY_ANOTHER: &str = "another owner holds the home";
 
@@ -37,22 +37,28 @@ pub fn write_shutdown_flush_receipt(home: &Path, pid: u32, start_ts: u64) -> std
         ));
     }
     let tmp = home.join(format!(
-        ".shutdown_flush_ready.tmp.{pid}.{}",
+        "{SHUTDOWN_FLUSH_READY_FILE}.tmp.{pid}.{}",
         fold_db::clock::unix_nanos_wide()
     ));
     let bytes = serde_json::to_vec(&serde_json::json!({
-        "version": 1u32, "pid": pid, "start_ts": start_ts, "flush_ok": true,
+        "version": disk_format::versions::SHUTDOWN_FLUSH_READY_VERSION,
+        "pid": pid,
+        "start_ts": start_ts,
+        "flush_ok": true,
     }))
     .map_err(std::io::Error::other)?;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
-    opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    opts.mode(disk_format::layout::PRIVATE_FILE_MODE)
+        .custom_flags(libc::O_NOFOLLOW);
     let mut f = opts.open(&tmp)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        f.set_permissions(std::fs::Permissions::from_mode(
+            disk_format::layout::PRIVATE_FILE_MODE,
+        ))?;
     }
     f.write_all(&bytes).and_then(|()| f.sync_all())?;
     std::fs::rename(&tmp, home.join(SHUTDOWN_FLUSH_READY_FILE))?;

@@ -16,7 +16,7 @@ use tokio::runtime::{Handle, RuntimeFlavor};
 mod kv;
 pub(in crate::storage) use kv::native_routing;
 pub(in crate::storage) mod physical;
-mod read;
+pub(in crate::storage) mod read;
 pub(crate) mod record_warm;
 mod run_commit;
 pub(in crate::storage) mod run_node;
@@ -28,7 +28,7 @@ pub use super::disk_backup::{snapshot, NativeCloudWorkGuard};
 pub use crate::storage::disk_cleanup::{
     NativeCleanupBoundary, NativeCleanupPhase, NativeCleanupStatus,
 };
-pub use crate::storage::format::{home_contract, HOME_FORMAT, NODE_MARKER, RECORD_NODE_BYTES};
+pub use crate::storage::format::{HOME_FORMAT, NODE_MARKER, RECORD_NODE_BYTES};
 pub use cas_delete::{CasDeleteRecovery, CasDeleteRecoveryOutcome};
 pub(crate) use physical::CAS_COLLECTION;
 pub use {
@@ -229,12 +229,12 @@ pub(in crate::storage) mod cas_delete {
     use laststore::disk_run::home::CheckpointSpec;
     use serde::{Deserialize, Serialize};
 
-    const MAX_CAS_DELETE_CHECKPOINT_BYTES: usize = 8 << 20;
+    const MAX_CAS_DELETE_CHECKPOINT_BYTES: usize = disk_format::binary::CAS_DELETE_MAX_BYTES;
 
     pub(in crate::storage::disk_pack) const CAS_DELETE_CHECKPOINT: CheckpointSpec =
         CheckpointSpec {
-            file_name: "CAS_DELETE",
-            magic: b"LDRCAS1\0",
+            file_name: disk_format::binary::CAS_DELETE_FILE,
+            magic: disk_format::binary::CAS_DELETE_MAGIC,
             max_bytes: MAX_CAS_DELETE_CHECKPOINT_BYTES,
         };
 

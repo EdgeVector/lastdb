@@ -32,6 +32,8 @@ mod share_cmds;
 mod snapshot_line;
 #[path = "lastdb/status_lines.rs"]
 mod status_lines;
+#[path = "lastdb/telemetry_cmds.rs"]
+mod telemetry_cmds;
 #[path = "lastdb/uds_client.rs"]
 mod uds_client;
 #[path = "lastdb/upgrade/mod.rs"]
@@ -44,7 +46,6 @@ mod v1_records;
 pub(crate) use admin_cmds::DatabaseTarget;
 use admin_cmds::*;
 use alternate_index_cmd::alternate_index;
-use app_cmds::*;
 use clap::Parser;
 use cli_defs::*;
 use cloud_cmds::*;
@@ -153,10 +154,13 @@ fn run(cli: Cli) -> Result<(), String> {
     });
     let db_scoped = matches!(
         &cmd,
-        Command::Get { .. } | Command::GetKeys(_) | Command::Mutate { .. }
+        Command::Get { .. }
+            | Command::GetKeys(_)
+            | Command::Mutate { .. }
+            | Command::App(AppCommand::Run { .. } | AppCommand::Prepare { .. })
     );
     if cli.db.is_some() && !db_scoped {
-        return Err("--db requires a record command".into());
+        return Err("--db requires a record command, app run, or app prepare".into());
     }
     match cmd {
         Command::Status { json, timeout } => {
@@ -171,13 +175,14 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Cloud(CloudCommand::Account(c)) => cloud_account_command(cli.data_dir, c),
         Command::Identity(c) => identity_cmds::run(cli.data_dir, &c),
+        Command::Telemetry(c) => telemetry_cmds::run(cli.data_dir, &c),
         Command::Share(a) => share_cmds::run(cli.data_dir, a),
         Command::Db(DatabaseCommand::List { json }) => list_databases(cli.data_dir, json),
         Command::Db(DatabaseCommand::Create { name, json }) => {
             create_database(cli.data_dir, &name, json)
         }
         Command::Admin(a) => run_admin(cli.data_dir, a),
-        Command::App(a) => app_command(cli.data_dir, a),
+        Command::App(a) => app_run::dispatch(cli.data_dir, a, cli.db.as_deref()),
         Command::Dev { args } => dev::run(cli.data_dir.as_deref(), args),
         Command::DevRelay { store, port } => {
             block_on("local relay", reference_relay::serve_local(store, port))

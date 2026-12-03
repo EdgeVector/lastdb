@@ -99,6 +99,17 @@ This authorizes only:
 
 The same limits apply: CI only, generated data, no primary copy. Keep every other test target retired.
 
+### Scoped extension: format-16 upgrade and rollback (Tom, 2026-12-02)
+
+Tom approved the pinned-nightly compatibility operation in LastDB PR #2103.
+The existing macOS upgrade job in `.github/workflows/installed-apps.yml` runs
+`scripts/operations/pinned_home_proof.py` against a fresh synthetic encrypted
+home on a hosted Apple Silicon runner. It verifies the pinned archive, upgrades
+to the candidate, writes a record, rolls back, and reads back both records.
+
+This scope covers this CI operation and its step in the existing job. It
+does not authorize more test targets, local runs, primary access, or a release.
+
 ### Scoped extension: sharing CI and daily integration (Tom, 2026-11-10)
 
 Tom requested: "update CI so that it's always testing for the sharing feature.
@@ -114,6 +125,21 @@ Cloud work stays serialized, isolated from pull-request code, and within the
 existing source-gate, owned-scope, credential, retirement and cleanup limits.
 These checks do not substitute native multiwriter sync for app invitation proof.
 No local builds, runtime proofs, primary changes or unrelated test restoration.
+
+### Scoped extension: developer quickstart and SDK compatibility (Tom, 2026-12-02)
+
+Tom requested the executable developer guide, the reference-app CI operations,
+the SDK publication compatibility check, and registry preflight in this PR.
+The existing macOS `dev_session` job in `.github/workflows/log-sync-proofs.yml`
+runs `scripts/operations/dev_session_quickstart.py` from a clean, generated
+checkout. The operation installs the public SDK, follows the documented schema
+edit, runs preflight, and installs through a local signed catalog before reading
+back a synthetic note. Its CI-only binary pins an ephemeral catalog key.
+It uses disposable local homes and does not publish or touch a primary.
+
+The SDK release and stable qualification workflows may exercise packaged SDK
+consumers on isolated nodes with synthetic records through the existing
+release scripts. The no-tests policy applies outside these scoped operations.
 
 ### Scoped extension: stable release qualification (Tom, 2026-11-03)
 

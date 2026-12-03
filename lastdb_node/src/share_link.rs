@@ -18,7 +18,7 @@ use crate::host::databases::{Database, KeySource};
 use crate::host::owned;
 use crate::host::Host;
 
-const PREFIX: &str = "lastdb-read-v1.";
+const PREFIX: &str = disk_format::crypto::SHARE_LINK_PREFIX;
 const MAX_TOKEN: usize = 2048;
 
 pub(crate) struct OpenedLink {

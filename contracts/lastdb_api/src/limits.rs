@@ -1,0 +1,85 @@
+//! Canonical Unix-socket headers, filenames, route paths, and App API limits.
+
+/// HTTP header names used on the owner and app Unix sockets.
+pub mod headers {
+    /// Required on `apps.sock`: identifies the calling installed app.
+    pub const X_LASTDB_APP: &str = "X-LastDB-App";
+    /// Optional client label reported by `lastdb ops` on the owner socket.
+    pub const X_LASTDB_CLIENT: &str = "X-LastDB-Client";
+    /// Optional retry/proposal key on `POST /v1/write`, `POST /v1/x/databases` (`create`),
+    /// and `POST /api/databases`.
+    pub const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
+    /// Seconds to wait before retrying a retryable refusal (`503` or `400 key_filling`).
+    pub const RETRY_AFTER: &str = "Retry-After";
+}
+
+/// Socket filenames created under a LastDB home directory.
+pub mod sockets {
+    /// Owner control and data Unix socket.
+    pub const OWNER_SOCKET_FILE_NAME: &str = "folddb.sock";
+    /// Installed-app Unix socket serving only `/v1/*`.
+    pub const APP_SOCKET_FILE_NAME: &str = "apps.sock";
+}
+
+/// Canonical route paths on the Unix sockets.
+pub mod routes {
+    pub const HEALTH: &str = "/health";
+    pub const VERSION: &str = "/api/version";
+    pub const V1_READ: &str = "/v1/read";
+    pub const V1_WRITE: &str = "/v1/write";
+    pub const V1_X_CHANGES: &str = "/v1/x/changes";
+    pub const V1_X_DATABASES: &str = "/v1/x/databases";
+    pub const DATABASES: &str = "/api/databases";
+    pub const DATABASE_SCOPE_PREFIX: &str = "/api/databases/";
+    pub const DATABASES_ACCEPT: &str = "/api/databases/accept";
+    pub const APP_BIND: &str = "/api/apps/bind";
+    pub const CLOUD_WAKE: &str = "/api/cloud/wake";
+    pub const SCHEMAS: &str = "/api/schemas";
+    pub const SCHEMA_PREFIX: &str = "/api/schema/";
+    pub const AUTO_IDENTITY: &str = "/api/system/auto-identity";
+}
+
+/// Maximum request body accepted on `apps.sock` (8 MiB).
+pub const APP_MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum number of reads in one `POST /v1/read` request.
+pub const READS_PER_REQUEST: usize = 64;
+/// Default page size for `/v1/read` when `limit` is omitted.
+pub const READ_PAGE_DEFAULT: usize = 100;
+/// Maximum page size for `/v1/read`; larger values are capped here.
+pub const READ_PAGE_CAP: usize = 1000;
+/// Maximum number of mutations in one `POST /v1/write` request.
+pub const MAX_MUTATIONS: usize = 1024;
+/// Default page size for `POST /v1/x/changes` when `limit` is omitted.
+pub const CHANGES_PAGE_DEFAULT: usize = 500;
+/// Maximum page size for `POST /v1/x/changes`; larger values are capped here.
+pub const CHANGES_PAGE_CAP: usize = 500;
+/// Number of newest change entries retained per database.
+pub const CHANGES_KEPT: u64 = 250_000;
+/// Maximum entries in an app manifest or listing `read` / `write` / `extensions` list.
+pub const MANIFEST_ACCESS_ENTRIES: usize = 256;
+/// Maximum number of registered app grants in `app-grants.json`.
+pub const MAX_REGISTERED_APPS: usize = 256;
+/// Maximum byte length of a schema name in an app manifest or listing.
+pub const MAX_SCHEMA_NAME_BYTES: usize = 128;
+/// Maximum byte length of an extension name in an app manifest or listing.
+pub const MAX_EXTENSION_NAME_BYTES: usize = 40;
+/// Maximum byte length of a database selector (`DatabaseName` / `DatabaseSelector`).
+pub const MAX_DATABASE_SELECTOR_BYTES: usize = 64;
+/// Maximum byte length of an inline file attached to a record (64 KiB).
+pub const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
+/// Maximum byte length of an owner `file_dir` or grant `data` directory path.
+pub const MAX_DIR_PATH_BYTES: usize = 4096;
+/// Maximum byte length of a whole-database create `Idempotency-Key`.
+pub const MAX_CREATE_IDEMPOTENCY_KEY_BYTES: usize = 128;
+/// Shortest allowed grant period in milliseconds (1 second).
+pub const MIN_GRANT_PERIOD_MS: u64 = 1_000;
+/// Default grant period in milliseconds (24 hours).
+pub const DEFAULT_GRANT_PERIOD_MS: u64 = 24 * 60 * 60 * 1000;
+/// Longest allowed grant period in milliseconds (366 days).
+pub const MAX_GRANT_PERIOD_MS: u64 = 366 * 24 * 60 * 60 * 1000;
+/// `Retry-After` seconds reported when a joined database is waiting for its birth entry.
+pub const BIRTH_PENDING_RETRY_SECS: u64 = 5;
+/// `Retry-After` seconds reported when an alternate key is still being filled.
+pub const KEY_FILLING_RETRY_SECS: u64 = 1;
+/// `Retry-After` seconds reported when a share/chain operation asks the caller to retry.
+pub const SHARE_RETRY_AFTER_SECS: u64 = 2;

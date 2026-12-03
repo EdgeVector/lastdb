@@ -36,9 +36,24 @@ fn prepare_schema(schema: &Value) -> Result<Value, String> {
     Ok(prepared)
 }
 
+fn load_optional_snapshot(
+    registry: &AdvisorRegistryArgs,
+) -> Result<Option<RegistrySnapshot>, String> {
+    let client = client(registry)?;
+    match client.load_snapshot() {
+        Ok(snapshot) => Ok(Some(snapshot)),
+        Err(error) => {
+            eprintln!(
+                "Note: registry catalog unavailable ({error}); running offline vocabulary advice only."
+            );
+            Ok(None)
+        }
+    }
+}
+
 fn advise_schema(
     state: &SchemaServiceState,
-    snapshot: &RegistrySnapshot,
+    snapshot: Option<&RegistrySnapshot>,
     app_id: Option<&str>,
     schema: &Value,
 ) -> Result<Value, String> {
@@ -48,16 +63,18 @@ fn advise_schema(
         schema: prepared,
     };
     let mut advice = state.schema_advice(&request)?;
-    let canonical = state.canonical_field_names();
-    let catalog = snapshot.catalog();
-    advice.add_catalog_examples(&request, catalog, Some(&canonical));
+    if let Some(snapshot) = snapshot {
+        let canonical = state.canonical_field_names();
+        let catalog = snapshot.catalog();
+        advice.add_catalog_examples(&request, catalog, Some(&canonical));
+    }
     serde_json::to_value(advice.findings).map_err(|error| error.to_string())
 }
 
 fn findings_for_draft(draft: &Value, registry: &AdvisorRegistryArgs) -> Result<Value, String> {
     let state = SchemaServiceState::from_builtin()?;
-    let snapshot = client(registry)?.load_snapshot()?;
-    advise_schema(&state, &snapshot, None, draft)
+    let snapshot = load_optional_snapshot(registry)?;
+    advise_schema(&state, snapshot.as_ref(), None, draft)
 }
 
 fn review_document(
@@ -76,7 +93,7 @@ fn review_document(
         None => std::slice::from_ref(input),
     };
     let state = SchemaServiceState::from_builtin()?;
-    let snapshot = client(registry)?.load_snapshot()?;
+    let snapshot = load_optional_snapshot(registry)?;
     let app_id = doc.get("app_id").and_then(Value::as_str);
     let mut reports = Vec::new();
     for schema in schemas {
@@ -84,7 +101,7 @@ fn review_document(
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or("Draft");
-        let findings = advise_schema(&state, &snapshot, app_id, schema)?;
+        let findings = advise_schema(&state, snapshot.as_ref(), app_id, schema)?;
         if machine_readable {
             reports.push(json!({ "schema": name, "findings": findings }));
         } else {
@@ -197,24 +214,17 @@ fn review_messages(
         None => return Ok(Vec::new()),
     };
     let state = SchemaServiceState::from_builtin()?;
-    let snapshot = match client(registry)?.load_snapshot() {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            // Vocabulary advice still runs when the catalog cannot load.
-            return vocabulary_only(manifest, &state, schemas).map(|mut messages| {
-                messages.insert(0, format!("schema catalog unavailable: {error}"));
-                messages
-            });
-        }
+    let (snapshot, mut messages) = match client(registry)?.load_snapshot() {
+        Ok(snapshot) => (Some(snapshot), Vec::new()),
+        Err(error) => (None, vec![format!("schema catalog unavailable: {error}")]),
     };
     let app_id = doc.get("app_id").and_then(Value::as_str);
-    let mut messages = Vec::new();
     for schema in schemas {
         let name = schema
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or("Draft");
-        let findings = advise_schema(&state, &snapshot, app_id, schema)?;
+        let findings = advise_schema(&state, snapshot.as_ref(), app_id, schema)?;
         for message in findings
             .as_array()
             .into_iter()
@@ -222,31 +232,6 @@ fn review_messages(
             .filter_map(|finding| finding["message"].as_str())
         {
             messages.push(format!("{name}: {message}"));
-        }
-    }
-    Ok(messages)
-}
-
-fn vocabulary_only(
-    manifest: &Value,
-    state: &SchemaServiceState,
-    schemas: &[Value],
-) -> Result<Vec<String>, String> {
-    let app_id = manifest.get("app_id").and_then(Value::as_str);
-    let mut messages = Vec::new();
-    for schema in schemas {
-        let name = schema
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("Draft");
-        let prepared = prepare_schema(schema)?;
-        let request = SchemaAdviceRequest {
-            app_id: app_id.map(str::to_owned),
-            schema: prepared,
-        };
-        let advice = state.schema_advice(&request)?;
-        for finding in advice.findings {
-            messages.push(format!("{name}: {}", finding.message));
         }
     }
     Ok(messages)

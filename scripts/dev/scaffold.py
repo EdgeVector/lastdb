@@ -1,7 +1,7 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "0.26.0"
+STARTER_SDK_VERSION = "0.27.0"
 
 STARTER_APP = """\
 import { randomUUID } from 'node:crypto';
@@ -62,8 +62,11 @@ def starter_manifest(app_id):
         "schemas": [{
             "name": "Note",
             "purpose_statement": "A note created by this app.",
+            "schema_type": "Hash",
             "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-            "fields": {"note_text": {"type": "String", "description": "Text of the note."}},
+            "fields": ["note_text"],
+            "field_types": {"note_text": "String"},
+            "field_descriptions": {"note_text": "Text of the note."},
         }],
         "install": {
             "prepare": [{"argv": ["bun", "install", "--frozen-lockfile"], "timeout_s": 300}],

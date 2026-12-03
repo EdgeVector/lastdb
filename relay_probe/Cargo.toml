@@ -17,12 +17,11 @@ path = "src/main.rs"
 
 [dependencies]
 app_identity_crypto = { workspace = true }
-base64 = { workspace = true }
 bytes = "1"
 clap = { workspace = true, features = ["env"] }
 futures = { workspace = true }
-mutation_log = { path = "../mutation_log" }
-relay_protocol = { path = "../relay_protocol" }
+mutation_log = { path = "../contracts/mutation_log" }
+relay_protocol = { path = "../contracts/relay_protocol" }
 relay_transfer = { path = "../relay_transfer" }
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "json", "stream"] }

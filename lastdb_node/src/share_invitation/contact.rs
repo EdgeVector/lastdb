@@ -7,9 +7,9 @@ use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
-const CONTACT_PREFIX: &str = "lastdb-share-contact-v1.";
-const CONTACT_DOMAIN: &[u8] = b"lastdb:share-contact:v1";
-const RECIPIENT_KEY_INFO: &[u8] = b"lastdb:share-recipient-x25519:v1";
+const CONTACT_PREFIX: &str = disk_format::crypto::SHARE_CONTACT_PREFIX;
+const CONTACT_DOMAIN: &[u8] = disk_format::crypto::SHARE_CONTACT_DOMAIN;
+const RECIPIENT_KEY_INFO: &[u8] = disk_format::crypto::SHARE_RECIPIENT_X25519_INFO;
 const CONTACT_BODY_BYTES: usize = 32 + 32 + 64;
 const CONTACT_ENCODED_BYTES: usize = (CONTACT_BODY_BYTES * 4).div_ceil(3);
 

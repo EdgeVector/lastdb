@@ -5,11 +5,6 @@ version = "0.3.0"
 edition.workspace = true
 publish = false
 
-[build-dependencies]
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-
 [dependencies]
 # Cryptography
 base64.workspace = true
@@ -24,6 +19,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 # Storage
+disk_format = { workspace = true }
 laststore = { workspace = true }
 cloud_backup_protocol = { path = "../../../cloud_backup_protocol" }
 

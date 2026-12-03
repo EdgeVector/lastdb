@@ -591,6 +591,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "disk_format"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -689,6 +696,7 @@ dependencies = [
  "base64",
  "chrono",
  "cloud_backup_protocol",
+ "disk_format",
  "ed25519-dalek",
  "hkdf",
  "lastdb_model",
@@ -1326,6 +1334,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lastdb_api"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lastdb_app_client"
 version = "0.27.0"
 dependencies = [
@@ -1338,6 +1355,7 @@ name = "lastdb_model"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "disk_format",
  "hmac",
  "schema_types",
  "serde",
@@ -1356,9 +1374,11 @@ dependencies = [
  "chrono",
  "clap",
  "cloud_backup_protocol",
+ "disk_format",
  "fold_db",
  "futures",
  "hkdf",
+ "lastdb_api",
  "libc",
  "mutation_log",
  "observability",
@@ -1389,6 +1409,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "crc32fast",
+ "disk_format",
  "hkdf",
  "libc",
  "rustix",
@@ -1494,6 +1515,7 @@ version = "0.1.0"
 dependencies = [
  "app_identity_crypto",
  "base64",
+ "schemars",
  "serde",
  "sha2",
  "thiserror 1.0.69",
@@ -1889,7 +1911,6 @@ name = "relay_probe"
 version = "0.1.0"
 dependencies = [
  "app_identity_crypto",
- "base64",
  "bytes",
  "clap",
  "futures",
@@ -1907,9 +1928,14 @@ dependencies = [
 name = "relay_protocol"
 version = "0.1.0"
 dependencies = [
+ "app_identity_crypto",
+ "base64",
+ "mutation_log",
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
+ "url",
 ]
 
 [[package]]
@@ -1918,6 +1944,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "rand 0.8.8",
+ "relay_protocol",
  "reqwest 0.12.28",
  "sha2",
  "tokio",
@@ -2183,6 +2210,7 @@ name = "schema_types"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "disk_format",
  "json-canon",
  "serde",
  "serde_json",

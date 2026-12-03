@@ -33,13 +33,15 @@ exercises the actual app API and the manifest's grants on that build.
 
 ### Add a title field
 
-In `lastdb-app.json`, add `note_title` to the `Note` schema's `fields`
-object and keep `note_text`.
+In `lastdb-app.json`, add `note_title` to the `Note` schema's field list,
+types, and descriptions. Keep the existing `note_text` entries.
 
 ```json
-"fields": {
-  "note_text": { "type": "String", "description": "Text of the note." },
-  "note_title": { "type": "String", "description": "Title of the note." }
+"fields": ["note_text", "note_title"],
+"field_types": {"note_text": "String", "note_title": "String"},
+"field_descriptions": {
+  "note_text": "Text of the note.",
+  "note_title": "Title of the note."
 }
 ```
 
@@ -74,24 +76,32 @@ lastdb dev exec --as-app notes-demo owner -- ./bin/notes-demo roundtrip 'Hello L
 
 The app prints `My first note: Hello LastDB`.
 
+### Check the checkout
+
+Run `lastdb dev check --json` to run the manifest's real prepare and probe on
+a temporary local node. It checks the app grant and the launcher paths and
+reports the failing stage as JSON. The disposable node is removed afterward.
+
 ### Add the SDK to an existing app
 
 Keep the dependency pin and lockfile in the app checkout. These are the
-install paths for SDK version 0.26.0.
+install paths for SDK version 0.27.0.
 
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@0.26.0
+bun add --exact @lastdb/app-sdk@0.27.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=0.26.0"
+lastdb_app_client = "=0.27.0"
 ```
 
-Commit `Cargo.lock` for a Rust app. See the
+Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app
+checkout to validate `lastdb-app.json`, prepare dependencies, and run the
+manifest probe against an isolated node before publishing. See the
 [TypeScript SDK](../lastdb_app_sdk/README.md) and
 [Rust client](../lastdb_app_client/src/lib.rs) for the request and result
 types. Both speak the [same app API](app-api.md). To exercise sharing, see
@@ -103,14 +113,18 @@ the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
    commit to a public GitHub repository with an HTTPS `origin` URL ending in
    `.git`. Set the manifest's version and review its audience, access and
    dependencies. The listing names the exact source commit.
-2. Preview the declaration from the checkout using the running dev session.
-   This validates the checkout and writes the unsigned payload outside it.
+2. Validate the registry submission using the running dev session.
 
    ```sh
-   preview_dir=$(mktemp -d)
    lastdb dev exec owner -- lastdb app publish --manifest lastdb-app.json \
-     --channel next --prepare "$preview_dir/listing.json"
+     --channel next --dry-run --json
    ```
+
+   The JSON contains the unsigned listing and the registry install plan. A
+   rejected declaration or plan returns a stage, an error, and a failing exit
+   status. Run `lastdb dev check --json` to exercise the plan's commands and
+   launcher. The dry run uses local validation and requires no registry
+   credential. The registry verifies publisher ownership when you publish.
 
 3. Publish from a running LastDB home connected to your paid ExeMem account.
    The node signs the listing and ExeMem supplies the publisher credential.

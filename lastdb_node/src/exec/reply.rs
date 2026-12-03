@@ -12,21 +12,21 @@ use crate::host::owned::OwnedError;
 use crate::lastdb_uds::uds_http::UdsResponse;
 
 /// The app API code of a write refused by a prepare-stop hold.
-const UPGRADING_CODE: &str = "upgrading";
+const UPGRADING_CODE: &str = lastdb_api::ErrorCode::Upgrading.as_str();
 /// The app API code of a write to a joined shared database whose birth has not
 /// arrived from the relay yet.
-pub(in crate::exec) const BIRTH_PENDING_CODE: &str = "birth_pending";
+pub(in crate::exec) const BIRTH_PENDING_CODE: &str = lastdb_api::ErrorCode::BirthPending.as_str();
 /// Seconds a caller waits before it retries a `birth_pending` write.
-const BIRTH_PENDING_RETRY_SECS: u64 = 5;
+const BIRTH_PENDING_RETRY_SECS: u64 = lastdb_api::limits::BIRTH_PENDING_RETRY_SECS;
 /// The app API code of a read through an alternate key that is still being
 /// filled after the wait. The message keeps its text; the code is for programs.
-pub(in crate::exec) const KEY_FILLING_CODE: &str = "key_filling";
+pub(in crate::exec) const KEY_FILLING_CODE: &str = lastdb_api::ErrorCode::KeyFilling.as_str();
 /// The app API code of a schema the node does not hold: the app declared it, but no schema of
 /// that exact name is on this node (a missing install, or another node). Status 404 as before;
 /// the message keeps its text, the code is for programs.
-pub(in crate::exec) const SCHEMA_ABSENT_CODE: &str = "schema_absent";
+pub(in crate::exec) const SCHEMA_ABSENT_CODE: &str = lastdb_api::ErrorCode::SchemaAbsent.as_str();
 /// Seconds a caller waits before it reads again through a `key_filling` key.
-const KEY_FILLING_RETRY_SECS: u64 = 1;
+const KEY_FILLING_RETRY_SECS: u64 = lastdb_api::limits::KEY_FILLING_RETRY_SECS;
 
 const OWNER_VISIBLE_STATUSES: &[u16] = &[400, 401, 402, 403, 404, 409, 413, 422, 423, 503, 507];
 
@@ -47,7 +47,7 @@ pub(in crate::exec) fn envelope<T: Serialize>(data: &T, user_hash: &str) -> Valu
     Value::Object(map)
 }
 
-pub(in crate::exec) fn json_ok(body: &Value) -> UdsResponse {
+pub(in crate::exec) fn json_ok<T: serde::Serialize + ?Sized>(body: &T) -> UdsResponse {
     serde_json::to_vec(body).map_or_else(
         |_| content_free(500, "Internal Server Error"),
         |bytes| UdsResponse::new(200, "OK", bytes).with_header("Content-Type", "application/json"),
@@ -252,6 +252,7 @@ impl From<SchemaError> for HostError {
                     503,
                     json!({ "error": kind, "retryable": true, "retry_after_secs": 2, "message": detail }).to_string(),
                 )
+                .with_retry_after(2)
             }
             s @ SchemaError::StorageFull { .. } => Self::new(507, or_empty(s.storage_full_body())),
             other => Self::new(400, other.to_string()),

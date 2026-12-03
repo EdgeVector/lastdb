@@ -359,7 +359,10 @@ fn item_refusal(route: &str, page: &Value) -> String {
 /// Same bytes as the record-space id printed by the old key list.
 fn record_space_id(schema_name: &str) -> String {
     let mut hasher = Sha256::new();
-    for part in [b"lastdb:record-space:v1".as_slice(), schema_name.as_bytes()] {
+    for part in [
+        disk_format::crypto::RECORD_SPACE_DOMAIN,
+        schema_name.as_bytes(),
+    ] {
         let len = u32::try_from(part.len()).expect("canonical field exceeds 4 GiB");
         hasher.update(len.to_be_bytes());
         hasher.update(part);

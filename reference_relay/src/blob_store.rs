@@ -14,9 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use app_identity_crypto::hex_lower;
 use axum::body::Bytes;
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine as _;
 use futures::{Stream, StreamExt};
+use relay_protocol::{checksum_sha256_header, CHECKSUM_SHA256_HEADER};
 use sha2::{Digest, Sha256};
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
@@ -42,24 +41,6 @@ impl Drop for PartGuard {
             let _ = std::fs::remove_file(path);
         }
     }
-}
-
-/// The `x-amz-checksum-sha256` value of a blob: base64 of the 32 digest bytes of the
-/// lowercase hex `sha256`, which the caller has already checked with `require_hex64`.
-pub(crate) fn checksum_header(sha256: &str) -> String {
-    let nibble = |b: u8| {
-        if b.is_ascii_digit() {
-            b - b'0'
-        } else {
-            b - b'a' + 10
-        }
-    };
-    let raw: Vec<u8> = sha256
-        .as_bytes()
-        .chunks(2)
-        .map(|pair| (nibble(pair[0]) << 4) | nibble(pair[1]))
-        .collect();
-    BASE64.encode(raw)
 }
 
 impl Store {
@@ -121,12 +102,12 @@ impl Store {
         let dir = self.staging_dir(database_id);
         fs::create_dir_all(&dir)
             .await
-            .map_err(|_| ApiError::invalid("data_dir"))?;
+            .map_err(|_| ApiError::unavailable("data_dir"))?;
         let meta = serde_json::json!({ "sha256": sha256, "bytes": bytes });
         let path = dir.join(format!("{token}.meta.json"));
         atomic_write(
             &path,
-            &serde_json::to_vec(&meta).map_err(|_| ApiError::invalid("sha256"))?,
+            &serde_json::to_vec(&meta).map_err(|_| ApiError::unavailable("storage"))?,
         )
         .await?;
         Ok(token)
@@ -150,8 +131,9 @@ impl Store {
             let _blob_guard = blob_lock.lock().await;
             self.staged_claim(database_id, token).await?
         };
-        if checksum != Some(checksum_header(&sha256).as_str()) {
-            return Err(ApiError::invalid("x-amz-checksum-sha256"));
+        let expected_checksum = checksum_sha256_header(&sha256);
+        if checksum.is_none() || checksum != expected_checksum.as_deref() {
+            return Err(ApiError::invalid(CHECKSUM_SHA256_HEADER));
         }
         let attempt = PART_COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = self.staging_dir(database_id);
@@ -168,7 +150,7 @@ impl Store {
         if self.staged_claim(database_id, token).await.is_ok() {
             fs::rename(&part, dir.join(token))
                 .await
-                .map_err(|_| ApiError::invalid("data_dir"))?;
+                .map_err(|_| ApiError::unavailable("data_dir"))?;
             guard.disarm();
             return Ok(());
         }
@@ -248,14 +230,14 @@ impl Store {
         if let Some(parent) = marker.parent() {
             fs::create_dir_all(parent)
                 .await
-                .map_err(|_| ApiError::invalid("data_dir"))?;
+                .map_err(|_| ApiError::unavailable("data_dir"))?;
         }
         atomic_write(&marker, b"").await?;
         if fs::rename(&staging, &blob_path).await.is_err() {
             if fs::metadata(&blob_path).await.is_err() {
                 let _ = fs::remove_file(&marker).await;
             }
-            return Err(ApiError::invalid("data_dir"));
+            return Err(ApiError::unavailable("data_dir"));
         }
         // No pending record of the digest outlives its commit.
         self.clear_pending(database_id, sha256).await;
@@ -268,13 +250,13 @@ impl Store {
         let mut rd = match fs::read_dir(&dir).await {
             Ok(rd) => rd,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(ApiError::invalid("data_dir")),
+            Err(_) => return Err(ApiError::unavailable("data_dir")),
         };
         let prefix = format!("{sha256}-");
         while let Some(ent) = rd
             .next_entry()
             .await
-            .map_err(|_| ApiError::invalid("data_dir"))?
+            .map_err(|_| ApiError::unavailable("data_dir"))?
         {
             let name = ent.file_name();
             let name = name.to_string_lossy();
@@ -346,7 +328,7 @@ where
 {
     let mut file = fs::File::create(part)
         .await
-        .map_err(|_| ApiError::invalid("data_dir"))?;
+        .map_err(|_| ApiError::unavailable("data_dir"))?;
     let mut hasher = Sha256::new();
     let mut count = 0u64;
     while let Some(chunk) = body.next().await {
@@ -358,10 +340,10 @@ where
         hasher.update(&chunk);
         file.write_all(&chunk)
             .await
-            .map_err(|_| ApiError::invalid("data_dir"))?;
+            .map_err(|_| ApiError::unavailable("data_dir"))?;
     }
     file.flush()
         .await
-        .map_err(|_| ApiError::invalid("data_dir"))?;
+        .map_err(|_| ApiError::unavailable("data_dir"))?;
     Ok((count, hex_lower(&hasher.finalize())))
 }

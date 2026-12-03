@@ -25,6 +25,11 @@ on:
       - 'rust-toolchain.toml'
       - 'LICENSE'
       - 'scripts/release/sdk_package_check.py'
+      - 'scripts/release/sdk_floor.py'
+      - 'scripts/release/nightly_package.py'
+      - 'scripts/release/nightly_probe.py'
+      - 'contracts/snapshots/lastdb-app-api.openapi.json'
+      - 'contracts/lastdb_api/src/**'
       - '.github/workflows/sdk-release.yml'
   push:
     tags: ['sdk-v*']
@@ -83,9 +88,32 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag="$GITHUB_REF_NAME"; fi
           python3 scripts/release/sdk_package_check.py --pack "$RUNNER_TEMP/pack.json" --tag "$tag"
 
+  sdk-floor:
+    name: Packaged SDKs on the supported node floor
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Exercise both package formats over the app socket
+        run: python3 scripts/release/sdk_floor.py --output "$RUNNER_TEMP/sdk-floor"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: sdk-floor-logs
+          path: ${{ runner.temp }}/sdk-floor/*/node.log
+          retention-days: 3
+
   publish:
     name: Publish to npm
-    needs: check
+    needs: [check, sdk-floor]
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
       (github.ref_type == 'tag' ||
@@ -160,6 +188,8 @@ jobs:
       version: ${{ steps.package-version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Check SDK versions
         id: package-version
         run: |
@@ -186,7 +216,7 @@ jobs:
 
   publish-rust:
     name: Publish to crates.io
-    needs: check-rust
+    needs: [check-rust, sdk-floor]
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
       (github.ref_type == 'tag' ||
@@ -200,6 +230,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Require a commit on main
         run: |
           git fetch origin main

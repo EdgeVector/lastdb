@@ -16,8 +16,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 from node_updater_host import (Fail, Host, KEY, SCHEMA, call, read_record, require, running_build,
                                say, seed_and_write)
 
-ENTRY = json.loads(Path("contracts/catalog.json").read_bytes())["storage.home"]
-PIN = ENTRY["baseline"]
+FORMAT_MANIFEST = Path(__file__).resolve().parents[2] / "contracts/snapshots/disk-format.manifest.json"
+PIN = {
+    "source": "507535325149042811bc95f76f87f83068523745",
+    "tag": "nightly-20261202-507535325",
+    "version": "0.1.0-nightly.20261202.g507535325",
+    "archive": "lastdb-aarch64-apple-darwin.tar.gz",
+    "sha256": "5c28cedd64496ed8276112e249c671ee22ad305536d0ae84115983261e47d660",
+}
 PINNED_VERSION = PIN["version"]
 SECOND_KEY = "candidate-record"
 
@@ -64,10 +70,12 @@ def inspect(candidate, pinned):
     def query(pair, flag):
         return subprocess.check_output([str(pair / "lastdbd"), flag], timeout=30)
 
-    raw = (Path("contracts") / ENTRY["file"]).read_bytes()
-    require(query(candidate, "--home-contract") == raw, "candidate embeds another declaration")
-    marker = query(pinned, "--accepted-home-format")
-    require(query(candidate, "--accepted-home-format") == marker, "pinned marker bytes changed")
+    versions = json.loads(FORMAT_MANIFEST.read_bytes())["versions"]
+    marker = bytes.fromhex(versions["record_node_bytes"]["hex"])
+    require(query(pinned, "--accepted-home-format") == marker,
+            "pinned nightly marker differs from the canonical disk format")
+    require(query(candidate, "--accepted-home-format") == marker,
+            "candidate marker differs from the canonical disk format")
     return query(candidate, "--version").decode().split()[-1]
 
 

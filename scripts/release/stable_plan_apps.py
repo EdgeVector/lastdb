@@ -17,7 +17,7 @@ PROFILE = Path(__file__).resolve().parents[2] / "lastdb_node" / "environments.js
 
 def surface():
     # ci-required keeps this file equal to the Rust constants (scripts/lints/api_surface.py).
-    return json.loads(Path("lastdb_node/api-surface.json").read_text())
+    return json.loads(Path("contracts/snapshots/lastdb-api-surface.json").read_text())
 
 
 def download(url):
@@ -54,7 +54,7 @@ def catalog(api_version):
 def listed_apps(api_version):
     """The newest listed commit of each app in the signed stable list for one app API version."""
     outbox = re.search(r"pub const CURRENT_OUTBOX_FORMAT_VERSION: u32 = ([0-9]+);",
-                       Path("lastdb_node/src/version.rs").read_text())
+                       Path("contracts/lastdb_api/src/version.rs").read_text())
     if outbox is None:
         raise ValueError("The source has no definite outbox interface")
     try:

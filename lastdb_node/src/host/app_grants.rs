@@ -13,18 +13,18 @@ use serde::{Deserialize, Serialize};
 use crate::profile::private_fs;
 
 /// File name beside `folddb.sock` and `apps.sock`.
-pub(crate) const GRANTS_FILE: &str = "app-grants.json";
+pub(crate) const GRANTS_FILE: &str = disk_format::layout::APP_GRANTS_FILE;
 
 /// File grammar. Stays 1. `"*"` does not deserialize as a name list, so an
 /// older node rejects a file that contains it. It does not read that side as
 /// an empty list. A higher version would make that node reject every file
 /// this node writes, including grants that only name schemas.
-const VERSION: u32 = 1;
-const MAX_APPS: usize = 256;
-const MAX_NAMES: usize = 256;
-const MAX_SCHEMA_NAME: usize = 128;
-const MAX_EXTENSION_NAME: usize = 40;
-const MAX_DATA_LEN: usize = 4096;
+const VERSION: u32 = disk_format::versions::APP_GRANTS_VERSION;
+const MAX_APPS: usize = lastdb_api::limits::MAX_REGISTERED_APPS;
+const MAX_NAMES: usize = lastdb_api::limits::MANIFEST_ACCESS_ENTRIES;
+const MAX_SCHEMA_NAME: usize = lastdb_api::limits::MAX_SCHEMA_NAME_BYTES;
+const MAX_EXTENSION_NAME: usize = lastdb_api::limits::MAX_EXTENSION_NAME_BYTES;
+const MAX_DATA_LEN: usize = lastdb_api::limits::MAX_DIR_PATH_BYTES;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 
 /// Schemas one side of a grant allows. `All` is the registration value `"*"`.

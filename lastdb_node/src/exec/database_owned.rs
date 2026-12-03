@@ -1,5 +1,7 @@
 //! Owned database creation, catalog listing, and open-link accept.
 
+use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
+use lastdb_api::{AcceptDatabaseLinkRequest, CreateDatabaseRequest};
 use serde_json::{json, Value};
 
 use super::*;
@@ -10,7 +12,7 @@ pub(super) const ACCEPT_PATH: &str = "/api/databases/accept";
 const BODY_LIMIT: usize = 4 * 1024;
 
 pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
-    let Some(body) = decode::<CreateBody>(req, BODY_LIMIT) else {
+    let Some(body) = decode::<CreateDatabaseRequest>(req, BODY_LIMIT) else {
         return error_response(400, create_decode_message(req), ctx);
     };
     if let Err(error) = owned::validate_create(&body.name) {
@@ -55,8 +57,11 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
 /// `Idempotency-Key`: the node derives the database and its birth from it, so a retry returns
 /// the same database. It may instead name the `databaseId` of a database another device of this
 /// owner created, to join it; that device has no birth material and takes the birth from the relay.
-fn create_source(req: &UdsRequest, body: &CreateBody) -> Result<owned::Source, &'static str> {
-    match (req.header("Idempotency-Key"), body.database_id.as_deref()) {
+fn create_source(
+    req: &UdsRequest,
+    body: &CreateDatabaseRequest,
+) -> Result<owned::Source, &'static str> {
+    match (req.header(IDEMPOTENCY_KEY), body.database_id.as_deref()) {
         (None, None) => Ok(owned::Source::Fresh),
         (Some(_), Some(_)) => Err("a join by databaseId takes no Idempotency-Key"),
         (Some(key), None) if valid_create_key(key) => Ok(owned::Source::Keyed(key.to_owned())),
@@ -112,7 +117,7 @@ pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
     if req.body.len() > 4096 {
         return error_response(400, "invalid link", ctx);
     }
-    let Ok(body) = serde_json::from_slice::<LinkAccept>(&req.body) else {
+    let Ok(body) = serde_json::from_slice::<AcceptDatabaseLinkRequest>(&req.body) else {
         return error_response(400, "invalid link", ctx);
     };
     let Ok(opened) = crate::share_link::open(&body.link) else {
@@ -182,20 +187,4 @@ fn create_decode_message(req: &UdsRequest) -> &'static str {
     } else {
         "invalid database name"
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CreateBody {
-    name: String,
-    /// Join a database another device of this owner created.
-    #[serde(default, rename = "databaseId")]
-    database_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LinkAccept {
-    link: String,
-    name: Option<String>,
 }

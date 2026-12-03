@@ -17,7 +17,7 @@ for _entry in (str(_OPS), str(_SCRIPTS)):
         sys.path.insert(0, _entry)
 
 from harness import (  # noqa: E402
-    FORMAT, HOME_FORMAT, MARKER_FILE, NODE_MARKER as PRIVATE_MARKER,
+    FORMAT, HOME_FORMAT, LAYOUT, NODE_MARKER as PRIVATE_MARKER,
     poll_until, send_unix_request, source_constant, stop_process,
 )
 import v1_records as v1  # noqa: E402
@@ -28,9 +28,10 @@ from record_runs import (  # noqa: E402
 
 TRACKED_HASHES = 40_050
 
-BOOT_ERROR = source_constant("lastdb_node/src/host/recovery.rs", "LAST_BOOT_ERROR_FILE")
+MARKER_FILE = source_constant(LAYOUT, "NODE_MARKER")
+BOOT_ERROR = source_constant(LAYOUT, "LAST_BOOT_ERROR_FILE")
 RETIRED_MARKER = source_constant(FORMAT, "RETIRED_SHARED_NODE_BYTES")
-RETIRED_DIR = source_constant(FORMAT, "RETIRED_SHARED_DIR")
+RETIRED_DIR = source_constant(LAYOUT, "RETIRED_SHARED_DIR")
 REFUSAL = "node range admission: the node range format is unsupported"
 RETIRED = "retired format: the dedicated shared home format is retired"
 PANIC_MARKER = "LastDB panic"

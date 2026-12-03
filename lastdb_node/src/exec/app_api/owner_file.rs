@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use super::bad;
 use crate::exec::reply::HostError;
 
-const MAX_DIR_LEN: usize = 4096;
+const MAX_DIR_LEN: usize = lastdb_api::limits::MAX_DIR_PATH_BYTES;
 
 pub(super) fn accept(dir: &str, home: &Path) -> Result<PathBuf, HostError> {
     let path = Path::new(dir);

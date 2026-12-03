@@ -16,7 +16,7 @@ use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::lastdb_uds::uds_router::valid_selector;
 use crate::lastdb_uds::{admin_handler_timeout, handler_timeout, DATABASES_PATH};
 
-const ACCEPT_PATH: &str = "/api/databases/accept";
+const ACCEPT_PATH: &str = lastdb_api::limits::routes::DATABASES_ACCEPT;
 
 struct OwnerCall {
     method: &'static str,
@@ -76,6 +76,13 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
     require_extension("databases")?;
     let body = object(&req.body)?;
     let action = required_string(&body, "action")?;
+    let bound = crate::exec::calling_app::active_database();
+    if bound.is_some() && matches!(action, "create" | "accept") {
+        return Err(HostError::new(
+            403,
+            "use an unbound app socket to create or accept a database",
+        ));
+    }
     if super::databases_chain::handles(action) {
         // The chain actions sign through the store; their futures are large, so
         // they live on the heap rather than in this route's state.
@@ -97,7 +104,20 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
         database_routes::execute_database_request(&mut inner, ctx, host),
     )
     .await;
-    pass_owner(response)
+    let response = pass_owner(response)?;
+    if let Some(bound) = bound.filter(|_| action == "list") {
+        let mut body: Value = serde_json::from_slice(&response.body)
+            .map_err(|_| HostError::internal("could not read the database list"))?;
+        let rows = body["databases"]
+            .as_array_mut()
+            .ok_or_else(|| HostError::internal("the database list is incomplete"))?;
+        rows.retain(|row| row["id"].as_str() == Some(bound.as_ref()));
+        if let Some(row) = rows.first_mut() {
+            row["default"] = Value::Bool(true);
+        }
+        return Ok(super::ok(&body));
+    }
+    Ok(response)
 }
 
 fn build(
@@ -129,10 +149,12 @@ fn create_request(body: &Map<String, Value>, req: &UdsRequest) -> Result<OwnerCa
     copy_string(body, &mut owner, "name")?;
     copy_present(body, &mut owner, &["databaseId"]);
     let call = OwnerCall::json("POST", DATABASES_PATH.to_owned(), &Value::Object(owner))?;
-    Ok(match req.header("Idempotency-Key") {
-        Some(key) => call.header("Idempotency-Key", key),
-        None => call,
-    })
+    Ok(
+        match req.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY) {
+            Some(key) => call.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY, key),
+            None => call,
+        },
+    )
 }
 
 fn accept_request(body: &Map<String, Value>) -> Result<OwnerCall, HostError> {
@@ -171,14 +193,25 @@ fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
     // handler's refusal, and that handler requires the namespace to match app_id.
     let app_id = declared_app_id(body)?;
     if let Some(app) = active_app() {
-        if app_id != app.app && body.get("retention").is_some_and(|v| !v.is_null()) {
-            return Err(HostError::new(
-                403,
-                format!(
-                    "app '{}' may not configure retention on namespace '{app_id}'",
-                    app.app
-                ),
-            ));
+        if app_id != app.app {
+            if body.get("retention").is_some_and(|v| !v.is_null()) {
+                return Err(HostError::new(
+                    403,
+                    format!(
+                        "app '{}' may not configure retention on namespace '{app_id}'",
+                        app.app
+                    ),
+                ));
+            }
+            if declares_field_keys(schema) {
+                return Err(HostError::new(
+                    403,
+                    format!(
+                        "app '{}' may not modify field_keys on namespace '{app_id}'",
+                        app.app
+                    ),
+                ));
+            }
         }
     }
     let id = database_id(body, host)?;
@@ -191,6 +224,25 @@ fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
         scoped(&id, "apps/declare-schema"),
         &Value::Object(owner),
     )
+}
+
+fn declares_field_keys(schema: &Value) -> bool {
+    let explicit = schema
+        .get("field_keys")
+        .is_some_and(|v| !v.is_null() && !v.as_object().is_some_and(Map::is_empty));
+    let marked = schema
+        .get("fields")
+        .and_then(Value::as_object)
+        .is_some_and(|fields| {
+            fields.values().any(|spec| {
+                spec.as_object().is_some_and(|obj| {
+                    obj.get("key")
+                        .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+                        || obj.get("order").is_some_and(|v| !v.is_null())
+                })
+            })
+        });
+    explicit || marked
 }
 
 /// On the app socket a present `app_id` is the schema namespace. Omit it, or
@@ -287,7 +339,11 @@ fn copy_present(body: &Map<String, Value>, owner: &mut Map<String, Value>, keys:
 }
 
 pub(super) fn database_id(body: &Map<String, Value>, host: &Host) -> Result<String, HostError> {
-    match optional_string(body, "database")? {
+    let selector = optional_string(body, "database")?;
+    if crate::exec::calling_app::active_database().is_some() {
+        return super::database::selected_id(selector, host);
+    }
+    match selector {
         Some(selector) if valid_selector(selector) => Ok(selector.to_owned()),
         Some(_) => Err(bad("invalid database identifier")),
         None => Ok(host.owned.default_id().to_owned()),

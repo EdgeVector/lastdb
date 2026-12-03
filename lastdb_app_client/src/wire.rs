@@ -1,4 +1,4 @@
-//! The request and reply shapes of `lastdb_node/app-api.json` that this client names.
+//! The request and reply shapes of `contracts/snapshots/lastdb-app-api.openapi.json` that this client names.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -55,6 +55,8 @@ pub struct Read {
     keys_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_dir: Option<String>,
 }
 
 impl Read {
@@ -69,6 +71,7 @@ impl Read {
             cursor: None,
             keys_only: None,
             file: None,
+            file_dir: None,
         }
     }
 
@@ -81,7 +84,7 @@ impl Read {
         }
     }
 
-    /// A range, in one of the forms of `Range` in `app-api.json`: `{"hash": h}`,
+    /// A range, in one of the forms of `Range` in `contracts/snapshots/lastdb-app-api.openapi.json`: `{"hash": h}`,
     /// `{"hash": h, "prefix": p}`, `{"hash": h, "start": a, "end": b}`, and with [`Read::via`] the
     /// typed forms of a marked field (`{"prefix": [v]}`, `{"start": [v], "end": [w]}`).
     #[must_use]
@@ -133,6 +136,13 @@ impl Read {
     #[must_use]
     pub fn file(mut self) -> Self {
         self.file = Some(true);
+        self
+    }
+
+    /// Request that attached files be placed under `dir` (owner socket only, with `file: true`).
+    #[must_use]
+    pub fn file_dir(mut self, dir: &str) -> Self {
+        self.file_dir = Some(dir.to_owned());
         self
     }
 
@@ -346,7 +356,7 @@ pub enum Written {
 }
 
 impl Written {
-    pub(crate) fn parse(status: u16, body: &Value) -> Result<Self> {
+    pub(crate) fn parse(status: u16, body: &Value, expected_count: usize) -> Result<Self> {
         let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
         if status == 202 {
             let sequence = body.get("submission_sequence").and_then(Value::as_u64);
@@ -358,15 +368,20 @@ impl Written {
                 _ => Err(Error::Unexpected(format!("a pending write reply: {body}"))),
             };
         }
+        if status != 200 {
+            return Err(Error::Unexpected(format!(
+                "write returned unexpected HTTP {status}: {body}"
+            )));
+        }
         let revisions: Vec<String> = body
             .get("revisions")
             .and_then(Value::as_array)
-            .map(|list| {
+            .and_then(|list| {
                 list.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
+                    .map(|item| item.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<String>>>()
             })
+            .filter(|list| list.len() == expected_count)
             .ok_or_else(|| Error::Unexpected(format!("a write reply: {body}")))?;
         Ok(Self::Applied { revisions })
     }
