@@ -21,6 +21,9 @@ Tom, 2026-11-30:
 - "A single unified grant contract across the entire system ... and then we can have the people
   app set it."
 
+Tom, 2026-12-03: direct versus proposal writes are decided by grants only (`write` = direct on
+own stream, `submit` = proposal); no birth policy, no database kinds.
+
 So:
 
 1. **There is one type of database.** The personal database, a shared database this node owns,
@@ -29,7 +32,8 @@ So:
 2. **The node does not know the kind.** What this node may do in a database is worked out from
    the database's birth and its grants. Nothing is decided by which table a store sits in.
 3. **There is one grant contract.** The node, the reference relay, ExeMem and People use one
-   definition of a grant. People sets grants.
+   definition of a grant. People sets grants. `write` publishes direct entries on the member's
+   stream; `submit` sends proposals; `read` / `any` are read only.
 
 ## 2. Where main stands
 
@@ -74,8 +78,8 @@ For each database the node derives three things, each time it needs them:
 | Derived | From | It decides |
 |---|---|---|
 | `owner`: this node's key is the birth's owner key | The birth row in the store | Writing records directly, deciding proposals and keeping the inbox, publishing the snapshot, running cleanup, making grants and links |
-| `role`: what the grant book gives this node's key now | `GrantBook::role_of` (the owner gets `write`) | Reading, proposing (`submit` or `write`), which proposals the owner may accept |
-| Streams to read: the owner's streams and every proposer's | `GrantBook::proposers` | The receive step. With no grants this is the owner's streams, which is the personal case |
+| `role`: what the grant book gives this node's key now | `GrantBook::role_of` (the owner gets `write`) | Reading; proposing (`submit`); direct member publish (`write`) |
+| Streams to read: the owner's streams and every submit/write member's | `GrantBook::proposers` | The receive step. With no grants this is the owner's streams, which is the personal case |
 
 These replace every one of the seven selectors.
 

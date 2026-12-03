@@ -2,7 +2,7 @@
 // Source: contracts/lastdb_api/src/version.rs.
 
 /** Current `lastdbd` Unix-socket protocol `API_VERSION`. */
-export const LASTDB_SDK_API_VERSION = 54;
+export const LASTDB_SDK_API_VERSION = 55;
 
 /** Minimum protocol `api_version` supported by `lastdbd`. */
 export const LASTDB_MIN_SUPPORTED_API_VERSION = 52;

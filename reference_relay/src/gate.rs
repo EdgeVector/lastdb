@@ -66,15 +66,13 @@ fn admit_with(
     let none = GrantState::empty();
     let grants = index.grants(db).unwrap_or(&none);
     let owner = birth.map(|birth| birth.owner);
-    let policy = birth.map(|birth| birth.policy).unwrap_or_default();
-    mutation_log::admit_with_policy(caller, owner.as_ref(), policy, grants, now_ms(), operation)
-        .map_err(|refused| {
-            ApiError::forbidden(match refused {
-                Refused::NoOwner | Refused::OwnerOnly => error_fields::PUBLISHER,
-                Refused::Signer => error_fields::ENTRIES_NODE_KEY,
-                Refused::Role => error_fields::ROLE,
-            })
+    mutation_log::admit(caller, owner.as_ref(), grants, now_ms(), operation).map_err(|refused| {
+        ApiError::forbidden(match refused {
+            Refused::NoOwner | Refused::OwnerOnly => error_fields::PUBLISHER,
+            Refused::Signer => error_fields::ENTRIES_NODE_KEY,
+            Refused::Role => error_fields::ROLE,
         })
+    })
 }
 
 /// Gate `log.append` of entries: each entry is admitted by the one rule. The birth a batch

@@ -33,7 +33,7 @@ use super::snapshot_entry::snapshot_head;
 use super::snapshot_known as known;
 use super::snapshot_lane as lane;
 use super::snapshot_state::{RECLAIM, SNAPSHOT};
-use super::Ctx;
+use super::{cited, Ctx};
 use crate::host::cloud_sync::ReclaimStatus;
 use crate::log_sync::blob_transfer::{HeadAt, DROP_BATCH, DROP_HEADS};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -249,12 +249,12 @@ async fn trim_before_sweep(
 }
 
 /// Fence every stream that can publish record file references.
-fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Vec<HeadAt> {
-    let multi_writer = !ctx.birth_entry.database_policy().is_publisher();
-    streams
+async fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Vec<HeadAt>, String> {
+    let fence_members = cited::grant_book(&ctx.store).await?.state().has_writer();
+    Ok(streams
         .iter()
         .filter(|stream| {
-            (multi_writer || stream.writer == ctx.publisher_hex)
+            (fence_members || stream.writer == ctx.publisher_hex)
                 && !stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex)
         })
         .map(|stream| HeadAt {
@@ -262,7 +262,7 @@ fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Vec<HeadAt> {
             device_id: stream.device_id.clone(),
             writer_seq: stream.head_seq,
         })
-        .collect()
+        .collect())
 }
 
 async fn pass(
@@ -288,7 +288,7 @@ async fn pass(
         settle_not_due(ctx, counter).await?;
         return Ok(Pass::NotDue);
     }
-    let heads = other_heads(ctx, &streams);
+    let heads = other_heads(ctx, &streams).await?;
     if heads.len() > DROP_HEADS {
         return Ok(Pass::TooManyStreams(head.writer_seq));
     }

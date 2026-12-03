@@ -32,7 +32,6 @@ pub fn prove(birth: &SignedEntry, first: &SignedEntry) -> Result<(), String> {
             entry,
             &AcceptContext {
                 database_id: birth.header().database_id,
-                policy: birth.database_policy(),
                 owner: Some(birth.header().node_key),
                 stream_head: None,
                 stream_frozen: false,

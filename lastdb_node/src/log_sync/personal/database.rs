@@ -117,11 +117,7 @@ impl SyncDatabase {
         // The author of the store cites the birth in every entry it signs. A device that
         // joined the database signs once it holds the birth.
         if let Some(author) = crate::database_author::of(&host.home, &database.id) {
-            author.bind_birth(
-                birth_hash,
-                birth_entry.header().lamport,
-                birth_entry.database_policy(),
-            );
+            author.bind_birth(birth_hash, birth_entry.header().lamport);
         }
         let birth = AcceptedMeta::of(birth_entry.clone(), true);
         let node_hex = identity.node_key.to_hex();

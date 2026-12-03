@@ -117,8 +117,6 @@ export interface ListedDatabase {
   may?: DatabasePermissions;
   /** The role the grants give this node's key, when they give one. */
   role?: 'read' | 'submit' | 'write';
-  /** Signed publication policy when the database publishes member writes (`multi_writer`). */
-  policy?: 'publisher' | 'multi_writer' | string;
   publish?: ReceivedPublish;
   publisher?: string;
   snapshot?: string | null;
@@ -126,7 +124,6 @@ export interface ListedDatabase {
 
 /** Body of `POST /api/databases`. */
 export interface CreateDatabaseRequest {
-  multi_writer?: boolean;
   name: string;
   /** Join a database another device of this owner created (64-hex id). Its birth comes from the relay. */
   databaseId?: string;
@@ -172,7 +169,6 @@ function buildCreateBody(request: CreateDatabaseRequest): CreateDatabaseRequest 
     throw new RequestRejectedError('invalid_request', 'invalid database name');
   }
   const body: CreateDatabaseRequest = { name };
-  if (request.multi_writer !== undefined) body.multi_writer = request.multi_writer;
   if (request.databaseId !== undefined) {
     if (!/^[0-9a-f]{64}$/.test(request.databaseId)) {
       throw new RequestRejectedError('invalid_request', 'databaseId is a 64-hex database id');
@@ -214,9 +210,6 @@ function parseListedDatabase(value: unknown): ListedDatabase {
   const role = value['role'];
   if (role === 'read' || role === 'submit' || role === 'write') {
     listed.role = role;
-  }
-  if (typeof value['policy'] === 'string' && value['policy'].length > 0) {
-    listed.policy = value['policy'];
   }
   if (value['publish'] !== undefined) {
     listed.publish = parseReceivedPublish(value['publish']);

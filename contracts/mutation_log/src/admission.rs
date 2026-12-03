@@ -13,12 +13,12 @@
 //!   everything.
 //! - A caller deposits only entries that its own node key signed.
 //! - A member holds the strongest role among its grants in force at the time of the call.
-//!   `read`, `submit` and `write` all read. `submit` and `write` deposit proposals on the
-//!   member's own stream, and nothing else: only the owner signs entries that count. `write`
-//!   also puts blobs.
+//!   `read` reads. `submit` deposits proposals on the member's own stream. `write` deposits
+//!   direct entries on the member's own stream and puts blobs. No grant means no writes.
 //! - The `any` grant gives every caller `read` while it is in force, and nothing more.
-//! - Cleanup (`log.trim`, `blob.drop`), a log segment and the listing of every stream of the
-//!   database are the owner's alone.
+//! - Stream discovery lists every stream when the caller may read: every member holding a
+//!   write grant has a discoverable direct stream, and every submit member a proposal stream.
+//! - Cleanup (`log.trim`, `blob.drop`) and a log segment are the owner's alone.
 //! - Before a birth is known, the only thing admitted is the birth itself, from its owner.
 
 use crate::auth::check_grant;
@@ -27,7 +27,6 @@ use crate::grant_book::may_propose;
 use crate::grants::GrantState;
 use crate::ids::NodeKey;
 use crate::kinds::{Role, StreamKind};
-use crate::DatabasePolicy;
 
 /// What a caller asks to do in one database.
 #[derive(Clone, Copy, Debug)]
@@ -75,25 +74,6 @@ pub fn admit(
     at_ms: u64,
     operation: Operation<'_>,
 ) -> Result<(), Refused> {
-    admit_with_policy(
-        caller,
-        owner,
-        DatabasePolicy::Publisher,
-        grants,
-        at_ms,
-        operation,
-    )
-}
-
-/// Admission with the publication policy authenticated by the database's birth.
-pub fn admit_with_policy(
-    caller: &NodeKey,
-    owner: Option<&NodeKey>,
-    policy: DatabasePolicy,
-    grants: &GrantState,
-    at_ms: u64,
-    operation: Operation<'_>,
-) -> Result<(), Refused> {
     if let Operation::Deposit(entry) = operation {
         if entry.header().node_key != *caller {
             return Err(Refused::Signer);
@@ -107,7 +87,7 @@ pub fn admit_with_policy(
     };
     if owner == caller {
         if matches!(operation, Operation::Deposit(SignedEntry::Grant { body, .. })
-            if check_grant(body, policy).is_some())
+            if check_grant(body).is_some())
         {
             return Err(Refused::Role);
         }
@@ -115,26 +95,19 @@ pub fn admit_with_policy(
     }
     let role = grants.role_at(caller, at_ms);
     let admitted = match operation {
-        Operation::Deposit(SignedEntry::Data { body, .. }) => match policy {
-            DatabasePolicy::Publisher => body.stream == StreamKind::Proposal && may_propose(role),
-            DatabasePolicy::MultiWriter => {
-                body.stream == StreamKind::Direct && role == Some(Role::Write)
-            }
+        Operation::Deposit(SignedEntry::Data { body, .. }) => match body.stream {
+            StreamKind::Direct => role == Some(Role::Write),
+            StreamKind::Proposal => may_propose(role),
         },
         Operation::Deposit(_) => false,
-        Operation::Propose => policy == DatabasePolicy::Publisher && may_propose(role),
-        Operation::WriteDirect => {
-            policy == DatabasePolicy::MultiWriter && role == Some(Role::Write)
-        }
-        Operation::ListStreams if policy == DatabasePolicy::MultiWriter => {
-            grants.role_at(caller, at_ms).is_some()
-        }
+        Operation::Propose => may_propose(role),
+        Operation::WriteDirect => role == Some(Role::Write),
+        Operation::ListStreams => grants.may_read_at(caller, at_ms),
         Operation::Read => grants.may_read_at(caller, at_ms),
         Operation::BlobPut => role == Some(Role::Write),
-        Operation::DepositSegment
-        | Operation::ListStreams
-        | Operation::Trim
-        | Operation::BlobDrop => return Err(Refused::OwnerOnly),
+        Operation::DepositSegment | Operation::Trim | Operation::BlobDrop => {
+            return Err(Refused::OwnerOnly);
+        }
     };
     if admitted {
         Ok(())

@@ -181,8 +181,6 @@ pub struct DatabasesListItem {
     pub may: Option<DatabasesMay>,
     pub name: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub policy: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publish: Option<DatabasesPublish>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher: Option<String>,
@@ -214,8 +212,6 @@ pub struct DatabasesCreateRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub database_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub multi_writer: Option<bool>,
     pub name: String,
 }
 

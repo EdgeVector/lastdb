@@ -1,4 +1,4 @@
-//! The send step of a member's replica, using the database's publication policy.
+//! The send step of a member's replica.
 //!
 //! Queued proposals and direct writes use the same signed spool. If the current
 //! grant no longer permits the write, keep it queued and report the refusal.
@@ -32,18 +32,10 @@ pub(super) async fn member(
             .refresh_upload_queue(id, status.head, status.acked);
         return Ok(());
     }
-    let (operation, entry_name, entry_names, roles) =
-        if ctx.birth_entry.database_policy().is_publisher() {
-            (
-                Operation::Propose,
-                "proposal",
-                "proposals",
-                "write or submit",
-            )
-        } else {
-            (Operation::WriteDirect, "write", "writes", "write")
-        };
-    if !ctx.admits(&book, operation) {
+    let can_write = ctx.admits(&book, Operation::WriteDirect);
+    let can_propose = ctx.admits(&book, Operation::Propose);
+    if !can_write && !can_propose {
+        let (entry_name, entry_names, roles) = ("entry", "entries", "write or submit");
         let message = cannot_deposit(pending, status.acked + 1, entry_name, entry_names, roles);
         ctx.host.cloud_sync.record_upload(
             id,

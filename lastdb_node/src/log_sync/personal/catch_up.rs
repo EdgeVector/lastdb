@@ -58,7 +58,7 @@ use std::time::Duration;
 use super::snapshot_entry::SnapshotStream;
 use super::snapshot_manifest as manifest;
 use super::snapshot_restore::install_database_snapshot;
-use super::{incoming, Ctx, SyncDatabase};
+use super::{cited, incoming, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, BEHIND_THE_TRIM};
 
@@ -279,8 +279,8 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
     let staged = place.staging();
     manifest::remove_tree(&staged)
         .map_err(|error| format!("remove an earlier restore of this database: {error}"))?;
-    let multi_writer = !ctx.birth_entry.database_policy().is_publisher();
-    let mut streams = if multi_writer {
+    let book = cited::grant_book(&ctx.store).await?;
+    let mut streams = if ctx.admits(&book, mutation_log::Operation::ListStreams) {
         client.all_streams(id).await?
     } else {
         client.streams(id, &ctx.publisher_hex).await?
@@ -294,7 +294,7 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
         ));
     };
     // A node that may not list every stream of the database asks for its own.
-    if !multi_writer && !ctx.may(mutation_log::Operation::ListStreams) {
+    if !ctx.admits(&book, mutation_log::Operation::ListStreams) {
         streams.extend(client.streams(id, &ctx.node_hex).await?);
     }
     let relay = streams
