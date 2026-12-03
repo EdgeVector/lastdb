@@ -51,9 +51,13 @@ impl SchemaCore {
                 tracing::info!(
                     target: "fold_node::database",
                     schema = %work.schema, alternate_key = %work.name,
-                    "the removal of an alternate key is dropped: the schema declares the key"
+                    "converting stale alternate-key removal to a fill because the schema declares the key"
                 );
-                self.db_ops.records().replace_key_work(work, None).await?;
+                let refill = KeyWork::fill(&work.schema, &work.name, work.id.clone());
+                self.db_ops
+                    .records()
+                    .replace_key_work(work, Some(refill))
+                    .await?;
                 return Ok::<_, SchemaError>(true);
             }
             Ok(false)

@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 use super::super::calling_app::active_app;
 use super::{bad, database, error_value, fail, key_filter, require_exact_name, require_read};
-use crate::exec::query::{execute_query, QueryResponseFormat};
+use crate::exec::query::{execute_query_with, QueryResponseFormat};
 use crate::exec::reply::{map_host_err, HostError};
 use crate::exec::schema_routes::resolve_schema_name;
 use crate::exec::wire::{decode_cursor_token, encode_cursor_token, QueryRequest};
@@ -222,13 +222,16 @@ async fn read_in(
         response_format,
     };
     let (keys_only, with_paths) = (item.keys_only, item.file);
-    let mut page = execute_query(host, request).await?;
-    let mut out = shape(&mut page, keys_only)?;
-    if !keys_only {
-        let dir = owner_dir.as_deref();
-        super::file_place::attach(host, &schema, &page, &mut out, with_paths, dir).await?;
-    }
-    Ok(out)
+    let schema = schema.as_str();
+    let dir = owner_dir.as_deref();
+    execute_query_with(host, request, |mut page| async move {
+        let mut out = shape(&mut page, keys_only)?;
+        if !keys_only {
+            super::file_place::attach(host, schema, &page, &mut out, with_paths, dir).await?;
+        }
+        Ok(out)
+    })
+    .await
 }
 
 /// `file_dir` is an owner-socket folder. An app's folder is its grant.

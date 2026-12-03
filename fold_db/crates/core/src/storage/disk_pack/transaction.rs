@@ -135,8 +135,7 @@ impl PendingBatch {
             ));
         }
         let mut refs = self.local_file_refs.lock().expect("local file refs");
-        refs.removals.extend(plan.removals);
-        refs.additions.extend(plan.additions);
+        refs.extend(plan);
         Ok(())
     }
 
@@ -306,9 +305,7 @@ pub(in crate::storage) fn stage_local_file_refs(
 pub(in crate::storage) fn take_local_file_refs(requests: &[Arc<PendingBatch>]) -> SidecarPlan {
     let mut plan = SidecarPlan::default();
     for request in requests {
-        let next = request.take_local_file_refs();
-        plan.removals.extend(next.removals);
-        plan.additions.extend(next.additions);
+        plan.extend(request.take_local_file_refs());
     }
     plan
 }

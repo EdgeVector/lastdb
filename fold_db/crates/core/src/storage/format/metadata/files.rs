@@ -6,7 +6,7 @@ use crate::error::FoldDbError;
 use crate::schema::types::{FileWrite, FileWriteIssuer, SchemaError};
 use crate::storage::current_keys::families::record_file_path;
 use crate::storage::format::RecordAddress;
-use crate::storage::local_file_ref::{SidecarAddition, SidecarPlan};
+use crate::storage::local_file_ref::{SidecarAddition, SidecarOp, SidecarPlan};
 use crate::storage::KvMutation;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -167,7 +167,7 @@ fn encode_file_change(
     if let Some(version) = prev {
         let path = record_file_path(record_key, version)?;
         staged.retired.insert(path.clone());
-        staged.sidecar.removals.push(path);
+        staged.sidecar.ops.push(SidecarOp::Remove(path));
     }
     let Some(version) = next else { return Ok(()) };
     let path = record_file_path(record_key, version)?;
@@ -193,12 +193,12 @@ fn encode_file_change(
             let local_path = issuer
                 .admit_local(&local)
                 .ok_or_else(|| schema_inv("foreign local file ref"))?;
-            staged.sidecar.additions.push(SidecarAddition {
+            staged.sidecar.ops.push(SidecarOp::Add(SidecarAddition {
                 cas_key: path,
                 path: local_path.to_path_buf(),
                 sha256: marker.sha256.clone(),
                 size_bytes: marker.size_bytes,
-            });
+            }));
             Ok(())
         }
         Some(FileWrite::LocalPath(_)) => Err(schema_inv("local file ref differs from marker")),

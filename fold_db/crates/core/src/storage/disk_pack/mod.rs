@@ -16,7 +16,7 @@ use tokio::runtime::{Handle, RuntimeFlavor};
 mod kv;
 pub(in crate::storage) use kv::native_routing;
 pub(in crate::storage) mod physical;
-mod read;
+pub(in crate::storage) mod read;
 pub(crate) mod record_warm;
 mod run_commit;
 pub(in crate::storage) mod run_node;
