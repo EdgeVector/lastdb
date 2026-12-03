@@ -116,25 +116,48 @@ def main() -> int:
         raise SystemExit("rank accepted an unsupported channel")
     summary["bad_channel_refused"] = True
 
+    check_scaffold(bin_path, summary)
+
+    text = json.dumps(summary, indent=2, sort_keys=True)
+    print(text)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(text + "\n")
+    print("app advisor proof ok", flush=True)
+    return 0
+
+
+def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
     work = Path(tempfile.mkdtemp(prefix="ldb-advisor-new-"))
     try:
         new = run(bin_path, ["app", "new", "advisor-proof-app", "--dir", str(work / "app")])
-        manifest = work / "app" / "lastdb-app.json"
-        package = work / "app" / "package.json"
-        workflow = work / "app" / ".github" / "workflows" / "ci-required.yml"
-        for path in (manifest, package, workflow):
+        app_dir = work / "app"
+        manifest = app_dir / "lastdb-app.json"
+        package = app_dir / "package.json"
+        starter = app_dir / "app.ts"
+        launcher = app_dir / "bin" / "advisor-proof-app"
+        gitignore = app_dir / ".gitignore"
+        workflow = app_dir / ".github" / "workflows" / "ci-required.yml"
+        for path in (manifest, package, starter, launcher, gitignore, workflow):
             if not path.is_file():
                 raise SystemExit(f"scaffold missing {path}")
+        if (app_dir / ".last-stack").exists():
+            raise SystemExit("scaffold must not emit internal .last-stack directory")
         body = json.loads(manifest.read_text())
         if body.get("app_id") != "advisor-proof-app" or body.get("dependencies") != []:
             raise SystemExit(f"unexpected scaffold manifest: {body!r}")
-        if "registry-app-package.yml" not in workflow.read_text():
-            raise SystemExit("scaffold workflow does not call registry publish")
-        if "qualify:" not in workflow.read_text():
-            raise SystemExit("scaffold workflow has no qualify job")
+        install = body.get("install") or {}
+        if not (install.get("prepare") and install.get("links") and install.get("probe")):
+            raise SystemExit(f"scaffold manifest missing complete install block: {install!r}")
+        workflow_text = workflow.read_text()
+        if "qualify:" not in workflow_text or "persist-credentials: false" not in workflow_text:
+            raise SystemExit("scaffold workflow missing qualify job or persist-credentials: false")
+        if "EdgeVector/last-stack" in workflow_text or "@v4" in workflow_text:
+            raise SystemExit("scaffold workflow contains internal or unpinned action references")
         pkg = json.loads(package.read_text())
-        if "@lastdb/app-sdk" not in pkg.get("dependencies", {}):
-            raise SystemExit(f"scaffold package.json missing SDK pin: {pkg!r}")
+        sdk_version = json.loads((ROOT / "lastdb_app_sdk" / "package.json").read_text())["version"]
+        if pkg.get("dependencies", {}).get("@lastdb/app-sdk") != sdk_version:
+            raise SystemExit(f"scaffold package.json SDK pin mismatch: {pkg!r} vs {sdk_version}")
         # Object-form `fields` (scaffold / README) must plan after expansion.
         note = body["schemas"][0]
         if not isinstance(note.get("fields"), dict):
@@ -154,14 +177,6 @@ def main() -> int:
         summary["new_stdout"] = new.stdout.strip()
     finally:
         shutil.rmtree(work, ignore_errors=True)
-
-    text = json.dumps(summary, indent=2, sort_keys=True)
-    print(text)
-    if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(text + "\n")
-    print("app advisor proof ok", flush=True)
-    return 0
 
 
 if __name__ == "__main__":

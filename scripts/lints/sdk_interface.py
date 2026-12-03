@@ -151,8 +151,18 @@ def dead_paths(sdk):
     return errors
 
 
+SCAFFOLD_VERSIONS = [
+    ("dev scaffold", "scripts/dev/scaffold.py", r'^STARTER_SDK_VERSION\s*=\s*"([^"]+)"'),
+    (
+        "app new scaffold",
+        "lastdb_node/src/bin/lastdb/app_cmds/advisor/new_app.rs",
+        r'^const SDK_VERSION:\s*&str\s*=\s*"([^"]+)";',
+    ),
+]
+
+
 def version_errors():
-    """The SDKs carry one version number."""
+    """The SDKs and app scaffolds carry one version number."""
     found = {}
     for sdk in SDKS:
         path, pattern = sdk["version"]
@@ -160,8 +170,16 @@ def version_errors():
         if match is None:
             raise SystemExit(f"sdk-interface: {path} has no version")
         found[sdk["name"]] = match[1]
+    for label, path, pattern in SCAFFOLD_VERSIONS:
+        match = re.search(pattern, (ROOT / path).read_text(), re.M)
+        if match is None:
+            raise SystemExit(f"sdk-interface: {path} has no SDK version pin")
+        found[label] = match[1]
     if len(set(found.values())) > 1:
-        return ["the SDKs differ in version: " + ", ".join(f"{name} {version}" for name, version in found.items())]
+        return [
+            "SDK versions differ across packages and scaffolds: "
+            + ", ".join(f"{name} {version}" for name, version in found.items())
+        ]
     return []
 
 
