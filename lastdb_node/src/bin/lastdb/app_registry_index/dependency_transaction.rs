@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use app_identity_crypto::{DependencyDeclaration, DependencyRequirements};
-use serde::{Deserialize, Serialize};
+use disk_format::dto_home::DependencyTransactionEntryFile as Original;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -30,15 +30,6 @@ impl Drop for Prepared {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Original {
-    app: String,
-    current: Option<PathBuf>,
-    previous: Option<PathBuf>,
-    commands: Vec<(PathBuf, Option<PathBuf>)>,
-    stage: PathBuf,
-}
-
 pub(crate) fn prepare(
     row: Resolution,
     inactive: bool,
@@ -58,11 +49,13 @@ pub(crate) fn prepare(
             stage.display()
         ));
     }
-    let version = root.join("versions").join(format!(
-        "{}-{}",
-        row.entry.sha,
-        chrono::Utc::now().timestamp_micros()
-    ));
+    let version = root
+        .join(disk_format::layout::MANAGED_VERSIONS_DIR)
+        .join(format!(
+            "{}-{}",
+            row.entry.sha,
+            chrono::Utc::now().timestamp_micros()
+        ));
     let mut prepared = Prepared {
         row,
         inactive,
@@ -85,7 +78,7 @@ pub(crate) fn prepare(
         .prior
         .as_ref()
         .is_none_or(|prior| prior.consent_hash != hash || prior.inactive != inactive)
-        || fs::read_to_string(root.join("rejected-source"))
+        || fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
             .is_ok_and(|sha| sha.trim() == prepared.row.entry.sha);
     prepared.instructions = serde_json::to_value(plan).map_err(str_err)?;
     Ok(prepared)
@@ -168,7 +161,7 @@ fn index_hash(index: &str) -> String {
 }
 
 fn journal_path() -> Result<PathBuf, String> {
-    Ok(managed::apps_root()?.join("dependency-transaction.json"))
+    Ok(managed::apps_root()?.join(disk_format::layout::DEPENDENCY_TRANSACTION_FILE))
 }
 
 fn write_journal(originals: &[Original]) -> Result<(), String> {
@@ -179,7 +172,7 @@ fn write_journal(originals: &[Original]) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(disk_format::layout::PRIVATE_FILE_MODE);
     }
     let mut file = options.open(&tmp).map_err(str_err)?;
     let bytes = serde_json::to_vec(originals).map_err(str_err)?;
@@ -263,10 +256,10 @@ fn activate_one(p: &Prepared, home: &Path, accept_install: bool) -> Result<Manag
         accept_install,
         p.inactive,
     )?;
-    fs::create_dir_all(root.join("versions")).map_err(str_err)?;
+    fs::create_dir_all(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)?;
     fs::rename(&p.stage, &p.version).map_err(str_err)?;
     managed::activate(&root, &p.version, home, &receipt)?;
-    let rejected = root.join("rejected-source");
+    let rejected = root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE);
     if rejected.exists() {
         fs::remove_file(rejected).map_err(str_err)?;
     }
@@ -291,7 +284,7 @@ pub(crate) fn recover(home: &Path) -> Result<(), String> {
 fn restore(original: &Original, home: &Path) -> Result<(), String> {
     let root = managed::app_root(&original.app)?;
     if let Some(target) = &original.current {
-        if !target.starts_with(root.join("versions")) {
+        if !target.starts_with(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)) {
             return Err("recovery target is outside the app version directory".into());
         }
         let receipt = managed::receipt(target)?;

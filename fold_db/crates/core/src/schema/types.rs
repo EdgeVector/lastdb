@@ -7,82 +7,10 @@ pub mod catalog_types {
     use lastdb_model::schema::types::schema::DeclarativeSchemaType;
     use serde::{Deserialize, Serialize};
 
+    pub use disk_format::dto_store::{
+        RetentionSourceRow as RetentionSource, SchemaRetentionPolicyRow as SchemaRetentionPolicy,
+    };
     pub use disk_format::dto_store_replay::SchemaStateRow as SchemaState;
-
-    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-    pub struct SchemaRetentionPolicy {
-        pub ttl_seconds: u64,
-        pub source: RetentionSource,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub overridden_manifest_ttl_seconds: Option<u64>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub hash_partitions: Vec<String>,
-    }
-
-    impl SchemaRetentionPolicy {
-        pub fn operator(ttl_seconds: u64, hash_partitions: Vec<String>) -> Self {
-            Self {
-                ttl_seconds,
-                source: RetentionSource::Operator,
-                overridden_manifest_ttl_seconds: None,
-                hash_partitions,
-            }
-        }
-
-        pub fn manifest(ttl_seconds: u64) -> Self {
-            Self {
-                ttl_seconds,
-                source: RetentionSource::Manifest,
-                overridden_manifest_ttl_seconds: None,
-                hash_partitions: Vec::new(),
-            }
-        }
-
-        pub fn operator_over(
-            previous: Option<&Self>,
-            ttl_seconds: u64,
-            mut hash_partitions: Vec<String>,
-        ) -> Self {
-            hash_partitions.sort();
-            hash_partitions.dedup();
-            Self {
-                ttl_seconds,
-                source: RetentionSource::Operator,
-                overridden_manifest_ttl_seconds: previous.and_then(Self::manifest_ttl_seconds),
-                hash_partitions,
-            }
-        }
-
-        pub fn after_operator_clear(previous: Option<&Self>) -> Option<Self> {
-            previous
-                .filter(|p| p.source == RetentionSource::Operator)
-                .and_then(|p| p.overridden_manifest_ttl_seconds)
-                .map(Self::manifest)
-        }
-
-        pub fn manifest_ttl_seconds(&self) -> Option<u64> {
-            match self.source {
-                RetentionSource::Manifest => Some(self.ttl_seconds),
-                RetentionSource::Operator => self.overridden_manifest_ttl_seconds,
-            }
-        }
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    pub enum RetentionSource {
-        Operator,
-        Manifest,
-    }
-
-    impl RetentionSource {
-        pub fn as_str(self) -> &'static str {
-            match self {
-                Self::Operator => "operator",
-                Self::Manifest => "manifest",
-            }
-        }
-    }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct SchemaWithState {

@@ -63,7 +63,7 @@ pub fn app_publisher_signing_key(home: &Path) -> Result<SigningKey, String> {
     let account_seed = Zeroizing::new(pair.secret_key_bytes());
     let mut seed = Zeroizing::new([0; 32]);
     Hkdf::<Sha256>::new(None, account_seed.as_ref())
-        .expand(b"lastdb:app-registry:publisher-key:v1", seed.as_mut())
+        .expand(disk_format::crypto::APP_PUBLISHER_KEY_INFO, seed.as_mut())
         .map_err(|_| "cannot derive the app publisher signing key")?;
     Ok(SigningKey::from_bytes(&seed))
 }
@@ -74,7 +74,10 @@ pub fn app_publisher_signing_key(home: &Path) -> Result<SigningKey, String> {
 pub fn recovery_device_id(identity_seed: &[u8; 32]) -> Result<String, String> {
     let mut bytes = [0; 16];
     Hkdf::<Sha256>::new(None, identity_seed)
-        .expand(b"lastdb:credentials-recovery:device-id:v1", &mut bytes)
+        .expand(
+            disk_format::crypto::CREDENTIALS_RECOVERY_DEVICE_ID_INFO,
+            &mut bytes,
+        )
         .map_err(|_| "cannot derive the recovery device ID")?;
     Ok(uuid::Builder::from_random_bytes(bytes)
         .into_uuid()

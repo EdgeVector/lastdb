@@ -15,7 +15,7 @@ pub(crate) fn lock() -> Result<File, String> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join("dependency-install.lock"))
+        .open(root.join(disk_format::layout::DEPENDENCY_INSTALL_LOCK_FILE))
         .map_err(str_err)?;
     // Concurrent first-party installs share commands and reverse constraints.
     // Serialize the entire app-set transaction with the operating system lock,

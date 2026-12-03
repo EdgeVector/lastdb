@@ -42,7 +42,7 @@ pub(super) fn check_expectation(
     record: Option<&StoredRecord>,
 ) -> Result<(), SchemaError> {
     let current = record.filter(|r| r.is_live() || mutation.mutation_type == MutationType::Purge);
-    let actual = current.map(|r| r.stamp.revision());
+    let actual = current.map(|r| lastdb_model::record_value::stamp_revision(&r.stamp));
     let matches = match &mutation.expected {
         CasExpectation::Absent => !record.is_some_and(StoredRecord::is_live),
         CasExpectation::Revision { revision } => actual.as_ref() == Some(revision),

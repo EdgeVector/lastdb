@@ -4,14 +4,13 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 pub use super::install_poll::install_poll;
 use super::managed_manifest::{self, InstallPlan};
+use super::managed_receipt_codec as receipt_codec;
 use super::managed_steps::steps;
 use super::{str_err, ListEntry, Resolution, RECEIPT_FILE};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ManagedReceipt {
     pub app_id: String,
     pub sha: String,
@@ -43,14 +42,18 @@ pub fn app_root(app: &str) -> Result<PathBuf, String> {
 
 pub fn receipt(version: &Path) -> Result<ManagedReceipt, String> {
     let raw = fs::read(version.join(RECEIPT_FILE)).map_err(str_err)?;
-    serde_json::from_slice(&raw).map_err(str_err)
+    let wire: disk_format::dto_home::ManagedAppReceiptFile =
+        serde_json::from_slice(&raw).map_err(str_err)?;
+    Ok(receipt_codec::from_disk(wire))
 }
 
 pub fn lock(root: &Path) -> Result<File, String> {
     fs::create_dir_all(root).map_err(str_err)?;
     let mut opts = File::options();
     opts.read(true).write(true).create(true).truncate(false);
-    let file = opts.open(root.join("install.lock")).map_err(str_err)?;
+    let file = opts
+        .open(root.join(disk_format::layout::MANAGED_INSTALL_LOCK_FILE))
+        .map_err(str_err)?;
     file.try_lock()
         .map_err(|e| format!("app install is locked: {e}"))?;
     Ok(file)
@@ -72,7 +75,7 @@ pub fn install(
     } else {
         None
     };
-    let rej = root.join("rejected-source");
+    let rej = root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE);
     if !accept_install && fs::read_to_string(&rej).is_ok_and(|s| s.trim() == entry.sha) {
         if let Some(c) = &prior {
             verify_or_restore(&root, home, c)?;
@@ -105,7 +108,9 @@ pub fn install(
         ));
     }
     let ts = chrono::Utc::now().timestamp_micros();
-    let version = root.join("versions").join(format!("{}-{ts}", entry.sha));
+    let version = root
+        .join(disk_format::layout::MANAGED_VERSIONS_DIR)
+        .join(format!("{}-{ts}", entry.sha));
     let res = stage_version(
         resolution,
         &stage,
@@ -115,7 +120,8 @@ pub fn install(
         inactive,
     )
     .and_then(|new| {
-        fs::create_dir_all(root.join("versions")).map_err(str_err)?;
+        fs::create_dir_all(root.join(disk_format::layout::MANAGED_VERSIONS_DIR))
+            .map_err(str_err)?;
         fs::rename(&stage, &version).map_err(str_err)?;
         let act = activate(&root, &version, home, &new);
         prune(&root)?;
@@ -215,7 +221,7 @@ pub(super) fn stage_version(
         installed_at: chrono::Utc::now().to_rfc3339(),
         listing: entry.clone(),
     };
-    let raw = serde_json::to_vec_pretty(&new).map_err(str_err)?;
+    let raw = serde_json::to_vec_pretty(&receipt_codec::to_disk(&new)).map_err(str_err)?;
     fs::write(stage.join(RECEIPT_FILE), raw).map_err(str_err)?;
     Ok(new)
 }
@@ -242,7 +248,11 @@ pub fn verify(
 pub fn verify_or_restore(root: &Path, home: &Path, current: &ManagedReceipt) -> Result<(), String> {
     if let Err(error) = verify(root, Some(home), current) {
         restore_previous(root, home)?;
-        fs::write(root.join("rejected-source"), &current.sha).map_err(str_err)?;
+        fs::write(
+            root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE),
+            &current.sha,
+        )
+        .map_err(str_err)?;
         return Err(format!("current app failed its health check; restored previous version and held source: {error}"));
     }
     Ok(())
@@ -316,18 +326,26 @@ pub fn rollback(app: &str, home: &Path) -> Result<ManagedReceipt, String> {
     let _lock = lock(&root)?;
     let rejected = receipt(&root.join("current"))?;
     let restored = restore_previous(&root, home)?;
-    fs::write(root.join("rejected-source"), rejected.sha).map_err(str_err)?;
+    fs::write(
+        root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE),
+        rejected.sha,
+    )
+    .map_err(str_err)?;
     Ok(restored)
 }
 
 fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceipt, String> {
     let target = fs::canonicalize(root.join("previous")).map_err(str_err)?;
-    if !target.starts_with(fs::canonicalize(root.join("versions")).map_err(str_err)?) {
+    let versions_dir =
+        fs::canonicalize(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)?;
+    if !target.starts_with(versions_dir) {
         return Err("rollback target is outside app versions".into());
     }
     let prior = receipt(&target)?;
     super::dependency_state::check_change(&prior.app_id, Some(&prior.listing))?;
-    if fs::read_to_string(root.join("rejected-source")).is_ok_and(|s| s.trim() == prior.sha) {
+    if fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
+        .is_ok_and(|s| s.trim() == prior.sha)
+    {
         return Err(
             "previous source is held after rollback; explicit install consent is required".into(),
         );
@@ -360,7 +378,7 @@ pub(super) fn prune(root: &Path) -> Result<(), String> {
     let cur = fs::canonicalize(root.join("current")).ok();
     let prev = fs::canonicalize(root.join("previous")).ok();
     let mut versions = Vec::new();
-    for e in fs::read_dir(root.join("versions")).map_err(str_err)? {
+    for e in fs::read_dir(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)? {
         let p = e.map_err(str_err)?.path();
         if let Ok(r) = receipt(&p) {
             versions.push((r.installed_at, p));

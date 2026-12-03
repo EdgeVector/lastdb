@@ -111,7 +111,9 @@ impl Switch<'_> {
     }
 
     pub(super) fn backup_file(&self) -> PathBuf {
-        self.paths.dir().join("job-definition.before-adopt")
+        self.paths
+            .dir()
+            .join(disk_format::layout::UPGRADE_BEFORE_ADOPT_FILE)
     }
 
     /// The bound on one stop: the longer of `stop_timeout_secs` and the job's own stop

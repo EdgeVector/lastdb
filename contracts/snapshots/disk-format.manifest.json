@@ -136,6 +136,10 @@
       "share_link_prefix": "lastdb-read-v1."
     },
     "kdf": {
+      "app_publisher_key_info": {
+        "hex": "6c61737464623a6170702d72656769737472793a7075626c69736865722d6b65793a7631",
+        "utf8": "lastdb:app-registry:publisher-key:v1"
+      },
       "cas_key_label": {
         "hex": "6c61737464622f72756e2d686f6d652f76322f636173",
         "utf8": "lastdb/run-home/v2/cas"
@@ -147,6 +151,10 @@
       "content_key_salt": {
         "hex": "666f6c643a6532653a7631",
         "utf8": "fold:e2e:v1"
+      },
+      "credentials_recovery_device_id_info": {
+        "hex": "6c61737464623a63726564656e7469616c732d7265636f766572793a6465766963652d69643a7631",
+        "utf8": "lastdb:credentials-recovery:device-id:v1"
       },
       "field_blind_key_domain": {
         "hex": "6c61737464622d6669656c642d626c696e642d6b65792d7631",
@@ -273,6 +281,7 @@
         "replay_drop": "signed-replay-drop:",
         "replay_drop_winner": "signed-replay-drop-winner:",
         "replay_fields": "signed-replay-fields:",
+        "replay_fields_schema": "signed-replay-fields:schema:",
         "replay_file_winner": "signed-replay-file-winner:",
         "replay_head": "signed-replay-head:",
         "replay_inline_winner": "signed-replay-inline-winner:",
@@ -291,7 +300,17 @@
           "native-shared-schema-scope"
         ],
         "signed_log": "signed-log:",
-        "signed_log_max_key_bytes": 512
+        "signed_log_max_key_bytes": 512,
+        "signed_log_share": {
+          "birth": "share/cited/birth",
+          "cited_prefix": "share/cited/",
+          "decided_prefix": "share/decided/",
+          "grant_prefix": "share/grant/",
+          "heads": "share/heads",
+          "inbox_prefix": "share/inbox/",
+          "mine_prefix": "share/mine/",
+          "relays": "share/relays"
+        }
       },
       "records": {
         "alternate_entry": "ak:",
@@ -333,6 +352,19 @@
     }
   },
   "layout": {
+    "apps_root_entries": {
+      "app_registry_cache_dir": "lastdb-app-registry",
+      "dependency_install_lock_file": "dependency-install.lock",
+      "dependency_transaction_file": "dependency-transaction.json",
+      "managed_data_dir": "data",
+      "managed_install_lock_file": "install.lock",
+      "managed_last_checked_file": "last-checked",
+      "managed_receipt_file": "lastdb-app-install.json",
+      "managed_rejected_source_file": "rejected-source",
+      "managed_versions_dir": "versions",
+      "private_lists_file": "private-lists.json",
+      "private_lists_lock_file": "private-lists.lock"
+    },
     "database_data_entries": {
       "accepted_files_dir": "accepted-files",
       "cas_dir": "disk-cas",
@@ -342,17 +374,21 @@
       "local_file_refs_file": "local-file-refs.enc",
       "lock_file": "LOCK",
       "node_marker": "laststore-pack-node-v1",
+      "run_dir": "disk-run",
+      "staged_node_marker": ".laststore-pack-node-v1.tmp"
+    },
+    "database_entries": {
+      "data_dir": "data",
       "prearm_ready": ".signed-initial-snapshot",
       "prearm_source_frontier": "source-frontier",
       "prearm_staging": ".signed-initial-snapshot-staging",
-      "run_dir": "disk-run",
-      "staged_node_marker": ".laststore-pack-node-v1.tmp"
+      "restore_dir": "data.restore",
+      "restore_moving_file": "moving",
+      "restore_suffix": ".restore"
     },
     "home_entries": {
       "app_grants": "app-grants.json",
       "cloud_credentials": "cloud-credentials.json",
-      "database_data_dir": "data",
-      "database_restore_dir": "data.restore",
       "databases_dir": "databases",
       "developer_api_key": "developer-api-key",
       "device_id_file": "device-id",
@@ -363,11 +399,16 @@
       "log_sync_wake_file": "wake",
       "logs_dir": "logs",
       "metadata_never_index": ".metadata_never_index",
+      "native_backup_device_id": ".native_backup_device_id",
+      "native_backup_lock": ".native_backup_enrollment.lock",
+      "native_backup_pending": ".native_backup_credentials.pending",
+      "native_backup_registration": ".native_backup_registration.json",
       "ops_history_dir": "ops-history",
-      "private_lists_file": "private-lists.json",
+      "ops_history_file_prefix": "ops-",
+      "ops_history_file_suffix": ".jsonl",
       "programs_dir": "programs",
+      "recovery_phrase": "recovery-phrase.txt",
       "registry_file": "registry.json",
-      "restore_moving_file": "moving",
       "shutdown_flush_ready": ".shutdown_flush_ready",
       "telemetry_opt_in": "telemetry-opt-in",
       "upgrade_dir": "upgrade"
@@ -383,6 +424,8 @@
       "reclaim_request": "reclaim-request",
       "reclaim_result": "reclaim-result",
       "restore_own_dir": "restore-own",
+      "restore_own_entry_suffix": ".entry",
+      "restore_own_file_suffix": ".bin",
       "restore_pending": "restore-pending",
       "snapshot_error": "snapshot-error",
       "snapshot_known": "snapshot-known.json",
@@ -430,12 +473,14 @@
       ]
     },
     "upgrade_files": {
+      "before_adopt_file": "job-definition.before-adopt",
       "config": "config.toml",
       "history": "history.jsonl",
       "install_id": "install-id",
       "list_cache_dir": "list-cache",
       "lock": "lock",
       "rejected": "rejected",
+      "release_file": "release.json",
       "setup_pending": "setup-pending"
     }
   },
@@ -449,7 +494,8 @@
           "type": "string"
         },
         "alternates": {
-          "description": "Legacy pre-marked-field alternate map accepted on read and omitted on write."
+          "description": "Legacy pre-marked-field alternate map accepted on read and omitted on write.",
+          "writeOnly": true
         },
         "contribution": true,
         "definition": true,
@@ -636,7 +682,7 @@
     },
     "AppliedDeleteRow": {
       "additionalProperties": false,
-      "description": "Applied delete tombstone stored under `records/ad:<schema>:<key>` (`lastdb_model::portable_mutation::AppliedDelete`).",
+      "description": "Applied delete tombstone stored under `records/ad:<schema>:<key>`.",
       "properties": {
         "authored_at_ms": {
           "format": "uint64",
@@ -666,6 +712,213 @@
       "required": [
         "request",
         "error"
+      ],
+      "type": "object"
+    },
+    "AsyncOpResultFile_ReclaimLastFile": {
+      "description": "Persisted result file for `<home>/log-sync/<id>/{snapshot-result,reclaim-result}`.\nFlattens `report` alongside `request` so existing JSON layout stays identical.",
+      "properties": {
+        "cloud_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cloud_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "dropped_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "entries": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "entry_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "manifest_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "named_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "named_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "released_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "request": {
+          "type": "string"
+        },
+        "snapshot_blob_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "snapshot_blobs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "snapshot_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "snapshot_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "snapshot_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "swept_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "type": "object"
+    },
+    "AsyncOpResultFile_SnapshotReportFile": {
+      "description": "Persisted result file for `<home>/log-sync/<id>/{snapshot-result,reclaim-result}`.\nFlattens `report` alongside `request` so existing JSON layout stays identical.",
+      "properties": {
+        "capture_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "request": {
+          "type": "string"
+        },
+        "snapshot_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "streams": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "upload_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uploaded_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uploaded_files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "request",
+        "snapshot_seq",
+        "files",
+        "snapshot_bytes",
+        "uploaded_files",
+        "uploaded_bytes",
+        "streams",
+        "capture_ms",
+        "upload_ms"
       ],
       "type": "object"
     },
@@ -956,7 +1209,7 @@
     },
     "CloudScopeRow": {
       "additionalProperties": false,
-      "description": "Cloud upload scope embedded in [`SpoolUploadCheckpointRow`] (`cloud_backup_protocol::CloudScope`).",
+      "description": "Cloud upload scope embedded in [`SpoolUploadCheckpointRow`].",
       "properties": {
         "account_generation": {
           "type": "string"
@@ -1102,6 +1355,54 @@
         "format",
         "default_id",
         "databases"
+      ],
+      "type": "object"
+    },
+    "DependencyTransactionEntryFile": {
+      "description": "One app rollback record in `<apps_root>/dependency-transaction.json`.",
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "commands": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "current": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previous": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "app",
+        "commands",
+        "stage"
       ],
       "type": "object"
     },
@@ -1380,7 +1681,7 @@
       "type": "object"
     },
     "ManagedAppReceiptFile": {
-      "description": "Installed managed app receipt at `<apps_root>/<app_id>/<version>/receipt.json`.",
+      "description": "Installed managed app receipt at\n`<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`.",
       "properties": {
         "app_id": {
           "type": "string"
@@ -1431,6 +1732,25 @@
       ],
       "type": "object"
     },
+    "ManagedDependenciesFile": {
+      "anyOf": [
+        {
+          "description": "Historical app ids without version requirements.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "App ids mapped to npm-compatible version ranges.",
+          "type": "object"
+        }
+      ],
+      "description": "Dependency declaration stored inside [`ManagedListingFile`], matching both\nlegacy app-id lists and `#2171` npm semver range maps."
+    },
     "ManagedListingFile": {
       "description": "Publisher-signed listing record embedded inside [`ManagedAppReceiptFile`].",
       "properties": {
@@ -1465,6 +1785,22 @@
           "type": "string"
         },
         "dependencies": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ManagedDependenciesFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "indexer": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "indexers": {
           "items": {
             "type": "string"
           },
@@ -1535,6 +1871,36 @@
         }
       ],
       "description": "Schema access map or `\"*\"` inside [`ManagedAccessFile`]."
+    },
+    "NativeBackupRegistrationFile": {
+      "description": "Credentials-recovery registration intent at `<home>/.native_backup_registration.json`.",
+      "properties": {
+        "account_id": {
+          "type": "string"
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "registration_attempted": {
+          "type": "boolean"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "account_id",
+        "environment",
+        "device_id",
+        "registration_attempted"
+      ],
+      "type": "object"
     },
     "NodeCleanupBoundaryFile": {
       "additionalProperties": false,
@@ -2230,152 +2596,21 @@
       ],
       "type": "object"
     },
-    "ReclaimResultFile": {
-      "description": "Persisted result file at `<home>/log-sync/<id>/reclaim-result`.",
-      "properties": {
-        "cloud_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+    "ReclaimNamedStoredFile": {
+      "anyOf": [
+        {
+          "$ref": "#/schemas/ReclaimNamedFile"
         },
-        "cloud_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "dropped_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "entries": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "entry_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "manifest_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "message": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "missing_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "named_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "named_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "released_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "request": {
-          "type": "string"
-        },
-        "snapshot_blob_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "snapshot_blobs": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "snapshot_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "snapshot_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "snapshot_seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "swept_at_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+        {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
         }
-      },
-      "required": [
-        "request"
       ],
-      "type": "object"
+      "description": "Accepted on-disk grammar for `<home>/log-sync/<id>/reclaim-named.json`,\ncovering both the current struct form and legacy bare digest-to-length maps."
     },
     "RecordDeleteLedgerRow": {
       "description": "Delete audit ledger entry stored under `records/dellog\\0<ts:020>:<uuid>`.",
@@ -2419,7 +2654,7 @@
     },
     "RecordMetadataRow": {
       "additionalProperties": false,
-      "description": "Optional metadata stored inside [`StoredRecordRow`] (`lastdb_model::portable_mutation::record_replacement::RecordMetadata`).",
+      "description": "Optional metadata stored inside [`StoredRecordRow`].",
       "properties": {
         "metadata": {
           "additionalProperties": {
@@ -2657,7 +2892,9 @@
       "additionalProperties": false,
       "description": "Winning record payload held under `metadata/signed-replay-fields:record:<hash>`\nwhile a `file_required` record awaits its file.",
       "properties": {
-        "alternates": true,
+        "alternates": {
+          "writeOnly": true
+        },
         "created_by": {
           "type": [
             "string",
@@ -3168,66 +3405,6 @@
       ],
       "type": "object"
     },
-    "SnapshotResultFile": {
-      "description": "Persisted result file at `<home>/log-sync/<id>/snapshot-result`.",
-      "properties": {
-        "capture_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "files": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "request": {
-          "type": "string"
-        },
-        "snapshot_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "snapshot_seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "streams": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "upload_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "uploaded_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "uploaded_files": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "request",
-        "snapshot_seq",
-        "files",
-        "snapshot_bytes",
-        "uploaded_files",
-        "uploaded_bytes",
-        "streams",
-        "capture_ms",
-        "upload_ms"
-      ],
-      "type": "object"
-    },
     "SnapshotThroughFile": {
       "description": "One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].\nMirrors `mutation_log::SnapshotThrough`.",
       "properties": {
@@ -3426,7 +3603,8 @@
       "description": "Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).",
       "properties": {
         "alternates": {
-          "description": "Legacy pre-marked-field alternate map accepted on read and omitted on write."
+          "description": "Legacy pre-marked-field alternate map accepted on read and omitted on write.",
+          "writeOnly": true
         },
         "fields": {
           "additionalProperties": true,
@@ -3492,6 +3670,38 @@
       ],
       "type": "object"
     },
+    "StoredRegistryListFile": {
+      "description": "Cached signed registry list envelope under `$XDG_STATE_HOME/lastdb-app-registry/`.",
+      "properties": {
+        "bytes": {
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "payload_sha256": {
+          "type": "string"
+        },
+        "signature": {
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "payload_sha256",
+        "bytes",
+        "signature"
+      ],
+      "type": "object"
+    },
     "StoredSchemasFile": {
       "anyOf": [
         {
@@ -3509,7 +3719,7 @@
     },
     "StreamProgressRow": {
       "additionalProperties": false,
-      "description": "Stream progress embedded in [`LocalAuthorRow`] (`lastdb_model::portable_mutation::StreamProgress`).",
+      "description": "Stream progress embedded in [`LocalAuthorRow`].",
       "properties": {
         "applied_through": {
           "format": "uint64",
@@ -3588,6 +3798,7 @@
       "max_inline_file_bytes": 65536,
       "max_inline_label_bytes": 255,
       "max_inline_stored_bytes": 91480,
+      "max_ordering_ms": 4102444800000,
       "max_record_bytes": 65536,
       "max_record_file_bytes": 33554403,
       "replay_record_headroom_bytes": 1024
@@ -3608,7 +3819,9 @@
       "utf8": "typed-ranges"
     },
     "local_file_refs_version": 1,
+    "native_backup_registration_version": 1,
     "node_cleanup_version": 1,
+    "private_lists_version": 1,
     "record_node_bytes": {
       "hex": "666f726d61743d31360a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
       "utf8": "format=16\nhome=disk-run\ncas=disk-cas\n"

@@ -19,8 +19,8 @@ pub(super) const CAP_BYTES: u64 = 64 << 20;
 /// The size at which a new file starts: 4 MiB.
 pub(super) const FILE_BYTES: u64 = 4 << 20;
 pub(super) const DAY_SECS: u64 = 86_400;
-const PREFIX: &str = "ops-";
-const SUFFIX: &str = ".jsonl";
+const PREFIX: &str = disk_format::layout::OPS_HISTORY_FILE_PREFIX;
+const SUFFIX: &str = disk_format::layout::OPS_HISTORY_FILE_SUFFIX;
 
 /// One history file: the time it started, its path and its size.
 pub(super) struct Found {

@@ -31,7 +31,7 @@ impl Config {
 
     /// The config and whether the file exists. A missing file gives the defaults.
     pub(super) fn load(paths: &Paths) -> Result<(Self, bool), String> {
-        let path = paths.dir().join("config.toml");
+        let path = paths.dir().join(disk_format::layout::UPGRADE_CONFIG_FILE);
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -113,7 +113,11 @@ impl Config {
             "soak_secs = {}\nstop_timeout_secs = {}\nrss_limit_mb = {}\n",
             self.soak_secs, self.stop_timeout_secs, self.rss_limit_mb
         ));
-        atomic_write(&paths.dir().join("config.toml"), text.as_bytes(), 0o600)
+        atomic_write(
+            &paths.dir().join(disk_format::layout::UPGRADE_CONFIG_FILE),
+            text.as_bytes(),
+            disk_format::layout::PRIVATE_FILE_MODE,
+        )
     }
 
     /// The label of the service, or the refusal that explains none is set.

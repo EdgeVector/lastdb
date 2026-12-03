@@ -63,6 +63,12 @@ pub const REGISTRY_FORMAT: u32 = 2;
 /// Installed-app grants `app-grants.json` format version.
 pub const APP_GRANTS_VERSION: u32 = 1;
 
+/// Managed-apps `private-lists.json` format version.
+pub const PRIVATE_LISTS_VERSION: u32 = 1;
+
+/// Native backup registration intent `.native_backup_registration.json` format version.
+pub const NATIVE_BACKUP_REGISTRATION_VERSION: u32 = 1;
+
 /// Encrypted `local-file-refs.enc` catalog format version.
 pub const LOCAL_FILE_REFS_VERSION: u32 = 1;
 
@@ -105,3 +111,6 @@ pub const REPLAY_RECORD_HEADROOM_BYTES: usize = 1024;
 pub const MAX_ALTERNATE_ENTRIES: usize = 4096;
 /// Number of newest change-log entries kept per database in `metadata`.
 pub const CHANGES_KEEP: u64 = 250_000;
+/// Exclusive upper bound on signed-log `ordering_ms` (`2100-01-01T00:00:00Z`),
+/// matching `mutation_log::LAMPORT_LIMIT`.
+pub const MAX_ORDERING_MS: u64 = 4_102_444_800_000;

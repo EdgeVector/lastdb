@@ -148,7 +148,12 @@ impl MutationManager {
             let revs = mutations
                 .iter()
                 .zip(&stamps)
-                .map(|(m, s)| (m.uuid.clone(), s.revision()))
+                .map(|(m, s)| {
+                    (
+                        m.uuid.clone(),
+                        lastdb_model::record_value::stamp_revision(s),
+                    )
+                })
                 .collect();
             // Canonical keys and validated CAS/fields are already in place before signing.
             // The spool entry goes to the cloud log: it is written for the upload of this

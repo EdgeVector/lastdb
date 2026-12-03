@@ -49,11 +49,12 @@ pub struct ChangePage {
 }
 
 use disk_format::dto_store::ChangeFeedRow as Row;
+use disk_format::kv::CHANGES_PREFIX;
 
 // A restore starts a new stream whose numbers start again, so the stream is
 // part of the key. Entries of an earlier stream are never read.
 fn entry_key(stream: &StreamId, seq: u64) -> String {
-    format!("changes:{stream}:{seq:020}")
+    format!("{CHANGES_PREFIX}{stream}:{seq:020}")
 }
 
 /// Add one entry per changed record, numbered by its stamp, and the trim of
@@ -110,7 +111,7 @@ impl Metadata {
         let oldest = head.saturating_sub(CHANGES_KEEP).saturating_add(1);
         let gap = after > head || after.saturating_add(1) < oldest;
         let mut page = ChangePage {
-            id: sha256_hex(format!("changes:{stream}")),
+            id: sha256_hex(format!("{CHANGES_PREFIX}{stream}")),
             head,
             through: after,
             gap,
@@ -120,12 +121,12 @@ impl Metadata {
         if gap || limit == 0 || after == head {
             return Ok(page);
         }
-        let prefix = format!("changes:{stream}:");
+        let prefix = format!("{CHANGES_PREFIX}{stream}:");
         let rows = self
             .store
             .scan_items_in_range_paged::<Row>(
                 &entry_key(&stream, after.saturating_add(1)),
-                &format!("changes:{stream};"),
+                &format!("{CHANGES_PREFIX}{stream};"),
                 limit,
             )
             .await

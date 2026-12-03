@@ -15,7 +15,7 @@ use lastdb_node::profile::private_fs::write_private;
 use super::{managed, str_err};
 
 const STORE_FILE: &str = disk_format::layout::PRIVATE_LISTS_FILE;
-const LOCK_FILE: &str = "private-lists.lock";
+const LOCK_FILE: &str = disk_format::layout::PRIVATE_LISTS_LOCK_FILE;
 const MAX_STORE_BYTES: u64 = 65_536;
 const PRIV_ERR: &str = "saved private registry lists file must be a private 0600 owner file";
 const LIM_ERR: &str = "saved private registry lists file exceeds size limit";
@@ -70,7 +70,7 @@ fn load_map() -> Result<BTreeMap<(Environment, String), String>, String> {
     };
     let parsed: StoredPrivateLists = serde_json::from_slice(&raw)
         .map_err(|e| format!("invalid saved private registry lists file: {e}"))?;
-    if parsed.version != 1 {
+    if parsed.version != disk_format::versions::PRIVATE_LISTS_VERSION {
         return Err(format!(
             "unsupported saved private registry lists version {}",
             parsed.version
@@ -105,8 +105,11 @@ pub(crate) fn save(env: Environment, account: &str, prefix: &str) -> Result<Stri
     for ((entry_env, entry_account), entry_prefix) in map {
         lists.insert(format!("{entry_env}:{entry_account}"), entry_prefix);
     }
-    let encoded =
-        serde_json::to_vec_pretty(&StoredPrivateLists { version: 1, lists }).map_err(str_err)?;
+    let encoded = serde_json::to_vec_pretty(&StoredPrivateLists {
+        version: disk_format::versions::PRIVATE_LISTS_VERSION,
+        lists,
+    })
+    .map_err(str_err)?;
     write_private(&store_path()?, &encoded).map_err(str_err)?;
     Ok(format_locator(env, account))
 }

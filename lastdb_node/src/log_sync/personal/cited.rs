@@ -29,6 +29,7 @@
 
 use std::collections::HashMap;
 
+use disk_format::dto_store_replay::ShareStubRow;
 use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::SchemaError;
@@ -36,29 +37,28 @@ use mutation_log::{
     entry_hash, AcceptedMeta, BookGrant, DeviceHead, DeviceId, EntryHash, GrantBody, Grantee,
     IncorporatedFrom, NodeKey, RecordPosition, RelayUrl, SignedEntry,
 };
-use serde::{Deserialize, Serialize};
 
 use super::Ctx;
 
+mod codec;
 mod read;
 pub(super) use read::mine_rows;
 pub(in crate::log_sync) use read::{birth, decided, grant_book, heads, inbox, mine, relays};
 
 /// The row of the signed birth.
-pub(super) const BIRTH: &str = "share/cited/birth";
+pub(super) const BIRTH: &str = disk_format::kv::SIGNED_LOG_SHARE_BIRTH;
 /// The row of the owner's relay list.
-pub(super) const RELAYS: &str = "share/relays";
+pub(super) const RELAYS: &str = disk_format::kv::SIGNED_LOG_SHARE_RELAYS;
 /// The row of the owner's latest device heads.
-const HEADS: &str = "share/heads";
-const CITED: &str = "share/cited/";
-const GRANTS: &str = "share/grant/";
-const DECIDED: &str = "share/decided/";
-const INBOX: &str = "share/inbox/";
-const MINE: &str = "share/mine/";
+const HEADS: &str = disk_format::kv::SIGNED_LOG_SHARE_HEADS;
+const CITED: &str = disk_format::kv::SIGNED_LOG_SHARE_CITED_PREFIX;
+const GRANTS: &str = disk_format::kv::SIGNED_LOG_SHARE_GRANT_PREFIX;
+const DECIDED: &str = disk_format::kv::SIGNED_LOG_SHARE_DECIDED_PREFIX;
+const INBOX: &str = disk_format::kv::SIGNED_LOG_SHARE_INBOX_PREFIX;
+const MINE: &str = disk_format::kv::SIGNED_LOG_SHARE_MINE_PREFIX;
 const PAGE: usize = 1000;
 
 /// A proposal this member signed, by its idempotency key.
-#[derive(Serialize, Deserialize)]
 pub(in crate::log_sync) struct Mine {
     pub(in crate::log_sync) writer_seq: u64,
     pub(in crate::log_sync) entry_hash: EntryHash,
@@ -66,21 +66,16 @@ pub(in crate::log_sync) struct Mine {
 }
 
 /// What a later entry needs of an entry it cites.
-#[derive(Serialize, Deserialize)]
 struct Stub {
     lamport: u64,
     node_key: NodeKey,
     device_id: DeviceId,
     publisher: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     grant: Option<GrantBody>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     proposal: Option<IncorporatedFrom>,
     /// `writer_seq` of a grant entry, for the grant book.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     writer_seq: Option<u64>,
     /// `authored_at_ms` of a grant entry, for the grant book.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     authored_at_ms: Option<u64>,
 }
 
@@ -139,7 +134,9 @@ impl Stub {
     }
 
     fn row(&self, key: String) -> Result<LogRow, String> {
-        let value = serde_json::to_vec(self).map_err(|_| "cannot encode a cited row".to_owned())?;
+        let wire = self.to_disk()?;
+        let value =
+            serde_json::to_vec(&wire).map_err(|_| "cannot encode a cited row".to_owned())?;
         Ok(LogRow {
             key,
             value: Some(value),
@@ -148,7 +145,9 @@ impl Stub {
 }
 
 fn decode(bytes: &[u8]) -> Result<Stub, String> {
-    serde_json::from_slice(bytes).map_err(|_| "a cited row of this database is not valid".into())
+    let wire: ShareStubRow =
+        serde_json::from_slice(bytes).map_err(|_| "a cited row of this database is not valid")?;
+    Stub::from_disk(wire)
 }
 
 fn failed(error: &SchemaError) -> String {
@@ -226,7 +225,9 @@ pub(super) fn inbox_delete(lamport: u64, hash: &EntryHash) -> LogRow {
 fn mine_row(mutation_id: &str, mine: &Mine) -> Result<LogRow, String> {
     Ok(LogRow {
         key: format!("{MINE}{mutation_id}"),
-        value: Some(serde_json::to_vec(mine).map_err(|_| "cannot encode a proposal row")?),
+        value: Some(
+            serde_json::to_vec(&mine.to_disk()).map_err(|_| "cannot encode a proposal row")?,
+        ),
     })
 }
 

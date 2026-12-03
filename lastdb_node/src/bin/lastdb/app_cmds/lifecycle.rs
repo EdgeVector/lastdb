@@ -45,7 +45,7 @@ fn upgrade_one(
         None
     };
     let ch = src.channel.as_deref().unwrap_or(&cur.channel);
-    let stamp = root.join("last-checked");
+    let stamp = root.join(disk_format::layout::MANAGED_LAST_CHECKED_FILE);
     if polling
         && ch == "stable"
         && std::fs::metadata(&stamp)

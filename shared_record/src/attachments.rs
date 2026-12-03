@@ -98,6 +98,6 @@ pub(crate) fn take_inline(map: &mut Map<String, Value>) -> Result<Option<InlineW
         .ok_or("inline file section is missing data")?
         .to_owned();
     let file = InlineFile { marker, data };
-    file.bytes()?;
+    fold_db::record_value::inline_file_bytes(&file)?;
     Ok(Some(InlineWrite::Put(file)))
 }

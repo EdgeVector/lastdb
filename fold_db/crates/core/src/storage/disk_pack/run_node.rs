@@ -109,7 +109,9 @@ fn refuse_shared_home(root: &Path, marker: &[u8]) -> StorageResult<()> {
 
 fn refuse_journal(main: &mut RunRead) -> StorageResult<()> {
     let prefixes = META_PFX.iter().map(|&prefix| (METADATA_NAMESPACE, prefix));
-    for (namespace, prefix) in prefixes.chain([(MAIN_NAMESPACE, "ade:")]) {
+    for (namespace, prefix) in
+        prefixes.chain([(MAIN_NAMESPACE, disk_format::kv::RETIRED_ADE_PREFIX)])
+    {
         let (_, end) = exact_prefix_bounds(prefix);
         let collection = native_routing::collection_for_namespace(namespace);
         let mut range = main

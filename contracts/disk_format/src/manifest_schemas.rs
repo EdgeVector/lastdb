@@ -20,12 +20,13 @@ struct DiskFormatSchemas {
 
     // Sync, snapshot, reclaim, and usage sidecar files (`dto_sync`)
     async_op_error_file: dto_sync::AsyncOpErrorFile,
-    snapshot_result_file: dto_sync::SnapshotResultFile,
-    reclaim_result_file: dto_sync::ReclaimResultFile,
+    snapshot_result_file: dto_sync::AsyncOpResultFile<dto_sync::SnapshotReportFile>,
+    reclaim_result_file: dto_sync::AsyncOpResultFile<dto_sync::ReclaimLastFile>,
     snapshot_known_file: dto_sync::SnapshotKnownFile,
     reclaim_last_file: dto_sync::ReclaimLastFile,
     reclaim_due_file: dto_sync::ReclaimDueFile,
     reclaim_named_file: dto_sync::ReclaimNamedFile,
+    reclaim_named_stored_file: dto_sync::ReclaimNamedStoredFile,
     cloud_usage_file: dto_sync::CloudUsageFile,
     birth_material_file: dto_sync::BirthMaterialFile,
     snapshot_last_file: dto_sync::SnapshotLastFile,
@@ -38,6 +39,9 @@ struct DiskFormatSchemas {
     saved_cloud_credentials_file: dto_home::SavedCloudCredentialsFile,
     private_lists_file: dto_home::PrivateListsFile,
     managed_app_receipt_file: dto_home::ManagedAppReceiptFile,
+    dependency_transaction_entry_file: dto_home::DependencyTransactionEntryFile,
+    stored_registry_list_file: dto_home::StoredRegistryListFile,
+    native_backup_registration_file: dto_home::NativeBackupRegistrationFile,
 
     // Store KV row schemas (`dto_store` + `dto_store_replay`)
     stored_record_row: dto_store::StoredRecordRow,
@@ -49,7 +53,7 @@ struct DiskFormatSchemas {
     change_feed_row: dto_store::ChangeFeedRow,
     spool_state_row: dto_store::SpoolStateRow,
     spool_entry_meta_row: dto_store::SpoolEntryMetaRow,
-    accepted_body_row: dto_store::AcceptedBodyRow,
+    accepted_body_row: dto_store::AcceptedBodyRow<'static>,
     local_author_row: dto_store::LocalAuthorRow,
     replay_stream_head_row: dto_store::ReplayStreamHeadRow,
     schema_retention_policy_row: dto_store::SchemaRetentionPolicyRow,

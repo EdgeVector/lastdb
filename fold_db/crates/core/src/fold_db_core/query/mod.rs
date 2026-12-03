@@ -94,7 +94,7 @@ impl Record {
             }
         });
         Self {
-            revision: r.stamp.revision(),
+            revision: lastdb_model::record_value::stamp_revision(&r.stamp),
             created_by: r.created_by.clone(),
             updated_by: r.updated_by.clone(),
             fields: r.fields.clone().into_iter().collect(),

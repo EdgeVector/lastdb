@@ -16,9 +16,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-const DEVICE_FILE: &str = ".native_backup_device_id";
-const LOCK_FILE: &str = ".native_backup_enrollment.lock";
-pub(super) const PENDING_FILE: &str = ".native_backup_credentials.pending";
+const DEVICE_FILE: &str = disk_format::layout::NATIVE_BACKUP_DEVICE_ID_FILE;
+const LOCK_FILE: &str = disk_format::layout::NATIVE_BACKUP_LOCK_FILE;
+pub(super) const PENDING_FILE: &str = disk_format::layout::NATIVE_BACKUP_PENDING_FILE;
 const FILE_ERR: &str = "native enrollment file must be a private regular owner file";
 
 pub(super) fn resolve_existing_home_path(home: &Path) -> Result<PathBuf, String> {
@@ -53,11 +53,13 @@ impl PreparedHome {
             .file_name()
             .ok_or("native enrollment needs an explicit home name")?
             .to_os_string();
+        #[allow(clippy::unnecessary_cast)]
+        let lock_mode = Mode::from_raw_mode(disk_format::layout::PRIVATE_FILE_MODE as fs::RawMode);
         let lock = open_private_at(
             &directory,
             LOCK_FILE,
             OFlags::RDWR | OFlags::CREATE | OFlags::NONBLOCK,
-            Mode::from_raw_mode(0o600),
+            lock_mode,
             FILE_ERR,
         )?;
         lock.try_lock()

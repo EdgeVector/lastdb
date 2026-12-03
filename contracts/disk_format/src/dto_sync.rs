@@ -21,6 +21,7 @@ pub struct AsyncOpErrorFile {
 /// Flattens `report` alongside `request` so existing JSON layout stays identical.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "AsyncOpResultFile_{T}"))]
 pub struct AsyncOpResultFile<T> {
     pub request: String,
     #[serde(flatten)]
@@ -40,24 +41,6 @@ pub struct SnapshotReportFile {
     pub streams: usize,
     pub capture_ms: u64,
     pub upload_ms: u64,
-}
-
-/// Persisted result file at `<home>/log-sync/<id>/snapshot-result`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct SnapshotResultFile {
-    pub request: String,
-    #[serde(flatten)]
-    pub report: SnapshotReportFile,
-}
-
-/// Persisted result file at `<home>/log-sync/<id>/reclaim-result`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct ReclaimResultFile {
-    pub request: String,
-    #[serde(flatten)]
-    pub report: ReclaimLastFile,
 }
 
 /// Persisted state tag in `<home>/log-sync/<id>/snapshot-known.json`.
@@ -135,6 +118,16 @@ pub struct ReclaimNamedFile {
     pub bytes: u64,
 }
 
+/// Accepted on-disk grammar for `<home>/log-sync/<id>/reclaim-named.json`,
+/// covering both the current struct form and legacy bare digest-to-length maps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged)]
+pub enum ReclaimNamedStoredFile {
+    Current(ReclaimNamedFile),
+    Legacy(BTreeMap<String, u64>),
+}
+
 /// Cumulative usage totals embedded in `<home>/log-sync/<id>/cloud-usage.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -179,7 +172,6 @@ pub struct BirthMaterialFile {
     pub birth_signature: String,
     pub authored_at_ms: u64,
 }
-
 /// One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].
 /// Mirrors `mutation_log::SnapshotThrough`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

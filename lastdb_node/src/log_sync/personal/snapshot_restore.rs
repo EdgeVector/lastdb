@@ -32,7 +32,7 @@ use crate::log_sync::device;
 use crate::log_sync::relay::RelayClient;
 
 /// A snapshot whose files are installed in a home that has no store open yet.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone)]
 pub struct SnapshotBase {
     /// The sequence number of the `snapshot` entry on the snapshot stream.
     pub snapshot_seq: u64,
@@ -42,14 +42,14 @@ pub struct SnapshotBase {
     pub bytes: u64,
     /// Milliseconds spent fetching and installing the files.
     pub download_ms: u64,
-    publisher: NodeKey,
+    pub(super) publisher: NodeKey,
     /// The hash of the birth that the snapshot was verified and installed under.
-    birth_hash: String,
-    through: Vec<SnapshotThrough>,
+    pub(super) birth_hash: String,
+    pub(super) through: Vec<SnapshotThrough>,
     /// When the snapshot entry was signed, the digest of its manifest, and the relay it came from.
-    taken_at_ms: u64,
-    manifest_sha256: String,
-    relay: String,
+    pub(super) taken_at_ms: u64,
+    pub(super) manifest_sha256: String,
+    pub(super) relay: String,
 }
 
 impl SnapshotBase {

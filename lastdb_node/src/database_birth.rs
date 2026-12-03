@@ -19,7 +19,6 @@ use mutation_log::{
     author_birth, birth_proof_for, encode_signature_b64url, AcceptedMeta, AuthorCtx, DatabaseId,
     DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
 };
-use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use crate::author_identity::AuthorIdentity;
@@ -62,11 +61,38 @@ pub(crate) fn keyed(node_seed: &[u8; 32], key: &str) -> Keyed {
     Keyed { seed, salt }
 }
 
-#[derive(Serialize, Deserialize)]
 pub(crate) struct BirthMaterial {
     db_salt: Hex32,
     birth_signature: String,
     authored_at_ms: u64,
+}
+
+impl BirthMaterial {
+    fn to_disk(&self) -> disk_format::dto_sync::BirthMaterialFile {
+        let Self {
+            db_salt,
+            birth_signature,
+            authored_at_ms,
+        } = self;
+        disk_format::dto_sync::BirthMaterialFile {
+            db_salt: db_salt.to_hex(),
+            birth_signature: birth_signature.clone(),
+            authored_at_ms: *authored_at_ms,
+        }
+    }
+
+    fn from_disk(file: disk_format::dto_sync::BirthMaterialFile) -> Result<Self, String> {
+        let disk_format::dto_sync::BirthMaterialFile {
+            db_salt,
+            birth_signature,
+            authored_at_ms,
+        } = file;
+        Ok(Self {
+            db_salt: Hex32::from_hex(&db_salt).map_err(|_| "birth material is invalid")?,
+            birth_signature,
+            authored_at_ms,
+        })
+    }
 }
 
 fn path(home: &std::path::Path, database_id: &str) -> std::path::PathBuf {
@@ -104,7 +130,8 @@ pub(crate) fn mint(
         birth_signature: encode_signature_b64url(&app_identity_crypto::sign(&db_key, &proof)),
         authored_at_ms,
     };
-    let bytes = serde_json::to_vec(&material).map_err(|_| "cannot encode birth material")?;
+    let bytes =
+        serde_json::to_vec(&material.to_disk()).map_err(|_| "cannot encode birth material")?;
     disk::write_private(&path(home, database_id), &bytes)
         .map_err(|_| "cannot write birth material".into())
 }
@@ -133,9 +160,9 @@ pub(crate) fn load(
     else {
         return Ok(None);
     };
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| "birth material is invalid".into())
+    let wire: disk_format::dto_sync::BirthMaterialFile =
+        serde_json::from_slice(&bytes).map_err(|_| "birth material is invalid")?;
+    BirthMaterial::from_disk(wire).map(Some)
 }
 
 /// The signed birth entry (`writer_seq` 1) for this node's device stream.

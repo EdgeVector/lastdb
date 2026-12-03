@@ -15,6 +15,7 @@ pub mod key_reads;
 pub mod launch;
 pub mod managed;
 mod managed_manifest;
+mod managed_receipt_codec;
 
 pub(crate) fn local_install_plan(
     source: &std::path::Path,
@@ -51,7 +52,7 @@ pub(crate) use place_schemas::portable_definition_id;
 pub(crate) use register_grant::register_access;
 pub(crate) use transition::check_publisher;
 
-pub const RECEIPT_FILE: &str = "lastdb-app-install.json";
+pub const RECEIPT_FILE: &str = disk_format::layout::MANAGED_RECEIPT_FILE;
 pub const DEFAULT_CHANNEL: &str = "stable";
 pub const TRUST_KEY_ENV: &str = "LASTDB_REGISTRY_TRUST_KEY";
 pub const NO_LIST_PREFIX: &str = "the registry has no ";

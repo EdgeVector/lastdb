@@ -11,9 +11,10 @@
 use std::path::Path;
 
 use mutation_log::{GrantState, Operation, SignedEntry, SnapshotThrough};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
+use super::snapshot_disk_codec::{last_from_disk, last_to_disk};
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::Manifest;
 use super::Ctx;
@@ -28,13 +29,10 @@ pub(super) use disk_format::dto_sync::SnapshotReportFile as Report;
 
 /// The last snapshot this device published, kept beside the request files. It is
 /// not part of the store, so a restored device starts with none.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Last {
     /// The sequence number of this device's own stream at the cut.
     pub(super) own_seq: u64,
     /// Relay origin (`scheme://host[:port]`) where `manifest` was uploaded.
-    #[serde(default)]
     pub(super) relay: Option<String>,
     pub(super) through: Vec<SnapshotThrough>,
     pub(super) manifest: Manifest,
@@ -314,7 +312,9 @@ pub(super) fn load_last(home: &Path, database_id: &str) -> Result<Option<Last>, 
     else {
         return Ok(None);
     };
-    serde_json::from_slice(&bytes)
+    let wire: disk_format::dto_sync::SnapshotLastFile = serde_json::from_slice(&bytes)
+        .map_err(|_| "the last snapshot record is invalid".to_owned())?;
+    last_from_disk(wire)
         .map(Some)
         .map_err(|_| "the last snapshot record is invalid".to_owned())
 }
@@ -358,7 +358,8 @@ pub(super) fn record_published(
         manifest: published.list,
         report: report.clone(),
     };
-    let bytes = serde_json::to_vec(&last).map_err(|_| "cannot encode the snapshot record")?;
+    let bytes = serde_json::to_vec(&last_to_disk(&last))
+        .map_err(|_| "cannot encode the snapshot record")?;
     disk::write_private(
         &file_of(
             &ctx.host.home,

@@ -1628,6 +1628,7 @@ dependencies = [
 name = "observability"
 version = "0.1.0"
 dependencies = [
+ "disk_format",
  "once_cell",
  "sentry",
  "sentry-tracing",

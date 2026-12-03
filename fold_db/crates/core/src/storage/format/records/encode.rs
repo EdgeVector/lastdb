@@ -151,7 +151,10 @@ pub(super) fn encode_batch(
                 }
                 Some(_) => return Err(inv("the inline file write differs from the record marker")),
             }
-            main.push(KvMutation::delete(format!("ad:{encoded_key}")));
+            main.push(KvMutation::delete(format!(
+                "{}:{encoded_key}",
+                disk_format::kv::APPLIED_DELETE_FAMILY
+            )));
             let value = after
                 .encode_uncapped()
                 .map_err(|e| record_value_error(&e))?;
@@ -159,7 +162,10 @@ pub(super) fn encode_batch(
             main.push(KvMutation::put(encoded_key, value));
         } else {
             let delete_marker = if mutation_type == MutationType::Purge {
-                KvMutation::delete(format!("ad:{encoded_key}"))
+                KvMutation::delete(format!(
+                    "{}:{encoded_key}",
+                    disk_format::kv::APPLIED_DELETE_FAMILY
+                ))
             } else {
                 applied_deletes::encode(&encoded_key, &after.stamp)?
             };

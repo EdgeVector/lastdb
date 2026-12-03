@@ -55,6 +55,11 @@ pub const PROPOSAL_OWNER_SEAL_DOMAIN: &[u8] = b"lastdb:proposal-owner-seal:v1";
 /// Share recipient X25519 key HKDF info (`lastdb_node/src/share_invitation/contact.rs`).
 pub const SHARE_RECIPIENT_X25519_INFO: &[u8] = b"lastdb:share-recipient-x25519:v1";
 
+/// App-registry publisher signing key HKDF info (`lastdb_node/src/cloud/enrollment.rs`).
+pub const APP_PUBLISHER_KEY_INFO: &[u8] = b"lastdb:app-registry:publisher-key:v1";
+/// Deterministic credentials-recovery device ID HKDF info (`lastdb_node/src/cloud/enrollment.rs`).
+pub const CREDENTIALS_RECOVERY_DEVICE_ID_INFO: &[u8] = b"lastdb:credentials-recovery:device-id:v1";
+
 /// Field blind-key HMAC-SHA256 extract key (`fold_db/crates/model/src/field_key_codec.rs`).
 pub const FIELD_BLIND_KEY_DOMAIN: &[u8] = b"lastdb-field-blind-key-v1";
 /// Blinded storage-hash HMAC-SHA256 message prefix (`b"hk|v1\0" || field_key_id || b"\0" || api_hash`).

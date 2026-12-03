@@ -82,17 +82,19 @@ not decided (`designs/one-database-type.md`, section 9).
   cloud-credentials.json     the saved relay connection (Exemem)
   developer-api-key          optional mode-0600 saved ExeMem developer API key (`lastdb cloud developer-key create --save`; not in a snapshot)
   app-grants.json            local app grants (a node file, not a database file)
-  telemetry-opt-in           optional empty marker file opting this home into Sentry fault reporting (not in a snapshot)
+  telemetry-opt-in           optional marker file (written with `1\n`) opting this home into Sentry fault reporting (not in a snapshot)
+  recovery-phrase.txt        optional mode-0600 protected recovery phrase written during cloud enrollment (not in a snapshot)
+  .native_backup_*           mode-0600 self-serve cloud enrollment & credential-recovery state (`.native_backup_device_id`, `.native_backup_enrollment.lock`, `.native_backup_credentials.pending`, `.native_backup_registration.json`; not in a snapshot)
   lastdbd.lock               single-owner daemon lock held while `lastdbd` is running (not in a snapshot)
   .shutdown_flush_ready      clean-shutdown flush receipt written on graceful daemon exit (not in a snapshot)
   last_boot_error.txt        human-readable startup error written when daemon boot fails (not in a snapshot)
   .metadata_never_index      macOS Spotlight exclusion marker written at boot (not in a snapshot)
   folddb.sock, apps.sock     the daemon's sockets (node files)
   logs/                      LaunchAgent stdout/stderr logs created by `lastdb service install` (not in a snapshot)
-  programs/<version>/        the program pairs of `lastdb upgrade` (lastdb, lastdbd). Inside the home, not a database file
+  programs/<version>/        the program pairs of `lastdb upgrade` (`lastdb`, `lastdbd`, and signed `release.json`). Inside the home, not a database file
   current, previous          links to a folder of programs/; the service runs <home>/current/lastdbd
-  upgrade/                   the updater's state: config.toml (channel, auto, window, service_label), history, lock,
-                             install-id, list-cache. Not in a snapshot
+  upgrade/                   the updater's state: `config.toml` (channel, auto, window, service_label), `history.jsonl`, `lock`,
+                             `install-id`, `rejected`, `setup-pending`, `list-cache/`, `job-definition.before-adopt`. Not in a snapshot
   ops-history/
     ops-<unix_secs>.jsonl    local request history lines written once a minute. Not in a snapshot.
   databases/
@@ -110,16 +112,25 @@ not decided (`designs/one-database-type.md`, section 9).
           CURRENT                [S] sealed list of the live runs, and the frontier
           runs/<run id>.ldrun    [S] immutable run files
           commit-log/<seq>.log       local commit-log frames; sealed into runs + CURRENT before a snapshot
-          LOCK                       owner lock
+          LOCK                       owner lock (not in a snapshot)
+          CAS_DELETE, NODE_CLEANUP   authenticated maintenance checkpoints (not in a snapshot)
           accepted-files/            sealed files of spool entries not yet sent, one `<seq>.bin` each. Not in a snapshot.
-        disk-cas/                [S] the file blob store, opened unlogged (runs + CURRENT only)
+        disk-cas/                    the file blob store, opened unlogged
+          laststore-run-home-v2  [S] 64-byte clear descriptor: magic, home id, CRC
+          CURRENT                [S] sealed list of the live CAS runs, and the frontier
+          runs/<run id>.ldrun    [S] immutable CAS run files
+          LOCK                       owner lock (not in a snapshot)
         local-file-refs.enc          AES-256-GCM encrypted (0600, frontier-bound) catalog of files that
                                      records of this database hold by path; never travels in a snapshot
                                      (a snapshot seals each live referenced file into its private CAS copy;
                                      legacy plaintext `local-file-refs.json` is migrated on next update)
+        local/                       device-local derived state (not in a snapshot)
       data.restore/          a store that is behind installs the newest snapshot beside itself when the
                              node starts; `moving` in it says the move into the store began. The next
                              open of the store moves the marker, disk-run/ and disk-cas/ in first
+      .signed-initial-snapshot, .signed-initial-snapshot-staging
+                             prearm snapshot copy (holding `source-frontier`) kept beside `data/` when
+                             a populated store begins syncing until its initial snapshot is published
   log-sync/
     device-id                  the device id of this installation
     wake                       wakes the daemon's sync loop from the `lastdb` command
@@ -138,13 +149,21 @@ not decided (`designs/one-database-type.md`, section 9).
       restore-pending          the catch-up mark: the database is behind what the relay kept, and where the
                                catch-up of the next start stands (`behind` with the cause of a start that
                                could not, `replacing` with this device's own stream, `applying`)
-      restore-own/             the unsent entries of this device's own stream and their sealed files, kept
+      restore-own/             the unsent entries of this device's own stream and their sealed files (`<seq>.entry`, `<seq>.bin`), kept
                                while the snapshot replaces the store
 ```
 
-`commit-log/` and `accepted-files/` sit inside `disk-run/` beside `runs/` and
-are not part of a snapshot: a snapshot first seals `commit-log/` into `.ldrun`
-files and `CURRENT`, while the spool's `accepted_entries` and `accepted_state`
+Managed registry apps live outside `<home>/` under `<apps_root>/` (`$LASTDB_APPS_ROOT` or
+`~/.local/share/lastdb-apps`, holding `private-lists.json`, `private-lists.lock`,
+`dependency-transaction.json`, `dependency-install.lock`, and per-app
+`<app_id>/{current,previous,install.lock,rejected-source,last-checked,data/,versions/<sha>-<ts>/lastdb-app-install.json}`),
+and signed registry list caches live under `$XDG_STATE_HOME/lastdb-app-registry/`. None of those
+travel in a snapshot.
+
+`commit-log/`, `accepted-files/`, `LOCK`, `CAS_DELETE`, `NODE_CLEANUP`,
+`local-file-refs.enc`, and `local/` are explicitly excluded from snapshots
+(`disk_format::layout::SNAPSHOT_EXCLUDED_PATHS`): a snapshot first seals `commit-log/`
+into `.ldrun` files and `CURRENT`, while the spool's `accepted_entries` and `accepted_state`
 collections live in `disk-run` runs and are cleared on restore before the new
 device signs. A snapshot names the marker, and the descriptor, `CURRENT` and run
 files of both run homes. It names nothing else.
@@ -220,10 +239,12 @@ restored from a snapshot taken during a fill resumes it. A build older than
 the work rows never reads them: every reader of the family names the id of a
 declared key.
 
-One record value holds the key, the fields, a
-stamp, optional metadata (`created_by`, `updated_by`), and the markers of its
-external file and its inline file. Those two slots are independent: a record
-may hold a full file and a small inline file (a thumbnail) together.
+One record value (`v = 3`, `disk_format::dto_store::StoredRecordRow`) holds
+`v`, `key`, `fields`, `stamp`, optional `meta` (`source_file_name` plus
+`metadata` including `created_by`/`updated_by`), optional `file` and
+`file_version` (stream position addressing the external blob in `disk-cas`), and
+optional `inline_file`. Those two file slots are independent: a record may hold
+a full file and a small inline file (a thumbnail) together.
 
 #### Check and rebuild the alternate-key index
 
@@ -286,7 +307,7 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 | Key | Value | Purpose |
 |---|---|---|
 | `signed-replay-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write of a record's fields. An incoming entry replaces the fields only if its stamp is higher. |
-| `signed-replay-fields:record:<hash>` | `fields`, `writer`, `created_by`, `meta`, `ordering_ms` | Winning record payload held while a `file_required` record awaits its file. An `alternates` member of a row an older build wrote is ignored. |
+| `signed-replay-fields:record:<hash>` | `fields`, `writer`, `created_by`, `meta`, `ordering_ms`, `inline_file` | Winning record payload held while a `file_required` record awaits its file. An `alternates` member of a row an older build wrote is ignored. |
 | `signed-replay-fields:schema:<space>:<hash>` | Empty marker. | Indexes pending `signed-replay-fields:record:<hash>` rows by schema space so dropping a `file_required` schema sweeps them and their replay stamps even when no record or applied-delete row was materialized yet. |
 | `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. |
 | `signed-replay-delete-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest delete of a record. A write at or below it is not part of the record's current life. |
@@ -297,8 +318,8 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 | `signed-replay-chain:<device id>` | `seq`, `hash`, `order` | The newest entry of this device's stream, written by the commit that signed it. The next commit signs the entry after it. It can be ahead of this device's `signed-replay-head` row by the entries the relay has not acknowledged. |
 | `signed-replay-head:<node key>:<device id>` | `seq`, `hash`, `order`, `frozen` | The last entry of one device stream that this node applied, and for its own stream the last entry the relay acknowledged. |
 | `signed-replay-receipt:<receipt id>` | The digest of a completed schema drop. | Makes the store's paged schema removal idempotent once finished. |
-| `signed-log:<key>` | Opaque bytes, at most 64 KiB. | Rows the node keeps for a signed log. A shared database keeps its birth, grants, proposal inbox, decisions, relays and device heads here, under `share/` (`designs/shared-databases.md`, "Signed-log rows"). The personal database keeps its birth there too (`share/cited/birth`, the signed birth entry) with the head row of its birth stream (`signed-replay-head:<owner key>:<birth device>`); its first sync turn writes both in one transaction if they are missing, and it has no other `share/` row while it has no grants. The node owns the key and the value; the store does not read them. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. |
-| `mutation_author_clock:<writer id>` | Physical nanosecond floor and logical counter. | Stamps local writes and rises past every remote entry applied here. |
+| `signed-log:<key>` | Opaque bytes, at most 64 KiB. | Rows the node keeps for a signed log. A shared database keeps its birth, grants, proposal inbox, decisions, relays and device heads here, under `share/` (`share/cited/birth`, `share/relays`, `share/heads`, `share/cited/*`, `share/grant/*`, `share/decided/*`, `share/inbox/*`, `share/mine/*`; `designs/shared-databases.md`, "Signed-log rows"). The personal database keeps its birth there too (`share/cited/birth`, the signed birth entry) with the head row of its birth stream (`signed-replay-head:<owner key>:<birth device>`); its first sync turn writes both in one transaction if they are missing, and it has no other `share/` row while it has no grants. The node owns the key and the value; the store does not read them. A row is written in the transaction of the write or applied entry it belongs to, so it travels in a snapshot like the other rows here. |
+| `mutation_author_clock:<sha256_hex(device_id)>` | Physical nanosecond floor and logical counter. | Stamps local writes and rises past every remote entry applied here. Key suffix is the lowercase hex SHA-256 of the device id. |
 | `changes:<stream>:<seq>` | One changed key. The newest 250,000. | The local changes list for apps. It is not the cloud log. |
 | `portable-local-author` | The local author stream. | Numbers local writes. The changes list reuses its numbers. |
 | `__content_key_proof_v1` | A sealed constant. | Proves the content key at open. |
@@ -355,7 +376,11 @@ acknowledge.
 
 ### Schemas (`schemas`, `schema_states`)
 
-The schema definitions the database uses, and their retention (TTL) state.
+- `schemas/<name>`: JSON encoding of `schema_types::DeclarativeSchemaDefinition` (declared fields, key definitions, file policy, and retention config).
+- `schema_states`: schema catalog state (scanned from byte `0x01` onward) plus `\0`-prefixed retention (TTL) rows:
+  - `\0retention_policy\0<schema>` (`SchemaRetentionPolicyRow`)
+  - `\0retention_hash_partition\0<schema>...`
+  - `\0retention_age\0<schema>...` and `\0retention_age_latest\0<schema>...` (`SchemaRetentionAgeRow`)
 
 ## A run file and the commit log
 
@@ -505,7 +530,8 @@ one is.
 
 ## Version numbers
 
-Only the first one is the disk format.
+Only the first one is the disk format; the complete canonical table lives in
+[`contracts/disk_format/src/versions.rs`](../contracts/disk_format/src/versions.rs).
 
 | Number | Where | What it versions |
 |---|---|---|
@@ -514,6 +540,9 @@ Only the first one is the disk format.
 | v1 | `laststore-pack-node-v1` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |
 | 14 | `RECORD_PROFILE` | An internal profile number of the run home |
+| 2 | `REGISTRY_FORMAT` (`databases/registry.json`) | Node database registry format |
+| 1 | `APP_GRANTS_VERSION`, `PRIVATE_LISTS_VERSION`, `NATIVE_BACKUP_REGISTRATION_VERSION`, `LOCAL_FILE_REFS_VERSION`, `SHUTDOWN_FLUSH_READY_VERSION` | Node/home JSON state file schemas |
+| 1 | `SPOOL_STATE_VERSION`, `ACCEPTED_BODY_VERSION`, `CAS_DELETE_INTENT_VERSION`, `NODE_CLEANUP_VERSION`, `ENVELOPE_VERSION`, `IDENTITY_HASH_ALGO_VERSION` | Spool, checkpoint, and encryption envelope versions |
 | 1 | `X-LastDB-Relay-Protocol` | The relay wire protocol |
 
 ## Compatibility after distribution

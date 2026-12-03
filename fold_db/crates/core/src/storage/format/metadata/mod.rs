@@ -26,7 +26,6 @@ use crate::storage::disk_pack::{transaction, PackKvStore, PackRuntime};
 use crate::storage::{error::StorageResult, KvMutation, StorageError};
 use lastdb_model::portable_mutation::{Position, Stamp, StreamId, StreamProgress};
 use lastdb_model::record_value::RecordValueError;
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -47,14 +46,7 @@ fn invalid_author(error: impl std::fmt::Display) -> StorageError {
     StorageError::invalid(format!("portable author state: {error}"))
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LocalAuthor {
-    stream: StreamId,
-    progress: StreamProgress,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    clock_floor_ms: Option<u64>,
-}
+use disk_format::dto_store::LocalAuthorRow as LocalAuthor;
 
 pub(in crate::storage) fn initial_local_author(home: uuid::Uuid) -> StorageResult<Vec<u8>> {
     let stream = StreamId::try_from(home.to_string()).map_err(invalid_author)?;

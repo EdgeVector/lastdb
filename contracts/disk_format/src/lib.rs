@@ -14,6 +14,7 @@ pub mod dto_home;
 pub mod dto_ops;
 pub mod dto_store;
 pub mod dto_store_replay;
+mod dto_store_spool;
 pub mod dto_sync;
 pub mod kv;
 pub mod layout;
@@ -21,4 +22,6 @@ pub mod layout;
 pub mod manifest;
 #[cfg(feature = "schema")]
 mod manifest_schemas;
+#[cfg(feature = "schema")]
+mod manifest_sections;
 pub mod versions;
