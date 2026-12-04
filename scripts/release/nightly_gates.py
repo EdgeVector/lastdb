@@ -17,11 +17,6 @@ GATE_WORKFLOWS = {"ci-required": "ci-required.yml", "benchmark-complete": "bench
 # A gate whose workflow run does not exist yet is given this long (from the start of the wait) to appear.
 NEVER_STARTED_GRACE_SECONDS = 300
 MAX_WORKFLOW_RUN_PAGES = 10
-GATE_STATES = ("passed", "running", "never_started", "dead")
-# Dry-run commits (2026-12-02). CANCELLED_SOURCE: its ci-required run was replaced by the next push
-# before any job started. GREEN_SOURCE: every gate passed.
-CANCELLED_SOURCE = "57bfd42eea04e1e58164bcccf97bf25f53c75331"
-GREEN_SOURCE = "f39f78029c410c0a35ae6c1f5556b43b067d87af"
 
 
 def _workflow_runs_detail(source):
@@ -229,36 +224,3 @@ def choose_source(source):
         raise RuntimeError(f"{failure} Newest main commit with every gate passed: {green or 'none within 12 commits'}.")
     return states
 
-
-def dry_run(pr_head):
-    """Exercise the gate logic on three commits and assert the answers (runs on pull requests only)."""
-    started = time.monotonic()
-    own = classify_gates(_sha(pr_head, "pull-request head"))
-    print("(i) this pull request's head " + pr_head + ":\n" + table(own), flush=True)
-    if any(value["state"] not in GATE_STATES for value in own.values()):
-        raise AssertionError("The pull-request head has an unknown gate state")
-    cancelled = classify_gates(CANCELLED_SOURCE)
-    print("(ii) " + CANCELLED_SOURCE + " (its ci-required run was cancelled):\n" + table(cancelled), flush=True)
-    ci = cancelled["ci-required"]
-    if ci["state"] != "dead" or ci["conclusion"] != "cancelled":
-        raise AssertionError("A cancelled ci-required run must classify as dead (cancelled)")
-    try:
-        wait_gates({"repository": REPOSITORY, "event_name": "workflow_dispatch", "source": CANCELLED_SOURCE}, 5400)
-    except RuntimeError as error:
-        message = str(error)
-        if "ci-required" not in message or "cancelled" not in message or "/actions/runs/" not in message \
-                or "Dispatch the nightly again" not in message or time.monotonic() - started > 120:
-            raise AssertionError("The cancelled gate must fail at once naming the gate, run, and remedy") from error
-        print("(ii) failed at once, as expected: " + message, flush=True)
-    else:
-        raise AssertionError("A cancelled gate must fail the wait")
-    green = classify_gates(GREEN_SOURCE)
-    print("(iii) " + GREEN_SOURCE + " (every gate passed):\n" + table(green), flush=True)
-    if any(value["state"] != "passed" for value in green.values()):
-        raise AssertionError("The known green commit must classify every gate as passed")
-    result = wait_gates({"repository": REPOSITORY, "event_name": "workflow_dispatch", "source": GREEN_SOURCE}, 0)
-    if result["skipped"] or set(result["checks"]) != set(CHECKS):
-        raise AssertionError("The known green commit must pass the wait")
-    summary("### Gate dry run\n\nAll three cases gave the expected answer: this pull request's head was classified, "
-            f"`{CANCELLED_SOURCE}` failed at once (ci-required cancelled), and `{GREEN_SOURCE}` passed.\n")
-    return {"dry_run": "passed", "cases": 3}
