@@ -48,17 +48,13 @@ const STAMP_HIDES_BYTES: u64 = 160;
 
 mod creation;
 mod saved;
+mod schema_fence;
 mod schema_fields;
 pub(crate) use creation::ReplayCreation;
 pub(in crate::storage::format) use saved::saved_fields_schema_prefix;
 pub(crate) use saved::SavedReplayFields;
+pub(crate) use schema_fence::SchemaReplayDrop;
 pub use schema_fields::{FieldMetaStamps, SchemaReplayFieldWinners};
-
-pub(crate) struct SchemaReplayDrop<'a> {
-    pub(crate) id: &'a [u8; 32],
-    pub(crate) digest: &'a [u8; 32],
-    pub(crate) stamp: &'a ReplayStamp,
-}
 
 impl ReplayTarget<'_> {
     fn key(self, prefix: &str) -> String {
@@ -132,6 +128,9 @@ impl Metadata {
         self.accept_replay(ReplayTarget::Schema(name), replay.stamp)
             .await?;
         self.accept_replay_drop_schema(name, replay.stamp).await?;
+        if let Some(fence) = replay.fence_stamp {
+            self.accept_replay_schema_fence(name, fence).await?;
+        }
         self.stage(vec![(key, Some(intent.into_bytes()))])
             .await
             .map_err(read_err)

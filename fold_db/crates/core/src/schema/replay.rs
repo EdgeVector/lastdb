@@ -19,11 +19,13 @@ impl SchemaCore {
         receipt_id: &[u8; 32],
         digest: &[u8; 32],
         stamp: &ReplayStamp,
+        fence_stamp: Option<&ReplayStamp>,
     ) -> Result<(), SchemaError> {
         let drop_op = SchemaReplayDrop {
             id: receipt_id,
             digest,
             stamp,
+            fence_stamp,
         };
         let runtime = self.db_ops.native_runtime();
         runtime

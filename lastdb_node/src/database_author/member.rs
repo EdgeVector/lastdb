@@ -36,6 +36,16 @@ pub(crate) const MAX_MEMBER_CLIENT_FUTURE_SKEW_MS: u64 =
     relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS - 60_000;
 
 impl DatabaseAuthor {
+    pub(super) fn note_order_floor(&self, note: Option<&[u8]>) -> Option<u64> {
+        if self.writes_directly() {
+            note.and_then(|bytes| Acceptance::decode(bytes).ok())
+                .map(|accepted| accepted.lamport)
+        } else {
+            note.and_then(|bytes| serde_json::from_slice::<MemberWrite>(bytes).ok())
+                .map(|grant| grant.lamport)
+        }
+    }
+
     pub(super) fn cite_write_authority(
         &self,
         author: &mut AuthorCtx,

@@ -21,6 +21,12 @@ pub trait CaptureAuthor: Send + Sync {
     /// The id of the device stream, lowercase hex.
     fn device(&self) -> &str;
 
+    /// Minimum prior order value that a captured write carrying `note` must sit
+    /// strictly above (such as a cited birth, proposal, or member write grant).
+    fn min_order_floor(&self, _note: Option<&[u8]>) -> Option<u64> {
+        None
+    }
+
     /// Seal the bytes of a file for the entry at `seq`.
     fn seal_file(&self, seq: u64, plain: &[u8]) -> Result<Vec<u8>, String>;
 

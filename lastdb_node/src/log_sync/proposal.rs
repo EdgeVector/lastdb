@@ -199,8 +199,9 @@ pub(crate) async fn submit(
     {
         return Err(ContributionError::Forbidden);
     }
+    let max_order = now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
     let (grant_hash, grant_lamport, grant_until_ms) = book
-        .propose_grant_for(Grantee::Member(identity.node_key), now)
+        .propose_grant_for_bounded(Grantee::Member(identity.node_key), now, max_order)
         .ok_or(ContributionError::Forbidden)?;
     canonicalize_proposed(&store, &mut proposed)?;
     let (expected, live) = expected_state(&store, &proposed, &owner).await?;
@@ -237,11 +238,29 @@ async fn append_proposal(
     if at_least >= draft.grant_until_ms {
         return Err(ContributionError::Forbidden);
     }
+    let max_order = || {
+        fold_db::clock::unix_millis()
+            .saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS)
+    };
+    if at_least > max_order() {
+        tracing::warn!(
+            target: "lastdbd::log_sync",
+            at_least,
+            "refusing proposal whose order floor exceeds the relay future skew ceiling"
+        );
+        return Err(ContributionError::Unavailable);
+    }
     let expired = std::sync::atomic::AtomicBool::new(false);
     let sign = |previous: Option<&LocalEntry>, order: u64| {
         if order >= draft.grant_until_ms {
             expired.store(true, std::sync::atomic::Ordering::Release);
             return Err("the proposal's order value is past the cited grant's expiry".to_owned());
+        }
+        if order > max_order() {
+            return Err(
+                "the proposal's order value is too far ahead of local wall clock time for the relay"
+                    .to_owned(),
+            );
         }
         draft.sign(identity, previous, order)
     };

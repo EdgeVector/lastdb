@@ -196,6 +196,7 @@ impl SchemaStore {
                     },
                 ])
                 .await?;
+            self.metadata.clear_schema_field_winners(name).await?;
             if let Some((id, digest)) = intent {
                 self.metadata.finish_schema_drop(name, &id, &digest).await?;
             } else if existed {

@@ -115,6 +115,41 @@ async fn adopt_joined(
     Ok(())
 }
 
+/// Pull remote streams once for a newly joined database that opened without a snapshot,
+/// before it is released to live requests.
+pub(in crate::log_sync) fn pull_joined<'a>(
+    host: &'a Host,
+    client: &'a RelayClient,
+    database_id: &'a str,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+    Box::pin(pull_joined_inner(host, client, database_id))
+}
+
+async fn pull_joined_inner(host: &Host, client: &RelayClient, database_id: &str) {
+    let Some(database) = host.databases.get(database_id) else {
+        return;
+    };
+    let lock = engine::turn_lock(&host.home, database_id);
+    let _turn = lock.lock().await;
+    let birth = match held_birth(host, &database).await {
+        Ok(Some(birth)) => birth,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "joined database birth could not be read for initial tail pull");
+            return;
+        }
+    };
+    let target = match SyncDatabase::of(host, &database, birth) {
+        Ok(target) => Arc::new(target),
+        Err(error) => {
+            tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "joined database could not prepare initial tail pull");
+            return;
+        }
+    };
+    let ctx = super::Ctx { host, target };
+    catch_up::pull_tail(&ctx, client).await;
+}
+
 /// Catch up every database of this node that is behind what the relay kept: the ones
 /// with a mark, and the ones the relay says are behind. The node calls it when it starts,
 /// before it serves, so no request sees a store being replaced. A database that cannot catch

@@ -21,13 +21,18 @@ use super::Ctx;
 
 enum SchemaPlan {
     NoOp,
-    FenceLoser(ReplayStamp),
+    FenceLoser {
+        winner: ReplayStamp,
+        loser: ReplayStamp,
+    },
     Load {
         schema: Box<Schema>,
         field_winners: SchemaReplayFieldWinners,
         fence_drop: bool,
     },
-    ReplaceIncompatible,
+    ReplaceIncompatible {
+        loser: Option<ReplayStamp>,
+    },
 }
 
 pub(super) async fn remote_schema(
@@ -70,12 +75,14 @@ async fn put_schema(
         header,
         next,
     );
+    let fail =
+        |error: SchemaError| failed("a schema of another device could not be applied", &error);
     for attempt in 0..2 {
         ctx.store
             .schema_manager()
             .ensure_unblocked(&name)
             .await
-            .map_err(|error| failed("a schema of another device could not be applied", &error))?;
+            .map_err(fail)?;
         let plan = plan_put(
             ctx,
             &name,
@@ -84,26 +91,22 @@ async fn put_schema(
             (&replace_id, &replace_digest),
         )
         .await
-        .map_err(|error| failed("a schema of another device could not be applied", &error))?;
+        .map_err(fail)?;
         let mut reconciled_floor = None;
         match &plan {
-            SchemaPlan::ReplaceIncompatible => {
+            SchemaPlan::ReplaceIncompatible { loser } => {
                 ctx.store
                     .schema_manager()
-                    .drop_replay_schema(&name, &replace_id, &replace_digest, &stamp)
+                    .drop_replay_schema(&name, &replace_id, &replace_digest, &stamp, loser.as_ref())
                     .await
-                    .map_err(|error| {
-                        failed("a schema of another device could not be applied", &error)
-                    })?;
+                    .map_err(fail)?;
             }
-            SchemaPlan::FenceLoser(winner) => {
+            SchemaPlan::FenceLoser { winner, .. } => {
                 ctx.store
                     .mutation_manager()
                     .reconcile_replay_schema_floor(&name, winner)
                     .await
-                    .map_err(|error| {
-                        failed("a schema of another device could not be applied", &error)
-                    })?;
+                    .map_err(fail)?;
                 reconciled_floor = Some(winner.clone());
             }
             SchemaPlan::NoOp | SchemaPlan::Load { .. } => {}
@@ -127,12 +130,7 @@ async fn put_schema(
         match outcome {
             Ok(_) => return Ok(ApplyOutcome::Applied),
             Err(SchemaError::Blocked(_)) if attempt == 0 => {}
-            Err(error) => {
-                return Err(failed(
-                    "a schema of another device could not be applied",
-                    &error,
-                ));
-            }
+            Err(error) => return Err(fail(error)),
         }
     }
     Err("a schema of another device changed concurrently during replay".into())
@@ -168,6 +166,7 @@ async fn classify_in_scope(
     let manager = ctx.store.mutation_manager();
     let held = manager.replay_schema_winner(name).await?;
     let drop_held = manager.replay_schema_drop_winner(name).await?;
+    let fence_held = manager.replay_schema_fence(name).await?;
     let beats_entry = |bound: &ReplayStamp| {
         if replaced_here {
             bound > stamp
@@ -175,7 +174,7 @@ async fn classify_in_scope(
             bound >= stamp
         }
     };
-    if drop_held.as_ref().is_some_and(beats_entry) {
+    if fence_held.as_ref().is_some_and(beats_entry) {
         return Ok(SchemaPlan::NoOp);
     }
     let existing = ctx.store.schema_manager().get_schema_metadata(name)?;
@@ -202,9 +201,15 @@ async fn classify_in_scope(
                 },
             );
         }
-        return Ok(stored_winner.map_or(SchemaPlan::ReplaceIncompatible, SchemaPlan::FenceLoser));
+        return Ok(match stored_winner {
+            Some(winner) => SchemaPlan::FenceLoser {
+                winner,
+                loser: stamp.clone(),
+            },
+            None => SchemaPlan::ReplaceIncompatible { loser: held },
+        });
     }
-    if held.as_ref().is_some_and(beats_entry) {
+    if drop_held.as_ref().is_some_and(beats_entry) || held.as_ref().is_some_and(beats_entry) {
         return Ok(SchemaPlan::NoOp);
     }
     let field_winners = SchemaCore::replay_field_winners_for(definition, stamp);
@@ -234,13 +239,14 @@ async fn commit_put(
         .await?;
     match classify_in_scope(ctx, name, &definition, stamp, replaced_here).await? {
         SchemaPlan::NoOp => Ok(()),
-        SchemaPlan::FenceLoser(winner) => {
+        SchemaPlan::FenceLoser { winner, loser } => {
             if reconciled_floor != Some(&winner) {
                 return Err(SchemaError::Blocked(
                     "schema winner changed during replay; retrying floor reconciliation".into(),
                 ));
             }
             manager.accept_replay_drop_schema(name, &winner).await?;
+            manager.accept_replay_schema_fence(name, &loser).await?;
             Ok(())
         }
         SchemaPlan::Load {
@@ -261,7 +267,7 @@ async fn commit_put(
             }
             Ok(())
         }
-        SchemaPlan::ReplaceIncompatible => Err(SchemaError::Blocked(
+        SchemaPlan::ReplaceIncompatible { .. } => Err(SchemaError::Blocked(
             "schema changed incompatibly during replay; retrying replacement".into(),
         )),
     }
@@ -283,7 +289,7 @@ async fn drop_schema(
     let done = async {
         ctx.store
             .schema_manager()
-            .drop_replay_schema(name, &id, &digest, &stamp)
+            .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
             .await?;
         manager
             .write_replay_at_head(stream, next, async {
@@ -291,6 +297,7 @@ async fn drop_schema(
                     .observe_replay_time(super::apply::observed_stamp_order(ctx, &stamp))
                     .await?;
                 manager.accept_replay_drop_schema(name, &stamp).await?;
+                manager.accept_replay_schema_fence(name, &stamp).await?;
                 manager.accept_replay_schema(name, &stamp).await?;
                 Ok(())
             })

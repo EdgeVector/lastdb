@@ -263,6 +263,11 @@ impl SchemaStore {
             rows.push((target, Some(DROP_SLOT), &stamp));
         }
         self.metadata.stage_replay_stamps(rows).await?;
+        if definition.is_none() {
+            self.metadata
+                .accept_replay_schema_fence(schema, &stamp)
+                .await?;
+        }
         if let Some(head) = &head {
             self.metadata.stage_local_replay_head(head).await?;
         }

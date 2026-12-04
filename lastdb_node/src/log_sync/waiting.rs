@@ -81,11 +81,10 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
             return Waited::Waits;
         }
     };
-    // The store opens on the snapshot before it is adopted. No request reaches it until
-    // then: the node serves, so the table holds the database back.
-    if snapshot {
-        host.databases.hold(database_id);
-    }
+    // Hold the database back while its store opens, adopts any snapshot, binds its birth,
+    // and pulls the initial tail from the relay so no request sees an unadopted store or a
+    // pre-grant snapshot cut.
+    host.databases.hold(database_id);
     let folder = entry.folder.clone();
     let installed = if snapshot {
         Box::pin(host.install_restored(entry)).await
@@ -113,7 +112,24 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
             personal::abandon_join(host, database_id, &folder);
             return Waited::Failed(error);
         }
-    } else if let Some(birth) = birth {
+    } else {
+        finish_non_snapshot_join(host, &client, database_id, birth).await;
+    }
+    host.databases.release(database_id);
+    let _ = writeln!(
+        std::io::stdout().lock(),
+        "lastdbd: database {database_id} opens to requests"
+    );
+    Waited::Open
+}
+
+async fn finish_non_snapshot_join(
+    host: &Host,
+    client: &RelayClient,
+    database_id: &str,
+    birth: Option<Box<mutation_log::SignedEntry>>,
+) {
+    if let Some(birth) = birth {
         if let Some(database) = host.databases.get(database_id) {
             if Box::pin(personal::cited::birth(&database.store))
                 .await
@@ -128,12 +144,7 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
             let _ = author.bind_birth_entry(&birth);
         }
     }
-    host.databases.release(database_id);
-    let _ = writeln!(
-        std::io::stdout().lock(),
-        "lastdbd: database {database_id} opens to requests"
-    );
-    Waited::Open
+    personal::pull_joined(host, client, database_id).await;
 }
 
 fn client_of(host: &Host) -> Result<RelayClient, String> {

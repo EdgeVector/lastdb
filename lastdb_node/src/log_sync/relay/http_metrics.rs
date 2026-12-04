@@ -25,7 +25,9 @@ pub(super) fn record_attempt(
     request_body_bytes: usize,
     response_body_bytes: usize,
 ) {
-    let Some(prefix) = std::env::var_os("LASTDB_RELAY_HTTP_METRICS_FILE") else {
+    let Some(prefix) =
+        std::env::var_os("LASTDB_RELAY_HTTP_METRICS_FILE").filter(|value| !value.is_empty())
+    else {
         return;
     };
     static STATE: OnceLock<Mutex<WriterState>> = OnceLock::new();
@@ -41,10 +43,17 @@ pub(super) fn record_attempt(
 
     if state.records_written >= MAX_RECORDS {
         if !state.overflow_reported {
-            let mut line = br#"{"version":1,"truncated":true,"reason":"attempt_cap"}"#.to_vec();
-            line.push(b'\n');
-            if append_line(&path, &line) {
-                state.overflow_reported = true;
+            let marker = serde_json::json!({
+                "version": 1,
+                "run_id": std::env::var("GITHUB_RUN_ID").ok(),
+                "truncated": true,
+                "reason": "attempt_cap",
+            });
+            if let Ok(mut line) = serde_json::to_vec(&marker) {
+                line.push(b'\n');
+                if append_line(&path, &line) {
+                    state.overflow_reported = true;
+                }
             }
         }
         return;
