@@ -288,9 +288,13 @@ pub struct SignedInterfaceListEnvelope {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct RankLinksDto {
+    /// Legacy wire counter for deployed readers. Current producers always emit zero.
     pub dependency: u64,
     pub reader_writer: u64,
     pub adoption: u64,
+    /// Schema-owner opted-in indexer links. Historical signed ranks omit this counter.
+    #[serde(default)]
+    pub indexer: u64,
 }
 
 /// One ranked app row inside [`RankDocumentDto`].
