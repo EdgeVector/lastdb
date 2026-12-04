@@ -64,13 +64,13 @@ pub(super) async fn pre_fetch(
     if schema_present(ctx, schema).await? {
         return Ok(PreFetch::Proceed);
     }
-    if header.node_key != ctx.owner_key() {
-        Ok(PreFetch::MissingSchema)
-    } else {
+    if header.node_key == ctx.owner_key() {
         Err(apply::failed(
             "a record of another device could not be applied",
             &SchemaError::InvalidData(format!("Schema '{schema}' not found")),
         ))
+    } else {
+        Ok(PreFetch::MissingSchema)
     }
 }
 
