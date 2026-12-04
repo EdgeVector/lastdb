@@ -16,10 +16,14 @@ pub(super) fn resolve(
     available: Vec<Resolution>,
     requested: &[String],
     channel: &str,
+    excluded: &BTreeSet<String>,
     missing: &mut BTreeSet<String>,
 ) -> Result<Vec<Resolution>, String> {
     let mut candidates = BTreeMap::<String, Vec<Resolution>>::new();
     for row in available {
+        if excluded.contains(&row.entry.app_id) {
+            continue;
+        }
         candidates
             .entry(row.entry.app_id.clone())
             .or_default()

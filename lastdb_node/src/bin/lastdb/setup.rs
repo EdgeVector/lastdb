@@ -11,6 +11,9 @@ pub(crate) struct SetupArgs {
     /// Capitalization is optional.
     #[arg(long, value_name = "NAME")]
     app: Option<String>,
+    /// Refuse this app anywhere in the selected dependency closure. Repeat for multiple apps.
+    #[arg(long, value_name = "APP", requires = "app")]
+    exclude_app: Vec<String>,
     /// Explicit automation mode. Setup always runs without prompting.
     #[arg(long)]
     non_interactive: bool,
@@ -21,10 +24,22 @@ pub(crate) struct SetupArgs {
     source: CatalogSource,
 }
 
-fn setup_app(home: &Path, id: &str, source: &CatalogSource) -> Result<Value, String> {
+fn setup_app(
+    home: &Path,
+    id: &str,
+    source: &CatalogSource,
+    excluded: &[String],
+) -> Result<Value, String> {
     let root = managed::app_root(id)?;
     super::app_cmds::pin_app_env(home, source.env.as_deref())?;
-    super::app_cmds::install_selected(home, (true, None), false, &[id.to_owned()], source)?;
+    super::app_cmds::install_selected(
+        home,
+        (true, None),
+        false,
+        &[id.to_owned()],
+        source,
+        excluded,
+    )?;
     managed::install_poll()?;
     let _lock = managed::lock(&root)?;
     let receipt = managed::receipt(&root.join("current"))?;
@@ -52,7 +67,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), Stri
             if !super::app_registry_index::valid_app_id(&id) {
                 return Err("Use an app name from the first column of 'lastdb app list'.".into());
             }
-            result["app"] = setup_app(&home, &id, &args.source)?;
+            result["app"] = setup_app(&home, &id, &args.source, &args.exclude_app)?;
         }
         Ok::<(), String>(())
     })();

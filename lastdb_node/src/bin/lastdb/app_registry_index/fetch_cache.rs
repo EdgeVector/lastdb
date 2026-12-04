@@ -123,6 +123,7 @@ async fn fetch_list(
     api: u32,
     trust: &VerifyingKey,
     releases: bool,
+    fresh: bool,
 ) -> Result<InterfaceList, String> {
     validate_channel(channel)?;
     let fetched = if releases {
@@ -193,9 +194,11 @@ async fn fetch_list(
         Download::Transport(err) => {
             // Historical releases are selectable only from a fresh signed eligibility view.
             // The cache is an anti-rollback witness, never authority to resurrect a withdrawal.
-            if releases {
+            if releases || fresh {
                 return Err(if cached.is_some() {
-                    format!("current signed release catalogue is required; refusing cached history: {err}")
+                    format!(
+                        "current signed catalogue is required; refusing cached eligibility: {err}"
+                    )
                 } else {
                     err
                 });
@@ -221,12 +224,33 @@ pub async fn fetch_supported(
     (min_api, api): (u32, u32),
     trust: &VerifyingKey,
 ) -> Result<InterfaceList, String> {
+    fetch_supported_with_freshness(location, channel, (min_api, api), trust, false).await
+}
+
+/// Verify current eligibility without using an offline cache as authority.
+/// Cached signatures and sequences remain anti-rollback/equivocation witnesses.
+pub async fn fetch_supported_fresh(
+    location: &IndexLocation,
+    channel: &str,
+    range: (u32, u32),
+    trust: &VerifyingKey,
+) -> Result<InterfaceList, String> {
+    fetch_supported_with_freshness(location, channel, range, trust, true).await
+}
+
+async fn fetch_supported_with_freshness(
+    location: &IndexLocation,
+    channel: &str,
+    (min_api, api): (u32, u32),
+    trust: &VerifyingKey,
+    fresh: bool,
+) -> Result<InterfaceList, String> {
     let mut merged: Option<InterfaceList> = None;
     let mut newest: Option<String> = None;
     for level in (min_api.min(api)..=api).rev() {
-        let fetched = match fetch_list(location, channel, level, trust, true).await {
+        let fetched = match fetch_list(location, channel, level, trust, true, fresh).await {
             Err(e) if e.starts_with(ABSENT) => {
-                fetch_list(location, channel, level, trust, false).await
+                fetch_list(location, channel, level, trust, false, fresh).await
             }
             result => result,
         };
