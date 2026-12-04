@@ -307,22 +307,44 @@ pub struct SignedInterfaceListEnvelope {
     pub signature: IndexSignatureEnvelope,
 }
 
+// Producers emit every counter, and the published schema keeps them required.
+// The reader is lenient: a missing counter reads as zero (see the `Deserialize`
+// impl), so a producer that drops a legacy counter cannot make every client
+// fail to parse the whole rank document.
 /// Link counts in a signed rank document.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct RankLinksDto {
     /// Legacy wire counter for deployed readers. Current producers always emit zero.
-    #[serde(default)]
     pub dependency: u64,
-    // Every counter defaults to zero, so a reader accepts a rank document from a
-    // producer that adds, drops or has not yet emitted a counter.
-    #[serde(default)]
     pub reader_writer: u64,
-    #[serde(default)]
     pub adoption: u64,
     /// Schema-owner opted-in indexer links. Historical signed ranks omit this counter.
     #[serde(default)]
     pub indexer: u64,
+}
+
+impl<'de> Deserialize<'de> for RankLinksDto {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(default)]
+            dependency: u64,
+            #[serde(default)]
+            reader_writer: u64,
+            #[serde(default)]
+            adoption: u64,
+            #[serde(default)]
+            indexer: u64,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        Ok(Self {
+            dependency: wire.dependency,
+            reader_writer: wire.reader_writer,
+            adoption: wire.adoption,
+            indexer: wire.indexer,
+        })
+    }
 }
 
 /// One ranked app row inside [`RankDocumentDto`].

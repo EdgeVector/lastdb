@@ -926,13 +926,11 @@
         "description": "Link counts in a signed rank document.",
         "properties": {
           "adoption": {
-            "default": 0,
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "dependency": {
-            "default": 0,
             "description": "Legacy wire counter for deployed readers. Current producers always emit zero.",
             "format": "uint64",
             "minimum": 0,
@@ -946,12 +944,16 @@
             "type": "integer"
           },
           "reader_writer": {
-            "default": 0,
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
         },
+        "required": [
+          "dependency",
+          "reader_writer",
+          "adoption"
+        ],
         "type": "object"
       },
       "RankedAppDto": {
