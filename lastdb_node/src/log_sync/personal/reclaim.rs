@@ -249,9 +249,8 @@ async fn trim_before_sweep(
 }
 
 /// Fence every stream that can publish record file references.
-async fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Vec<HeadAt>, String> {
-    let fence_members = cited::grant_book(&ctx.store).await?.state().has_writer();
-    Ok(streams
+fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream], fence_members: bool) -> Vec<HeadAt> {
+    streams
         .iter()
         .filter(|stream| {
             (fence_members || stream.writer == ctx.publisher_hex)
@@ -262,7 +261,7 @@ async fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Vec<HeadA
             device_id: stream.device_id.clone(),
             writer_seq: stream.head_seq,
         })
-        .collect())
+        .collect()
 }
 
 async fn pass(
@@ -271,8 +270,9 @@ async fn pass(
     turn: &mut SweepTurn<'_>,
 ) -> Result<Pass, String> {
     let client = counter.client;
+    let fence_members = cited::grant_book(&ctx.store).await?.state().has_writer();
     let streams = client
-        .reclaim_streams(&ctx.database_id, &ctx.publisher_hex)
+        .reclaim_streams(&ctx.database_id, &ctx.publisher_hex, fence_members)
         .await?;
     let Some((head, snapshot)) = snapshot_head(ctx, client, &streams).await? else {
         if turn.asked {
@@ -288,7 +288,7 @@ async fn pass(
         settle_not_due(ctx, counter).await?;
         return Ok(Pass::NotDue);
     }
-    let heads = other_heads(ctx, &streams).await?;
+    let heads = other_heads(ctx, &streams, fence_members);
     if heads.len() > DROP_HEADS {
         return Ok(Pass::TooManyStreams(head.writer_seq));
     }
@@ -323,8 +323,8 @@ async fn pass(
         }
         turn.trimmed_seq = Some(head.writer_seq);
     }
-    let Some(tail) = read_tail(ctx, client, &streams, &head, &snapshot, turn.tail.take()).await?
-    else {
+    let target = (&streams[..], &head, &snapshot, fence_members);
+    let Some(tail) = read_tail(ctx, client, target, turn.tail.take()).await? else {
         return Ok(Pass::Again);
     };
     let seen = Seen {

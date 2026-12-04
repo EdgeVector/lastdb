@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mutation_log::{
     entry_hash, named_blobs, verify_entry_signature, EntryHash, Hex32, SignedEntry, SnapshotBody,
-    StreamHead,
+    StreamHead, StreamKind,
 };
 
 use super::snapshot_manifest::Manifest;
@@ -64,12 +64,12 @@ pub(super) async fn manifest_of(
 pub(super) async fn read_tail(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-    streams: &[RelayStream],
-    snapshot_head: &StreamHead,
-    snapshot: &SnapshotBody,
+    target: (&[RelayStream], &StreamHead, &SnapshotBody, bool),
     previous: Option<Tail>,
 ) -> Result<Option<Tail>, String> {
-    check_stream_coverage(ctx.birth_entry.header().node_key, streams, snapshot)?;
+    let (streams, snapshot_head, snapshot, fence_members) = target;
+    check_stream_coverage(ctx, fence_members, streams, snapshot)?;
+    let frozen = frozen_member_heads(ctx, fence_members, streams).await?;
     let mut tail = previous
         .filter(|tail| tail.snapshot_hash == snapshot_head.entry_hash)
         .unwrap_or_else(|| Tail {
@@ -88,12 +88,46 @@ pub(super) async fn read_tail(
         tail,
     };
     for stream in streams {
-        let at = resume.get(&stream.row()).copied();
-        if !reader.read_stream(stream, at).await? {
+        if !fence_members && stream.writer != ctx.publisher_hex {
+            continue;
+        }
+        let row = stream.row();
+        let at = resume.get(&row).copied();
+        let cap = frozen.get(&row).map(|(seq, hash)| (*seq, hash.as_str()));
+        if !reader.read_stream(stream, at, cap).await? {
             return Ok(None);
         }
     }
     Ok(Some(reader.tail))
+}
+
+async fn frozen_member_heads(
+    ctx: &Ctx<'_>,
+    fence_members: bool,
+    streams: &[RelayStream],
+) -> Result<BTreeMap<String, (u64, String)>, String> {
+    let names: Vec<String> = streams
+        .iter()
+        .filter(|s| fence_members && s.writer != ctx.publisher_hex)
+        .map(RelayStream::row)
+        .collect();
+    if names.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let heads = ctx
+        .store
+        .mutation_manager()
+        .replay_stream_heads(&names)
+        .await
+        .map_err(|e| format!("the stream heads could not be read: {e}"))?;
+    Ok(names
+        .into_iter()
+        .zip(heads)
+        .filter_map(|(name, head)| {
+            let held = head?;
+            held.frozen.then_some((name, (held.seq, held.hash)))
+        })
+        .collect())
 }
 
 /// Only the read-only tail fetch is interruptible. A fenced trim or drop is
@@ -108,10 +142,12 @@ async fn snapshot_requested(ctx: &Ctx<'_>) {
 }
 
 fn check_stream_coverage(
-    publisher: mutation_log::NodeKey,
+    ctx: &Ctx<'_>,
+    fence_members: bool,
     streams: &[RelayStream],
     snapshot: &SnapshotBody,
 ) -> Result<(), String> {
+    let publisher = ctx.birth_entry.header().node_key;
     let mut seen_streams = BTreeSet::new();
     for stream in streams {
         if !seen_streams.insert((&stream.writer, &stream.device_id)) {
@@ -120,6 +156,9 @@ fn check_stream_coverage(
     }
     for at in snapshot.through.iter().filter(|at| at.writer_seq > 0) {
         let id = at.stream_id(publisher);
+        if !fence_members && id.node_key != publisher {
+            continue;
+        }
         let hex = id.device_id.to_hex();
         let covered = streams.iter().any(|stream| {
             stream.is(&id.node_key.to_hex(), &hex) && stream.head_seq >= at.writer_seq
@@ -134,6 +173,26 @@ fn check_stream_coverage(
     Ok(())
 }
 
+fn check_position(stream: &RelayStream, at: Position, source: &str) -> Result<Position, String> {
+    let (position, prev) = at;
+    if position > stream.head_seq {
+        return Err(format!(
+            "the relay holds stream {} through entry {} only, below entry {position} from {source}",
+            stream.device_id, stream.head_seq
+        ));
+    }
+    if position > 0
+        && position == stream.head_seq
+        && prev.is_some_and(|hash| hash.to_hex() != stream.head_hash)
+    {
+        return Err(format!(
+            "stream {} at entry {position} does not match {source}",
+            stream.device_id
+        ));
+    }
+    Ok(at)
+}
+
 struct TailReader<'a, 'b> {
     ctx: &'a Ctx<'b>,
     client: &'a RelayClient,
@@ -143,72 +202,38 @@ struct TailReader<'a, 'b> {
 }
 
 impl TailReader<'_, '_> {
-    fn start_for(&self, stream: &RelayStream) -> Result<(u64, Option<EntryHash>), String> {
-        let (position, expected_prev) =
-            if stream.is(&self.ctx.publisher_hex, &self.ctx.snapshot_device_hex) {
-                let pos = stream.head_seq.saturating_sub(1);
-                (pos, (pos == 0).then_some(EntryHash::ZERO))
-            } else {
-                match self.snapshot.through.iter().find(|at| {
-                    let id = at.stream_id(self.ctx.birth_entry.header().node_key);
-                    stream.is(&id.node_key.to_hex(), &id.device_id.to_hex()) && at.writer_seq > 0
-                }) {
-                    Some(at) => (at.writer_seq, Some(at.entry_hash)),
-                    None => (0, Some(EntryHash::ZERO)),
-                }
-            };
-        if position > stream.head_seq {
-            return Err(format!(
-                "the newest snapshot covers entry {position} of a stream that the relay holds through entry {} only",
-                stream.head_seq
-            ));
-        }
-        if position > 0
-            && position == stream.head_seq
-            && expected_prev.is_some_and(|prev| prev.to_hex() != stream.head_hash)
-        {
-            return Err(format!(
-                "stream {} at entry {position} does not match the hash in the newest snapshot",
-                stream.device_id
-            ));
-        }
-        Ok((position, expected_prev))
-    }
-
-    /// Where a stream read earlier in this sweep goes on: after the last entry read, which the
-    /// relay must still hold with the same hash when it is the head.
-    fn resume_at(stream: &RelayStream, at: Position) -> Result<Position, String> {
-        let (position, prev) = at;
-        if position > stream.head_seq {
-            return Err(format!(
-                "the relay holds stream {} through entry {} only, below entry {position} that this sweep read",
-                stream.device_id, stream.head_seq
-            ));
-        }
-        if position == stream.head_seq && prev.is_some_and(|hash| hash.to_hex() != stream.head_hash)
-        {
-            return Err(format!(
-                "stream {} at entry {position} does not match the entry this sweep read",
-                stream.device_id
-            ));
-        }
-        Ok(at)
+    fn start_for(&self, stream: &RelayStream) -> Result<Position, String> {
+        let at = if stream.is(&self.ctx.publisher_hex, &self.ctx.snapshot_device_hex) {
+            let pos = stream.head_seq.saturating_sub(1);
+            (pos, (pos == 0).then_some(EntryHash::ZERO))
+        } else {
+            match self.snapshot.through.iter().find(|at| {
+                let id = at.stream_id(self.ctx.birth_entry.header().node_key);
+                stream.is(&id.node_key.to_hex(), &id.device_id.to_hex()) && at.writer_seq > 0
+            }) {
+                Some(at) => (at.writer_seq, Some(at.entry_hash)),
+                None => (0, Some(EntryHash::ZERO)),
+            }
+        };
+        check_position(stream, at, "the newest snapshot")
     }
 
     async fn read_stream(
         &mut self,
         stream: &RelayStream,
         at: Option<Position>,
+        frozen: Option<(u64, &str)>,
     ) -> Result<bool, String> {
         let (position, mut expected_prev) = match at {
-            Some(at) => Self::resume_at(stream, at)?,
+            Some(at) => check_position(stream, at, "the entry this sweep read")?,
             None => self.start_for(stream)?,
         };
+        let stop = frozen.map_or(stream.head_seq, |(seq, _)| stream.head_seq.min(seq));
         let mut next = position + 1;
         let mut cursor: Option<String> = None;
         let mut empty_pages: u32 = 0;
-        while next <= stream.head_seq {
-            let want = (stream.head_seq - next + 1).min(u64::from(PAGE)) as u32;
+        while next <= stop {
+            let want = (stop - next + 1).min(u64::from(PAGE)) as u32;
             let page = tokio::select! {
                 biased;
                 () = snapshot_requested(self.ctx) => return Ok(false),
@@ -242,14 +267,19 @@ impl TailReader<'_, '_> {
             cursor = None;
             empty_pages = 0;
             for item in entries {
-                if next > stream.head_seq {
+                if next > stop {
                     break;
                 }
-                let hash = self.verify_entry(stream, next, expected_prev, &item.entry)?;
+                let hash = self.verify_entry(stream, next, expected_prev, &item.entry, frozen)?;
                 expected_prev = Some(hash);
-                self.tail
-                    .named
-                    .extend(named_blobs(&item.entry).iter().map(Hex32::to_hex));
+                if !matches!(
+                    &item.entry,
+                    SignedEntry::Data { body, .. } if body.stream == StreamKind::Proposal
+                ) {
+                    self.tail
+                        .named
+                        .extend(named_blobs(&item.entry).iter().map(Hex32::to_hex));
+                }
                 self.tail.entries = self.tail.entries.saturating_add(1);
                 self.tail.entry_bytes = self.tail.entry_bytes.saturating_add(item.inline_bytes);
                 next += 1;
@@ -267,6 +297,7 @@ impl TailReader<'_, '_> {
         next: u64,
         expected_prev: Option<EntryHash>,
         entry: &SignedEntry,
+        frozen: Option<(u64, &str)>,
     ) -> Result<EntryHash, String> {
         let header = entry.header();
         if header.database_id != self.ctx.database
@@ -294,6 +325,12 @@ impl TailReader<'_, '_> {
             && hash != self.snapshot_head.entry_hash
         {
             return Err("the snapshot entry changed from the verified head".into());
+        }
+        if frozen.is_some_and(|(seq, want)| seq > 0 && next == seq && hash.to_hex() != want) {
+            return Err(format!(
+                "entry {next} of stream {} does not match its frozen head hash",
+                stream.device_id
+            ));
         }
         if next == stream.head_seq && hash.to_hex() != stream.head_hash {
             return Err(format!(

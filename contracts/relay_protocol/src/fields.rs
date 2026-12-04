@@ -45,6 +45,8 @@ pub mod error_fields {
     pub const ENTRIES_NODE_KEY: &str = "entries.node_key";
     /// An entry's `device_id` is not 64 lowercase hex.
     pub const ENTRIES_DEVICE_ID: &str = "entries.device_id";
+    /// A member `data` entry's `lamport` order value is too far in the future.
+    pub const ENTRIES_LAMPORT: &str = "entries.lamport";
 
     /// `segment` object is missing, duplicated with `entries`, or malformed.
     pub const SEGMENT: &str = "segment";

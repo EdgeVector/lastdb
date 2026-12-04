@@ -3,7 +3,9 @@
 use std::time::{Duration, Instant};
 
 use app_identity_crypto::{hex_lower, SigningKey};
-use relay_protocol::{sign_request_headers, Endpoint, ErrorAnswer, ErrorCode, SignInput};
+use relay_protocol::{
+    sign_request_headers, Endpoint, ErrorAnswer, ErrorCode, LogRead, LogReadRequest, SignInput,
+};
 
 use super::RelayClient;
 
@@ -25,7 +27,7 @@ pub(in crate::log_sync) struct CallError {
 }
 
 impl CallError {
-    fn text(message: impl Into<String>) -> Self {
+    pub(super) fn text(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             status: None,
@@ -71,6 +73,33 @@ impl RelayClient {
             .await
             .map(|(answer, _)| answer)
             .map_err(String::from)
+    }
+
+    /// True when `seq` on this device's own stream was dropped by `log.trim` (`410 trimmed`).
+    pub(in crate::log_sync) async fn own_entry_trimmed(
+        &self,
+        database_id: &str,
+        seq: u64,
+    ) -> Result<bool, String> {
+        let request = LogReadRequest {
+            database_id: database_id.to_owned(),
+            writer_key: Some(self.node_key_hex.clone()),
+            device_id: Some(self.device_id.clone()),
+            from_seq: Some(seq),
+            cursor: None,
+            limit: Some(1),
+        };
+        match self.call_tracked::<LogRead>(&request).await {
+            Ok(_) => Ok(false),
+            Err(error)
+                if error
+                    .refusal(410)
+                    .is_some_and(|answer| answer.code == ErrorCode::Trimmed) =>
+            {
+                Ok(true)
+            }
+            Err(error) => Err(error.message),
+        }
     }
 
     /// [`Self::call`], with whether the request was sent more than once, and the relay's error
@@ -193,6 +222,20 @@ impl RelayClient {
 }
 
 fn is_permanent_refusal(status: u16, answer: Option<&ErrorAnswer>) -> bool {
+    // A concurrent `blob.drop` can remove an unnamed blob between upload and `log.append`;
+    // re-uploading and retrying recovers immediately rather than tripping permanent backoff.
+    if status == 404
+        && answer.is_some_and(|answer| {
+            answer.code == ErrorCode::NotFound
+                && matches!(
+                    answer.field.as_str(),
+                    relay_protocol::error_fields::ENTRIES_FILE
+                        | relay_protocol::error_fields::SEGMENT_SHA256
+                )
+        })
+    {
+        return false;
+    }
     matches!(status, 400 | 401 | 403 | 404 | 409 | 422)
         || (status == 429 && !is_transient(status, answer))
 }
