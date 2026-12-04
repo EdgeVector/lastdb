@@ -234,6 +234,16 @@ Two options replace those defaults, in either environment. `--key-file <path>`
 developer API key in `--api-key`, in `EXEMEM_DEV_API_KEY` or saved with
 `lastdb cloud developer-key create --save` is sent in place of a temporary one.
 
+To publish directly from CI without placing your node's `identity.key` or
+running `lastdbd` in CI, mint a delegated CI publish key once on your connected
+node with `lastdb app publish-key create [--app <app_id>]` and store the
+returned `lastdb_pub_v1_...` token in CI as `LASTDB_PUBLISH_KEY` (or pass
+`--publish-key -` on stdin). The token pairs a publish-only ExeMem developer
+key with an independent Ed25519 signing key delegated by your node's root
+publisher key. Revoking the prefix (`lastdb app publish-key revoke <prefix>`)
+stops that CI key immediately, and minting a replacement preserves the same
+pinned root publisher key so existing users upgrade without `--accept-publisher`.
+
 When the manifest sets `"audience": "private"`, `lastdb app publish` saves a
 mode-0600 private list locator (`private:<env>:<account>`) under the managed
 apps directory and prints that locator in the publish reply. `lastdb app install <app>`

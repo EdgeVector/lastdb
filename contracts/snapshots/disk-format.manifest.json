@@ -1826,6 +1826,16 @@
         "publisher_account": {
           "type": "string"
         },
+        "publisher_delegation": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ManagedPublisherDelegationFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "publisher_key": {
           "type": "string"
         },
@@ -1855,6 +1865,29 @@
         "publisher_sig",
         "status",
         "published_at"
+      ],
+      "type": "object"
+    },
+    "ManagedPublisherDelegationFile": {
+      "additionalProperties": false,
+      "description": "Root-signed publisher delegation stored inside [`ManagedListingFile`].",
+      "properties": {
+        "app_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "delegate_key": {
+          "type": "string"
+        },
+        "root_sig": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "delegate_key",
+        "root_sig"
       ],
       "type": "object"
     },
