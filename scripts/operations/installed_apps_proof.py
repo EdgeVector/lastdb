@@ -36,6 +36,7 @@ import installed_apps_generic as generic  # noqa: E402
 import installed_apps_publisher as publisher  # noqa: E402
 import installed_apps_policy as policy  # noqa: E402
 import installed_apps_report as reporting  # noqa: E402
+import installed_schema_metadata_capture as metadata_capture  # noqa: E402
 
 RECEIPT = "lastdb-app-install.json"
 # Installed with --inactive: the registry runs no probe and no post_install step.
@@ -244,6 +245,11 @@ def exercise(home, app, row):
                 exercise_brain_binding(home)
         except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
             row["failures"].append(["brain on a named database", home.scrub(str(error))[:600]])
+    if app in ("brain", "lastsecrets"):
+        try:
+            metadata_capture.capture(home, app)
+        except (RuntimeError, ValueError, KeyError, OSError) as error:
+            row["failures"].append(["schema metadata capture", home.scrub(str(error))[:600]])
     row["covered"] = bool(found["checks"] or done) or not manifest.get("schemas")
 
 
@@ -284,6 +290,7 @@ def exercise_brain_binding(home):
     if (personal, shared) != ("personal proof", "named database proof"):
         raise RuntimeError("the same Brain slug was not isolated by the launcher")
     print("Brain: the installed app kept the same slug separate across two database launches", flush=True)
+    metadata_capture.capture(home, "brain", database=database)
 
 
 def probes(home, rows):

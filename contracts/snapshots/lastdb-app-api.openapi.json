@@ -2357,7 +2357,7 @@
                 }
               }
             },
-            "description": "The owner route's success JSON for the action."
+            "description": "The action's success JSON. Without the databases extension, schemas and identity aggregates contain only schemas allowed by the app's read grant."
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -2390,7 +2390,7 @@
             "app": []
           }
         ],
-        "summary": "List and create databases, place a schema, and use a whole-database share. This extension has no version."
+        "summary": "Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version."
       }
     }
   },

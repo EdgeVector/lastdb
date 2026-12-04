@@ -5,8 +5,8 @@
 use fold_db::access::AccessContext;
 use serde_json::{Map, Value};
 
+use super::bad;
 use super::databases_reply::pass_owner;
-use super::{bad, require_extension};
 use crate::exec::calling_app::active_app;
 use crate::exec::database_routes;
 use crate::exec::reply::HostError;
@@ -73,8 +73,7 @@ pub(in crate::exec) async fn databases_route(
 }
 
 async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsResponse, HostError> {
-    require_extension("databases")?;
-    let body = object(&req.body)?;
+    let body = super::schema_metadata::authorize_body(&req.body)?;
     let action = required_string(&body, "action")?;
     let bound = crate::exec::calling_app::active_database();
     if bound.is_some() && matches!(action, "create" | "accept") {
@@ -105,6 +104,9 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
     )
     .await;
     let response = pass_owner(response)?;
+    if action == "schemas" {
+        return super::schema_metadata::restrict(response);
+    }
     if let Some(bound) = bound.filter(|_| action == "list") {
         let mut body: Value = serde_json::from_slice(&response.body)
             .map_err(|_| HostError::internal("could not read the database list"))?;
@@ -256,7 +258,7 @@ fn write_status_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerC
     )
 }
 
-fn object(bytes: &[u8]) -> Result<Map<String, Value>, HostError> {
+pub(super) fn object(bytes: &[u8]) -> Result<Map<String, Value>, HostError> {
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|error| bad(format!("invalid databases body: {error}")))?;
     match value {
