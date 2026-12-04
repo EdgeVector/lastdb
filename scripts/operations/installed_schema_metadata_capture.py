@@ -104,7 +104,7 @@ def capture(home, app, database=None):
     else:
         context["bound_app_socket"] = False
     context.update(
-        build_revision=home.node.revision, version_marker=home.node.version_marker,
+        build_revision=home.revision, version_marker=home.version_marker,
         workflow_source=os.environ.get("GITHUB_SHA"), run_id=os.environ.get("GITHUB_RUN_ID"),
         run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"),
         review="Manual review required; HTTP completion alone does not qualify metadata visibility.",
@@ -124,7 +124,7 @@ def capture(home, app, database=None):
         results = list(pool.map(lambda call: record_call(home.output, *call), calls))
     (home.output / f"{label}.summary.json").write_text(json.dumps(results, indent=2) + "\n")
     lines = [f"### Installed {app} schema metadata capture ({scope})", "",
-             f"Build `{home.node.revision}`; installed source `{context['source_sha']}`.",
+             f"Build `{home.revision}`; installed source `{context['source_sha']}`.",
              "Read and extension grants, response bodies, actual HTTP statuses, field classifications "
              "and identity aggregates are retained in the installed-apps artifact.",
              "Binding locators are not retained. No database create/delete action was attempted.",

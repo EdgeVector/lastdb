@@ -35,7 +35,8 @@ def main():
     try:
         unpack(args.bundles / f"lastdb-{TARGET}.tar.gz", manifest, node.binaries, plan["version"], plan["source"])
         node.start()
-        home = proof.Home(node, node.binaries / "lastdb", args.output)
+        home = proof.Home(node, node.binaries / "lastdb", args.output,
+                          revision=plan["source"], version_marker=plan["version"])
         try:
             failures = proof.run(home, args.channel, baseline)
         finally:
