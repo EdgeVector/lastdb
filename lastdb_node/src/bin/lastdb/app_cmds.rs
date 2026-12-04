@@ -34,15 +34,33 @@ mod publish_preview;
 #[path = "app_cmds/withdraw.rs"]
 mod withdraw;
 
+/// Substring identifying a catalog entry that requires a newer LastDB build.
+pub(super) const INCOMPATIBLE_APP_NEEDLE: &str = "uses a newer registry format";
+
+pub(super) fn incompatible_app_error(app: &str) -> String {
+    format!(
+        "app '{app}' {INCOMPATIBLE_APP_NEEDLE} that requires a newer LastDB version (run 'lastdb upgrade')"
+    )
+}
+
 /// The apps the running node can install, with where and how they were read.
 struct Catalog {
     list: registry::InterfaceList,
+    incompatible: Vec<registry::IncompatibleEntry>,
     location: registry::IndexLocation,
     trust: String,
     /// Build and where it was read from.
     node: (String, &'static str),
     /// The node's minimum supported and current app API versions.
     range: (u32, u32),
+}
+
+impl Catalog {
+    fn has_incompatible_app(&self, app_id: &str) -> bool {
+        self.incompatible
+            .iter()
+            .any(|inc| inc.in_apps && inc.app_id == app_id)
+    }
 }
 
 fn parse_catalog_env(raw: Option<&str>) -> Result<Option<Environment>, String> {
@@ -71,7 +89,7 @@ fn load_catalog(
     let (vk, trust) = registry::resolve_list_trust_key(trust_key, &loc, env_override)?;
     let (build, node_src, api, outbox, min_api) = registry::running_node(home)?;
     let range = (min_api, api);
-    let mut list = if fresh {
+    let loaded = if fresh {
         crate::block_on(
             "app catalog",
             registry::fetch_supported_fresh(&loc, ch, range, &vk),
@@ -82,10 +100,12 @@ fn load_catalog(
             registry::fetch_supported(&loc, ch, range, &vk),
         )?
     };
+    let mut list = loaded.list;
     list.apps
         .retain(|e| e.outbox_format_version.is_none_or(|v| v == outbox));
     Ok(Catalog {
         list,
+        incompatible: loaded.incompatible,
         location: loc,
         trust,
         node: (build, node_src),
@@ -205,11 +225,13 @@ fn find_catalog_for_app(
         return primary;
     }
     let mut range_hint = None;
+    let mut incompatible_found = false;
     match primary {
         Ok(cat) => {
             if cat.list.apps.iter().any(|e| e.app_id == app_id) {
                 return Ok(cat);
             }
+            incompatible_found |= cat.has_incompatible_app(app_id);
             range_hint = Some(cat.range);
         }
         Err(e) if e.starts_with(registry::NO_LIST_PREFIX) => {}
@@ -225,10 +247,16 @@ fn find_catalog_for_app(
             false,
         ) {
             Ok(cat) if cat.list.apps.iter().any(|e| e.app_id == app_id) => return Ok(cat),
-            Ok(cat) => range_hint = Some(cat.range),
+            Ok(cat) => {
+                incompatible_found |= cat.has_incompatible_app(app_id);
+                range_hint = Some(cat.range);
+            }
             Err(e) if e.starts_with(registry::NO_LIST_PREFIX) => {}
             Err(e) => return Err(e),
         }
+    }
+    if incompatible_found {
+        return Err(incompatible_app_error(app_id));
     }
     let range = if let Some(r) = range_hint {
         r
@@ -250,6 +278,7 @@ fn list_apps(
     let Some(app_id) = app_id else {
         let Catalog {
             list,
+            incompatible,
             range: (min_api, api),
             ..
         } = load_catalog(
@@ -270,29 +299,42 @@ fn list_apps(
             for e in &list.apps {
                 println!("{}\t{}\t{}", e.app_id, e.app_version, e.sha);
             }
+            let skipped: Vec<&str> = incompatible
+                .iter()
+                .filter_map(|inc| inc.in_apps.then_some(inc.app_id.as_str()))
+                .collect();
+            if !skipped.is_empty() {
+                eprintln!(
+                    "note: skipped {} app(s) requiring a newer LastDB version (run 'lastdb upgrade'): {}",
+                    skipped.len(),
+                    skipped.join(", ")
+                );
+            }
         }
         return Ok(());
     };
     let explicit = registry::IndexLocation::has_explicit_source(src.index.as_deref());
-    let Catalog {
-        list,
-        location,
-        trust,
-        node: (nb, ns),
-        range,
-    } = find_catalog_for_app(home, app_id, src, env_override)?;
-    let e = list
+    let cat = find_catalog_for_app(home, app_id, src, env_override)?;
+    let e = cat
+        .list
         .apps
         .iter()
         .find(|e| e.app_id == app_id)
-        .ok_or_else(|| missing_app_error(app_id, range, explicit))?;
-    let index = location.describe_interface(&e.channel, e.api_version);
+        .ok_or_else(|| {
+            if cat.has_incompatible_app(app_id) {
+                incompatible_app_error(app_id)
+            } else {
+                missing_app_error(app_id, cat.range, explicit)
+            }
+        })?;
+    let (nb, ns) = &cat.node;
+    let index = cat.location.describe_interface(&e.channel, e.api_version);
     if catalog_entry || json {
         print_pretty_json(e);
     } else {
         println!(
-            "{} {} @ {} proved with lastdb {nb} ({ns}) at {}\n  source: {}\n  index: {index} (trust: {trust})",
-            e.app_id, e.app_version, e.sha, e.published_at, e.source
+            "{} {} @ {} proved with lastdb {nb} ({ns}) at {}\n  source: {}\n  index: {index} (trust: {})",
+            e.app_id, e.app_version, e.sha, e.published_at, e.source, cat.trust
         );
     }
     Ok(())

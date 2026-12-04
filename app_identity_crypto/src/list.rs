@@ -1,9 +1,12 @@
 //! Authenticate and validate canonical signed registry wire declarations.
 use crate::{
-    canonicalize, verify, verify_signed_bytes, DependencyDeclaration, DependencyRequirements,
-    IndexSignature, VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
+    canonicalize,
+    list_compat::{decode_v2_entries, IncompatibleEntry},
+    verify, verify_signed_bytes, DependencyDeclaration, DependencyRequirements, IndexSignature,
+    VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use exemem_cloud_api::registry::RegistryListDoc;
 pub use exemem_cloud_api::registry::{
     VersionedInterfaceListDoc as InterfaceList, VersionedInterfaceListEntry as ListEntry,
 };
@@ -12,6 +15,16 @@ use std::collections::{BTreeMap, HashSet};
 const MAX_LIST_APPS: usize = 500;
 /// Largest dependency declaration accepted by a publisher or reader.
 pub const MAX_DEPENDENCIES: usize = 256;
+
+/// Verified interface list alongside any v2 entries quarantined because they
+/// carry unknown fields or a newer field shape that this build cannot verify.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedInterfaceList {
+    /// Verified catalogue containing only entries validated by this build.
+    pub list: InterfaceList,
+    /// V2 entries skipped instead of rejecting the entire catalogue.
+    pub incompatible: Vec<IncompatibleEntry>,
+}
 
 fn entry_signed_fields(entry: &ListEntry) -> Value {
     let mut fields = json!({
@@ -62,6 +75,26 @@ fn verify_entry(entry: &ListEntry) -> Result<(), String> {
     verify(&key, &signature, &bytes)
         .map_err(|_| format!("publisher signature does not verify for {}", entry.app_id))
 }
+/// Authenticate exact list bytes, validate every known entry, and quarantine
+/// v2 entries that require unknown fields or an unrecognized future format.
+pub fn load_interface_list_detailed(
+    bytes: &[u8],
+    signature_bytes: &[u8],
+    trust: &VerifyingKey,
+    channel: &str,
+    api_version: u32,
+) -> Result<LoadedInterfaceList, String> {
+    if bytes.len() > MAX_LIST_BYTES {
+        return Err("registry list exceeds 2 MiB".into());
+    }
+    let signature: IndexSignature =
+        serde_json::from_slice(signature_bytes).map_err(|e| e.to_string())?;
+    verify_signed_bytes(trust, bytes, &signature)?;
+    let raw: RegistryListDoc<Value> =
+        serde_json::from_slice(bytes).map_err(|e| format!("invalid registry list: {e}"))?;
+    validate_and_decode_list(raw, channel, api_version)
+}
+
 /// Authenticate exact list bytes, then validate every publisher statement and dependency.
 pub fn load_interface_list(
     bytes: &[u8],
@@ -70,68 +103,85 @@ pub fn load_interface_list(
     channel: &str,
     api_version: u32,
 ) -> Result<InterfaceList, String> {
-    if bytes.len() > MAX_LIST_BYTES {
-        return Err("registry list exceeds 2 MiB".into());
-    }
-    let signature: IndexSignature =
-        serde_json::from_slice(signature_bytes).map_err(|e| e.to_string())?;
-    verify_signed_bytes(trust, bytes, &signature)?;
-    let list: InterfaceList =
-        serde_json::from_slice(bytes).map_err(|e| format!("invalid registry list: {e}"))?;
-    validate_interface_list(&list, channel, api_version)?;
-    Ok(list)
+    load_interface_list_detailed(bytes, signature_bytes, trust, channel, api_version)
+        .map(|loaded| loaded.list)
 }
 
-fn validate_interface_list(
-    list: &InterfaceList,
+fn validate_and_decode_list(
+    raw: RegistryListDoc<Value>,
     channel: &str,
     api_version: u32,
-) -> Result<(), String> {
+) -> Result<LoadedInterfaceList, String> {
     if !matches!(
-        list.list_version,
+        raw.list_version,
         exemem_cloud_api::registry::INTERFACE_LIST_VERSION
             | exemem_cloud_api::registry::INTERFACE_RELEASE_LIST_VERSION
-    ) || list.channel != channel
-        || list.api_version != api_version
+    ) || raw.channel != channel
+        || raw.api_version != api_version
         || api_version == 0
     {
         return Err(
             "registry list does not match the requested channel and app API version".into(),
         );
     }
-    if list
+    if raw
         .environment
         .as_deref()
         .is_some_and(|env| env != "prod" && env != "dev")
     {
         return Err("registry list names an unrecognized environment".into());
     }
-    if list.apps.len() > MAX_LIST_APPS || list.releases.len() > 4096 {
+    if raw.apps.len() > MAX_LIST_APPS || raw.releases.len() > 4096 {
         return Err("registry list exceeds 500 apps".into());
     }
-    if list.list_version == 1 && !list.releases.is_empty() {
+    if raw.list_version == 1 && !raw.releases.is_empty() {
         return Err("release history requires registry list version 2".into());
     }
-    let mut seen = HashSet::new();
-    for entry in &list.apps {
-        if !seen.insert(&entry.app_id) {
-            return Err("registry list has an invalid or duplicate app entry".into());
+    let (apps, releases, incompatible) = if raw.list_version == 1 {
+        let mut apps = Vec::with_capacity(raw.apps.len());
+        let mut seen = HashSet::new();
+        for value in raw.apps {
+            let entry: ListEntry =
+                serde_json::from_value(value).map_err(|e| format!("invalid registry list: {e}"))?;
+            if !seen.insert(entry.app_id.clone()) {
+                return Err("registry list has an invalid or duplicate app entry".into());
+            }
+            validate_entry(1, &entry, channel, api_version)?;
+            apps.push(entry);
         }
-        validate_entry(list, entry, channel, api_version)?;
-    }
+        (apps, Vec::new(), Vec::new())
+    } else {
+        let decoded = decode_v2_entries(&raw.apps, &raw.releases, channel, api_version, |entry| {
+            validate_entry(2, entry, channel, api_version)
+        })?;
+        check_release_identities(&decoded.0, &decoded.1)?;
+        decoded
+    };
+    Ok(LoadedInterfaceList {
+        list: InterfaceList {
+            list_version: raw.list_version,
+            channel: raw.channel,
+            api_version: raw.api_version,
+            generated_at: raw.generated_at,
+            expires_at: raw.expires_at,
+            environment: raw.environment,
+            seq: raw.seq,
+            apps,
+            releases,
+        },
+        incompatible,
+    })
+}
+
+fn check_release_identities(apps: &[ListEntry], releases: &[ListEntry]) -> Result<(), String> {
     #[derive(PartialEq, Eq)]
     struct ReleaseIdentity<'a> {
         source: &'a str,
         sha: &'a str,
         publisher_key: &'a str,
     }
-    let mut releases = HashSet::new();
     let mut identities: BTreeMap<(&str, &str), (ReleaseIdentity<'_>, bool)> = BTreeMap::new();
-    for entry in list.apps.iter().chain(&list.releases) {
-        if !seen.contains(&entry.app_id) {
-            return Err("release history names an unlisted app".into());
-        }
-        validate_entry(list, entry, channel, api_version)?;
+    for entry in apps.iter().chain(releases) {
         let versioned = entry
             .dependencies
             .as_ref()
@@ -153,16 +203,11 @@ fn validate_interface_list(
             identities.insert(key, (identity, versioned));
         }
     }
-    for entry in &list.releases {
-        if !releases.insert((&entry.app_id, &entry.app_version)) {
-            return Err("registry release history contains duplicate versions".into());
-        }
-    }
     Ok(())
 }
 
 fn validate_entry(
-    list: &InterfaceList,
+    list_version: u32,
     entry: &ListEntry,
     channel: &str,
     api: u32,
@@ -196,7 +241,7 @@ fn validate_entry(
     {
         return Err("invalid signed indexer declaration".into());
     }
-    if list.list_version == 1
+    if list_version == 1
         && entry
             .dependencies
             .as_ref()
@@ -204,7 +249,7 @@ fn validate_entry(
     {
         return Err("versioned dependencies require registry list version 2".into());
     }
-    if list.list_version == 1 && entry.publisher_delegation.is_some() {
+    if list_version == 1 && entry.publisher_delegation.is_some() {
         return Err("delegated publisher signatures require registry list version 2".into());
     }
     verify_entry(entry)

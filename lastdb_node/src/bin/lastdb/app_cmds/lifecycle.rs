@@ -210,7 +210,9 @@ const CATALOGUE_UNAVAILABLE: &str = "' is unavailable: ";
 
 /// True when the app's catalogue was read and lists no release of it.
 fn unlisted(error: &str) -> bool {
-    error.contains(UNLISTED_ERROR) && !error.contains(CATALOGUE_UNAVAILABLE)
+    error.contains(UNLISTED_ERROR)
+        && !error.contains(CATALOGUE_UNAVAILABLE)
+        && !error.contains(super::INCOMPATIBLE_APP_NEEDLE)
 }
 
 /// The updater LaunchAgent's stdout and stderr files (`install_poll.rs`) are cleared
@@ -315,7 +317,8 @@ pub(super) fn upgrade_apps(
                     continue;
                 }
                 let blocked = error.contains("--accept-dependency-plan")
-                    || error.contains("--accept-install");
+                    || error.contains("--accept-install")
+                    || error.contains(super::INCOMPATIBLE_APP_NEEDLE);
                 let state = if blocked { "blocked" } else { "red" };
                 for target in group {
                     results.push(json!({"app": target.app, "state": state, "error": error}));

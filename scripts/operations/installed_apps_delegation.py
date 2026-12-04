@@ -29,6 +29,8 @@ import shutil
 import subprocess
 import tempfile
 
+import installed_apps_isolation as isolation
+
 RECEIPT = "lastdb-app-install.json"
 DELEGATION_KIND = "lastdb:app-publisher-delegation:v1"
 SIGNED_FIELDS = (
@@ -363,6 +365,17 @@ def check(home, app, channel, timeout):
 
         # 8. Daemon-free CLI publish-key guardrails (empty home, no daemon).
         problems += _check_cli_publish_guardrails(home, keys, app, scratch)
+
+        # 9. Forward-compatible v2 catalog entry isolation & fail-closed invariants.
+        helpers = {
+            "SIGNED_FIELDS": SIGNED_FIELDS,
+            "_jcs": _jcs,
+            "_sign": _sign,
+            "_sign_bytes": _sign_bytes,
+        }
+        problems += isolation.check(
+            home, app, channel, api_version, base_entry, keys, del1, entry1, scratch, timeout, helpers
+        )
 
         print(f"{app}: delegated CI publish keys: v2 verify #1, rotation #2, forged/wrong-app/mismatch/v1 refusals, "
               f"receipt codec, and daemon-free CLI guardrails: {'ok' if not problems else 'FAILED'}", flush=True)
