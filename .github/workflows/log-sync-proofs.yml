@@ -1,68 +1,12 @@
 name: Log sync proofs
 
-# The proofs of the signed log and of the relays. The product is proved by real `lastdbd` nodes (jobs
-# `shared_nodes`, `alternate_keys`, `personal_nodes`, `existing_home`, `upgrade`, `deployed_relay`, `shared_deployed`,
-# `grant_renewal`). No AWS/IAM/secrets. CI may cargo build; agents must not build on Tom's machine.
-#
-# Job `relay_probe` builds `relay_probe` (release) and runs it against a spawned reference_relay. The probe
-# makes the checks of a relay that a real node cannot make, because a node never sends such calls: it builds
-# raw signed entries with `mutation_log`, the node's own wire and signing code, and keeps no model of a
-# database. Steps: signed append and a read-back that checks every signature and chain, a grant that ends
-# (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no
-# `until_ms` (400), a grant with `renew_until_ms` (stored), forged entries handed to the node's `evaluate`,
-# ~300 MiB of blobs up and down (each phase under 60 s on reference_relay, the perf SLO), `log/streams`, and the
-# shared trim on a relay of the probe's own that it restarts (the birth stays, a member is admitted after its
-# grant entry is gone).
-# The presigned uploads and downloads go through `relay_transfer`, the node's own uploader and downloader, and the
-# report lists each blob's begin, PUT (every try) and commit time (`blob_puts`) and each blob's `blob.get` and
-# download time with every connection (`blob_gets`), in the job summary. Every run asks the store for a byte range of
-# one blob on its presigned GET and requires HTTP 206 (`range_get`): the request a download sends to continue.
-# On reference relays of the probe's own that slow their downloads it proves the downloader's slow rule
-# (`slow_download`): a connection under the floor is replaced and the download continues at its offset, a store that
-# ignores `Range` still yields the right file, and a link that is slow on every connection pays one replacement only.
-# The same for uploads (`slow_upload`): a connection that is slow from its start is replaced and the blob is sent
-# again, and a relay that reads every upload slowly costs one replacement, after which the verdict is remembered.
-# Job `log_sync_relay_timeout` proves the node RelayClient's ~30s
-# request timeout against a hung TCP peer. Job `relay_probe` then runs the same binary against the Exemem DEV relay,
-# with the same scope and the same relay URL as job `deployed_relay` (below): output `deployed` of job `scope`, and
-# the `exemem_relay_url` input, else the variable EXEMEM_RELAY_URL, else environments.dev.exemem_api. No credentials.
-# The Exemem run sets LASTDB_RELAY_PROBE_LIMIT_SECONDS=240, a hang limit. The 60 s default stays the
-# reference_relay perf SLO: shared DEV congestion must not fail a probe whose functional checks passed.
-# Both runs set LASTDB_RELAY_PROBE_STREAMS=true (proves log/streams). ExeMem uses a 1 MiB serial transfer and
-# deletes the blobs it uploaded with blob/drop, also after a failed step, and reads back that they are gone (blob/list empty,
-# blob/get 404, presigned object GET refused); the job summary prints the result, and a failed cleanup fails the step. Its log entries
-# (a few KB) stay. The reference_relay runs set LASTDB_RELAY_PROBE_CLEANUP=false: their data dir is temporary.
-# Job `deployed_relay` runs the personal database proof (`personal_database_proof.py --relay-url`) against the
-# Exemem DEV relay. Each run
-# makes a fresh identity (a new seed, offline), so it writes to a personal database of its own. The relay bills the
-# account that the signing node key derives: no account, API key or secret is used. The daily cloud recovery workflow
-# explicitly enables the live DEV checks on main, either on its schedule or when dispatched. PRs and pushes to main
-# use the reference relay for their scoped proofs. The relay URL is the
-# `exemem_relay_url` input, else the variable EXEMEM_RELAY_URL, else environments.dev.exemem_api. After each
-# snapshot the node drops what the relay no longer needs (`log/trim`, `blob/drop`), so a run leaves its newest
-# snapshot, the entries after it and the files they name on the relay: the job summary says how much.
-# Job `shared_deployed` runs the shared database proof (`shared_database_proof.py`, the same script as job
-# `shared_nodes`) against the same Exemem DEV relay, in the same scope and with the same relay URL as job
-# `deployed_relay`. Each node makes a fresh identity. The relay's disk cannot be read, so it runs without
-# --relay-data: the sealed check reads every entry and stored file through the relay's routes. Its last step
-# snapshots and sweeps both databases of the run, and checks that the relay holds exactly the newest snapshot of
-# each, the entries after it and the files they name: the cleanup of the personal proof.
-# Job `upgrade` takes the newest published nightly build that is not the commit under test, makes a connected home with it
-# (records, a snapshot, a tail), and continues that same home on the build under test (`upgrade_proof.py`).
-# Job `blob_stream` puts and gets a 512 MiB generated file through a reference_relay
-# process, compares digests, and fails if that process's peak memory (VmHWM) is over 128 MiB.
-#
-# exemem-infra deploy.yml (prove_dev_relay.py, LASTDB_RELAY_PROBE_BIN): check out
-# EdgeVector/lastdb at the lastdb-build commit, run
-#   cargo build --locked -p relay_probe --bin relay_probe --release
-# then export LASTDB_RELAY_PROBE_BIN=$PWD/target/release/relay_probe and
-# RELAY_URL=<relay origin>. Its last stdout line is JSON with upload_seconds and
-# restore_seconds (see relay_probe/README.md).
-#
-# Job `log-sync-proofs-complete` is the merge gate (ruleset `log-sync-proofs-required` on main). It
-# reports on every pull request: it passes when every proof in scope passed, and when the pull request changes no
-# file of the proofs (then no proof runs). The files in scope are one list, in job `scope`. The workflow has no
-# `paths` filter because a required check that never reports blocks the pull request for good.
+# Full recovery, grant-renewal, large-transfer and fault matrices use reference_relay.
+# Pull requests and pushes never call a deployed relay. The daily workflow enables one
+# small, owned-scope DEV journey: publish a snapshot, add a receiver after the sweep,
+# verify its snapshot plus tail and one accepted proposal, then snapshot, sweep and verify cleanup.
+
+# log-sync-proofs-complete is the merge gate. Every CI proof uses generated data and
+# real LastDB nodes; the reference relay keeps all synthetic volume and injected faults local.
 on:
   pull_request:
   push:
@@ -72,11 +16,11 @@ on:
   workflow_call:
     inputs:
       run_deployed_relay:
-        description: "Enable the live DEV checks for the daily cloud recovery workflow"
+        description: "Enable the single bounded DEV recovery and sharing journey on the daily workflow"
         type: boolean
         default: false
       exemem_relay_url:
-        description: "Run the deployed-relay proofs against this relay origin (no credentials)"
+        description: "Optional DEV relay origin for the bounded daily journey (no credentials)"
         required: false
         type: string
         default: ""
@@ -116,7 +60,7 @@ jobs:
           workflow_path="${WORKFLOW_REF#"$GITHUB_REPOSITORY/"}"
           workflow_path="${workflow_path%@*}"
           # The source files the proofs depend on. Workflow self-changes are selected below.
-          proofs='^(Cargo\.(toml|lock)|\.cargo/config\.toml|rust-toolchain\.toml)$|^(scripts/dev/|lastdb_app_client/|lastdb_app_sdk/|scripts/operations/app_client_proof\.py$|scripts/operations/app_dependencies_install[^/]*\.py$|scripts/operations/ts_sdk_proof\.(py|mjs)$|docs/develop-app\.md$|scripts/operations/dev_(org|session)_[a-z]*\.py$|contracts/|relay_transfer/|reference_relay/|relay_probe/|shared_record/|app_identity_crypto/|cloud_backup_protocol/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops)\.py$|scripts/release/(stable_place|node_updater_host|node_updater_cleanup)\.py$|schema_service/crates/schema_types/|lastdb_node/src/exec\.rs$|lastdb_node/src/exec/(backup_routes|reply|wire|schema_routes|key_states|alternate_index_route|app_data|app_bindings|mutation|uds_server|calling_app|prepare_stop_routes|schema_declare/[^/]*)\.rs$|lastdb_node/src/exec/query/|fold_db/crates/core/src/fold_db_core/(mod\.rs$|key_fill\.rs$|file_paths\.rs$|query/)|lastdb_node/src/exec/app_api/|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/observability/|fold_db/crates/core/Cargo\.toml$|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup|storage/disk_cleanup)/|fold_db/crates/core/src/(db_operations/mod|db_operations/schema_store|db_operations/record_store|storage/mod|storage/format|storage/local_file_ref|storage/error)(\.rs$|/)|fold_db/crates/core/src/(access|crypto|lib|platform|resident)\.rs$|lastdb_node/(Cargo\.toml|build\.rs|environments\.json)$|lastdb_node/src/log_sync/|lastdb_node/src/database_author/|lastdb_node/src/lastdb_uds/|lastdb_node/src/(lib|version|main|shutdown|soft_restart|prepare_stop|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|jobs|offline_home|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned|write_status)\.rs$|lastdb_node/src/bin/lastdb\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds|dev|app_run|uds_client|v1_records|record_get_cmds|mutate_cmds|status_lines|ops_cmds|alternate_index_cmd)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/bin/lastdb/upgrade/|lastdb_node/src/exec/admin_routes\.rs$|lastdb_node/src/bin/lastdb/(app_cmds(\.rs$|/(interface_publish|dev_install|publish_preview|publish_links|catalog_candidates|dependency_[^/]*|lifecycle|install_command|install_policy|withdraw|advisor/new_app)\.rs$)|app_registry_index/))'
+          proofs='^(Cargo\.(toml|lock)|\.cargo/config\.toml|rust-toolchain\.toml)$|^(scripts/dev/|lastdb_app_client/|lastdb_app_sdk/|scripts/operations/app_client_proof\.py$|scripts/operations/app_dependencies_install[^/]*\.py$|scripts/operations/ts_sdk_proof\.(py|mjs)$|docs/develop-app\.md$|scripts/operations/dev_(org|session)_[a-z]*\.py$|contracts/|relay_transfer/|reference_relay/|relay_probe/|shared_record/|app_identity_crypto/|cloud_backup_protocol/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|daily_dev_recovery_sharing|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops)\.py$|scripts/release/(stable_place|node_updater_host|node_updater_cleanup)\.py$|schema_service/crates/schema_types/|lastdb_node/src/exec\.rs$|lastdb_node/src/exec/(backup_routes|reply|wire|schema_routes|key_states|alternate_index_route|app_data|app_bindings|mutation|uds_server|calling_app|prepare_stop_routes|schema_declare/[^/]*)\.rs$|lastdb_node/src/exec/query/|fold_db/crates/core/src/fold_db_core/(mod\.rs$|key_fill\.rs$|file_paths\.rs$|query/)|lastdb_node/src/exec/app_api/|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/observability/|fold_db/crates/core/Cargo\.toml$|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup|storage/disk_cleanup)/|fold_db/crates/core/src/(db_operations/mod|db_operations/schema_store|db_operations/record_store|storage/mod|storage/format|storage/local_file_ref|storage/error)(\.rs$|/)|fold_db/crates/core/src/(access|crypto|lib|platform|resident)\.rs$|lastdb_node/(Cargo\.toml|build\.rs|environments\.json)$|lastdb_node/src/log_sync/|lastdb_node/src/database_author/|lastdb_node/src/lastdb_uds/|lastdb_node/src/(lib|version|main|shutdown|soft_restart|prepare_stop|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|jobs|offline_home|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned|write_status)\.rs$|lastdb_node/src/bin/lastdb\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cloud_cmds|snapshot_line|usage_line|share_cmds|dev|app_run|uds_client|v1_records|record_get_cmds|mutate_cmds|status_lines|ops_cmds|alternate_index_cmd)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/bin/lastdb/upgrade/|lastdb_node/src/exec/admin_routes\.rs$|lastdb_node/src/bin/lastdb/(app_cmds(\.rs$|/(interface_publish|dev_install|publish_preview|publish_links|catalog_candidates|dependency_[^/]*|lifecycle|install_command|install_policy|withdraw|advisor/new_app)\.rs$)|app_registry_index/))'
           # Dispatch and the daily call run the reference proofs without a path filter.
           run=true
           base=""
@@ -147,15 +91,13 @@ jobs:
           echo "proofs run: $run; deployed relay proof runs: $deployed (event $EVENT)" >> "$GITHUB_STEP_SUMMARY"
 
   relay_probe:
-    name: relay probe (reference_relay, Exemem DEV relay)
+    name: relay probe (reference_relay)
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: "2"
-      EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
-      DEPLOYED: ${{ needs.scope.outputs.deployed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -202,26 +144,6 @@ jobs:
             --expect-line 'route=blob/put status=403$' \
             --expect-line 'route=log/read status=403$' \
             --expect-line 'route=log/read status=200 entries=[0-9]+$'
-      - name: Run relay_probe against the Exemem DEV relay
-        if: ${{ needs.scope.outputs.deployed == 'true' }}
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/relay-probe"
-          mkdir -p "$OUT"
-          url="${EXEMEM_RELAY_INPUT:-}"
-          if [[ -z "$url" ]]; then
-            url="$(jq -er '.environments.dev.exemem_api' lastdb_node/environments.json)"
-          fi
-          echo "EXEMEM_RELAY_URL=${url%/}" >> "$GITHUB_ENV"
-          export RELAY_URL="${url%/}"
-          export LASTDB_RELAY_PROBE_STREAMS=true
-          export LASTDB_RELAY_PROBE_TOTAL_BYTES=1048576
-          export LASTDB_RELAY_PROBE_CONCURRENCY=1
-          # Hang limit. The 60s default is the reference_relay perf SLO and stays on that step.
-          export LASTDB_RELAY_PROBE_LIMIT_SECONDS=240
-          ./target/release/relay_probe | tee "$OUT/exemem.stdout"
-          python3 scripts/relay_proofs/check_relay_probe.py "$OUT/exemem.stdout" exemem --expect-streams \
-            --expect-cleanup
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -237,19 +159,8 @@ jobs:
           {
             echo "## Relay probe"
             echo "Source: $GITHUB_SHA"
-            echo "Binary: relay_probe (LASTDB_RELAY_PROBE_BIN). Raw signed entries built with the node's wire code; no model of a database. Steps: signed append and read-back, a grant that ends (403 after), member roles (403), never-granted append/read (403), a grant with a changed signature or no until_ms (400), a grant with renew_until_ms (stored), forged entries refused by the node's evaluate, blob upload and download through relay_transfer (300 MiB against the reference relay, 1 MiB against ExeMem DEV) (the node's uploader and downloader), a Range request on a presigned GET (206), log/streams (steps streams_*), and on the reference relay the shared trim and the slow download and slow upload steps (a slow connection is replaced; a download continues at its offset, an upload is sent again). No credentials."
-            if [[ "${DEPLOYED}" != true ]]; then
-              echo "Exemem relay: skipped. Live DEV checks are enabled by Daily cloud recovery check on main."
-            else
-              echo "Exemem relay: ${EXEMEM_RELAY_URL:-not chosen (the step failed before it chose a relay)}"
-            fi
-            if [[ -f "${RUNNER_TEMP}/relay-probe/exemem.stdout" ]]; then
-              echo
-              echo "### Exemem DEV relay cleanup"
-              python3 scripts/relay_proofs/check_relay_probe.py "${RUNNER_TEMP}/relay-probe/exemem.stdout" exemem \
-                --expect-cleanup | sed -n 's/^cleanup: //p; s/^  - /- /p' || true
-            fi
-            for f in reference exemem; do
+            echo "Binary: relay_probe (LASTDB_RELAY_PROBE_BIN). Raw signed entries built with the node wire code; no database model. The reference relay covers signed append/read-back, grant and role refusals, malformed and expired grants, forged entries, 300 MiB transfers, Range, shared trim, and slow download/upload."
+            for f in reference; do
               if [[ -f "${RUNNER_TEMP}/relay-probe/$f.stdout" ]]; then
                 echo
                 echo "### $f upload and download per blob"
@@ -402,6 +313,12 @@ jobs:
             --relay-url "http://${ADDR}" --revision "$GITHUB_SHA" \
             --relay-data "$OUT/relay-data" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+          mkdir -p "$OUT/daily-recovery-sharing"
+          python3 scripts/operations/daily_dev_recovery_sharing.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --relay-url "http://${ADDR}" --revision "$GITHUB_SHA" \
+            --output "$OUT/daily-recovery-sharing" \
+            --metrics-prefix "$RUNNER_TEMP/relay-http-metrics-reference"
       - name: Grant renewal, role change, and member removal on real nodes (reference_relay)
         run: |
           set -euo pipefail
@@ -429,6 +346,7 @@ jobs:
             ${{ runner.temp }}/shared-nodes/proof.log
             ${{ runner.temp }}/shared-nodes/relay.stderr
             ${{ runner.temp }}/shared-nodes/nodes/summary.json
+            ${{ runner.temp }}/shared-nodes/daily-recovery-sharing/summary.json
             ${{ runner.temp }}/shared-nodes/nodes/*/node.log
             ${{ runner.temp }}/shared-nodes/org.log
             ${{ runner.temp }}/shared-nodes/org-nodes/*/node.log
@@ -448,6 +366,12 @@ jobs:
             if [[ -f "${RUNNER_TEMP}/shared-nodes/nodes/summary.json" ]]; then
               echo '```json'
               cat "${RUNNER_TEMP}/shared-nodes/nodes/summary.json"
+              echo '```'
+            fi
+            if [[ -f "${RUNNER_TEMP}/shared-nodes/daily-recovery-sharing/summary.json" ]]; then
+              echo "### Bounded snapshot/tail recovery and sharing (reference_relay)"
+              echo '```json'
+              cat "${RUNNER_TEMP}/shared-nodes/daily-recovery-sharing/summary.json"
               echo '```'
             fi
             if [[ -f "${RUNNER_TEMP}/shared-nodes/grant-renewal/nodes/summary.json" ]]; then
@@ -748,12 +672,12 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  deployed_relay:
-    name: personal database on the Exemem DEV relay
+  daily_dev_recovery_sharing:
+    name: bounded daily recovery and sharing in DEV
     needs: scope
     if: ${{ needs.scope.outputs.deployed == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 25
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -767,166 +691,43 @@ jobs:
         with:
           shared-key: log-sync-shared-nodes
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build lastdbd and lastdb
-        run: |
-          set -euo pipefail
-          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-          cargo build --locked -p reference_relay --bin entry_audit
-      - name: Choose the relay
+      - name: Build LastDB nodes
+        run: cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+      - name: Choose the deployed DEV relay
         run: |
           set -euo pipefail
           url="${EXEMEM_RELAY_INPUT:-}"
-          if [[ -z "$url" ]]; then
-            url="$(jq -er '.environments.dev.exemem_api' lastdb_node/environments.json)"
-          fi
+          if [[ -z "$url" ]]; then url="$(jq -er '.environments.dev.exemem_api' lastdb_node/environments.json)"; fi
           echo "RELAY_URL=${url%/}" >> "$GITHUB_ENV"
-      - name: Personal database on the DEV relay, a fresh identity
+      - name: Snapshot catch-up, shared proposal and bounded cleanup
         run: |
           set -euo pipefail
-          OUT="${RUNNER_TEMP}/deployed-personal"
+          OUT="${RUNNER_TEMP}/daily-dev-recovery-sharing"
           mkdir -p "$OUT"
-          python3 scripts/operations/personal_database_proof.py \
+          python3 scripts/operations/daily_dev_recovery_sharing.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --relay-url "$RELAY_URL" --entry-audit "$PWD/target/debug/entry_audit" --revision "$GITHUB_SHA" \
-            --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: log-sync-deployed-relay-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/deployed-personal/proof.log
-            ${{ runner.temp }}/deployed-personal/nodes/summary.json
-            ${{ runner.temp }}/deployed-personal/nodes/summary.md
-            ${{ runner.temp }}/deployed-personal/nodes/*/node.log
-            ${{ runner.temp }}/deployed-personal/nodes/*/shutdown.json
-            ${{ runner.temp }}/deployed-personal/nodes/*/cleanup.json
-          retention-days: 7
-          if-no-files-found: warn
-
-  shared_deployed:
-    name: shared database on the Exemem DEV relay
-    needs: scope
-    if: ${{ needs.scope.outputs.deployed == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
-      EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: log-sync-shared-nodes
-          save-if: false
-      - name: Build lastdbd and lastdb
-        run: |
-          set -euo pipefail
-          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: Choose the relay
-        run: |
-          set -euo pipefail
-          url="${EXEMEM_RELAY_INPUT:-}"
-          if [[ -z "$url" ]]; then
-            url="$(jq -er '.environments.dev.exemem_api' lastdb_node/environments.json)"
-          fi
-          echo "RELAY_URL=${url%/}" >> "$GITHUB_ENV"
-      - name: Publisher, two writers and a reader on real nodes, fresh identities, then the cleanup
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/shared-deployed"
-          mkdir -p "$OUT"
-          python3 scripts/operations/shared_database_proof.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --relay-url "$RELAY_URL" --revision "$GITHUB_SHA" \
-            --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: log-sync-shared-deployed-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/shared-deployed/proof.log
-            ${{ runner.temp }}/shared-deployed/nodes/summary.json
-            ${{ runner.temp }}/shared-deployed/nodes/*/node.log
-          retention-days: 7
-          if-no-files-found: warn
-      - name: Publish summary
+            --relay-url "$RELAY_URL" --revision "$GITHUB_SHA" --output "$OUT" \
+            --metrics-prefix "$RUNNER_TEMP/relay-http-metrics"
+      - name: Publish the bounded DEV result and request totals
         if: always()
         run: |
           {
-            echo "## Shared database on the Exemem DEV relay"
+            echo "## Bounded daily recovery and sharing in DEV"
             echo "Source: $GITHUB_SHA"
             echo "Relay: ${RELAY_URL:-not chosen (the step failed before it chose a relay)}"
-            echo "Publisher, writers A and B, reader C, two more publisher devices and member D: real lastdbd nodes with fresh identities. Proposals, sealed entries and files read through the relay routes, the owner's snapshot and sweep with restores, then a last snapshot and sweep of both databases that leaves the relay exactly the newest snapshot of each."
-            if [[ -f "${RUNNER_TEMP}/shared-deployed/nodes/summary.json" ]]; then
+            if [[ -f "${RUNNER_TEMP}/daily-dev-recovery-sharing/summary.json" ]]; then
               echo '```json'
-              cat "${RUNNER_TEMP}/shared-deployed/nodes/summary.json"
+              cat "${RUNNER_TEMP}/daily-dev-recovery-sharing/summary.json"
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
-  grant_renewal:
-    name: grant renewal on real nodes (Exemem DEV relay)
-    needs: scope
-    if: ${{ needs.scope.outputs.deployed == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
-      EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: log-sync-shared-nodes
-          save-if: false
-      - name: Build lastdbd and lastdb
-        run: |
-          set -euo pipefail
-          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: A 60 s grant period renewed twice, a role change from the next period, and removing the member
-        run: |
-          set -euo pipefail
-          url="${EXEMEM_RELAY_INPUT:-}"
-          if [[ -z "$url" ]]; then
-            url="$(jq -er '.environments.dev.exemem_api' lastdb_node/environments.json)"
-          fi
-          OUT="${RUNNER_TEMP}/grant-renewal"
-          mkdir -p "$OUT"
-          python3 scripts/operations/grant_renewal_proof.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --relay-url "${url%/}" --revision "$GITHUB_SHA" --period-ms 60000 \
-            --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: log-sync-grant-renewal-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/grant-renewal/proof.log
-            ${{ runner.temp }}/grant-renewal/nodes/summary.json
-            ${{ runner.temp }}/grant-renewal/nodes/*/node.log
+          name: daily-dev-recovery-sharing-${{ github.sha }}
+          path: ${{ runner.temp }}/daily-dev-recovery-sharing/summary.json
           retention-days: 7
           if-no-files-found: warn
-      - name: Publish summary
-        if: always()
-        run: |
-          {
-            echo "## Grant renewal on real nodes (Exemem DEV relay)"
-            echo "Source: $GITHUB_SHA"
-            echo "A 60 s grant period: two automatic renewals, a role change from the next period, and removing the member."
-            if [[ -f "${RUNNER_TEMP}/grant-renewal/nodes/summary.json" ]]; then
-              echo '```json'
-              cat "${RUNNER_TEMP}/grant-renewal/nodes/summary.json"
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
 
   log_sync_relay_timeout:
     name: log_sync relay timeout on hung peer
@@ -1054,11 +855,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.3.10'
-      - name: A node on the ExeMem DEV relay (lastdb dev up --env dev)
-        if: ${{ needs.scope.outputs.deployed == 'true' }}
-        run: |
-          set -euo pipefail
-          python3 scripts/operations/dev_org_session.py dev "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the CLI with the ephemeral local catalog key pinned
         id: local_catalog_build
         run: |
@@ -1113,7 +909,7 @@ jobs:
   complete:
     # The merge gate. Ruleset `log-sync-proofs-required` on main requires a check of this name.
     name: log-sync-proofs-complete
-    needs: [scope, relay_probe, blob_stream, shared_nodes, alternate_keys, app_client, personal_nodes, existing_home, upgrade, deployed_relay, shared_deployed, grant_renewal, log_sync_relay_timeout, macos_service, dev_session]
+    needs: [scope, relay_probe, blob_stream, shared_nodes, alternate_keys, app_client, personal_nodes, existing_home, upgrade, daily_dev_recovery_sharing, log_sync_relay_timeout, macos_service, dev_session]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1130,6 +926,8 @@ jobs:
             | (.scope.outputs.deployed == "true") as $deployed
             | .scope.result == "success"
               and (del(.scope) | to_entries | all(
-                .value.result == (if $run and ((.key | IN("deployed_relay", "shared_deployed", "grant_renewal") | not) or $deployed) then "success" else "skipped" end)))
+                .value.result == (if $run and .key != "daily_dev_recovery_sharing" then "success"
+                                  elif $deployed and .key == "daily_dev_recovery_sharing" then "success"
+                                  else "skipped" end)))
           ' <<< "$NEEDS" > /dev/null || { echo "::error::A proof in scope did not pass, or the scope job failed."; exit 1; }
           echo "Every proof in scope passed." >> "$GITHUB_STEP_SUMMARY"
