@@ -1,11 +1,110 @@
 //! Reconcile merged schema fields, marks, metadata, and purpose against a rising
 //! schema replay fence so stream arrival order never leaves pre-fence fields behind.
 
-use super::superset::{active_key, field_set, non_empty};
+use super::superset::{active_key, check_immutable_core, field_set, non_empty};
 use crate::schema::types::{FieldValueType, Schema, SchemaError};
 use crate::storage::format::metadata::{ReplayStamp, SchemaReplayFieldWinners};
 use schema_types::field_keys::{FieldKey, MAX_KEYS};
 use std::collections::{BTreeSet, HashSet};
+
+/// When `incoming` (at `incoming_stamp < stored_winner`) conflicts only with
+/// contributions inherited from declarations strictly older than
+/// `incoming_stamp`, prune those older contributions at the highest conflicting
+/// stamp `fence`, merge `incoming` into the pruned schema, and return
+/// `Some((merged, winners, fence))`.
+///
+/// Returns `Ok(None)` when `incoming` conflicts with the immutable core or with
+/// any field, concrete type, description, or key profile stamped at or above
+/// `incoming_stamp`.
+pub(crate) fn resolve_fenced_merge(
+    stored: &Schema,
+    incoming: &Schema,
+    stored_winner: Option<&ReplayStamp>,
+    stored_fields: &SchemaReplayFieldWinners,
+    incoming_stamp: &ReplayStamp,
+) -> Result<Option<(Schema, SchemaReplayFieldWinners, ReplayStamp)>, SchemaError> {
+    if stored_winner.is_none_or(|winner| winner <= incoming_stamp) {
+        return Ok(None);
+    }
+    if check_immutable_core(stored, incoming).is_err() {
+        return Ok(None);
+    }
+    let Some(fence) = conflicting_inherited_fence(
+        stored,
+        incoming,
+        stored_winner,
+        stored_fields,
+        incoming_stamp,
+    ) else {
+        return Ok(None);
+    };
+    let Some((pruned, pruned_fields)) =
+        prune_fenced_schema(stored, stored_winner, stored_fields, &fence)?
+    else {
+        return Ok(None);
+    };
+    let Some((merged, merged_fields)) = super::replay_merge::merge_replay_schemas(
+        &pruned,
+        incoming,
+        stored_winner,
+        &pruned_fields,
+        incoming_stamp,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((merged, merged_fields, fence)))
+}
+
+fn conflicting_inherited_fence(
+    stored: &Schema,
+    incoming: &Schema,
+    stored_winner: Option<&ReplayStamp>,
+    stored_fields: &SchemaReplayFieldWinners,
+    incoming_stamp: &ReplayStamp,
+) -> Option<ReplayStamp> {
+    let sf = field_set(stored);
+    let inf = field_set(incoming);
+    let mut max_conflict: Option<ReplayStamp> = None;
+    for &field in sf.intersection(&inf) {
+        let meta = stored_fields.meta.get(field);
+        let fallback = stored_fields.stamp_of(field, stored_winner);
+        let lt = stored.get_field_type(field);
+        let rt = incoming.get_field_type(field);
+        if lt != rt && *lt != FieldValueType::Any && *rt != FieldValueType::Any {
+            let st = meta.and_then(|m| m.field_type.as_ref()).or(fallback)?;
+            if st >= incoming_stamp {
+                return None;
+            }
+            bump_max(&mut max_conflict, st);
+        }
+        let ld = non_empty(stored.field_descriptions.get(field));
+        let rd = non_empty(incoming.field_descriptions.get(field));
+        if ld.is_some() && rd.is_some() && ld != rd {
+            let st = meta.and_then(|m| m.description.as_ref()).or(fallback)?;
+            if st >= incoming_stamp {
+                return None;
+            }
+            bump_max(&mut max_conflict, st);
+        }
+        if let (Some(sk), Some(ik)) = (active_key(stored, field), active_key(incoming, field)) {
+            if sk.range_profile().ok() != ik.range_profile().ok() {
+                let st = fallback?;
+                if st >= incoming_stamp {
+                    return None;
+                }
+                bump_max(&mut max_conflict, st);
+            }
+        }
+    }
+    max_conflict
+}
+
+fn bump_max(slot: &mut Option<ReplayStamp>, stamp: &ReplayStamp) {
+    if slot.as_ref().is_none_or(|cur| stamp > cur) {
+        *slot = Some(stamp.clone());
+    }
+}
 
 /// Remove fields, marks, inherited field types/descriptions, optional field
 /// metadata, and `purpose_statement` whose winning provenance stamp is at or

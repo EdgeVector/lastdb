@@ -3,7 +3,7 @@
 use super::{require_explicit_record_keys, Schema, SchemaCore, SchemaError, SchemaState};
 use crate::db_operations::schema_store::{
     is_compatible_schema_update, merge_replay_schemas, prune_fenced_schema,
-    replay_field_winners_for, SchemaDrop,
+    replay_field_winners_for, resolve_fenced_merge, SchemaDrop,
 };
 use crate::db_operations::AlternateIndexReport;
 use crate::storage::disk_pack::transaction;
@@ -96,6 +96,29 @@ impl SchemaCore {
         stored.ensure_field_hashes();
         incoming.ensure_field_hashes();
         merge_replay_schemas(
+            &stored,
+            &incoming,
+            stored_winner,
+            stored_fields,
+            incoming_stamp,
+        )
+    }
+
+    /// Resolve a conflict between `stored` and `incoming` (`incoming_stamp < stored_winner`)
+    /// when every conflicting field, type, description, or key profile in `stored`
+    /// came from declarations strictly older than `incoming_stamp`.
+    pub fn resolve_fenced_merge(
+        stored: &Schema,
+        incoming: &Schema,
+        stored_winner: Option<&ReplayStamp>,
+        stored_fields: &SchemaReplayFieldWinners,
+        incoming_stamp: &ReplayStamp,
+    ) -> Result<Option<(Schema, SchemaReplayFieldWinners, ReplayStamp)>, SchemaError> {
+        let mut stored = stored.clone();
+        let mut incoming = incoming.clone();
+        stored.ensure_field_hashes();
+        incoming.ensure_field_hashes();
+        resolve_fenced_merge(
             &stored,
             &incoming,
             stored_winner,

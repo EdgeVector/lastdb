@@ -7,21 +7,29 @@
 //! to the newest stamp and replace the losing schema's rows idempotently so no
 //! conflict can stall the stream checkpoint.
 
+mod drop_ops;
+
 use fold_db::fold_db_core::mutation_manager::{
     ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
 };
 use fold_db::schema::types::{Schema, SchemaError};
 use fold_db::schema::SchemaCore;
 use mutation_log::EntryHeader;
-use sha2::{Digest, Sha256};
 
 use super::apply::{failed, stamp_of, ApplyOutcome};
 use super::body::SchemaChange;
 use super::Ctx;
+use drop_ops::{drop_schema, reconcile_fenced_fields, schema_receipt, zero_fence_stamp};
 
 enum SchemaPlan {
     NoOp,
     FenceLoser {
+        winner: ReplayStamp,
+        loser: ReplayStamp,
+    },
+    ReconcileLoad {
+        schema: Box<Schema>,
+        field_winners: SchemaReplayFieldWinners,
         winner: ReplayStamp,
         loser: ReplayStamp,
     },
@@ -115,7 +123,7 @@ async fn put_schema(
                     .await
                     .map_err(fail)?;
             }
-            SchemaPlan::FenceLoser { winner, .. } => {
+            SchemaPlan::FenceLoser { winner, .. } | SchemaPlan::ReconcileLoad { winner, .. } => {
                 ctx.store
                     .mutation_manager()
                     .reconcile_replay_schema_floor(&name, winner)
@@ -223,10 +231,27 @@ async fn classify_in_scope(
             );
         }
         return Ok(match stored_winner {
-            Some(winner) => SchemaPlan::FenceLoser {
-                winner,
-                loser: stamp.clone(),
-            },
+            Some(winner) => {
+                if let Some((merged, field_winners, loser)) = SchemaCore::resolve_fenced_merge(
+                    &stored,
+                    definition,
+                    held.as_ref(),
+                    &stored_fields,
+                    stamp,
+                )? {
+                    SchemaPlan::ReconcileLoad {
+                        schema: Box::new(merged),
+                        field_winners,
+                        winner,
+                        loser,
+                    }
+                } else {
+                    SchemaPlan::FenceLoser {
+                        winner,
+                        loser: stamp.clone(),
+                    }
+                }
+            }
             None => SchemaPlan::ReplaceIncompatible { loser: held },
         });
     }
@@ -278,6 +303,28 @@ async fn commit_put(
             reconcile_fenced_fields(ctx, name).await?;
             Ok(())
         }
+        SchemaPlan::ReconcileLoad {
+            schema,
+            field_winners,
+            winner,
+            loser,
+        } => {
+            if reconciled_floor != Some(&winner) {
+                return Err(SchemaError::Blocked(
+                    "schema winner changed during replay; retrying floor reconciliation".into(),
+                ));
+            }
+            manager.accept_replay_schema_fence(name, &loser).await?;
+            manager.accept_replay_drop_schema(name, &winner).await?;
+            ctx.store
+                .schema_manager()
+                .replace_reconciled_schema(*schema)
+                .await?;
+            manager
+                .stage_replay_schema_field_winners(name, &field_winners)
+                .await?;
+            Ok(())
+        }
         SchemaPlan::Load {
             schema,
             field_winners,
@@ -304,91 +351,4 @@ async fn commit_put(
             "schema changed incompatibly during replay; retrying replacement".into(),
         )),
     }
-}
-
-/// A schema drop is a paged removal in several transactions, so the head row
-/// cannot join it. The removal keeps a receipt that makes it run once, and the
-/// head row follows it. A crash between the two repeats the removal as a no-op.
-async fn drop_schema(
-    ctx: &Ctx<'_>,
-    stream: &str,
-    next: &ReplayStreamHead,
-    header: &EntryHeader,
-    name: &str,
-) -> Result<(), String> {
-    let manager = ctx.store.mutation_manager();
-    let stamp = stamp_of(header);
-    let (id, digest) = schema_receipt(disk_format::crypto::REPLAY_SCHEMA_DROP_DOMAIN, header, next);
-    let done = async {
-        ctx.store
-            .schema_manager()
-            .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
-            .await?;
-        manager
-            .write_replay_at_head(stream, next, async {
-                manager
-                    .observe_replay_time(super::apply::observed_stamp_order(ctx, &stamp))
-                    .await?;
-                manager.accept_replay_schema_fence(name, &stamp).await?;
-                manager.accept_replay_drop_schema(name, &stamp).await?;
-                manager.accept_replay_schema(name, &stamp).await?;
-                reconcile_fenced_fields(ctx, name).await?;
-                Ok(())
-            })
-            .await
-            .map(|_| ())
-    };
-    done.await.map_err(|error| {
-        failed(
-            "a schema drop of another device could not be applied",
-            &error,
-        )
-    })
-}
-
-async fn reconcile_fenced_fields(ctx: &Ctx<'_>, name: &str) -> Result<(), SchemaError> {
-    let Some(stored) = ctx.store.schema_manager().resolve_schema(name).await? else {
-        return Ok(());
-    };
-    let manager = ctx.store.mutation_manager();
-    let Some(fence) = manager.replay_schema_fence(name).await? else {
-        return Ok(());
-    };
-    let held = manager.replay_schema_winner(name).await?;
-    let stored_fields = manager.replay_schema_field_winners(name).await?;
-    let Some((pruned, next_winners)) =
-        SchemaCore::prune_fenced_update(&stored, held.as_ref(), &stored_fields, &fence)?
-    else {
-        return Ok(());
-    };
-    ctx.store
-        .schema_manager()
-        .replace_reconciled_schema(pruned)
-        .await?;
-    manager
-        .stage_replay_schema_field_winners(name, &next_winners)
-        .await
-}
-
-fn zero_fence_stamp() -> ReplayStamp {
-    ReplayStamp {
-        ordering_ms: 0,
-        writer_key: String::new(),
-        writer_device: String::new(),
-        writer_seq: 0,
-    }
-}
-
-fn schema_receipt(
-    domain: &[u8],
-    header: &EntryHeader,
-    next: &ReplayStreamHead,
-) -> ([u8; 32], [u8; 32]) {
-    let mut identity = Sha256::new();
-    identity.update(domain);
-    identity.update(header.node_key.as_bytes());
-    identity.update(header.device_id.as_bytes());
-    identity.update(header.writer_seq.to_be_bytes());
-    let digest = Sha256::digest(next.hash.as_bytes());
-    (identity.finalize().into(), digest.into())
 }

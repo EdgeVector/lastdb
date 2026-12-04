@@ -23,7 +23,7 @@ pub mod superset;
 
 pub(crate) use replay::{is_compatible_schema_update, SchemaDrop};
 pub(crate) use replay_merge::{merge_replay_schemas, replay_field_winners_for};
-pub(crate) use replay_prune::prune_fenced_schema;
+pub(crate) use replay_prune::{prune_fenced_schema, resolve_fenced_merge};
 pub use retention_sweep::RetentionFloors;
 pub use superset::require_compatible_schema_update;
 
