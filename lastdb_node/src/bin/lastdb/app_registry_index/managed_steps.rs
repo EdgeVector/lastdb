@@ -41,7 +41,7 @@ pub(super) fn print_install_consent(
     Ok(())
 }
 
-/// Run `prepare`, `probe`, or `post_install`. `restricted` follows the listing:
+/// Run `prepare`, `probe`, `post_install`, or `uninstall`. `restricted` follows the listing:
 /// the app declares LastDB access. Timeouts, accepted exits, and errors stay
 /// as they are.
 ///

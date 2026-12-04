@@ -44,6 +44,11 @@ pub(super) struct InstallPlan {
     pub prepare: Vec<InstallStep>,
     #[serde(default)]
     pub post_install: Vec<InstallStep>,
+    /// Stops what `post_install` started. `lastdb app remove` runs the newest
+    /// installed version's list before it deletes anything; see `remove`. An empty
+    /// list is not serialized, so a plan without one keeps its consent hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uninstall: Vec<InstallStep>,
     pub probe: Vec<InstallStep>,
     pub links: Vec<InstallLink>,
     #[serde(default)]
@@ -118,6 +123,7 @@ impl InstallPlan {
             .prepare
             .iter()
             .chain(&plan.post_install)
+            .chain(&plan.uninstall)
             .chain(&plan.probe)
         {
             if s.argv.is_empty()
