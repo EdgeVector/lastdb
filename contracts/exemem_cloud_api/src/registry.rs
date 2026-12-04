@@ -312,8 +312,13 @@ pub struct SignedInterfaceListEnvelope {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct RankLinksDto {
     /// Legacy wire counter for deployed readers. Current producers always emit zero.
+    #[serde(default)]
     pub dependency: u64,
+    // Every counter defaults to zero, so a reader accepts a rank document from a
+    // producer that adds, drops or has not yet emitted a counter.
+    #[serde(default)]
     pub reader_writer: u64,
+    #[serde(default)]
     pub adoption: u64,
     /// Schema-owner opted-in indexer links. Historical signed ranks omit this counter.
     #[serde(default)]
