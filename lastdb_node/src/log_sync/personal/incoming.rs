@@ -165,9 +165,10 @@ pub(super) async fn receive(
         total.through = total.through.max(pass.through);
         total.tip = total.tip.max(pass.tip);
         total.streams = pass.streams;
-        // Another pass helps only when an entry waited, or a grant that this pass applied
-        // named a member whose streams were not listed.
-        if !pass.waited && member_streams::members(ctx).await? == listed.members {
+        // Another pass helps only when this pass made progress (applied an entry or learned a
+        // new member from a grant) and either an entry waited or new members need listing.
+        let new_members = member_streams::members(ctx).await? != listed.members;
+        if !new_members && (!pass.waited || pass.entries == 0) {
             break;
         }
     }
@@ -220,39 +221,33 @@ async fn apply_entry(
     Ok(true)
 }
 
-/// Open and apply a direct data entry.
-async fn apply_data(
+/// Open, parse, and validate a direct data entry's sealed payload. Returns `None` if the stream
+/// was frozen for an invalid payload.
+async fn open_direct_change(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
     cursor: &mut Cursor,
-    (header, data): (&EntryHeader, &DataBody),
-    next: &ReplayStreamHead,
-    rows: &[LogRow],
-) -> Result<DataStep, String> {
+    header: &EntryHeader,
+    data: &DataBody,
+) -> Result<Option<Change>, String> {
     let Some(plain) = ctx.sealer.open(header, &data.payload) else {
-        return freeze(ctx, cursor, "a payload does not open")
-            .await
-            .map(|()| DataStep::Stopped);
+        freeze(ctx, cursor, "a payload does not open").await?;
+        return Ok(None);
     };
     let Ok(accepted) = body::parse(&plain) else {
-        return freeze(ctx, cursor, "a payload is not an accepted write")
-            .await
-            .map(|()| DataStep::Stopped);
+        freeze(ctx, cursor, "a payload is not an accepted write").await?;
+        return Ok(None);
     };
     let Ok(mut change) = body::classify(&accepted) else {
-        return freeze(ctx, cursor, "a payload is not a valid change")
-            .await
-            .map(|()| DataStep::Stopped);
+        freeze(ctx, cursor, "a payload is not a valid change").await?;
+        return Ok(None);
     };
     if header.node_key != ctx.owner_key() && !matches!(&change, Change::Record(_)) {
-        return freeze(ctx, cursor, "a member may publish only record changes")
-            .await
-            .map(|()| DataStep::Stopped);
+        freeze(ctx, cursor, "a member may publish only record changes").await?;
+        return Ok(None);
     }
     if let Some(reason) = invalid_file_reason(data, &change) {
-        return freeze(ctx, cursor, reason)
-            .await
-            .map(|()| DataStep::Stopped);
+        freeze(ctx, cursor, reason).await?;
+        return Ok(None);
     }
     // An owner write that accepts a proposal names the proposer as the writer of
     // the record, as it does in the store of the owner device that signed it.
@@ -263,9 +258,36 @@ async fn apply_data(
             record.mutation.writer = Some(from.node_key.to_hex());
         }
     }
-    if apply::superseded(ctx, header, &change).await? {
-        apply::at_head(ctx, &cursor.name, next, header, rows).await?;
-        return Ok(DataStep::Applied);
+    Ok(Some(change))
+}
+
+/// Open and apply a direct data entry.
+async fn apply_data(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    cursor: &mut Cursor,
+    (header, data): (&EntryHeader, &DataBody),
+    next: &ReplayStreamHead,
+    rows: &[LogRow],
+) -> Result<DataStep, String> {
+    let Some(change) = open_direct_change(ctx, cursor, header, data).await? else {
+        return Ok(DataStep::Stopped);
+    };
+    match file::pre_fetch(ctx, header, &change).await? {
+        file::PreFetch::Proceed => {}
+        file::PreFetch::Skip => {
+            apply::at_head(ctx, &cursor.name, next, header, rows).await?;
+            return Ok(DataStep::Applied);
+        }
+        file::PreFetch::MissingSchema => {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                stream = %cursor.name,
+                seq = header.writer_seq,
+                "deferring member stream whose schema is not yet present locally"
+            );
+            return Ok(DataStep::Wait);
+        }
     }
     let blob = match file::fetch(ctx, client, cursor, header, data, &change).await? {
         file::FetchedFile::Ready(blob) => blob,

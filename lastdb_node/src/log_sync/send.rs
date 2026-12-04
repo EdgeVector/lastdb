@@ -175,15 +175,11 @@ async fn append_inline(
         match client.append_checked(database_id, entries).await {
             Ok(counts) => return expect_all(counts, entries.len()),
             Err(error) if tried < 2 && is_missing_entry_file(&error) => {
-                let retry_files = if fresh_files.is_empty() {
-                    repair_files
-                } else {
-                    fresh_files
-                };
-                if retry_files.is_empty() {
+                if fresh_files.is_empty() && repair_files.is_empty() {
                     return Err(error.message);
                 }
-                put_files(client, database_id, retry_files).await?;
+                put_files(client, database_id, fresh_files).await?;
+                put_files(client, database_id, repair_files).await?;
             }
             Err(error) => return Err(error.message),
         }

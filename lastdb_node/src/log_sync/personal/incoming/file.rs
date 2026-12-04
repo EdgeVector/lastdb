@@ -2,14 +2,99 @@
 
 use std::path::PathBuf;
 
+use fold_db::fold_db_core::mutation_manager::{ReplayAttachmentSlots, ReplayStamp};
+use fold_db::schema::types::{Mutation, SchemaError};
 use mutation_log::{DataBody, EntryHeader};
 use relay_protocol::{ErrorAnswer, ErrorCode};
 
+use super::super::apply;
 use super::super::body::{Change, RecordFile};
 use super::super::{files, Ctx};
 use super::Cursor;
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
+
+/// Pre-fetch disposition of a remote direct entry before downloading any record file blob.
+pub(super) enum PreFetch {
+    /// Proceed to fetch any record file blob and apply the entry.
+    Proceed,
+    /// Entry is superseded or targets a dropped schema; advance head without fetching the blob.
+    Skip,
+    /// Member record targets a schema not yet present locally; defer without fetching the blob.
+    MissingSchema,
+}
+
+/// Check whether a remote record entry is superseded, targets a dropped schema, or targets a
+/// missing schema BEFORE downloading a potentially 32 MiB blob or running decrypt/re-seal crypto.
+pub(super) async fn pre_fetch(
+    ctx: &Ctx<'_>,
+    header: &EntryHeader,
+    change: &Change,
+) -> Result<PreFetch, String> {
+    let Change::Record(record) = change else {
+        return Ok(PreFetch::Proceed);
+    };
+    let stamp = apply::stamp_of(header);
+    let slots = ReplayAttachmentSlots {
+        file: !matches!(record.file, RecordFile::Keep),
+        inline: record.inline.is_some(),
+    };
+    if matches!(record.file, RecordFile::Put(_))
+        && is_superseded(ctx, &record.mutation, &stamp, slots).await?
+    {
+        return Ok(PreFetch::Skip);
+    }
+    let schema = &record.mutation.schema_name;
+    ctx.store
+        .schema_manager()
+        .ensure_unblocked(schema)
+        .await
+        .map_err(|error| {
+            apply::failed("a record of another device could not be applied", &error)
+        })?;
+    if schema_present(ctx, schema).await? {
+        return Ok(PreFetch::Proceed);
+    }
+    // Schema is not installed. Check whether a newer drop removed it (which makes the record a
+    // no-op without downloading any blob); otherwise the schema is missing.
+    if is_superseded(ctx, &record.mutation, &stamp, slots).await? {
+        return Ok(PreFetch::Skip);
+    }
+    // Re-check in case a concurrent local declaration installed the schema while checking drops.
+    if schema_present(ctx, schema).await? {
+        return Ok(PreFetch::Proceed);
+    }
+    if header.node_key == ctx.owner_key() {
+        Err(apply::failed(
+            "a record of another device could not be applied",
+            &SchemaError::InvalidData(format!("Schema '{schema}' not found")),
+        ))
+    } else {
+        Ok(PreFetch::MissingSchema)
+    }
+}
+
+async fn is_superseded(
+    ctx: &Ctx<'_>,
+    mutation: &Mutation,
+    stamp: &ReplayStamp,
+    slots: ReplayAttachmentSlots,
+) -> Result<bool, String> {
+    ctx.store
+        .mutation_manager()
+        .is_replay_record_superseded(mutation, stamp, slots)
+        .await
+        .map_err(|error| apply::failed("a record of another device could not be checked", &error))
+}
+
+async fn schema_present(ctx: &Ctx<'_>, schema: &str) -> Result<bool, String> {
+    ctx.store
+        .schema_manager()
+        .resolve_schema(schema)
+        .await
+        .map(|found| found.is_some())
+        .map_err(|error| apply::failed("a record of another device could not be applied", &error))
+}
 
 /// Outcome of fetching the sealed blob for a remote record write.
 pub(super) enum FetchedFile {

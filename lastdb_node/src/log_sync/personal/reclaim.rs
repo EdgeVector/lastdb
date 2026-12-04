@@ -35,7 +35,7 @@ use super::snapshot_lane as lane;
 use super::snapshot_state::{RECLAIM, SNAPSHOT};
 use super::{cited, Ctx};
 use crate::host::cloud_sync::ReclaimStatus;
-use crate::log_sync::blob_transfer::{HeadAt, DROP_BATCH, DROP_HEADS};
+use crate::log_sync::blob_transfer::{HeadAt, DROP_BATCH};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 /// Passes of one sweep in one turn. A pass that dropped files is followed by one that lists
@@ -62,7 +62,7 @@ enum Pass {
     Again,
     Refused(u64),
     NotDue,
-    TooManyStreams(u64),
+    TooManyStreams(u64, usize),
     Incomplete { snapshot_seq: u64, files: usize },
 }
 
@@ -138,10 +138,8 @@ pub(super) async fn run(
             retry_or_stop(ctx, client, snapshot_seq, request.as_deref(), &reason);
             Ok(())
         }
-        Ok(Pass::TooManyStreams(snapshot_seq)) => {
-            let reason = format!(
-                "the relay lists more than {DROP_HEADS} streams of this database, and a sweep names every stream head"
-            );
+        Ok(Pass::TooManyStreams(snapshot_seq, limit)) => {
+            let reason = format!("the relay lists more than {limit} streams of this database, and a sweep names every stream head");
             stop(ctx, client, snapshot_seq, request.as_deref(), &reason);
             Ok(())
         }
@@ -288,9 +286,10 @@ async fn pass(
         settle_not_due(ctx, counter).await?;
         return Ok(Pass::NotDue);
     }
+    let limit = client.max_drop_heads();
     let heads = other_heads(ctx, &streams, fence_members);
-    if heads.len() > DROP_HEADS {
-        return Ok(Pass::TooManyStreams(head.writer_seq));
+    if heads.len() > limit {
+        return Ok(Pass::TooManyStreams(head.writer_seq, limit));
     }
     let listed = client.blob_list(&ctx.database_id).await?;
     counter.settle(&listed)?;

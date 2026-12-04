@@ -347,7 +347,9 @@ pub enum ProposalBase<W> {
 /// the proposal's order value; `winner` is the live record's winning write and
 /// its creator. A `submit` grant may create a record and change one it created.
 /// The expected state must be the one the owner's store holds. A `write` grant
-/// publishes directly and does not propose.
+/// publishes directly and does not sign new proposals, but an already-admitted
+/// proposal signed under `submit` remains eligible if the member was promoted
+/// to `write` with an overlapping window.
 #[must_use]
 pub fn proposal_may_write<W: PartialEq>(
     role: Option<Role>,
@@ -355,7 +357,7 @@ pub fn proposal_may_write<W: PartialEq>(
     expected: ProposalBase<W>,
     winner: Option<(W, NodeKey)>,
 ) -> bool {
-    if role != Some(Role::Submit) {
+    if !matches!(role, Some(Role::Submit | Role::Write)) {
         return false;
     }
     match (expected, winner) {

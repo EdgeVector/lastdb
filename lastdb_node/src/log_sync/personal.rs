@@ -53,6 +53,7 @@ mod permission;
 mod reclaim;
 mod reclaim_count;
 mod reclaim_state;
+mod reclaim_verify;
 mod reclaim_view;
 mod restore;
 mod shared_send;

@@ -28,6 +28,11 @@ pub(super) async fn write_status(
         Ok(target) => target,
         Err(error) => return render(Err(error), ctx),
     };
+    if let Some(Ok(database)) = host.databases.find(&target.id) {
+        if database.note_read() {
+            crate::log_sync::wake_for_read();
+        }
+    }
     match crate::log_sync::write_status(host, &target.id, &id).await {
         Ok(status) => json_ok(&lastdb_api::DatabasesStatusReply {
             ok: lastdb_api::tags::ConstTrue,

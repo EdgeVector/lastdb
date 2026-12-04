@@ -66,7 +66,9 @@ pub const PROTOCOL: &str = "1";
 /// Revision 6 exposes `SnapshotManifest` and `SnapshotFileEntry` in the generated OpenAPI document.
 /// Revision 7 retires birth-signed database policy: direct versus proposal writes follow grants
 /// only (`write` = direct on the member's stream, `submit` = proposal).
-pub const REVISION: u32 = 7;
+/// Revision 8 raises `blob.drop` `heads` from 32 to 1024, enforces `MAX_MEMBER_FUTURE_SKEW_MS`
+/// on member `data` entries, and exposes `x-relay-limits` in the generated OpenAPI document.
+pub const REVISION: u32 = 8;
 
 /// The revision as a relay announces it and the OpenAPI document names it:
 /// `<PROTOCOL>.<REVISION>`, for example `1.1`.
@@ -103,17 +105,21 @@ pub mod answer_headers {
 pub enum Feature {
     /// The publisher can list and fence stream positions by writer and device.
     WriterQualifiedStreams,
+    /// `blob.drop` accepts up to [`MAX_DROP_HEADS`] (1024) fenced stream heads instead of
+    /// [`LEGACY_MAX_DROP_HEADS`] (32).
+    ExpandedDropHeads,
 }
 
 impl Feature {
     /// Every feature, oldest first. A node reports each one for its relay.
-    pub const ALL: [Self; 1] = [Self::WriterQualifiedStreams];
+    pub const ALL: [Self; 2] = [Self::WriterQualifiedStreams, Self::ExpandedDropHeads];
 
     /// The revision that first serves the feature.
     #[must_use]
     pub const fn since(self) -> u32 {
         match self {
             Self::WriterQualifiedStreams => 3,
+            Self::ExpandedDropHeads => 8,
         }
     }
 
@@ -122,6 +128,7 @@ impl Feature {
     pub const fn name(self) -> &'static str {
         match self {
             Self::WriterQualifiedStreams => "writer_qualified_streams",
+            Self::ExpandedDropHeads => "expanded_drop_heads",
         }
     }
 }

@@ -15,9 +15,7 @@
 
 use std::path::Path;
 
-use fold_db::fold_db_core::mutation_manager::{
-    LogRow, ReplayAttachmentSlots, ReplayStamp, ReplayStreamHead,
-};
+use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStamp, ReplayStreamHead};
 use fold_db::schema::types::{FileWrite, Mutation, SchemaError};
 use mutation_log::{EntryHash, EntryHeader, SealOpener};
 
@@ -39,54 +37,49 @@ pub(super) fn failed(what: &str, error: &SchemaError) -> String {
     format!("{what}: {error}")
 }
 
-/// True when a file-carrying remote record entry is already completely superseded
-/// and its blob does not need to be downloaded from the relay.
-pub(super) async fn superseded(
-    ctx: &Ctx<'_>,
-    header: &EntryHeader,
-    change: &Change,
-) -> Result<bool, String> {
-    let Change::Record(record) = change else {
-        return Ok(false);
-    };
-    if !matches!(record.file, RecordFile::Put(_)) {
-        return Ok(false);
-    }
-    let stamp = stamp_of(header);
-    let slots = ReplayAttachmentSlots {
-        file: !matches!(record.file, RecordFile::Keep),
-        inline: record.inline.is_some(),
-    };
-    ctx.store
-        .mutation_manager()
-        .is_replay_record_superseded(&record.mutation, &stamp, slots)
-        .await
-        .map_err(|error| failed("a record of another device could not be checked", &error))
+/// Maximum amount by which a remote non-owner member's entry may pull an owner's
+/// local author clock ahead of wall clock time (5 minutes).
+pub(super) const MAX_MEMBER_CLOCK_SKEW_MS: u64 = relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS;
+
+/// Maximum amount by which any remote entry (including an owner entry) may pull a
+/// non-owner member's local author clock ahead of wall clock time (3.5 minutes — 30 seconds
+/// below the 4-minute client pre-spool guard and 90 seconds below the relay's 5-minute ceiling).
+pub(super) const MAX_LOCAL_MEMBER_REPLAY_SKEW_MS: u64 =
+    crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS - 30_000;
+
+/// Current wall-clock ceiling for remote timestamps replayed on a non-owner member node.
+pub(super) fn local_member_replay_ceiling() -> u64 {
+    crate::log_sync::chain_grant::now_ms().saturating_add(MAX_LOCAL_MEMBER_REPLAY_SKEW_MS)
 }
 
-/// Maximum amount by which a remote non-owner member's entry may pull this node's
-/// local author clock ahead of wall clock time (5 minutes).
-pub(super) const MAX_MEMBER_CLOCK_SKEW_MS: u64 = 300_000;
-
-/// Clamp a remote member's ordering timestamp against local wall clock time.
+/// Clamp a remote member's ordering timestamp against local wall clock time (5 minutes).
 pub(super) fn clamp_member_order(order_ms: u64) -> u64 {
     let ceiling = crate::log_sync::chain_grant::now_ms().saturating_add(MAX_MEMBER_CLOCK_SKEW_MS);
     order_ms.min(ceiling)
 }
 
-/// Ordering timestamp passed to `observe_replay_time`: owner entries are trusted as-is,
-/// while non-owner member entries are clamped to wall clock + 5 minutes.
+/// Ordering timestamp passed to `observe_replay_time`:
+/// - On a non-owner member node, every remote entry (including owner entries) is clamped below
+///   the member pre-spool skew ceiling so an owner with a fast clock cannot wedge the member's
+///   spool against the relay's 5-minute `entries.lamport` guard.
+/// - On an owner node, owner entries are trusted as-is while non-owner member entries are clamped
+///   to wall clock + 5 minutes.
 pub(super) fn observed_order(ctx: &Ctx<'_>, signer: mutation_log::NodeKey, order_ms: u64) -> u64 {
-    if signer == ctx.owner_key() {
+    if !ctx.may(mutation_log::Operation::DepositSegment) {
+        order_ms.min(local_member_replay_ceiling())
+    } else if signer == ctx.owner_key() {
         order_ms
     } else {
         clamp_member_order(order_ms)
     }
 }
 
-/// Ordering timestamp for a `ReplayStamp`, clamping non-owner member stamps.
+/// Ordering timestamp for a `ReplayStamp`, applying the same local-member and remote-member
+/// clock-skew bounds as [`observed_order`].
 pub(super) fn observed_stamp_order(ctx: &Ctx<'_>, stamp: &ReplayStamp) -> u64 {
-    if stamp.writer_key == ctx.publisher_hex {
+    if !ctx.may(mutation_log::Operation::DepositSegment) {
+        stamp.ordering_ms.min(local_member_replay_ceiling())
+    } else if stamp.writer_key == ctx.publisher_hex {
         stamp.ordering_ms
     } else {
         clamp_member_order(stamp.ordering_ms)
