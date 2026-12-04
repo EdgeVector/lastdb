@@ -204,6 +204,14 @@ fn upgrade_group(
 /// The resolver's answer when the selected registry lists no release of an app
 /// (`dependency_resolve.rs`).
 const UNLISTED_ERROR: &str = "no eligible signed release of";
+/// Added by `Scope::explain` (`catalog_candidates.rs`) when the app's catalogue could
+/// not be read. That is an outage, not an app the registry stopped listing.
+const CATALOGUE_UNAVAILABLE: &str = "' is unavailable: ";
+
+/// True when the app's catalogue was read and lists no release of it.
+fn unlisted(error: &str) -> bool {
+    error.contains(UNLISTED_ERROR) && !error.contains(CATALOGUE_UNAVAILABLE)
+}
 
 /// The updater LaunchAgent's stdout and stderr files (`install_poll.rs`) are cleared
 /// at the start of a pass once either is larger than this. Nothing else rotates them.
@@ -293,7 +301,7 @@ pub(super) fn upgrade_apps(
             // An installed app whose registry no longer lists it (for example an app
             // that was turned off) has nothing to upgrade to. The updater reports it and
             // keeps the installed version, instead of failing every pass.
-            Err(error) if polling && group.len() == 1 && error.contains(UNLISTED_ERROR) => {
+            Err(error) if polling && group.len() == 1 && unlisted(&error) => {
                 results.push(json!({"app": group[0].app, "state": "unlisted", "error": error}));
             }
             Err(error) => {
