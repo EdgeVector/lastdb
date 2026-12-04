@@ -35,8 +35,7 @@ pub(super) fn unlink_commands(
             let Some(name) = entry.file_name().into_string().ok() else {
                 continue;
             };
-            if name.starts_with(&prefix) && unlinked(&entry.path(), app, root, &launcher, command)?
-            {
+            if name.starts_with(&prefix) && unlinked(&entry.path(), app, root, &launcher, &name)? {
                 removed.insert(name);
             }
         }

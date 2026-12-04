@@ -260,7 +260,9 @@ class OwnedCleanup:
             need(not os.path.lexists(path), "an owned plist remains")
         for path, target in self.links.items():
             if os.path.lexists(path):
-                need(identity(path) == self.link_tokens[path] and path.is_symlink() and os.readlink(path) == target,
+                expected = self.link_tokens.get(path)
+                need((expected is None or identity(path) == expected)
+                     and path.is_symlink() and os.readlink(path) == target,
                      f"command {path.name} changed during cleanup")
                 path.unlink()
             need(not os.path.lexists(path), f"owned command {path.name} remains")

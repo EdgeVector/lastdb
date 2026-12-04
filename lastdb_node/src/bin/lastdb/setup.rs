@@ -55,7 +55,8 @@ fn setup_app(
     Ok(json!({"id":id, "state":"ready", "revision":receipt.sha, "channel":receipt.channel}))
 }
 
-pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), String> {
+pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), String> {
+    let explicit_data_dir = data_dir.clone();
     let mut result = json!({"schema_version":1, "ready":false, "database":null, "app":null});
     let mut stage = "home";
     let mut outcome = (|| {
@@ -81,6 +82,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), Stri
         }
         Ok::<(), String>(())
     })();
+    let mut is_pending_plan = false;
     match &mut outcome {
         Ok(()) => result["ready"] = json!(true),
         Err(detail) => {
@@ -91,6 +93,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), Stri
             };
             if let Some(pending) = super::app_cmds::pending_dependency_error(detail) {
                 *detail = apply_pending_error(&mut result, stage, code, &pending);
+                is_pending_plan = true;
             } else {
                 result["error"] = json!({
                     "stage": stage,
@@ -108,15 +111,35 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), Stri
             "LastDB is ready at {}",
             result["home"].as_str().unwrap_or_default()
         );
-        if let Some(id) = args.app {
+        if let Some(id) = &args.app {
             println!("App {id} is ready.");
         }
         if result["database"]["action"].as_str() == Some("installed") {
             println!("Save your 24-word recovery phrase offline: lastdb identity recovery-phrase");
         }
         print_path_hint();
+    } else if is_pending_plan {
+        print_pending_dependency_plan(&result["app"], explicit_data_dir.as_deref(), args);
     }
     outcome
+}
+
+fn plan_has_dependency_changes(plan: &Value) -> bool {
+    plan.get("changes")
+        .and_then(Value::as_array)
+        .is_some_and(|changes| {
+            changes
+                .iter()
+                .any(|change| change["dependency"].as_bool() == Some(true))
+        })
+}
+
+fn fallback_plan_hash(plan: &Value) -> Option<&str> {
+    if plan_has_dependency_changes(plan) {
+        plan.get("plan_hash").and_then(Value::as_str)
+    } else {
+        None
+    }
 }
 
 fn apply_pending_error(result: &mut Value, stage: &str, code: &str, pending: &Value) -> String {
@@ -125,28 +148,47 @@ fn apply_pending_error(result: &mut Value, stage: &str, code: &str, pending: &Va
         .and_then(Value::as_str)
         .unwrap_or("needs_dependency_approval");
     let plan = pending.get("plan").cloned().unwrap_or(Value::Null);
+    let has_dep_changes = plan_has_dependency_changes(&plan);
     let plan_hash = pending
         .get("accept_dependency_plan")
         .and_then(Value::as_str)
+        .or_else(|| fallback_plan_hash(&plan))
         .map(str::to_owned);
-    let (clean, retry) = match &plan_hash {
-        Some(hash) => (
+    let (clean, retry) = match (state, plan_hash.as_deref()) {
+        ("dependency_plan_changed", Some(hash)) => (
+            format!(
+                "the accepted dependency plan does not match; review the updated dependency plan and repeat with --accept-dependency-plan {hash}"
+            ),
+            format!(
+                "Review the updated dependency plan and repeat the setup command with --accept-dependency-plan {hash}."
+            ),
+        ),
+        ("dependency_plan_changed", None) if !has_dep_changes => (
+            "the accepted dependency plan does not match; all required dependencies are already installed, so repeat without --accept-dependency-plan"
+                .to_owned(),
+            "Repeat the setup command without --accept-dependency-plan.".to_owned(),
+        ),
+        (_, Some(hash)) => (
             format!("review the dependency plan and repeat with --accept-dependency-plan {hash}"),
             format!(
                 "Review the dependency plan and repeat the setup command with --accept-dependency-plan {hash}."
             ),
         ),
-        None => (
+        (_, None) => (
             "the accepted dependency plan does not match; nothing was changed".to_owned(),
             "Review the updated dependency plan and repeat the setup command with its --accept-dependency-plan hash."
                 .to_owned(),
         ),
     };
-    result["app"] = json!({
+    let mut app = json!({
         "state": state,
         "plan": plan,
         "accept_dependency_plan": plan_hash,
     });
+    if let Some(id) = result["app"].get("id").cloned() {
+        app["id"] = id;
+    }
+    result["app"] = app;
     result["error"] = json!({
         "stage": stage,
         "code": code,
@@ -157,6 +199,138 @@ fn apply_pending_error(result: &mut Value, stage: &str, code: &str, pending: &Va
         "accept_dependency_plan": plan_hash,
     });
     clean
+}
+
+fn print_pending_dependency_plan(app_state: &Value, data_dir: Option<&Path>, args: &SetupArgs) {
+    let state = app_state
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("needs_dependency_approval");
+    if state == "dependency_plan_changed" {
+        eprintln!("The accepted dependency plan no longer matches. Updated dependency plan:");
+    } else {
+        eprintln!("Dependency plan requires approval:");
+    }
+    let plan = &app_state["plan"];
+    if let Some(changes) = plan.get("changes").and_then(Value::as_array) {
+        for change in changes {
+            let app = change["app"].as_str().unwrap_or("?");
+            let role = if change["dependency"].as_bool() == Some(true) {
+                " (dependency)"
+            } else {
+                ""
+            };
+            let from = change["from"].as_str().unwrap_or("not installed");
+            let to = change["to"].as_str().unwrap_or("?");
+            let channel = change["channel"].as_str().unwrap_or("?");
+            let sha = change["sha"].as_str().unwrap_or("?");
+            let publisher = change["publisher"].as_str().unwrap_or("?");
+            eprintln!("  {app}{role}: {from} -> {to} ({channel}, sha {sha})");
+            eprintln!("    publisher: {publisher}");
+            print_install_steps(&change["install"]);
+        }
+    }
+    let hash = app_state
+        .get("accept_dependency_plan")
+        .and_then(Value::as_str)
+        .or_else(|| fallback_plan_hash(plan));
+    let cmd = format_retry_command(app_state, data_dir, args, hash);
+    if hash.is_some() {
+        eprintln!("To approve and apply this plan, run:\n  {cmd}");
+    } else {
+        eprintln!("No dependency changes remain. To continue, run:\n  {cmd}");
+    }
+}
+
+fn print_install_steps(install: &Value) {
+    for phase in ["prepare", "post_install", "probe"] {
+        let Some(steps) = install.get(phase).and_then(Value::as_array) else {
+            continue;
+        };
+        for step in steps {
+            let Some(argv) = step.get("argv").and_then(Value::as_array) else {
+                continue;
+            };
+            let cmd = argv
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !cmd.is_empty() {
+                eprintln!("    {phase}: {cmd}");
+            }
+        }
+    }
+    if let Some(links) = install.get("links").and_then(Value::as_array) {
+        let shown: Vec<String> = links
+            .iter()
+            .filter_map(|link| {
+                let command = link.get("command").and_then(Value::as_str)?;
+                let source = link.get("source").and_then(Value::as_str)?;
+                Some(format!("{command} -> {source}"))
+            })
+            .collect();
+        if !shown.is_empty() {
+            eprintln!("    links: {}", shown.join(", "));
+        }
+    }
+}
+
+fn format_retry_command(
+    app_state: &Value,
+    data_dir: Option<&Path>,
+    args: &SetupArgs,
+    hash: Option<&str>,
+) -> String {
+    let mut parts = vec!["lastdb".to_owned()];
+    if let Some(dir) = data_dir {
+        parts.push("--data-dir".to_owned());
+        parts.push(shell_word(&dir.display().to_string()));
+    }
+    parts.push("setup".to_owned());
+    if let Some(id) = app_state
+        .get("id")
+        .and_then(Value::as_str)
+        .or(args.app.as_deref())
+    {
+        parts.push("--app".to_owned());
+        parts.push(shell_word(id));
+    }
+    for excluded in &args.exclude_app {
+        parts.push("--exclude-app".to_owned());
+        parts.push(shell_word(excluded));
+    }
+    for (flag, value) in [
+        ("--env", args.source.env.as_deref()),
+        ("--channel", args.source.channel.as_deref()),
+        ("--index", args.source.index.as_deref()),
+        ("--trust-key", args.source.trust_key.as_deref()),
+    ] {
+        if let Some(value) = value {
+            parts.push(flag.to_owned());
+            parts.push(shell_word(value));
+        }
+    }
+    if args.non_interactive {
+        parts.push("--non-interactive".to_owned());
+    }
+    if let Some(hash) = hash {
+        parts.push("--accept-dependency-plan".to_owned());
+        parts.push(shell_word(hash));
+    }
+    parts.join(" ")
+}
+
+fn shell_word(value: &str) -> String {
+    let plain = !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:=@".contains(&b));
+    if plain {
+        value.to_owned()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
 }
 
 fn print_path_hint() {

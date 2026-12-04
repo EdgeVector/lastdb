@@ -169,7 +169,7 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::Setup(args) => setup::run(cli.data_dir, args),
+        Command::Setup(args) => setup::run(cli.data_dir, &args),
         Command::Backup(b) | Command::Cloud(CloudCommand::Backup(b)) => {
             backup_command(cli.data_dir, b)
         }

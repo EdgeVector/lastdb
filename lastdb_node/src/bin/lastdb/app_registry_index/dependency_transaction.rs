@@ -295,8 +295,24 @@ fn restore(original: &Original, home: &Path) -> Result<(), String> {
         if !target.starts_with(&versions_dir) {
             return Err("recovery target is outside the app version directory".into());
         }
-        let receipt = managed::receipt(target)?;
-        managed::activate(&root, target, home, &receipt)?;
+        let valid_receipt = managed::receipt(target)
+            .ok()
+            .filter(|receipt| receipt.app_id == original.app);
+        if active_before.as_deref() == Some(target.as_path()) {
+            // `current` already matches `original.current` (either untouched or flipped back
+            // by `undo_activation`). Reconcile the daemon grant without running
+            // `managed::activate` / `probe`, so a failed grant rollback in `undo_activation`
+            // cannot leak an expanded grant when recovery clears the journal.
+            reconcile_prior_grant(home, &original.app, valid_receipt.as_ref())?;
+        } else if let Some(receipt) = valid_receipt.as_ref() {
+            managed::activate(&root, target, home, receipt)?;
+        } else {
+            // Unregister any partial new grant before flipping `current` back so a
+            // transient daemon failure keeps `active_before != original.current` and
+            // retries grant revocation on the next `recover()` call.
+            super::register_grant::unregister(home, &original.app)?;
+            managed_manifest::flip(&root.join("current"), target)?;
+        }
     } else {
         unlink(&root.join("current"))?;
         super::register_grant::unregister(home, &original.app)?;
@@ -318,6 +334,19 @@ fn restore(original: &Original, home: &Path) -> Result<(), String> {
         let _ = fs::remove_dir_all(orphan);
     }
     Ok(())
+}
+
+fn reconcile_prior_grant(
+    home: &Path,
+    app: &str,
+    prior: Option<&ManagedReceipt>,
+) -> Result<(), String> {
+    if let Some(receipt) = prior.filter(|receipt| receipt.listing.access.is_some()) {
+        super::register_grant::register(home, receipt)
+    } else {
+        super::register_grant::unregister(home, app)?;
+        Ok(())
+    }
 }
 
 fn unlink(path: &Path) -> Result<(), String> {

@@ -13,6 +13,7 @@ import selectors
 import subprocess
 import tempfile
 import time
+import urllib.parse
 
 
 REPOSITORY = "EdgeVector/lastdb"
@@ -21,6 +22,7 @@ CHECKS = ("ci-required", "benchmark-complete", "log-sync-proofs-complete",
           "CodeQL security (actions)", "CodeQL security (python)", "CodeQL security (rust)",
           "CodeQL security (ruby)", "CodeQL security (javascript-typescript)")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
+CHECK_RUN_ID = re.compile(rf"\Ahttps://github\.com/{re.escape(REPOSITORY)}/actions/runs/([0-9]+)(?:/|\Z)")
 CORE_VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 MAX_API_BYTES, MAX_ERROR_BYTES, MAX_PLAN_BYTES = 4 * 1024 ** 2, 64 * 1024, 16 * 1024
 MAX_CHECK_PAGES, CHECKS_PER_PAGE = 10, 100
@@ -234,11 +236,29 @@ def make_plan(output):
     return plan
 
 
-def _latest_checks(source):
-    latest, seen = {}, 0
+def _check_run_workflow_id(check):
+    match = CHECK_RUN_ID.match(str(check.get("html_url", "")))
+    return int(match[1]) if match else None
+
+
+def _better_check(candidate, previous):
+    """Prefer any already-passed check over a later non-success check (e.g. scheduled CodeQL)."""
+    if previous is None:
+        return True
+    cand_ok = candidate.get("status") == "completed" and candidate.get("conclusion") == "success"
+    prev_ok = previous.get("status") == "completed" and previous.get("conclusion") == "success"
+    if cand_ok != prev_ok:
+        return cand_ok
+    return candidate["id"] > previous["id"]
+
+
+def _query_check_runs(source, query, names, ignored_run_ids):
+    found, seen = {}, 0
     for page in range(1, MAX_CHECK_PAGES + 1):
-        result = gh_json(f"repos/{REPOSITORY}/commits/{source}/check-runs"
-                         f"?filter=all&per_page={CHECKS_PER_PAGE}&page={page}")
+        result = gh_json(
+            f"repos/{REPOSITORY}/commits/{source}/check-runs"
+            f"?{query}&per_page={CHECKS_PER_PAGE}&page={page}"
+        )
         rows, total = result["check_runs"], result["total_count"]
         if (not isinstance(rows, list) or len(rows) > CHECKS_PER_PAGE
                 or type(total) is not int or not 0 <= total <= MAX_CHECK_PAGES * CHECKS_PER_PAGE):
@@ -246,20 +266,53 @@ def _latest_checks(source):
         for check in rows:
             if check.get("head_sha") != source:
                 raise ValueError("A check result belongs to another source")
-            if check.get("name") not in CHECKS or check.get("app", {}).get("id") != ACTIONS_APP_ID:
+            name = check.get("name")
+            if name not in names or check.get("app", {}).get("id") != ACTIONS_APP_ID:
                 continue
             identity = check["id"]
             if type(identity) is not int or identity <= 0:
                 raise ValueError("An exact-source check identity is invalid")
-            previous = latest.get(check["name"])
-            if previous is None or identity > previous["id"]:
-                latest[check["name"]] = check
+            if _check_run_workflow_id(check) in ignored_run_ids:
+                continue
+            if _better_check(check, found.get(name)):
+                found[name] = check
         seen += len(rows)
         if seen >= total:
-            return latest
+            return found
         if not rows:
             raise ValueError("The exact-source check list ended before its reported count")
     raise ValueError("The exact-source check list did not finish within its bound")
+
+
+def _latest_checks(source, ignored_run_ids=frozenset(), single_run_checks=frozenset(), expected_run_ids=None):
+    # Query filter=latest first so hourly node-rollout check runs on an idle main tip
+    # collapse to one row per check name instead of overflowing the 1000-check bound.
+    raw_latest = _query_check_runs(source, "filter=latest", CHECKS, frozenset())
+    latest = {}
+    for name in CHECKS:
+        check = raw_latest.get(name)
+        if check is None:
+            continue
+        run_id = _check_run_workflow_id(check)
+        passed = check.get("status") == "completed" and check.get("conclusion") == "success"
+        needs_history = (
+            run_id in ignored_run_ids
+            or (
+                not passed
+                and (
+                    name not in single_run_checks
+                    or (expected_run_ids is not None and run_id != expected_run_ids.get(name))
+                )
+            )
+        )
+        if needs_history:
+            encoded = urllib.parse.quote(name, safe="")
+            history = _query_check_runs(source, f"check_name={encoded}&filter=all", (name,), ignored_run_ids)
+            if name in history:
+                latest[name] = history[name]
+        else:
+            latest[name] = check
+    return latest
 
 
 def main():

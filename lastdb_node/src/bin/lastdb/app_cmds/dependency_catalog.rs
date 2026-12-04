@@ -74,10 +74,10 @@ pub(super) fn append_candidates(
             .dependencies
             .as_ref()
             .is_some_and(app_identity_crypto::Dependencies::is_versioned);
-        let same_version = rows.iter().find(|row| {
-            row.entry.app_id == entry.app_id && row.entry.app_version == entry.app_version
-        });
-        if same_version.is_some_and(|old| {
+        let conflicts = rows.iter().any(|old| {
+            if old.entry.app_id != entry.app_id || old.entry.app_version != entry.app_version {
+                return false;
+            }
             let either_versioned = versioned
                 || old
                     .entry
@@ -88,7 +88,8 @@ pub(super) fn append_candidates(
                 && (old.entry.source != entry.source
                     || old.entry.sha != entry.sha
                     || old.entry.publisher_key != entry.publisher_key)
-        }) {
+        });
+        if conflicts {
             return Err(format!(
                 "registry disagrees on immutable release {} {}",
                 entry.app_id, entry.app_version
