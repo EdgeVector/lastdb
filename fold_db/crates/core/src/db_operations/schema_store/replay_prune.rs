@@ -2,13 +2,14 @@
 //! schema replay fence so stream arrival order never leaves pre-fence fields behind.
 
 use super::superset::{active_key, field_set, non_empty};
-use crate::schema::types::{Schema, SchemaError};
+use crate::schema::types::{FieldValueType, Schema, SchemaError};
 use crate::storage::format::metadata::{ReplayStamp, SchemaReplayFieldWinners};
 use schema_types::field_keys::{FieldKey, MAX_KEYS};
 use std::collections::{BTreeSet, HashSet};
 
-/// Remove fields, marks, optional field metadata, and `purpose_statement`
-/// whose winning provenance stamp is at or below `fence`.
+/// Remove fields, marks, inherited field types/descriptions, optional field
+/// metadata, and `purpose_statement` whose winning provenance stamp is at or
+/// below `fence`.
 ///
 /// Returns `Ok(None)` when `stored_winner <= fence` or nothing in `stored`
 /// originated at or below `fence`.
@@ -115,6 +116,26 @@ fn prune_field_meta(
     {
         entry.interest_category = None;
         pruned.field_interest_categories.remove(field);
+    }
+    if entry.field_type.as_ref().is_some_and(|st| st <= fence) {
+        entry.field_type = None;
+        if pruned
+            .fields
+            .as_ref()
+            .is_some_and(|fields| fields.iter().any(|name| name == field))
+        {
+            pruned.field_types.remove(field);
+        } else {
+            pruned
+                .field_types
+                .insert(field.to_owned(), FieldValueType::Any);
+        }
+        pruned.field_hashes.remove(field);
+    }
+    if entry.description.as_ref().is_some_and(|st| st <= fence) {
+        entry.description = None;
+        pruned.field_descriptions.remove(field);
+        pruned.field_hashes.remove(field);
     }
     if entry.is_empty() {
         next.meta.remove(field);

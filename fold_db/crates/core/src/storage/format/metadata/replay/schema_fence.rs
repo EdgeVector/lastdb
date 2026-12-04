@@ -7,7 +7,8 @@
 //! declarations strictly above this fence still merge cleanly into the winning
 //! schema regardless of stream arrival order.
 
-use super::{read_err, Metadata, ReplayStamp, Res, DROP_SLOT};
+use super::{read_err, Metadata, ReplayStamp, Res};
+use disk_format::kv as dk;
 use lastdb_model::hex::sha256_hex;
 
 /// Replay drop operation carrying its receipt identity, digest, record floor
@@ -21,7 +22,11 @@ pub(crate) struct SchemaReplayDrop<'a> {
 }
 
 fn schema_fence_key(schema: &str) -> String {
-    format!("{DROP_SLOT}schema-fence:{}", sha256_hex(schema))
+    format!(
+        "{}{}",
+        dk::REPLAY_DROP_WINNER_SCHEMA_FENCE_PREFIX,
+        sha256_hex(schema)
+    )
 }
 
 impl Metadata {
