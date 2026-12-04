@@ -194,11 +194,20 @@ pub(super) fn stage_version(
     if prior.is_none_or(|r| r.consent_hash != hash || r.inactive != opts.inactive)
         && !opts.accept_install
     {
-        let pretty = serde_json::to_string_pretty(&plan).map_err(str_err)?;
-        eprintln!(
-            "Install consent for {} (publisher {}): {pretty}",
-            entry.app_id, entry.publisher_key
-        );
+        // The background updater never accepts an install, so it names the app once
+        // instead of printing the whole plan on every pass.
+        if super::managed_steps::registry_poll() {
+            eprintln!(
+                "Install consent needed for {} (publisher {}); review it with 'lastdb app upgrade {}'",
+                entry.app_id, entry.publisher_key, entry.app_id
+            );
+        } else {
+            let pretty = serde_json::to_string_pretty(&plan).map_err(str_err)?;
+            eprintln!(
+                "Install consent for {} (publisher {}): {pretty}",
+                entry.app_id, entry.publisher_key
+            );
+        }
         return Err("review install instructions and repeat with --accept-install".into());
     }
     for app in &plan.requires {
