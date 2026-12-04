@@ -132,7 +132,10 @@ fn ensure_reused_cli(home: &Path) -> Result<(), String> {
         .map(|h| std::path::PathBuf::from(h).join(".local/bin"))
         .ok_or("HOME is required")?;
     let link = bin.join("lastdb");
-    if link.symlink_metadata().is_ok() {
+    if link
+        .symlink_metadata()
+        .is_ok_and(|meta| !meta.file_type().is_symlink() || link.exists())
+    {
         return Ok(());
     }
     if let Ok(exe) = std::env::current_exe().and_then(fs::canonicalize) {

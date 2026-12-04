@@ -20,15 +20,12 @@ updates:
         patterns:
           - "*"
         # aes-gcm 0.11 removes `aead::OsRng` and `generate_nonce` that the
-        # at-rest encryption in fold_db/crates/core and vendor/laststore use,
-        # and sentry 0.49 breaks the observability crate. Both need code
-        # changes, so each gets its own Dependabot PR instead of breaking the
-        # whole group. The aes-gcm PR changes how every record is encrypted:
-        # review it on its own. Remove an exclusion once that crate is migrated.
+        # at-rest encryption in fold_db/crates/core and vendor/laststore use.
+        # It needs code changes and changes how every record is encrypted, so
+        # it gets its own Dependabot PR instead of breaking the whole group:
+        # review it on its own. Remove the exclusion once aes-gcm is migrated.
         exclude-patterns:
           - "aes-gcm"
-          - "sentry"
-          - "sentry-*"
     # sha2 0.11, hmac/hkdf 0.13, and ed25519-dalek 3 are incompatible with
     # requirements these manifests still need. The catch-all cargo group rewrites
     # the requirements, then the build fails after it has updated the rest.

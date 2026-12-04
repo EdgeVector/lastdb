@@ -295,8 +295,20 @@ fn restore(original: &Original, home: &Path) -> Result<(), String> {
         if !target.starts_with(&versions_dir) {
             return Err("recovery target is outside the app version directory".into());
         }
-        let receipt = managed::receipt(target)?;
-        managed::activate(&root, target, home, &receipt)?;
+        if active_before.as_deref() != Some(target.as_path()) {
+            if let Some(receipt) = managed::receipt(target)
+                .ok()
+                .filter(|receipt| receipt.app_id == original.app)
+            {
+                managed::activate(&root, target, home, &receipt)?;
+            } else {
+                // Unregister any partial new grant before flipping `current` back so a
+                // transient daemon failure keeps `active_before != original.current` and
+                // retries grant revocation on the next `recover()` call.
+                super::register_grant::unregister(home, &original.app)?;
+                managed_manifest::flip(&root.join("current"), target)?;
+            }
+        }
     } else {
         unlink(&root.join("current"))?;
         super::register_grant::unregister(home, &original.app)?;

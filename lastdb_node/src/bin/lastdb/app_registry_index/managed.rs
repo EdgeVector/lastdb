@@ -306,7 +306,7 @@ pub(super) fn activate(
     };
     if let Err(error) = declared
         .and_then(|()| apply_links(root, home, new, &plan, &owned))
-        .and_then(|()| super::register_grant::register(home, new))
+        .and_then(|()| super::register_grant::sync_grant(home, new, old_restricted))
         .and_then(|()| verify(root, Some(home), new))
         .and_then(
             |()| match old.as_deref().filter(|target| *target != version) {
@@ -315,20 +315,21 @@ pub(super) fn activate(
             },
         )
     {
-        super::register_grant::undo_activation(
+        if let Err(undo_error) = super::register_grant::undo_activation(
             root,
             home,
             &new.app_id,
             old.as_deref(),
             &owned,
             &snap,
-        )?;
+        ) {
+            return Err(format!(
+                "activation failed ({error}); rollback failed ({undo_error})"
+            ));
+        }
         return Err(format!(
             "activation failed; restored prior version: {error}"
         ));
-    }
-    if old_restricted && new.listing.access.is_none() {
-        let _ = super::register_grant::unregister(home, &new.app_id);
     }
     Ok(())
 }

@@ -289,8 +289,14 @@ fn approve(
     {
         return Err(report_pending(
             consent.report,
-            &json!({"state":"dependency_plan_changed", "plan": document}),
-            "the accepted dependency plan does not match; nothing was changed".into(),
+            &json!({
+                "state": "dependency_plan_changed",
+                "plan": document,
+                "accept_dependency_plan": hash,
+            }),
+            format!(
+                "the accepted dependency plan does not match; nothing was changed; review the updated plan and repeat with --accept-dependency-plan {hash}"
+            ),
         ));
     }
     if !needs_install && !needs_dependency_plan {

@@ -165,6 +165,10 @@ fn release_flow(
         )));
     };
     if release.version == run.version {
+        if !args.check && args.channel.is_some() && cfg.channel != channel {
+            cfg.channel.clone_from(&channel);
+            cfg.save(paths)?;
+        }
         return Ok(Outcome::upgraded(format!(
             "{} is already current.",
             run.version

@@ -33,9 +33,9 @@ def source_path(root, relative):
 def read_source(root, spec):
     path = source_path(root, spec["path"])
     if path.suffix == ".json":
-        value = json.loads(path.read_text())
+        value = json.loads(path.read_text(encoding="utf-8"))
     elif path.suffix == ".toml":
-        value = tomllib.loads(path.read_text())
+        value = tomllib.loads(path.read_text(encoding="utf-8"))
     else:
         raise ValueError(f"unsupported version source: {spec['path']}")
     keys = spec["keys"]
@@ -47,10 +47,10 @@ def read_source(root, spec):
 
 
 def check(root):
-    config = json.loads((root / "app-versioning.json").read_text())
-    if config["policy_version"] != 1:
+    config = json.loads((root / "app-versioning.json").read_text(encoding="utf-8"))
+    if type(config["policy_version"]) is not int or config["policy_version"] != 1:
         raise ValueError("unsupported app versioning policy")
-    manifest = json.loads((root / "lastdb-app.json").read_text())
+    manifest = json.loads((root / "lastdb-app.json").read_text(encoding="utf-8"))
     version = manifest["version"]
     match = SEMVER.fullmatch(version) if isinstance(version, str) else None
     if not match:
@@ -61,7 +61,7 @@ def check(root):
     if (int(match[1]) >= 1) != (stage == "stable"):
         raise ValueError("stable apps use major >= 1; experimental apps use major 0")
     contract = source_path(root, config["compatibility_contract"])
-    if not contract.read_text().strip():
+    if not contract.read_text(encoding="utf-8").strip():
         raise ValueError("compatibility contract must be documented")
     sources = config["version_sources"]
     if not isinstance(sources, list):
