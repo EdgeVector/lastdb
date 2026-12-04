@@ -16,6 +16,9 @@ relay is optional. Every remotely visible mutation has a published cloud log.
 
 ![R2 upload first, then gossip file availability; B2 file blobs](gossip-replication.svg)
 
+Each peer-to-peer arrow is independently gated by the sending node's check of
+the recipient's current database read access.
+
 | Component | Owns |
 | --- | --- |
 | LastDB node | Local durable writes, original signed entries, file batching, peer connections, verification and record semantics, snapshots and retention decisions. |
@@ -94,9 +97,12 @@ production batching interval.
    The manifest is the remote visibility boundary. A lost reply is reconciled
    by reading that exact manifest; retrying neither republishes different bytes
    nor charges the same allocation twice.
-6. **Announce.** Gossip `HAVE_LOG(database, stream, first, last, digest,
-   commit_locator, commit_digest)` to a bounded peer set. A peer forwards the
-   hint, then fetches the manifest and file from R2 or an authorized peer cache.
+6. **Announce.** Each sending node checks the recipient's current database read
+   eligibility from its locally verified grants before queuing and again before
+   sending `HAVE_LOG(database, stream, first, last, digest, commit_locator,
+   commit_digest)`. Only eligible recipients join the bounded peer set. A
+   receiver fetches from R2 or an authorized peer cache and verifies the manifest
+   before forwarding its hint. Every forwarding node repeats the recipient check.
 7. **Verify and apply.** Verify ExeMem's publication proof plus the original
    signatures, grant history, hash chain, dependencies, schema and record rules.
    Apply records and advance the stream head atomically. Missing predecessors,
@@ -126,6 +132,12 @@ unauthorized original grant or invalid record pass LastDB's checks.
 
 ## 4. Grant expiry
 
+There are two independent grant checks. The author's current permission controls
+publication of a new file. **Each sending node checks the recipient's current
+read permission before disclosing a file's existence or location**, including
+for previously published files. ExeMem discovery and an already-open connection
+do not authorize future gossip. Section 5 defines this sender-side rule.
+
 A writer controls its authored timestamp. A signature alone cannot distinguish
 a real old offline write from a new backdated write. Publication therefore
 checks permission at **ExeMem's server time**, and historical replay verifies
@@ -145,7 +157,7 @@ without changing the old envelope or its original cited grant.
 | Local write remains unpublished when grant ends | Keep the original local write and backlog. Show publication blocked. Do not announce, re-sign at the same sequence, skip it or silently convert it into a proposal. |
 | A later applicable renewal arrives | Retry publication of the original bytes if their original canonical checks still pass. Later ranges stay blocked behind any unpublished predecessor. |
 | Publication reply is lost | Retrieve the identical durable manifest by stable id, including after author expiry. This retrieves a prior admission; it does not admit a new file. |
-| Reader grant ends | Stop new discovery, peer requests and cloud URL issuance. URL expiry is no later than the grant end. GET requests already accepted by the provider may finish; downloaded data cannot be recalled. |
+| Recipient's database read access ends | Each sender drops queued announcements and stops new heads, ranges, hashes, mutation locations, inventory and cache responses for that recipient/database. Also stop new discovery, peer requests and cloud URL issuance. URL expiry is no later than the applicable grant end. GET requests already accepted by the provider may finish; previously transmitted information cannot be recalled. |
 | Cloud is unavailable | Continue local writes within disk limits; remote visibility waits for publication. Already published files can still synchronize through peer caches. |
 
 Grants still only add. Removing a member stops renewal; no revoke, shortened
@@ -182,17 +194,41 @@ Forwarding is transient transport, not a durable DynamoDB mailbox.
 
 | Peer message | Meaning |
 | --- | --- |
-| `HAVE_LOG` | A hint naming one published commit manifest and range. Unpublished object existence is not advertised. |
+| `HAVE_LOG` | A hint naming one published commit manifest and range, sent only after this sender verifies the recipient's current read eligibility. Unpublished object existence is not advertised. |
 | `HEADS` | Paged applied/available `(stream, seq, hash)` positions and known snapshot cut, used on connect and periodically to repair dropped hints. |
 | `WANT_FILE` | Request a specific committed file/manifest by digest, with byte bounds. |
 | `FILE` | Exact published manifest/file bytes from a cache. Verify them exactly as an R2 download. |
 | `GAP` | Cache does not hold that range; use R2 inventory or the selected checkpoint. |
 
-Authenticate a session once, then check current database access per request,
-before each bounded response and at grant expiry. A backward wall-clock jump
-must not extend access; use a trusted time anchor with monotonic elapsed time
-and fail closed when uncertainty crosses the grant boundary. Session/frame
-replay defense and signed file identities replace nonce writes to DynamoDB.
+Authenticate a session once. For every database-scoped outbound hint or response,
+the sender uses one predicate: the authenticated recipient is the database owner,
+or the sender's verified grant union permits that recipient to read this database
+at the sender's current trusted time. `read`, `submit` and `write` permit reading;
+an active `any read` grant also applies. One expired grant does not remove access
+while another applicable grant remains active. Owner access needs no grant.
+
+Apply this predicate before enqueue and immediately before every bounded send,
+including retries and reconnect replay. It covers `HAVE_LOG`, `HEADS`, hashes,
+snapshot/cut hints, object locators, inventory pages and peer-cache bytes. At the
+exclusive grant end, remove queued work for an ineligible recipient, including
+old-file hints queued before expiry. An open socket or cached discovery contact
+does not extend permission. Authorize each database independently on a shared
+connection; never combine unauthorized databases into a head inventory.
+
+These are local checks against verified publisher-signed history, not an ExeMem,
+R2 or DynamoDB request per announcement. A backward wall-clock jump must not
+extend access; use a trusted time anchor with monotonic elapsed time and pause
+new sends when uncertainty crosses the expiry boundary. Information already
+sent or in flight cannot be recalled. Session/frame replay defense and signed
+file identities replace nonce writes to DynamoDB.
+
+Renewal does not require leaking a new mutation location to an expired recipient.
+An authorization-only handshake may exchange that recipient's owner-signed grant
+proof, but no database heads, inventory or locators. The sender verifies the proof
+against accepted publisher history, fetching missing publication evidence under
+its own authorization if needed. It may also learn renewal through normal sync.
+Resume announcements only after a valid current grant is verified; a recipient's
+unverified assertion or renewal intent is insufficient.
 
 Keep hints small and rate-limited. Initially compare heads every 30 seconds
 with jitter, page inventories at 256 items/1 MiB, and bound dependency buffering
@@ -391,7 +427,8 @@ is needed for the target; it does require this explicit control-state work.
 | Peer unavailable or NAT blocks direct transport | Use another peer, bounded encrypted forwarding, or fetch R2 directly. |
 | R2/ExeMem unavailable | New publication waits; local writes remain local; existing published files may travel from caches. |
 | B2 dependency unavailable | Block publication/application requiring those bytes; never report complete restore. |
-| Reader/writer expires | Apply section 4; old publication proof survives, new publication needs current authorization. |
+| Recipient read access expires while hints are queued | Drop that database's queued hints and recheck every retry; no new locations are sent until valid renewed access is verified. Other authorized databases on the connection can continue. |
+| Writer grant expires | Old publication proof survives; new publication needs current author permission. This does not replace the recipient check. |
 | All copies of an unpublished local file are lost | Those unpublished changes are lost. Local durability and cloud publication are separate status facts. |
 | Published object retired under snapshot cut | Refresh selector and use the replacement checkpoint; do not skip an unexplained gap. |
 | Account or blob CAS races | One transition wins; reread/reconcile and retry the same operation identity. |
@@ -405,7 +442,9 @@ review until the publication trust and metadata state machines are accepted.
 
 Use existing CI product operations on fresh synthetic homes to prove upload →
 publish → gossip → fetch → apply, missing hints, offline expiry/renewal,
-backdating refusal, duplicate/fork handling, lost replies, every slot/hold crash
+backdating refusal, sender-side expiry at enqueue/send/reconnect boundaries,
+grant-union and multi-database isolation, renewal without location disclosure,
+duplicate/fork handling, lost replies, every slot/hold crash
 boundary, concurrent cleanup/new B2 references, paginated discovery and restore
 of independent published/pending logs. Measure publication latency and cloud
 operations per mutation separately from hint propagation. Load stays on an
