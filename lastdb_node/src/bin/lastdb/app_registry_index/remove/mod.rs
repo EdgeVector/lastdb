@@ -35,6 +35,7 @@ use super::managed_manifest::InstallPlan;
 use super::{str_err, RECEIPT_FILE};
 
 mod files;
+mod uninstall;
 
 /// Connect failures use this text. A timeout says `client timeout after` and
 /// must not be treated as a stopped node.
@@ -78,37 +79,17 @@ pub(crate) fn remove(
     };
     let held = collect(&root, app, opts)?;
     let covered = service_steps(&held);
-    let uninstall = if covered.is_empty() || post_install_stopped {
+    let stopper = if covered.is_empty() || post_install_stopped {
         None
     } else {
-        Some(uninstaller(&held).ok_or_else(|| refusal(app, &covered))?)
+        Some(uninstall::pick(&held).ok_or_else(|| refusal(app, &covered))?)
     };
     let data = data_state(&root, delete_data)?;
     files::refuse_odd_files(&root)?;
     let commands = command_set(&held);
-    let uninstalled = match uninstall {
-        Some(item) => {
-            let restricted = item
-                .receipt
-                .as_ref()
-                .is_some_and(|receipt| receipt.listing.access.is_some());
-            super::managed_steps::steps(
-                &item.dir.join("source"),
-                home,
-                app,
-                &item.plan.uninstall,
-                restricted,
-            )
-            .map_err(|error| {
-                format!("app '{app}' was not removed. Its uninstall step failed: {error}")
-            })?;
-            Some(json!({
-                "sha": item.receipt.as_ref().map_or("unreceipted", |r| r.sha.as_str()),
-                "steps": item.plan.uninstall.iter().map(|s| s.argv.join(" ")).collect::<Vec<_>>(),
-            }))
-        }
-        None => None,
-    };
+    let uninstalled = stopper
+        .map(|item| uninstall::run(app, home, item))
+        .transpose()?;
     // A hard node error stops here, before any command link or version is deleted.
     let grant = drop_grant(app, home)?;
     let removed = files::unlink_commands(app, &root, &commands)?;
@@ -358,20 +339,6 @@ fn service_steps(held: &[Held]) -> Vec<(String, Vec<String>)> {
         found.push((sha.to_string(), steps));
     }
     found
-}
-
-/// The newest version that ran `post_install` (current, then previous, then the
-/// rest) owns the stop. Its `uninstall` list, if any, covers the older versions too.
-fn uninstaller(held: &[Held]) -> Option<&Held> {
-    held.iter()
-        .find(|item| {
-            !item
-                .receipt
-                .as_ref()
-                .is_some_and(|receipt| receipt.inactive)
-                && !item.plan.post_install.is_empty()
-        })
-        .filter(|item| !item.plan.uninstall.is_empty())
 }
 
 fn refusal(app: &str, covered: &[(String, Vec<String>)]) -> String {
