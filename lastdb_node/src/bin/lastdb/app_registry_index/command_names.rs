@@ -36,7 +36,6 @@ pub(super) fn ensure_available(
     root: &Path,
     app: &str,
     plan: &InstallPlan,
-    restricted: bool,
     owned: &HashSet<String>,
 ) -> Result<(), String> {
     let bin = managed_manifest::bin_root()?;
@@ -47,7 +46,7 @@ pub(super) fn ensure_available(
                 link.command
             ));
         }
-        ensure_replaceable(&bin, root, &link.command, restricted, owned)?;
+        ensure_replaceable(&bin, root, &link.command, owned)?;
     }
     Ok(())
 }
@@ -57,7 +56,6 @@ pub(super) fn ensure_replaceable(
     bin: &Path,
     root: &Path,
     command: &str,
-    restricted: bool,
     owned: &HashSet<String>,
 ) -> Result<(), String> {
     let path = bin.join(command);
@@ -65,7 +63,7 @@ pub(super) fn ensure_replaceable(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(str_err(error)),
         Ok(meta) if meta.file_type().is_symlink() => {
-            if installed_by_app(&path, root, bin, command, restricted, owned)? {
+            if installed_by_app(&path, root, bin, command, owned)? {
                 return Ok(());
             }
         }
@@ -141,14 +139,13 @@ fn installed_by_app(
     root: &Path,
     bin: &Path,
     command: &str,
-    restricted: bool,
     owned: &HashSet<String>,
 ) -> Result<bool, String> {
     let target = fs::read_link(path).map_err(str_err)?;
     if inside_app(&target, root) {
         return Ok(true);
     }
-    Ok(restricted && owned.contains(command) && target == bin.join("lastdb"))
+    Ok(owned.contains(command) && target == bin.join("lastdb"))
 }
 
 pub(super) fn inside_app(target: &Path, root: &Path) -> bool {

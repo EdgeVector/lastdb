@@ -169,6 +169,15 @@ def refused(result, text):
     require(text in result.stdout + result.stderr, f"missing refusal {text}: {result.stdout} {result.stderr}")
 
 
+def install_with_plan(op, app, *flags):
+    proposal = op.install(app, "--accept-install", *flags, succeeds=False)
+    refused(proposal, "--accept-install alone never approves")
+    doc = json.loads(proposal.stdout)
+    plan = doc.get("accept_dependency_plan")
+    require(doc.get("state") == "needs_dependency_approval" and isinstance(plan, str) and len(plan) == 64, f"no plan for {app}")
+    return op.install(app, "--accept-install", "--accept-dependency-plan", plan, *flags)
+
+
 def fresh_install(operation):
     op = operation
     leaf = op.release(LEAF, "1.2.0")
@@ -177,7 +186,7 @@ def fresh_install(operation):
     newer = op.release(PEOPLE, "1.1.0", {LEAF: "~1.2.0"})
     op.release(ORG, "1.0.0", {PEOPLE: "^1.0.15"})
     op.catalog_entries()
-    op.install(ORG, "--accept-install")
+    install_with_plan(op, ORG)
     op.run_app(ORG, "1.0.0")
     op.run_app(PEOPLE, "1.1.0")
     op.run_app(LEAF, "1.2.0")
@@ -192,7 +201,7 @@ def fresh_install(operation):
     op.run_app(ORG, "1.0.1")
     require(op.receipt(ORG)["listing"]["dependencies"] == {PEOPLE: "^1.0.15"},
             "the receipt lost the signed dependency range")
-    print("Signed CLI install added transitive dependencies at the highest compatible releases and kept compatible installed People.")
+    print("Signed CLI install required exact plan approval for brand-new transitive dependencies and kept compatible installed People.")
 
 
 def approval(operation):
@@ -275,7 +284,7 @@ def upgrade_dependency_parent(operation):
     op.release(child, "1.0.0")
     op.release(parent, "1.0.0", {child: "^1.0.0"})
     op.catalog_entries()
-    op.install(parent, "--accept-install")
+    install_with_plan(op, parent)
     op.run_app(parent, "1.0.0")
     op.run_app(child, "1.0.0")
     before = op.snapshot()
@@ -305,7 +314,7 @@ def default_registry_isolation(op):
     op.release(base, "1.0.0")
     op.release(legacy, "1.0.0", {base: "^1.0.0"})
     op.catalog_entries()
-    op.install(legacy, "--accept-install")
+    install_with_plan(op, legacy)
     # Metadata only: represent a previously installed app whose private index
     # predates account locators. The value names no secret and is never resolved.
     receipt = op.receipt(legacy)

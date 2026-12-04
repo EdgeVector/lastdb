@@ -67,11 +67,39 @@ impl DependencyDeclaration for Dependencies {
     }
 }
 
-/// Match a release against npm ranges, including caret, tilde and prerelease rules.
-pub fn npm_satisfies(version: &str, range: &str) -> Result<bool, String> {
+/// Return whether `value` is a strict SemVer 2.0.0 release version accepted by npm ranges.
+#[must_use]
+pub fn valid_app_version(value: &str) -> bool {
+    !value.is_empty()
+        && value.as_bytes()[0].is_ascii_digit()
+        && node_semver::Version::parse(value).is_ok()
+}
+
+/// Compare two SemVer release versions by SemVer 2.0.0 precedence (ignoring build metadata).
+pub fn compare_versions(left: &str, right: &str) -> Result<std::cmp::Ordering, String> {
+    let left = node_semver::Version::parse(left)
+        .map_err(|e| format!("invalid release version '{left}': {e}"))?;
+    let right = node_semver::Version::parse(right)
+        .map_err(|e| format!("invalid release version '{right}': {e}"))?;
+    Ok(left.cmp(&right))
+}
+
+/// Check whether `version` satisfies a dependency requirement.
+///
+/// Legacy unversioned dependency arrays accept any valid SemVer release version,
+/// including prereleases on `next`; versioned npm ranges use strict npm matching.
+pub fn dependency_satisfies(version: &str, range: &str, legacy: bool) -> Result<bool, String> {
     let version = node_semver::Version::parse(version)
         .map_err(|e| format!("invalid dependency release version '{version}': {e}"))?;
+    if legacy {
+        return Ok(true);
+    }
     let range = node_semver::Range::parse(range)
         .map_err(|e| format!("invalid npm dependency range '{range}': {e}"))?;
     Ok(range.satisfies(&version))
+}
+
+/// Match a release against npm ranges, including caret, tilde and prerelease rules.
+pub fn npm_satisfies(version: &str, range: &str) -> Result<bool, String> {
+    dependency_satisfies(version, range, false)
 }

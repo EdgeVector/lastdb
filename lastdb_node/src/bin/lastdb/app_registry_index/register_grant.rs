@@ -85,6 +85,10 @@ pub(super) fn undo_activation(
     let plan = InstallPlan::load(&root.join("current/source"), &old_receipt.app_id)?;
     super::managed::apply_links(root, home, &old_receipt, &plan, owned)?;
     super::managed_manifest::restore(snap)?;
+    if old_receipt.listing.access.is_none() {
+        let _ = unregister(home, &old_receipt.app_id);
+        return Ok(());
+    }
     register(home, &old_receipt)
 }
 

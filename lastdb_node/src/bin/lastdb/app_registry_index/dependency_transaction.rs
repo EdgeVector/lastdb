@@ -20,6 +20,7 @@ pub(crate) struct Prepared {
     pub prior: Option<ManagedReceipt>,
     pub instructions: Value,
     pub consent_needed: bool,
+    consent_hash: String,
     stage: PathBuf,
     version: PathBuf,
 }
@@ -62,6 +63,7 @@ pub(crate) fn prepare(
         prior,
         instructions: Value::Null,
         consent_needed: false,
+        consent_hash: String::new(),
         stage,
         version,
     };
@@ -80,14 +82,14 @@ pub(crate) fn prepare(
         .is_none_or(|prior| prior.consent_hash != hash || prior.inactive != inactive)
         || fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
             .is_ok_and(|sha| sha.trim() == prepared.row.entry.sha);
+    prepared.consent_hash = hash;
     prepared.instructions = serde_json::to_value(plan).map_err(str_err)?;
     Ok(prepared)
 }
 
 pub(crate) fn check_manifest(source: &Path, entry: &super::ListEntry) -> Result<(), String> {
     let manifest: Value =
-        serde_json::from_slice(&fs::read(source.join("lastdb-app.json")).map_err(str_err)?)
-            .map_err(str_err)?;
+        serde_json::from_slice(&managed_manifest::read_manifest(source)?).map_err(str_err)?;
     if manifest["version"].as_str() != Some(entry.app_version.as_str()) {
         return Err("source manifest version differs from the signed listing".into());
     }
@@ -221,13 +223,7 @@ fn snapshot(prepared: &[Prepared]) -> Result<Vec<Original>, String> {
         let root = managed::app_root(&p.row.entry.app_id)?;
         let plan = InstallPlan::load(&p.stage.join("source"), &p.row.entry.app_id)?;
         let owned = super::command_names::owned_commands(&root, &p.row.entry.app_id)?;
-        super::command_names::ensure_available(
-            &root,
-            &p.row.entry.app_id,
-            &plan,
-            p.row.entry.access.is_some(),
-            &owned,
-        )?;
+        super::command_names::ensure_available(&root, &p.row.entry.app_id, &plan, &owned)?;
         for link in &plan.links {
             if !commands.insert(link.command.clone()) {
                 return Err(format!(
@@ -255,12 +251,20 @@ fn activate_one(p: &Prepared, home: &Path, accept_install: bool) -> Result<Manag
         &p.stage,
         home,
         p.prior.as_ref(),
-        accept_install,
-        p.inactive,
+        managed::StageOptions {
+            accept_install,
+            inactive: p.inactive,
+            expected_consent_hash: Some(&p.consent_hash),
+        },
     )?;
     fs::create_dir_all(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)?;
     fs::rename(&p.stage, &p.version).map_err(str_err)?;
-    managed::activate(&root, &p.version, home, &receipt)?;
+    if let Err(error) = managed::activate(&root, &p.version, home, &receipt) {
+        if fs::read_link(root.join("current")).ok().as_deref() != Some(p.version.as_path()) {
+            let _ = fs::remove_dir_all(&p.version);
+        }
+        return Err(error);
+    }
     let rejected = root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE);
     if rejected.exists() {
         fs::remove_file(rejected).map_err(str_err)?;
@@ -285,8 +289,10 @@ pub(crate) fn recover(home: &Path) -> Result<(), String> {
 
 fn restore(original: &Original, home: &Path) -> Result<(), String> {
     let root = managed::app_root(&original.app)?;
+    let versions_dir = root.join(disk_format::layout::MANAGED_VERSIONS_DIR);
+    let active_before = fs::read_link(root.join("current")).ok();
     if let Some(target) = &original.current {
-        if !target.starts_with(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)) {
+        if !target.starts_with(&versions_dir) {
             return Err("recovery target is outside the app version directory".into());
         }
         let receipt = managed::receipt(target)?;
@@ -303,6 +309,13 @@ fn restore(original: &Original, home: &Path) -> Result<(), String> {
     }
     if original.stage.parent() == Some(root.as_path()) {
         let _ = fs::remove_dir_all(&original.stage);
+    }
+    if let Some(orphan) = active_before.filter(|dir| {
+        Some(dir) != original.current.as_ref()
+            && Some(dir) != original.previous.as_ref()
+            && dir.parent() == Some(versions_dir.as_path())
+    }) {
+        let _ = fs::remove_dir_all(orphan);
     }
     Ok(())
 }

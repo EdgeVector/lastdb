@@ -181,11 +181,32 @@ def install(home, app, source, channel):
     arguments += ["--env", "prod", "--channel", channel, "--json"]
     started = time.monotonic()
     name = f"{app}-install"
-    code, out = home.lastdb(name, arguments, private=source == "private", timeout=INSTALL_SECONDS, group=group)
-    # Managed installs remove their staging tree on failure, so a cold runner can retry a timed-out Bun fetch cleanly.
-    if code != 0 and "install step bun exceeded" in home.tail(name):
-        name += "-retry"
-        code, out = home.lastdb(name, arguments, private=source == "private", timeout=INSTALL_SECONDS, group=group)
+    current_args = list(arguments)
+    code, out = None, ""
+    for attempt in range(4):
+        step_name = name if attempt == 0 else f"{name}-retry-{attempt}"
+        code, out = home.lastdb(step_name, current_args, private=source == "private",
+                                timeout=INSTALL_SECONDS, group=group)
+        name = step_name
+        if code == 0:
+            break
+        # Managed installs remove their staging tree on failure, so a cold runner can retry a timed-out Bun fetch cleanly.
+        if "install step bun exceeded" in home.tail(step_name):
+            continue
+        try:
+            pending = json.loads(out)
+        except ValueError:
+            break
+        app_state = pending.get("app") if group == "setup" else pending
+        plan = (app_state or {}).get("accept_dependency_plan")
+        state = (app_state or {}).get("state")
+        if isinstance(plan, str) and len(plan) == 64:
+            current_args = [*arguments, "--accept-dependency-plan", plan]
+            continue
+        if state == "dependency_plan_changed":
+            current_args = list(arguments)
+            continue
+        break
     seconds = round(time.monotonic() - started, 1)
     current = home.apps / app / "current"
     if code != 0 or not (current / RECEIPT).is_file():

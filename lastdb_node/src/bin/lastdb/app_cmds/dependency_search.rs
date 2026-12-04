@@ -4,16 +4,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app_registry_index::{managed::ManagedReceipt, Resolution};
 
-use super::{matches, permitted, reachable, requirements, Requirements, Selected};
+use super::{
+    matches, permitted_for, reachable, requirements, Constraint, Requirements, ResolveOptions,
+    Selected,
+};
 
 const MAX_CHOICES: usize = 4096;
+const MAX_DEPTH: usize = 64;
 
 pub(super) fn resolve(
     selected: Selected,
     candidates: &BTreeMap<String, Vec<Resolution>>,
     installed: &BTreeMap<String, ManagedReceipt>,
     roots: &BTreeSet<String>,
-    channel: &str,
+    opts: &ResolveOptions<'_>,
     missing: &mut BTreeSet<String>,
 ) -> Result<Selected, String> {
     let mut solver = Solver {
@@ -21,12 +25,13 @@ pub(super) fn resolve(
         candidates,
         installed,
         roots,
-        channel,
+        opts,
         visited: BTreeSet::new(),
         choices: 0,
+        max_depth_hit: false,
         missing,
     };
-    solver.solve(selected)
+    solver.solve(selected, 0)
 }
 
 struct Solver<'a> {
@@ -34,14 +39,21 @@ struct Solver<'a> {
     candidates: &'a BTreeMap<String, Vec<Resolution>>,
     installed: &'a BTreeMap<String, ManagedReceipt>,
     roots: &'a BTreeSet<String>,
-    channel: &'a str,
+    opts: &'a ResolveOptions<'a>,
     visited: BTreeSet<String>,
     choices: usize,
+    max_depth_hit: bool,
     missing: &'a mut BTreeSet<String>,
 }
 
 impl Solver<'_> {
-    fn solve(&mut self, mut selected: Selected) -> Result<Selected, String> {
+    fn solve(&mut self, mut selected: Selected, depth: usize) -> Result<Selected, String> {
+        if depth > MAX_DEPTH {
+            self.max_depth_hit = true;
+            return Err(format!(
+                "dependency resolution exceeded maximum depth of {MAX_DEPTH}; narrow the declared version ranges"
+            ));
+        }
         self.choices += 1;
         if self.choices > MAX_CHOICES {
             return Err(
@@ -72,28 +84,42 @@ impl Solver<'_> {
         let Some((app, constraints)) = unsatisfied else {
             return Ok(selected);
         };
-        self.missing.insert(app.clone());
-        let direct = if self.roots.contains(app) {
+        let direct = if self.roots.contains(app) && !self.opts.flexible_roots {
             None
         } else {
-            self.try_versions(&selected, app, constraints)?
+            self.try_versions(&selected, app, constraints, depth)?
         };
         if let Some(solution) = direct {
             return Ok(solution);
         }
+        self.missing.insert(app.clone());
         // A selected parent's own version may satisfy its incoming range while
-        // contributing the incompatible outgoing range. Its eligible upgrade
-        // (or an eligible ancestor upgrade) can make the full graph satisfiable.
-        for parent in repairable_parents(app, &requirements, &needed, self.roots) {
+        // contributing the incompatible outgoing range. Try upgrading non-root
+        // parents first, then falling back flexible upgrade roots if needed.
+        let (non_roots, flex_roots) = repairable_parents(
+            app,
+            &requirements,
+            &needed,
+            self.roots,
+            self.opts.flexible_roots,
+        );
+        for parent in non_roots.into_iter().chain(flex_roots) {
             self.missing.insert(parent.clone());
-            let constraints = requirements.get(&parent).map_or(&[][..], Vec::as_slice);
-            if let Some(solution) = self.try_versions(&selected, &parent, constraints)? {
+            let parent_constraints = requirements.get(&parent).map_or(&[][..], Vec::as_slice);
+            if let Some(solution) =
+                self.try_versions(&selected, &parent, parent_constraints, depth)?
+            {
                 return Ok(solution);
             }
         }
+        if self.max_depth_hit {
+            return Err(format!(
+                "dependency resolution exceeded maximum depth of {MAX_DEPTH}; narrow the declared version ranges"
+            ));
+        }
         let reasons = constraints
             .iter()
-            .map(|(parent, range)| format!("{parent} requires {app} {range}"))
+            .map(|c| format!("{} requires {app} {}", c.parent, c.range))
             .collect::<Vec<_>>()
             .join("; ");
         Err(format!(
@@ -105,7 +131,7 @@ impl Solver<'_> {
         &self,
         selected: &Selected,
         app: &str,
-        constraints: &[(String, String)],
+        constraints: &[Constraint],
     ) -> Result<bool, String> {
         let Some(row) = selected.get(app) else {
             return Ok(false);
@@ -121,21 +147,33 @@ impl Solver<'_> {
         &mut self,
         selected: &Selected,
         app: &str,
-        constraints: &[(String, String)],
+        constraints: &[Constraint],
+        depth: usize,
     ) -> Result<Option<Selected>, String> {
+        let parent_channels: BTreeSet<&str> = constraints
+            .iter()
+            .filter_map(|c| selected.get(&c.parent).map(|r| r.entry.channel.as_str()))
+            .collect();
         let options = self.candidates.get(app).cloned().unwrap_or_default();
         for row in options {
             if selected
                 .get(app)
                 .is_some_and(|current| current.entry == row.entry)
                 || !matches(&row.entry, constraints)?
-                || !permitted(&row, self.installed.get(app), self.channel)
+                || !permitted_for(
+                    app,
+                    &row,
+                    self.installed.get(app),
+                    self.roots,
+                    self.opts,
+                    &parent_channels,
+                )
             {
                 continue;
             }
             let mut next = selected.clone();
             next.insert(app.to_owned(), row);
-            if let Ok(solution) = self.solve(next) {
+            if let Ok(solution) = self.solve(next, depth + 1) {
                 return Ok(Some(solution));
             }
             if self.choices > MAX_CHOICES {
@@ -169,17 +207,31 @@ fn repairable_parents(
     requirements: &Requirements,
     needed: &BTreeSet<String>,
     roots: &BTreeSet<String>,
-) -> BTreeSet<String> {
-    let mut parents = BTreeSet::new();
+    flexible_roots: bool,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut non_roots = BTreeSet::new();
+    let mut flex_roots = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     let mut pending = vec![dependency.to_owned()];
     while let Some(app) = pending.pop() {
-        for (parent, _) in requirements.get(&app).map_or(&[][..], Vec::as_slice) {
-            if needed.contains(parent) && !roots.contains(parent) && parents.insert(parent.clone())
-            {
+        for constraint in requirements.get(&app).map_or(&[][..], Vec::as_slice) {
+            let parent = &constraint.parent;
+            if !needed.contains(parent) {
+                continue;
+            }
+            if roots.contains(parent) {
+                if flexible_roots
+                    && flex_roots.insert(parent.clone())
+                    && seen.insert(parent.clone())
+                {
+                    pending.push(parent.clone());
+                }
+            } else if non_roots.insert(parent.clone()) && seen.insert(parent.clone()) {
                 pending.push(parent.clone());
             }
         }
     }
-    parents.remove(dependency);
-    parents
+    non_roots.remove(dependency);
+    flex_roots.remove(dependency);
+    (non_roots, flex_roots)
 }

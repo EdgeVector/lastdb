@@ -18,7 +18,8 @@ pub use access::{
     KNOWN_EXTENSIONS,
 };
 pub use dependencies::{
-    npm_satisfies, Dependencies, DependencyDeclaration, DependencyRequirements,
+    compare_versions, dependency_satisfies, npm_satisfies, valid_app_version, Dependencies,
+    DependencyDeclaration, DependencyRequirements,
 };
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 pub use exemem_cloud_api::registry::IndexSignatureEnvelope as IndexSignature;

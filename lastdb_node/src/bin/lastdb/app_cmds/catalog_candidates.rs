@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use app_identity_crypto::DependencyDeclaration;
 use lastdb_node::profile::endpoints::Environment;
 
 use super::{
@@ -12,64 +11,116 @@ use super::{
 };
 use crate::app_registry_index::{self as registry, managed::ManagedReceipt, Resolution};
 
+#[path = "dependency_catalog.rs"]
+mod verify;
+
+use verify::is_private_receipt;
+pub(super) use verify::revalidate;
+
+pub(super) struct ResolveRequest<'a> {
+    pub source: &'a CatalogSource,
+    pub requested: &'a [String],
+    pub root_channels: &'a BTreeMap<String, String>,
+    pub root_indexes: &'a BTreeMap<String, String>,
+    pub flexible_roots: bool,
+    pub excluded: &'a BTreeSet<String>,
+}
+
 pub(super) fn resolve(
     home: &Path,
-    source: &CatalogSource,
-    requested: &[String],
+    req: &ResolveRequest<'_>,
     installed: &BTreeMap<String, ManagedReceipt>,
-    excluded: &BTreeSet<String>,
 ) -> Result<Vec<Resolution>, String> {
-    let mut scope = Scope::new(home, source)?;
-    scope.include(source.index.as_deref(), &scope.channel.clone(), true)?;
+    let mut scope = Scope::new(home, req.source)?;
+    if req.root_channels.is_empty() && req.root_indexes.is_empty() {
+        scope.include(req.source.index.as_deref(), &scope.channel.clone(), true)?;
+    } else {
+        let single = req.requested.len() == 1;
+        for app in req.requested {
+            let ch = req
+                .root_channels
+                .get(app)
+                .map_or(scope.channel.as_str(), String::as_str)
+                .to_owned();
+            let idx = req
+                .root_indexes
+                .get(app)
+                .map(String::as_str)
+                .or(req.source.index.as_deref());
+            if let Some(reason) = scope.include(idx, &ch, single)? {
+                scope.unavailable.insert(app.clone(), reason.to_owned());
+            }
+        }
+    }
+    let default_channel = scope.channel.clone();
     let mut searched = BTreeSet::new();
+    let mut allow_root_fallback = false;
     loop {
+        let opts = dependency_resolve::ResolveOptions {
+            channel: &default_channel,
+            root_channels: req.root_channels,
+            flexible_roots: req.flexible_roots && allow_root_fallback,
+        };
         let mut missing = BTreeSet::new();
-        match dependency_resolve::resolve(
+        let result = dependency_resolve::resolve(
             installed,
             scope.rows.clone(),
-            requested,
-            &scope.channel,
-            excluded,
+            req.requested,
+            &opts,
+            req.excluded,
             &mut missing,
-        ) {
+        );
+        let blocked: Vec<_> = missing.intersection(req.excluded).cloned().collect();
+        let mut attempted = false;
+        if result.is_err() || allow_root_fallback {
+            for app in missing.difference(req.excluded) {
+                if searched.insert(app.clone()) {
+                    attempted = true;
+                    scope.discover(
+                        app,
+                        installed.get(app),
+                        req.requested.contains(app),
+                        req.root_channels,
+                    )?;
+                }
+            }
+        }
+        if attempted {
+            continue;
+        }
+        match result {
             Ok(selected) => return Ok(selected),
             Err(error) => {
-                let mut attempted = false;
-                let blocked: Vec<_> = missing.intersection(excluded).cloned().collect();
-                for app in missing.difference(excluded) {
-                    if searched.insert(app.clone()) {
-                        attempted = true;
-                        scope.discover(app, installed.get(app), requested.contains(app))?;
-                    }
+                if req.flexible_roots && !allow_root_fallback {
+                    allow_root_fallback = true;
+                    continue;
                 }
-                if !attempted {
-                    if !blocked.is_empty() {
-                        return Err(format!(
-                            "{error}; app(s) excluded by --exclude-app: {}",
-                            blocked.join(", ")
-                        ));
-                    }
-                    return Err(scope.explain(error));
+                if !blocked.is_empty() {
+                    return Err(format!(
+                        "{error}; app(s) excluded by --exclude-app: {}",
+                        blocked.join(", ")
+                    ));
                 }
+                return Err(scope.explain(error));
             }
         }
     }
 }
 
-struct Scope<'a> {
+pub(super) struct Scope<'a> {
     home: &'a Path,
     source: &'a CatalogSource,
     env: Option<Environment>,
     channel: String,
     outbox: u32,
-    rows: Vec<Resolution>,
+    pub(super) rows: Vec<Resolution>,
     loaded: BTreeSet<(Option<String>, String)>,
     unavailable: BTreeMap<String, String>,
-    fresh: bool,
+    pub(super) fresh: bool,
 }
 
 impl<'a> Scope<'a> {
-    fn new(home: &'a Path, source: &'a CatalogSource) -> Result<Self, String> {
+    pub(super) fn new(home: &'a Path, source: &'a CatalogSource) -> Result<Self, String> {
         if source.trust_key.is_some() || std::env::var_os(registry::TRUST_KEY_ENV).is_some() {
             return Err("managed installs require the pinned registry key".into());
         }
@@ -93,7 +144,7 @@ impl<'a> Scope<'a> {
 
     /// Unavailable discovery sources are remembered without exposing their URLs.
     /// A verified immutable-release disagreement remains a hard error.
-    fn include(
+    pub(super) fn include(
         &mut self,
         index: Option<&str>,
         channel: &str,
@@ -127,8 +178,25 @@ impl<'a> Scope<'a> {
                 Err(error) if required => return Err(error),
                 Err(_) => return Ok(Some("the saved catalogue could not be read or verified")),
             };
-        append_candidates(&mut self.rows, catalog, self.outbox)?;
+        verify::append_candidates(&mut self.rows, catalog, self.outbox)?;
         Ok(None)
+    }
+
+    fn is_private_source(&self) -> bool {
+        matches!(
+            registry::IndexLocation::resolve(self.source.index.as_deref(), self.env),
+            Ok(registry::IndexLocation::Url {
+                ref base,
+                ref locator,
+            }) if locator.is_some()
+                || lastdb_node::profile::endpoints::private_list_prefix_for(base).is_some()
+        )
+    }
+
+    fn has_candidate(&self, app: &str, listing: &registry::ListEntry) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.entry.app_id == app && row.entry == *listing)
     }
 
     fn discover(
@@ -136,63 +204,115 @@ impl<'a> Scope<'a> {
         app: &str,
         receipt: Option<&ManagedReceipt>,
         requested: bool,
+        root_channels: &BTreeMap<String, String>,
     ) -> Result<(), String> {
-        let mut reason = None;
-        if registry::IndexLocation::has_explicit_source(self.source.index.as_deref()) {
-            if let Some(receipt) = receipt {
-                let source = self.source;
-                reason = self.include(source.index.as_deref(), &receipt.channel, false)?;
-                if !requested {
-                    reason = self.retain_installed(receipt)?;
-                }
-            }
+        let reason = if registry::IndexLocation::has_explicit_source(self.source.index.as_deref()) {
+            self.discover_explicit(app, receipt, requested)?
         } else if let Some(receipt) = receipt {
-            let retired = receipt.index.trim().starts_with("lastsecrets://");
-            if !retired {
-                reason = self.include(Some(&receipt.index), &receipt.channel, false)?;
+            self.discover_installed(receipt)?
+        } else if requested {
+            self.discover_saved_private()?
+        } else if !root_channels.is_empty() {
+            let channels: BTreeSet<&str> = root_channels.values().map(String::as_str).collect();
+            let mut reason = None;
+            for ch in channels {
+                reason = self.include(None, ch, false)?.or(reason);
             }
-            // A broken unrelated private store must not hide a readable public
-            // receipt source already loaded above.
-            let target = self.env.unwrap_or_else(Environment::from_env_or_prod);
-            let native = registry::private_lists::saved_locator_for_account(
-                target,
-                &receipt.listing.publisher_account,
-            );
-            let Ok(native) = native else {
-                self.unavailable.insert(
-                    app.to_owned(),
-                    "the saved owner-locator metadata could not be read".into(),
-                );
-                return Ok(());
-            };
-            if retired && native.is_none() {
-                self.unavailable.insert(
-                    app.to_owned(),
-                    "the retired LastSecrets locator has no saved native owner locator".into(),
-                );
-                return Ok(());
-            }
-            if let Some(native) = native {
-                reason = self
-                    .include(Some(&native), &receipt.channel, false)?
-                    .or(reason);
-            }
+            reason
         } else {
-            match saved_private_locators(self.home, self.env) {
-                Ok(indexes) => {
-                    for index in indexes {
-                        reason = self
-                            .include(Some(&index), &self.channel.clone(), false)?
-                            .or(reason);
-                    }
-                }
-                Err(_) => reason = Some("the saved owner-locator metadata could not be read"),
-            }
-        }
+            None
+        };
         if let Some(reason) = reason {
             self.unavailable.insert(app.to_owned(), reason.to_owned());
         }
         Ok(())
+    }
+
+    fn discover_explicit(
+        &mut self,
+        app: &str,
+        receipt: Option<&ManagedReceipt>,
+        requested: bool,
+    ) -> Result<Option<&'static str>, String> {
+        if self.is_private_source() {
+            let target = self.env.unwrap_or_else(Environment::from_env_or_prod);
+            let public = lastdb_node::profile::endpoints::registry_index_url_for(target);
+            let Some(receipt) = receipt else {
+                if !requested {
+                    let ch = self.channel.clone();
+                    return self.include(Some(public), &ch, false);
+                }
+                return Ok(None);
+            };
+            let source_index = self.source.index.as_deref();
+            let mut reason = if requested || is_private_receipt(receipt) {
+                self.include(source_index, &receipt.channel, false)?
+            } else {
+                self.include(Some(public), &receipt.channel, false)?
+            };
+            if !requested && !self.has_candidate(app, &receipt.listing) {
+                reason = self.retain_installed(receipt)?.or(reason);
+            }
+            return Ok(reason);
+        }
+        let Some(receipt) = receipt else {
+            return Ok(None);
+        };
+        let source = self.source;
+        let mut reason = self.include(source.index.as_deref(), &receipt.channel, false)?;
+        if !requested {
+            reason = self.retain_installed(receipt)?;
+        }
+        Ok(reason)
+    }
+
+    fn discover_installed(
+        &mut self,
+        receipt: &ManagedReceipt,
+    ) -> Result<Option<&'static str>, String> {
+        let retired = receipt.index.trim().starts_with("lastsecrets://");
+        let mut reason = if retired {
+            None
+        } else {
+            self.include(Some(&receipt.index), &receipt.channel, false)?
+        };
+        if !is_private_receipt(receipt) {
+            return Ok(reason);
+        }
+        // A broken unrelated private store must not hide a readable public
+        // receipt source already loaded above.
+        let target = self.env.unwrap_or_else(Environment::from_env_or_prod);
+        let Ok(native) = registry::private_lists::saved_locator_for_account(
+            target,
+            &receipt.listing.publisher_account,
+        ) else {
+            return Ok(Some("the saved owner-locator metadata could not be read"));
+        };
+        if retired && native.is_none() {
+            return Ok(Some(
+                "the retired LastSecrets locator has no saved native owner locator",
+            ));
+        }
+        if let Some(native) = native {
+            reason = self
+                .include(Some(&native), &receipt.channel, false)?
+                .or(reason);
+        }
+        Ok(reason)
+    }
+
+    fn discover_saved_private(&mut self) -> Result<Option<&'static str>, String> {
+        let mut reason = None;
+        let ch = self.channel.clone();
+        match saved_private_locators(self.home, self.env) {
+            Ok(indexes) => {
+                for index in indexes {
+                    reason = self.include(Some(&index), &ch, false)?.or(reason);
+                }
+            }
+            Err(_) => reason = Some("the saved owner-locator metadata could not be read"),
+        }
+        Ok(reason)
     }
 
     /// An explicit index permits retaining an installed dependency, not discovering
@@ -253,7 +373,7 @@ impl<'a> Scope<'a> {
                 "the exact installed dependency is no longer eligible at its recorded source",
             ));
         }
-        append_candidates(&mut self.rows, catalog, self.outbox)?;
+        verify::append_candidates(&mut self.rows, catalog, self.outbox)?;
         Ok(None)
     }
 
@@ -268,104 +388,4 @@ impl<'a> Scope<'a> {
             format!("{error}\n{}", details.join("\n"))
         }
     }
-}
-
-/// Recheck only the exact selected catalogue sources after plan approval.
-pub(super) fn revalidate(
-    home: &Path,
-    source: &CatalogSource,
-    selected: &[Resolution],
-) -> Result<(), String> {
-    let mut scope = Scope::new(home, source)?;
-    scope.fresh = true;
-    for row in selected {
-        let suffix = format!("/{}/api/{}.json", row.entry.channel, row.entry.api_version);
-        let index = row
-            .raw_base
-            .clone()
-            .unwrap_or_else(|| row.index.trim_end_matches(&suffix).to_owned());
-        if scope
-            .include(Some(&index), &row.entry.channel, false)?
-            .is_some()
-        {
-            return Err(format!(
-                "selected catalogue for '{}' could not be read or verified; nothing was changed",
-                row.entry.app_id
-            ));
-        }
-    }
-    if selected.iter().any(|row| {
-        !scope
-            .rows
-            .iter()
-            .any(|fresh| fresh.entry == row.entry && same_source(fresh, row))
-    }) {
-        return Err("registry release eligibility changed after approval; resolve and approve the new plan; nothing was changed".into());
-    }
-    Ok(())
-}
-
-fn same_source(left: &Resolution, right: &Resolution) -> bool {
-    left.trust == right.trust
-        && match (&left.raw_base, &right.raw_base) {
-            (Some(left), Some(right)) => left == right,
-            (None, None) => left.index == right.index,
-            _ => false,
-        }
-}
-
-fn append_candidates(
-    rows: &mut Vec<Resolution>,
-    catalog: Catalog,
-    outbox: u32,
-) -> Result<(), String> {
-    let Catalog {
-        list,
-        location,
-        trust,
-        ..
-    } = catalog;
-    let raw_base = location.raw_url_base().map(str::to_owned);
-    for entry in list.apps.into_iter().chain(list.releases) {
-        if entry
-            .outbox_format_version
-            .is_some_and(|version| version != outbox)
-        {
-            continue;
-        }
-        let versioned = entry
-            .dependencies
-            .as_ref()
-            .is_some_and(app_identity_crypto::Dependencies::is_versioned);
-        let same_version = rows.iter().find(|row| {
-            row.entry.app_id == entry.app_id && row.entry.app_version == entry.app_version
-        });
-        if same_version.is_some_and(|old| {
-            versioned
-                && (old.entry.source != entry.source
-                    || old.entry.sha != entry.sha
-                    || old.entry.publisher_key != entry.publisher_key)
-        }) {
-            return Err(format!(
-                "registry disagrees on immutable release {} {}",
-                entry.app_id, entry.app_version
-            ));
-        }
-        let index = location.describe_interface(&entry.channel, entry.api_version);
-        if rows.iter().any(|row| {
-            row.entry == entry
-                && row.index == index
-                && row.raw_base == raw_base
-                && row.trust == trust
-        }) {
-            continue;
-        }
-        rows.push(Resolution {
-            index,
-            raw_base: raw_base.clone(),
-            entry,
-            trust: trust.clone(),
-        });
-    }
-    Ok(())
 }

@@ -100,12 +100,25 @@ fn disable(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn recognized_telemetry_env(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.eq_ignore_ascii_case("1")
+        || trimmed.eq_ignore_ascii_case("true")
+        || trimmed.eq_ignore_ascii_case("yes")
+        || trimmed.eq_ignore_ascii_case("on")
+        || trimmed.eq_ignore_ascii_case("0")
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+        || trimmed.eq_ignore_ascii_case("off")
+}
+
 fn status(home: &Path, json_out: bool) -> Result<(), String> {
     let enabled = user_telemetry_opted_in(Some(home));
     let path = opt_in_path(home);
     let file_present = fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
     let env_val = std::env::var(USER_TELEMETRY_ENV).ok();
-    let source = if env_val.is_some() {
+    let env_recognized = env_val.as_deref().is_some_and(recognized_telemetry_env);
+    let source = if env_recognized {
         "env"
     } else if file_present {
         "home_file"

@@ -289,10 +289,10 @@ fn list_apps(
     Ok(())
 }
 
-/// Setup uses the same resolver and never accepts a dependency upgrade implicitly.
+/// Setup uses the same resolver and never accepts a dependency plan implicitly.
 pub(crate) fn install_selected(
     home: &Path,
-    (accept_install, accept_publisher): (bool, Option<&str>),
+    (accept_install, accept_publisher, dependency_plan): (bool, Option<&str>, Option<&str>),
     inactive: bool,
     app_ids: &[String],
     src: &CatalogSource,
@@ -303,13 +303,17 @@ pub(crate) fn install_selected(
         dependency_install::Consent {
             install: accept_install,
             publisher: accept_publisher,
-            dependency_plan: None,
+            dependency_plan,
             json: true,
-            report: true,
+            report: false,
             excluded,
         },
         inactive,
         app_ids,
         src,
     )
+}
+
+pub(crate) fn pending_dependency_error(error: &str) -> Option<serde_json::Value> {
+    dependency_install::pending_error(error)
 }
