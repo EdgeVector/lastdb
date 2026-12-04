@@ -80,6 +80,7 @@ impl GrantBook {
 ///   renewal within skew allowance);
 /// - tier 1: valid order window above `max_order_ms`;
 /// - tier 0: expires at or before `effective_order` (cannot sign at `min_order_ms`).
+///
 /// Ties within a tier prefer the furthest `until_ms`, then owner order.
 fn grant_rank(grant: &BookGrant, min_order_ms: u64, max_order_ms: u64) -> (u8, u64, OrderKey) {
     let effective_order = min_order_ms.max(grant.position.lamport.saturating_add(1));
