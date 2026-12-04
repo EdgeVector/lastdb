@@ -112,7 +112,11 @@ class Host:
         try:
             self.home.mkdir()
             self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LASTDB", "FOLD", "EXEMEM"))}
-            self.env.update(LASTDB_HOME=str(self.home), LASTDB_ENV="dev", RUST_LOG="off")
+            # Registry reads also write a signed-list cache. Keep that real
+            # client state inside the owned root, separate from the optional
+            # poll job's HOME-based state directory.
+            self.env.update(LASTDB_HOME=str(self.home), LASTDB_ENV="dev", RUST_LOG="off",
+                            XDG_STATE_HOME=str(self.root / "state"))
             self.sock = self.home / "folddb.sock"  # `locate_socket` asks the build for its layout.
         except BaseException:
             self.cleanup()
