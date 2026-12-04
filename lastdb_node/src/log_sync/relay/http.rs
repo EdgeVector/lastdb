@@ -158,7 +158,9 @@ impl RelayClient {
                 .await
             {
                 Ok(text) => text,
-                Err(RelayBodyReadError::TooLarge(message) | RelayBodyReadError::Invalid(message)) => {
+                Err(
+                    RelayBodyReadError::TooLarge(message) | RelayBodyReadError::Invalid(message),
+                ) => {
                     return Err(CallError::text(message));
                 }
                 Err(RelayBodyReadError::Transport(e))
