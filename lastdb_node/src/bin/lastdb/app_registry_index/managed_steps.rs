@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::managed_manifest::InstallStep;
+use super::managed_manifest::{InstallPlan, InstallStep};
 use super::str_err;
 
 const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF";
@@ -21,6 +21,24 @@ const STEP_LOG_TAIL_LINES: usize = 20;
 /// True inside the background updater (the LaunchAgent sets this variable).
 pub(super) fn registry_poll() -> bool {
     std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1")
+}
+
+/// The background updater never accepts an install, so it names the app once
+/// instead of printing the whole plan on every pass.
+pub(super) fn print_install_consent(
+    plan: &InstallPlan,
+    app_id: &str,
+    publisher_key: &str,
+) -> Result<(), String> {
+    if registry_poll() {
+        eprintln!(
+            "Install consent needed for {app_id} (publisher {publisher_key}); review it with 'lastdb app upgrade {app_id}'"
+        );
+    } else {
+        let pretty = serde_json::to_string_pretty(plan).map_err(str_err)?;
+        eprintln!("Install consent for {app_id} (publisher {publisher_key}): {pretty}");
+    }
+    Ok(())
 }
 
 /// Run `prepare`, `probe`, or `post_install`. `restricted` follows the listing:
