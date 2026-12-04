@@ -174,7 +174,17 @@ pub(super) async fn receive(
     Ok((streams.unwrap_or_default(), Ok(total)))
 }
 
-/// Verify and apply one entry. `false` when it waits for an entry it cites.
+/// Outcome of opening and applying a direct data entry.
+enum DataStep {
+    Applied,
+    /// The stream was frozen or deferred until the next turn.
+    Stopped,
+    /// The entry waits on state not held yet (such as an owner schema); stop this
+    /// cursor and allow another listing pass in this turn.
+    Wait,
+}
+
+/// Verify and apply one entry. `false` when it waits for an entry or schema not held yet.
 async fn apply_entry(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -195,8 +205,10 @@ async fn apply_entry(
     let rows = incoming_kinds::rows(ctx, entry, &hash, &cites)?;
     match entry {
         SignedEntry::Data { body: data, .. } if data.stream == StreamKind::Direct => {
-            if !apply_data(ctx, client, cursor, (header, data), &next, &rows).await? {
-                return Ok(true);
+            match apply_data(ctx, client, cursor, (header, data), &next, &rows).await? {
+                DataStep::Applied => {}
+                DataStep::Stopped => return Ok(true),
+                DataStep::Wait => return Ok(false),
             }
         }
         _ => apply::at_head(ctx, &cursor.name, &next, header, &rows).await?,
@@ -208,7 +220,7 @@ async fn apply_entry(
     Ok(true)
 }
 
-/// Open and apply a direct data entry. `false` when it froze the stream.
+/// Open and apply a direct data entry.
 async fn apply_data(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -216,29 +228,31 @@ async fn apply_data(
     (header, data): (&EntryHeader, &DataBody),
     next: &ReplayStreamHead,
     rows: &[LogRow],
-) -> Result<bool, String> {
+) -> Result<DataStep, String> {
     let Some(plain) = ctx.sealer.open(header, &data.payload) else {
         return freeze(ctx, cursor, "a payload does not open")
             .await
-            .map(|()| false);
+            .map(|()| DataStep::Stopped);
     };
     let Ok(accepted) = body::parse(&plain) else {
         return freeze(ctx, cursor, "a payload is not an accepted write")
             .await
-            .map(|()| false);
+            .map(|()| DataStep::Stopped);
     };
     let Ok(mut change) = body::classify(&accepted) else {
         return freeze(ctx, cursor, "a payload is not a valid change")
             .await
-            .map(|()| false);
+            .map(|()| DataStep::Stopped);
     };
     if header.node_key != ctx.owner_key() && !matches!(&change, Change::Record(_)) {
         return freeze(ctx, cursor, "a member may publish only record changes")
             .await
-            .map(|()| false);
+            .map(|()| DataStep::Stopped);
     }
     if let Some(reason) = invalid_file_reason(data, &change) {
-        return freeze(ctx, cursor, reason).await.map(|()| false);
+        return freeze(ctx, cursor, reason)
+            .await
+            .map(|()| DataStep::Stopped);
     }
     // An owner write that accepts a proposal names the proposer as the writer of
     // the record, as it does in the store of the owner device that signed it.
@@ -251,12 +265,14 @@ async fn apply_data(
     }
     if apply::superseded(ctx, header, &change).await? {
         apply::at_head(ctx, &cursor.name, next, header, rows).await?;
-        return Ok(true);
+        return Ok(DataStep::Applied);
     }
     let blob = match file::fetch(ctx, client, cursor, header, data, &change).await? {
         file::FetchedFile::Ready(blob) => blob,
         file::FetchedFile::InvalidEntry(reason) => {
-            return freeze(ctx, cursor, reason).await.map(|()| false);
+            return freeze(ctx, cursor, reason)
+                .await
+                .map(|()| DataStep::Stopped);
         }
         file::FetchedFile::MissingBlob => {
             tracing::warn!(
@@ -266,7 +282,7 @@ async fn apply_data(
                 "deferring member stream whose record file is not yet available on the relay"
             );
             cursor.reader.stop();
-            return Ok(false);
+            return Ok(DataStep::Stopped);
         }
     };
     let outcome = apply::remote(
@@ -282,10 +298,21 @@ async fn apply_data(
     if let Some(path) = &blob {
         let _ = disk::remove_private(path);
     }
-    if let apply::ApplyOutcome::InvalidEntry(reason) = outcome? {
-        return freeze(ctx, cursor, reason).await.map(|()| false);
+    match outcome? {
+        apply::ApplyOutcome::Applied => Ok(DataStep::Applied),
+        apply::ApplyOutcome::InvalidEntry(reason) => freeze(ctx, cursor, reason)
+            .await
+            .map(|()| DataStep::Stopped),
+        apply::ApplyOutcome::MissingSchema => {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                stream = %cursor.name,
+                seq = header.writer_seq,
+                "deferring member stream whose schema is not yet present locally"
+            );
+            Ok(DataStep::Wait)
+        }
     }
-    Ok(true)
 }
 
 /// Remove any temporary or leftover incoming blob files from an interrupted turn.

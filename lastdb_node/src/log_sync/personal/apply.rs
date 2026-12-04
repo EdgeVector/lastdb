@@ -129,6 +129,9 @@ async fn stage(ctx: &Ctx<'_>, rows: &[LogRow]) -> Result<(), SchemaError> {
 pub(super) enum ApplyOutcome {
     Applied,
     InvalidEntry(&'static str),
+    /// A member record names a schema this node does not hold yet; defer only this
+    /// stream so it retries once the owner's schema entry arrives.
+    MissingSchema,
 }
 
 /// A verified, opened direct record entry ready to stage in a replay batch.
@@ -212,6 +215,9 @@ pub(super) async fn remote(
                                 .is_schema_blocked(&record.mutation.schema_name)
                                 .unwrap_or(false) => {}
                     Err(error) => {
+                        if by_member && matches!(error, SchemaError::NotFound(_)) {
+                            return Ok(ApplyOutcome::MissingSchema);
+                        }
                         if let Some(reason) = invalid_record_error(&error, by_member) {
                             return Ok(ApplyOutcome::InvalidEntry(reason));
                         }
@@ -241,7 +247,6 @@ fn invalid_record_error(error: &SchemaError, by_member: bool) -> Option<&'static
         SchemaError::RecordTooLarge { .. } => {
             Some("a record write exceeds the store record size limit")
         }
-        SchemaError::NotFound(_) if by_member => Some("a member wrote to an undeclared schema"),
         SchemaError::InvalidField(_) if by_member => {
             Some("a member's record carries an invalid field")
         }
