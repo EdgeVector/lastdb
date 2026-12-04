@@ -110,28 +110,38 @@ fn validate_interface_list(
         }
         validate_entry(list, entry, channel, api_version)?;
     }
+    #[derive(PartialEq, Eq)]
+    struct ReleaseIdentity<'a> {
+        source: &'a str,
+        sha: &'a str,
+        publisher_key: &'a str,
+    }
     let mut releases = HashSet::new();
-    let mut identities = BTreeMap::new();
+    let mut identities: BTreeMap<(&str, &str), (ReleaseIdentity<'_>, bool)> = BTreeMap::new();
     for entry in list.apps.iter().chain(&list.releases) {
         if !seen.contains(&entry.app_id) {
             return Err("release history names an unlisted app".into());
         }
         validate_entry(list, entry, channel, api_version)?;
-        if entry
+        let versioned = entry
             .dependencies
             .as_ref()
-            .is_some_and(crate::Dependencies::is_versioned)
-        {
-            let key = (&entry.app_id, &entry.app_version);
-            let identity = (&entry.source, &entry.sha, &entry.publisher_key);
-            if identities
-                .insert(key, identity)
-                .is_some_and(|old| old != identity)
-            {
+            .is_some_and(crate::Dependencies::is_versioned);
+        let key = (entry.app_id.as_str(), entry.app_version.as_str());
+        let identity = ReleaseIdentity {
+            source: entry.source.as_str(),
+            sha: entry.sha.as_str(),
+            publisher_key: entry.publisher_key.as_str(),
+        };
+        if let Some((old_identity, old_versioned)) = identities.get_mut(&key) {
+            if (*old_versioned || versioned) && *old_identity != identity {
                 return Err(
                     "one app version names different source or publisher identities".into(),
                 );
             }
+            *old_versioned |= versioned;
+        } else {
+            identities.insert(key, (identity, versioned));
         }
     }
     for entry in &list.releases {
@@ -152,6 +162,7 @@ fn validate_entry(
         || entry.api_version != api
         || entry.status != "listed"
         || !valid_app_id(&entry.app_id)
+        || !crate::valid_app_version(&entry.app_version)
         || !valid_sha(&entry.sha)
         || !valid_source(&entry.source)
         || entry.outbox_format_version == Some(0)
@@ -232,6 +243,8 @@ pub fn github_repo(value: &str) -> Option<(&str, &str)> {
     let (owner, name) = repo.split_once('/')?;
     let segment_ok = |p: &str| {
         !p.is_empty()
+            && p != "."
+            && p != ".."
             && p.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
     };

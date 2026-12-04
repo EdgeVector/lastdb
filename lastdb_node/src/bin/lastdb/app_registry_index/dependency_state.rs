@@ -26,6 +26,14 @@ pub(crate) fn lock() -> Result<File, String> {
 }
 
 pub(crate) fn installed() -> Result<BTreeMap<String, ManagedReceipt>, String> {
+    load_installed(true)
+}
+
+pub(crate) fn installed_quiet() -> Result<BTreeMap<String, ManagedReceipt>, String> {
+    load_installed(false)
+}
+
+fn load_installed(warn: bool) -> Result<BTreeMap<String, ManagedReceipt>, String> {
     let root = managed::apps_root()?;
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
@@ -43,43 +51,80 @@ pub(crate) fn installed() -> Result<BTreeMap<String, ManagedReceipt>, String> {
         }
         let current = entry.path().join("current");
         if !current.join(RECEIPT_FILE).is_file() {
-            return Err(format!(
-                "installed app '{app}' has no readable install receipt"
-            ));
+            if warn {
+                eprintln!(
+                    "warning: skipping installed app '{app}' with missing install receipt; run `lastdb app remove {app}` or reinstall it"
+                );
+            }
+            continue;
         }
-        let receipt = managed::receipt(&current)?;
+        let receipt = match managed::receipt(&current) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                if warn {
+                    eprintln!(
+                        "warning: skipping installed app '{app}' with unreadable install receipt ({error}); run `lastdb app remove {app}` or reinstall it"
+                    );
+                }
+                continue;
+            }
+        };
         if receipt.app_id != app {
-            return Err(format!("installed app '{app}' receipt names another app"));
+            if warn {
+                eprintln!(
+                    "warning: skipping installed app '{app}' whose receipt names '{}'; run `lastdb app remove {app}` or reinstall it",
+                    receipt.app_id
+                );
+            }
+            continue;
         }
         out.insert(app, receipt);
     }
     Ok(out)
 }
 
-/// A removal or rollback must leave every installed app's declared contract valid.
+/// A removal or rollback must leave every valid installed app's declared contract
+/// involving `app` (and any dependencies of `replacement`) valid.
 pub(crate) fn check_change(app: &str, replacement: Option<&ListEntry>) -> Result<(), String> {
     let mut selected: BTreeMap<_, _> = installed()?
         .into_iter()
         .map(|(id, receipt)| (id, receipt.listing))
         .collect();
     selected.remove(app);
-    if let Some(entry) = replacement {
-        selected.insert(app.to_owned(), entry.clone());
-    }
-    check_selected(&selected)
-}
-
-pub(crate) fn check_selected(selected: &BTreeMap<String, ListEntry>) -> Result<(), String> {
-    for (parent, entry) in selected {
+    for (parent, entry) in &selected {
+        let legacy = matches!(
+            entry.dependencies,
+            Some(app_identity_crypto::Dependencies::Legacy(_))
+        );
         for (dependency, range) in entry.dependency_requirements()? {
-            let target = selected.get(&dependency).ok_or_else(|| {
+            if dependency != app {
+                continue;
+            }
+            let target = replacement.ok_or_else(|| {
                 format!(
                     "'{parent}' requires '{dependency}' {range}; the dependency would be missing"
                 )
             })?;
-            if !app_identity_crypto::npm_satisfies(&target.app_version, &range)? {
+            if !app_identity_crypto::dependency_satisfies(&target.app_version, &range, legacy)? {
                 return Err(format!(
                     "'{parent}' requires '{dependency}' {range}, but the selected version is {}",
+                    target.app_version
+                ));
+            }
+        }
+    }
+    if let Some(entry) = replacement {
+        let legacy = matches!(
+            entry.dependencies,
+            Some(app_identity_crypto::Dependencies::Legacy(_))
+        );
+        for (dependency, range) in entry.dependency_requirements()? {
+            let target = selected.get(&dependency).ok_or_else(|| {
+                format!("'{app}' requires '{dependency}' {range}; the dependency would be missing")
+            })?;
+            if !app_identity_crypto::dependency_satisfies(&target.app_version, &range, legacy)? {
+                return Err(format!(
+                    "'{app}' requires '{dependency}' {range}, but the selected version is {}",
                     target.app_version
                 ));
             }

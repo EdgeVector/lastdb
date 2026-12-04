@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub use super::install_poll::install_poll;
 use super::managed_manifest::{self, InstallPlan};
 use super::managed_receipt_codec as receipt_codec;
+pub(crate) use super::managed_receipt_codec::expected_receipt_index;
+pub(super) use super::managed_receipt_codec::StageOptions;
 use super::managed_steps::steps;
 use super::{str_err, ListEntry, Resolution, RECEIPT_FILE};
 
@@ -87,7 +89,11 @@ pub fn install(
     }
     super::check_publisher(prior.as_ref(), resolution, accept_publisher)?;
     if let Some(c) = prior.as_ref().filter(|r| {
-        r.sha == entry.sha && r.inactive == inactive && r.publisher == entry.publisher_key
+        r.sha == entry.sha
+            && r.channel == entry.channel
+            && r.index == expected_receipt_index(resolution)
+            && r.inactive == inactive
+            && r.publisher == entry.publisher_key
     }) {
         // A person's `lastdb app install <app>` or `lastdb app upgrade <app>`
         // registers again, so a lost grant can be restored. The registry poll
@@ -111,19 +117,19 @@ pub fn install(
     let version = root
         .join(disk_format::layout::MANAGED_VERSIONS_DIR)
         .join(format!("{}-{ts}", entry.sha));
-    let res = stage_version(
-        resolution,
-        &stage,
-        home,
-        prior.as_ref(),
+    let opts = StageOptions {
         accept_install,
         inactive,
-    )
-    .and_then(|new| {
+        expected_consent_hash: None,
+    };
+    let res = stage_version(resolution, &stage, home, prior.as_ref(), opts).and_then(|new| {
         fs::create_dir_all(root.join(disk_format::layout::MANAGED_VERSIONS_DIR))
             .map_err(str_err)?;
         fs::rename(&stage, &version).map_err(str_err)?;
         let act = activate(&root, &version, home, &new);
+        if act.is_err() {
+            let _ = fs::remove_dir_all(&version);
+        }
         prune(&root)?;
         act?;
         if rej.exists() {
@@ -140,8 +146,7 @@ pub(super) fn stage_version(
     stage: &Path,
     home: &Path,
     prior: Option<&ManagedReceipt>,
-    accept_install: bool,
-    inactive: bool,
+    opts: StageOptions<'_>,
 ) -> Result<ManagedReceipt, String> {
     let entry = &resolution.entry;
     if !resolution.trust.starts_with("pinned:") {
@@ -178,7 +183,15 @@ pub(super) fn stage_version(
     }
     let plan = InstallPlan::load(&source, &entry.app_id)?;
     let hash = plan.consent_hash()?;
-    if prior.is_none_or(|r| r.consent_hash != hash || r.inactive != inactive) && !accept_install {
+    if opts
+        .expected_consent_hash
+        .is_some_and(|expected| expected != hash)
+    {
+        return Err("install manifest changed since plan approval".into());
+    }
+    if prior.is_none_or(|r| r.consent_hash != hash || r.inactive != opts.inactive)
+        && !opts.accept_install
+    {
         let pretty = serde_json::to_string_pretty(&plan).map_err(str_err)?;
         eprintln!(
             "Install consent for {} (publisher {}): {pretty}",
@@ -193,21 +206,15 @@ pub(super) fn stage_version(
     }
     let restricted = entry.access.is_some();
     steps(&source, home, &entry.app_id, &plan.prepare, restricted)?;
+    if InstallPlan::load(&source, &entry.app_id)?.consent_hash()? != hash {
+        return Err("install manifest changed during prepare".into());
+    }
     managed_manifest::validate_sources(&source, &plan)?;
     // A restricted app is probed after activation places its schemas.
-    if entry.access.is_none() && !inactive {
+    if entry.access.is_none() && !opts.inactive {
         steps(&source, home, &entry.app_id, &plan.probe, restricted)?;
     }
-    let suffix = format!("/{}/api/{}.json", entry.channel, entry.api_version);
-    let receipt_index = if let Some((env, prefix)) = resolution
-        .raw_base
-        .as_deref()
-        .and_then(lastdb_node::profile::endpoints::private_list_prefix_for)
-    {
-        super::private_lists::save(env, &entry.publisher_account, prefix)?
-    } else {
-        resolution.index.trim_end_matches(&suffix).to_string()
-    };
+    let receipt_index = receipt_codec::persist_receipt_index(resolution)?;
     let new = ManagedReceipt {
         app_id: entry.app_id.clone(),
         sha: entry.sha.clone(),
@@ -217,7 +224,7 @@ pub(super) fn stage_version(
         trust: resolution.trust.clone(),
         publisher: entry.publisher_key.clone(),
         consent_hash: hash,
-        inactive,
+        inactive: opts.inactive,
         installed_at: chrono::Utc::now().to_rfc3339(),
         listing: entry.clone(),
     };
@@ -285,10 +292,13 @@ pub(super) fn activate(
     new: &ManagedReceipt,
 ) -> Result<(), String> {
     let old = fs::read_link(root.join("current")).ok();
+    let old_restricted = old
+        .as_deref()
+        .and_then(|p| receipt(p).ok())
+        .is_some_and(|r| r.listing.access.is_some());
     let plan = InstallPlan::load(&version.join("source"), &new.app_id)?;
     let owned = super::command_names::owned_commands(root, &new.app_id)?;
-    let restricted = new.listing.access.is_some();
-    super::command_names::ensure_available(root, &new.app_id, &plan, restricted, &owned)?;
+    super::command_names::ensure_available(root, &new.app_id, &plan, &owned)?;
     let snap = managed_manifest::snapshot(&plan)?;
     managed_manifest::flip(&root.join("current"), version)?;
     let declared = if let Some(access) = &new.listing.access {
@@ -312,6 +322,9 @@ pub(super) fn activate(
         return Err(format!(
             "activation failed; restored prior version: {error}"
         ));
+    }
+    if old_restricted && new.listing.access.is_none() {
+        let _ = super::register_grant::unregister(home, &new.app_id);
     }
     if let Some(target) = old {
         managed_manifest::flip(&root.join("previous"), &target)?;
@@ -374,20 +387,4 @@ fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceipt, String> 
     Ok(prior)
 }
 
-pub(super) fn prune(root: &Path) -> Result<(), String> {
-    let cur = fs::canonicalize(root.join("current")).ok();
-    let prev = fs::canonicalize(root.join("previous")).ok();
-    let mut versions = Vec::new();
-    for e in fs::read_dir(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)? {
-        let p = e.map_err(str_err)?.path();
-        if let Ok(r) = receipt(&p) {
-            versions.push((r.installed_at, p));
-        }
-    }
-    versions.sort_by(|a, b| b.0.cmp(&a.0));
-    let keep = |p: &Path| cur.as_deref() == Some(p) || prev.as_deref() == Some(p);
-    for (_, p) in versions.into_iter().filter(|(_, p)| !keep(p)).skip(1) {
-        fs::remove_dir_all(p).map_err(str_err)?;
-    }
-    Ok(())
-}
+pub(super) use super::managed_manifest::prune;

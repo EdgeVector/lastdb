@@ -301,6 +301,7 @@ fn adopt(paths: &Paths, label: &str, accept_behind: bool) -> Result<Outcome, Str
 
 fn restart(paths: &Paths) -> Result<Outcome, String> {
     let (cfg, _) = Config::load(paths)?;
+    let configured = cfg.service_label.is_some();
     let label = cfg
         .service_label
         .as_deref()
@@ -312,6 +313,11 @@ fn restart(paths: &Paths) -> Result<Outcome, String> {
             "no service {label} is installed at {}; run 'lastdb setup' or 'lastdb service install' first.",
             definition.display()
         )));
+    }
+    if let Err(refused) =
+        super::service_jobfile::verify_service_home(&label, &paths.home, configured)
+    {
+        return Ok(refused);
     }
     if let Err(e) = service::stop_time_ok(&label, cfg.stop_timeout_secs) {
         return Ok(Outcome::refused(e));

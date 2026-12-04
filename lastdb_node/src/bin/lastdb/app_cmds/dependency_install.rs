@@ -22,6 +22,12 @@ pub(super) struct Consent<'a> {
     pub excluded: &'a [String],
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum TargetInactive {
+    Uniform(bool),
+    PreserveInstalled,
+}
+
 pub(super) fn install(
     home: &Path,
     consent: Consent<'_>,
@@ -29,31 +35,80 @@ pub(super) fn install(
     ids: &[String],
     source: &CatalogSource,
 ) -> Result<Vec<host::ManagedReceipt>, String> {
-    let policy = InstallPolicy::new(consent.excluded)?;
-    policy.check_roots(ids)?;
-    super::lifecycle::one_app_for_publisher(consent.publisher, ids.len())?;
+    let empty = BTreeMap::new();
+    run_plan(
+        home,
+        &PlanRequest {
+            consent,
+            inactive: TargetInactive::Uniform(inactive),
+            ids,
+            source,
+            root_channels: &empty,
+            root_indexes: &empty,
+            flexible_roots: false,
+        },
+    )
+}
+
+pub(super) fn upgrade(
+    home: &Path,
+    consent: Consent<'_>,
+    ids: &[String],
+    source: &CatalogSource,
+    root_channels: &BTreeMap<String, String>,
+    root_indexes: &BTreeMap<String, String>,
+) -> Result<Vec<host::ManagedReceipt>, String> {
+    run_plan(
+        home,
+        &PlanRequest {
+            consent,
+            inactive: TargetInactive::PreserveInstalled,
+            ids,
+            source,
+            root_channels,
+            root_indexes,
+            flexible_roots: true,
+        },
+    )
+}
+
+struct PlanRequest<'a> {
+    consent: Consent<'a>,
+    inactive: TargetInactive,
+    ids: &'a [String],
+    source: &'a CatalogSource,
+    root_channels: &'a BTreeMap<String, String>,
+    root_indexes: &'a BTreeMap<String, String>,
+    flexible_roots: bool,
+}
+
+fn run_plan(home: &Path, req: &PlanRequest<'_>) -> Result<Vec<host::ManagedReceipt>, String> {
+    let policy = InstallPolicy::new(req.consent.excluded)?;
+    policy.check_roots(req.ids)?;
+    super::lifecycle::one_app_for_publisher(req.consent.publisher, req.ids.len())?;
     let _lock = dependency_state::lock()?;
     transaction::recover(home)?;
     let installed = dependency_state::installed()?;
-    let selected = catalog_candidates::resolve(home, source, ids, &installed, &policy.excluded)?;
+    let resolve_req = catalog_candidates::ResolveRequest {
+        source: req.source,
+        requested: req.ids,
+        root_channels: req.root_channels,
+        root_indexes: req.root_indexes,
+        flexible_roots: req.flexible_roots,
+        excluded: &policy.excluded,
+    };
+    let selected = catalog_candidates::resolve(home, &resolve_req, &installed)?;
     policy.check_selected(&selected)?;
-    let roots: BTreeSet<_> = ids.iter().cloned().collect();
-    let mut approval_roots = roots.clone();
-    if std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1") {
-        for receipt in installed.values() {
-            for dependency in receipt.listing.dependency_requirements()?.keys() {
-                approval_roots.remove(dependency);
-            }
-        }
-    }
+    let roots: BTreeSet<_> = req.ids.iter().cloned().collect();
     let (prepared, unchanged) = prepare_selected(
         home,
         &selected,
         &installed,
         &roots,
-        inactive,
-        consent.publisher,
+        req.inactive,
+        req.consent.publisher,
     )?;
+    let approval_roots = poll_approval_roots(&roots, &prepared, &installed)?;
     let (document, hash) = transaction::plan_document(
         &prepared,
         &selected,
@@ -61,15 +116,15 @@ pub(super) fn install(
         &approval_roots,
         &policy.excluded,
     )?;
-    let accepted = approve(&document, &hash, &prepared, &approval_roots, &consent)?;
-    if serde_json::to_value(dependency_state::installed()?).map_err(|e| e.to_string())?
+    let accepted = approve(&document, &hash, &prepared, &approval_roots, &req.consent)?;
+    if serde_json::to_value(dependency_state::installed_quiet()?).map_err(|e| e.to_string())?
         != serde_json::to_value(&installed).map_err(|e| e.to_string())?
     {
         return Err(
             "installed app state changed after resolution; resolve and approve the new plan".into(),
         );
     }
-    catalog_candidates::revalidate(home, source, &selected)?;
+    catalog_candidates::revalidate(home, req.source, &selected)?;
     policy.check_selected(&selected)?;
     let mut results = transaction::activate_all(&prepared, home, accepted)?;
     for receipt in unchanged {
@@ -82,11 +137,54 @@ pub(super) fn install(
                 home,
                 accepted,
                 receipt.inactive,
-                consent.publisher,
+                req.consent.publisher,
             )?);
         }
     }
     Ok(results)
+}
+
+fn poll_approval_roots(
+    roots: &BTreeSet<String>,
+    prepared: &[transaction::Prepared],
+    installed: &BTreeMap<String, host::ManagedReceipt>,
+) -> Result<BTreeSet<String>, String> {
+    let mut approval_roots = roots.clone();
+    if std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() != Ok("1") {
+        return Ok(approval_roots);
+    }
+    for p in prepared {
+        let app = &p.row.entry.app_id;
+        if approval_roots.contains(app) && breaks_prior_dependent(&p.row.entry, installed)? {
+            approval_roots.remove(app);
+        }
+    }
+    Ok(approval_roots)
+}
+
+fn breaks_prior_dependent(
+    entry: &crate::app_registry_index::ListEntry,
+    installed: &BTreeMap<String, host::ManagedReceipt>,
+) -> Result<bool, String> {
+    for (parent, receipt) in installed {
+        if parent == &entry.app_id {
+            continue;
+        }
+        let legacy = matches!(
+            receipt.listing.dependencies,
+            Some(app_identity_crypto::Dependencies::Legacy(_))
+        );
+        if let Some(range) = receipt
+            .listing
+            .dependency_requirements()?
+            .get(&entry.app_id)
+        {
+            if !app_identity_crypto::dependency_satisfies(&entry.app_version, range, legacy)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 type PreparedSet = (Vec<transaction::Prepared>, Vec<host::ManagedReceipt>);
@@ -96,23 +194,32 @@ fn prepare_selected(
     selected: &[crate::app_registry_index::Resolution],
     installed: &BTreeMap<String, host::ManagedReceipt>,
     roots: &BTreeSet<String>,
-    inactive: bool,
+    inactive: TargetInactive,
     publisher: Option<&str>,
 ) -> Result<PreparedSet, String> {
     let mut prepared = Vec::new();
     let mut unchanged = Vec::new();
     for row in selected {
         let prior = installed.get(&row.entry.app_id);
-        let target_inactive = if roots.contains(&row.entry.app_id) {
-            inactive
-        } else if inactive {
-            prior.is_none_or(|prior| prior.inactive)
-        } else {
-            false
+        let target_inactive = match inactive {
+            TargetInactive::PreserveInstalled => prior.is_some_and(|p| p.inactive),
+            TargetInactive::Uniform(flag) => {
+                if roots.contains(&row.entry.app_id) {
+                    flag
+                } else if flag {
+                    prior.is_none_or(|p| p.inactive)
+                } else {
+                    false
+                }
+            }
         };
+        let expected_index = host::expected_receipt_index(row);
+        let is_root = roots.contains(&row.entry.app_id);
         if let Some(prior) = prior.filter(|p| {
             p.sha == row.entry.sha
                 && p.version == row.entry.app_version
+                && p.channel == row.entry.channel
+                && (!is_root || p.index == expected_index)
                 && p.listing.source == row.entry.source
                 && p.inactive == target_inactive
                 && p.publisher == row.entry.publisher_key
@@ -132,10 +239,7 @@ fn prepare_selected(
             unchanged.push(prior.clone());
             continue;
         }
-        let publisher = roots
-            .contains(&row.entry.app_id)
-            .then_some(publisher)
-            .flatten();
+        let publisher = is_root.then_some(publisher).flatten();
         prepared.push(transaction::prepare(
             row.clone(),
             target_inactive,
@@ -175,9 +279,9 @@ fn approve(
     consent: &Consent<'_>,
 ) -> Result<bool, String> {
     let needs_install = prepared.iter().any(|p| p.consent_needed) && !consent.install;
-    let needs_upgrade = prepared
+    let needs_dependency_plan = prepared
         .iter()
-        .any(|p| p.prior.is_some() && !roots.contains(&p.row.entry.app_id))
+        .any(|p| !roots.contains(&p.row.entry.app_id))
         && consent.dependency_plan != Some(hash);
     if consent
         .dependency_plan
@@ -189,7 +293,7 @@ fn approve(
             "the accepted dependency plan does not match; nothing was changed".into(),
         ));
     }
-    if !needs_install && !needs_upgrade {
+    if !needs_install && !needs_dependency_plan {
         return Ok(consent.install);
     }
     let polling = std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1");
@@ -213,8 +317,8 @@ fn approve(
         }
         eprint!(
             "{} [y/N] ",
-            if needs_upgrade {
-                "Upgrade the installed dependencies and apply this plan?"
+            if needs_dependency_plan {
+                "Install or upgrade these dependencies and apply this plan?"
             } else {
                 "Install these apps with these instructions?"
             }
@@ -229,20 +333,20 @@ fn approve(
         }
         return Err("installation declined; nothing was changed".into());
     }
-    let state = if needs_upgrade {
+    let state = if needs_dependency_plan {
         "needs_dependency_approval"
     } else {
         "needs_install_consent"
     };
     let pending = json!({
-    "state": state,
-    "plan": document,
-    "accept_dependency_plan": if needs_upgrade { Some(hash) } else { None },
-    "accept_install_required": needs_install,
+        "state": state,
+        "plan": document,
+        "accept_dependency_plan": needs_dependency_plan.then_some(hash),
+        "accept_install_required": needs_install,
     });
-    let message = if needs_upgrade {
+    let message = if needs_dependency_plan {
         format!(
-            "review the plan and repeat with --accept-dependency-plan {hash}; --accept-install alone never approves changing an installed dependency"
+            "review the plan and repeat with --accept-dependency-plan {hash}; --accept-install alone never approves installing or changing a dependency"
         )
     } else {
         "review install instructions and repeat with --accept-install".into()

@@ -14,6 +14,9 @@ pub(crate) struct SetupArgs {
     /// Refuse this app anywhere in the selected dependency closure. Repeat for multiple apps.
     #[arg(long, value_name = "APP", requires = "app")]
     exclude_app: Vec<String>,
+    /// Approve exactly the displayed dependency plan. Never read from the environment.
+    #[arg(long, value_name = "SHA256", requires = "app")]
+    accept_dependency_plan: Option<String>,
     /// Explicit automation mode. Setup always runs without prompting.
     #[arg(long)]
     non_interactive: bool,
@@ -29,12 +32,13 @@ fn setup_app(
     id: &str,
     source: &CatalogSource,
     excluded: &[String],
+    dependency_plan: Option<&str>,
 ) -> Result<Value, String> {
     let root = managed::app_root(id)?;
     super::app_cmds::pin_app_env(home, source.env.as_deref())?;
     super::app_cmds::install_selected(
         home,
-        (true, None),
+        (true, None, dependency_plan),
         false,
         &[id.to_owned()],
         source,
@@ -54,7 +58,7 @@ fn setup_app(
 pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), String> {
     let mut result = json!({"schema_version":1, "ready":false, "database":null, "app":null});
     let mut stage = "home";
-    let outcome = (|| {
+    let mut outcome = (|| {
         let home = lastdb_node::host::resolve_home(data_dir)?;
         result["home"] = json!(home);
         stage = "service";
@@ -67,11 +71,17 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), Stri
             if !super::app_registry_index::valid_app_id(&id) {
                 return Err("Use an app name from the first column of 'lastdb app list'.".into());
             }
-            result["app"] = setup_app(&home, &id, &args.source, &args.exclude_app)?;
+            result["app"] = setup_app(
+                &home,
+                &id,
+                &args.source,
+                &args.exclude_app,
+                args.accept_dependency_plan.as_deref(),
+            )?;
         }
         Ok::<(), String>(())
     })();
-    match &outcome {
+    match &mut outcome {
         Ok(()) => result["ready"] = json!(true),
         Err(detail) => {
             let code = match stage {
@@ -79,12 +89,16 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), Stri
                 "service" => "service_unavailable",
                 _ => "app_unavailable",
             };
-            result["error"] = json!({
-                "stage": stage,
-                "code": code,
-                "detail": detail,
-                "retry": "Resolve the reported error and repeat the same setup command."
-            });
+            if let Some(pending) = super::app_cmds::pending_dependency_error(detail) {
+                *detail = apply_pending_error(&mut result, stage, code, &pending);
+            } else {
+                result["error"] = json!({
+                    "stage": stage,
+                    "code": code,
+                    "detail": detail.as_str(),
+                    "retry": "Resolve the reported error and repeat the same setup command."
+                });
+            }
         }
     }
     if args.json {
@@ -103,6 +117,46 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: SetupArgs) -> Result<(), Stri
         print_path_hint();
     }
     outcome
+}
+
+fn apply_pending_error(result: &mut Value, stage: &str, code: &str, pending: &Value) -> String {
+    let state = pending
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("needs_dependency_approval");
+    let plan = pending.get("plan").cloned().unwrap_or(Value::Null);
+    let plan_hash = pending
+        .get("accept_dependency_plan")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let (clean, retry) = match &plan_hash {
+        Some(hash) => (
+            format!("review the dependency plan and repeat with --accept-dependency-plan {hash}"),
+            format!(
+                "Review the dependency plan and repeat the setup command with --accept-dependency-plan {hash}."
+            ),
+        ),
+        None => (
+            "the accepted dependency plan does not match; nothing was changed".to_owned(),
+            "Review the updated dependency plan and repeat the setup command with its --accept-dependency-plan hash."
+                .to_owned(),
+        ),
+    };
+    result["app"] = json!({
+        "state": state,
+        "plan": plan,
+        "accept_dependency_plan": plan_hash,
+    });
+    result["error"] = json!({
+        "stage": stage,
+        "code": code,
+        "state": state,
+        "detail": clean,
+        "retry": retry,
+        "plan": plan,
+        "accept_dependency_plan": plan_hash,
+    });
+    clean
 }
 
 fn print_path_hint() {

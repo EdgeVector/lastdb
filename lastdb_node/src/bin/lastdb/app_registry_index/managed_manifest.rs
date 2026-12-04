@@ -63,9 +63,24 @@ fn relative(path: &str) -> Result<PathBuf, String> {
     Ok(p.to_path_buf())
 }
 
+/// Read `source/lastdb-app.json` only when it is a regular non-symlink file inside `source`.
+pub(super) fn read_manifest(source: &Path) -> Result<Vec<u8>, String> {
+    let path = source.join("lastdb-app.json");
+    let meta = fs::symlink_metadata(&path).map_err(str_err)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("source lastdb-app.json must be a regular file, not a symlink".into());
+    }
+    let canon_source = fs::canonicalize(source).map_err(str_err)?;
+    let canon_manifest = fs::canonicalize(&path).map_err(str_err)?;
+    if !canon_manifest.starts_with(&canon_source) {
+        return Err("source lastdb-app.json escapes source tree".into());
+    }
+    fs::read(&path).map_err(str_err)
+}
+
 impl InstallPlan {
     pub(super) fn load(source: &Path, app: &str) -> Result<Self, String> {
-        let raw = fs::read(source.join("lastdb-app.json")).map_err(str_err)?;
+        let raw = read_manifest(source)?;
         let val: serde_json::Value = serde_json::from_slice(&raw).map_err(str_err)?;
         if val["app_id"].as_str() != Some(app) {
             return Err("source manifest app_id differs from signed listing".into());
@@ -84,15 +99,18 @@ impl InstallPlan {
         let mut commands = HashSet::new();
         for l in &plan.links {
             relative(&l.source)?;
+            plain_command_name(&l.command)?;
+            if super::reserved::is_reserved_command(&l.command) {
+                return Err(format!(
+                    "app link '{}' uses a reserved system or LastDB command name",
+                    l.command
+                ));
+            }
             let ok_chars = l
                 .command
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
-            if l.command.is_empty()
-                || l.command.starts_with('-')
-                || !ok_chars
-                || !commands.insert(&l.command)
-            {
+            if !ok_chars || !commands.insert(&l.command) {
                 return Err("invalid or duplicate install command".into());
             }
         }
@@ -178,7 +196,9 @@ pub(super) fn validate_sources(source: &Path, plan: &InstallPlan) -> Result<(), 
 }
 
 pub(super) fn flip(link: &Path, target: &Path) -> Result<(), String> {
-    let tmp = link.with_extension(format!("new-{}", std::process::id()));
+    let mut tmp_os = link.as_os_str().to_os_string();
+    tmp_os.push(format!(".new-{}", std::process::id()));
+    let tmp = PathBuf::from(tmp_os);
     #[cfg(unix)]
     std::os::unix::fs::symlink(target, &tmp).map_err(str_err)?;
     #[cfg(not(unix))]
@@ -240,7 +260,7 @@ pub(super) fn install(
         validate_launcher_target(&bin)?;
     }
     for l in &plan.links {
-        super::command_names::ensure_replaceable(&bin, root, &l.command, restricted, owned)?;
+        super::command_names::ensure_replaceable(&bin, root, &l.command, owned)?;
         flip(
             &bin_link_path(&bin, &l.command)?,
             &link_target(&src, &bin, l, restricted),
@@ -346,4 +366,22 @@ pub(super) fn verify_git_source(source: &Path, expected_sha: &str) -> Result<(),
     git_ok(source, &["diff", "--quiet", "HEAD", "--"])
         .map(|_| ())
         .map_err(|_| "installed tracked source changed".into())
+}
+
+pub(super) fn prune(root: &Path) -> Result<(), String> {
+    let cur = fs::canonicalize(root.join("current")).ok();
+    let prev = fs::canonicalize(root.join("previous")).ok();
+    let mut versions = Vec::new();
+    for e in fs::read_dir(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)? {
+        let p = e.map_err(str_err)?.path();
+        if let Ok(r) = super::managed::receipt(&p) {
+            versions.push((r.installed_at, p));
+        }
+    }
+    versions.sort_by(|a, b| b.0.cmp(&a.0));
+    let keep = |p: &Path| cur.as_deref() == Some(p) || prev.as_deref() == Some(p);
+    for (_, p) in versions.into_iter().filter(|(_, p)| !keep(p)).skip(1) {
+        fs::remove_dir_all(p).map_err(str_err)?;
+    }
+    Ok(())
 }

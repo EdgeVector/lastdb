@@ -12,6 +12,7 @@ pub(crate) fn ensure_service(home: &Path) -> Result<(&'static str, String), Stri
         .dir()
         .join(disk_format::layout::UPGRADE_SETUP_PENDING_FILE);
     if !marker.try_exists().map_err(|e| e.to_string())? && daemon::health_ok(&paths.socket()) {
+        ensure_reused_cli(home)?;
         return daemon::boot_identity(&paths.socket()).map(|(_, _, build)| ("reused", build));
     }
     let _lock = state::acquire_lock(&paths).map_err(|e| match e {
@@ -21,6 +22,7 @@ pub(crate) fn ensure_service(home: &Path) -> Result<(&'static str, String), Stri
     let healthy = daemon::health_ok(&paths.socket());
     let pending = marker.try_exists().map_err(|e| e.to_string())?;
     let action = if healthy && !pending {
+        ensure_reused_cli(home)?;
         "reused"
     } else {
         let (cfg, _) = Config::load(&paths)?;
@@ -120,4 +122,25 @@ fn resume(paths: &Paths, mut cfg: Config, pending: bool, healthy: bool) -> Resul
         wait_ready(paths)?;
     }
     install_update_check(&paths.home)
+}
+
+fn ensure_reused_cli(home: &Path) -> Result<(), String> {
+    if home.join("current/lastdb").is_file() {
+        return link_cli(home);
+    }
+    let bin = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join(".local/bin"))
+        .ok_or("HOME is required")?;
+    let link = bin.join("lastdb");
+    if link.symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    if let Ok(exe) = std::env::current_exe().and_then(fs::canonicalize) {
+        if exe.is_file() {
+            fs::create_dir_all(&bin)
+                .map_err(|e| format!("cannot create {}: {e}", bin.display()))?;
+            state::atomic_symlink(&link, &exe)?;
+        }
+    }
+    Ok(())
 }
