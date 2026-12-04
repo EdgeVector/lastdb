@@ -40,11 +40,10 @@ def now_ms():
 
 
 def connect_dev(pub):
-    """Enroll the publisher's fresh identity with the DEV cloud (`backup connect --dev`), as People does.
-
-    The node key signs a zero-PII registration and the home saves a per-device key. No shared
-    account, API key or phrase is involved. The grant and link routes need saved credentials.
-    """
+    """Enroll a hosted publisher; local reference relays need no cloud registration."""
+    from urllib.parse import urlsplit
+    if urlsplit(pub.node.environment["LASTDB_RELAY_URL"]).hostname in ("127.0.0.1", "::1"):
+        return
     pub.node.stop()
     result = subprocess.run(
         [str(pub.cli), "--data-dir", str(pub.node.home), "backup", "connect", "--dev", "--json"],
