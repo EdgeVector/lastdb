@@ -4,6 +4,7 @@ mod http;
 mod segments;
 
 pub(super) use http::CallError;
+pub(super) use segments::ReadEntry;
 
 use std::collections::HashMap;
 use std::sync::Mutex;

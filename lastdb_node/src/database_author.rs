@@ -39,7 +39,7 @@ const NO_BIRTH: &str = "this database has no signed birth on this node; sync fir
 const NOT_OWNER: &str = "this node may not publish records in this database";
 
 mod member;
-pub(crate) use member::MemberWrite;
+pub(crate) use member::{MemberWrite, MAX_MEMBER_CLIENT_FUTURE_SKEW_MS};
 type Birth = (EntryHash, u64);
 
 /// Seals and signs captured writes for a specific database and device.

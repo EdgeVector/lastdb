@@ -124,10 +124,10 @@ pub(super) fn check(
     live: Option<&Live>,
 ) -> Result<(), Refusal> {
     let role = book.state().role_at(proposer, at_ms);
-    if allowed(role, proposer, expected, live) {
-        Ok(())
-    } else if !may_propose(role) {
+    if !may_propose(role) {
         Err(Refusal::Role)
+    } else if allowed(role, proposer, expected, live) {
+        Ok(())
     } else if state_matches(expected, live) && live.is_some_and(|live| live.creator != *proposer) {
         Err(Refusal::NotCreator)
     } else {

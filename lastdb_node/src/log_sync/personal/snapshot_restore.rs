@@ -253,10 +253,10 @@ pub(super) async fn adopt(
             );
         }
     }
-    let floor_ms = restored_clock_floor(ctx, base, own_order).await?;
+    let (floor_ms, ceiling_ms) = restored_clock_floor(ctx, base, own_order).await?;
     ctx.store
         .mutation_manager()
-        .seed_restored_author_clock(floor_ms)
+        .seed_restored_author_clock(floor_ms, ceiling_ms)
         .await
         .map_err(|error| format!("the restored store author clock could not be seeded: {error}"))?;
     known::record(
@@ -276,35 +276,42 @@ pub(super) async fn adopt(
     Ok(())
 }
 
-/// Floor for seeding a restored node's author clock: owner positions, grants, birth,
-/// and this device's own stream head are taken as-is; non-owner member positions are
-/// clamped to wall clock + 5 minutes so a skewed member cannot push a joining member's
-/// clock past its grant window.
+/// Floor (and optional `LOCAL_AUTHOR_KEY` ceiling) for seeding a restored node's author clock.
+/// On a non-owner member node, every remote timestamp (including owner positions, grants, birth,
+/// and the snapshot's persisted local floor) is clamped below the member's pre-spool skew ceiling
+/// so an owner with a fast clock cannot push the member past the relay's 5-minute `entries.lamport`
+/// guard. On an owner node, owner timestamps are taken as-is and member positions are clamped to
+/// wall clock + 5 minutes.
 async fn restored_clock_floor(
     ctx: &Ctx<'_>,
     base: &SnapshotBase,
     own_order: u64,
-) -> Result<u64, String> {
+) -> Result<(u64, Option<u64>), String> {
+    let is_owner = ctx.may(mutation_log::Operation::DepositSegment);
+    let member_ceiling = (!is_owner).then(super::apply::local_member_replay_ceiling);
+    let clamp_remote = |order: u64, owner_signed: bool| match member_ceiling {
+        Some(ceiling) => order.min(ceiling),
+        None if owner_signed => order,
+        None => super::apply::clamp_member_order(order),
+    };
     let through_floor = base
         .through
         .iter()
-        .map(|position| {
-            if position.publisher_device().is_some() {
-                position.order
-            } else {
-                super::apply::clamp_member_order(position.order)
-            }
-        })
+        .map(|position| clamp_remote(position.order, position.publisher_device().is_some()))
         .max()
         .unwrap_or(0);
     let grant_floor = super::cited::grant_book(&ctx.store)
         .await?
         .grants()
-        .map(|grant| grant.position.lamport)
+        .map(|grant| clamp_remote(grant.position.lamport, true))
         .max()
         .unwrap_or(0);
-    Ok(through_floor
-        .max(grant_floor)
-        .max(ctx.birth_entry.header().lamport)
-        .max(own_order))
+    let birth_floor = clamp_remote(ctx.birth_entry.header().lamport, true);
+    Ok((
+        through_floor
+            .max(grant_floor)
+            .max(birth_floor)
+            .max(own_order),
+        member_ceiling,
+    ))
 }

@@ -505,15 +505,17 @@ the entry is appended).
 
 ### No `lease` kind
 
-There is no `lease` entry and no member direct write (design
-`design-lastdb-cloud-definitive`, decision D9). An entry whose `kind` is `lease`
-does not decode as a `mutation_log::SignedEntry`, so a relay or a node that
-decodes entries refuses it (`log.append` answers 400 for the batch). A relay
-refuses a member's `data` entry with `stream = direct` and a member's `bundle`
-entry (403 `forbidden`). A node takes direct entries and bundles from the
-publisher only, and counts a member's change only once the publisher
-incorporates its proposal. (Note: `SignedEntry::Bundle` remains in
-`contracts/mutation_log` for wire-decoding compatibility, while current nodes
+There is no `lease` entry (design `design-lastdb-cloud-definitive`, decision D9).
+An entry whose `kind` is `lease` does not decode as a `mutation_log::SignedEntry`,
+so a relay or a node that decodes entries refuses it (`log.append` answers 400
+for the batch). Direct member writes follow publisher-signed `write` grants
+(revision 7): a member holding `write` publishes `data` entries with
+`stream = direct` on its own stream citing that grant, whereas a member holding
+only `submit` or `read` (or no grant) is refused `stream = direct` (403
+`forbidden`), and a member's `bundle` entry is always refused (403 `forbidden`).
+A `submit` member signs proposals (`stream = proposal`), which change records
+only once the publisher incorporates them. (Note: `SignedEntry::Bundle` remains
+in `contracts/mutation_log` for wire-decoding compatibility, while current nodes
 upload native `snapshot` entries and `relay_protocol` log segments rather than
 emitting `bundle` entries.)
 
@@ -609,7 +611,9 @@ length, and asks again after it appended the `snapshot` entry.
 - **`heads`** are the stream heads the node saw when it computed the list: every
   stream of the publisher that `log.streams` listed (the snapshot stream not among
   them), plus — when any `write` grant exists in the database — every published member
-  stream (`writer_key` set). At most `relay_protocol::MAX_DROP_HEADS` (1024), each
+  stream (`writer_key` set). At most `relay_protocol::MAX_DROP_HEADS` (1024 on
+  revision 8+, `Feature::ExpandedDropHeads`; `relay_protocol::LEGACY_MAX_DROP_HEADS`
+  = 32 on relays announcing revision 7 or earlier), each
   stream once, each at an entry (`writer_seq >= 1`, 400 field `heads` otherwise). The
   list is empty only when no other fenced stream exists. When no `write` grant exists
   (personal databases, or shared databases with only `read` / `submit` grants), only the

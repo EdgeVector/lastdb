@@ -33,13 +33,19 @@ impl MutationManager {
     }
 
     /// Seed this node's author clock after adopting a restored snapshot so local writes
-    /// start strictly above `floor_ms` and the restored store's `LOCAL_AUTHOR_KEY` floor.
-    pub async fn seed_restored_author_clock(&self, floor_ms: u64) -> Result<(), SchemaError> {
+    /// start strictly above `floor_ms` and the restored store's `LOCAL_AUTHOR_KEY` floor
+    /// (clamped by `local_ceiling_ms` on non-owner member nodes).
+    pub async fn seed_restored_author_clock(
+        &self,
+        floor_ms: u64,
+        local_ceiling_ms: Option<u64>,
+    ) -> Result<(), SchemaError> {
         let runtime = self.db_ops.native_runtime();
         let metadata = self.db_ops.metadata();
         runtime
             .replay_accepted(transaction::scope(Arc::clone(&runtime), async {
                 let local_floor = metadata.local_author_clock_floor_ms().await?;
+                let local_floor = local_ceiling_ms.map_or(local_floor, |max| local_floor.min(max));
                 let combined = floor_ms.max(local_floor);
                 if combined > 0 {
                     self.observe_replay_time(combined).await?;

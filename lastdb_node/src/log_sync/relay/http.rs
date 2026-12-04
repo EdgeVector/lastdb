@@ -236,6 +236,15 @@ fn is_permanent_refusal(status: u16, answer: Option<&ErrorAnswer>) -> bool {
     {
         return false;
     }
+    // A future `lamport` refusal clears once wall-clock time catches up (e.g., local NTP drift).
+    if status == 400
+        && answer.is_some_and(|answer| {
+            answer.code == ErrorCode::InvalidRequest
+                && answer.field == relay_protocol::error_fields::ENTRIES_LAMPORT
+        })
+    {
+        return false;
+    }
     matches!(status, 400 | 401 | 403 | 404 | 409 | 422)
         || (status == 429 && !is_transient(status, answer))
 }
