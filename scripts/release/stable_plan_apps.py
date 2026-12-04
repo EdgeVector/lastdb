@@ -6,9 +6,11 @@ import base64
 import json
 from pathlib import Path
 import re
+import time
 from urllib.error import HTTPError
 
-from nightly_plan import _capture
+from gh_include import _http_envelope
+from nightly_plan import MetadataError, _capture
 
 TAP = "EdgeVector/homebrew-lastdb"
 APPS = ("brain", "lastsecrets")
@@ -86,16 +88,75 @@ def listed_apps(api_version):
     return result
 
 
+# The publish job allows 105 minutes. The Homebrew gate poll uses this same bound.
+HOMEBREW_POLL_SECONDS = 95 * 60
+_RATE_LIMIT_DEADLINE = None
+_BACKOFF_SECONDS = (15, 30, 60, 120)
+
+
+def retry_rate_limits_for(seconds):
+    """Wait out GitHub 403/429 rate limits until this many seconds from now.
+
+    Only the stable publish job opts in. Its Homebrew poll already stops at 95 minutes,
+    inside the job's 105 minute timeout. Every other caller still fails on the first limit.
+    """
+    global _RATE_LIMIT_DEADLINE
+    if type(seconds) is not int or seconds < 0:
+        raise ValueError("The rate-limit retry bound is invalid")
+    _RATE_LIMIT_DEADLINE = time.monotonic() + seconds
+
+
+def _rate_limit_wait(error, attempt):
+    """Seconds to sleep, or None when this failure must propagate."""
+    if (_RATE_LIMIT_DEADLINE is None or not isinstance(error, MetadataError)
+            or error.http_status not in (403, 429) or not error.message
+            or "rate limit" not in error.message.lower()):
+        return None
+    # A secondary limit carries Retry-After. The primary window's X-RateLimit-Reset is
+    # also present and can be most of an hour, so it is the wrong wait for that case.
+    if error.retry_after is not None and "secondary" in error.message.lower():
+        wait = float(error.retry_after)
+    elif error.reset_at is not None:
+        wait = error.reset_at - time.time() + 1
+    elif error.retry_after is not None:
+        wait = float(error.retry_after)
+    else:
+        wait = float(_BACKOFF_SECONDS[min(attempt, len(_BACKOFF_SECONDS) - 1)])
+    wait = max(1.0, wait)
+    if time.monotonic() + wait > _RATE_LIMIT_DEADLINE:
+        return None
+    return wait
+
+
+def _response_json(text):
+    headers, body = _http_envelope(text.encode("utf-8"))
+    payload = text if headers is None else body.decode("utf-8")
+    return json.loads(payload or "null")
+
+
 def api(path, method="GET", payload=None):
     if not path.startswith(("repos/EdgeVector/lastdb/", "repos/" + TAP + "/",
                             *(f"repos/EdgeVector/{app}/" for app in APPS))):
         raise ValueError("Release request outside the fixed repositories")
-    cmd = ["gh", "api", "--method", method, path]
+    # `--include` retains X-RateLimit-Reset and Retry-After on the limited response.
+    cmd = ["gh", "api", "--include", "--method", method, path]
     body = b""
     if payload is not None:
         cmd += ["--input", "-"]
         body = json.dumps(payload).encode()
-    return json.loads(_capture(cmd, body) or "null")
+    attempt = 0
+    while True:
+        try:
+            text = _capture(cmd, body)
+        except MetadataError as error:
+            wait = _rate_limit_wait(error, attempt)
+            if wait is None:
+                raise
+            print(f"GitHub API rate limit (HTTP {error.http_status}); waiting {wait:.0f}s", flush=True)
+            time.sleep(wait)
+            attempt += 1
+            continue
+        return _response_json(text)
 
 
 def app_sources():

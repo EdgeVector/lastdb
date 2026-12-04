@@ -16,7 +16,7 @@ from nightly_package import TARGETS, digest, document, validate_bundle
 from nightly_gates import wait_gates
 from nightly_plan import ACTIONS_APP_ID, MetadataError, _capture
 from stable_plan import APPS, TAP, TARGET, api, load
-
+from stable_plan_apps import HOMEBREW_POLL_SECONDS, retry_rate_limits_for
 TAP_REQUIRED_GATES = {
     "ci-required": "ci-required.yml",
     "generated-evidence": "generated-evidence.yml",
@@ -326,7 +326,7 @@ def tap_pr(plan, commit):
         raise ValueError("The pending Homebrew PR differs from this smoke-tested promotion")
     _capture(["gh", "pr", "merge", str(pr["number"]), "--repo", TAP, "--auto", "--squash",
               "--match-head-commit", head_sha], timeout=60)
-    deadline = time.monotonic() + 95 * 60
+    deadline = time.monotonic() + HOMEBREW_POLL_SECONDS
     while time.monotonic() < deadline:
         try:
             current = api(f'repos/{TAP}/pulls/{pr["number"]}')
@@ -359,6 +359,7 @@ def main():
     plan = load(args.plan)
     if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         raise ValueError("Untrusted release invocation")
+    retry_rate_limits_for(HOMEBREW_POLL_SECONDS)
     proof = smoke(args.proof, plan)
     expected = {f"lastdb-{target}{suffix}" for target in TARGETS
                 for suffix in (".tar.gz", ".manifest.json", ".proof.json")}
