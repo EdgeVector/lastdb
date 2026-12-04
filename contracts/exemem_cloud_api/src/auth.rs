@@ -170,11 +170,8 @@ pub struct DeveloperEarningsResponse {
     pub pending_cents: u64,
     pub cleared_cents: u64,
     pub credited_cents: u64,
-    pub paid_out_cents: u64,
     pub clawed_back_cents: u64,
     pub clearing_hold_days: u64,
-    pub cash_payout_threshold_cents: u64,
-    pub cash_payout_enabled: bool,
 }
 
 /// Request body for `POST /api/developer/earnings/credit`.
