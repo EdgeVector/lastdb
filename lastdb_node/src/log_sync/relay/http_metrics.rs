@@ -42,7 +42,7 @@ pub(super) fn record_attempt(
     if state.records_written >= MAX_RECORDS {
         if !state.overflow_reported {
             let mut line = br#"{"version":1,"truncated":true,"reason":"attempt_cap"}"#.to_vec();
-            line.push(b'\\n');
+            line.push(b'\n');
             if append_line(&path, &line) {
                 state.overflow_reported = true;
             }
@@ -63,7 +63,7 @@ pub(super) fn record_attempt(
     let Ok(mut line) = serde_json::to_vec(&record) else {
         return;
     };
-    line.push(b'\\n');
+    line.push(b'\n');
     if append_line(&path, &line) {
         state.records_written += 1;
     }
