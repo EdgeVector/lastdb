@@ -232,7 +232,7 @@ pub(super) fn waits(host: &Host, database_id: &str, through: u64, error: &str) {
 }
 
 /// Say on standard output where the catch-up of a database stands, as the restart in place is
-/// said: one line for each change of the mark. The log of the node carries no message text.
+/// said: one line for each change of the mark. INFO lines of the node log carry no message text.
 pub(super) fn say(database_id: &str, phase: &str) {
     use std::io::Write as _;
     let _ = writeln!(

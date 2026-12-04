@@ -1,4 +1,9 @@
-//! Privacy-preserving daemon event formatting and stdio log file rotation.
+//! Daemon event formatting and stdio log file rotation.
+//!
+//! Each line carries timestamp, severity and category. WARN and ERROR lines also
+//! carry the event's message and `error` field, escaped onto one line and cut at
+//! 2 KiB, so a failure in the log says what failed. INFO and lower lines carry no
+//! text.
 
 #[cfg(target_os = "macos")]
 use std::ffi::CStr;
@@ -9,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tracing::field::{Field, Visit};
-use tracing::{Event, Subscriber};
+use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
 use tracing_subscriber::layer::SubscriberExt;
@@ -41,6 +46,58 @@ impl Visit for Metrics {
         }
     }
     fn record_debug(&mut self, _: &Field, _: &dyn fmt::Debug) {}
+}
+
+/// The words of a WARN or ERROR event: its message and its `error` field.
+///
+/// INFO and lower events keep severity and category only. Fault reports to Sentry
+/// stay on their own allowlist and never carry this text.
+#[derive(Default)]
+struct Text {
+    message: Option<String>,
+    error: Option<String>,
+}
+
+const TEXT_MAX_BYTES: usize = 2048;
+
+impl Text {
+    fn put(&mut self, f: &Field, value: String) {
+        match f.name() {
+            "message" => self.message = Some(value),
+            "error" => self.error = Some(value),
+            _ => {}
+        }
+    }
+
+    fn write_to(&self, w: &mut Writer<'_>) -> fmt::Result {
+        for (name, value) in [("message", &self.message), ("error", &self.error)] {
+            if let Some(value) = value.as_deref().filter(|v| !v.is_empty()) {
+                write!(w, " {name}={:?}", bounded(value))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Visit for Text {
+    fn record_str(&mut self, f: &Field, value: &str) {
+        self.put(f, value.to_owned());
+    }
+    fn record_debug(&mut self, f: &Field, value: &dyn fmt::Debug) {
+        self.put(f, format!("{value:?}"));
+    }
+}
+
+/// Cut `value` to at most [`TEXT_MAX_BYTES`] on a character boundary.
+fn bounded(value: &str) -> &str {
+    if value.len() <= TEXT_MAX_BYTES {
+        return value;
+    }
+    let mut end = TEXT_MAX_BYTES;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
 }
 
 fn publish_category_allowed(value: &str) -> bool {
@@ -97,6 +154,11 @@ where
             for (name, value) in metrics.nums {
                 write!(w, " {name}={value}")?;
             }
+        }
+        if matches!(*meta.level(), Level::WARN | Level::ERROR) {
+            let mut text = Text::default();
+            ev.record(&mut text);
+            text.write_to(&mut w)?;
         }
         writeln!(w)
     }
