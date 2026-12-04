@@ -25,12 +25,7 @@ const IDLE_POLL: Duration = Duration::from_secs(10 * 60);
 const STOP_POLL: Duration = Duration::from_millis(50);
 
 fn fast_proof_relay(base: &str) -> bool {
-    // The bounded live proofs in LastDB and People set an explicit relay in CI.
-    if std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
-        && crate::cloud::explicit_relay_url().is_some()
-    {
-        return true;
-    }
+    // Keep the fast pace for local, in-process relays only.
     reqwest::Url::parse(base).is_ok_and(|url| {
         url.host_str()
             .and_then(|host| {
