@@ -22,6 +22,8 @@ mod identity_cmds;
 mod mutate_cmds;
 #[path = "lastdb/ops_cmds.rs"]
 mod ops_cmds;
+#[path = "lastdb/origin_app.rs"]
+mod origin_app;
 #[path = "lastdb/record_get_cmds.rs"]
 mod record_get_cmds;
 #[path = "lastdb/setup.rs"]

@@ -140,6 +140,125 @@
         ],
         "description": "Dependency declaration, retaining the exact historical signature shape."
       },
+      "DeveloperBillCreditRequest": {
+        "description": "Request body for `POST /api/developer/earnings/credit`.\n\n`{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.",
+        "properties": {
+          "amount_cents": {
+            "description": "Optional exact amount in USD cents (>= 100) to apply toward this account's ExeMem bill.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "DeveloperBillCreditResponse": {
+        "description": "2xx response body for `POST /api/developer/earnings/credit`.",
+        "properties": {
+          "amount_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "credit_id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "remaining_cleared_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "credit_id",
+          "amount_cents",
+          "remaining_cleared_cents"
+        ],
+        "type": "object"
+      },
+      "DeveloperEarningsResponse": {
+        "description": "2xx response body for `GET /api/developer/earnings`.",
+        "properties": {
+          "cash_payout_enabled": {
+            "type": "boolean"
+          },
+          "cash_payout_threshold_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "clawed_back_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cleared_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "clearing_hold_days": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "credited_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "origin_invoices_credited": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "origin_referrals": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "paid_out_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pending_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total_earned_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "origin_referrals",
+          "origin_invoices_credited",
+          "total_earned_cents",
+          "pending_cents",
+          "cleared_cents",
+          "credited_cents",
+          "paid_out_cents",
+          "clawed_back_cents",
+          "clearing_hold_days",
+          "cash_payout_threshold_cents",
+          "cash_payout_enabled"
+        ],
+        "type": "object"
+      },
       "DeveloperKeyCreateRequest": {
         "description": "Request body for `POST /api/developer/api-keys`.\n\nAll fields are optional: `{}` mints a general developer key, and setting\n`delegate_key` (with optional `app_id`) binds a delegated CI publish key.",
         "properties": {
@@ -677,6 +796,19 @@
         "required": [
           "metadata"
         ],
+        "type": "object"
+      },
+      "PaymentCheckoutRequest": {
+        "description": "Request body for `POST /api/auth/payments/checkout`.\n\n`{}` starts a normal checkout; setting `origin_app` attributes the $1/month Origin App share.",
+        "properties": {
+          "origin_app": {
+            "description": "Optional publicly listed registry app id (`[a-z0-9-]{1,40}`) credited as Origin App.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "PaymentHostedUrlResponse": {
@@ -1391,7 +1523,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmptyRequest"
+                "$ref": "#/components/schemas/PaymentCheckoutRequest"
               }
             }
           },
@@ -1417,6 +1549,16 @@
               }
             },
             "description": "Rejected cloud API key"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid or ineligible origin_app"
           }
         },
         "security": [
@@ -1621,6 +1763,110 @@
           }
         ],
         "summary": "Issue a new developer API key for app registry publication"
+      }
+    },
+    "/api/developer/earnings": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperEarningsResponse"
+                }
+              }
+            },
+            "description": "Aggregate developer earnings summary"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Inspect aggregate Origin App earnings and clearing balances"
+      }
+    },
+    "/api/developer/earnings/credit": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeveloperBillCreditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperBillCreditResponse"
+                }
+              }
+            },
+            "description": "Applied billing credit receipt"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected cloud API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Active paid subscription required"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Requested credit exceeds available cleared earnings"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid credit amount"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Apply cleared developer earnings as a billing credit on this account's ExeMem subscription"
       }
     },
     "/v1/apps": {

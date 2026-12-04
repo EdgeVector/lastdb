@@ -19,6 +19,7 @@ mod restore;
 mod setup;
 
 pub(super) use account::cloud_account_command;
+pub(crate) use account::{developer_bill_credit, developer_earnings};
 pub(crate) use dev_keys::{
     issue_bound_developer_key, list_developer_keys_for_home, revoke_developer_key_for_home,
     with_publishing_credential,

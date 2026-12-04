@@ -28,6 +28,12 @@ pub(crate) enum CloudPaymentCommand {
     },
     /// Create or resume a hosted Stripe Checkout session for this home.
     Checkout {
+        /// Attribute the $1/month Origin App share to an installed registry app.
+        #[arg(long, value_name = "APP_ID", conflicts_with = "no_origin_app")]
+        origin_app: Option<String>,
+        /// Do not attribute an Origin App on this checkout.
+        #[arg(long, conflicts_with = "origin_app")]
+        no_origin_app: bool,
         #[arg(long)]
         json: bool,
     },
