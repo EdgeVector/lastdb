@@ -53,8 +53,7 @@ fn record_relay_http_attempt(
 
     if state.records_written >= MAX_RELAY_METRIC_RECORDS {
         if !state.overflow_reported {
-            let mut line = br#"{"version":1,"truncated":true,"reason":"attempt_cap"}"#
-                .to_vec();
+            let mut line = br#"{"version":1,"truncated":true,"reason":"attempt_cap"}"#.to_vec();
             line.push(b'\n');
             if append_relay_metric_line(&path, &line) {
                 state.overflow_reported = true;
@@ -250,7 +249,9 @@ impl RelayClient {
                     );
                     return Err(CallError::text(limit_err));
                 }
-                Err((e, bytes)) if retried < RETRIES && retryable_transport(&e, started.elapsed()) => {
+                Err((e, bytes))
+                    if retried < RETRIES && retryable_transport(&e, started.elapsed()) =>
+                {
                     record_relay_http_attempt(
                         path,
                         retried + 1,
