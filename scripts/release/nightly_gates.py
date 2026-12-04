@@ -22,7 +22,7 @@ GATE_STATES = ("passed", "running", "never_started", "dead")
 CANCELLED_SOURCE = "57bfd42eea04e1e58164bcccf97bf25f53c75331"
 GREEN_SOURCE = "f39f78029c410c0a35ae6c1f5556b43b067d87af"
 def _workflow_runs(source):
-    """The newest workflow run of each gate workflow at one exact source."""
+    """The newest non-schedule workflow run of each gate workflow at one exact source."""
     result = gh_json(f"repos/{REPOSITORY}/actions/runs?head_sha={source}&per_page=100")
     rows = result["workflow_runs"]
     if not isinstance(rows, list) or len(rows) > 100:
@@ -31,6 +31,10 @@ def _workflow_runs(source):
     for run in rows:
         if run.get("head_sha") != source:
             raise ValueError("A workflow run belongs to another source")
+        # Advisory scheduled runs (e.g. daily bench.yml or weekly codeql.yml) must not
+        # collide with or abort exact-source commit gates.
+        if run.get("event") == "schedule":
+            continue
         file = str(run.get("path", "")).rsplit("/", 1)[-1]
         if file not in wanted or not str(run.get("path", "")).startswith(".github/workflows/"):
             continue
@@ -51,6 +55,9 @@ def classify_gate(check, run):
     succeeded and reported no check). A newer check run of the same name replaces an older one, so a
     rerun that succeeds replaces the cancelled attempt, and a rerun that is still running is awaited.
     """
+    # An already-passed check for this exact commit stays passed even if another run starts later.
+    if check is not None and check.get("status") == "completed" and check.get("conclusion") == "success":
+        return {"state": "passed", "conclusion": "success", "url": check.get("html_url")}
     # A rerun keeps its workflow run identity but creates fresh jobs and checks.  Until
     # that rerun completes, an earlier failed check must not make the release give up.
     if run is not None and run.get("status") != "completed":
@@ -58,13 +65,9 @@ def classify_gate(check, run):
     if check is not None:
         if check.get("status") != "completed":
             return {"state": "running", "conclusion": check.get("status"), "url": check.get("html_url")}
-        if check.get("conclusion") == "success":
-            return {"state": "passed", "conclusion": "success", "url": check.get("html_url")}
         return {"state": "dead", "conclusion": check.get("conclusion"), "url": check.get("html_url"), "kind": "check"}
     if run is None:
         return {"state": "never_started", "conclusion": None, "url": None}
-    if run.get("status") != "completed":
-        return {"state": "running", "conclusion": run.get("status"), "url": run.get("html_url")}
     if run.get("conclusion") == "success":
         return {"state": "never_started", "conclusion": "success (no check reported)", "url": run.get("html_url")}
     return {"state": "dead", "conclusion": run.get("conclusion"), "url": run.get("html_url"), "kind": "workflow run"}

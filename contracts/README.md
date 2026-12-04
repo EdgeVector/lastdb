@@ -39,7 +39,7 @@ python3 scripts/ci/sync_contracts.py --local
 
 ## Purity Rules
 
-Every library crate under `contracts/` (plus `app_identity_crypto` and `cloud_backup_protocol`) is checked by `scripts/lints/contracts_purity.py` (invoked by `source_lints.py`) and crate-local `clippy.toml` (`-F clippy::disallowed_methods -F clippy::disallowed_types`, plus `--features schema` and `relay_protocol --features presigned` / `--features schema,presigned` Clippy in CI):
+The 6 enforced pure library crates — all 5 crates under `contracts/` (`disk_format`, `exemem_cloud_api`, `lastdb_api`, `mutation_log`, `relay_protocol`) plus `app_identity_crypto` — are checked by `scripts/lints/contracts_purity.py` (invoked by `source_lints.py`) and crate-local `clippy.toml` (`-F clippy::disallowed_methods -F clippy::disallowed_types`, plus `--features schema` and `relay_protocol --features presigned` / `--features schema,presigned` Clippy in CI):
 - Per-crate dependency allowlist (no `dev-dependencies`, `build-dependencies`, `build.rs`, or renamed runtime crates).
 - No filesystem, network, process, thread, clock, environment, randomness, or global static calls.
 - `schemars` (feature `schema`) and `url` (feature `presigned` on `relay_protocol`) must stay `optional = true` and off in `[features].default`.

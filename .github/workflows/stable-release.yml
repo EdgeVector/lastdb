@@ -45,6 +45,10 @@ jobs:
        (github.event_name != 'pull_request' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      actions: read
     outputs:
       source: ${{ steps.plan.outputs.source }}
       version: ${{ steps.plan.outputs.version }}
@@ -281,8 +285,8 @@ jobs:
       matrix:
         channel: [next, stable]
     runs-on: macos-15
-    # A safety cap. One channel takes a few minutes.
-    timeout-minutes: 15
+    # Safety cap with headroom for two 600s Bun install attempts and artifact upload.
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -334,8 +338,8 @@ jobs:
     # The smoke test runs the shipped Apple silicon bundle, signed and notarized on main.
     runs-on: macos-15
     # A safety cap only. The smoke test waits for no time to pass; it takes a minute or two,
-    # with headroom for a transient Bun install retry (up to 600s per attempt).
-    timeout-minutes: 15
+    # with headroom for two 600s Bun install attempts and artifact upload.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

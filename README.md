@@ -195,7 +195,7 @@ Use `lastdb --help` to see the commands in the installed release.
 | `mutate` | Submit a conditional write (`--request-file`) and link the record's file when needed. |
 | `app` | Browse the signed registry and install, upgrade, inspect, or remove apps. |
 | `cloud` | Connect to LastDB Cloud, manage snapshots/reclaim/restore, billing, and developer keys (`backup` alias kept). |
-| `share` | Export contacts and manage grants and share links on any database. |
+| `share` | Export or verify contacts, create open share links, and accept links (`contact\|verify-contact\|link\|accept`). |
 | `db` | Create and list databases on this node. |
 | `upgrade` | Safely upgrade the installed LastDB release with verification and automatic rollback. |
 | `service` | Install, restart, or take over the macOS LaunchAgent service for `lastdbd`. |
