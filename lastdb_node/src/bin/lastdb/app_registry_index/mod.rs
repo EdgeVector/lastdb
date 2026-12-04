@@ -45,7 +45,7 @@ pub(crate) use crate::uds_client::running_node;
 pub use app_identity_crypto::{
     valid_app_id, valid_source, validate_channel, InterfaceList, ListEntry,
 };
-pub use fetch_cache::fetch_supported;
+pub use fetch_cache::{fetch_supported, fetch_supported_fresh};
 pub(crate) use place_schemas::place as place_manifest_schemas;
 pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;

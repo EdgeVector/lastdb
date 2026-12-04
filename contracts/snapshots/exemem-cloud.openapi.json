@@ -839,6 +839,14 @@
             "type": "integer"
           },
           "dependency": {
+            "description": "Legacy wire counter for deployed readers. Current producers always emit zero.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "indexer": {
+            "default": 0,
+            "description": "Schema-owner opted-in indexer links. Historical signed ranks omit this counter.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"

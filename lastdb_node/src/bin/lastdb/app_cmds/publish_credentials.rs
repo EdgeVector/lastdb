@@ -281,7 +281,7 @@ pub(super) async fn get_owned_app(
         .map_err(|e| format!("registry owner response did not match contract: {e}"))
 }
 
-async fn read_registry_json(
+pub(super) async fn read_registry_json(
     action: &str,
     resp: reqwest::Response,
     endpoint: &reqwest::Url,

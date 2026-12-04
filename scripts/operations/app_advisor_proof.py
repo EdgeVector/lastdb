@@ -54,6 +54,8 @@ def main() -> int:
     summary["rank_apps"] = len(rank_doc.get("apps") or [])
     summary["rank_schemas"] = len(rank_doc.get("schemas") or [])
 
+    check_next_rank(bin_path, summary)
+
     review = run(
         bin_path,
         ["app", "review", str(issue), "--json", "--env", "dev", "--channel", "stable"],
@@ -125,6 +127,20 @@ def main() -> int:
         args.output.write_text(text + "\n")
     print("app advisor proof ok", flush=True)
     return 0
+
+
+def check_next_rank(bin_path: Path, summary: dict[str, object]) -> None:
+    # Stable may be empty. Exercise the deployed row grammar on DEV next too.
+    next_rank = json.loads(run(bin_path, ["app", "rank", "--env", "dev", "--channel", "next", "--json"]).stdout)
+    if next_rank.get("rank_version") != 1 or next_rank.get("channel") != "next":
+        raise SystemExit("DEV next rank does not identify the requested interface")
+    rows = [*next_rank.get("apps", []), *next_rank.get("schemas", [])]
+    if not rows:
+        raise SystemExit("DEV next has no signed rank rows for the native reader to consume")
+    if any(type(row.get("links", {}).get("indexer")) is not int for row in rows):
+        raise SystemExit("Native rank output omitted the indexer link counter")
+    summary["next_rank_apps"] = len(next_rank.get("apps") or [])
+    summary["next_rank_schemas"] = len(next_rank.get("schemas") or [])
 
 
 def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:

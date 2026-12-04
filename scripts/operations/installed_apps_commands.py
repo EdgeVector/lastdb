@@ -30,6 +30,8 @@ COMMANDS = {
         step("get design", ["brain", "get", "ci-app-gate-design", "--type", "design"], expect=BODY.strip()),
         step("list", ["brain", "list"], expect="ci-app-gate"),
         step("list designs", ["brain", "list", "--type", "design"], expect="ci-app-gate-design"),
+        step("put open cutovers", ["brain", "put", "open-cutovers", "--type", "reference"],
+             stdin="No open cutovers in this generated home.\n"),
     ],
     "lastsecrets": [
         step("init", ["lastsecrets", "init"]),
@@ -48,7 +50,6 @@ COMMANDS = {
         step("list", ["papercut", "list"], expect="ci-app-gate"),
         step("census", ["papercut", "census"]),
     ],
-    "routines": [step("list", ["routines", "list"])],
     "configurations": [
         step("init", ["configurations", "init"]),
         step("put", ["configurations", "put", "ci-app-gate", "--title", "CI app gate", "--kind",
@@ -59,6 +60,7 @@ COMMANDS = {
     "state-machine": [
         step("init", ["sm", "init"]),
         step("list", ["sm", "list", "--status", "running"]),
+        step("cutover list through Brain", ["sm", "cutover", "list"]),
     ],
     "people": [
         step("check", ["people", "--data-dir", "{home}", "check"]),

@@ -92,12 +92,50 @@ def wait_current(host, base, seconds=60):
         time.sleep(2)
 
 
+def reserve_app_links(host, folder):
+    """Reserve commands from the real native consent plan before app activation."""
+    done = host.lastdb(folder, "app", "install", APP, "--env", "prod", "--channel", "next", "--json",
+                       timeout=600)
+    pending = json.loads(done.stdout)
+    require(done.returncode != 0 and pending.get("state") == "needs_install_consent",
+            "the native Brain install did not stop for consent")
+    plan = pending.get("plan", {})
+    changes, selected = plan.get("changes"), plan.get("selected")
+    require(isinstance(changes, list) and len(changes) == 1 and isinstance(changes[0], dict)
+            and isinstance(selected, list) and len(selected) == 1 and isinstance(selected[0], dict),
+            "the native install plan is not a single Brain installation")
+    change, entry = changes[0], selected[0].get("listing", {})
+    source, revision = entry.get("source"), entry.get("sha")
+    require(entry.get("app_id") == APP and source == "https://github.com/EdgeVector/brain.git"
+            and isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{40}", revision)
+            and isinstance(entry.get("app_version"), str) and entry["app_version"]
+            and change.get("app") == APP and change.get("sha") == revision
+            and change.get("to") == entry["app_version"] and change.get("from") is None
+            and change.get("listing") == entry,
+            "the signed Brain source identity is unsupported")
+    require(entry.get("dependencies", {}) == {}, "Brain now needs dependency command ownership planning")
+    links = change.get("install", {}).get("links")
+    require(isinstance(links, list) and links and all(isinstance(link, dict)
+            and isinstance(link.get("command"), str) for link in links), "Brain command links are malformed")
+    plan_hash = plan.get("plan_hash")
+    require(isinstance(plan_hash, str) and re.fullmatch(r"[0-9a-f]{64}", plan_hash),
+            "the native install plan has no valid consent hash")
+    host.reserve_links([link["command"] for link in links])
+    return entry, links, plan_hash
+
+
 def install_app(host, folder):
     """Brain from the registry. Returns the count of alternate keys its manifest declares."""
+    entry, links, plan_hash = reserve_app_links(host, folder)
     done = host.lastdb(folder, "app", "install", APP, "--env", "prod", "--channel", "next", "--accept-install",
-                       "--json", timeout=600)
+                       "--accept-dependency-plan", plan_hash, "--json", timeout=600)
     require(done.returncode == 0, f"lastdb app install {APP} exited {done.returncode}")
-    manifest = json.loads((host.apps / APP / "current/source/lastdb-app.json").read_text())
+    current = host.apps / APP / "current"
+    require(current.resolve(strict=True).name.startswith(entry["sha"] + "-"), "installed Brain source differs from its plan")
+    manifest = json.loads((current / "source/lastdb-app.json").read_text())
+    require(manifest.get("app_id") == APP and manifest.get("version") == entry["app_version"]
+            and manifest.get("source") == entry["source"] and manifest.get("install", {}).get("links") == links,
+            "installed Brain source or command links differ from the reserved plan")
     keys = sum(len(generic.marked_keys(entry)) for entry in manifest["schemas"])
     require(keys > 0, f"the {APP} manifest marks no field as an alternate key")
     return keys
@@ -115,16 +153,15 @@ def step_red(bad, results):
     """The refusing build as a plain process on its own home: no service, so no second job of one label."""
     say("1. lastdb app status --check on a build that refuses the app's reads")
     host = new_host()
-    launcher = Path(os.environ["HOME"]) / ".local/bin/lastdb"
-    launcher.parent.mkdir(parents=True, exist_ok=True)
-    if not launcher.exists() and not launcher.is_symlink():
-        launcher.symlink_to(bad / "lastdb")
-    environment = {**host.env, "LASTDB_ISOLATED_COPY": "1", "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1",
-                   "RUST_MIN_STACK": "16777216"}
-    with (host.root / "daemon.log").open("w") as log:
-        daemon = subprocess.Popen([str(bad / "lastdbd"), "--data-dir", str(host.home), "--socket-path", str(host.sock)],
-                                  env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        try:
+    daemon = None
+    try:
+        host.make_launcher(bad / "lastdb")
+        environment = {**host.env, "LASTDB_ISOLATED_COPY": "1", "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1",
+                       "RUST_MIN_STACK": "16777216"}
+        with (host.root / "daemon.log").open("w") as log:
+            daemon = host.track_process(subprocess.Popen(
+                [str(bad / "lastdbd"), "--data-dir", str(host.home), "--socket-path", str(host.sock)],
+                env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log))
             deadline = time.monotonic() + 90
             while not healthy(host):
                 require(daemon.poll() is None and time.monotonic() < deadline, "the refusing build did not start")
@@ -134,18 +171,25 @@ def step_red(bad, results):
             problem = str(state.get("probe"))
             require(state["state"] == "red" and f"{APP}/" in problem and " through " in problem and REFUSAL in problem,
                     f"on the refusing build the status is {state['state']}: {problem}")
-        except BaseException:
-            log.flush()
+    except BaseException:
+        try:
             print("\n".join((host.root / "daemon.log").read_text(errors="replace").splitlines()[-30:]))
-            raise
-        finally:
-            daemon.terminate()
-            try:
+        except OSError:
+            pass
+        raise
+    finally:
+        original = sys.exception()
+        try:
+            if daemon is not None and daemon.poll() is None:
+                daemon.terminate()
                 daemon.wait(60)
-            except subprocess.TimeoutExpired:
-                daemon.kill()
-                daemon.wait(30)
-            clean(host)
+        except Exception as error:
+            failure = Fail(f"owned plain daemon stop failed: {type(error).__name__}")
+            if original is not None:
+                raise BaseExceptionGroup("Updater operation and daemon stop failed", [original, failure]) from None
+            raise failure from None
+        finally:
+            host.cleanup()
     results.append(f"1 status --check on the refusing build: red ({keys} alternate keys declared): ok")
     results.append(f"  {problem[:400]}")
 
@@ -211,15 +255,6 @@ def step_good(host, base, good, note, results):
     timing = [line.strip() for line in done.stderr.splitlines() if "apps " in line and " ms)" in line]
     results.append(f"4 upgrade to {version} kept in {int(time.monotonic() - started)} s, the app is current: ok")
     results.extend(f"  {line}" for line in timing)
-
-
-def clean(host):
-    """Stop and remove what the proof installed, and the command links of the app."""
-    host.cleanup()
-    links = Path(os.environ["HOME"]) / ".local/bin"
-    for link in links.iterdir() if links.is_dir() else []:
-        if link.is_symlink() and os.readlink(link) == str(links / "lastdb"):
-            link.unlink()
 
 
 def new_host():
@@ -295,7 +330,7 @@ def cmd_run(args):
         summary("### Upgrade and installed apps: FAILED\n\n" + "\n".join(f"- {r}" for r in results))
         raise
     finally:
-        clean(host)
+        host.cleanup()
     summary("### Upgrade and installed apps: passed\n\n" + "\n".join(f"- {r}" for r in results))
     for line in results:
         say(line)

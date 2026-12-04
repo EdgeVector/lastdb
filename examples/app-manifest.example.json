@@ -6,7 +6,7 @@
     "display_name": "Example Notes",
     "description": "Minimal LastDB app manifest shape for publishers."
   },
-  "dependencies": [],
+  "dependencies": {},
   "access": {
     "read": ["example-notes/Note"],
     "write": ["example-notes/Note"],

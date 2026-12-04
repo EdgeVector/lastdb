@@ -47,6 +47,7 @@ fn upgrade_one(
     let ch = src.channel.as_deref().unwrap_or(&cur.channel);
     let stamp = root.join(disk_format::layout::MANAGED_LAST_CHECKED_FILE);
     if polling
+        && consent.excluded.is_empty()
         && ch == "stable"
         && std::fs::metadata(&stamp)
             .and_then(|m| m.modified())

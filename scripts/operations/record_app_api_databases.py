@@ -34,6 +34,7 @@ import time
 from pathlib import Path
 
 import record_app_api_calls
+import record_schema_superset
 import v1_records as v1
 from record_app_api_calls import create
 from record_runs import definition, require, require_hex32_id
@@ -74,6 +75,7 @@ def exercise(node):
     prove_chain(sock, database)
     round_trip(sock, database)
     round_trip(sock, database, FOREIGN, FOREIGN_NOTE)
+    record_schema_superset.exercise(node, sock, database)
     print("Databases extension: list, create, declare_schema without a write grant, "
           "a schema in another namespace, schemas, the signed-log grant "
           "actions without a cloud account, and a named read and write passed", flush=True)

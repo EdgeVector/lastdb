@@ -46,6 +46,26 @@ pub(crate) struct OwnerAppArgs {
 }
 
 #[derive(Args, Debug)]
+pub(crate) struct WithdrawAppArgs {
+    /// Owned app whose releases should stop being eligible for this interface.
+    pub app_id: String,
+    #[arg(long, value_parser = ["dev", "prod"])]
+    pub env: Option<String>,
+    #[arg(long)]
+    pub api_key: Option<String>,
+    #[arg(long)]
+    pub registry_url: Option<String>,
+    /// Exact registry channel to withdraw from.
+    #[arg(long)]
+    pub channel: String,
+    /// Exact app API interface. Every version on this interface is withdrawn.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub api_version: u32,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub(crate) struct CatalogSource {
     #[arg(long, value_parser = ["dev", "prod"])]
     pub env: Option<String>,
@@ -158,6 +178,8 @@ pub(crate) enum AppCommand {
     DevInstall(super::super::dev::InstallArgs),
     /// Show an app you own in the registry, including its private list location.
     Show(OwnerAppArgs),
+    /// Withdraw all registry releases of one owned channel/API interface. Installed apps stay.
+    Withdraw(WithdrawAppArgs),
     List {
         #[arg(value_name = "APP")]
         app_id: Option<String>,
@@ -173,6 +195,9 @@ pub(crate) enum AppCommand {
         app_ids: Vec<String>,
         #[command(flatten)]
         source: CatalogSource,
+        /// Refuse this app anywhere in the selected dependency closure. Repeat for multiple apps.
+        #[arg(long, value_name = "APP")]
+        exclude_app: Vec<String>,
         #[arg(long)]
         accept_install: bool,
         /// Approve exactly the displayed dependency upgrade plan. Never read from the environment.
@@ -192,6 +217,9 @@ pub(crate) enum AppCommand {
         app_ids: Vec<String>,
         #[arg(long, conflicts_with = "app_ids")]
         all: bool,
+        /// Refuse this app anywhere in the selected dependency closure. Repeat for multiple apps.
+        #[arg(long, value_name = "APP")]
+        exclude_app: Vec<String>,
         #[arg(long)]
         accept_install: bool,
         /// Approve exactly the displayed dependency upgrade plan. Never read from the environment.
