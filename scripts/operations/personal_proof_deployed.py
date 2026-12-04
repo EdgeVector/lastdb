@@ -190,6 +190,14 @@ def snapshot_then_tail(relay, a, b, state, expected, folders):
     """
     wait("A and B to upload", lambda: a.synced_up() and b.synced_up(), seconds=SYNC_SECONDS)
     wait("A and B to hold what the other wrote", lambda: converged((a, b), state), seconds=SYNC_SECONDS)
+    # Equal records do not show that B read A's last entry: in step 3 B's own later edit wins
+    # whether or not B has read A's. A snapshot of A then trims that entry, B's next read lands
+    # below the floor, and B restarts in place to catch up (by design) while this proof calls
+    # it. A fence written last by A and held by B shows that B read A's stream to its head.
+    a.write([create(ALPHA, "fence-before-snapshot", "A")])
+    expect(state, ALPHA, "fence-before-snapshot", "A")
+    wait("A to upload the fence", a.synced_up, seconds=SYNC_SECONDS)
+    wait("B to hold the fence", lambda: converged((b,), state), seconds=SYNC_SECONDS)
     early = before_trim(relay, a)
     started = time.monotonic()
     first = a.snapshot_now()
