@@ -17,6 +17,7 @@ struct ExememCloudContract {
     cli_register_res: auth::CliRegisterResponse,
     payment_status_res: auth::PaymentStatusResponse,
     payment_hosted_url_res: auth::PaymentHostedUrlResponse,
+    dev_key_create_req: auth::DeveloperKeyCreateRequest,
     dev_key_create_res: auth::DeveloperKeyCreateResponse,
     dev_key_list_res: auth::DeveloperKeyListResponse,
     dev_key_revoke_req: auth::DeveloperKeyRevokeRequest,

@@ -132,6 +132,14 @@ the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
    lastdb app publish --manifest lastdb-app.json --env prod --channel next
    ```
 
+   To publish from CI instead of your local node, create an optional delegated
+   CI publish key once on your connected node (`lastdb app publish-key create --app notes-demo`),
+   store the returned `lastdb_pub_v1_...` token as `LASTDB_PUBLISH_KEY` in CI,
+   and run `lastdb app publish --manifest lastdb-app.json --channel next` (no
+   running `lastdbd` or personal node credentials required). Revoke and rotate
+   with `lastdb app publish-key revoke <prefix>` without changing the app's
+   pinned root publisher key.
+
 4. Install from `next` in a fresh dev session. Inspect the plan, then consent.
    The registry installer fetches the source commit, installs from the lockfile,
    places the manifest's schemas, runs the probe and registers the app's access.

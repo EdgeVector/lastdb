@@ -140,13 +140,47 @@
         ],
         "description": "Dependency declaration, retaining the exact historical signature shape."
       },
+      "DeveloperKeyCreateRequest": {
+        "description": "Request body for `POST /api/developer/api-keys`.\n\nAll fields are optional: `{}` mints a general developer key, and setting\n`delegate_key` (with optional `app_id`) binds a delegated CI publish key.",
+        "properties": {
+          "app_id": {
+            "description": "Optional app id scope (`[a-z0-9-]{1,40}`) restricting registry operations for this key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delegate_key": {
+            "description": "Optional canonical base64 32-byte Ed25519 delegate verifying key bound to this API key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "DeveloperKeyCreateResponse": {
         "description": "2xx response body for `POST /api/developer/api-keys`.",
         "properties": {
+          "app_id": {
+            "description": "Optional app id scope when bound to one app.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "description": "UTC Unix timestamp in seconds when the key was created.",
             "format": "int64",
             "type": "integer"
+          },
+          "delegate_key": {
+            "description": "Bound delegate Ed25519 verifying key when created for delegated CI publishing.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "key": {
             "description": "Full newly minted developer API key (`em_<48 hex>`).",
@@ -214,9 +248,21 @@
       "DeveloperKeyRow": {
         "description": "One key metadata row inside [`DeveloperKeyListResponse`].",
         "properties": {
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "format": "int64",
             "type": "integer"
+          },
+          "delegate_key": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "is_active": {
             "type": "boolean"
@@ -429,6 +475,16 @@
           },
           "publisher_account": {
             "type": "string"
+          },
+          "publisher_delegation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "publisher_key": {
             "type": "string"
@@ -744,6 +800,16 @@
               "null"
             ]
           },
+          "publisher_delegation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "publisher_key": {
             "type": "string"
           },
@@ -779,6 +845,32 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "PublisherDelegation": {
+        "additionalProperties": false,
+        "description": "Root-signed authorization allowing an independent Ed25519 CI key to sign app listings\nunder the account's pinned root `publisher_key`.",
+        "properties": {
+          "app_id": {
+            "description": "Optional app id scope restricting which app this delegate key may sign.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delegate_key": {
+            "description": "Canonical standard base64 32-byte Ed25519 verifying key that signs the listing.",
+            "type": "string"
+          },
+          "root_sig": {
+            "description": "Standard base64 64-byte Ed25519 signature by the root `publisher_key` over the\nRFC 8785 canonical delegation statement.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "delegate_key",
+          "root_sig"
         ],
         "type": "object"
       },
@@ -1168,6 +1260,16 @@
           "publisher_account": {
             "type": "string"
           },
+          "publisher_delegation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "publisher_key": {
             "type": "string"
           },
@@ -1475,7 +1577,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmptyRequest"
+                "$ref": "#/components/schemas/DeveloperKeyCreateRequest"
               }
             }
           },

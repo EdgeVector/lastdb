@@ -1,6 +1,26 @@
 //! Preserve every optional publisher-signed relationship in the registry contract.
 
+use app_identity_crypto::DependencyDeclaration;
 use serde_json::Value;
+
+/// Required manifest `dependencies`: app ids only, no self, no repeats, at most 256.
+pub(super) fn manifest_dependencies(
+    manifest: &Value,
+    app_id: &str,
+) -> Result<app_identity_crypto::Dependencies, String> {
+    let Some(value) = manifest.get("dependencies") else {
+        return Err(
+            "manifest requires dependencies: an object mapping app ids to npm version ranges (empty when none)"
+                .into(),
+        );
+    };
+    let deps: app_identity_crypto::Dependencies =
+        serde_json::from_value(value.clone()).map_err(|_| {
+            "dependencies must map app ids to npm ranges, or be a historical app id list"
+        })?;
+    deps.requirements(app_id)?;
+    Ok(deps)
+}
 
 pub(super) fn copy_relationships(
     manifest: &Value,

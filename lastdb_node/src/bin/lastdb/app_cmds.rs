@@ -25,6 +25,8 @@ mod lifecycle;
 mod owner_app;
 #[path = "app_cmds/publish_credentials.rs"]
 mod publish_credentials;
+#[path = "app_cmds/publish_key.rs"]
+mod publish_key;
 #[path = "app_cmds/publish_links.rs"]
 mod publish_links;
 #[path = "app_cmds/publish_preview.rs"]
@@ -128,6 +130,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         }
         AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),
         AppCommand::Publish(args) => interface_publish::publish_interface(&home, &args),
+        AppCommand::PublishKey { action } => publish_key::run(&home, action),
         AppCommand::DevInstall(args) => dev_install::install(&home, &args),
         AppCommand::Show(args) => owner_app::show_owned_app(&home, &args),
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
