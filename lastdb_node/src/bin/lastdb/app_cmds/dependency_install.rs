@@ -279,24 +279,19 @@ fn approve(
     consent: &Consent<'_>,
 ) -> Result<bool, String> {
     let needs_install = prepared.iter().any(|p| p.consent_needed) && !consent.install;
-    let needs_dependency_plan = prepared
+    let has_dependency_changes = prepared
         .iter()
-        .any(|p| !roots.contains(&p.row.entry.app_id))
-        && consent.dependency_plan != Some(hash);
+        .any(|p| !roots.contains(&p.row.entry.app_id));
+    let needs_dependency_plan = has_dependency_changes && consent.dependency_plan != Some(hash);
     if consent
         .dependency_plan
         .is_some_and(|accepted| accepted != hash)
     {
-        return Err(report_pending(
+        return Err(plan_changed_error(
             consent.report,
-            &json!({
-                "state": "dependency_plan_changed",
-                "plan": document,
-                "accept_dependency_plan": hash,
-            }),
-            format!(
-                "the accepted dependency plan does not match; nothing was changed; review the updated plan and repeat with --accept-dependency-plan {hash}"
-            ),
+            document,
+            hash,
+            has_dependency_changes,
         ));
     }
     if !needs_install && !needs_dependency_plan {
@@ -362,6 +357,31 @@ fn approve(
         &pending,
         message,
     ))
+}
+
+fn plan_changed_error(
+    report: bool,
+    document: &Value,
+    hash: &str,
+    has_dependency_changes: bool,
+) -> String {
+    let message = if has_dependency_changes {
+        format!(
+            "the accepted dependency plan does not match; nothing was changed; review the updated plan and repeat with --accept-dependency-plan {hash}"
+        )
+    } else {
+        "the accepted dependency plan does not match; nothing was changed; all required dependencies are already installed, so repeat without --accept-dependency-plan"
+            .into()
+    };
+    report_pending(
+        report,
+        &json!({
+            "state": "dependency_plan_changed",
+            "plan": document,
+            "accept_dependency_plan": has_dependency_changes.then_some(hash),
+        }),
+        message,
+    )
 }
 
 fn report_pending(report: bool, document: &Value, message: String) -> String {
