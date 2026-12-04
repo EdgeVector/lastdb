@@ -11,6 +11,8 @@ use zeroize::Zeroizing;
 mod account;
 #[path = "cloud_cmds/dev_keys.rs"]
 mod dev_keys;
+#[path = "cloud_cmds/earnings.rs"]
+mod earnings;
 #[path = "cloud_cmds/enrollment_home.rs"]
 mod enrollment_home;
 #[path = "cloud_cmds/restore.rs"]
@@ -19,11 +21,11 @@ mod restore;
 mod setup;
 
 pub(super) use account::cloud_account_command;
-pub(crate) use account::{developer_bill_credit, developer_earnings};
 pub(crate) use dev_keys::{
     issue_bound_developer_key, list_developer_keys_for_home, revoke_developer_key_for_home,
     with_publishing_credential,
 };
+pub(crate) use earnings::{developer_bill_credit, developer_earnings};
 
 /// The longest a `--wait` snapshot or sweep waits. A large store uploads for a while.
 const SNAPSHOT_WAIT: Duration = Duration::from_secs(1800);

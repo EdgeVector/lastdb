@@ -161,6 +161,10 @@ fn add_auth_paths(map: &mut Map<String, Value>) {
             }
         }),
     );
+    add_developer_earnings_paths(map, &bearer);
+}
+
+fn add_developer_earnings_paths(map: &mut Map<String, Value>, bearer: &Value) {
     map.insert(
         DEVELOPER_EARNINGS_PATH.to_owned(),
         json!({

@@ -59,7 +59,7 @@ pub(crate) fn record_first_installed(home: &Path, top_level_app_ids: &[String]) 
     };
     let recorded_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, std::time::Duration::as_secs);
+        .map_or(0, |d| d.as_secs());
     let payload = RecordedOriginApp {
         app_id,
         recorded_at,
