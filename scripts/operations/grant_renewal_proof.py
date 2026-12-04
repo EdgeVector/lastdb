@@ -5,12 +5,12 @@ A publisher and one member run as real `lastdbd` processes and sync through the
 relay at --relay-url (CI: the Exemem DEV relay). The grant period is short
 (--period-ms, default 60 s), so the proof runs in minutes:
 
-1. The publisher grants the member `write` for one period, with renew-until an
+1. The publisher grants the member `submit` for one period, with renew-until an
    hour ahead. The member holds the seed record.
 2. Renewal: the owner's node renews the grant at least twice without a call. After
    the first grant end has passed, the member still receives a new record and its
-   write is applied on its own stream, so the relay still serves it.
-3. Role change: the publisher grants `read`. `write` stays in force until its end;
+   proposal is published, so the relay still serves it.
+3. Role change: the publisher grants `read`. `submit` stays in force until its end;
    from the next period the member holds `read` and its write is refused.
 4. Removing a member: remove_member sets renew-until to now. Renewal stops, the
    member leaves the grants within one period, and a record written after its
@@ -27,7 +27,7 @@ import time
 import uuid
 from pathlib import Path
 
-from shared_database_proof import SCHEMA, Member, converge, dump, wait
+from shared_database_proof import SCHEMA, Member, converge, dump, settle, wait
 from record_runs import definition, require
 import v1_records as v1
 
@@ -86,8 +86,8 @@ def renewals(pub, member, first_end, period_s):
     ends, deadline = [first_end], time.monotonic() + 3 * period_s + MARGIN_S
     while len(ends) < 3 and time.monotonic() < deadline:
         row = member_grant(pub, member.key)
-        require(row is not None and row.get("role") == "write",
-                f"the member lost its write grant before two renewals: {row!r} ends {ends}")
+        require(row is not None and row.get("role") == "submit",
+                f"the member lost its submit grant before two renewals: {row!r} ends {ends}")
         end = row["until_ms"]
         if end > ends[-1]:
             require(now_ms() < ends[-1], f"renewal came after the grant end {ends[-1]}: {end}")
@@ -97,7 +97,7 @@ def renewals(pub, member, first_end, period_s):
     return ends
 
 
-def prove(pub, member, period_ms):
+def prove(pub, member, proposals, period_ms):
     period_s = period_ms / 1000
     pub.db = pub.act(action="create", name="renewal")["database"]["id"]
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Grant renewal proof ")
@@ -108,41 +108,39 @@ def prove(pub, member, period_ms):
     link = pub.act(action="share_link", database=pub.db)["link"]
     member.db = pub.db
     member.act(action="accept", link=link)
-    granted = pub.act(action="grant", database=pub.db, grantee=member.key, role="write",
+    granted = pub.act(action="grant", database=pub.db, grantee=member.key, role="submit",
                       period_ms=period_ms, renew_until_ms=now_ms() + 3_600_000)
     require(granted.get("period_ms") == period_ms and "renew_until_ms" in granted, f"grant reply {granted!r}")
     wait("member to hold the seed record", lambda: member.row("seed"))
-    print(f"1. write granted for {period_s:.0f}s with renew-until an hour ahead; the member holds the seed",
+    print(f"1. submit granted for {period_s:.0f}s with renew-until an hour ahead; the member holds the seed",
           flush=True)
 
     ends = renewals(pub, member, granted["until_ms"], period_s)
     time.sleep(max(0.0, granted["until_ms"] / 1000 + 2 - time.time()))
     write(pub, "after-renewal", "renewed")
     converge((member,), "after-renewal", "renewed", pub.key, pub.key)
-    # write = direct on the member's own stream (Tom, 2026-12-03, lastdb #2186).
-    mid = str(uuid.uuid4())
-    status, reply = member.write("create", "m1", {"id": "m1", "note": "m1"}, {"type": "absent"}, mid)
-    require(status == 200 and reply.get("status") == "applied" and reply.get("written") == 1,
-            f"member write create m1: HTTP {status} {reply!r}")
-    converge((pub, member), "m1", "m1", member.key, member.key)
+    # submit = proposal (Tom, 2026-12-03, lastdb #2186). The owner publishes it.
+    proposals["after-renewal"] = (member, member.propose("create", "m1", {"id": "m1", "note": "m1"},
+                                                         {"type": "absent"}))
+    settle({"after-renewal": proposals["after-renewal"]}, {"after-renewal": "published"})
     OUTCOMES["renewal_ends"] = ends
-    print(f"2. renewed {len(ends) - 1} times; after the first grant end the member still reads and writes",
+    print(f"2. renewed {len(ends) - 1} times; after the first grant end the member still reads and proposes",
           flush=True)
 
     write_end = member_grant(pub, member.key)["until_ms"]
     changed = now_ms()
     pub.act(action="grant", database=pub.db, grantee=member.key, role="read",
             period_ms=period_ms, renew_until_ms=now_ms() + 3_600_000)
-    require(member_grant(pub, member.key)["role"] == "write", "a role change applied before the next period")
+    require(member_grant(pub, member.key)["role"] == "submit", "a role change applied before the next period")
     wait("the read role from the next period",
          lambda: (member_grant(pub, member.key) or {}).get("role") == "read",
          seconds=period_s + MARGIN_S)
-    require(now_ms() >= write_end, "read replaced write before the write grant ended")
+    require(now_ms() >= write_end, "read replaced submit before the submit grant ended")
     status, reply = wait("the member's write to be refused",
                          lambda: (lambda r: r if r[0] == 403 else None)(write_answer(member, "m2")),
                          seconds=MARGIN_S * 2)
     OUTCOMES["role_change_ms"] = now_ms() - changed
-    print(f"3. role change to read applied after the write grant ended; the member's write refused {status}", flush=True)
+    print(f"3. role change to read applied after the submit grant ended; the member's write refused {status}", flush=True)
 
     removed = pub.act(action="remove_member", database=pub.db, grantee=member.key)
     end = removed["until_ms"]
@@ -173,7 +171,7 @@ def main():
     try:
         for node in nodes:
             node.start()
-        prove(*nodes, args.period_ms)
+        prove(*nodes, proposals, args.period_ms)
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)
