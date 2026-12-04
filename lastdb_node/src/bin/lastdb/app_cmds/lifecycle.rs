@@ -201,6 +201,44 @@ fn upgrade_group(
     Ok(rows)
 }
 
+/// The resolver's answer when the selected registry lists no release of an app
+/// (`dependency_resolve.rs`).
+const UNLISTED_ERROR: &str = "no eligible signed release of";
+
+/// The updater LaunchAgent's stdout and stderr files (`install_poll.rs`) are cleared
+/// at the start of a pass once either is larger than this. Nothing else rotates them.
+const POLL_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Clear an oversized updater log. launchd opens both files for appending, so the
+/// pass's own writes continue at the new end. Best effort: a failure here must not
+/// stop the upgrade.
+fn trim_poll_logs() {
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let dir = PathBuf::from(home).join(".local/state/lastdb-app-registry");
+    for name in ["upgrade.err", "upgrade.log"] {
+        let path = dir.join(name);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.len() <= POLL_LOG_MAX_BYTES {
+            continue;
+        }
+        let cleared = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_len(0));
+        if cleared.is_ok() {
+            eprintln!(
+                "cleared {} ({} bytes, limit {POLL_LOG_MAX_BYTES})",
+                path.display(),
+                meta.len()
+            );
+        }
+    }
+}
+
 /// `--accept-publisher` names one key, so it goes with exactly one app.
 pub(super) fn one_app_for_publisher(accept: Option<&str>, apps: usize) -> Result<(), String> {
     if accept.is_some() && apps != 1 {
@@ -224,6 +262,9 @@ pub(super) fn upgrade_apps(
     let polling = std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1");
     if polling && (consent.publisher.is_some() || consent.dependency_plan.is_some()) {
         return Err("the registry poll never accepts a changed publisher key".into());
+    }
+    if polling {
+        trim_poll_logs();
     }
     one_app_for_publisher(consent.publisher, names.len())?;
     let (mut results, mut failed) = (Vec::new(), false);
@@ -249,6 +290,12 @@ pub(super) fn upgrade_apps(
     for group in &groups {
         match upgrade_group(home, consent, polling, src, group) {
             Ok(rows) => results.extend(rows),
+            // An installed app whose registry no longer lists it (for example an app
+            // that was turned off) has nothing to upgrade to. The updater reports it and
+            // keeps the installed version, instead of failing every pass.
+            Err(error) if polling && group.len() == 1 && error.contains(UNLISTED_ERROR) => {
+                results.push(json!({"app": group[0].app, "state": "unlisted", "error": error}));
+            }
             Err(error) => {
                 failed = true;
                 if let Some(mut pending) = dependency_install::pending_error(&error) {

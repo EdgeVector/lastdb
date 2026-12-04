@@ -9,7 +9,7 @@ use super::managed_manifest::{self, InstallPlan};
 use super::managed_receipt_codec as receipt_codec;
 pub(crate) use super::managed_receipt_codec::expected_receipt_index;
 pub(super) use super::managed_receipt_codec::StageOptions;
-use super::managed_steps::steps;
+use super::managed_steps::{print_install_consent, steps};
 use super::{str_err, ListEntry, Resolution, RECEIPT_FILE};
 
 #[derive(Debug, Clone)]
@@ -194,11 +194,7 @@ pub(super) fn stage_version(
     if prior.is_none_or(|r| r.consent_hash != hash || r.inactive != opts.inactive)
         && !opts.accept_install
     {
-        let pretty = serde_json::to_string_pretty(&plan).map_err(str_err)?;
-        eprintln!(
-            "Install consent for {} (publisher {}): {pretty}",
-            entry.app_id, entry.publisher_key
-        );
+        print_install_consent(&plan, &entry.app_id, &entry.publisher_key)?;
         return Err("review install instructions and repeat with --accept-install".into());
     }
     for app in &plan.requires {
