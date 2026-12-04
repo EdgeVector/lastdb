@@ -19,6 +19,10 @@ pub(crate) struct AppendPlan {
 }
 
 impl AppendPlan {
+    pub(crate) fn birth(&self) -> Option<Birth> {
+        self.birth
+    }
+
     pub(crate) fn commit(self, index: &mut GrantIndex, db: DatabaseId) {
         if let Some(birth) = self.birth {
             index.install_birth(db, birth);

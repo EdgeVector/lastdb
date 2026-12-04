@@ -39,7 +39,7 @@
             "type": "string"
           },
           "heads": {
-            "description": "The head of every other stream in the database, as `log.streams` listed them. At most 32.",
+            "description": "The head of every other stream in the database, as `log.streams` listed them. At most 1024.",
             "items": {
               "$ref": "#/components/schemas/StreamPosition"
             },

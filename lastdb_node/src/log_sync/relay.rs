@@ -76,6 +76,8 @@ pub(super) struct RelayClient {
     upgrades: Mutex<HashMap<String, String>>,
     /// Permanent non-transient 4xx refusal status observed by this client, indexed by database id.
     permanent: Mutex<HashMap<String, u16>>,
+    /// Highest confirmed relay `head_seq` observed for this device's own stream, per database id.
+    own_heads: Mutex<HashMap<String, u64>>,
 }
 
 impl RelayClient {
@@ -111,7 +113,49 @@ impl RelayClient {
             revision: Mutex::new(None),
             upgrades: Mutex::default(),
             permanent: Mutex::default(),
+            own_heads: Mutex::default(),
         })
+    }
+
+    /// Highest confirmed relay `head_seq` observed for this device's own stream in `database_id`.
+    pub(super) fn known_own_head(&self, database_id: &str) -> Option<u64> {
+        self.own_heads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(database_id)
+            .copied()
+    }
+
+    /// Advance the observed relay head for this device's own stream in `database_id`.
+    pub(super) fn note_own_head(&self, database_id: &str, head_seq: u64) {
+        let mut heads = self
+            .own_heads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = heads.entry(database_id.to_owned()).or_insert(0);
+        *entry = (*entry).max(head_seq);
+    }
+
+    fn set_own_head(&self, database_id: &str, head_seq: u64) {
+        self.own_heads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(database_id.to_owned(), head_seq);
+    }
+
+    fn note_own_entries(&self, database_id: &str, entries: &[SignedEntry]) {
+        let max_seq = entries
+            .iter()
+            .filter_map(|entry| {
+                let header = entry.header();
+                (header.node_key.to_hex() == self.node_key_hex
+                    && header.device_id.to_hex() == self.device_id)
+                    .then_some(header.writer_seq)
+            })
+            .max();
+        if let Some(seq) = max_seq {
+            self.note_own_head(database_id, seq);
+        }
     }
 
     /// The contract revision the relay named on its last answer, `Some(0)` for a relay from
@@ -162,21 +206,32 @@ impl RelayClient {
         database_id: &str,
         entries: &[SignedEntry],
     ) -> Result<(u64, u64), String> {
+        self.append_checked(database_id, entries)
+            .await
+            .map_err(String::from)
+    }
+
+    pub(super) async fn append_checked(
+        &self,
+        database_id: &str,
+        entries: &[SignedEntry],
+    ) -> Result<(u64, u64), CallError> {
         let values = entries
             .iter()
             .map(serde_json::to_value)
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| "cannot encode signed entry".to_owned())?;
+            .map_err(|_| CallError::text("cannot encode signed entry"))?;
         let request = LogAppendRequest::entries(database_id.to_owned(), values);
-        let answer = self.call::<LogAppend>(&request).await?;
+        let (answer, _) = self.call_tracked::<LogAppend>(&request).await?;
         let (stored, duplicate) = append_counts(answer, entries.len() as u64);
+        let accepted = stored.saturating_add(duplicate);
+        if accepted == entries.len() as u64 {
+            self.note_own_entries(database_id, entries);
+        }
         if let Some(usage) = &self.usage {
-            usage.entries_accepted(
-                database_id,
-                entries,
-                stored.saturating_add(duplicate),
-                false,
-            )?;
+            usage
+                .entries_accepted(database_id, entries, accepted, false)
+                .map_err(CallError::text)?;
         }
         Ok((stored, duplicate))
     }
@@ -239,16 +294,15 @@ impl RelayClient {
         self.streams_for(database_id, None).await
     }
 
-    /// A publisher taking a deletion fence must see every writer, including writers whose grants ended.
+    /// List the streams reclaim inspects and fences: every writer (including expired grants) when
+    /// any write grant exists (`fence_members`), and only the publisher's own streams otherwise.
     pub(super) async fn reclaim_streams(
         &self,
         database_id: &str,
         publisher: &str,
+        fence_members: bool,
     ) -> Result<Vec<StreamHead>, String> {
-        if relay_protocol::supports(
-            self.announced_revision(),
-            relay_protocol::Feature::WriterQualifiedStreams,
-        ) {
+        if fence_members {
             self.all_streams(database_id).await
         } else {
             self.streams(database_id, publisher).await
@@ -264,7 +318,8 @@ impl RelayClient {
             database_id: database_id.to_owned(),
             writer_key: scope.map(str::to_owned),
         };
-        self.call::<LogStreams>(&request)
+        let streams = self
+            .call::<LogStreams>(&request)
             .await?
             .streams
             .into_iter()
@@ -289,7 +344,15 @@ impl RelayClient {
                     head_hash: head.head_hash,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<StreamHead>, String>>()?;
+        if scope.is_none() || scope == Some(self.node_key_hex.as_str()) {
+            let own = streams
+                .iter()
+                .find(|stream| stream.is(&self.node_key_hex, &self.device_id))
+                .map_or(0, |stream| stream.head_seq);
+            self.set_own_head(database_id, own);
+        }
+        Ok(streams)
     }
 }
 

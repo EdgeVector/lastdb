@@ -131,7 +131,7 @@ pub struct BlobDropRequest {
     pub database_id: String,
     /// The head of the publisher's snapshot stream. Its manifest may not be dropped.
     pub snapshot: StreamPosition,
-    /// The head of every other stream in the database, as `log.streams` listed them. At most 32.
+    /// The head of every other stream in the database, as `log.streams` listed them. At most 1024.
     pub heads: Vec<StreamPosition>,
     /// The blobs to drop: 1 to 25 digests, each once, 64 lowercase hex.
     pub sha256: Vec<String>,
