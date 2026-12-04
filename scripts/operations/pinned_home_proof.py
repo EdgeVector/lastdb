@@ -118,15 +118,15 @@ def run(candidate):
             require(read(host.sock, KEY) == first, "pinned nightly lost its original record")
             require(read(host.sock, SECOND_KEY) == second, "pinned nightly could not decrypt candidate record")
             result = f"Encrypted default home passed both ways between {PINNED_VERSION} and {candidate_version}."
-            say(result)
-            if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-                with open(summary, "a") as stream:
-                    print(result, file=stream)
         except BaseException:
             host.diagnostics()
             raise
         finally:
             host.cleanup()
+        say(result)
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a") as stream:
+                print(result, file=stream)
 
 
 if __name__ == "__main__":
