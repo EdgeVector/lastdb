@@ -279,10 +279,8 @@ impl SchemaStore {
         let Some(definition) = definition else {
             return self.metadata.clear_schema_field_winners(schema).await;
         };
-        let fields = superset::field_set(definition);
-        let has_purpose = superset::non_empty(definition.purpose_statement.as_ref()).is_some();
         let next = if was_absent {
-            SchemaReplayFieldWinners::from_single(fields, has_purpose, stamp)
+            SchemaReplayFieldWinners::from_schema(definition, stamp)
         } else {
             let stored_winner = self
                 .metadata
@@ -291,7 +289,7 @@ impl SchemaStore {
             self.metadata
                 .replay_schema_field_winners(schema)
                 .await?
-                .advance_local(fields, has_purpose, stored_winner.as_ref(), stamp)
+                .advance_local(definition, stored_winner.as_ref(), stamp)
         };
         self.metadata
             .stage_replay_schema_field_winners(schema, &next)

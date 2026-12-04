@@ -52,7 +52,7 @@ mod schema_fields;
 pub(crate) use creation::ReplayCreation;
 pub(in crate::storage::format) use saved::saved_fields_schema_prefix;
 pub(crate) use saved::SavedReplayFields;
-pub use schema_fields::SchemaReplayFieldWinners;
+pub use schema_fields::{FieldMetaStamps, SchemaReplayFieldWinners};
 
 pub(crate) struct SchemaReplayDrop<'a> {
     pub(crate) id: &'a [u8; 32],

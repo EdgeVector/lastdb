@@ -8,7 +8,7 @@
 
 use super::superset::{active_key, check_immutable_core, field_set, non_empty};
 use crate::schema::types::{FieldValueType, Schema, SchemaError};
-use crate::storage::format::metadata::{ReplayStamp, SchemaReplayFieldWinners};
+use crate::storage::format::metadata::{FieldMetaStamps, ReplayStamp, SchemaReplayFieldWinners};
 use schema_types::field_keys::{FieldKey, MAX_KEYS};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -18,11 +18,7 @@ pub(crate) fn replay_field_winners_for(
     schema: &Schema,
     stamp: &ReplayStamp,
 ) -> SchemaReplayFieldWinners {
-    SchemaReplayFieldWinners::from_single(
-        field_set(schema),
-        non_empty(schema.purpose_statement.as_ref()).is_some(),
-        stamp,
-    )
+    SchemaReplayFieldWinners::from_schema(schema, stamp)
 }
 
 /// Symmetrically merge `stored` and `incoming` under the additive superset rule
@@ -133,6 +129,7 @@ impl ReplayMergeCtx<'_> {
             );
         }
         let mut next_fields = BTreeMap::new();
+        let mut next_meta = BTreeMap::new();
         let mut active_marks: Vec<(&str, &FieldKey)> = Vec::new();
         for &field in self.sf.union(&self.inf) {
             let inc_wins = self.incoming_wins_field(field);
@@ -157,7 +154,10 @@ impl ReplayMergeCtx<'_> {
             if let Some(stamp) = stamp {
                 next_fields.insert(field.to_owned(), stamp);
             }
-            merge_replay_field_data(merged, schema_winner, winner, loser, field);
+            let meta_stamps = self.merge_field_data(merged, schema_winner, winner, loser, field);
+            if !meta_stamps.is_empty() {
+                next_meta.insert(field.to_owned(), meta_stamps);
+            }
             let winning_mark = if inc_wins {
                 active_key(self.incoming, field).and_then(|_| self.incoming.field_keys.get(field))
             } else {
@@ -189,6 +189,123 @@ impl ReplayMergeCtx<'_> {
             fields: next_fields,
             purpose,
             deferred_keys,
+            meta: next_meta,
+        }
+    }
+
+    fn merge_field_data(
+        &self,
+        merged: &mut Schema,
+        schema_winner: &Schema,
+        winner: &Schema,
+        loser: Option<&Schema>,
+        field: &str,
+    ) -> FieldMetaStamps {
+        let wt = winner.get_field_type(field);
+        let narrowed = (*wt == FieldValueType::Any)
+            .then(|| loser.map(|s| s.get_field_type(field)))
+            .flatten()
+            .filter(|lt| **lt != FieldValueType::Any);
+        if let Some(kind) = narrowed.or_else(|| winner.field_types.get(field)) {
+            merged.field_types.insert(field.to_owned(), kind.clone());
+        } else {
+            merged.field_types.remove(field);
+        }
+        if let Some(desc) = non_empty(winner.field_descriptions.get(field))
+            .or_else(|| loser.and_then(|s| non_empty(s.field_descriptions.get(field))))
+        {
+            merged
+                .field_descriptions
+                .insert(field.to_owned(), desc.to_owned());
+        } else {
+            merged.field_descriptions.remove(field);
+        }
+        let meta_stamps = self.merge_field_metadata(merged, field);
+        let type_changed = merged.get_field_type(field) != schema_winner.get_field_type(field);
+        let desc_changed = non_empty(merged.field_descriptions.get(field))
+            != non_empty(schema_winner.field_descriptions.get(field));
+        let ver_changed = merged.field_versions.get(field).copied().unwrap_or(1)
+            != schema_winner
+                .field_versions
+                .get(field)
+                .copied()
+                .unwrap_or(1);
+        if type_changed || desc_changed || ver_changed || !merged.field_hashes.contains_key(field) {
+            merged.field_hashes.remove(field);
+        }
+        meta_stamps
+    }
+
+    fn merge_field_metadata(&self, merged: &mut Schema, field: &str) -> FieldMetaStamps {
+        let stored_meta = self.stored_fields.meta.get(field);
+        FieldMetaStamps {
+            version: self.merge_meta_slot(
+                &mut merged.field_versions,
+                self.stored.field_versions.get(field),
+                self.incoming.field_versions.get(field),
+                stored_meta.and_then(|m| m.version.as_ref()),
+                field,
+            ),
+            declaration: self.merge_meta_slot(
+                &mut merged.field_declarations,
+                self.stored.field_declarations.get(field),
+                self.incoming.field_declarations.get(field),
+                stored_meta.and_then(|m| m.declaration.as_ref()),
+                field,
+            ),
+            classification: self.merge_meta_slot(
+                &mut merged.field_classifications,
+                self.stored.field_classifications.get(field),
+                self.incoming.field_classifications.get(field),
+                stored_meta.and_then(|m| m.classification.as_ref()),
+                field,
+            ),
+            interest_category: self.merge_meta_slot(
+                &mut merged.field_interest_categories,
+                self.stored.field_interest_categories.get(field),
+                self.incoming.field_interest_categories.get(field),
+                stored_meta.and_then(|m| m.interest_category.as_ref()),
+                field,
+            ),
+        }
+    }
+
+    fn merge_meta_slot<V: Clone>(
+        &self,
+        dst: &mut HashMap<String, V>,
+        stored_val: Option<&V>,
+        incoming_val: Option<&V>,
+        stored_slot: Option<&ReplayStamp>,
+        field: &str,
+    ) -> Option<ReplayStamp> {
+        let fallback = self
+            .sf
+            .contains(field)
+            .then(|| self.stored_fields.stamp_of(field, self.stored_winner))
+            .flatten();
+        let s_stamp = stored_slot.or_else(|| stored_val.is_some().then_some(fallback).flatten());
+        match (stored_val, incoming_val) {
+            (Some(s), Some(i)) => {
+                if s_stamp.is_none_or(|st| self.incoming_stamp > st) {
+                    dst.insert(field.to_owned(), i.clone());
+                    Some(self.incoming_stamp.clone())
+                } else {
+                    dst.insert(field.to_owned(), s.clone());
+                    s_stamp.cloned()
+                }
+            }
+            (Some(s), None) => {
+                dst.insert(field.to_owned(), s.clone());
+                s_stamp.cloned()
+            }
+            (None, Some(i)) => {
+                dst.insert(field.to_owned(), i.clone());
+                Some(self.incoming_stamp.clone())
+            }
+            (None, None) => {
+                dst.remove(field);
+                None
+            }
         }
     }
 
@@ -243,82 +360,4 @@ fn overlapping_fields_compatible(
         }
     }
     true
-}
-
-fn merge_replay_field_data(
-    merged: &mut Schema,
-    schema_winner: &Schema,
-    winner: &Schema,
-    loser: Option<&Schema>,
-    field: &str,
-) {
-    let wt = winner.get_field_type(field);
-    let narrowed = (*wt == FieldValueType::Any)
-        .then(|| loser.map(|s| s.get_field_type(field)))
-        .flatten()
-        .filter(|lt| **lt != FieldValueType::Any);
-    if let Some(kind) = narrowed.or_else(|| winner.field_types.get(field)) {
-        merged.field_types.insert(field.to_owned(), kind.clone());
-    } else {
-        merged.field_types.remove(field);
-    }
-    if let Some(desc) = non_empty(winner.field_descriptions.get(field))
-        .or_else(|| loser.and_then(|s| non_empty(s.field_descriptions.get(field))))
-    {
-        merged
-            .field_descriptions
-            .insert(field.to_owned(), desc.to_owned());
-    } else {
-        merged.field_descriptions.remove(field);
-    }
-    merge_field_metadata(merged, winner, loser, field);
-    let type_changed = merged.get_field_type(field) != schema_winner.get_field_type(field);
-    let desc_changed = non_empty(merged.field_descriptions.get(field))
-        != non_empty(schema_winner.field_descriptions.get(field));
-    if type_changed || desc_changed || !merged.field_hashes.contains_key(field) {
-        merged.field_hashes.remove(field);
-    }
-}
-
-fn merge_field_metadata(merged: &mut Schema, winner: &Schema, loser: Option<&Schema>, field: &str) {
-    merge_map_entry(
-        &mut merged.field_versions,
-        &winner.field_versions,
-        loser.map(|s| &s.field_versions),
-        field,
-    );
-    merge_map_entry(
-        &mut merged.field_declarations,
-        &winner.field_declarations,
-        loser.map(|s| &s.field_declarations),
-        field,
-    );
-    merge_map_entry(
-        &mut merged.field_classifications,
-        &winner.field_classifications,
-        loser.map(|s| &s.field_classifications),
-        field,
-    );
-    merge_map_entry(
-        &mut merged.field_interest_categories,
-        &winner.field_interest_categories,
-        loser.map(|s| &s.field_interest_categories),
-        field,
-    );
-}
-
-fn merge_map_entry<V: Clone>(
-    dst: &mut HashMap<String, V>,
-    winner: &HashMap<String, V>,
-    loser: Option<&HashMap<String, V>>,
-    field: &str,
-) {
-    if let Some(value) = winner
-        .get(field)
-        .or_else(|| loser.and_then(|map| map.get(field)))
-    {
-        dst.insert(field.to_owned(), value.clone());
-    } else {
-        dst.remove(field);
-    }
 }
