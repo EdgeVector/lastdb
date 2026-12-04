@@ -211,13 +211,10 @@ impl<'a> Scope<'a> {
                 "the installed dependency receipt has inconsistent release identity".into(),
             );
         }
-        let location = match registry::IndexLocation::resolve(Some(&receipt.index), self.env) {
-            Ok(location) => location,
-            Err(_) => {
-                return Ok(Some(
-                    "the installed dependency source configuration is unsupported",
-                ))
-            }
+        let Ok(location) = registry::IndexLocation::resolve(Some(&receipt.index), self.env) else {
+            return Ok(Some(
+                "the installed dependency source configuration is unsupported",
+            ));
         };
         let target = self.env.unwrap_or_else(Environment::from_env_or_prod);
         if location
@@ -229,20 +226,17 @@ impl<'a> Scope<'a> {
                 "the installed dependency source belongs to another environment",
             ));
         }
-        let mut catalog = match load_catalog(
+        let Ok(mut catalog) = load_catalog(
             self.home,
             Some(&receipt.channel),
             Some(&receipt.index),
             self.env,
             None,
             true,
-        ) {
-            Ok(catalog) => catalog,
-            Err(_) => {
-                return Ok(Some(
-                    "the installed dependency source could not be freshly read or verified",
-                ))
-            }
+        ) else {
+            return Ok(Some(
+                "the installed dependency source could not be freshly read or verified",
+            ));
         };
         if catalog.trust != receipt.trust || !catalog.trust.starts_with("pinned:") {
             return Ok(Some(
