@@ -9,7 +9,7 @@ relay at --relay-url (CI: the Exemem DEV relay). The grant period is short
    hour ahead. The member holds the seed record.
 2. Renewal: the owner's node renews the grant at least twice without a call. After
    the first grant end has passed, the member still receives a new record and its
-   proposal is published, so the relay still serves it.
+   write is applied on its own stream, so the relay still serves it.
 3. Role change: the publisher grants `read`. `write` stays in force until its end;
    from the next period the member holds `read` and its write is refused.
 4. Removing a member: remove_member sets renew-until to now. Renewal stops, the
@@ -27,7 +27,7 @@ import time
 import uuid
 from pathlib import Path
 
-from shared_database_proof import SCHEMA, Member, converge, dump, settle, wait
+from shared_database_proof import SCHEMA, Member, converge, dump, wait
 from record_runs import definition, require
 import v1_records as v1
 
@@ -97,7 +97,7 @@ def renewals(pub, member, first_end, period_s):
     return ends
 
 
-def prove(pub, member, proposals, period_ms):
+def prove(pub, member, period_ms):
     period_s = period_ms / 1000
     pub.db = pub.act(action="create", name="renewal")["database"]["id"]
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Grant renewal proof ")
@@ -119,11 +119,14 @@ def prove(pub, member, proposals, period_ms):
     time.sleep(max(0.0, granted["until_ms"] / 1000 + 2 - time.time()))
     write(pub, "after-renewal", "renewed")
     converge((member,), "after-renewal", "renewed", pub.key, pub.key)
-    proposals["after-renewal"] = (member, member.propose("create", "m1", {"id": "m1", "note": "m1"},
-                                                         {"type": "absent"}))
-    settle({"after-renewal": proposals["after-renewal"]}, {"after-renewal": "published"})
+    # write = direct on the member's own stream (Tom, 2026-12-03, lastdb #2186).
+    mid = str(uuid.uuid4())
+    status, reply = member.write("create", "m1", {"id": "m1", "note": "m1"}, {"type": "absent"}, mid)
+    require(status == 200 and reply.get("status") == "applied" and reply.get("written") == 1,
+            f"member write create m1: HTTP {status} {reply!r}")
+    converge((pub, member), "m1", "m1", member.key, member.key)
     OUTCOMES["renewal_ends"] = ends
-    print(f"2. renewed {len(ends) - 1} times; after the first grant end the member still reads and proposes",
+    print(f"2. renewed {len(ends) - 1} times; after the first grant end the member still reads and writes",
           flush=True)
 
     write_end = member_grant(pub, member.key)["until_ms"]
@@ -170,7 +173,7 @@ def main():
     try:
         for node in nodes:
             node.start()
-        prove(*nodes, proposals, args.period_ms)
+        prove(*nodes, args.period_ms)
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)
