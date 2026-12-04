@@ -16,12 +16,10 @@ import argparse
 import json
 import subprocess
 import sys
-from datetime import timedelta
-
 from node_list_read import node_index, pinned_keys, read_verified
 from node_list_release import REPOS, build_entry, find_release
 from node_list_rules import (CHANNELS, MAX_RELEASES, NIGHTLY_VERSION, STABLE_VERSION, TARGETS,
-                             ListError, fmt, now_utc, parse_time)
+                             ListError, desired_rollout_percent, fmt, now_utc, parse_time)
 from node_list_write import commit, load_current
 
 ENVS = ("prod", "dev")
@@ -70,10 +68,7 @@ def cmd_advance(args):
         moved = []
         for entry in releases:
             percent = entry["rollout"]["percent"]
-            if entry["status"] != "active" or percent >= 100:
-                continue
-            age = moment - parse_time(entry["rollout"]["started_at"])
-            wanted = 100 if age >= timedelta(hours=48) else 50 if age >= timedelta(hours=24) else percent
+            wanted = desired_rollout_percent(entry, moment)
             if wanted > percent:
                 entry["rollout"]["percent"] = wanted
                 moved.append(f"{entry['version']} {percent}->{wanted}")
