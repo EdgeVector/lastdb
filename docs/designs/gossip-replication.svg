@@ -40,7 +40,7 @@
     <text x="905" y="310" font-size="16" fill="#666666">verify + apply</text>
     <text x="368" y="261" font-size="14">2. HAVE_LOG</text>
     <text x="728" y="261" font-size="14">2. HAVE_LOG</text>
-    <text x="570" y="359" text-anchor="start" font-size="15" fill="#666666">bounded peer mesh</text>
+    <text x="570" y="359" text-anchor="start" font-size="15" fill="#666666">direct cloud I/O</text>
   </g>
   <rect x="315" y="397" width="470" height="25" fill="#ffffff"/>
   <text x="550" y="415" fill="#000000" text-anchor="middle" font-size="17">1. upload to R2, finalize + publish</text>
@@ -57,7 +57,7 @@
     <ellipse cx="785" cy="524" rx="135" ry="14" fill="#ffffff"/>
   </g>
   <g fill="#ffffff">
-    <rect x="190" y="544" width="290" height="60"/>
+    <rect x="190" y="544" width="290" height="65"/>
     <rect x="660" y="544" width="250" height="60"/>
   </g>
   <g text-anchor="middle" fill="#000000">
