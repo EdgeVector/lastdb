@@ -21,8 +21,6 @@ use super::reply::{render_typed, HostError};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
-static DECLARE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 struct Proposal {
     namespace: String,
     local_schema_id: String,
@@ -69,6 +67,19 @@ fn normalize_proposal(
     })
 }
 
+/// Resolve the calling app id for cross-namespace enforcement.
+/// On `apps.sock`, `active_app()` is authoritative. On `folddb.sock`, callers
+/// such as `lastdb app install` pass `X-LastDB-App` to attribute the installing app.
+fn calling_app_id(req: &UdsRequest) -> Option<String> {
+    if let Some(app) = active_app() {
+        return Some(app.app.clone());
+    }
+    req.header(lastdb_api::limits::headers::X_LASTDB_APP)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
 pub(in crate::exec) async fn execute_apps_declare_schema_route(
     req: &UdsRequest,
     ctx: &AccessContext,
@@ -108,18 +119,20 @@ pub(in crate::exec) async fn execute_apps_declare_schema_route(
         let SchemaSyncIntent::CatalogSync = b.intent;
         let d = normalize_proposal("app_id", &b.app_id, b.schema, b.retention)
             .map_err(|e| HostError::new(400, e))?;
-        if let Some(app) =
-            active_app().filter(|app| app.app != d.namespace && d.retention.is_some())
+        let caller = calling_app_id(req);
+        if let Some(app) = caller
+            .as_deref()
+            .filter(|app| *app != d.namespace && d.retention.is_some())
         {
             return Err(HostError::new(
                 403,
                 format!(
-                    "app '{}' may not configure retention on namespace '{}'",
-                    app.app, d.namespace
+                    "app '{app}' may not configure retention on namespace '{}'",
+                    d.namespace
                 ),
             ));
         }
-        dispatch_declare(host, &d, &ctx.user_id).await
+        dispatch_declare(host, &d, caller.as_deref(), &ctx.user_id).await
     }
     .await;
     render_typed(res, ctx)
@@ -128,14 +141,17 @@ pub(in crate::exec) async fn execute_apps_declare_schema_route(
 async fn dispatch_declare(
     host: &Host,
     d: &Proposal,
+    caller: Option<&str>,
     user_hash: &str,
 ) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
     fold_db::schema::require_logical_layout(&d.catalog_schema.schema_type)
         .map_err(|e| HostError::new(400, e.to_string()))?;
     let conflict = |e| HostError::new(409, e);
     let layout = validate_manifest_retention(d.retention, &d.catalog_schema).map_err(conflict)?;
-    let _guard = DECLARE_LOCK.lock().await;
-    Box::pin(declare_locked(host, d, layout, user_hash)).await
+    let records = host.records()?;
+    let mgr = records.schema_manager();
+    let _guard = mgr.lock_schema_writes().await;
+    Box::pin(declare_locked(host, d, caller, layout, user_hash)).await
 }
 
 struct LoadedSchema {
@@ -147,11 +163,12 @@ struct LoadedSchema {
 async fn declare_locked(
     host: &Host,
     d: &Proposal,
+    caller: Option<&str>,
     layout: Option<ManifestRetentionLayout>,
     user_hash: &str,
 ) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
     let conflict = |e| HostError::new(409, e);
-    let loaded = load_owned(host, d, layout.as_ref()).await?;
+    let loaded = load_owned(host, d, caller, layout.as_ref()).await?;
     let def_id = crate::log_sync::schema_id(&loaded.schema).map_err(conflict)?;
     let retention = finish_retention(
         host,
@@ -191,21 +208,20 @@ async fn declare_locked(
 async fn load_owned(
     host: &Host,
     d: &Proposal,
+    caller: Option<&str>,
     layout: Option<&ManifestRetentionLayout>,
 ) -> Result<LoadedSchema, HostError> {
-    let outcome = {
-        let caller = active_app();
-        let scope = caller
-            .as_deref()
-            .filter(|app| app.app != d.namespace)
-            .map_or(CallerScope::OwnerOrNamespace, |app| {
-                CallerScope::CrossNamespace {
-                    caller: app.app.as_str(),
+    let outcome =
+        {
+            let scope = caller.filter(|app| *app != d.namespace).map_or(
+                CallerScope::OwnerOrNamespace,
+                |app| CallerScope::CrossNamespace {
+                    caller: app,
                     namespace: d.namespace.as_str(),
-                }
-            });
-        reconcile(host, &d.local_schema_id, &d.catalog_schema, &scope)?
-    };
+                },
+            );
+            reconcile(host, &d.local_schema_id, &d.catalog_schema, &scope)?
+        };
     let runtime = outcome.schema().name.as_str();
     let checked = match layout {
         Some(lay) => Some(
@@ -233,6 +249,7 @@ async fn load_owned(
         .load_schema_internal(schema.clone())
         .await
         .map_err(|e| HostError::new(409, e.to_string()))?;
+    crate::log_sync::wake_loop(&host.active_database_id());
     Ok(LoadedSchema {
         schema,
         reused: false,

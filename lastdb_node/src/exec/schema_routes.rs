@@ -27,6 +27,12 @@ fn annotate<T: Serialize>(schemas: impl IntoIterator<Item = T>) -> Option<Vec<Va
         .collect()
 }
 
+fn note_schema_read(host: &Host) {
+    if host.note_active_read() {
+        crate::log_sync::wake_for_read();
+    }
+}
+
 pub(in crate::exec) fn list_schemas(
     req: &UdsRequest,
     ctx: &AccessContext,
@@ -40,6 +46,7 @@ pub(in crate::exec) fn list_schemas(
         Ok(records) => records.schema_manager(),
         Err(unavailable) => return render(Err(unavailable.into()), ctx),
     };
+    note_schema_read(host);
     let rows = if full {
         mgr.get_schemas_with_states()
             .ok()
@@ -102,6 +109,7 @@ fn attach_wire(target: &str, host: &Host, mut rows: Vec<Value>) -> Option<Vec<Va
 
 fn get_schema_value(host: &Host, name: &str) -> Result<Value, HostError> {
     let mgr = host.records()?.schema_manager();
+    note_schema_read(host);
     let nf = || HostError::new(404, format!("Schema not found: {name}"));
     let c = resolve_schema_name(host, name)?.ok_or_else(nf)?;
     let s = mgr
@@ -149,7 +157,9 @@ pub(in crate::exec) async fn drop_schema(
                 "pass exactly one of schema or owner_app",
             ));
         }
-        let mgr = host.records()?.schema_manager();
+        let records = host.records()?;
+        let mgr = records.schema_manager();
+        let _write_guard = mgr.lock_schema_writes().await;
         let drop_err = |e| HostError::internal(format!("schema drop failed: {e}"));
         if !app.is_empty() {
             let names = mgr
@@ -162,6 +172,9 @@ pub(in crate::exec) async fn drop_schema(
                 }
             }
             dropped.sort();
+            if !dropped.is_empty() {
+                crate::log_sync::wake_loop(&host.active_database_id());
+            }
             if b.must_exist && dropped.is_empty() {
                 return Err(HostError::new(
                     404,
@@ -186,6 +199,9 @@ pub(in crate::exec) async fn drop_schema(
             }
             None => (schema.to_string(), false),
         };
+        if existed {
+            crate::log_sync::wake_loop(&host.active_database_id());
+        }
         if b.must_exist && !existed {
             return Err(HostError::new(
                 404,

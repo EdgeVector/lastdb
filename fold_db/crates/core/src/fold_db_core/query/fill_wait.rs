@@ -30,6 +30,15 @@ pub const FILL_WAIT: Duration = Duration::from_secs(10);
 pub const FILLING: &str =
     "alternate key filling; LastDB is computing this key from the records, read again";
 
+/// True when `msg` is one of the exact alternate-entry/primary-record mismatch
+/// errors that a read view pinned during a concurrent key fill can observe.
+#[must_use]
+pub fn is_stale_alternate_view_error(msg: &str) -> bool {
+    msg.contains("alternate page is missing a primary record")
+        || msg.contains("alternate entry does not match its primary record")
+        || msg.contains("alternate count found an entry without its current primary record")
+}
+
 impl QueryExecutor {
     /// The number that moves when a fill of this store begins or ends.
     #[must_use]
@@ -42,8 +51,18 @@ impl QueryExecutor {
     /// whose view was taken after that, with the number unchanged at its end,
     /// saw every entry of the key.
     pub async fn await_key_fill(&self, query: &Query) -> Result<u64, SchemaError> {
+        self.await_key_fill_until(query, Instant::now() + FILL_WAIT)
+            .await
+    }
+
+    /// Wait until `query`'s alternate key is ready, bounded by a shared `deadline`
+    /// so retries never stack waits past [`FILL_WAIT`].
+    pub async fn await_key_fill_until(
+        &self,
+        query: &Query,
+        deadline: Instant,
+    ) -> Result<u64, SchemaError> {
         let fills = self.db_ops.records().key_fills();
-        let started = Instant::now();
         loop {
             let epoch = fills.epoch();
             let Some(name) = query.key_name.as_deref() else {
@@ -56,7 +75,7 @@ impl QueryExecutor {
             if id.is_none_or(|id| fills.state(&id).is_none()) {
                 return Ok(epoch);
             }
-            let left = FILL_WAIT.saturating_sub(started.elapsed());
+            let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() || !fills.changed(epoch, left).await {
                 return Err(SchemaError::Blocked(FILLING.into()));
             }

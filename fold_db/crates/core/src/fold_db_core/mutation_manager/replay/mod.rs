@@ -327,7 +327,7 @@ impl MutationManager {
             }
             cursor = next;
         }
-        Ok(())
+        saved_fields::reconcile_saved_replay_floor(self, schema_name, floor).await
     }
 
     /// True when `schema` is absent because a schema drop is its current winning state.

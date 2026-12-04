@@ -106,18 +106,58 @@ fn place_at(
     Ok(())
 }
 
+fn is_active_mark(mark: &schema_types::field_keys::FieldKey) -> bool {
+    !matches!(
+        (&mark.alternate_key, mark.sorted),
+        (
+            Some(schema_types::field_keys::AlternateKeyMark::Flag(false)) | None,
+            None
+        )
+    )
+}
+
 /// A field marked as an alternate key or as sorted is not part of the
 /// definition id. So a schema the node holds at the right id is posted again
 /// when its marks differ from the manifest's, and only then. A node that
 /// reports no marks is left as it is.
 fn marks_differ(schema: &DeclarativeSchemaDefinition, held: Option<&Value>) -> bool {
-    let wanted = serde_json::to_value(&schema.field_keys).unwrap_or(Value::Null);
+    let active: BTreeMap<&String, &schema_types::field_keys::FieldKey> = schema
+        .field_keys
+        .iter()
+        .filter(|(_, mark)| is_active_mark(mark))
+        .collect();
+    let wanted = serde_json::to_value(active).unwrap_or(Value::Null);
     held.is_some_and(|held| !held.is_null() && *held != wanted)
 }
 
-/// The manifest entry of a schema the node holds at the signed id, when its marks differ.
-/// Only the owning app (`namespace == app_id`) may modify marks or retention of an
-/// already-installed schema.
+/// For a cross-namespace manifest whose schema definition id matches the node's
+/// installed superset, only re-post when the manifest adds a missing active mark
+/// or differs on a mark it actually declares — never just because the installed
+/// superset holds additional marks from the namespace owner.
+fn cross_namespace_marks_need_post(
+    schema: &DeclarativeSchemaDefinition,
+    held: Option<&Value>,
+) -> bool {
+    let Some(held_map) = held.and_then(Value::as_object) else {
+        return false;
+    };
+    for (field, mark) in &schema.field_keys {
+        if mark.alternate_key.is_none() && mark.sorted.is_none() {
+            continue;
+        }
+        let wanted = serde_json::to_value(mark).unwrap_or(Value::Null);
+        let differs = held_map
+            .get(field)
+            .map_or_else(|| is_active_mark(mark), |existing| *existing != wanted);
+        if differs {
+            return true;
+        }
+    }
+    false
+}
+
+/// The manifest entry of a schema the node holds at the signed id, when its marks
+/// need to be reconciled (or when a cross-namespace manifest illegally sets retention).
 fn remarked(
     loaded: &mut Option<manifest::Catalog>,
     source: &Path,
@@ -126,12 +166,15 @@ fn remarked(
     signed_id: &str,
     marks: &BTreeMap<String, Value>,
 ) -> Option<Pending> {
-    if name.split_once('/').map(|(ns, _)| ns) != Some(app_id) {
-        return None;
-    }
+    let is_own = name.split_once('/').map(|(ns, _)| ns) == Some(app_id);
     let catalog = cached_manifest(loaded, source, app_id).ok()?;
     let item = catalog.definition(name, signed_id).ok()?;
-    marks_differ(&item.schema, marks.get(name)).then_some(Pending {
+    let needs_post = if is_own {
+        marks_differ(&item.schema, marks.get(name))
+    } else {
+        item.retention.is_some() || cross_namespace_marks_need_post(&item.schema, marks.get(name))
+    };
+    needs_post.then_some(Pending {
         schema: item.schema,
         retention: item.retention,
     })
@@ -310,7 +353,7 @@ fn post_one(socket: &Path, app_id: &str, prefix: &str, item: Pending) -> Result<
     } else {
         format!("{prefix}/apps/declare-schema")
     };
-    let raw = crate::uds_client::post_json_admin(socket, &path, &body)
+    let raw = crate::uds_client::post_json_admin_as(socket, &path, &body, Some(app_id))
         .map_err(|error| refused(&name, &error))?;
     accept_declare(&name, &raw)?;
     // One line per schema this install placed, on stderr so the JSON on

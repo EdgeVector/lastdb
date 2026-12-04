@@ -13,7 +13,9 @@ use std::sync::{Arc, RwLock};
 pub use crate::access::manifest_retention::{
     self, ManifestRetention, ManifestRetentionPlan, ManifestRetentionStatus,
 };
-pub use crate::db_operations::schema_store::require_compatible_schema_update;
+pub use crate::db_operations::schema_store::{
+    require_compatible_schema_update, superset as schema_superset,
+};
 pub use crate::schema::types::catalog_types::{
     RetentionSource, SchemaListEntry, SchemaRetentionPolicy, SchemaState, SchemaWithState,
 };
@@ -35,6 +37,9 @@ struct CachedSchema {
 pub struct SchemaCore {
     catalog: Arc<RwLock<Arc<SchemaCatalog>>>,
     db_ops: Arc<crate::db_operations::DbOperations>,
+    /// Outer per-store lock serializing local declarations, seeds, drops, and
+    /// remote schema replay so reconcile+load cannot race a drop or replay.
+    schema_writes: tokio::sync::Mutex<()>,
     drops: tokio::sync::Mutex<()>,
 }
 
@@ -50,8 +55,14 @@ impl SchemaCore {
         Ok(Self {
             catalog: Arc::new(RwLock::new(Arc::new(SchemaCatalog { schemas, states }))),
             db_ops,
+            schema_writes: tokio::sync::Mutex::new(()),
             drops: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// Serialize schema declarations, seeds, drops, and remote schema replay on this store.
+    pub async fn lock_schema_writes(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.schema_writes.lock().await
     }
 
     fn snapshot(&self) -> Result<Arc<SchemaCatalog>, SchemaError> {

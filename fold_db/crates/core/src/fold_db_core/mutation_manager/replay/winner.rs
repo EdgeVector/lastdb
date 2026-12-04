@@ -6,11 +6,34 @@ use crate::schema::types::{KeyValue, Mutation, MutationType};
 use crate::schema::SchemaError;
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{
-    ReplayStamp, ReplayTarget, DELETE_SLOT, FILE_SLOT, INLINE_SLOT,
+    ReplayStamp, ReplayTarget, SchemaReplayFieldWinners, DELETE_SLOT, FILE_SLOT, INLINE_SLOT,
 };
 use std::sync::Arc;
 
 impl MutationManager {
+    /// Per-field replay winners for `schema` in the current replay scope.
+    pub async fn replay_schema_field_winners(
+        &self,
+        schema: &str,
+    ) -> Result<SchemaReplayFieldWinners, SchemaError> {
+        self.db_ops
+            .metadata()
+            .replay_schema_field_winners(schema)
+            .await
+    }
+
+    /// Stage updated per-field replay winners for `schema` in the current replay scope.
+    pub async fn stage_replay_schema_field_winners(
+        &self,
+        schema: &str,
+        winners: &SchemaReplayFieldWinners,
+    ) -> Result<(), SchemaError> {
+        self.db_ops
+            .metadata()
+            .stage_replay_schema_field_winners(schema, winners)
+            .await
+    }
+
     /// The stamp of the newest write of the fields of the record at `key` in `schema`,
     /// or `None` when no captured or applied write has one. `key` is the primary key: the
     /// hash, and the range in a range schema. An unknown or blocked schema has none.

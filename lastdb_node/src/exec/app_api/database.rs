@@ -31,7 +31,7 @@ pub(super) async fn run_in<T>(
     future: impl Future<Output = Result<T, HostError>>,
 ) -> Result<T, HostError> {
     let target = target(selector, host)?;
-    host.with_records(target.store, future).await
+    host.with_database(target.id, target.store, future).await
 }
 
 /// Serve a local read and let an idle database refresh from its relay in the background.
@@ -44,7 +44,8 @@ pub(super) async fn run_read<T>(
     if database.note_read() {
         crate::log_sync::wake_for_read();
     }
-    host.with_records(Arc::clone(&database.store), future).await
+    host.with_database(database.id.clone(), Arc::clone(&database.store), future)
+        .await
 }
 
 /// The database `selector` names, by id or by name, or the default one when it names none:

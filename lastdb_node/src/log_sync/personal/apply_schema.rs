@@ -7,7 +7,9 @@
 //! to the newest stamp and replace the losing schema's rows idempotently so no
 //! conflict can stall the stream checkpoint.
 
-use fold_db::fold_db_core::mutation_manager::{ReplayStamp, ReplayStreamHead};
+use fold_db::fold_db_core::mutation_manager::{
+    ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
+};
 use fold_db::schema::types::{Schema, SchemaError};
 use fold_db::schema::SchemaCore;
 use mutation_log::EntryHeader;
@@ -20,7 +22,11 @@ use super::Ctx;
 enum SchemaPlan {
     NoOp,
     FenceLoser(ReplayStamp),
-    Load { fence_drop: bool },
+    Load {
+        schema: Box<Schema>,
+        field_winners: SchemaReplayFieldWinners,
+        fence_drop: bool,
+    },
     ReplaceIncompatible,
 }
 
@@ -31,9 +37,9 @@ pub(super) async fn remote_schema(
     header: &EntryHeader,
     schema: SchemaChange,
 ) -> Result<ApplyOutcome, String> {
-    ctx.store
-        .schema_manager()
-        .ensure_unblocked(&schema.name)
+    let mgr = ctx.store.schema_manager();
+    let _write_guard = mgr.lock_schema_writes().await;
+    mgr.ensure_unblocked(&schema.name)
         .await
         .map_err(|error| failed("a schema of another device could not be applied", &error))?;
     if let Some(definition) = schema.definition {
@@ -174,25 +180,37 @@ async fn classify_in_scope(
     }
     let existing = ctx.store.schema_manager().get_schema_metadata(name)?;
     if let Some(stored) = existing {
-        if let Some(winner) = held.filter(beats_entry) {
-            let compatible = SchemaCore::is_compatible_update(definition, &stored)?;
-            return Ok(if compatible {
-                SchemaPlan::NoOp
-            } else {
-                SchemaPlan::FenceLoser(winner)
-            });
+        let stored_fields = manager.replay_schema_field_winners(name).await?;
+        let stored_winner = held.as_ref().filter(|bound| beats_entry(bound)).cloned();
+        let stored_wins = stored_winner.is_some();
+        if let Some((merged, field_winners)) = SchemaCore::merge_replay_update(
+            &stored,
+            definition,
+            held.as_ref(),
+            &stored_fields,
+            stamp,
+        )? {
+            return Ok(
+                if stored_wins && merged == stored && field_winners == stored_fields {
+                    SchemaPlan::NoOp
+                } else {
+                    SchemaPlan::Load {
+                        schema: Box::new(merged),
+                        field_winners,
+                        fence_drop: false,
+                    }
+                },
+            );
         }
-        let compatible = SchemaCore::is_compatible_update(&stored, definition)?;
-        return Ok(if compatible {
-            SchemaPlan::Load { fence_drop: false }
-        } else {
-            SchemaPlan::ReplaceIncompatible
-        });
+        return Ok(stored_winner.map_or(SchemaPlan::ReplaceIncompatible, SchemaPlan::FenceLoser));
     }
     if held.as_ref().is_some_and(beats_entry) {
         return Ok(SchemaPlan::NoOp);
     }
+    let field_winners = SchemaCore::replay_field_winners_for(definition, stamp);
     Ok(SchemaPlan::Load {
+        schema: Box::new(definition.clone()),
+        field_winners,
         fence_drop: replaced_here || drop_held.is_some(),
     })
 }
@@ -225,12 +243,19 @@ async fn commit_put(
             manager.accept_replay_drop_schema(name, &winner).await?;
             Ok(())
         }
-        SchemaPlan::Load { fence_drop } => {
+        SchemaPlan::Load {
+            schema,
+            field_winners,
+            fence_drop,
+        } => {
             ctx.store
                 .schema_manager()
-                .load_schema_internal(definition)
+                .load_schema_internal(*schema)
                 .await?;
             manager.accept_replay_schema(name, stamp).await?;
+            manager
+                .stage_replay_schema_field_winners(name, &field_winners)
+                .await?;
             if fence_drop {
                 manager.accept_replay_drop_schema(name, stamp).await?;
             }
