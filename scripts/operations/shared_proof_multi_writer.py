@@ -263,7 +263,7 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
     converge((owner, a, b, reader, restored), "after-deferred-bad-sig",
              "honest B after deferred bad sig", b.key, b.key)
     cli(owner, "backup", "reclaim", "--database", owner.db, "--wait")
-    status_doc = owner.node.call("/api/status")
+    status_doc = owner.node.call("/api/status")[0]["status"]
     db_sync = (status_doc.get("cloud_sync") or {}).get("databases", {}).get(owner.db, {})
     require(not db_sync.get("last_turn_error"), f"owner sync turn errored after reclaim: {db_sync!r}")
     print("A deferred MissingSchema seq=1 + bad-sig seq=2 member stream did not block Owner sync or reclaim.",
