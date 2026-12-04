@@ -123,8 +123,7 @@ impl<'a> Scope<'a> {
         let mut reason = None;
         if registry::IndexLocation::has_explicit_source(self.source.index.as_deref()) {
             if let Some(receipt) = receipt {
-                let source = self.source;
-                reason = self.include(source.index.as_deref(), &receipt.channel, false)?;
+                reason = self.include(Some(&receipt.index), &receipt.channel, false)?;
             }
         } else if let Some(receipt) = receipt {
             let retired = receipt.index.trim().starts_with("lastsecrets://");
