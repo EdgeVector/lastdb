@@ -192,7 +192,8 @@ def prove_owner_socket_cross_namespace_attribution(node, sock, database):
         "fields": {"a": {"type": "String"}, "c": {"type": "String", "alternate_key": True}},
     }
     status, raw = owner_post_as(node.socket, APP_B, path, {"app_id": APP_A, "schema": edit_c})
-    require(status == 403 and f"app '{APP_B}' may not modify existing field_key 'c'" in raw,
+    text = raw.decode()
+    require(status == 403 and f"app '{APP_B}' may not modify existing field_key 'c'" in text,
             f"owner-socket cross-namespace key edit was not refused with 403: {status} {raw!r}")
 
 
