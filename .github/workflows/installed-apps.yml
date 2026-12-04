@@ -103,6 +103,7 @@ jobs:
           path: |
             ${{ runner.temp }}/installed-apps/installed-apps.json
             ${{ runner.temp }}/installed-apps/*.log
+            ${{ runner.temp }}/installed-apps/schema-metadata-*
           retention-days: 7
           if-no-files-found: warn
 

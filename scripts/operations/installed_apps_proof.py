@@ -36,6 +36,7 @@ import installed_apps_generic as generic  # noqa: E402
 import installed_apps_publisher as publisher  # noqa: E402
 import installed_apps_policy as policy  # noqa: E402
 import installed_apps_report as reporting  # noqa: E402
+import installed_schema_metadata_capture as metadata_capture  # noqa: E402
 
 RECEIPT = "lastdb-app-install.json"
 # Installed with --inactive: the registry runs no probe and no post_install step.
@@ -57,8 +58,9 @@ TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_PAT", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 class Home:
     """The generated OS home, apps root and command environment beside one node."""
 
-    def __init__(self, node, cli, output):
+    def __init__(self, node, cli, output, *, revision, version_marker):
         self.node, self.cli, self.output = node, cli, output
+        self.revision, self.version_marker = revision, version_marker
         self.os_home, self.apps = node.root / "os-home", node.root / "apps"
         self.links = self.os_home / ".local" / "bin"
         self.links.mkdir(parents=True, mode=0o700)
@@ -244,6 +246,11 @@ def exercise(home, app, row):
                 exercise_brain_binding(home)
         except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
             row["failures"].append(["brain on a named database", home.scrub(str(error))[:600]])
+    if app in ("brain", "lastsecrets"):
+        try:
+            metadata_capture.capture(home, app)
+        except (RuntimeError, ValueError, KeyError, OSError) as error:
+            row["failures"].append(["schema metadata capture", home.scrub(str(error))[:600]])
     row["covered"] = bool(found["checks"] or done) or not manifest.get("schemas")
 
 
@@ -284,6 +291,7 @@ def exercise_brain_binding(home):
     if (personal, shared) != ("personal proof", "named database proof"):
         raise RuntimeError("the same Brain slug was not isolated by the launcher")
     print("Brain: the installed app kept the same slug separate across two database launches", flush=True)
+    metadata_capture.capture(home, "brain", database=database)
 
 
 def probes(home, rows):
@@ -366,7 +374,8 @@ def main():
         node.version_marker = args.version
     # `lastdb app` finds the node at <home>/folddb.sock, and the app socket beside it.
     node.socket = node.home / "folddb.sock"
-    home = Home(node, args.cli.resolve(strict=True), output)
+    home = Home(node, args.cli.resolve(strict=True), output,
+                revision=args.revision, version_marker=node.version_marker)
     try:
         node.start()
         failures = run(home, args.channel, baseline)

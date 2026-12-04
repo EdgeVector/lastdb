@@ -96,12 +96,12 @@ pub(super) fn app_paths() -> Map<String, Value> {
         routes::V1_X_DATABASES.to_owned(),
         post_op(OpSpec {
             operation_id: "databases",
-            summary: "List and create databases, place a schema, and use a whole-database share. This extension has no version.",
+            summary: "Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version.",
             parameters: vec![idempotency_key_param(
                 "Optional retry key (1 to 128 visible ASCII bytes) forwarded on action=create to derive a deterministic database id and birth.",
             )],
             req_schema: "DatabasesRequest",
-            ok_description: "The owner route's success JSON for the action.",
+            ok_description: "The action's success JSON. Without the databases extension, schemas and identity aggregates contain only schemas allowed by the app's read grant.",
             ok_schema: "DatabasesReply",
             extra_success: None,
         }),

@@ -1,6 +1,7 @@
 """The databases extension on the app socket of a fresh generated home.
 
-An app that did not declare databases is refused. An app that did lists and
+Database administration is refused without its extension; read-granted schema
+metadata is captured separately. An app that declared the extension lists and
 creates a database, places schemas, reads the schema list, and calls the
 signed-log grant actions (grant, grants, heads, relays,
 bootstrap_relay) on a home with no cloud account. A following /v1/write and /v1/read round-trips one record of a schema the
@@ -53,8 +54,8 @@ NAME = "dbext"
 NOTE = "kept"
 FOREIGN_NOTE = "kept-social"
 CHAIN_ACTIONS = ("grant", "remove_member", "grants", "heads", "relays", "bootstrap_relay")
-ACTIONS = (
-    "list", "create", "accept", "schemas", "declare_schema", *CHAIN_ACTIONS,
+ADMIN_ACTIONS = (
+    "list", "create", "accept", "declare_schema", *CHAIN_ACTIONS,
     "invite", "share_link", "write_status",
 )
 NO_ACCOUNT = "this node has no cloud account"
@@ -91,8 +92,12 @@ def register(node, extensions):
 
 def without_extension(sock):
     message = f"the app {APP} did not declare the extension databases"
-    for action in ACTIONS:
+    for action in ADMIN_ACTIONS:
         refused(sock, {"action": action}, 403, "permission_denied", message)
+    status, metadata = app_post(sock, {"action": "schemas"})
+    print("Read-granted schema metadata (manual review): " + json.dumps({
+        "http_status": status, "response": metadata,
+    }, sort_keys=True), flush=True)
 
 
 def create_database(node, sock):
