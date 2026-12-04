@@ -36,11 +36,8 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
             "pending_cents": parsed.pending_cents,
             "cleared_cents": parsed.cleared_cents,
             "credited_cents": parsed.credited_cents,
-            "paid_out_cents": parsed.paid_out_cents,
             "clawed_back_cents": parsed.clawed_back_cents,
             "clearing_hold_days": parsed.clearing_hold_days,
-            "cash_payout_threshold_cents": parsed.cash_payout_threshold_cents,
-            "cash_payout_enabled": parsed.cash_payout_enabled,
         }));
         return Ok(());
     }
@@ -66,10 +63,6 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
         "Credited to bill: {}",
         format_usd_cents(parsed.credited_cents)
     );
-    println!(
-        "Paid out (cash):  {}",
-        format_usd_cents(parsed.paid_out_cents)
-    );
     if parsed.clawed_back_cents > 0 {
         println!(
             "Clawed back:      {}",
@@ -79,12 +72,6 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
     if parsed.cleared_cents >= 100 {
         println!(
             "Tip: run 'lastdb app earnings credit' to apply cleared earnings toward your ExeMem subscription."
-        );
-    }
-    if !parsed.cash_payout_enabled {
-        println!(
-            "Cash payouts ({}+ threshold): coming after legal/CPA sign-off.",
-            format_usd_cents(parsed.cash_payout_threshold_cents)
         );
     }
     Ok(())
