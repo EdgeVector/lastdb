@@ -16,7 +16,7 @@ exclude = ["target/", ".git/"]
 crc32fast = "1.5"
 disk_format = { workspace = true }
 serde.workspace = true
-aes-gcm = { version = "0.10", features = ["zeroize"] }
+aes-gcm = { version = "0.11", features = ["zeroize"] }
 hkdf = "0.12"
 sha2 = { workspace = true }
 rustix = { version = "1", features = ["fs", "process"] }
