@@ -1,16 +1,18 @@
 //! Alternate-key count and paged query execution on [`QueryExecutor`].
 
-use super::fill_wait::FILLING;
+use super::fill_wait::{is_stale_alternate_view_error, FILLING, FILL_WAIT};
 use super::{AlternateKeyPage, AlternatePage, QueryExecutor, Record};
 use crate::alternate_keys::{self, AlternateEntry};
 use crate::schema::types::field::HashRangeFilter;
 use crate::schema::types::operations::SortOrder;
 use crate::schema::types::{KeyValue, Query, QueryCursor, Schema, SchemaError};
+use crate::storage::disk_pack::PackReadScope;
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::record_value::StoredRecord;
 use schema_types::typed_key::ComputedKey;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// Read views one page or count tries. A try whose view was taken while a
 /// fill of an alternate key began or ended is taken again (`fill_wait`), and
@@ -19,10 +21,25 @@ const READ_TRIES: usize = 3;
 
 impl QueryExecutor {
     /// Count in a new read view each try (see [`READ_TRIES`]).
+    /// When an outer read scope is already active, runs once in that scope so
+    /// the outer caller can observe any epoch change and open a fresh view.
     pub async fn count_alternate_rows(&self, query: &Query) -> Result<usize, SchemaError> {
+        if PackReadScope::is_active(&self.db_ops.native_runtime()) {
+            return self.count_alternate_once(query).await;
+        }
+        let deadline = Instant::now() + FILL_WAIT;
         for _ in 0..READ_TRIES {
-            let epoch = self.await_key_fill(query).await?;
-            let count = self.in_read_scope(self.count_alternate_once(query)).await?;
+            let epoch = self.await_key_fill_until(query, deadline).await?;
+            let count = match self.in_read_scope(self.count_alternate_once(query)).await {
+                Ok(count) => count,
+                Err(err)
+                    if self.fill_epoch() != epoch
+                        && is_stale_alternate_view_error(&err.to_string()) =>
+                {
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
             if self.fill_epoch() == epoch {
                 return Ok(count);
             }
@@ -105,16 +122,32 @@ impl QueryExecutor {
     }
 
     /// One page, taken in a new read view each try (see [`READ_TRIES`]).
+    /// When an outer read scope is already active (such as `execute_in_view`),
+    /// reads once without looping on the pinned view so the outer scope can
+    /// detect an epoch change and capture a fresh view.
     async fn alternate_entries(
         &self,
         query: Query,
         limit: usize,
         cursor: Option<QueryCursor>,
     ) -> Result<CheckedEntries, SchemaError> {
+        if PackReadScope::is_active(&self.db_ops.native_runtime()) {
+            return self.read_alternate_entries(query, limit, cursor).await;
+        }
+        let deadline = Instant::now() + FILL_WAIT;
         for _ in 0..READ_TRIES {
-            let epoch = self.await_key_fill(&query).await?;
+            let epoch = self.await_key_fill_until(&query, deadline).await?;
             let read = self.read_alternate_entries(query.clone(), limit, cursor.clone());
-            let checked = self.in_read_scope(read).await?;
+            let checked = match self.in_read_scope(read).await {
+                Ok(checked) => checked,
+                Err(err)
+                    if self.fill_epoch() != epoch
+                        && is_stale_alternate_view_error(&err.to_string()) =>
+                {
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
             if self.fill_epoch() == epoch {
                 return Ok(checked);
             }

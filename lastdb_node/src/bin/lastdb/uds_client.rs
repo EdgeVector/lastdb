@@ -77,12 +77,32 @@ pub(crate) fn build_post_request(path: &str, extra_headers: &str, body: &[u8]) -
 }
 
 pub(crate) fn post_json_admin(socket: &Path, path: &str, body: &Value) -> Result<String, String> {
-    post_json_with_id(
+    post_json_admin_as(socket, path, body, None)
+}
+
+pub(crate) fn post_json_admin_as(
+    socket: &Path,
+    path: &str,
+    body: &Value,
+    app_id: Option<&str>,
+) -> Result<String, String> {
+    let body = serde_json::to_vec(body).map_err(|e| format!("failed to encode JSON: {e}"))?;
+    let extra = match app_id {
+        Some(app) => {
+            if app.contains(['\r', '\n']) {
+                return Err("invalid app id".into());
+            }
+            format!(
+                "{}: {app}\r\nContent-Type: application/json\r\n",
+                lastdb_api::limits::headers::X_LASTDB_APP
+            )
+        }
+        None => "Content-Type: application/json\r\n".to_owned(),
+    };
+    request_with_timeout(
         socket,
-        path,
-        body,
+        &build_post_request(path, &extra, &body),
         lastdb_node::lastdb_uds::admin_handler_timeout(),
-        None,
     )
 }
 

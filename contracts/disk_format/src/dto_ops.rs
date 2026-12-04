@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 /// Clean-shutdown durability receipt written at `<home>/.shutdown_flush_ready`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ShutdownFlushReceipt {
     pub version: u32,
     pub pid: u32,

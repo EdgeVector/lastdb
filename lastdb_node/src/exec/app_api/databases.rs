@@ -131,7 +131,7 @@ fn build(
         "create" => create_request(body, req),
         "accept" => accept_request(body),
         "schemas" => schemas_request(body, host),
-        "declare_schema" => declare_request(body, host),
+        "declare_schema" => declare_request(body, req, host),
         "share_link" => share_link_request(body, host),
         "write_status" => write_status_request(body, host),
         _ => Err(bad(format!("unknown action {action}"))),
@@ -182,7 +182,11 @@ fn schemas_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
     Ok(OwnerCall::empty("GET", schemas_target(&id, body)?))
 }
 
-fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, HostError> {
+fn declare_request(
+    body: &Map<String, Value>,
+    req: &UdsRequest,
+    host: &Host,
+) -> Result<OwnerCall, HostError> {
     allow(
         body,
         &["database", "schema", "intent", "retention", "app_id"],
@@ -195,15 +199,19 @@ fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
     // sparse keys, refusing conflicting edits with 403) are enforced canonically
     // in `schema_declare` after `expand_manifest_schema()`.
     let app_id = declared_app_id(body)?;
-    if let Some(app) = active_app() {
+    let header_app = req
+        .header(lastdb_api::limits::headers::X_LASTDB_APP)
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let caller = active_app()
+        .map(|app| app.app.clone())
+        .or_else(|| header_app.map(str::to_owned));
+    if let Some(caller) = caller {
         let namespace = app_id.trim();
-        if namespace != app.app && body.get("retention").is_some_and(|v| !v.is_null()) {
+        if namespace != caller && body.get("retention").is_some_and(|v| !v.is_null()) {
             return Err(HostError::new(
                 403,
-                format!(
-                    "app '{}' may not configure retention on namespace '{namespace}'",
-                    app.app
-                ),
+                format!("app '{caller}' may not configure retention on namespace '{namespace}'"),
             ));
         }
     }
@@ -212,11 +220,15 @@ fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
     owner.insert("app_id".into(), Value::String(app_id));
     owner.insert("schema".into(), schema.clone());
     copy_present(body, &mut owner, &["intent", "retention"]);
-    OwnerCall::json(
+    let call = OwnerCall::json(
         "POST",
         scoped(&id, "apps/declare-schema"),
         &Value::Object(owner),
-    )
+    )?;
+    Ok(match header_app {
+        Some(app) => call.header(lastdb_api::limits::headers::X_LASTDB_APP, app),
+        None => call,
+    })
 }
 
 /// On the app socket a present `app_id` is the schema namespace. Omit it, or

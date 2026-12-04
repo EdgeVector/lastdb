@@ -354,11 +354,13 @@ pub(super) async fn seed_system(req: &UdsRequest, ctx: &AccessContext, host: &Ho
             .validate()
             .map_err(|e| map_host_err("system seed setup failed", e.into()))?;
         let name = r.schema.name.clone();
-        host.records()?
-            .schema_manager()
-            .load_schema_internal(r.schema)
+        let records = host.records()?;
+        let mgr = records.schema_manager();
+        let _write_guard = mgr.lock_schema_writes().await;
+        mgr.load_schema_internal(r.schema)
             .await
             .map_err(|e| map_host_err("system seed setup failed", e.into()))?;
+        crate::log_sync::wake_loop(&host.active_database_id());
         Ok(SeedSystemSchemaReply {
             ok: true,
             user_hash: ctx.user_id.clone(),

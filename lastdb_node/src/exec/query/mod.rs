@@ -56,16 +56,24 @@ where
     if let Some(canonical) = resolve_schema_name(host, &waited.schema_name)? {
         waited.schema_name = canonical;
     }
+    let deadline = std::time::Instant::now() + fold_db::fold_db_core::query::fill_wait::FILL_WAIT;
     for _ in 0..FILL_TRIES {
         // The view of the request is taken after the key it reads through is
         // filled. A fill that began or ended during the read moved the
-        // epoch: the entries of that view may be incomplete, so read again.
-        let epoch = executor.await_key_fill(&waited).await?;
+        // epoch: the entries of that view may be incomplete, so read again
+        // within the single shared FILL_WAIT budget.
+        let epoch = executor.await_key_fill_until(&waited, deadline).await?;
         if let Some(out) = execute_in_view(host, req.clone(), Some(epoch), &mut after).await? {
             return Ok(out);
         }
     }
     Err(HostError::key_filling())
+}
+
+fn is_retryable_fill_view_error(err: &HostError) -> bool {
+    err.status == 400
+        && err.code.is_none()
+        && fold_db::fold_db_core::query::fill_wait::is_stale_alternate_view_error(&err.message)
 }
 
 /// Run one query and its post-processing in one read view of the store.
@@ -89,7 +97,10 @@ where
         .run_result(Box::pin(async {
             let page = match execute_query_scoped(host, req).await {
                 Ok(page) => page,
-                Err(_) if expected_epoch.is_some_and(|epoch| executor.fill_epoch() != epoch) => {
+                Err(err)
+                    if is_retryable_fill_view_error(&err)
+                        && expected_epoch.is_some_and(|epoch| executor.fill_epoch() != epoch) =>
+                {
                     return Ok(None);
                 }
                 Err(err) => return Err(err),

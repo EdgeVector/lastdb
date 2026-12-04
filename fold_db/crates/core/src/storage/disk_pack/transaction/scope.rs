@@ -314,6 +314,10 @@ pub struct PackReadScope {
 }
 
 impl PackReadScope {
+    pub(crate) fn is_active(rt: &PackRuntime) -> bool {
+        read::ReadContext::captured(rt).is_some()
+    }
+
     pub(crate) async fn for_runtime(rt: &Arc<PackRuntime>) -> StorageResult<Self> {
         Ok(Self {
             context: read::ReadContext::current(rt).await?,

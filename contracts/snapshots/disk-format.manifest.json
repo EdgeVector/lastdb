@@ -3080,7 +3080,6 @@
       "type": "object"
     },
     "ShutdownFlushReceipt": {
-      "additionalProperties": false,
       "description": "Clean-shutdown durability receipt written at `<home>/.shutdown_flush_ready`.",
       "properties": {
         "flush_ok": {

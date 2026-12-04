@@ -1,7 +1,7 @@
 //! Schema domain store: catalog reads, internal catalog writes, and state transitions.
 
 use crate::schema::types::catalog_types::SchemaState;
-use crate::schema::types::{FieldValueType, Schema, SchemaError};
+use crate::schema::types::{Schema, SchemaError};
 use crate::storage::disk_backup::accepted;
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{Metadata, ReplayTarget, DROP_SLOT};
@@ -9,66 +9,18 @@ use crate::storage::format::read::ReadStore;
 use crate::storage::format::schemas::*;
 use lastdb_model::record_space::record_space_uuid;
 use serde::de::DeserializeOwned;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 mod replay;
 mod retention;
 mod retention_sweep;
+pub mod superset;
 
 pub(crate) use replay::{is_compatible_schema_update, SchemaDrop};
 pub use retention_sweep::RetentionFloors;
-
-/// The one rule for an in-place update of an installed schema. The primary
-/// key stays (see `RecordKeys::check_update`). Fields can be added, not
-/// removed or incompatibly retyped (`Any` may narrow to a concrete type).
-/// The marks of fields are free to change: LastDB fills those keys.
-pub fn require_compatible_schema_update(
-    existing: &Schema,
-    next: &Schema,
-) -> Result<(), SchemaError> {
-    existing
-        .check_record_keys_update(next)
-        .map_err(|e| SchemaError::InvalidData(e.into()))?;
-    if existing.schema_type != next.schema_type {
-        return Err(SchemaError::InvalidData(
-            schema_types::record_keys::KEYS_IMMUTABLE.into(),
-        ));
-    }
-    if existing.file_required != next.file_required {
-        return Err(SchemaError::InvalidData(
-            "changing the file requirement needs a new schema identity".into(),
-        ));
-    }
-    let same_or_narrowed =
-        |old: &FieldValueType, new: &FieldValueType| old == new || *old == FieldValueType::Any;
-    let next_fields: HashSet<&str> = next.fields.iter().flatten().map(String::as_str).collect();
-    for field in existing.fields.iter().flatten() {
-        if !next_fields.contains(field.as_str()) {
-            return Err(SchemaError::InvalidData(format!(
-                "existing field '{field}' cannot be removed from schema '{}'; declare a new schema and copy explicitly",
-                existing.name
-            )));
-        }
-        if !same_or_narrowed(existing.get_field_type(field), next.get_field_type(field)) {
-            return Err(SchemaError::InvalidData(format!(
-                "existing field '{field}' cannot change type in schema '{}'; declare a new schema and copy explicitly",
-                existing.name
-            )));
-        }
-    }
-    for (field, existing_type) in &existing.field_types {
-        if (!next_fields.contains(field.as_str()) && !next.field_types.contains_key(field))
-            || !same_or_narrowed(existing_type, next.get_field_type(field))
-        {
-            return Err(SchemaError::InvalidData(format!(
-                "existing field '{field}' cannot be removed or change type in schema '{}'; declare a new schema and copy explicitly",
-                existing.name
-            )));
-        }
-    }
-    Ok(())
-}
+pub(crate) use superset::merge_replay_schemas;
+pub use superset::require_compatible_schema_update;
 
 #[derive(Clone)]
 pub struct SchemaStore {

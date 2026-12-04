@@ -20,7 +20,10 @@ use super::Ctx;
 enum SchemaPlan {
     NoOp,
     FenceLoser(ReplayStamp),
-    Load { fence_drop: bool },
+    Load {
+        schema: Box<Schema>,
+        fence_drop: bool,
+    },
     ReplaceIncompatible,
 }
 
@@ -31,6 +34,7 @@ pub(super) async fn remote_schema(
     header: &EntryHeader,
     schema: SchemaChange,
 ) -> Result<ApplyOutcome, String> {
+    let _write_guard = ctx.store.schema_manager().lock_schema_writes().await;
     ctx.store
         .schema_manager()
         .ensure_unblocked(&schema.name)
@@ -174,25 +178,25 @@ async fn classify_in_scope(
     }
     let existing = ctx.store.schema_manager().get_schema_metadata(name)?;
     if let Some(stored) = existing {
-        if let Some(winner) = held.filter(beats_entry) {
-            let compatible = SchemaCore::is_compatible_update(definition, &stored)?;
-            return Ok(if compatible {
+        let stored_winner = held.filter(beats_entry);
+        let stored_wins = stored_winner.is_some();
+        if let Some(merged) = SchemaCore::merge_replay_update(&stored, definition, stored_wins)? {
+            return Ok(if stored_wins && merged == stored {
                 SchemaPlan::NoOp
             } else {
-                SchemaPlan::FenceLoser(winner)
+                SchemaPlan::Load {
+                    schema: Box::new(merged),
+                    fence_drop: false,
+                }
             });
         }
-        let compatible = SchemaCore::is_compatible_update(&stored, definition)?;
-        return Ok(if compatible {
-            SchemaPlan::Load { fence_drop: false }
-        } else {
-            SchemaPlan::ReplaceIncompatible
-        });
+        return Ok(stored_winner.map_or(SchemaPlan::ReplaceIncompatible, SchemaPlan::FenceLoser));
     }
     if held.as_ref().is_some_and(beats_entry) {
         return Ok(SchemaPlan::NoOp);
     }
     Ok(SchemaPlan::Load {
+        schema: Box::new(definition.clone()),
         fence_drop: replaced_here || drop_held.is_some(),
     })
 }
@@ -225,10 +229,10 @@ async fn commit_put(
             manager.accept_replay_drop_schema(name, &winner).await?;
             Ok(())
         }
-        SchemaPlan::Load { fence_drop } => {
+        SchemaPlan::Load { schema, fence_drop } => {
             ctx.store
                 .schema_manager()
-                .load_schema_internal(definition)
+                .load_schema_internal(*schema)
                 .await?;
             manager.accept_replay_schema(name, stamp).await?;
             if fence_drop {

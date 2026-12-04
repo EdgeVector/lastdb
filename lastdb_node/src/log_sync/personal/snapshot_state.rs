@@ -139,19 +139,23 @@ impl RequestFiles {
                 .flatten()
         };
         if let Some(result) = read(self.result) {
-            let parsed: disk_format::dto_sync::AsyncOpResultFile<Value> =
+            let raw: Value =
                 serde_json::from_slice(&result).map_err(|_| format!("bad {} result", self.what))?;
-            if parsed.request == nonce {
-                let report = serde_json::to_value(&parsed)
-                    .map_err(|_| format!("bad {} result", self.what))?;
-                return Ok(lastdb_api::BackupSnapshotGetReply {
-                    ok: true,
-                    user_hash,
-                    ready: true,
-                    database_id: Some(database_id),
-                    report: Some(report),
-                    error: None,
-                });
+            if let Ok(parsed) =
+                serde_json::from_value::<disk_format::dto_sync::AsyncOpResultFile<Value>>(raw)
+            {
+                if parsed.request == nonce {
+                    let report = serde_json::to_value(&parsed)
+                        .map_err(|_| format!("bad {} result", self.what))?;
+                    return Ok(lastdb_api::BackupSnapshotGetReply {
+                        ok: true,
+                        user_hash,
+                        ready: true,
+                        database_id: Some(database_id),
+                        report: Some(report),
+                        error: None,
+                    });
+                }
             }
         }
         let error = read(self.error).and_then(|bytes| {

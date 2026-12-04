@@ -32,6 +32,8 @@ APP_A = "superset-a"
 APP_B = "superset-b"
 SCHEMA = f"{APP_A}/Item"
 FRESH = f"{APP_A}/Fresh"
+HARDENED = f"{APP_A}/Hardened"
+NO_FIELDS = f"{APP_A}/NoFieldsList"
 PRIMARY_HASH = {"primary": {"kind": "hash"}, "alternates": {}}
 
 DECL_A = {
@@ -55,16 +57,20 @@ SUBSET_B = {
 
 
 def exercise(node, sock, database):
-    register_app(node, APP_A, [SCHEMA, FRESH])
-    register_app(node, APP_B, [SCHEMA, FRESH])
+    register_app(node, APP_A, [SCHEMA, FRESH, HARDENED, NO_FIELDS])
+    register_app(node, APP_B, [SCHEMA, FRESH, HARDENED, NO_FIELDS])
     row = prove_additive_union(sock, database)
     prove_reuse_without_wiping(sock, database, row)
     prove_cross_namespace_refusals(sock, database)
     prove_same_namespace_control(sock, database)
+    prove_owner_socket_cross_namespace_attribution(node, sock, database)
+    prove_cross_namespace_hardening(sock, database)
+    prove_omitted_fields_list_merge(sock, database)
     prove_cross_namespace_fresh_schema(sock, database)
     print("Schema superset: additive field union, sparse cross-namespace field_keys, "
-          "reuse without wiping, 403 key-edit/retention refusals, and same-namespace "
-          "control passed", flush=True)
+          "reuse without wiping, 403 key-edit/retention/narrowing refusals, owner-socket "
+          "X-LastDB-App attribution, squat protection, and same-namespace control passed",
+          flush=True)
 
 
 def prove_additive_union(sock, database):
@@ -166,6 +172,100 @@ def prove_same_namespace_control(sock, database):
             "same-namespace removal of b broke preserved key c")
 
 
+def prove_owner_socket_cross_namespace_attribution(node, sock, database):
+    """Owner-socket declare-schema with X-LastDB-App enforces CrossNamespace (place_schemas path)."""
+    path = f"/api/databases/{database}/apps/declare-schema"
+    subset = {
+        "name": SCHEMA, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
+        "fields": {"a": {"type": "String"}, "c": {"type": "String"}},
+    }
+    status, raw = owner_post_as(node.socket, APP_B, path, {"app_id": APP_A, "schema": subset})
+    reply = json.loads(raw) if raw else {}
+    require(status == 200 and reply.get("resolution") == "reuse",
+            f"owner-socket cross-namespace subset did not reuse: {status} {raw!r}")
+    after = fetch_schema(sock, APP_A, database, SCHEMA)
+    require(after.get("field_keys") == {"c": {"sorted": "ascending"}},
+            f"owner-socket cross-namespace subset wiped c key: {after!r}")
+
+    edit_c = {
+        "name": SCHEMA, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
+        "fields": {"a": {"type": "String"}, "c": {"type": "String", "alternate_key": True}},
+    }
+    status, raw = owner_post_as(node.socket, APP_B, path, {"app_id": APP_A, "schema": edit_c})
+    require(status == 403 and f"app '{APP_B}' may not modify existing field_key 'c'" in raw,
+            f"owner-socket cross-namespace key edit was not refused with 403: {status} {raw!r}")
+
+
+def prove_cross_namespace_hardening(sock, database):
+    """CrossNamespace cannot narrow Any or squat descriptions/purpose; owner strips no-ops & reclaims keys."""
+    initial = {
+        "name": HARDENED, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
+        "fields": ["a", "tag"], "field_types": {"a": "Any", "tag": "String"},
+        "field_keys": {"tag": {"alternate_key": False}},
+    }
+    declare_ok(sock, APP_A, database, initial, expect_resolution="register")
+    row = fetch_schema(sock, APP_A, database, HARDENED)
+    require(row.get("field_keys") == {}, f"no-op alternate_key:false was not stripped on New: {row!r}")
+
+    narrow = {
+        "name": HARDENED, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
+        "fields": {"a": {"type": "String"}},
+    }
+    expect_refused(sock, APP_B, {
+        "action": "declare_schema", "database": database, "app_id": APP_A, "schema": narrow,
+    }, 403, "permission_denied", f"app '{APP_B}' may not narrow field 'a' on namespace '{APP_A}'")
+
+    squat = {
+        "name": HARDENED, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
+        "purpose_statement": "squatted purpose",
+        "fields": {
+            "a": {"type": "Any", "description": "squatted description"},
+            "ext": {"type": "String", "alternate_key": True},
+        },
+    }
+    declare_ok(sock, APP_B, database, squat, app_id=APP_A, expect_resolution="register")
+    after_squat = fetch_schema(sock, APP_A, database, HARDENED)
+    require(not after_squat.get("purpose_statement")
+            and "a" not in (after_squat.get("field_descriptions") or {})
+            and after_squat.get("field_keys") == {"ext": {"alternate_key": True}},
+            f"cross-namespace squatted owner metadata: {after_squat!r}")
+
+    owner_upgrade = {
+        "name": HARDENED, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
+        "purpose_statement": "owner purpose",
+        "fields": ["a", "tag"],
+        "field_types": {"a": "String", "tag": "String"},
+        "field_descriptions": {"a": "owner description"},
+        "field_keys": {"ext": {"alternate_key": False}},
+    }
+    declare_ok(sock, APP_A, database, owner_upgrade, expect_resolution="register")
+    reclaimed = fetch_schema(sock, APP_A, database, HARDENED)
+    require(reclaimed.get("purpose_statement") == "owner purpose"
+            and reclaimed.get("field_descriptions", {}).get("a") == "owner description"
+            and reclaimed.get("field_types", {}).get("a") == "String"
+            and reclaimed.get("field_keys") == {},
+            f"owner upgrade / foreign key reclaim failed: {reclaimed!r}")
+
+
+def prove_omitted_fields_list_merge(sock, database):
+    """An array-form declaration omitting `fields` (only `field_types`) merges cleanly with later declarations."""
+    first = {
+        "name": NO_FIELDS, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
+        "field_types": {"a": "String"},
+        "field_keys": {"a": {"alternate_key": True}},
+    }
+    declare_ok(sock, APP_A, database, first, expect_resolution="register")
+    second = {
+        "name": NO_FIELDS, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
+        "fields": {"b": {"type": "String"}},
+    }
+    declare_ok(sock, APP_B, database, second, app_id=APP_A, expect_resolution="register")
+    merged = fetch_schema(sock, APP_A, database, NO_FIELDS)
+    require(merged.get("fields") == ["a", "b"]
+            and merged.get("field_keys") == {"a": {"alternate_key": True}},
+            f"merge after omitted fields list failed: {merged!r}")
+
+
 def prove_cross_namespace_fresh_schema(sock, database):
     fresh = {
         "name": FRESH, "schema_type": "Hash", "record_keys": PRIMARY_HASH,
@@ -247,3 +347,10 @@ def app_post(sock, caller, path, body):
         "Content-Type": "application/json", "X-LastDB-App": caller,
     })
     return status, json.loads(raw) if raw else {}
+
+
+def owner_post_as(sock, caller, path, body):
+    status, raw, _, _, _ = record_app_api_calls.send_unix_request(sock, "POST", path, body, {
+        "Content-Type": "application/json", "X-LastDB-App": caller,
+    })
+    return status, raw

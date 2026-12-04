@@ -1,7 +1,9 @@
 //! Schema drop lifecycle, interrupted-drop recovery, and replay compatibility checks.
 
 use super::{require_explicit_record_keys, Schema, SchemaCore, SchemaError, SchemaState};
-use crate::db_operations::schema_store::{is_compatible_schema_update, SchemaDrop};
+use crate::db_operations::schema_store::{
+    is_compatible_schema_update, merge_replay_schemas, SchemaDrop,
+};
 use crate::db_operations::AlternateIndexReport;
 use crate::storage::format::metadata::{ReplayStamp, SchemaReplayDrop};
 
@@ -64,6 +66,21 @@ impl SchemaCore {
         existing.ensure_field_hashes();
         next.ensure_field_hashes();
         is_compatible_schema_update(&existing, &next)
+    }
+
+    /// Merge `stored` and `incoming` symmetrically under the additive superset
+    /// rule, returning `Ok(None)` when their immutable core or overlapping fields
+    /// genuinely conflict.
+    pub fn merge_replay_update(
+        stored: &Schema,
+        incoming: &Schema,
+        stored_wins: bool,
+    ) -> Result<Option<Schema>, SchemaError> {
+        let mut stored = stored.clone();
+        let mut incoming = incoming.clone();
+        stored.ensure_field_hashes();
+        incoming.ensure_field_hashes();
+        merge_replay_schemas(&stored, &incoming, stored_wins)
     }
 
     /// Check (`rebuild` false) or rebuild the alternate-key index rows of one
