@@ -39,11 +39,21 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m pip install --quiet cryptography==46.0.3
+      - name: Check the verified public list before requesting AWS credentials
+        id: pending
+        env:
+          ENV_NAME: ${{ matrix.env }}
+        run: |
+          set -euo pipefail
+          pending="$(python3 scripts/release/node_rollout_pending.py --env "$ENV_NAME")"
+          echo "pending=$pending" >> "$GITHUB_OUTPUT"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        if: steps.pending.outputs.pending == 'true'
         with:
           role-to-assume: ${{ vars.NODE_RELEASE_ROLE_ARN }}
           aws-region: us-east-1
       - name: Advance
+        if: steps.pending.outputs.pending == 'true'
         env:
           ENV_NAME: ${{ matrix.env }}
         run: python3 scripts/release/node_list.py advance --env "$ENV_NAME"
