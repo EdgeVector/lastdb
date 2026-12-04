@@ -13,6 +13,7 @@ mod access;
 mod delegation;
 mod dependencies;
 mod list;
+mod list_compat;
 
 pub use access::{
     access_well_formed, registration_value, unknown_extensions, Access, SchemaSet, ALL_SCHEMAS,
@@ -29,9 +30,11 @@ pub use dependencies::{
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 pub use exemem_cloud_api::registry::IndexSignatureEnvelope as IndexSignature;
 pub use list::{
-    github_repo, interface_list_path, load_interface_list, valid_app_id, valid_dependencies,
-    valid_source, validate_channel, InterfaceList, ListEntry, MAX_DEPENDENCIES,
+    github_repo, interface_list_path, load_interface_list, load_interface_list_detailed,
+    valid_app_id, valid_dependencies, valid_source, validate_channel, InterfaceList, ListEntry,
+    LoadedInterfaceList, MAX_DEPENDENCIES,
 };
+pub use list_compat::IncompatibleEntry;
 
 const PUBLIC_KEY_LEN: usize = ed25519_dalek::PUBLIC_KEY_LENGTH;
 pub(crate) const SIGNATURE_LEN: usize = ed25519_dalek::SIGNATURE_LENGTH;

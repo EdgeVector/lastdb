@@ -6,8 +6,8 @@ use app_identity_crypto::VerifyingKey;
 use disk_format::dto_home::StoredRegistryListFile as StoredList;
 
 use super::{
-    str_err, validate_channel, IndexLocation, InterfaceList, ABSENT, NO_LIST_PREFIX,
-    PROD_INDEX_BASE_URL,
+    str_err, validate_channel, IndexLocation, InterfaceList, LoadedInterfaceList, ABSENT,
+    NO_LIST_PREFIX, PROD_INDEX_BASE_URL,
 };
 
 fn cache_file(
@@ -35,7 +35,7 @@ fn cache_file(
 }
 
 enum Download {
-    Verified(Box<(StoredList, InterfaceList)>),
+    Verified(Box<(StoredList, LoadedInterfaceList)>),
     Transport(String),
     Rejected(String),
 }
@@ -77,7 +77,7 @@ fn read_cached_list(
     trust: &VerifyingKey,
     channel: &str,
     api: u32,
-) -> Result<Option<(String, InterfaceList)>, String> {
+) -> Result<Option<(String, LoadedInterfaceList)>, String> {
     if !path.exists() {
         return Ok(None);
     }
@@ -87,9 +87,14 @@ fn read_cached_list(
     if v.payload_sha256 != fold_db::hex::sha256_hex(&v.bytes) {
         return Err("registry cache digest mismatch".into());
     }
-    let list =
-        app_identity_crypto::load_interface_list(&v.bytes, &v.signature, trust, channel, api)?;
-    Ok(Some((v.payload_sha256, list)))
+    let loaded = app_identity_crypto::load_interface_list_detailed(
+        &v.bytes,
+        &v.signature,
+        trust,
+        channel,
+        api,
+    )?;
+    Ok(Some((v.payload_sha256, loaded)))
 }
 
 fn write_cached_list(
@@ -124,7 +129,7 @@ async fn fetch_list(
     trust: &VerifyingKey,
     releases: bool,
     fresh: bool,
-) -> Result<InterfaceList, String> {
+) -> Result<LoadedInterfaceList, String> {
     validate_channel(channel)?;
     let fetched = if releases {
         location.fetch_releases(channel, api).await
@@ -133,17 +138,19 @@ async fn fetch_list(
     };
     let download = match fetched {
         Ok((bytes, signature)) => {
-            match app_identity_crypto::load_interface_list(&bytes, &signature, trust, channel, api)
-                .and_then(|list| {
-                    check_list_constraints(location, &list)?;
-                    if releases != (list.list_version == 2) {
-                        return Err(
-                            "registry catalogue grammar does not match the requested path".into(),
-                        );
-                    }
-                    Ok(list)
-                }) {
-                Ok(list) => {
+            match app_identity_crypto::load_interface_list_detailed(
+                &bytes, &signature, trust, channel, api,
+            )
+            .and_then(|loaded| {
+                check_list_constraints(location, &loaded.list)?;
+                if releases != (loaded.list.list_version == 2) {
+                    return Err(
+                        "registry catalogue grammar does not match the requested path".into(),
+                    );
+                }
+                Ok(loaded)
+            }) {
+                Ok(loaded) => {
                     let payload_sha256 = fold_db::hex::sha256_hex(&bytes);
                     Download::Verified(Box::new((
                         StoredList {
@@ -151,7 +158,7 @@ async fn fetch_list(
                             bytes,
                             signature,
                         },
-                        list,
+                        loaded,
                     )))
                 }
                 Err(err) => Download::Rejected(err),
@@ -169,26 +176,26 @@ async fn fetch_list(
     let cached = read_cached_list(&path, trust, channel, api)?;
     match download {
         Download::Verified(boxed) => {
-            let (val, list) = *boxed;
+            let (val, loaded) = *boxed;
             if let Some((sha, old)) = cached {
-                if list.seq < old.seq {
+                if loaded.list.seq < old.list.seq {
                     return Err(format!(
                         "registry list rollback rejected: seq {} is below verified seq {}",
-                        list.seq, old.seq
+                        loaded.list.seq, old.list.seq
                     ));
                 }
-                if list.seq == old.seq {
+                if loaded.list.seq == old.list.seq {
                     if val.payload_sha256 != sha {
                         return Err(format!(
                             "registry list equivocation rejected: two different lists carry seq {}",
-                            list.seq
+                            loaded.list.seq
                         ));
                     }
                     return Ok(old);
                 }
             }
             write_cached_list(&path, parent, &val)?;
-            Ok(list)
+            Ok(loaded)
         }
         Download::Rejected(err) => Err(format!("registry list verification failed: {err}")),
         Download::Transport(err) => {
@@ -206,10 +213,10 @@ async fn fetch_list(
             let Some((_, old)) = cached else {
                 return Err(err);
             };
-            check_list_constraints(location, &old)?;
+            check_list_constraints(location, &old.list)?;
             eprintln!(
                 "note: registry unreachable; using verified cached seq {}: {err}",
-                old.seq
+                old.list.seq
             );
             Ok(old)
         }
@@ -223,7 +230,7 @@ pub async fn fetch_supported(
     channel: &str,
     (min_api, api): (u32, u32),
     trust: &VerifyingKey,
-) -> Result<InterfaceList, String> {
+) -> Result<LoadedInterfaceList, String> {
     fetch_supported_with_freshness(location, channel, (min_api, api), trust, false).await
 }
 
@@ -234,7 +241,7 @@ pub async fn fetch_supported_fresh(
     channel: &str,
     range: (u32, u32),
     trust: &VerifyingKey,
-) -> Result<InterfaceList, String> {
+) -> Result<LoadedInterfaceList, String> {
     fetch_supported_with_freshness(location, channel, range, trust, true).await
 }
 
@@ -244,8 +251,8 @@ async fn fetch_supported_with_freshness(
     (min_api, api): (u32, u32),
     trust: &VerifyingKey,
     fresh: bool,
-) -> Result<InterfaceList, String> {
-    let mut merged: Option<InterfaceList> = None;
+) -> Result<LoadedInterfaceList, String> {
+    let mut merged: Option<LoadedInterfaceList> = None;
     let mut newest: Option<String> = None;
     for level in (min_api.min(api)..=api).rev() {
         let fetched = match fetch_list(location, channel, level, trust, true, fresh).await {
@@ -254,30 +261,56 @@ async fn fetch_supported_with_freshness(
             }
             result => result,
         };
-        let list = match fetched {
-            Ok(list) => list,
+        let loaded = match fetched {
+            Ok(loaded) => loaded,
             Err(e) if e.starts_with(ABSENT) => continue,
             Err(e) => return Err(e),
         };
-        newest = newer_generated_at(newest, &list.generated_at);
+        newest = newer_generated_at(newest, &loaded.list.generated_at);
         if let Some(top) = merged.as_mut() {
-            for entry in list.apps {
-                if !top.apps.iter().any(|e| e.app_id == entry.app_id) {
-                    top.apps.push(entry);
+            for entry in loaded.list.apps {
+                let shadowed = top.list.apps.iter().any(|e| e.app_id == entry.app_id)
+                    || top
+                        .incompatible
+                        .iter()
+                        .any(|inc| inc.in_apps && inc.app_id == entry.app_id);
+                if !shadowed {
+                    top.list.apps.push(entry);
                 }
             }
-            for entry in list.releases {
+            for entry in loaded.list.releases {
                 if !top
+                    .list
                     .releases
                     .iter()
                     .any(|old| old.app_id == entry.app_id && old.app_version == entry.app_version)
                 {
-                    top.releases.push(entry);
+                    top.list.releases.push(entry);
                 }
             }
-            top.list_version = top.list_version.max(list.list_version);
+            for inc in loaded.incompatible {
+                let shadowed = if inc.in_apps {
+                    top.list.apps.iter().any(|e| e.app_id == inc.app_id)
+                        || top
+                            .incompatible
+                            .iter()
+                            .any(|old| old.in_apps && old.app_id == inc.app_id)
+                } else {
+                    top.list.releases.iter().any(|old| {
+                        old.app_id == inc.app_id
+                            && inc.app_version.as_deref() == Some(old.app_version.as_str())
+                    }) || top
+                        .incompatible
+                        .iter()
+                        .any(|old| old.app_id == inc.app_id && old.app_version == inc.app_version)
+                };
+                if !shadowed {
+                    top.incompatible.push(inc);
+                }
+            }
+            top.list.list_version = top.list.list_version.max(loaded.list.list_version);
         } else {
-            merged = Some(list);
+            merged = Some(loaded);
         }
     }
     if let Some(generated_at) = newest.as_deref() {

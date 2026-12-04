@@ -16,12 +16,11 @@ import sys
 import tempfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
+from app_dependencies_install_isolation import catalog_entry_isolation
 from dev_session_quickstart import encode, json_bytes, require
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dev.processes import socket_request  # noqa: E402
-
 
 PEOPLE, ORG, LEAF = "dependency-people", "dependency-org", "dependency-leaf"
 
@@ -380,7 +379,8 @@ def main():
     # HOME-based dev session path. Keep both the root and scenario names short.
     with tempfile.TemporaryDirectory(prefix="d-", dir="/tmp") as temporary:
         scenarios = (("f", (fresh_install,)), ("u", (approval, refusals_and_recovery)),
-                     ("p", (upgrade_dependency_parent,)), ("d", (default_registry_isolation,)))
+                     ("p", (upgrade_dependency_parent,)), ("d", (default_registry_isolation,)),
+                     ("i", (catalog_entry_isolation,)))
         for name, actions in scenarios:
             root = Path(temporary) / name
             root.mkdir()
@@ -393,7 +393,6 @@ def main():
             finally:
                 operation.close()
     print("Dependency CLI operation cleaned up its synthetic sessions, source repositories and catalog.")
-
 
 if __name__ == "__main__":
     main()

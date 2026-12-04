@@ -56,6 +56,13 @@ pub(super) fn resolve(
     let mut searched = BTreeSet::new();
     let mut allow_root_fallback = false;
     loop {
+        if let Some(app) =
+            scope
+                .compat
+                .incompatible_requested(req.requested, req.root_channels, &default_channel)
+        {
+            return Err(super::incompatible_app_error(app));
+        }
         let opts = dependency_resolve::ResolveOptions {
             channel: &default_channel,
             root_channels: req.root_channels,
@@ -101,7 +108,13 @@ pub(super) fn resolve(
                         blocked.join(", ")
                     ));
                 }
-                return Err(scope.explain(error));
+                return Err(verify::explain(
+                    &scope.unavailable,
+                    &scope.compat,
+                    &missing,
+                    scope.env,
+                    error,
+                ));
             }
         }
     }
@@ -116,6 +129,7 @@ pub(super) struct Scope<'a> {
     pub(super) rows: Vec<Resolution>,
     loaded: BTreeSet<(Option<String>, String)>,
     unavailable: BTreeMap<String, String>,
+    compat: verify::CompatibilityTracker,
     pub(super) fresh: bool,
 }
 
@@ -138,6 +152,7 @@ impl<'a> Scope<'a> {
             rows: Vec::new(),
             loaded: BTreeSet::new(),
             unavailable: BTreeMap::new(),
+            compat: verify::CompatibilityTracker::default(),
             fresh: false,
         })
     }
@@ -178,7 +193,7 @@ impl<'a> Scope<'a> {
                 Err(error) if required => return Err(error),
                 Err(_) => return Ok(Some("the saved catalogue could not be read or verified")),
             };
-        verify::append_candidates(&mut self.rows, catalog, self.outbox)?;
+        verify::append_candidates(&mut self.rows, &mut self.compat, catalog, self.outbox)?;
         Ok(None)
     }
 
@@ -251,7 +266,7 @@ impl<'a> Scope<'a> {
                 self.include(Some(public), &receipt.channel, false)?
             };
             if !requested && !self.has_candidate(app, &receipt.listing) {
-                reason = self.retain_installed(receipt)?.or(reason);
+                reason = verify::retain_installed(self, receipt)?.or(reason);
             }
             return Ok(reason);
         }
@@ -261,7 +276,7 @@ impl<'a> Scope<'a> {
         let source = self.source;
         let mut reason = self.include(source.index.as_deref(), &receipt.channel, false)?;
         if !requested {
-            reason = self.retain_installed(receipt)?;
+            reason = verify::retain_installed(self, receipt)?;
         }
         Ok(reason)
     }
@@ -313,79 +328,5 @@ impl<'a> Scope<'a> {
             Err(_) => reason = Some("the saved owner-locator metadata could not be read"),
         }
         Ok(reason)
-    }
-
-    /// An explicit index permits retaining an installed dependency, not discovering
-    /// replacements at its source. Admit only the freshly eligible exact declaration.
-    fn retain_installed(
-        &mut self,
-        receipt: &ManagedReceipt,
-    ) -> Result<Option<&'static str>, String> {
-        if receipt.app_id != receipt.listing.app_id
-            || receipt.sha != receipt.listing.sha
-            || receipt.version != receipt.listing.app_version
-            || receipt.channel != receipt.listing.channel
-            || receipt.publisher != receipt.listing.publisher_key
-        {
-            return Err(
-                "the installed dependency receipt has inconsistent release identity".into(),
-            );
-        }
-        let Ok(location) = registry::IndexLocation::resolve(Some(&receipt.index), self.env) else {
-            return Ok(Some(
-                "the installed dependency source configuration is unsupported",
-            ));
-        };
-        let target = self.env.unwrap_or_else(Environment::from_env_or_prod);
-        if location
-            .raw_url_base()
-            .and_then(lastdb_node::profile::endpoints::environment_for_registry_index_url)
-            .is_some_and(|env| env != target)
-        {
-            return Ok(Some(
-                "the installed dependency source belongs to another environment",
-            ));
-        }
-        let Ok(mut catalog) = load_catalog(
-            self.home,
-            Some(&receipt.channel),
-            Some(&receipt.index),
-            self.env,
-            None,
-            true,
-        ) else {
-            return Ok(Some(
-                "the installed dependency source could not be freshly read or verified",
-            ));
-        };
-        if catalog.trust != receipt.trust || !catalog.trust.starts_with("pinned:") {
-            return Ok(Some(
-                "the installed dependency source no longer has the recorded pinned trust",
-            ));
-        }
-        catalog.list.apps.retain(|entry| entry == &receipt.listing);
-        catalog
-            .list
-            .releases
-            .retain(|entry| entry == &receipt.listing);
-        if catalog.list.apps.is_empty() && catalog.list.releases.is_empty() {
-            return Ok(Some(
-                "the exact installed dependency is no longer eligible at its recorded source",
-            ));
-        }
-        verify::append_candidates(&mut self.rows, catalog, self.outbox)?;
-        Ok(None)
-    }
-
-    fn explain(&self, error: String) -> String {
-        let env = self.env.unwrap_or_else(Environment::from_env_or_prod);
-        let details = self.unavailable.iter().map(|(app, reason)| {
-            format!("Catalogue for '{app}' is unavailable: {reason}. As its owner, run 'lastdb app show {app} --env {env} --save' to save a supported locator; the installed app was retained.")
-        }).collect::<Vec<_>>();
-        if details.is_empty() {
-            error
-        } else {
-            format!("{error}\n{}", details.join("\n"))
-        }
     }
 }
