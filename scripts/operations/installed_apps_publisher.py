@@ -18,6 +18,8 @@ import base64
 import json
 import subprocess
 
+import installed_apps_delegation as delegation
+
 RECEIPT = "lastdb-app-install.json"
 OLD_KEY = base64.b64encode(bytes([1]) * 32).decode()
 WRONG_KEY = base64.b64encode(bytes([2]) * 32).decode()
@@ -105,4 +107,6 @@ def check(home, rows, channel, inactive, timeout):
             and expect("after", [], True))
     print(f"{app}: publisher key change: refused with no flag, refused with another key, accepted with the "
           f"listing key, next upgrade needs no flag: {'ok' if done else 'FAILED'}", flush=True)
+    if done:
+        problems += delegation.check(home, app, channel, timeout)
     return problems
