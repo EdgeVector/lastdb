@@ -133,6 +133,7 @@ impl SchemaStore {
                     },
                 ])
                 .await?;
+            self.metadata.clear_schema_field_winners(name).await?;
             if let Some(replay) = replay {
                 self.metadata
                     .finish_schema_drop(name, replay.id, replay.digest)

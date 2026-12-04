@@ -4,7 +4,9 @@ use crate::schema::types::catalog_types::SchemaState;
 use crate::schema::types::{Schema, SchemaError};
 use crate::storage::disk_backup::accepted;
 use crate::storage::disk_pack::transaction;
-use crate::storage::format::metadata::{Metadata, ReplayTarget, DROP_SLOT};
+use crate::storage::format::metadata::{
+    Metadata, ReplayStamp, ReplayTarget, SchemaReplayFieldWinners, DROP_SLOT,
+};
 use crate::storage::format::read::ReadStore;
 use crate::storage::format::schemas::*;
 use lastdb_model::record_space::record_space_uuid;
@@ -13,13 +15,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod replay;
+mod replay_merge;
 mod retention;
 mod retention_sweep;
 pub mod superset;
 
 pub(crate) use replay::{is_compatible_schema_update, SchemaDrop};
+pub(crate) use replay_merge::{merge_replay_schemas, replay_field_winners_for};
 pub use retention_sweep::RetentionFloors;
-pub(crate) use superset::merge_replay_schemas;
 pub use superset::require_compatible_schema_update;
 
 #[derive(Clone)]
@@ -252,6 +255,8 @@ impl SchemaStore {
         } else {
             false
         };
+        self.stage_local_field_winners(schema, definition, was_absent, &stamp)
+            .await?;
         let target = ReplayTarget::Schema(schema);
         let mut rows = vec![(target, None, &stamp)];
         if fences_prior {
@@ -262,6 +267,35 @@ impl SchemaStore {
             self.metadata.stage_local_replay_head(head).await?;
         }
         Ok(())
+    }
+
+    async fn stage_local_field_winners(
+        &self,
+        schema: &str,
+        definition: Option<&Schema>,
+        was_absent: bool,
+        stamp: &ReplayStamp,
+    ) -> Result<(), SchemaError> {
+        let Some(definition) = definition else {
+            return self.metadata.clear_schema_field_winners(schema).await;
+        };
+        let fields = superset::field_set(definition);
+        let has_purpose = superset::non_empty(definition.purpose_statement.as_ref()).is_some();
+        let next = if was_absent {
+            SchemaReplayFieldWinners::from_single(fields, has_purpose, stamp)
+        } else {
+            let stored_winner = self
+                .metadata
+                .replay_winner(ReplayTarget::Schema(schema))
+                .await?;
+            self.metadata
+                .replay_schema_field_winners(schema)
+                .await?
+                .advance_local(fields, has_purpose, stored_winner.as_ref(), stamp)
+        };
+        self.metadata
+            .stage_replay_schema_field_winners(schema, &next)
+            .await
     }
 }
 

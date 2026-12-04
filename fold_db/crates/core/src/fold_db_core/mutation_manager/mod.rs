@@ -21,7 +21,9 @@ use crate::storage::disk_pack::transaction;
 use crate::storage::disk_pack::transaction::phases::{self, Step};
 
 pub use crate::schema::types::LogRow;
-pub use crate::storage::format::metadata::{ReplayStamp, ReplayStreamHead, SIGNED_LOG_PAGE_MAX};
+pub use crate::storage::format::metadata::{
+    ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners, SIGNED_LOG_PAGE_MAX,
+};
 pub use replay::ReplayAttachmentSlots;
 
 /// The author clock keeps `writer_id` in base64. Record authorship uses lowercase hex.
