@@ -3,7 +3,7 @@ docs/designs/node-self-update.md. Used by node_list.py."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import re
 
@@ -71,6 +71,15 @@ def parse_time(text, what="time"):
         return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError as error:
         raise ListError(f"{what} is not a real time") from error
+
+def desired_rollout_percent(entry, moment):
+    """Return the next scheduled percentage for an entry at a given UTC time."""
+    percent = entry["rollout"]["percent"]
+    if entry["status"] != "active" or percent >= 100:
+        return percent
+    age = moment - parse_time(entry["rollout"]["started_at"], "rollout.started_at")
+    return 100 if age >= timedelta(hours=48) else 50 if age >= timedelta(hours=24) else percent
+
 
 
 # ---------------------------------------------------------------- list rules
