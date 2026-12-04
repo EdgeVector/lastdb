@@ -62,9 +62,13 @@ pub const PROTOCOL: &str = "1";
 /// Revision 3 adds publisher-wide stream listings and writer-qualified snapshot positions.
 /// Revision 4 types `SignedEntry` in the generated OpenAPI document, tightens header patterns,
 /// and omits the never-sent `unknown` error sentinel from the schema.
-/// Revision 5 adds multi-writer database births and member publishing.
+/// Revision 5 added member publishing under a birth-signed multi-writer policy (retired in 7).
 /// Revision 6 exposes `SnapshotManifest` and `SnapshotFileEntry` in the generated OpenAPI document.
-pub const REVISION: u32 = 6;
+/// Revision 7 retires birth-signed database policy: direct versus proposal writes follow grants
+/// only (`write` = direct on the member's stream, `submit` = proposal).
+/// Revision 8 raises `blob.drop` `heads` from 32 to 1024, enforces `MAX_MEMBER_FUTURE_SKEW_MS`
+/// on member `data` entries, and exposes `x-relay-limits` in the generated OpenAPI document.
+pub const REVISION: u32 = 8;
 
 /// The revision as a relay announces it and the OpenAPI document names it:
 /// `<PROTOCOL>.<REVISION>`, for example `1.1`.
@@ -101,20 +105,21 @@ pub mod answer_headers {
 pub enum Feature {
     /// The publisher can list and fence stream positions by writer and device.
     WriterQualifiedStreams,
-    /// Members can publish and discover their streams under a multi-writer birth.
-    MultiWriter,
+    /// `blob.drop` accepts up to [`MAX_DROP_HEADS`] (1024) fenced stream heads instead of
+    /// [`LEGACY_MAX_DROP_HEADS`] (32).
+    ExpandedDropHeads,
 }
 
 impl Feature {
     /// Every feature, oldest first. A node reports each one for its relay.
-    pub const ALL: [Self; 2] = [Self::WriterQualifiedStreams, Self::MultiWriter];
+    pub const ALL: [Self; 2] = [Self::WriterQualifiedStreams, Self::ExpandedDropHeads];
 
     /// The revision that first serves the feature.
     #[must_use]
     pub const fn since(self) -> u32 {
         match self {
             Self::WriterQualifiedStreams => 3,
-            Self::MultiWriter => 5,
+            Self::ExpandedDropHeads => 8,
         }
     }
 
@@ -123,7 +128,7 @@ impl Feature {
     pub const fn name(self) -> &'static str {
         match self {
             Self::WriterQualifiedStreams => "writer_qualified_streams",
-            Self::MultiWriter => "multi_writer",
+            Self::ExpandedDropHeads => "expanded_drop_heads",
         }
     }
 }

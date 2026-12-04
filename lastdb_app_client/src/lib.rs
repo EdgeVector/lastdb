@@ -5,9 +5,8 @@
 //! SDKs are checked against `contracts/snapshots/lastdb-app-api.openapi.json` by
 //! `scripts/lints/sdk_interface.py`, and carry one version number.
 //!
-//! Until the crate is published, an app depends on a commit of the public repository, in its
-//! `Cargo.toml`: `lastdb_app_client = { git = "https://github.com/EdgeVector/lastdb", rev = "<commit>" }`
-//! (`Cargo.lock` then pins it; Cargo finds the crate by name inside the repository).
+//! Add the released crate from crates.io in `Cargo.toml`: `lastdb_app_client = "0.28"` and commit
+//! the app's `Cargo.lock`.
 //!
 //! ```ignore
 //! let client = lastdb_app_client::Client::connect("my-app")?;
@@ -74,7 +73,9 @@
 //! per app is the only place that needs `spawn_blocking`. Do not call the client from an async
 //! task directly: a call can wait up to the client's timeout and would hold a runtime thread.
 //!
-//! No call matches on message text: a failure is an [`Error`] variant with an [`ApiError::code`].
+//! Error classification uses [`Error`] variants and [`ApiError::code`] rather than message text
+//! (except [`Client::write_many`]'s narrow fallback when a submit-only database refuses a
+//! multi-mutation batch with 400 `invalid_request` asking for one mutation per proposal).
 //! The timeout of a client is [`Client::with_timeout`]: how long one socket read or write waits.
 
 mod api_version;

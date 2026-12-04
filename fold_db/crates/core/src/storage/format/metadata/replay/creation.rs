@@ -1,6 +1,6 @@
 //! The `created` row of a record: the first write since its last delete.
 
-use super::{read_err, ReplayStamp, ReplayTarget, Res, CREATED_CTX, SAVED_FIELDS_CTX};
+use super::{read_err, ReplayStamp, ReplayTarget, Res, CREATED_CTX, SAVED_FIELDS_CTX, WINNER_SLOT};
 use crate::storage::format::metadata::Metadata;
 
 /// The first write of a record's current live epoch: the lowest stamp of a write
@@ -44,7 +44,7 @@ impl Metadata {
         let mut staged = Vec::new();
         for (target, slot, stamp) in stamps {
             let bytes = serde_json::to_vec(stamp).map_err(read_err)?;
-            staged.push((target.key(slot.unwrap_or("winner")), Some(bytes)));
+            staged.push((target.key(slot.unwrap_or(WINNER_SLOT)), Some(bytes)));
         }
         for (address, creation) in creations {
             let key = ReplayTarget::Record(address).key(CREATED_CTX);

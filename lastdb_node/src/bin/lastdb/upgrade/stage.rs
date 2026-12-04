@@ -96,13 +96,38 @@ async fn download(url: &str, dest: &Path, expect_bytes: u64) -> Result<String, S
     Ok(fold_db::hex::hex_lower(hasher.finalize()))
 }
 
+/// The most downloads of one archive in one stage.
+const DOWNLOAD_TRIES: u32 = 3;
+
+/// [`download`], tried again after a transient failure such as one store 500. Each try
+/// writes the archive from its start. A refusal is final.
+async fn download_with_retries(
+    url: &str,
+    dest: &Path,
+    expect_bytes: u64,
+) -> Result<String, StageError> {
+    let mut wait = Duration::from_secs(1);
+    let mut tried = 1;
+    loop {
+        match download(url, dest, expect_bytes).await {
+            Err(StageError::Transient(message)) if tried < DOWNLOAD_TRIES => {
+                super::switch::note(&format!("{message}; downloading again"));
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+                tried += 1;
+            }
+            other => return other,
+        }
+    }
+}
+
 fn finalize_modes(dir: &Path, release_json: Option<&[u8]>) -> Result<(), StageError> {
     for name in ["lastdb", "lastdbd"] {
         fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o555))
             .map_err(|e| refused(format!("cannot set mode on {name}: {e}")))?;
     }
     if let Some(bytes) = release_json {
-        let path = dir.join("release.json");
+        let path = dir.join(disk_format::layout::UPGRADE_RELEASE_FILE);
         fs::write(&path, bytes).map_err(|e| refused(format!("cannot write release.json: {e}")))?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o444))
             .map_err(|e| refused(format!("cannot set mode on release.json: {e}")))?;
@@ -158,7 +183,7 @@ pub(super) fn stage_release(
         .enable_all()
         .build()
         .map_err(|e| refused(format!("cannot construct download runtime: {e}")))?;
-    let hash = runtime.block_on(download(
+    let hash = runtime.block_on(download_with_retries(
         &release.archive_url,
         &archive,
         release.archive_bytes,
@@ -241,7 +266,7 @@ pub(super) fn stage_pair(paths: &Paths, source: &Path, home: &Path) -> Result<St
 pub(super) fn attach_release(dir: &Path, release: &Release) -> Result<(), String> {
     check_binaries(dir, release).map_err(|e| e.message().to_owned())?;
     let entry = serde_json::to_vec_pretty(release).map_err(|e| e.to_string())?;
-    let path = dir.join("release.json");
+    let path = dir.join(disk_format::layout::UPGRADE_RELEASE_FILE);
     if path.exists() {
         return Ok(());
     }
@@ -252,7 +277,7 @@ pub(super) fn attach_release(dir: &Path, release: &Release) -> Result<(), String
 
 /// The release record of a program folder, if it has one.
 pub(super) fn read_release(dir: &Path) -> Option<Release> {
-    let bytes = fs::read(dir.join("release.json")).ok()?;
+    let bytes = fs::read(dir.join(disk_format::layout::UPGRADE_RELEASE_FILE)).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 

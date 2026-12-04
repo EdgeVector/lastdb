@@ -21,7 +21,9 @@ use crate::storage::disk_pack::transaction;
 use crate::storage::disk_pack::transaction::phases::{self, Step};
 
 pub use crate::schema::types::LogRow;
-pub use crate::storage::format::metadata::{ReplayStamp, ReplayStreamHead, SIGNED_LOG_PAGE_MAX};
+pub use crate::storage::format::metadata::{
+    ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners, SIGNED_LOG_PAGE_MAX,
+};
 pub use replay::ReplayAttachmentSlots;
 
 /// The author clock keeps `writer_id` in base64. Record authorship uses lowercase hex.
@@ -120,9 +122,15 @@ impl MutationManager {
                 } else {
                     None
                 };
+                let existing_floor = if replaying {
+                    None
+                } else {
+                    self.existing_winner_floor(&groups, &mutations).await?
+                };
                 self.prepare_mutation_author_clocks(
                     &mut mutations,
                     previous.as_ref(),
+                    existing_floor,
                     captured,
                     replaying,
                 )
@@ -148,7 +156,12 @@ impl MutationManager {
             let revs = mutations
                 .iter()
                 .zip(&stamps)
-                .map(|(m, s)| (m.uuid.clone(), s.revision()))
+                .map(|(m, s)| {
+                    (
+                        m.uuid.clone(),
+                        lastdb_model::record_value::stamp_revision(s),
+                    )
+                })
                 .collect();
             // Canonical keys and validated CAS/fields are already in place before signing.
             // The spool entry goes to the cloud log: it is written for the upload of this

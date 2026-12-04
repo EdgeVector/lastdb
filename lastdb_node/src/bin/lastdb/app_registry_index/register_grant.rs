@@ -66,6 +66,22 @@ pub(super) fn unregister(home: &Path, app: &str) -> Result<bool, String> {
         .ok_or_else(|| format!("the node did not say whether app '{app}' was removed"))
 }
 
+/// Apply `new`'s grant state: register its access, or drop a prior grant if `old_restricted`.
+pub(super) fn sync_grant(
+    home: &Path,
+    new: &ManagedReceipt,
+    old_restricted: bool,
+) -> Result<(), String> {
+    if new.listing.access.is_some() {
+        register(home, new)
+    } else if old_restricted {
+        unregister(home, &new.app_id)?;
+        Ok(())
+    } else {
+        Ok(())
+    }
+}
+
 /// Put the previous version back and register its access again (or drop the grant on first install).
 pub(super) fn undo_activation(
     root: &Path,
@@ -75,17 +91,66 @@ pub(super) fn undo_activation(
     owned: &HashSet<String>,
     snap: &[(PathBuf, Option<PathBuf>)],
 ) -> Result<(), String> {
+    let mut errors = Vec::new();
     let Some(target) = old else {
-        let _ = std::fs::remove_file(root.join("current"));
-        let _ = unregister(home, app_id);
-        return super::managed_manifest::restore(snap);
+        match std::fs::remove_file(root.join("current")) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => errors.push(format!("remove current link: {e}")),
+        }
+        if let Err(e) = super::managed_manifest::restore(snap) {
+            errors.push(format!("restore command links: {e}"));
+        }
+        if let Err(e) = unregister(home, app_id) {
+            errors.push(format!("unregister app grant: {e}"));
+        }
+        return finish_undo(&errors);
     };
-    super::managed_manifest::flip(&root.join("current"), target)?;
-    let old_receipt = super::managed::receipt(&root.join("current"))?;
-    let plan = InstallPlan::load(&root.join("current/source"), &old_receipt.app_id)?;
-    super::managed::apply_links(root, home, &old_receipt, &plan, owned)?;
-    super::managed_manifest::restore(snap)?;
-    register(home, &old_receipt)
+    let flipped = match super::managed_manifest::flip(&root.join("current"), target) {
+        Ok(()) => true,
+        Err(e) => {
+            errors.push(format!("restore current link: {e}"));
+            false
+        }
+    };
+    // Restore snapped command links and revoke/restore the daemon grant BEFORE running
+    // prior `apply_links` / `post_install`, so a failing `post_install` never leaves new
+    // command links or an expanded grant active.
+    if let Err(e) = super::managed_manifest::restore(snap) {
+        errors.push(format!("restore command links: {e}"));
+    }
+    let old_receipt = super::managed::receipt(target)
+        .ok()
+        .filter(|receipt| receipt.app_id == app_id);
+    if let Some(receipt) = old_receipt
+        .as_ref()
+        .filter(|receipt| receipt.listing.access.is_some())
+    {
+        if let Err(e) = register(home, receipt) {
+            errors.push(format!("restore app grant: {e}"));
+        }
+    } else if let Err(e) = unregister(home, app_id) {
+        errors.push(format!("unregister app grant: {e}"));
+    }
+    if let (true, Some(receipt)) = (flipped, old_receipt.as_ref()) {
+        match InstallPlan::load(&root.join("current/source"), &receipt.app_id) {
+            Ok(plan) => {
+                if let Err(e) = super::managed::apply_links(root, home, receipt, &plan, owned) {
+                    errors.push(format!("restore prior app links: {e}"));
+                }
+            }
+            Err(e) => errors.push(format!("load prior install manifest: {e}")),
+        }
+    }
+    finish_undo(&errors)
+}
+
+fn finish_undo(errors: &[String]) -> Result<(), String> {
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 fn app_data_dir(app: &str) -> Result<String, String> {

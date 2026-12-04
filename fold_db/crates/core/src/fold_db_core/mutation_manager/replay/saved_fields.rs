@@ -49,7 +49,7 @@ pub(super) fn saved_from_mutation(
         .or_else(|| Some(writer.clone()));
     Ok(SavedReplayFields {
         fields,
-        _old_alternates: DroppedOnRead,
+        old_alternates: DroppedOnRead,
         writer,
         created_by,
         meta: replacement_metadata(mutation),
@@ -69,7 +69,7 @@ pub(super) fn saved_from_live(
         .unwrap_or_else(|| fallback_writer.to_owned());
     SavedReplayFields {
         fields: live.fields.clone(),
-        _old_alternates: DroppedOnRead,
+        old_alternates: DroppedOnRead,
         writer,
         created_by: live.created_by.clone(),
         meta: live
@@ -246,4 +246,37 @@ pub(super) fn apply_attachment_patch(
             None => {}
         }
     }
+}
+
+/// Sweep `signed-replay-fields:schema:<space>:` entries whose winning stamp is
+/// absent or at or below `floor`, preserving writes strictly above `floor`.
+pub(super) async fn reconcile_saved_replay_floor(
+    manager: &MutationManager,
+    schema_name: &str,
+    floor: &ReplayStamp,
+) -> Result<(), SchemaError> {
+    let records = manager.db_ops.records();
+    let prefix = records.format.saved_replay_prefix(schema_name);
+    let (start, end) = lastdb_model::kind_partition::exact_prefix_bounds(&prefix);
+    let store = records.format.metadata_reader();
+    let runtime = manager.db_ops.native_runtime();
+    let metadata = manager.db_ops.metadata();
+    let mut walk = crate::db_operations::record_store::RangeWalk::new(
+        start.as_bytes(),
+        end.as_bytes(),
+        crate::storage::format::SCHEMA_RELEASE_ROWS,
+    );
+    while !walk.done() {
+        let rows = records.walk_store_step(&store, &mut walk).await?;
+        if !rows.is_empty() {
+            let keys = rows.into_iter().map(|(k, _)| k).collect();
+            runtime
+                .replay_accepted(crate::storage::disk_pack::transaction::scope(
+                    std::sync::Arc::clone(&runtime),
+                    metadata.clear_saved_replay_at_floor(schema_name, keys, floor),
+                ))
+                .await?;
+        }
+    }
+    Ok(())
 }

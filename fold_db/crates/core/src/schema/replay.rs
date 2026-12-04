@@ -1,9 +1,13 @@
 //! Schema drop lifecycle, interrupted-drop recovery, and replay compatibility checks.
 
 use super::{require_explicit_record_keys, Schema, SchemaCore, SchemaError, SchemaState};
-use crate::db_operations::schema_store::{is_compatible_schema_update, SchemaDrop};
+use crate::db_operations::schema_store::{
+    is_compatible_schema_update, merge_replay_schemas, prune_fenced_schema,
+    replay_field_winners_for, resolve_fenced_merge, SchemaDrop,
+};
 use crate::db_operations::AlternateIndexReport;
-use crate::storage::format::metadata::{ReplayStamp, SchemaReplayDrop};
+use crate::storage::disk_pack::transaction;
+use crate::storage::format::metadata::{ReplayStamp, SchemaReplayDrop, SchemaReplayFieldWinners};
 
 impl SchemaCore {
     pub async fn drop_schema(&self, schema_name: &str) -> Result<bool, SchemaError> {
@@ -17,11 +21,13 @@ impl SchemaCore {
         receipt_id: &[u8; 32],
         digest: &[u8; 32],
         stamp: &ReplayStamp,
+        fence_stamp: Option<&ReplayStamp>,
     ) -> Result<(), SchemaError> {
         let drop_op = SchemaReplayDrop {
             id: receipt_id,
             digest,
             stamp,
+            fence_stamp,
         };
         let runtime = self.db_ops.native_runtime();
         runtime
@@ -64,6 +70,104 @@ impl SchemaCore {
         existing.ensure_field_hashes();
         next.ensure_field_hashes();
         is_compatible_schema_update(&existing, &next)
+    }
+
+    /// Build per-field replay provenance for a freshly installed remote schema.
+    #[must_use]
+    pub fn replay_field_winners_for(
+        schema: &Schema,
+        stamp: &ReplayStamp,
+    ) -> SchemaReplayFieldWinners {
+        replay_field_winners_for(schema, stamp)
+    }
+
+    /// Merge `stored` and `incoming` symmetrically under the additive superset
+    /// rule with per-field replay provenance, returning `Ok(None)` when their
+    /// immutable core or overlapping fields genuinely conflict.
+    pub fn merge_replay_update(
+        stored: &Schema,
+        incoming: &Schema,
+        stored_winner: Option<&ReplayStamp>,
+        stored_fields: &SchemaReplayFieldWinners,
+        incoming_stamp: &ReplayStamp,
+    ) -> Result<Option<(Schema, SchemaReplayFieldWinners)>, SchemaError> {
+        let mut stored = stored.clone();
+        let mut incoming = incoming.clone();
+        stored.ensure_field_hashes();
+        incoming.ensure_field_hashes();
+        merge_replay_schemas(
+            &stored,
+            &incoming,
+            stored_winner,
+            stored_fields,
+            incoming_stamp,
+        )
+    }
+
+    /// Resolve a conflict between `stored` and `incoming` when every conflicting
+    /// field, type, description, or key profile in `stored` came from declarations
+    /// strictly older than both `stored_winner` and `incoming_stamp`.
+    pub fn resolve_fenced_merge(
+        stored: &Schema,
+        incoming: &Schema,
+        stored_winner: Option<&ReplayStamp>,
+        stored_fields: &SchemaReplayFieldWinners,
+        incoming_stamp: &ReplayStamp,
+    ) -> Result<Option<(Schema, SchemaReplayFieldWinners, ReplayStamp)>, SchemaError> {
+        let mut stored = stored.clone();
+        let mut incoming = incoming.clone();
+        stored.ensure_field_hashes();
+        incoming.ensure_field_hashes();
+        resolve_fenced_merge(
+            &stored,
+            &incoming,
+            stored_winner,
+            stored_fields,
+            incoming_stamp,
+        )
+    }
+
+    /// Prune fields, marks, metadata, and purpose in `stored` whose provenance
+    /// sits at or below `fence`, returning `Ok(None)` when nothing changed.
+    pub fn prune_fenced_update(
+        stored: &Schema,
+        stored_winner: Option<&ReplayStamp>,
+        stored_fields: &SchemaReplayFieldWinners,
+        fence: &ReplayStamp,
+    ) -> Result<Option<(Schema, SchemaReplayFieldWinners)>, SchemaError> {
+        let mut stored = stored.clone();
+        stored.ensure_field_hashes();
+        prune_fenced_schema(&stored, stored_winner, stored_fields, fence)
+    }
+
+    /// Persist a fence-reconciled schema inside an active replay transaction,
+    /// scheduling alternate-key removals or promoted fills and updating the
+    /// in-memory catalog on commit.
+    pub async fn replace_reconciled_schema(&self, mut schema: Schema) -> Result<(), SchemaError> {
+        require_explicit_record_keys(&schema)?;
+        schema.validate()?;
+        schema.ensure_field_hashes();
+        transaction::scope(self.db_ops.native_runtime(), async {
+            let existing = self.db_ops.schemas().get_schema(&schema.name).await?;
+            super::stamp_identity_for_load(&mut schema, existing.as_ref());
+            let name = schema.name.clone();
+            self.db_ops
+                .schemas()
+                .replace_reconciled_schema(&name, &schema)
+                .await?;
+            if let Some(stored) = &existing {
+                self.db_ops
+                    .records()
+                    .stage_key_changes(stored, &schema)
+                    .await?;
+            }
+            let state = match self.db_ops.schemas().get_schema_state(&name).await? {
+                Some(st) => st,
+                None => self.get_schema_and_state(&name)?.1,
+            };
+            self.publish_catalog(name, Some(schema), state)
+        })
+        .await
     }
 
     /// Check (`rebuild` false) or rebuild the alternate-key index rows of one

@@ -68,8 +68,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch(url):
-    """HTTPS only, no redirect, at most 256 KiB. A missing object (403 or 404) gives None."""
+def fetch(url, missing_statuses=(403, 404)):
+    """HTTPS only, no redirect, at most 256 KiB. Selected HTTP statuses give None."""
     if not url.startswith("https://"):
         raise ListError("A list is read over HTTPS only")
     opener = urllib.request.build_opener(_NoRedirect)
@@ -77,7 +77,7 @@ def fetch(url):
         with opener.open(urllib.request.Request(url, headers={"User-Agent": "lastdb-node-list"}), timeout=30) as reply:
             raw = reply.read(MAX_OBJECT + 1)
     except urllib.error.HTTPError as error:
-        if error.code in (403, 404):
+        if error.code in missing_statuses:
             return None
         raise ListError(f"Reading {url} answered HTTP {error.code}") from error
     except urllib.error.URLError as error:
@@ -121,16 +121,16 @@ def verify_pair(raw, sig_raw, keys, channel, target):
     return doc
 
 
-def read_pair(index, channel, target):
-    raw = fetch(object_url(index, channel, target, ""))
-    sig = fetch(object_url(index, channel, target, ".sig"))
+def read_pair(index, channel, target, missing_statuses=(403, 404)):
+    raw = fetch(object_url(index, channel, target, ""), missing_statuses)
+    sig = fetch(object_url(index, channel, target, ".sig"), missing_statuses)
     return raw, sig
 
 
-def read_verified(index, channel, target, keys):
+def read_verified(index, channel, target, keys, missing_statuses=(403, 404)):
     """The verified list, or None when both objects are missing. One retry after a mismatch."""
     for attempt in (1, 2):
-        raw, sig = read_pair(index, channel, target)
+        raw, sig = read_pair(index, channel, target, missing_statuses)
         if raw is None and sig is None:
             return None
         if raw is None or sig is None:

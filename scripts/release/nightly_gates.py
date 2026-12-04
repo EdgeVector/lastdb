@@ -16,30 +16,53 @@ GATE_WORKFLOWS = {"ci-required": "ci-required.yml", "benchmark-complete": "bench
                   **{name: "codeql.yml" for name in CHECKS if name.startswith("CodeQL security")}}
 # A gate whose workflow run does not exist yet is given this long (from the start of the wait) to appear.
 NEVER_STARTED_GRACE_SECONDS = 300
-GATE_STATES = ("passed", "running", "never_started", "dead")
-# Dry-run commits (2026-12-02). CANCELLED_SOURCE: its ci-required run was replaced by the next push
-# before any job started. GREEN_SOURCE: every gate passed.
-CANCELLED_SOURCE = "57bfd42eea04e1e58164bcccf97bf25f53c75331"
-GREEN_SOURCE = "f39f78029c410c0a35ae6c1f5556b43b067d87af"
+MAX_WORKFLOW_RUN_PAGES = 10
+
+
+def _workflow_runs_detail(source):
+    """The newest non-schedule run of each gate workflow at one exact source, plus scheduled run IDs."""
+    latest, scheduled, single_run = {}, set(), set()
+    for wf_file in sorted(set(GATE_WORKFLOWS.values())):
+        seen, total = 0, 0
+        for page in range(1, MAX_WORKFLOW_RUN_PAGES + 1):
+            result = gh_json(
+                f"repos/{REPOSITORY}/actions/workflows/{wf_file}/runs"
+                f"?head_sha={source}&per_page=100&page={page}"
+            )
+            rows, total = result["workflow_runs"], result["total_count"]
+            if (not isinstance(rows, list) or len(rows) > 100
+                    or type(total) is not int or not 0 <= total <= MAX_WORKFLOW_RUN_PAGES * 100):
+                raise ValueError("The exact-source workflow run list exceeds its bound")
+            for run in rows:
+                if run.get("head_sha") != source:
+                    raise ValueError("A workflow run belongs to another source")
+                if str(run.get("path", "")) != f".github/workflows/{wf_file}":
+                    continue
+                identity = run["id"]
+                if type(identity) is not int or identity <= 0:
+                    raise ValueError("An exact-source workflow run identity is invalid")
+                # Advisory scheduled runs (e.g. daily bench.yml or weekly codeql.yml) must not
+                # collide with or abort exact-source commit gates.
+                if run.get("event") == "schedule":
+                    scheduled.add(identity)
+                    continue
+                if wf_file not in latest or identity > latest[wf_file]["id"]:
+                    latest[wf_file] = run
+            seen += len(rows)
+            if seen >= total:
+                break
+            if not rows:
+                raise ValueError("The exact-source workflow run list ended before its reported count")
+        else:
+            raise ValueError("The exact-source workflow run list did not finish within its bound")
+        if total == 1 and wf_file in latest and latest[wf_file].get("run_attempt", 1) == 1:
+            single_run.add(wf_file)
+    return latest, frozenset(scheduled), frozenset(single_run)
+
+
 def _workflow_runs(source):
-    """The newest workflow run of each gate workflow at one exact source."""
-    result = gh_json(f"repos/{REPOSITORY}/actions/runs?head_sha={source}&per_page=100")
-    rows = result["workflow_runs"]
-    if not isinstance(rows, list) or len(rows) > 100:
-        raise ValueError("The exact-source workflow run list exceeds its bound")
-    wanted, latest = set(GATE_WORKFLOWS.values()), {}
-    for run in rows:
-        if run.get("head_sha") != source:
-            raise ValueError("A workflow run belongs to another source")
-        file = str(run.get("path", "")).rsplit("/", 1)[-1]
-        if file not in wanted or not str(run.get("path", "")).startswith(".github/workflows/"):
-            continue
-        identity = run["id"]
-        if type(identity) is not int or identity <= 0:
-            raise ValueError("An exact-source workflow run identity is invalid")
-        if file not in latest or identity > latest[file]["id"]:
-            latest[file] = run
-    return latest
+    """The newest non-schedule workflow run of each gate workflow at one exact source."""
+    return _workflow_runs_detail(source)[0]
 
 
 def classify_gate(check, run):
@@ -51,27 +74,48 @@ def classify_gate(check, run):
     succeeded and reported no check). A newer check run of the same name replaces an older one, so a
     rerun that succeeds replaces the cancelled attempt, and a rerun that is still running is awaited.
     """
+    # An already-passed check for this exact commit stays passed even if another run starts later.
+    if check is not None and check.get("status") == "completed" and check.get("conclusion") == "success":
+        return {"state": "passed", "conclusion": "success", "url": check.get("html_url")}
+    # A rerun keeps its workflow run identity but creates fresh jobs and checks.  Until
+    # that rerun completes, an earlier failed check must not make the release give up.
+    if run is not None and run.get("status") != "completed":
+        return {"state": "running", "conclusion": run.get("status"), "url": run.get("html_url")}
     if check is not None:
         if check.get("status") != "completed":
             return {"state": "running", "conclusion": check.get("status"), "url": check.get("html_url")}
-        if check.get("conclusion") == "success":
-            return {"state": "passed", "conclusion": "success", "url": check.get("html_url")}
         return {"state": "dead", "conclusion": check.get("conclusion"), "url": check.get("html_url"), "kind": "check"}
     if run is None:
         return {"state": "never_started", "conclusion": None, "url": None}
-    if run.get("status") != "completed":
-        return {"state": "running", "conclusion": run.get("status"), "url": run.get("html_url")}
     if run.get("conclusion") == "success":
         return {"state": "never_started", "conclusion": "success (no check reported)", "url": run.get("html_url")}
     return {"state": "dead", "conclusion": run.get("conclusion"), "url": run.get("html_url"), "kind": "workflow run"}
 
 
+def _collect_gates(source):
+    """Classify every gate at one exact source and return both gate states and selected checks."""
+    # Check runs alone cannot identify an active rerun: GitHub leaves the previous
+    # completed check visible until the rerun creates its replacement.
+    runs, scheduled, single_run_workflows = _workflow_runs_detail(source)
+    single_run_checks = frozenset(
+        name for name, wf_file in GATE_WORKFLOWS.items() if wf_file in single_run_workflows
+    )
+    expected_run_ids = {
+        name: runs[wf_file]["id"] for name, wf_file in GATE_WORKFLOWS.items() if wf_file in runs
+    }
+    latest = _latest_checks(
+        source,
+        ignored_run_ids=scheduled,
+        single_run_checks=single_run_checks,
+        expected_run_ids=expected_run_ids,
+    )
+    states = {name: classify_gate(latest.get(name), runs.get(GATE_WORKFLOWS[name])) for name in CHECKS}
+    return states, latest
+
+
 def classify_gates(source):
     """Classify every gate at one exact source from its check runs and workflow runs."""
-    latest = _latest_checks(source)
-    runs = {} if all(name in latest and latest[name].get("status") == "completed"
-                     and latest[name].get("conclusion") == "success" for name in CHECKS) else _workflow_runs(source)
-    return {name: classify_gate(latest.get(name), runs.get(GATE_WORKFLOWS[name])) for name in CHECKS}
+    return _collect_gates(source)[0]
 
 
 def table(states):
@@ -111,13 +155,12 @@ def wait_gates(plan, wait_seconds=RELEASE_GATE_WAIT_SECONDS):
     deadline = begin + wait_seconds
     grace = min(NEVER_STARTED_GRACE_SECONDS, wait_seconds)
     while True:
-        states = classify_gates(source)
+        states, latest = _collect_gates(source)
         failure = dead_gates(source, states)
         if failure is not None:
             summary(f"### Exact-source gates for `{source}`\n\n```\n{table(states)}\n```\n")
             raise failure
         if all(value["state"] == "passed" for value in states.values()):
-            latest = _latest_checks(source)
             return {"skipped": False, "source": source,
                     "checks": {name: {"id": latest[name]["id"], "url": latest[name]["html_url"]} for name in CHECKS}}
         missing = [name for name, value in states.items() if value["state"] == "never_started"]
@@ -180,37 +223,3 @@ def choose_source(source):
     if failure is not None:
         raise RuntimeError(f"{failure} Newest main commit with every gate passed: {green or 'none within 12 commits'}.")
     return states
-
-
-def dry_run(pr_head):
-    """Exercise the gate logic on three commits and assert the answers (runs on pull requests only)."""
-    started = time.monotonic()
-    own = classify_gates(_sha(pr_head, "pull-request head"))
-    print("(i) this pull request's head " + pr_head + ":\n" + table(own), flush=True)
-    if any(value["state"] not in GATE_STATES for value in own.values()):
-        raise AssertionError("The pull-request head has an unknown gate state")
-    cancelled = classify_gates(CANCELLED_SOURCE)
-    print("(ii) " + CANCELLED_SOURCE + " (its ci-required run was cancelled):\n" + table(cancelled), flush=True)
-    ci = cancelled["ci-required"]
-    if ci["state"] != "dead" or ci["conclusion"] != "cancelled":
-        raise AssertionError("A cancelled ci-required run must classify as dead (cancelled)")
-    try:
-        wait_gates({"repository": REPOSITORY, "event_name": "workflow_dispatch", "source": CANCELLED_SOURCE}, 5400)
-    except RuntimeError as error:
-        message = str(error)
-        if "ci-required" not in message or "cancelled" not in message or "/actions/runs/" not in message \
-                or "Dispatch the nightly again" not in message or time.monotonic() - started > 120:
-            raise AssertionError("The cancelled gate must fail at once naming the gate, run, and remedy") from error
-        print("(ii) failed at once, as expected: " + message, flush=True)
-    else:
-        raise AssertionError("A cancelled gate must fail the wait")
-    green = classify_gates(GREEN_SOURCE)
-    print("(iii) " + GREEN_SOURCE + " (every gate passed):\n" + table(green), flush=True)
-    if any(value["state"] != "passed" for value in green.values()):
-        raise AssertionError("The known green commit must classify every gate as passed")
-    result = wait_gates({"repository": REPOSITORY, "event_name": "workflow_dispatch", "source": GREEN_SOURCE}, 0)
-    if result["skipped"] or set(result["checks"]) != set(CHECKS):
-        raise AssertionError("The known green commit must pass the wait")
-    summary("### Gate dry run\n\nAll three cases gave the expected answer: this pull request's head was classified, "
-            f"`{CANCELLED_SOURCE}` failed at once (ci-required cancelled), and `{GREEN_SOURCE}` passed.\n")
-    return {"dry_run": "passed", "cases": 3}

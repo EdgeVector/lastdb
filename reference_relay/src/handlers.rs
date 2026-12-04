@@ -10,7 +10,7 @@ use axum::Json;
 use mutation_log::{DatabaseId, NodeKey, Operation, SignedEntry};
 use relay_protocol::{
     error_fields, AppendBody, Endpoint, LogAppend, LogAppendAnswer, LogReadAnswer, LogReadRequest,
-    LogStreams, LogStreamsAnswer, ReadItem,
+    LogStreams, LogStreamsAnswer, ReadItem, MAX_MEMBER_FUTURE_SKEW_MS,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -19,10 +19,10 @@ use tokio::sync::Mutex;
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
-use crate::grant_index::GrantIndex;
+use crate::grant_index::{Birth, GrantIndex};
 use crate::request_log::EntriesReturned;
 use crate::segment_api::{append_segment, entries_held, read_items};
-use crate::store::{require_hex64, Store};
+use crate::store::{now_ms, require_hex64, Store};
 use crate::store_read::{read_position, ReadPosition};
 
 /// Shared process state.
@@ -91,24 +91,9 @@ pub(crate) async fn log_append(
     let signed = gate::parse_entries(entries)?;
     let mut grants = state.grants.lock().await;
     let plan = gate::authorize_append(&grants, &db, &caller, &signed)?;
-    if grants
-        .birth(&db)
-        .is_some_and(|birth| !birth.policy.is_publisher())
-    {
-        for entry in &signed {
-            if let SignedEntry::Data { body, .. } = entry {
-                if let Some(file) = &body.file {
-                    if !state
-                        .store
-                        .record_file_exists(&req.database_id, &file.sha256.to_hex())
-                        .await
-                    {
-                        return Err(ApiError::not_found(error_fields::ENTRIES_FILE));
-                    }
-                }
-            }
-        }
-    }
+    let birth = grants.birth(&db).or(plan.birth());
+    check_member_lamport(birth, &caller, &signed)?;
+    crate::blob_reclaim::check_record_files(&state.store, &db, &req.database_id, &signed).await?;
     let (stored, duplicate) = state
         .store
         .append_entries(&req.database_id, entries)
@@ -118,6 +103,26 @@ pub(crate) async fn log_append(
         stored: u64::from(stored),
         duplicate,
     }))
+}
+
+/// Reject member (non-owner) `data` entries whose `lamport` order value is too far in the future.
+fn check_member_lamport(
+    birth: Option<Birth>,
+    caller: &NodeKey,
+    entries: &[SignedEntry],
+) -> ApiResult<()> {
+    if birth.is_none_or(|birth| birth.owner == *caller) {
+        return Ok(());
+    }
+    let max_lamport = now_ms().saturating_add(MAX_MEMBER_FUTURE_SKEW_MS);
+    for entry in entries {
+        if let SignedEntry::Data { header, .. } = entry {
+            if header.lamport > max_lamport {
+                return Err(ApiError::invalid(error_fields::ENTRIES_LAMPORT));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn log_read(

@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::dto_store::{InlineFileRow, KeyValueRow, RecordMetadataRow};
+use crate::dto_store::{DroppedOnRead, InlineFileRow, KeyValueRow, RecordMetadataRow};
 
 /// Last-writer replay order stamp stored under `metadata/signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -41,12 +41,9 @@ pub struct ReplayCreationRow {
 #[serde(deny_unknown_fields)]
 pub struct SavedReplayFieldsRow {
     pub fields: BTreeMap<String, Value>,
-    #[serde(
-        default,
-        rename = "alternates",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub old_alternates: Option<Value>,
+    #[serde(default, rename = "alternates", skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Value>"))]
+    pub old_alternates: DroppedOnRead,
     pub writer: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by: Option<String>,
@@ -179,4 +176,110 @@ pub struct ShareStubRow {
     pub writer_seq: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authored_at_ms: Option<u64>,
+}
+
+/// Sort order of a sorted field or one `order_by` part inside [`FieldKeyRow`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FieldOrderRow {
+    #[default]
+    Ascending,
+    LargestFirst,
+}
+
+/// One `order_by` part inside [`OrderByRow`]: either a bare field name or an explicit field + order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged)]
+pub enum OrderPartRow {
+    Field(String),
+    Ordered(OrderedFieldRow),
+}
+
+/// Explicit field and sort direction inside [`OrderPartRow::Ordered`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct OrderedFieldRow {
+    pub field: String,
+    #[serde(default)]
+    pub order: FieldOrderRow,
+}
+
+/// Alternate-key mark inside [`FieldKeyRow`]: either a boolean flag or an `order_by` specification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged)]
+pub enum AlternateKeyMarkRow {
+    Flag(bool),
+    Ordered(OrderByRow),
+}
+
+/// Ordered alternate-key specification inside [`AlternateKeyMarkRow::Ordered`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct OrderByRow {
+    pub order_by: Vec<OrderPartRow>,
+}
+
+/// Persisted field-key mark mirroring `schema_types::field_keys::FieldKey`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FieldKeyRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternate_key: Option<AlternateKeyMarkRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sorted: Option<FieldOrderRow>,
+}
+
+/// Originating winning [`ReplayStampRow`] for each optional per-field metadata map
+/// (`field_versions`, `field_declarations`, `field_classifications`,
+/// `field_interest_categories`) plus inherited `field_types` narrowings and
+/// `field_descriptions` inside [`SchemaReplayFieldWinnersRow`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct FieldMetaStampsRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<ReplayStampRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<ReplayStampRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classification: Option<ReplayStampRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interest_category: Option<ReplayStampRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<ReplayStampRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<ReplayStampRow>,
+}
+
+impl FieldMetaStampsRow {
+    /// True when no optional per-field metadata stamp is recorded.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.version.is_none()
+            && self.declaration.is_none()
+            && self.classification.is_none()
+            && self.interest_category.is_none()
+            && self.field_type.is_none()
+            && self.description.is_none()
+    }
+}
+
+/// Per-field replay stamp provenance stored under
+/// `metadata/signed-replay-winner:schema-fields:<sha256(schema)>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct SchemaReplayFieldWinnersRow {
+    #[serde(default)]
+    pub fields: BTreeMap<String, ReplayStampRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<ReplayStampRow>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deferred_keys: BTreeMap<String, FieldKeyRow>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub meta: BTreeMap<String, FieldMetaStampsRow>,
 }

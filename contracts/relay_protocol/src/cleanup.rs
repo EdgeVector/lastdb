@@ -282,17 +282,18 @@ impl BlobDropRequest {
         self.fenced_for(publisher, false)
     }
 
-    /// Include member streams in the fence when they can publish records.
+    /// Include member streams in the fence when write-grant members can publish
+    /// record files (`fence_members`).
     #[must_use]
     pub fn fenced_for(
         &self,
         publisher: &str,
-        multi_writer: bool,
+        fence_members: bool,
     ) -> Vec<(&StreamPosition, &'static str)> {
         let mut streams = Vec::with_capacity(self.heads.len() + 1);
         streams.push((&self.snapshot, "snapshot"));
         for head in &self.heads {
-            if multi_writer || head.writer_or(publisher) == publisher {
+            if fence_members || head.writer_or(publisher) == publisher {
                 streams.push((head, "heads"));
             }
         }

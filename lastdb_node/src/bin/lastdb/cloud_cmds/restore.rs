@@ -15,7 +15,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-const INTENT: &str = ".native_backup_registration.json";
+const INTENT: &str = disk_format::layout::NATIVE_BACKUP_REGISTRATION_FILE;
 const RECOVERY_ERRS: [&str; 4] = [
     "registration result is uncertain; retain this credentials home and its device intent; do not retry automatically",
     "registered account differs; retain the device intent",
@@ -222,10 +222,13 @@ pub(super) fn recover_credentials_home(
     let into = lastdb_node::profile::paths::expand_tilde_path(&args.into)?;
     let mut target = FreshHome::preflight_empty_parent(&into)?.create()?;
     let device = lastdb_node::cloud::recovery_device_id(&seed)?;
-    let intent = serde_json::to_vec(&serde_json::json!({
-        "version": 1, "account_id": account, "environment": env.as_str(),
-        "device_id": device, "registration_attempted": true,
-    }))
+    let intent = serde_json::to_vec(&disk_format::dto_home::NativeBackupRegistrationFile {
+        version: disk_format::versions::NATIVE_BACKUP_REGISTRATION_VERSION,
+        account_id: account.as_str().to_owned(),
+        environment: env.as_str().to_owned(),
+        device_id: device.clone(),
+        registration_attempted: true,
+    })
     .map_err(|_| "cannot encode registration intent")?;
     target.write(IDENTITY_KEY_FILE, seed.as_ref())?;
     target.write(INTENT, &intent)?;

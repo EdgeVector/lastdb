@@ -271,21 +271,17 @@ pub(crate) fn print_rank(rank: &RankDocument) {
     );
     for app in &rank.apps {
         println!(
-            "  app {} score={} dependency={} reader_writer={} adoption={}",
-            app.app_id,
-            app.score,
-            app.links.dependency,
-            app.links.reader_writer,
-            app.links.adoption
+            "  app {} score={} indexer={} reader_writer={} adoption={}",
+            app.app_id, app.score, app.links.indexer, app.links.reader_writer, app.links.adoption
         );
     }
     for schema in &rank.schemas {
         println!(
-            "  schema {} score={} apps={} dependency={} reader_writer={} adoption={}",
+            "  schema {} score={} apps={} indexer={} reader_writer={} adoption={}",
             schema.name,
             schema.score,
             schema.apps.len(),
-            schema.links.dependency,
+            schema.links.indexer,
             schema.links.reader_writer,
             schema.links.adoption
         );

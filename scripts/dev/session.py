@@ -209,7 +209,7 @@ class Session:
 
     def app_env(self, name, app):
         """What the app launcher gives an installed app: the app socket, its id and its own folder."""
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", app):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", app):
             raise ValueError(f"invalid app id {app}")
         env = self.env(name)
         data = Path(env["LASTDB_APPS_ROOT"]) / app / "data"

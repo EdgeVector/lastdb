@@ -1,18 +1,23 @@
 //! Remove one installed app from this machine.
 //!
 //! `post_install` is the only install step that runs after the app is on the
-//! machine. `InstallPlan` rejects unknown fields, so the manifest has no
-//! uninstall step, and the receipt does not record which services a step
-//! started. `routines` and `remote` retarget LaunchAgents from `post_install`,
-//! and those agents point at `<apps root>/<app>/current/source`. Deleting that
-//! tree would leave them running against a missing program. The labels live
-//! in the app's script, not in the manifest, so this command cannot name what
-//! is still running. It refuses the app instead of guessing.
+//! machine, and the receipt does not record which services a step started.
+//! `routines` and `remote` retarget LaunchAgents from `post_install`, and those
+//! agents point at `<apps root>/<app>/current/source`. Deleting that tree would
+//! leave them running against a missing program. The labels live in the app's
+//! script, not in the manifest, so this command cannot name what is running.
 //!
-//! The owner can say the steps' services are stopped with
+//! An app stops them with an `uninstall` step list in its manifest. When the
+//! newest installed version that ran `post_install` declares one, remove runs
+//! that list once, before the grant, the command links or any version is
+//! deleted; it covers what every retained version's `post_install` started. A
+//! failed step stops the removal with nothing deleted. Remove never guesses a
+//! stop command: without a declared list it refuses the app.
+//!
+//! The owner can instead say the steps' services are stopped with
 //! `--post-install-stopped`. The command takes that as a statement and does
-//! not check it, run or guess a stop command, or change what it removes. The
-//! result lists the steps the statement covered.
+//! not check it or run `uninstall`. The result lists the steps the statement
+//! covered.
 //!
 //! `lastdb app upgrade --all` installs only apps whose `current` receipt is a
 //! file (`installed_app_ids`). Removing that link is what keeps the registry
@@ -30,12 +35,14 @@ use super::managed_manifest::InstallPlan;
 use super::{str_err, RECEIPT_FILE};
 
 mod files;
+mod uninstall;
 
 /// Connect failures use this text. A timeout says `client timeout after` and
 /// must not be treated as a stopped node.
 const NODE_DOWN: &str = "failed to connect to daemon socket";
 
 struct Held {
+    dir: PathBuf,
     receipt: Option<ManagedReceipt>,
     plan: InstallPlan,
 }
@@ -66,26 +73,41 @@ pub(crate) fn remove(
         let _ = fs::remove_dir(&root);
         return finish_grant(app, home, &root);
     }
-    let strict = installed(&root);
-    let held = collect(&root, app, strict)?;
+    let opts = CollectOpts {
+        strict: installed(&root),
+        post_install_stopped,
+    };
+    let held = collect(&root, app, opts)?;
     let covered = service_steps(&held);
-    if !covered.is_empty() && !post_install_stopped {
-        return Err(refusal(app, &covered));
-    }
+    let stopper = if covered.is_empty() || post_install_stopped {
+        None
+    } else {
+        Some(uninstall::pick(&held).ok_or_else(|| refusal(app, &covered))?)
+    };
     let data = data_state(&root, delete_data)?;
-    refuse_odd_files(&root)?;
+    files::refuse_odd_files(&root)?;
     let commands = command_set(&held);
+    let uninstalled = stopper
+        .map(|item| uninstall::run(app, home, item))
+        .transpose()?;
     // A hard node error stops here, before any command link or version is deleted.
     let grant = drop_grant(app, home)?;
     let removed = files::unlink_commands(app, &root, &commands)?;
     files::delete_tree(&root, data)?;
     let mut body = report(app, grant, data, &removed);
     body["post_install_stopped"] = json!(post_install_stopped);
+    body["uninstall_ran"] = json!(uninstalled);
     body["post_install_steps_covered"] = json!(covered
         .iter()
         .map(|(sha, steps)| json!({"sha": sha, "steps": steps}))
         .collect::<Vec<_>>());
     Ok(body)
+}
+
+#[derive(Clone, Copy)]
+struct CollectOpts {
+    strict: bool,
+    post_install_stopped: bool,
 }
 
 fn installed(root: &Path) -> bool {
@@ -173,13 +195,13 @@ fn has_artifacts(root: &Path) -> bool {
     })
 }
 
-fn collect(root: &Path, app: &str, strict: bool) -> Result<Vec<Held>, String> {
+fn collect(root: &Path, app: &str, opts: CollectOpts) -> Result<Vec<Held>, String> {
     let mut seen = BTreeSet::new();
     let mut held = Vec::new();
     real_versions(root)?;
     for name in ["current", "previous"] {
         if let Some(dir) = resolved_link(root, name)? {
-            consider(&dir, app, strict, &mut seen, &mut held)?;
+            consider(&dir, app, opts, &mut seen, &mut held)?;
         }
     }
     let versions = root.join("versions");
@@ -195,7 +217,7 @@ fn collect(root: &Path, app: &str, strict: bool) -> Result<Vec<Held>, String> {
                 ));
             }
             if kind.is_dir() {
-                consider(&path, app, strict, &mut seen, &mut held)?;
+                consider(&path, app, opts, &mut seen, &mut held)?;
             }
         }
     }
@@ -250,7 +272,7 @@ fn resolved_link(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
 fn consider(
     dir: &Path,
     app: &str,
-    strict: bool,
+    opts: CollectOpts,
     seen: &mut BTreeSet<PathBuf>,
     held: &mut Vec<Held>,
 ) -> Result<(), String> {
@@ -258,21 +280,13 @@ fn consider(
     if !seen.insert(dir.clone()) {
         return Ok(());
     }
-    let receipt = match managed::receipt(&dir) {
-        Ok(receipt) => Some(receipt),
-        Err(_) if dir.join(RECEIPT_FILE).is_file() => {
-            return Err(format!(
-                "app '{app}' was not removed. The install receipt in {} could not be read, so this command cannot tell whether its steps start a service.",
-                dir.display()
-            ));
-        }
-        Err(_) => None,
-    };
+    let receipt = managed::receipt(&dir).ok();
+    let corrupt_receipt = receipt.is_none() && dir.join(RECEIPT_FILE).is_file();
     let manifest = dir.join("source/lastdb-app.json");
     if !manifest.is_file() {
-        if strict && receipt.is_some() {
+        if !opts.post_install_stopped && (opts.strict && receipt.is_some() || corrupt_receipt) {
             return Err(format!(
-                "app '{app}' was not removed. {} has a receipt and no install manifest.",
+                "app '{app}' was not removed. {} has a receipt and no install manifest; stop any services it started and pass --post-install-stopped.",
                 dir.display()
             ));
         }
@@ -280,21 +294,24 @@ fn consider(
     }
     let plan = match InstallPlan::load(&dir.join("source"), app) {
         Ok(plan) => plan,
-        Err(error) if strict || receipt.is_some() => {
+        Err(error)
+            if !opts.post_install_stopped
+                && (opts.strict || receipt.is_some() || corrupt_receipt) =>
+        {
             return Err(format!(
-                "app '{app}' was not removed. The install manifest in {} could not be read ({error}), so this command cannot tell whether its steps start a service.",
+                "app '{app}' was not removed. The install manifest in {} could not be read ({error}), so this command cannot tell whether its steps start a service; pass --post-install-stopped if stopped.",
                 dir.display()
             ));
         }
         Err(_) => return Ok(()),
     };
-    if receipt.is_none() && !plan.post_install.is_empty() {
+    if receipt.is_none() && !plan.post_install.is_empty() && !opts.post_install_stopped {
         return Err(format!(
-            "app '{app}' was not removed. {} has post_install steps and no receipt, so this command cannot tell whether those steps ran.",
+            "app '{app}' was not removed. {} has post_install steps and no readable receipt, so this command cannot tell whether those steps ran; pass --post-install-stopped once stopped.",
             dir.display()
         ));
     }
-    held.push(Held { receipt, plan });
+    held.push(Held { dir, receipt, plan });
     Ok(())
 }
 
@@ -365,36 +382,5 @@ fn data_word(root: &Path) -> &'static str {
     match root.join("data").symlink_metadata() {
         Ok(_) => "kept",
         Err(_) => "absent",
-    }
-}
-
-fn refuse_odd_files(root: &Path) -> Result<(), String> {
-    for name in ["rejected-source", "last-checked"] {
-        refuse_directory(&root.join(name))?;
-    }
-    let Ok(entries) = fs::read_dir(root) else {
-        return Ok(());
-    };
-    for entry in entries {
-        let entry = entry.map_err(str_err)?;
-        let Some(name) = entry.file_name().into_string().ok() else {
-            continue;
-        };
-        if name.contains(".new-") {
-            refuse_directory(&entry.path())?;
-        }
-    }
-    Ok(())
-}
-
-fn refuse_directory(path: &Path) -> Result<(), String> {
-    match path.symlink_metadata() {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(str_err(error)),
-        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => Err(format!(
-            "refusing to remove {}: it is a directory",
-            path.display()
-        )),
-        Ok(_) => Ok(()),
     }
 }

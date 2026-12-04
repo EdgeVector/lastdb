@@ -113,7 +113,7 @@ jobs:
 
   publish:
     name: Publish to npm
-    needs: [check, sdk-floor]
+    needs: [check, check-rust, sdk-floor]
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
       (github.ref_type == 'tag' ||
@@ -216,7 +216,7 @@ jobs:
 
   publish-rust:
     name: Publish to crates.io
-    needs: [check-rust, sdk-floor]
+    needs: [check, check-rust, sdk-floor]
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
       (github.ref_type == 'tag' ||
@@ -261,7 +261,7 @@ jobs:
 
   release-asset:
     name: GitHub release with the tarball
-    needs: [check, sdk-floor]
+    needs: [check, check-rust, sdk-floor]
     if: github.repository == 'EdgeVector/lastdb' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

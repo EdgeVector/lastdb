@@ -7,16 +7,17 @@
 //! whole call, and so does the drop while it compares the heads and removes the blobs, so an
 //! entry is appended before the drop (a head moved, nothing is dropped) or after it.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
 use axum::Json;
-use mutation_log::Operation;
+use mutation_log::{DatabaseId, Operation, SignedEntry};
 use relay_protocol::{
-    error_fields, BlobDrop, BlobDropAnswer, BlobList, BlobListAnswer, BlobListed, StreamPosition,
-    LIST_PAGE,
+    error_fields, BlobDrop, BlobDropAnswer, BlobDropRequest, BlobList, BlobListAnswer, BlobListed,
+    StreamPosition, LIST_PAGE,
 };
 use tokio::fs;
 
@@ -24,7 +25,8 @@ use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
 use crate::handlers::{parse_verified, AppState};
-use crate::store::{is_hex64, require_hex64, Store};
+use crate::heads::HeadToken;
+use crate::store::{is_hex64, require_hex64, EntryKey, Store};
 use crate::trim::{snapshot_entry, SnapshotName};
 
 /// `blob/list`: the committed blobs of a database, ascending by digest, for any node that may
@@ -60,20 +62,20 @@ pub(crate) async fn blob_list(
 /// that the head of its snapshot stream and every head it lists are still what it saw.
 ///
 /// The form of the request and the streams it is conditional on are the rules of
-/// `relay_protocol` (`BlobDropRequest::check` and `fenced`), which the Exemem relay calls too:
-/// the snapshot stream and each listed stream of the publisher. A listed stream of another
-/// writer is no condition.
+/// `relay_protocol` (`BlobDropRequest::check` and `fenced_for`), which the Exemem relay calls too:
+/// the snapshot stream, each listed stream of the publisher, and — when any `write` grant exists —
+/// each listed member stream by contiguous head.
 ///
 /// The order is the order of the Exemem relay. (1) Read the head of the snapshot stream and of
-/// each listed stream of the publisher once: no head, or another head than named, is 409 `heads`. (2) A stream
-/// that holds an entry above its head is 409 `heads` too, because such an entry may name a file
-/// and the reader of the stream cannot see it. So is a stream of the publisher that the call
-/// names neither as the snapshot stream nor in `heads` (field `heads`): a device that appeared
-/// after the caller listed the streams. (3) In one step, every head is still as read
-/// (sequence and the count of entries stored beyond a gap), each blob the database holds goes
-/// with its pending record, and a digest it does not hold is counted as absent and its pending
-/// record is left alone. Here the step is one because `log/append` holds the grant index for
-/// its whole call, and so does this call from (1) on.
+/// each fenced stream once: no head, or another head than named, is 409 `heads`. (2) A publisher
+/// stream that holds an entry above its head is 409 `heads` too, because such an entry may name a
+/// file and the reader of the stream cannot see it. So is an unnamed publisher stream (including
+/// seq 0 with pending gapped entries) or an unnamed member stream with `head_seq > 0` when write
+/// grants exist (field `heads`). (3) In one step, every head is still as read (sequence, plus the
+/// beyond-gap count for publisher streams), each blob the database holds goes with its pending
+/// record, and a digest it does not hold is counted as absent and its pending record is left alone.
+/// Here the step is one because `log/append` holds the grant index for its whole call, and so does
+/// this call from (1) on.
 pub(crate) async fn blob_drop(
     State(state): State<Arc<AppState>>,
     Extension(verified): Extension<Caller>,
@@ -89,40 +91,10 @@ pub(crate) async fn blob_drop(
     let _blob_guard = state.blob_lock.lock().await;
     let grants = state.grants.lock().await;
     gate::admit(&grants, &db, &verified.node_key, Operation::BlobDrop)?;
-    let multi_writer = grants
-        .birth(&db)
-        .is_some_and(|birth| !birth.policy.is_publisher());
-    let read = |at: &StreamPosition| {
-        state
-            .store
-            .heads
-            .token(&req.database_id, at.writer_or(&writer), &at.device_id)
-    };
-    let mut tokens = Vec::with_capacity(req.heads.len() + 1);
-    for (at, field) in req.fenced_for(&writer, multi_writer) {
-        let token = read(at)
-            .filter(|token| token.seq == at.writer_seq && !token.beyond)
-            .ok_or_else(|| ApiError::heads_moved(field))?;
-        tokens.push((at, field, token));
-    }
-    // A stream of the publisher that the caller did not name: an entry on it may name a file of
-    // the list, and no condition would see it. Only the publisher's streams: in a shared
-    // database a member's file goes with the entry that owns it, and the next snapshot cleans
-    // up (decision-2026-11-02-lastdb-cloud-c2-devices-never-delete-cloud-objects).
-    let unnamed = state
-        .store
-        .heads
-        .stored_streams(&req.database_id)
-        .iter()
-        .any(|(key, device)| {
-            (multi_writer || *key == writer)
-                && tokens
-                    .iter()
-                    .all(|(at, _, _)| at.writer_or(&writer) != key || at.device_id != *device)
-        });
-    if unnamed {
-        return Err(ApiError::heads_moved(error_fields::HEADS));
-    }
+    let fence_members = grants
+        .grants(&db)
+        .is_some_and(mutation_log::GrantState::has_writer);
+    let tokens = collect_fence_tokens(&state.store, &req, &writer, fence_members)?;
     let snapshot = snapshot_entry(
         &state.store,
         &SnapshotName {
@@ -138,7 +110,12 @@ pub(crate) async fn blob_drop(
         return Err(ApiError::invalid(error_fields::SHA256));
     }
     for (at, field, token) in tokens {
-        if read(at) != Some(token) {
+        let current =
+            state
+                .store
+                .heads
+                .token(&req.database_id, at.writer_or(&writer), &at.device_id);
+        if current != Some(token) {
             return Err(ApiError::heads_moved(field));
         }
     }
@@ -157,6 +134,165 @@ pub(crate) async fn blob_drop(
         released_bytes: released,
         absent,
     }))
+}
+
+fn collect_fence_tokens<'a>(
+    store: &Store,
+    req: &'a BlobDropRequest,
+    writer: &str,
+    fence_members: bool,
+) -> ApiResult<Vec<(&'a StreamPosition, &'static str, HeadToken)>> {
+    let mut tokens = Vec::with_capacity(req.heads.len() + 1);
+    for (at, field) in req.fenced_for(writer, fence_members) {
+        let is_publisher_stream = at.writer_or(writer) == writer;
+        let token = store
+            .heads
+            .token(&req.database_id, at.writer_or(writer), &at.device_id)
+            .filter(|token| token.seq == at.writer_seq && (!is_publisher_stream || !token.beyond))
+            .ok_or_else(|| ApiError::heads_moved(field))?;
+        tokens.push((at, field, token));
+    }
+    // Publisher streams include gapped/seq-0 streams so a concurrent publisher device cannot race
+    // blob cleanup. When write grants exist, member streams fence only contiguous heads
+    // (`head_seq > 0`), so a single out-of-order or gapped member stream cannot DoS reclaim.
+    let unnamed = store
+        .heads
+        .stored_streams(&req.database_id)
+        .iter()
+        .any(|(key, device)| {
+            let fenced = *key == writer
+                || (fence_members
+                    && store
+                        .heads
+                        .head_seq(&req.database_id, key, device)
+                        .is_some());
+            fenced
+                && tokens
+                    .iter()
+                    .all(|(at, _, _)| at.writer_or(writer) != key || at.device_id != *device)
+        });
+    if unnamed {
+        return Err(ApiError::heads_moved(error_fields::HEADS));
+    }
+    Ok(tokens)
+}
+
+/// Require each new `data` entry's file blob to be committed on the relay before accepting the
+/// batch, and revalidate any pending beyond-gap entries that this batch makes contiguous (since
+/// `blob.drop` does not fence beyond-gap member entries). Entries already stored or at/below the
+/// stream's trimmed floor skip the incoming check so post-trim duplicate retries succeed without
+/// re-uploading dropped blobs.
+pub(crate) async fn check_record_files(
+    store: &Store,
+    db: &DatabaseId,
+    database_id: &str,
+    entries: &[SignedEntry],
+) -> ApiResult<()> {
+    let mut touched: BTreeMap<(String, String), BTreeSet<u64>> = BTreeMap::new();
+    for entry in entries {
+        let header = entry.header();
+        touched
+            .entry((header.node_key.to_hex(), header.device_id.to_hex()))
+            .or_default()
+            .insert(header.writer_seq);
+        let SignedEntry::Data { body, .. } = entry else {
+            continue;
+        };
+        if header.database_id != *db {
+            return Err(ApiError::invalid(error_fields::ENTRIES_DATABASE_ID));
+        }
+        let Some(file) = &body.file else {
+            continue;
+        };
+        if entry_already_held(store, database_id, entry).await {
+            continue;
+        }
+        if !store
+            .record_file_exists(database_id, &file.sha256.to_hex())
+            .await
+        {
+            return Err(ApiError::not_found(error_fields::ENTRIES_FILE));
+        }
+    }
+    for ((node_key, device_id), batch_seqs) in touched {
+        check_joined_pending_files(store, database_id, &node_key, &device_id, &batch_seqs).await?;
+    }
+    Ok(())
+}
+
+async fn entry_already_held(store: &Store, database_id: &str, entry: &SignedEntry) -> bool {
+    let header = entry.header();
+    let node_key = header.node_key.to_hex();
+    let device_id = header.device_id.to_hex();
+    let seq = header.writer_seq;
+    if seq <= store.heads.floor(database_id, &node_key, &device_id) {
+        return true;
+    }
+    if store
+        .heads
+        .head_seq(database_id, &node_key, &device_id)
+        .is_some_and(|head| seq <= head)
+    {
+        return true;
+    }
+    let path = store.entry_path(&EntryKey {
+        database_id: database_id.to_owned(),
+        node_key,
+        device_id,
+        writer_seq: seq,
+    });
+    fs::metadata(&path).await.is_ok()
+}
+
+/// Revalidate file blobs of any stored beyond-gap entries that `batch_seqs` would join into the
+/// stream's contiguous head. Because `blob.drop` does not fence beyond-gap member entries, a
+/// sweep may drop a pending entry's blob while it sits behind a gap; filling the gap must not
+/// expose that entry while its blob is missing.
+async fn check_joined_pending_files(
+    store: &Store,
+    database_id: &str,
+    node_key: &str,
+    device_id: &str,
+    batch_seqs: &BTreeSet<u64>,
+) -> ApiResult<()> {
+    let token = store.heads.token(database_id, node_key, device_id);
+    if token.is_some_and(|token| !token.beyond) {
+        return Ok(());
+    }
+    let mut seq = token.map_or(0, |token| token.seq) + 1;
+    loop {
+        let path = store.entry_path(&EntryKey {
+            database_id: database_id.to_owned(),
+            node_key: node_key.to_owned(),
+            device_id: device_id.to_owned(),
+            writer_seq: seq,
+        });
+        match fs::read(&path).await {
+            Ok(bytes) => {
+                if let Ok(SignedEntry::Data { body, .. }) =
+                    serde_json::from_slice::<SignedEntry>(&bytes)
+                {
+                    if let Some(file) = body.file {
+                        if !store
+                            .record_file_exists(database_id, &file.sha256.to_hex())
+                            .await
+                        {
+                            return Err(ApiError::not_found(error_fields::ENTRIES_FILE));
+                        }
+                    }
+                }
+                seq += 1;
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                if batch_seqs.contains(&seq) {
+                    seq += 1;
+                } else {
+                    return Ok(());
+                }
+            }
+            Err(_) => return Err(ApiError::unavailable(error_fields::DATA_DIR)),
+        }
+    }
 }
 
 impl Store {

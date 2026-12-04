@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use app_identity_crypto::{DependencyDeclaration, DependencyRequirements};
-use serde::{Deserialize, Serialize};
+use disk_format::dto_home::DependencyTransactionEntryFile as Original;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -20,6 +20,7 @@ pub(crate) struct Prepared {
     pub prior: Option<ManagedReceipt>,
     pub instructions: Value,
     pub consent_needed: bool,
+    consent_hash: String,
     stage: PathBuf,
     version: PathBuf,
 }
@@ -28,15 +29,6 @@ impl Drop for Prepared {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.stage);
     }
-}
-
-#[derive(Serialize, Deserialize)]
-struct Original {
-    app: String,
-    current: Option<PathBuf>,
-    previous: Option<PathBuf>,
-    commands: Vec<(PathBuf, Option<PathBuf>)>,
-    stage: PathBuf,
 }
 
 pub(crate) fn prepare(
@@ -58,17 +50,20 @@ pub(crate) fn prepare(
             stage.display()
         ));
     }
-    let version = root.join("versions").join(format!(
-        "{}-{}",
-        row.entry.sha,
-        chrono::Utc::now().timestamp_micros()
-    ));
+    let version = root
+        .join(disk_format::layout::MANAGED_VERSIONS_DIR)
+        .join(format!(
+            "{}-{}",
+            row.entry.sha,
+            chrono::Utc::now().timestamp_micros()
+        ));
     let mut prepared = Prepared {
         row,
         inactive,
         prior,
         instructions: Value::Null,
         consent_needed: false,
+        consent_hash: String::new(),
         stage,
         version,
     };
@@ -85,16 +80,16 @@ pub(crate) fn prepare(
         .prior
         .as_ref()
         .is_none_or(|prior| prior.consent_hash != hash || prior.inactive != inactive)
-        || fs::read_to_string(root.join("rejected-source"))
+        || fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
             .is_ok_and(|sha| sha.trim() == prepared.row.entry.sha);
+    prepared.consent_hash = hash;
     prepared.instructions = serde_json::to_value(plan).map_err(str_err)?;
     Ok(prepared)
 }
 
 pub(crate) fn check_manifest(source: &Path, entry: &super::ListEntry) -> Result<(), String> {
     let manifest: Value =
-        serde_json::from_slice(&fs::read(source.join("lastdb-app.json")).map_err(str_err)?)
-            .map_err(str_err)?;
+        serde_json::from_slice(&managed_manifest::read_manifest(source)?).map_err(str_err)?;
     if manifest["version"].as_str() != Some(entry.app_version.as_str()) {
         return Err("source manifest version differs from the signed listing".into());
     }
@@ -120,6 +115,7 @@ pub(crate) fn plan_document(
     selected: &[Resolution],
     installed: &BTreeMap<String, ManagedReceipt>,
     roots: &BTreeSet<String>,
+    excluded: &BTreeSet<String>,
 ) -> Result<(Value, String), String> {
     let changes: Vec<_> = prepared
         .iter()
@@ -139,6 +135,7 @@ pub(crate) fn plan_document(
         })
         .collect();
     let mut plan = json!({
+        "excluded_apps": excluded,
         "changes": changes,
         "selected": selected.iter().map(|r| json!({
             "listing": r.entry,
@@ -168,7 +165,7 @@ fn index_hash(index: &str) -> String {
 }
 
 fn journal_path() -> Result<PathBuf, String> {
-    Ok(managed::apps_root()?.join("dependency-transaction.json"))
+    Ok(managed::apps_root()?.join(disk_format::layout::DEPENDENCY_TRANSACTION_FILE))
 }
 
 fn write_journal(originals: &[Original]) -> Result<(), String> {
@@ -179,7 +176,7 @@ fn write_journal(originals: &[Original]) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(disk_format::layout::PRIVATE_FILE_MODE);
     }
     let mut file = options.open(&tmp).map_err(str_err)?;
     let bytes = serde_json::to_vec(originals).map_err(str_err)?;
@@ -226,13 +223,7 @@ fn snapshot(prepared: &[Prepared]) -> Result<Vec<Original>, String> {
         let root = managed::app_root(&p.row.entry.app_id)?;
         let plan = InstallPlan::load(&p.stage.join("source"), &p.row.entry.app_id)?;
         let owned = super::command_names::owned_commands(&root, &p.row.entry.app_id)?;
-        super::command_names::ensure_available(
-            &root,
-            &p.row.entry.app_id,
-            &plan,
-            p.row.entry.access.is_some(),
-            &owned,
-        )?;
+        super::command_names::ensure_available(&root, &p.row.entry.app_id, &plan, &owned)?;
         for link in &plan.links {
             if !commands.insert(link.command.clone()) {
                 return Err(format!(
@@ -260,13 +251,21 @@ fn activate_one(p: &Prepared, home: &Path, accept_install: bool) -> Result<Manag
         &p.stage,
         home,
         p.prior.as_ref(),
-        accept_install,
-        p.inactive,
+        managed::StageOptions {
+            accept_install,
+            inactive: p.inactive,
+            expected_consent_hash: Some(&p.consent_hash),
+        },
     )?;
-    fs::create_dir_all(root.join("versions")).map_err(str_err)?;
+    fs::create_dir_all(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)?;
     fs::rename(&p.stage, &p.version).map_err(str_err)?;
-    managed::activate(&root, &p.version, home, &receipt)?;
-    let rejected = root.join("rejected-source");
+    if let Err(error) = managed::activate(&root, &p.version, home, &receipt) {
+        if fs::read_link(root.join("current")).ok().as_deref() != Some(p.version.as_path()) {
+            let _ = fs::remove_dir_all(&p.version);
+        }
+        return Err(error);
+    }
+    let rejected = root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE);
     if rejected.exists() {
         fs::remove_file(rejected).map_err(str_err)?;
     }
@@ -290,12 +289,30 @@ pub(crate) fn recover(home: &Path) -> Result<(), String> {
 
 fn restore(original: &Original, home: &Path) -> Result<(), String> {
     let root = managed::app_root(&original.app)?;
+    let versions_dir = root.join(disk_format::layout::MANAGED_VERSIONS_DIR);
+    let active_before = fs::read_link(root.join("current")).ok();
     if let Some(target) = &original.current {
-        if !target.starts_with(root.join("versions")) {
+        if !target.starts_with(&versions_dir) {
             return Err("recovery target is outside the app version directory".into());
         }
-        let receipt = managed::receipt(target)?;
-        managed::activate(&root, target, home, &receipt)?;
+        let valid_receipt = managed::receipt(target)
+            .ok()
+            .filter(|receipt| receipt.app_id == original.app);
+        if active_before.as_deref() == Some(target.as_path()) {
+            // `current` already matches `original.current` (either untouched or flipped back
+            // by `undo_activation`). Reconcile the daemon grant without running
+            // `managed::activate` / `probe`, so a failed grant rollback in `undo_activation`
+            // cannot leak an expanded grant when recovery clears the journal.
+            reconcile_prior_grant(home, &original.app, valid_receipt.as_ref())?;
+        } else if let Some(receipt) = valid_receipt.as_ref() {
+            managed::activate(&root, target, home, receipt)?;
+        } else {
+            // Unregister any partial new grant before flipping `current` back so a
+            // transient daemon failure keeps `active_before != original.current` and
+            // retries grant revocation on the next `recover()` call.
+            super::register_grant::unregister(home, &original.app)?;
+            managed_manifest::flip(&root.join("current"), target)?;
+        }
     } else {
         unlink(&root.join("current"))?;
         super::register_grant::unregister(home, &original.app)?;
@@ -309,7 +326,27 @@ fn restore(original: &Original, home: &Path) -> Result<(), String> {
     if original.stage.parent() == Some(root.as_path()) {
         let _ = fs::remove_dir_all(&original.stage);
     }
+    if let Some(orphan) = active_before.filter(|dir| {
+        Some(dir) != original.current.as_ref()
+            && Some(dir) != original.previous.as_ref()
+            && dir.parent() == Some(versions_dir.as_path())
+    }) {
+        let _ = fs::remove_dir_all(orphan);
+    }
     Ok(())
+}
+
+fn reconcile_prior_grant(
+    home: &Path,
+    app: &str,
+    prior: Option<&ManagedReceipt>,
+) -> Result<(), String> {
+    if let Some(receipt) = prior.filter(|receipt| receipt.listing.access.is_some()) {
+        super::register_grant::register(home, receipt)
+    } else {
+        super::register_grant::unregister(home, app)?;
+        Ok(())
+    }
 }
 
 fn unlink(path: &Path) -> Result<(), String> {

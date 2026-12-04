@@ -163,7 +163,7 @@ impl RecordFormat {
         let Some(bytes) = self.main.get(row_key.as_bytes()).await? else {
             return Ok(None);
         };
-        let file = InlineFile::decode(&bytes)
+        let file = lastdb_model::record_value::decode_inline_file(&bytes)
             .map_err(|e| FoldDbError::Schema(inv(format!("corrupt inline file: {e}"))))?;
         if file.marker != *expected {
             return Err(FoldDbError::Schema(inv(
@@ -363,7 +363,8 @@ fn collect_released_rows(
                 let key =
                     std::str::from_utf8(&key_bytes).map_err(|e| inv(format!("bad key: {e}")))?;
                 if let Some(rec) = key
-                    .strip_prefix("ad:")
+                    .strip_prefix(disk_format::kv::APPLIED_DELETE_FAMILY)
+                    .and_then(|r| r.strip_prefix(':'))
                     .filter(|r| r.starts_with(RECORD_PREFIX))
                 {
                     out.released.push(rec.to_owned());

@@ -12,6 +12,7 @@ use tracing_subscriber::{layer::SubscriberExt, registry::LookupSpan, EnvFilter, 
 
 static INIT_ONCE: OnceCell<()> = OnceCell::new();
 
+pub mod callsite;
 pub mod crash;
 pub mod release;
 
@@ -30,7 +31,7 @@ pub const USER_TELEMETRY_ENV: &str = "LASTDB_TELEMETRY";
 
 /// Marker file inside a LastDB home directory that opts that home into
 /// Sentry fault reporting across restarts (never stored in snapshots).
-pub const USER_TELEMETRY_OPT_IN_FILE: &str = "telemetry-opt-in";
+pub const USER_TELEMETRY_OPT_IN_FILE: &str = disk_format::layout::TELEMETRY_OPT_IN_FILE;
 
 /// Return whether user-device Sentry fault reporting is opted in.
 ///

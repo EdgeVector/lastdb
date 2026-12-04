@@ -54,31 +54,108 @@ pub(super) fn load_cloud_session(home: &Path) -> Result<CloudSession, String> {
     })
 }
 
+struct HostedUrlSpec<'a> {
+    path: &'a str,
+    payload: &'a Value,
+    expected_host: &'a str,
+    label: &'a str,
+    origin_app: Option<&'a str>,
+}
+
 fn run_payment(
     home: &Path,
     data_dir_explicit: bool,
     session: &CloudSession,
     action: &CloudPaymentCommand,
 ) -> Result<(), String> {
-    match *action {
+    match action {
         CloudPaymentCommand::Status { json } => {
-            payment_status(home, data_dir_explicit, session, json)
+            payment_status(home, data_dir_explicit, session, *json)
         }
-        CloudPaymentCommand::Checkout { json } => payment_hosted_url(
-            session,
-            exemem_cloud_api::auth::PAYMENTS_CHECKOUT_PATH,
-            "checkout.stripe.com",
-            "payment checkout",
+        CloudPaymentCommand::Checkout {
+            origin_app,
+            no_origin_app,
             json,
-        ),
-        CloudPaymentCommand::Portal { json } => payment_hosted_url(
-            session,
-            exemem_cloud_api::auth::PAYMENTS_PORTAL_PATH,
-            "billing.stripe.com",
-            "payment portal",
-            json,
-        ),
+        } => payment_checkout(home, session, origin_app.as_deref(), *no_origin_app, *json),
+        CloudPaymentCommand::Portal { json } => {
+            let empty = serde_json::to_value(exemem_cloud_api::auth::EmptyRequest {})
+                .map_err(|_| "cannot encode empty request")?;
+            payment_hosted_url(
+                session,
+                &HostedUrlSpec {
+                    path: exemem_cloud_api::auth::PAYMENTS_PORTAL_PATH,
+                    payload: &empty,
+                    expected_host: "billing.stripe.com",
+                    label: "payment portal",
+                    origin_app: None,
+                },
+                *json,
+            )
+        }
     }
+}
+
+fn resolve_checkout_origin_app(
+    home: &Path,
+    explicit: Option<&str>,
+    no_origin_app: bool,
+) -> Result<Option<String>, String> {
+    if no_origin_app {
+        return Ok(None);
+    }
+    if let Some(raw) = explicit {
+        let id = raw.trim().to_ascii_lowercase();
+        if !crate::app_registry_index::valid_app_id(&id) {
+            return Err(format!(
+                "invalid --origin-app '{raw}': expected lowercase [a-z0-9-]{{1,40}}"
+            ));
+        }
+        if crate::origin_app::is_reserved_first_party(&id) {
+            return Err(format!(
+                "'{id}' is a reserved first-party app and cannot be set as --origin-app"
+            ));
+        }
+        let root = crate::app_registry_index::managed::app_root(&id)?;
+        let receipt = crate::app_registry_index::managed::receipt(&root.join("current"))
+            .map_err(|_| format!("origin app '{id}' is not installed on this home"))?;
+        if !crate::origin_app::is_public_registry_receipt(&receipt) {
+            return Err(format!(
+                "origin app '{id}' was installed from a non-public registry source and is not eligible"
+            ));
+        }
+        return Ok(Some(id));
+    }
+    Ok(crate::origin_app::load_recorded(home))
+}
+
+fn payment_checkout(
+    home: &Path,
+    session: &CloudSession,
+    explicit_origin: Option<&str>,
+    no_origin_app: bool,
+    json: bool,
+) -> Result<(), String> {
+    let origin_app = resolve_checkout_origin_app(home, explicit_origin, no_origin_app)?;
+    if let Some(id) = origin_app.as_deref() {
+        if !json {
+            eprintln!("Origin app: {id} ($1/month ExeMem share for 24 paid months)");
+        }
+    }
+    let payload = serde_json::to_value(exemem_cloud_api::auth::PaymentCheckoutRequest {
+        origin_app: origin_app.clone(),
+    })
+    .map_err(|_| "cannot encode payment checkout request")?;
+    payment_hosted_url(
+        session,
+        &HostedUrlSpec {
+            path: exemem_cloud_api::auth::PAYMENTS_CHECKOUT_PATH,
+            payload: &payload,
+            expected_host: "checkout.stripe.com",
+            label: "payment checkout",
+            origin_app: origin_app.as_deref(),
+        },
+        json,
+    )
 }
 
 fn payment_status(
@@ -138,27 +215,27 @@ fn payment_status(
 
 fn payment_hosted_url(
     session: &CloudSession,
-    path: &str,
-    expected_host: &str,
-    label: &str,
+    spec: &HostedUrlSpec<'_>,
     json: bool,
 ) -> Result<(), String> {
-    let empty = serde_json::to_value(exemem_cloud_api::auth::EmptyRequest {})
-        .map_err(|_| "cannot encode empty request")?;
     let (status, body) = crate::block_on(
-        label,
-        exchange_json(session, Method::POST, path, Some(&empty)),
+        spec.label,
+        exchange_json(session, Method::POST, spec.path, Some(spec.payload)),
     )?;
-    ensure_ok(status, &body, label)?;
+    ensure_ok(status, &body, spec.label)?;
     let parsed: exemem_cloud_api::auth::PaymentHostedUrlResponse = serde_json::from_value(body)
-        .map_err(|_| format!("{label} response missing valid 'url'"))?;
-    let url = clean_str(&parsed.url, "url", label)?;
-    validate_stripe_url(&url, expected_host)?;
+        .map_err(|_| format!("{} response missing valid 'url'", spec.label))?;
+    let url = clean_str(&parsed.url, "url", spec.label)?;
+    validate_stripe_url(&url, spec.expected_host)?;
     if json {
-        print_pretty_json(&json!({
+        let mut out = json!({
             "ok": true, "account_id": session.expected_account_id,
             "environment": session.env.as_str(), "url": url,
-        }));
+        });
+        if let Some(id) = spec.origin_app {
+            out["origin_app"] = Value::String(id.to_owned());
+        }
+        print_pretty_json(&out);
     } else {
         println!("{url}");
     }

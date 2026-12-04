@@ -3,8 +3,8 @@
 use serde_json::{json, Map, Value};
 
 use crate::auth::{
-    CLI_REGISTER_PATH, DEVELOPER_API_KEYS_PATH, PAYMENTS_CHECKOUT_PATH, PAYMENTS_PORTAL_PATH,
-    PAYMENTS_STATUS_PATH,
+    CLI_REGISTER_PATH, DEVELOPER_API_KEYS_PATH, DEVELOPER_EARNINGS_CREDIT_PATH,
+    DEVELOPER_EARNINGS_PATH, PAYMENTS_CHECKOUT_PATH, PAYMENTS_PORTAL_PATH, PAYMENTS_STATUS_PATH,
 };
 use crate::node_release::NODE_LIST_PATH_TEMPLATE;
 use crate::registry::{
@@ -100,40 +100,42 @@ fn add_auth_paths(map: &mut Map<String, Value>) {
             }
         }),
     );
-    for (path, summary, label) in [
-        (
-            PAYMENTS_CHECKOUT_PATH,
-            "Create a hosted Stripe Checkout session URL",
-            "Hosted checkout URL",
-        ),
-        (
-            PAYMENTS_PORTAL_PATH,
-            "Create a hosted Stripe Billing Portal session URL",
-            "Hosted billing portal URL",
-        ),
-    ] {
-        map.insert(
-            path.to_owned(),
-            json!({
-                "post": {
-                    "summary": summary,
-                    "security": bearer,
-                    "requestBody": { "required": true, "content": json_content("EmptyRequest") },
-                    "responses": {
-                        "200": ok_response(label, "PaymentHostedUrlResponse"),
-                        "401": err_response("Rejected cloud API key")
-                    }
+    map.insert(
+        PAYMENTS_CHECKOUT_PATH.to_owned(),
+        json!({
+            "post": {
+                "summary": "Create a hosted Stripe Checkout session URL",
+                "security": bearer,
+                "requestBody": { "required": true, "content": json_content("PaymentCheckoutRequest") },
+                "responses": {
+                    "200": ok_response("Hosted checkout URL", "PaymentHostedUrlResponse"),
+                    "401": err_response("Rejected cloud API key"),
+                    "422": err_response("Invalid or ineligible origin_app")
                 }
-            }),
-        );
-    }
+            }
+        }),
+    );
+    map.insert(
+        PAYMENTS_PORTAL_PATH.to_owned(),
+        json!({
+            "post": {
+                "summary": "Create a hosted Stripe Billing Portal session URL",
+                "security": bearer,
+                "requestBody": { "required": true, "content": json_content("EmptyRequest") },
+                "responses": {
+                    "200": ok_response("Hosted billing portal URL", "PaymentHostedUrlResponse"),
+                    "401": err_response("Rejected cloud API key")
+                }
+            }
+        }),
+    );
     map.insert(
         DEVELOPER_API_KEYS_PATH.to_owned(),
         json!({
             "post": {
                 "summary": "Issue a new developer API key for app registry publication",
                 "security": bearer,
-                "requestBody": { "required": true, "content": json_content("EmptyRequest") },
+                "requestBody": { "required": true, "content": json_content("DeveloperKeyCreateRequest") },
                 "responses": {
                     "200": ok_response("Newly created developer API key", "DeveloperKeyCreateResponse"),
                     "401": err_response("Rejected cloud API key"),
@@ -155,6 +157,40 @@ fn add_auth_paths(map: &mut Map<String, Value>) {
                 "responses": {
                     "200": ok_response("Revoked confirmation", "DeveloperKeyRevokeResponse"),
                     "401": err_response("Rejected cloud API key")
+                }
+            }
+        }),
+    );
+    add_developer_earnings_paths(map, &bearer);
+}
+
+fn add_developer_earnings_paths(map: &mut Map<String, Value>, bearer: &Value) {
+    map.insert(
+        DEVELOPER_EARNINGS_PATH.to_owned(),
+        json!({
+            "get": {
+                "summary": "Inspect aggregate Origin App earnings and clearing balances",
+                "security": bearer,
+                "responses": {
+                    "200": ok_response("Aggregate developer earnings summary", "DeveloperEarningsResponse"),
+                    "401": err_response("Rejected cloud API key")
+                }
+            }
+        }),
+    );
+    map.insert(
+        DEVELOPER_EARNINGS_CREDIT_PATH.to_owned(),
+        json!({
+            "post": {
+                "summary": "Apply cleared developer earnings as a billing credit on this account's ExeMem subscription",
+                "security": bearer,
+                "requestBody": { "required": true, "content": json_content("DeveloperBillCreditRequest") },
+                "responses": {
+                    "200": ok_response("Applied billing credit receipt", "DeveloperBillCreditResponse"),
+                    "401": err_response("Rejected cloud API key"),
+                    "403": err_response("Active paid subscription required"),
+                    "409": err_response("Requested credit exceeds available cleared earnings"),
+                    "422": err_response("Invalid credit amount")
                 }
             }
         }),

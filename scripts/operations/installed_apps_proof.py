@@ -34,12 +34,13 @@ from harness import save_json  # noqa: E402
 import installed_apps_commands as commands  # noqa: E402
 import installed_apps_generic as generic  # noqa: E402
 import installed_apps_publisher as publisher  # noqa: E402
+import installed_apps_policy as policy  # noqa: E402
 import installed_apps_report as reporting  # noqa: E402
+import installed_schema_metadata_capture as metadata_capture  # noqa: E402
 
 RECEIPT = "lastdb-app-install.json"
 # Installed with --inactive: the registry runs no probe and no post_install step.
 INACTIVE = {
-    "routines": "its post_install step installs services on the machine",
     "remote": "its post_install step installs services on the machine",
     "lastseek": "its probe needs the embedder model files",
 }
@@ -57,8 +58,9 @@ TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_PAT", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 class Home:
     """The generated OS home, apps root and command environment beside one node."""
 
-    def __init__(self, node, cli, output):
+    def __init__(self, node, cli, output, *, revision, version_marker):
         self.node, self.cli, self.output = node, cli, output
+        self.revision, self.version_marker = revision, version_marker
         self.os_home, self.apps = node.root / "os-home", node.root / "apps"
         self.links = self.os_home / ".local" / "bin"
         self.links.mkdir(parents=True, mode=0o700)
@@ -114,6 +116,8 @@ class Home:
 
     def lastdb(self, name, arguments, private=False, timeout=120, keep=True, group="app"):
         """One `lastdb app ...` command. Returns (exit code, stdout); stderr goes to a log."""
+        if (group == "app" and arguments[:1] in (["install"], ["upgrade"])) or (group == "setup" and "--app" in arguments):
+            arguments = [*arguments, *policy.exclusion_arguments()]
         environment = dict(self.environment)
         if private:
             environment["LASTDB_REGISTRY_INDEX"] = self.private
@@ -178,11 +182,37 @@ def install(home, app, source, channel):
                  else ["--app", app, "--non-interactive"])
     arguments += ["--env", "prod", "--channel", channel, "--json"]
     started = time.monotonic()
-    code, out = home.lastdb(f"{app}-install", arguments, private=source == "private", timeout=INSTALL_SECONDS, group=group)
+    name = f"{app}-install"
+    current_args = list(arguments)
+    code, out = None, ""
+    for attempt in range(4):
+        step_name = name if attempt == 0 else f"{name}-retry-{attempt}"
+        code, out = home.lastdb(step_name, current_args, private=source == "private",
+                                timeout=INSTALL_SECONDS, group=group)
+        name = step_name
+        if code == 0:
+            break
+        # Managed installs remove their staging tree on failure, so a cold runner can retry a timed-out Bun fetch cleanly.
+        if "install step bun exceeded" in home.tail(step_name):
+            continue
+        try:
+            pending = json.loads(out)
+        except ValueError:
+            break
+        app_state = pending.get("app") if group == "setup" else pending
+        plan = (app_state or {}).get("accept_dependency_plan")
+        state = (app_state or {}).get("state")
+        if isinstance(plan, str) and len(plan) == 64:
+            current_args = [*arguments, "--accept-dependency-plan", plan]
+            continue
+        if state == "dependency_plan_changed":
+            current_args = list(arguments)
+            continue
+        break
     seconds = round(time.monotonic() - started, 1)
     current = home.apps / app / "current"
     if code != 0 or not (current / RECEIPT).is_file():
-        return seconds, f"lastdb {group} exited {code}: {home.tail(app + '-install')}"
+        return seconds, f"lastdb {group} exited {code}: {home.tail(name)}"
     if group == "setup":
         result = json.loads(out)
         receipt = json.loads((current / RECEIPT).read_text())
@@ -197,6 +227,9 @@ def exercise(home, app, row):
     receipt = json.loads((current / RECEIPT).read_text())
     manifest = json.loads((current / "source" / "lastdb-app.json").read_text())
     row.update(sha=receipt["sha"], version=receipt["version"])
+    problem = policy.manifest_problem(app, manifest, receipt["listing"])
+    if problem:
+        row["failures"].append(["dependency declaration", problem])
     # Commands first: an app may write records or declare schemas in its own setup.
     done, failures = commands.run_app(app, home.links, home.node.home, home.environment, home.output)
     row["commands"] = done
@@ -213,6 +246,11 @@ def exercise(home, app, row):
                 exercise_brain_binding(home)
         except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
             row["failures"].append(["brain on a named database", home.scrub(str(error))[:600]])
+    if app in ("brain", "lastsecrets"):
+        try:
+            metadata_capture.capture(home, app)
+        except (RuntimeError, ValueError, KeyError, OSError) as error:
+            row["failures"].append(["schema metadata capture", home.scrub(str(error))[:600]])
     row["covered"] = bool(found["checks"] or done) or not manifest.get("schemas")
 
 
@@ -253,6 +291,7 @@ def exercise_brain_binding(home):
     if (personal, shared) != ("personal proof", "named database proof"):
         raise RuntimeError("the same Brain slug was not isolated by the launcher")
     print("Brain: the installed app kept the same slug separate across two database launches", flush=True)
+    metadata_capture.capture(home, "brain", database=database)
 
 
 def probes(home, rows):
@@ -276,34 +315,43 @@ def probes(home, rows):
 def run(home, channel, baseline):
     started = time.monotonic()
     found, problems = listed(home, channel)
+    found, excluded, policy_problems = policy.select(found)
+    problems += policy_problems
     rows = {app: {"list": source, "failures": []} for app, (source, _) in found.items()}
 
     def one(app):
         rows[app]["install_seconds"], rows[app]["install_error"] = install(home, app, found[app][0], channel)
         print(f"{app}: install took {rows[app]['install_seconds']}s: {rows[app]['install_error'] or 'ok'}", flush=True)
 
-    print(f"{len(found)} listed apps: {', '.join(sorted(found))}", flush=True)
+    print(f"{len(found)} active listed apps: {', '.join(sorted(found))}", flush=True)
+    for app, entry in sorted(excluded.items()):
+        print(f"{app}: excluded before installation: {entry['reason']}", flush=True)
 
     order = [app for app in FIRST if app in found]
-    with home.source_access():
-        for app in order:
-            one(app)
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(one, [app for app in sorted(found) if app not in order]))
+    if policy_problems:
+        for row in rows.values():
+            row["install_error"] = "not attempted: fleet dependency declarations failed validation"
+    else:
+        with home.source_access():
+            for app in order:
+                one(app)
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(one, [app for app in sorted(found) if app not in order]))
     for app, row in sorted(rows.items()):
         if not row["install_error"]:
             exercise(home, app, row)
             print(f"{app}: {row['generic']['checks']} generic checks over {row['generic']['schemas']} schemas, "
                   f"{row['generic']['alternate_keys']} alternate keys, {len(row['commands'])} commands, "
                   f"{len(row['failures'])} failures", flush=True)
-    problems += probes(home, rows)
-    problems += publisher.check(home, rows, channel, INACTIVE, INSTALL_SECONDS)
+    if not policy_problems:
+        problems += probes(home, rows)
+        problems += publisher.check(home, rows, channel, INACTIVE, INSTALL_SECONDS)
     missing = reporting.coverage(rows, home.private, baseline)
     seconds = time.monotonic() - started
-    failures = reporting.report(rows, problems, missing, baseline, channel, seconds, INACTIVE)
+    failures = reporting.report(rows, problems, missing, baseline, channel, seconds, INACTIVE, excluded)
     save_json(home.output / "installed-apps.json", {
         "schema": "lastdb.installed.apps.proof.v1", "channel": channel, "seconds": round(seconds, 1),
-        "apps": rows, "not_covered": missing, "failures": failures, "passed": not failures})
+        "apps": rows, "excluded": excluded, "not_covered": missing, "failures": failures, "passed": not failures})
     return failures
 
 
@@ -326,7 +374,8 @@ def main():
         node.version_marker = args.version
     # `lastdb app` finds the node at <home>/folddb.sock, and the app socket beside it.
     node.socket = node.home / "folddb.sock"
-    home = Home(node, args.cli.resolve(strict=True), output)
+    home = Home(node, args.cli.resolve(strict=True), output,
+                revision=args.revision, version_marker=node.version_marker)
     try:
         node.start()
         failures = run(home, args.channel, baseline)

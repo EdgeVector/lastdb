@@ -72,6 +72,13 @@ pub fn document() -> Value {
             "version": revision(),
             "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md."
         },
+        "x-relay-limits": {
+            "list_page": crate::LIST_PAGE,
+            "max_batch": crate::MAX_BATCH,
+            "max_drop_digests": crate::MAX_DROP_DIGESTS,
+            "max_drop_heads": crate::MAX_DROP_HEADS,
+            "max_member_future_skew_ms": crate::MAX_MEMBER_FUTURE_SKEW_MS,
+        },
         "paths": paths,
         "components": { "schemas": schemas },
     })

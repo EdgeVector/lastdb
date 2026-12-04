@@ -32,7 +32,7 @@ use crate::log_sync::device;
 use crate::log_sync::relay::RelayClient;
 
 /// A snapshot whose files are installed in a home that has no store open yet.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone)]
 pub struct SnapshotBase {
     /// The sequence number of the `snapshot` entry on the snapshot stream.
     pub snapshot_seq: u64,
@@ -42,14 +42,14 @@ pub struct SnapshotBase {
     pub bytes: u64,
     /// Milliseconds spent fetching and installing the files.
     pub download_ms: u64,
-    publisher: NodeKey,
+    pub(super) publisher: NodeKey,
     /// The hash of the birth that the snapshot was verified and installed under.
-    birth_hash: String,
-    through: Vec<SnapshotThrough>,
+    pub(super) birth_hash: String,
+    pub(super) through: Vec<SnapshotThrough>,
     /// When the snapshot entry was signed, the digest of its manifest, and the relay it came from.
-    taken_at_ms: u64,
-    manifest_sha256: String,
-    relay: String,
+    pub(super) taken_at_ms: u64,
+    pub(super) manifest_sha256: String,
+    pub(super) relay: String,
 }
 
 impl SnapshotBase {
@@ -220,6 +220,7 @@ pub(super) async fn adopt(
     base: &SnapshotBase,
     own: Option<OwnStream>,
 ) -> Result<(), String> {
+    let own_order = own.as_ref().map_or(0, |stream| stream.head.order);
     ctx.runtime
         .adopt_restored_snapshot(own)
         .await
@@ -252,6 +253,12 @@ pub(super) async fn adopt(
             );
         }
     }
+    let (floor_ms, ceiling_ms) = restored_clock_floor(ctx, base, own_order).await?;
+    ctx.store
+        .mutation_manager()
+        .seed_restored_author_clock(floor_ms, ceiling_ms)
+        .await
+        .map_err(|error| format!("the restored store author clock could not be seeded: {error}"))?;
     known::record(
         ctx,
         &Taken {
@@ -267,4 +274,44 @@ pub(super) async fn adopt(
         },
     );
     Ok(())
+}
+
+/// Floor (and optional `LOCAL_AUTHOR_KEY` ceiling) for seeding a restored node's author clock.
+/// On a non-owner member node, every remote timestamp (including owner positions, grants, birth,
+/// and the snapshot's persisted local floor) is clamped below the member's pre-spool skew ceiling
+/// so an owner with a fast clock cannot push the member past the relay's 5-minute `entries.lamport`
+/// guard. On an owner node, owner timestamps are taken as-is and member positions are clamped to
+/// wall clock + 5 minutes.
+async fn restored_clock_floor(
+    ctx: &Ctx<'_>,
+    base: &SnapshotBase,
+    own_order: u64,
+) -> Result<(u64, Option<u64>), String> {
+    let is_owner = ctx.may(mutation_log::Operation::DepositSegment);
+    let member_ceiling = (!is_owner).then(super::apply::local_member_replay_ceiling);
+    let clamp_remote = |order: u64, owner_signed: bool| match member_ceiling {
+        Some(ceiling) => order.min(ceiling),
+        None if owner_signed => order,
+        None => super::apply::clamp_member_order(order),
+    };
+    let through_floor = base
+        .through
+        .iter()
+        .map(|position| clamp_remote(position.order, position.publisher_device().is_some()))
+        .max()
+        .unwrap_or(0);
+    let grant_floor = super::cited::grant_book(&ctx.store)
+        .await?
+        .grants()
+        .map(|grant| clamp_remote(grant.position.lamport, true))
+        .max()
+        .unwrap_or(0);
+    let birth_floor = clamp_remote(ctx.birth_entry.header().lamport, true);
+    Ok((
+        through_floor
+            .max(grant_floor)
+            .max(birth_floor)
+            .max(own_order),
+        member_ceiling,
+    ))
 }

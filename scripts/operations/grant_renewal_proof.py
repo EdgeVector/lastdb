@@ -2,14 +2,15 @@
 """Grant renewal on real nodes: a short grant period, renewed by the owner's node.
 
 A publisher and one member run as real `lastdbd` processes and sync through the
-relay at --relay-url (CI: the Exemem DEV relay). The grant period is short
+relay at --relay-url (CI: reference_relay on PRs and pushes to main, and the
+Exemem DEV relay on daily runs). The grant period is short
 (--period-ms, default 60 s), so the proof runs in minutes:
 
 1. The publisher grants the member `write` for one period, with renew-until an
    hour ahead. The member holds the seed record.
 2. Renewal: the owner's node renews the grant at least twice without a call. After
    the first grant end has passed, the member still receives a new record and its
-   proposal is published, so the relay still serves it.
+   write is applied on its own stream, so the relay still serves it.
 3. Role change: the publisher grants `read`. `write` stays in force until its end;
    from the next period the member holds `read` and its write is refused.
 4. Removing a member: remove_member sets renew-until to now. Renewal stops, the
@@ -26,8 +27,9 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from shared_database_proof import SCHEMA, Member, converge, dump, settle, wait
+from shared_database_proof import SCHEMA, Member, converge, dump, wait
 from record_runs import definition, require
 import v1_records as v1
 
@@ -42,9 +44,12 @@ def now_ms():
 def connect_dev(pub):
     """Enroll the publisher's fresh identity with the DEV cloud (`backup connect --dev`), as People does.
 
-    The node key signs a zero-PII registration and the home saves a per-device key. No shared
-    account, API key or phrase is involved. The grant and link routes need saved credentials.
+    Loopback reference relays need no cloud credentials (`LASTDB_DEV_LOCAL_RELAY=1`).
+    For a deployed relay, the node key signs a zero-PII registration and the home saves a
+    per-device key. No shared account, API key or phrase is involved.
     """
+    if urlsplit(pub.node.environment["LASTDB_RELAY_URL"]).hostname in ("127.0.0.1", "::1"):
+        return
     pub.node.stop()
     result = subprocess.run(
         [str(pub.cli), "--data-dir", str(pub.node.home), "backup", "connect", "--dev", "--json"],
@@ -97,7 +102,7 @@ def renewals(pub, member, first_end, period_s):
     return ends
 
 
-def prove(pub, member, proposals, period_ms):
+def prove(pub, member, period_ms):
     period_s = period_ms / 1000
     pub.db = pub.act(action="create", name="renewal")["database"]["id"]
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Grant renewal proof ")
@@ -119,14 +124,26 @@ def prove(pub, member, proposals, period_ms):
     time.sleep(max(0.0, granted["until_ms"] / 1000 + 2 - time.time()))
     write(pub, "after-renewal", "renewed")
     converge((member,), "after-renewal", "renewed", pub.key, pub.key)
-    proposals["after-renewal"] = (member, member.propose("create", "m1", {"id": "m1", "note": "m1"},
-                                                         {"type": "absent"}))
-    settle({"after-renewal": proposals["after-renewal"]}, {"after-renewal": "published"})
+    # write = direct on the member's own stream (Tom, 2026-12-03, lastdb #2186).
+    mid = str(uuid.uuid4())
+    status, reply = member.write("create", "m1", {"id": "m1", "note": "m1"}, {"type": "absent"}, mid)
+    require(status == 200 and reply.get("status") == "applied" and reply.get("written") == 1,
+            f"member write create m1: HTTP {status} {reply!r}")
+    converge((pub, member), "m1", "m1", member.key, member.key)
     OUTCOMES["renewal_ends"] = ends
-    print(f"2. renewed {len(ends) - 1} times; after the first grant end the member still reads and proposes",
+    print(f"2. renewed {len(ends) - 1} times; after the first grant end the member still reads and writes",
           flush=True)
 
-    write_end = member_grant(pub, member.key)["until_ms"]
+    # Wait for enough headroom before write_end (and outside the half-period renewal window)
+    # so the write grant neither expires nor auto-renews across the read grant call.
+    min_remaining_ms = period_ms * 2 // 3
+    row = wait(
+        "a fresh write grant period before role change",
+        lambda: (lambda g: g if g and g.get("role") == "write"
+                 and g["until_ms"] - now_ms() >= min_remaining_ms else None)(member_grant(pub, member.key)),
+        seconds=period_s + MARGIN_S,
+    )
+    write_end = row["until_ms"]
     changed = now_ms()
     pub.act(action="grant", database=pub.db, grantee=member.key, role="read",
             period_ms=period_ms, renew_until_ms=now_ms() + 3_600_000)
@@ -170,7 +187,7 @@ def main():
     try:
         for node in nodes:
             node.start()
-        prove(*nodes, proposals, args.period_ms)
+        prove(*nodes, args.period_ms)
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)

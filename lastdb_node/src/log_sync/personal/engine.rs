@@ -237,18 +237,13 @@ const NO_FIRST_SNAPSHOT: &str = "this shared database holds writes from before i
 /// captures once the node starts with a relay configured.
 const CAPTURE_OFF: &str = "local capture is off: the node must restart with a relay configured";
 
-/// This node's own streams of the database on the relay, for the snapshot of an owner
-/// device. `None` when the relay does not know the database yet ([`unborn`]).
+/// Every stream of the database on the relay, for the snapshot of an owner device. `None` when
+/// the relay does not know the database yet ([`unborn`]).
 pub(super) async fn list_streams(
     ctx: &Ctx<'_>,
     client: &RelayClient,
 ) -> Result<Option<Vec<RelayStream>>, String> {
-    let listing = if ctx.birth_entry.database_policy().is_publisher() {
-        client.streams(&ctx.database_id, &ctx.node_hex).await
-    } else {
-        client.all_streams(&ctx.database_id).await
-    };
-    match listing {
+    match client.all_streams(&ctx.database_id).await {
         Ok(streams) => Ok(Some(streams)),
         Err(error) => {
             if unborn(ctx, &error).await? {

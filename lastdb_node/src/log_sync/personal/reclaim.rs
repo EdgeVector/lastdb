@@ -33,9 +33,9 @@ use super::snapshot_entry::snapshot_head;
 use super::snapshot_known as known;
 use super::snapshot_lane as lane;
 use super::snapshot_state::{RECLAIM, SNAPSHOT};
-use super::Ctx;
+use super::{cited, Ctx};
 use crate::host::cloud_sync::ReclaimStatus;
-use crate::log_sync::blob_transfer::{HeadAt, DROP_BATCH, DROP_HEADS};
+use crate::log_sync::blob_transfer::{HeadAt, DROP_BATCH};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 /// Passes of one sweep in one turn. A pass that dropped files is followed by one that lists
@@ -62,7 +62,7 @@ enum Pass {
     Again,
     Refused(u64),
     NotDue,
-    TooManyStreams(u64),
+    TooManyStreams(u64, usize),
     Incomplete { snapshot_seq: u64, files: usize },
 }
 
@@ -138,10 +138,8 @@ pub(super) async fn run(
             retry_or_stop(ctx, client, snapshot_seq, request.as_deref(), &reason);
             Ok(())
         }
-        Ok(Pass::TooManyStreams(snapshot_seq)) => {
-            let reason = format!(
-                "the relay lists more than {DROP_HEADS} streams of this database, and a sweep names every stream head"
-            );
+        Ok(Pass::TooManyStreams(snapshot_seq, limit)) => {
+            let reason = format!("the relay lists more than {limit} streams of this database, and a sweep names every stream head");
             stop(ctx, client, snapshot_seq, request.as_deref(), &reason);
             Ok(())
         }
@@ -249,12 +247,11 @@ async fn trim_before_sweep(
 }
 
 /// Fence every stream that can publish record file references.
-fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Vec<HeadAt> {
-    let multi_writer = !ctx.birth_entry.database_policy().is_publisher();
+fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream], fence_members: bool) -> Vec<HeadAt> {
     streams
         .iter()
         .filter(|stream| {
-            (multi_writer || stream.writer == ctx.publisher_hex)
+            (fence_members || stream.writer == ctx.publisher_hex)
                 && !stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex)
         })
         .map(|stream| HeadAt {
@@ -271,8 +268,9 @@ async fn pass(
     turn: &mut SweepTurn<'_>,
 ) -> Result<Pass, String> {
     let client = counter.client;
+    let fence_members = cited::grant_book(&ctx.store).await?.state().has_writer();
     let streams = client
-        .reclaim_streams(&ctx.database_id, &ctx.publisher_hex)
+        .reclaim_streams(&ctx.database_id, &ctx.publisher_hex, fence_members)
         .await?;
     let Some((head, snapshot)) = snapshot_head(ctx, client, &streams).await? else {
         if turn.asked {
@@ -288,9 +286,10 @@ async fn pass(
         settle_not_due(ctx, counter).await?;
         return Ok(Pass::NotDue);
     }
-    let heads = other_heads(ctx, &streams);
-    if heads.len() > DROP_HEADS {
-        return Ok(Pass::TooManyStreams(head.writer_seq));
+    let limit = client.max_drop_heads();
+    let heads = other_heads(ctx, &streams, fence_members);
+    if heads.len() > limit {
+        return Ok(Pass::TooManyStreams(head.writer_seq, limit));
     }
     let listed = client.blob_list(&ctx.database_id).await?;
     counter.settle(&listed)?;
@@ -323,8 +322,8 @@ async fn pass(
         }
         turn.trimmed_seq = Some(head.writer_seq);
     }
-    let Some(tail) = read_tail(ctx, client, &streams, &head, &snapshot, turn.tail.take()).await?
-    else {
+    let target = (&streams[..], &head, &snapshot, fence_members);
+    let Some(tail) = read_tail(ctx, client, target, turn.tail.take()).await? else {
         return Ok(Pass::Again);
     };
     let seen = Seen {

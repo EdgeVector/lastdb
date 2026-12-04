@@ -25,21 +25,6 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
         Ok(source) => source,
         Err(message) => return error_response(400, message, ctx),
     };
-    let policy = if body.multi_writer == Some(true) {
-        if body.database_id.is_some() {
-            return error_response(
-                400,
-                "a joined database learns its policy from its birth",
-                ctx,
-            );
-        }
-        if let Err(message) = crate::log_sync::require_multi_writer_relay(host).await {
-            return error_response(503, &message, ctx);
-        }
-        mutation_log::DatabasePolicy::MultiWriter
-    } else {
-        mutation_log::DatabasePolicy::Publisher
-    };
     let creating = host.owned.lock_creating().await;
     let created = host
         .owned
@@ -49,11 +34,10 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
             owned::CreateArgs {
                 name: &body.name,
                 source,
-                policy,
             },
             |id, seed, keyed_salt| {
                 let owner = host.keypair.public_key_bytes();
-                crate::log_sync::birth::mint(&host.home, id, owner, seed, keyed_salt, policy)
+                crate::log_sync::birth::mint(&host.home, id, owner, seed, keyed_salt)
             },
         )
         .await;
@@ -127,20 +111,11 @@ async fn describe_entry(host: &Host, entry: &Entry) -> DatabasesListItem {
 /// is not open yet has no `may`.
 async fn described(host: &Host, id: &str, mut item: DatabasesListItem) -> DatabasesListItem {
     item.default = Some(id == host.owned.default_id());
-    let Some(database) = host.databases.get(id) else {
+    let Some(Ok(database)) = host.databases.find(id) else {
         return item;
     };
     if let Ok((held, role)) = Box::pin(crate::log_sync::held(host, id, &database.store)).await {
         item.may = Some(held);
-        if let Some(policy) = crate::database_author::of(&host.home, id)
-            .map(|author| author.policy())
-            .filter(|policy| !policy.is_publisher())
-        {
-            item.policy = Some(match policy {
-                mutation_log::DatabasePolicy::Publisher => "publisher".to_owned(),
-                mutation_log::DatabasePolicy::MultiWriter => "multi_writer".to_owned(),
-            });
-        }
         item.role = role.map(api_role);
     }
     item

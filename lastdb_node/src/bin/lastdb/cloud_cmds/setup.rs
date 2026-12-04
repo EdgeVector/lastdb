@@ -16,7 +16,7 @@ use rand::RngCore;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-pub(super) const PHRASE_FILE: &str = "recovery-phrase.txt";
+pub(super) const PHRASE_FILE: &str = disk_format::layout::RECOVERY_PHRASE_FILE;
 
 pub(super) fn run_init(data_dir: Option<&Path>, args: &BackupInitArgs) -> Result<(), String> {
     if data_dir.is_some() {

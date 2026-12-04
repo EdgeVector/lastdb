@@ -4,6 +4,28 @@ use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Args, Debug)]
+pub(crate) struct AppEarningsArgs {
+    #[command(subcommand)]
+    pub action: Option<AppEarningsAction>,
+    /// Machine-readable output.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum AppEarningsAction {
+    /// Apply cleared developer earnings as a billing credit toward this home's ExeMem subscription.
+    Credit {
+        /// Exact amount in USD cents (>= 100). Defaults to all available cleared cents.
+        #[arg(long, value_name = "CENTS")]
+        amount_cents: Option<u64>,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
 pub(crate) struct PublishArgs {
     #[arg(long)]
     pub manifest: PathBuf,
@@ -14,14 +36,17 @@ pub(crate) struct PublishArgs {
     pub key_file: Option<PathBuf>,
     #[arg(long)]
     pub api_key: Option<String>,
+    /// Delegated CI publish key token (use `-` to read from stdin). Defaults to `LASTDB_PUBLISH_KEY`.
+    #[arg(long, conflicts_with_all = ["key_file", "api_key", "prepare", "dry_run"])]
+    pub publish_key: Option<String>,
     #[arg(long)]
     pub registry_url: Option<String>,
     #[arg(long)]
     pub channel: Option<String>,
-    #[arg(long, conflicts_with_all = ["key_file", "api_key", "registry_url"])]
+    #[arg(long, conflicts_with_all = ["key_file", "api_key", "publish_key", "registry_url"])]
     pub prepare: Option<PathBuf>,
     /// Validate the checkout declaration and registry install plan locally.
-    #[arg(long, conflicts_with_all = ["prepare", "key_file", "api_key", "registry_url"])]
+    #[arg(long, conflicts_with_all = ["prepare", "key_file", "api_key", "publish_key", "registry_url"])]
     pub dry_run: bool,
     /// Machine-readable output.
     #[arg(long)]
@@ -41,6 +66,26 @@ pub(crate) struct OwnerAppArgs {
     /// Save the private list locator locally (0600) and omit the raw private list URL from stdout.
     #[arg(long)]
     pub save: bool,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct WithdrawAppArgs {
+    /// Owned app whose releases should stop being eligible for this interface.
+    pub app_id: String,
+    #[arg(long, value_parser = ["dev", "prod"])]
+    pub env: Option<String>,
+    #[arg(long)]
+    pub api_key: Option<String>,
+    #[arg(long)]
+    pub registry_url: Option<String>,
+    /// Exact registry channel to withdraw from.
+    #[arg(long)]
+    pub channel: String,
+    /// Exact app API interface. Every version on this interface is withdrawn.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub api_version: u32,
     #[arg(long)]
     pub json: bool,
 }
@@ -126,6 +171,29 @@ pub(crate) struct AppNewArgs {
 }
 
 #[derive(Subcommand, Debug)]
+pub(crate) enum PublishKeyCommand {
+    /// Mint a single-token delegated CI publish key bound to this node's publisher key.
+    Create {
+        /// Optional app id scope so this CI key can only publish one app.
+        #[arg(long, value_name = "APP")]
+        app: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List delegated CI publish keys for this node's ExeMem account.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Revoke a CI publish key by its `em_...` prefix.
+    Revoke {
+        prefix: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 pub(crate) enum AppCommand {
     Status {
         app_id: Option<String>,
@@ -154,10 +222,17 @@ pub(crate) enum AppCommand {
         command: Option<String>,
     },
     Publish(PublishArgs),
+    /// Manage delegated CI publish keys bound to this node's publisher key.
+    PublishKey {
+        #[command(subcommand)]
+        action: PublishKeyCommand,
+    },
     /// Install an app from a checkout (a directory with `lastdb-app.json`) on a `lastdb dev` node. No registry.
     DevInstall(super::super::dev::InstallArgs),
     /// Show an app you own in the registry, including its private list location.
     Show(OwnerAppArgs),
+    /// Withdraw all registry releases of one owned channel/API interface. Installed apps stay.
+    Withdraw(WithdrawAppArgs),
     List {
         #[arg(value_name = "APP")]
         app_id: Option<String>,
@@ -173,6 +248,9 @@ pub(crate) enum AppCommand {
         app_ids: Vec<String>,
         #[command(flatten)]
         source: CatalogSource,
+        /// Refuse this app anywhere in the selected dependency closure. Repeat for multiple apps.
+        #[arg(long, value_name = "APP")]
+        exclude_app: Vec<String>,
         #[arg(long)]
         accept_install: bool,
         /// Approve exactly the displayed dependency upgrade plan. Never read from the environment.
@@ -192,6 +270,9 @@ pub(crate) enum AppCommand {
         app_ids: Vec<String>,
         #[arg(long, conflicts_with = "app_ids")]
         all: bool,
+        /// Refuse this app anywhere in the selected dependency closure. Repeat for multiple apps.
+        #[arg(long, value_name = "APP")]
+        exclude_app: Vec<String>,
         #[arg(long)]
         accept_install: bool,
         /// Approve exactly the displayed dependency upgrade plan. Never read from the environment.
@@ -213,8 +294,9 @@ pub(crate) enum AppCommand {
     /// unless `--delete-data` is set. A not installed app is an error, except a
     /// later run that only has a grant left. If the node is not running, the
     /// files go and the grant stays: run it again when the node is up. An app
-    /// whose install ran `post_install` steps is refused (no uninstall step):
-    /// stop what they started, then pass `--post-install-stopped`. Prints JSON.
+    /// whose install ran `post_install` steps runs its manifest's `uninstall`
+    /// steps first; without them it is refused: stop what they started, then
+    /// pass `--post-install-stopped`. Prints JSON.
     Remove {
         app_id: String,
         /// Also remove the app data folder. Schemas and records stay.
@@ -233,6 +315,8 @@ pub(crate) enum AppCommand {
     Recommend(AppRecommendArgs),
     /// Print the verified signed registry ranking for a channel.
     Rank(AppRankArgs),
+    /// Inspect Origin App developer earnings or apply cleared balances as ExeMem billing credits.
+    Earnings(AppEarningsArgs),
     /// Scaffold a minimal LastDB app checkout.
     New(AppNewArgs),
 }

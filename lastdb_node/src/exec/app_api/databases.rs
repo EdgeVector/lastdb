@@ -5,8 +5,8 @@
 use fold_db::access::AccessContext;
 use serde_json::{Map, Value};
 
+use super::bad;
 use super::databases_reply::pass_owner;
-use super::{bad, require_extension};
 use crate::exec::calling_app::active_app;
 use crate::exec::database_routes;
 use crate::exec::reply::HostError;
@@ -73,8 +73,7 @@ pub(in crate::exec) async fn databases_route(
 }
 
 async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsResponse, HostError> {
-    require_extension("databases")?;
-    let body = object(&req.body)?;
+    let body = super::schema_metadata::authorize_body(&req.body)?;
     let action = required_string(&body, "action")?;
     let bound = crate::exec::calling_app::active_database();
     if bound.is_some() && matches!(action, "create" | "accept") {
@@ -105,6 +104,9 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
     )
     .await;
     let response = pass_owner(response)?;
+    if action == "schemas" {
+        return super::schema_metadata::restrict(response);
+    }
     if let Some(bound) = bound.filter(|_| action == "list") {
         let mut body: Value = serde_json::from_slice(&response.body)
             .map_err(|_| HostError::internal("could not read the database list"))?;
@@ -131,7 +133,7 @@ fn build(
         "create" => create_request(body, req),
         "accept" => accept_request(body),
         "schemas" => schemas_request(body, host),
-        "declare_schema" => declare_request(body, host),
+        "declare_schema" => declare_request(body, req, host),
         "share_link" => share_link_request(body, host),
         "write_status" => write_status_request(body, host),
         _ => Err(bad(format!("unknown action {action}"))),
@@ -144,10 +146,10 @@ fn list_request(body: &Map<String, Value>) -> Result<OwnerCall, HostError> {
 }
 
 fn create_request(body: &Map<String, Value>, req: &UdsRequest) -> Result<OwnerCall, HostError> {
-    allow(body, &["name", "databaseId", "multi_writer"])?;
+    allow(body, &["name", "databaseId"])?;
     let mut owner = Map::new();
     copy_string(body, &mut owner, "name")?;
-    copy_present(body, &mut owner, &["databaseId", "multi_writer"]);
+    copy_present(body, &mut owner, &["databaseId"]);
     let call = OwnerCall::json("POST", DATABASES_PATH.to_owned(), &Value::Object(owner))?;
     Ok(
         match req.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY) {
@@ -182,7 +184,11 @@ fn schemas_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
     Ok(OwnerCall::empty("GET", schemas_target(&id, body)?))
 }
 
-fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, HostError> {
+fn declare_request(
+    body: &Map<String, Value>,
+    req: &UdsRequest,
+    host: &Host,
+) -> Result<OwnerCall, HostError> {
     allow(
         body,
         &["database", "schema", "intent", "retention", "app_id"],
@@ -191,27 +197,24 @@ fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
     // The databases extension is the permission. The read and write lists
     // govern /v1/read and /v1/write. A missing or empty name is the owner
     // handler's refusal, and that handler requires the namespace to match app_id.
+    // Cross-namespace `field_keys` rules (preserving installed marks, additive
+    // sparse keys, refusing conflicting edits with 403) are enforced canonically
+    // in `schema_declare` after `expand_manifest_schema()`.
     let app_id = declared_app_id(body)?;
-    if let Some(app) = active_app() {
-        if app_id != app.app {
-            if body.get("retention").is_some_and(|v| !v.is_null()) {
-                return Err(HostError::new(
-                    403,
-                    format!(
-                        "app '{}' may not configure retention on namespace '{app_id}'",
-                        app.app
-                    ),
-                ));
-            }
-            if declares_field_keys(schema) {
-                return Err(HostError::new(
-                    403,
-                    format!(
-                        "app '{}' may not modify field_keys on namespace '{app_id}'",
-                        app.app
-                    ),
-                ));
-            }
+    let header_app = req
+        .header(lastdb_api::limits::headers::X_LASTDB_APP)
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let caller = active_app()
+        .map(|app| app.app.clone())
+        .or_else(|| header_app.map(str::to_owned));
+    if let Some(caller) = caller {
+        let namespace = app_id.trim();
+        if namespace != caller && body.get("retention").is_some_and(|v| !v.is_null()) {
+            return Err(HostError::new(
+                403,
+                format!("app '{caller}' may not configure retention on namespace '{namespace}'"),
+            ));
         }
     }
     let id = database_id(body, host)?;
@@ -219,30 +222,15 @@ fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
     owner.insert("app_id".into(), Value::String(app_id));
     owner.insert("schema".into(), schema.clone());
     copy_present(body, &mut owner, &["intent", "retention"]);
-    OwnerCall::json(
+    let call = OwnerCall::json(
         "POST",
         scoped(&id, "apps/declare-schema"),
         &Value::Object(owner),
-    )
-}
-
-fn declares_field_keys(schema: &Value) -> bool {
-    let explicit = schema
-        .get("field_keys")
-        .is_some_and(|v| !v.is_null() && !v.as_object().is_some_and(Map::is_empty));
-    let marked = schema
-        .get("fields")
-        .and_then(Value::as_object)
-        .is_some_and(|fields| {
-            fields.values().any(|spec| {
-                spec.as_object().is_some_and(|obj| {
-                    schema_types::FIELD_KEY_MARK_PROPS
-                        .iter()
-                        .any(|prop| obj.get(*prop).is_some_and(|v| !v.is_null()))
-                })
-            })
-        });
-    explicit || marked
+    )?;
+    Ok(match header_app {
+        Some(app) => call.header(lastdb_api::limits::headers::X_LASTDB_APP, app),
+        None => call,
+    })
 }
 
 /// On the app socket a present `app_id` is the schema namespace. Omit it, or
@@ -270,7 +258,7 @@ fn write_status_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerC
     )
 }
 
-fn object(bytes: &[u8]) -> Result<Map<String, Value>, HostError> {
+pub(super) fn object(bytes: &[u8]) -> Result<Map<String, Value>, HostError> {
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|error| bad(format!("invalid databases body: {error}")))?;
     match value {

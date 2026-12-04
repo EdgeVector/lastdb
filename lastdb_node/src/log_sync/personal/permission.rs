@@ -13,7 +13,7 @@
 //! Nothing here states a rule of its own.
 
 use fold_db::fold_db_core::FoldDB;
-use mutation_log::{admit_with_policy, GrantBook, GrantState, NodeKey, Operation, Role};
+use mutation_log::{admit, GrantBook, GrantState, NodeKey, Operation, Role};
 
 use crate::database_author::MemberWrite;
 
@@ -28,20 +28,12 @@ impl SyncDatabase {
 
     /// Whether this node may do `operation` in this database, asked with no grant read. It
     /// is for the operations no grant gives (`admit` answers them from the birth alone): a
-    /// log segment, the list of every stream, a trim, a drop of stored files. A question a
-    /// grant can answer goes to [`Self::admits`] with the grant book.
+    /// log segment, a trim, a drop of stored files. A question a grant can answer goes to
+    /// [`Self::admits`] with the grant book. ListStreams for readers needs the grant book.
     pub(in crate::log_sync) fn may(&self, operation: Operation<'_>) -> bool {
         let owner = self.owner_key();
         let node = self.identity.node_key;
-        admit_with_policy(
-            &node,
-            Some(&owner),
-            self.birth_entry.database_policy(),
-            &GrantState::empty(),
-            0,
-            operation,
-        )
-        .is_ok()
+        admit(&node, Some(&owner), &GrantState::empty(), 0, operation).is_ok()
     }
 
     /// Whether this node may do `operation` in this database now, by the birth and the grants
@@ -49,15 +41,7 @@ impl SyncDatabase {
     pub(in crate::log_sync) fn admits(&self, book: &GrantBook, operation: Operation<'_>) -> bool {
         let owner = self.owner_key();
         let node = self.identity.node_key;
-        admit_with_policy(
-            &node,
-            Some(&owner),
-            self.birth_entry.database_policy(),
-            book.state(),
-            now_ms(),
-            operation,
-        )
-        .is_ok()
+        admit(&node, Some(&owner), book.state(), now_ms(), operation).is_ok()
     }
 }
 
@@ -105,8 +89,19 @@ pub(crate) async fn write_path(
     let book = cited::grant_book(store).await?;
     let now = now_ms();
     if author.admits(book.state(), now, Operation::WriteDirect) {
+        let local_floor = store
+            .mutation_manager()
+            .local_signing_order_floor()
+            .await
+            .unwrap_or(0);
+        let birth_floor = author
+            .birth()
+            .map_or(0, |(_, order)| order.saturating_add(1));
+        let min_order = now.max(local_floor).max(birth_floor);
+        let max_order =
+            now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
         let grant = book
-            .write_grant_for(author.identity().node_key, now)
+            .write_grant_for_bounded(author.identity().node_key, now, min_order, max_order)
             .and_then(MemberWrite::from_grant);
         return Ok(grant.map_or(WritePath::Neither, WritePath::MemberDirect));
     }

@@ -39,7 +39,7 @@
             "type": "string"
           },
           "heads": {
-            "description": "The head of every other stream in the database, as `log.streams` listed them. At most 32.",
+            "description": "The head of every other stream in the database, as `log.streams` listed them. At most 1024.",
             "items": {
               "$ref": "#/components/schemas/StreamPosition"
             },
@@ -259,21 +259,6 @@
           {
             "const": "commit",
             "description": "Confirm the upload. The relay checks the length and the recorded checksum and reads no\nobject bytes.",
-            "type": "string"
-          }
-        ]
-      },
-      "DatabasePolicy": {
-        "description": "Who publishes a database's records.",
-        "oneOf": [
-          {
-            "const": "publisher",
-            "description": "The publisher's streams supply all records. Members may propose updates.",
-            "type": "string"
-          },
-          {
-            "const": "multi_writer",
-            "description": "The publisher and members with write grants publish their own records.",
             "type": "string"
           }
         ]
@@ -951,7 +936,7 @@
                 "type": "integer"
               },
               "birth_signature": {
-                "description": "Db-key signature over the owner, salt, and optional policy domain (base64url 86).",
+                "description": "Db-key signature over the owner and salt (base64url 86).",
                 "type": "string"
               },
               "database_id": {
@@ -987,10 +972,6 @@
               "owner": {
                 "$ref": "#/components/schemas/Hex32",
                 "description": "Owner node key (from birth)."
-              },
-              "policy": {
-                "$ref": "#/components/schemas/DatabasePolicy",
-                "description": "Publication policy. Older births use the publisher's streams."
               },
               "prev_hash": {
                 "$ref": "#/components/schemas/Hex32",
@@ -1981,7 +1962,7 @@
   "info": {
     "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md.",
     "title": "LastDB relay protocol",
-    "version": "1.6"
+    "version": "1.8"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3969,5 +3950,12 @@
         "summary": "Drop what a snapshot entry covers (publisher only)."
       }
     }
+  },
+  "x-relay-limits": {
+    "list_page": 1000,
+    "max_batch": 90,
+    "max_drop_digests": 25,
+    "max_drop_heads": 1024,
+    "max_member_future_skew_ms": 300000
   }
 }

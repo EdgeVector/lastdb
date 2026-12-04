@@ -62,6 +62,7 @@ pub(crate) fn register_for_restore(
 
 tokio::task_local! {
     static ACTIVE_STORE: Arc<FoldDB>;
+    static ACTIVE_DATABASE_ID: String;
 }
 
 pub(crate) use disk_format::dto_home::RegistryReadKeyFile as ReadKey;
@@ -229,12 +230,40 @@ impl Host {
         }
     }
 
+    /// The id of the database this request runs in, or the default database id when none is scoped.
+    pub(crate) fn active_database_id(&self) -> String {
+        ACTIVE_DATABASE_ID
+            .try_with(Clone::clone)
+            .unwrap_or_else(|_| self.owned.default_id().to_owned())
+    }
+
+    /// Record a local read on the active database, returning true if it was quiet
+    /// and background sync should be woken by the caller.
+    pub(crate) fn note_active_read(&self) -> bool {
+        let id = self.active_database_id();
+        self.databases
+            .find(&id)
+            .and_then(Result::ok)
+            .is_some_and(|database| database.note_read())
+    }
+
     pub(crate) async fn with_records<T>(
         &self,
         store: Arc<FoldDB>,
         future: impl std::future::Future<Output = T>,
     ) -> T {
         ACTIVE_STORE.scope(store, future).await
+    }
+
+    pub(crate) async fn with_database<T>(
+        &self,
+        id: String,
+        store: Arc<FoldDB>,
+        future: impl std::future::Future<Output = T>,
+    ) -> T {
+        ACTIVE_DATABASE_ID
+            .scope(id, ACTIVE_STORE.scope(store, future))
+            .await
     }
 }
 

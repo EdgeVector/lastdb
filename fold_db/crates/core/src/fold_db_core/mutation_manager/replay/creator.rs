@@ -19,6 +19,38 @@ pub(super) struct MergedEntry<'a> {
 }
 
 impl MutationManager {
+    /// True when a non-delete remote entry could still lower the record's `created` row
+    /// (and thus update `created_by`), even if its fields and attachments are superseded.
+    pub(super) async fn could_lower_creator(
+        &self,
+        address: &str,
+        mutation: &crate::schema::types::Mutation,
+        stamp: &ReplayStamp,
+    ) -> Result<bool, SchemaError> {
+        if matches!(
+            mutation.mutation_type,
+            crate::schema::types::MutationType::Delete | crate::schema::types::MutationType::Purge
+        ) {
+            return Ok(false);
+        }
+        let metadata = self.db_ops.metadata();
+        let target = ReplayTarget::Record(address);
+        if metadata
+            .replay_slot_winner(target, DELETE_SLOT)
+            .await?
+            .is_some_and(|floor| stamp <= &floor)
+        {
+            return Ok(false);
+        }
+        if let Some(row) = metadata.replay_creation(address).await? {
+            return Ok(stamp < &row.stamp);
+        }
+        Ok(!self
+            .replay_preimage(address)
+            .await?
+            .is_some_and(|record| record.is_live()))
+    }
+
     /// Keep the `created` row on the first write of the record's live epoch, and the
     /// record's `created_by` on that write's writer, whatever the order of arrival.
     ///

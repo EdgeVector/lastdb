@@ -225,7 +225,7 @@ def prove_compatibility(plan_path, bundles, output):
             raise RuntimeError(
                 f"The apps in the signed stable list for app API {api_version} do not work against this "
                 f"build ({error}). Keep the app API compatible, or raise "
-                "MIN_SUPPORTED_APP_API_VERSION in lastdb_node/src/version.rs above "
+                "MIN_SUPPORTED_APP_API_VERSION in contracts/lastdb_api/src/version.rs above "
                 f"{api_version} and run python3 scripts/lints/api_surface.py --write.") from error
         finally:
             node.close()
@@ -313,10 +313,10 @@ def smoke_release(plan_path, bundles, output):
 
 
 NODE_ASSET = f"lastdb-{TARGET}"
-PREVIOUS_SDK = "0.25.0"
+PREVIOUS_SDK = "0.27.0"
 PREVIOUS_TS = f"https://github.com/EdgeVector/lastdb/releases/download/sdk-v{PREVIOUS_SDK}"
-PREVIOUS_TS_SHA = "24145801f499f4741d8d3e19dea2ac702a7559b2506ab1bdc6432e90a44ef7f9"
-PREVIOUS_RUST = "507535325149042811bc95f76f87f83068523745"
+PREVIOUS_TS_SHA = "3b324658f33157c532aa1869b23e62dd26a765a2ac98549237e61963f3c899d4"
+PREVIOUS_RUST = "60fea59a74048d88f8d2be67d1616e1231299196"
 
 
 def prove_sdk_compatibility(plan_path, bundles, output):

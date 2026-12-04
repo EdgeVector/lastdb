@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Fail when this client would be rejected by the deployed storage service.
 
-The service is `cloud_backup_protocol` pinned by EdgeVector/exemem-infra main's
-`fold` gitlink. When the protocol tree SHA matches the pin, exit immediately.
+The service is `cloud_backup_protocol` pinned by the ExeMem `prod-relay-source`
+branch, which identifies the exact source revision deployed to PROD. When the protocol
+tree SHA matches that revision's fold gitlink, exit immediately.
 """
 from __future__ import annotations
 
@@ -23,8 +24,9 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from protocol_pin.wire import Field, Schema, TypeDef, Usage, norm_code  # noqa: E402
 
-PIN_API = "https://api.github.com/repos/EdgeVector/exemem-infra/contents/fold?ref=main"
-SERVICE_TARBALL_API = "https://api.github.com/repos/EdgeVector/exemem-infra/tarball/main"
+DEPLOYED_SOURCE_REF = "prod-relay-source"
+DEPLOYED_REF_API = f"https://api.github.com/repos/EdgeVector/exemem-infra/git/ref/heads/{DEPLOYED_SOURCE_REF}"
+EXEMEM_API = "https://api.github.com/repos/EdgeVector/exemem-infra"
 FIX = (
     "Land and deploy the exemem-infra pin bump first, or gate the client "
     "so it does not send the incompatible field, variant, or shape."
@@ -230,7 +232,8 @@ def _make_variant_live(pinned: Schema, load_service: Callable[[], list[str] | No
 def main() -> None:
     argparse.ArgumentParser(description=__doc__).parse_args()
     repo = Path(__file__).resolve().parents[2]
-    sha = pin_sha()
+    source_sha = deployed_source_sha()
+    sha = pin_sha(source_sha)
     if not (re.fullmatch(r"[0-9a-f]{40}", sha) and _git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0):
         fetch = _git(repo, "fetch", "--depth", "1", "origin", sha)
         if fetch.returncode != 0:
@@ -244,7 +247,10 @@ def main() -> None:
     if clean.returncode == 0 and not clean.stdout.strip():
         head_proc = _git(repo, "rev-parse", "--verify", "HEAD:cloud_backup_protocol")
         if head_proc.returncode == 0 and head_proc.stdout.strip() == pin_tree:
-            print(f"cloud-protocol-pin: cloud_backup_protocol tree matches pinned {sha} ({pin_tree})")
+            print(
+                f"cloud-protocol-pin: cloud_backup_protocol tree matches ExeMem "
+                f"{DEPLOYED_SOURCE_REF}@{source_sha} (fold @{sha}, tree {pin_tree})"
+            )
             return
 
     from protocol_pin.ast_scan import collect_usage, load_protocol
@@ -256,27 +262,33 @@ def main() -> None:
             raise SystemExit(f"pinned commit {sha} has no cloud_backup_protocol tree")
         subprocess.run(["tar", "-x", "-C", tmp], input=arc.stdout, check=True)
         pinned = load_protocol(Path(tmp))
-        errors = incompatibilities(pinned, head, collect_usage(repo, head), _make_variant_live(pinned, _remote_service_sources))
-    _report(sha, errors)
+        errors = incompatibilities(
+            pinned,
+            head,
+            collect_usage(repo, head),
+            _make_variant_live(pinned, lambda: _remote_service_sources(source_sha)),
+        )
+    _report(source_sha, sha, errors)
 
 
-def _report(sha: str, errors: list[str]) -> None:
+def _report(source_sha: str, fold_sha: str, errors: list[str]) -> None:
+    deployed = f"ExeMem {DEPLOYED_SOURCE_REF}@{source_sha} (fold @{fold_sha})"
     if errors:
-        print(f"cloud_backup_protocol is incompatible with the storage service\npinned by exemem-infra main (fold @{sha}).\n")
+        print(f"cloud_backup_protocol is incompatible with the deployed storage source\n{deployed}.\n")
         for error in errors:
             print(f"- {error}")
         print(f"\n{FIX}")
         sys.exit(1)
-    print(f"cloud_backup_protocol matches the storage service pinned by exemem-infra main (fold @{sha}).")
+    print(f"cloud_backup_protocol matches the deployed storage source {deployed}.")
 
 
-def _gh_tokens() -> list[str]:
-    seen: list[str] = []
-    for name in ("GITHUB_TOKEN", "GH_TOKEN", "GH_PAT"):
+def _gh_tokens() -> list[tuple[str, str]]:
+    tokens: dict[str, list[str]] = {}
+    for name in ("GITHUB_TOKEN", "GH_TOKEN", "PROTOCOL_PIN_READ_TOKEN", "GH_PAT"):
         val = os.environ.get(name, "").strip()
-        if val and val not in seen:
-            seen.append(val)
-    return [*seen, ""]
+        if val:
+            tokens.setdefault(val, []).append(name)
+    return [("/".join(names), token) for token, names in tokens.items()] + [("anonymous", "")]
 
 
 def _gh_open(url: str, token: str):
@@ -286,36 +298,101 @@ def _gh_open(url: str, token: str):
     return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30)
 
 
-def _remote_service_sources() -> list[str] | None:
-    for token in _gh_tokens():
+def _remote_service_sources(source_sha: str) -> list[str]:
+    tarball_api = f"{EXEMEM_API}/tarball/{source_sha}"
+    attempts: list[str] = []
+    for name, token in _gh_tokens():
         try:
-            with _gh_open(SERVICE_TARBALL_API, token) as resp, tarfile.open(fileobj=io.BytesIO(resp.read()), mode="r:gz") as tar:
+            with _gh_open(tarball_api, token) as resp, tarfile.open(fileobj=io.BytesIO(resp.read()), mode="r:gz") as tar:
                 sources = [norm_code(f.read().decode("utf-8")) for m in tar.getmembers() if m.isfile() and "/exemem_service/" in m.name and m.name.endswith(".rs") and (f := tar.extractfile(m)) is not None]
             if sources:
+                _credential_status("storage service source", name, "read succeeded")
                 return sources
-        except (OSError, tarfile.TarError, UnicodeDecodeError):
-            continue
-    return None
+            attempts.append(_credential_status("storage service source", name, "no Rust service sources in response"))
+        except urllib.error.HTTPError as exc:
+            attempts.append(_credential_status("storage service source", name, _http_status(exc)))
+        except (OSError, tarfile.TarError, UnicodeDecodeError, ValueError):
+            attempts.append(_credential_status("storage service source", name, "request or archive could not be read"))
+    raise SystemExit(
+        f"Could not read ExeMem storage service sources at {DEPLOYED_SOURCE_REF}@{source_sha}. "
+        f"Credential attempts: {'; '.join(attempts)}. "
+        "PROTOCOL_PIN_READ_TOKEN or GH_PAT must have contents-read access to this private repository. "
+        "This check fails closed until the deployed source revision can be read."
+    )
 
 
-def pin_sha() -> str:
-    last = "no response"
-    for token in _gh_tokens():
+def _credential_status(resource: str, name: str, status: str) -> str:
+    # Only fixed resource/credential names and status codes reach logs. Never
+    # include a token, request headers, response body or transport error text.
+    message = f"{resource} via {name}: {status}"
+    print(f"cloud-protocol-pin: {message}", file=sys.stderr)
+    return message
+
+
+def _http_status(error: urllib.error.HTTPError) -> str:
+    status = f"HTTP {error.code}"
+    if error.headers.get("X-RateLimit-Remaining") == "0":
+        return f"{status} (GitHub API rate limit exhausted)"
+    if error.headers.get("X-GitHub-SSO"):
+        return f"{status} (organization SSO authorization required)"
+    return status
+
+
+def deployed_source_sha() -> str:
+    attempts: list[str] = []
+    for name, token in _gh_tokens():
         try:
-            with _gh_open(PIN_API, token) as resp:
+            with _gh_open(DEPLOYED_REF_API, token) as resp:
                 payload = json.load(resp)
         except urllib.error.HTTPError as exc:
-            last = f"HTTP {exc.code}"
+            attempts.append(_credential_status("deployed source ref", name, _http_status(exc)))
             continue
-        except urllib.error.URLError as exc:
-            last = str(exc.reason)
+        except (OSError, UnicodeDecodeError, ValueError):
+            attempts.append(_credential_status("deployed source ref", name, "request or JSON response could not be read"))
             continue
-        if payload.get("type") == "submodule" and payload.get("sha"):
-            return payload["sha"]
-        last = f"unexpected type {payload.get('type')}"
+        obj = payload.get("object", {}) if isinstance(payload, dict) else {}
+        sha = obj.get("sha") if isinstance(obj, dict) else None
+        if (
+            isinstance(payload, dict)
+            and payload.get("ref") == f"refs/heads/{DEPLOYED_SOURCE_REF}"
+            and isinstance(obj, dict)
+            and obj.get("type") == "commit"
+            and isinstance(sha, str)
+            and re.fullmatch(r"[0-9a-f]{40}", sha)
+        ):
+            _credential_status("deployed source ref", name, f"read succeeded at {sha}")
+            return sha
+        attempts.append(_credential_status("deployed source ref", name, "response was not the expected branch commit"))
     raise SystemExit(
-        f"Could not read EdgeVector/exemem-infra main's fold gitlink ({last}). "
-        "The storage-service pin is that submodule. This check fails closed until the pin can be read."
+        f"Could not resolve EdgeVector/exemem-infra {DEPLOYED_SOURCE_REF}. Credential attempts: {'; '.join(attempts)}. "
+        "PROTOCOL_PIN_READ_TOKEN or GH_PAT must have contents-read access to this private repository. "
+        "This check fails closed until a verified PROD source ref can be read."
+    )
+
+
+def pin_sha(source_sha: str) -> str:
+    pin_api = f"{EXEMEM_API}/contents/fold?ref={source_sha}"
+    attempts: list[str] = []
+    for name, token in _gh_tokens():
+        try:
+            with _gh_open(pin_api, token) as resp:
+                payload = json.load(resp)
+        except urllib.error.HTTPError as exc:
+            attempts.append(_credential_status("deployed fold gitlink", name, _http_status(exc)))
+            continue
+        except (OSError, UnicodeDecodeError, ValueError):
+            attempts.append(_credential_status("deployed fold gitlink", name, "request or JSON response could not be read"))
+            continue
+        sha = payload.get("sha") if isinstance(payload, dict) else None
+        if isinstance(sha, str) and payload.get("type") == "submodule" and re.fullmatch(r"[0-9a-f]{40}", sha):
+            _credential_status("deployed fold gitlink", name, f"read succeeded at {DEPLOYED_SOURCE_REF}@{source_sha} ({sha})")
+            return sha
+        attempts.append(_credential_status("deployed fold gitlink", name, "response was not a submodule with a valid commit SHA"))
+    raise SystemExit(
+        f"Could not read EdgeVector/exemem-infra {DEPLOYED_SOURCE_REF}@{source_sha}'s fold gitlink. "
+        f"Credential attempts: {'; '.join(attempts)}. "
+        "PROTOCOL_PIN_READ_TOKEN or GH_PAT must have contents-read access to this private repository. "
+        "This check fails closed until the deployed source revision can be read."
     )
 
 

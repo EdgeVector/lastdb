@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::env;
-use std::path::Path;
 use std::sync::OnceLock;
 
 use sentry::protocol::{Event, Exception, Frame, Mechanism, Stacktrace};
@@ -70,7 +69,7 @@ pub fn event_from_tracing(event: &TracingEvent<'_>) -> Event<'static> {
     let mut vis = FaultVisitor::default();
     event.record(&mut vis);
     let fault_code = vis.fault_code.unwrap_or_else(|| derive_fault_code(meta));
-    let location = callsite_location(meta);
+    let location = crate::callsite::location(meta);
     let mut out = private_event(
         Level::Error,
         &fault_code,
@@ -91,7 +90,7 @@ pub fn capture_panic(info: &std::panic::PanicInfo<'_>) {
     };
     let location = info.location().map_or_else(
         || "unknown".to_owned(),
-        |l| format!("{}:{}", file_name(l.file()), l.line()),
+        |l| format!("{}:{}", crate::callsite::file_name(l.file()), l.line()),
     );
     let static_msg = info.payload().downcast_ref::<&'static str>().copied();
     let event = private_event(
@@ -210,17 +209,10 @@ fn base_tags() -> BTreeMap<String, String> {
 
 fn derive_fault_code(meta: &Metadata<'_>) -> String {
     let raw = meta.target().replace("::", ".");
-    if let Some(code) = sanitize_fault_ident(&raw) {
+    if let Some(code) = crate::callsite::fault_ident(&raw) {
         return code;
     }
     "application_fault".into()
-}
-
-fn callsite_location(meta: &Metadata<'_>) -> String {
-    let file = meta.file().map_or("unknown", file_name);
-    let line = meta.line().unwrap_or(0);
-    let func = meta.module_path().unwrap_or("unknown");
-    format!("{func}::{file}:{line}")
 }
 
 fn code_stacktrace() -> Option<Stacktrace> {
@@ -272,17 +264,10 @@ fn scrub_frame(mut f: Frame) -> Frame {
     f.post_context.clear();
     f.context_line = None;
     if let Some(path) = f.filename.take() {
-        f.filename = Some(file_name(&path).to_owned());
+        f.filename = Some(crate::callsite::file_name(&path).to_owned());
     }
     f.in_app = Some(true);
     f
-}
-
-fn file_name(path: &str) -> &str {
-    Path::new(path)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(path)
 }
 
 fn env_if(key: &str, ok: fn(&str) -> bool) -> Option<String> {
@@ -297,21 +282,7 @@ fn is_ident(s: &str, dash: bool) -> bool {
 }
 
 fn is_fault_ident(s: &str) -> bool {
-    sanitize_fault_ident(s).as_deref() == Some(s)
-}
-
-fn sanitize_fault_ident(s: &str) -> Option<String> {
-    let s = s.trim();
-    if s.is_empty() || s.len() > 96 {
-        return None;
-    }
-    let ok = s.bytes().all(|b| {
-        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.' || b == b'-'
-    }) && s
-        .bytes()
-        .next()
-        .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-    ok.then(|| s.to_owned())
+    crate::callsite::fault_ident(s).as_deref() == Some(s)
 }
 
 fn is_location(s: &str) -> bool {
@@ -339,8 +310,8 @@ struct FaultVisitor {
 
 impl Visit for FaultVisitor {
     fn record_str(&mut self, f: &Field, value: &str) {
-        if matches!(f.name(), "fault_code" | "error_code") {
-            if let Some(code) = sanitize_fault_ident(value) {
+        if crate::callsite::is_code_field(f.name()) {
+            if let Some(code) = crate::callsite::fault_ident(value) {
                 self.fault_code = Some(code);
             }
         }
@@ -348,8 +319,8 @@ impl Visit for FaultVisitor {
     }
     fn record_debug(&mut self, f: &Field, value: &dyn std::fmt::Debug) {
         let rendered = format!("{value:?}");
-        if matches!(f.name(), "fault_code" | "error_code") {
-            if let Some(code) = sanitize_fault_ident(rendered.trim_matches('"')) {
+        if crate::callsite::is_code_field(f.name()) {
+            if let Some(code) = crate::callsite::fault_ident(rendered.trim_matches('"')) {
                 self.fault_code = Some(code);
             }
         }

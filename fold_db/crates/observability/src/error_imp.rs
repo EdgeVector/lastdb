@@ -5,10 +5,9 @@ use std::env;
 use std::path::Path;
 use std::sync::Arc;
 
-use sentry_tracing::EventMapping;
 use tracing::{Level, Metadata, Subscriber};
 use tracing_subscriber::filter::{filter_fn, FilterFn, Filtered};
-use tracing_subscriber::layer::Layer;
+use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::registry::LookupSpan;
 
 use crate::fault;
@@ -18,7 +17,24 @@ use crate::{FaultSurface, ObsError};
 
 const DSN_ENV: &str = "OBS_SENTRY_DSN";
 
-pub type ErrorLayer<S> = Option<Filtered<sentry_tracing::SentryLayer<S>, FilterFn, S>>;
+pub type ErrorLayer<S> = Option<Filtered<FaultLayer, FilterFn, S>>;
+
+/// Tracing layer that sends each event it receives to Sentry as an error event,
+/// built only by the private mapping in [`fault::event_from_tracing`].
+///
+/// Before sentry 0.49 this was `sentry_tracing::SentryLayer` with a custom event
+/// mapper. sentry-tracing 0.49 deprecated that layer, and its replacement
+/// `ErrorLayer` takes no mapper: it would send Sentry's default conversion of every
+/// field. This layer records no spans or breadcrumbs; the per-layer filter passes
+/// ERROR events only.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FaultLayer;
+
+impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for FaultLayer {
+    fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
+        sentry::capture_event(fault::event_from_tracing(event));
+    }
+}
 
 /// Initialize the Sentry client without a tracing layer (CLI / short tools).
 ///
@@ -75,11 +91,8 @@ fn build_layer_inner<S: Subscriber + for<'a> LookupSpan<'a>>(
     }
     let (dsn, opts) = prepare_client(surface)?;
     let client = sentry::init((dsn, opts));
-    let filter: FilterFn =
-        filter_fn(|m: &Metadata<'_>| !m.is_event() || *m.level() == Level::ERROR);
-    let layer = sentry_tracing::layer()
-        .event_mapper(map_event::<S>)
-        .with_filter(filter);
+    let filter: FilterFn = filter_fn(|m: &Metadata<'_>| m.is_event() && *m.level() == Level::ERROR);
+    let layer = FaultLayer.with_filter(filter);
     Ok((
         Some(layer),
         SentryGuard {
@@ -105,18 +118,20 @@ fn prepare_client(
         }
     };
     fault::remember_surface(surface);
-    let opts = sentry::ClientOptions {
-        release: Some(Cow::Borrowed(RELEASE_SHA)),
-        environment: Some(Cow::Borrowed(environment)),
-        default_integrations: false,
-        send_default_pii: false,
-        attach_stacktrace: false,
-        max_breadcrumbs: 0,
-        server_name: None,
-        before_send: Some(Arc::new(|ev| Some(fault::finalize(ev)))),
-        before_breadcrumb: Some(Arc::new(|_| None)),
-        ..sentry::ClientOptions::default()
-    };
+    // sentry 0.49 made ClientOptions #[non_exhaustive]: start from the default and
+    // assign each privacy setting. The workspace builds sentry with
+    // default-features = false, so the `logs` and `metrics` features that 0.49
+    // turns on by default stay off.
+    let mut opts = sentry::ClientOptions::default();
+    opts.release = Some(Cow::Borrowed(RELEASE_SHA));
+    opts.environment = Some(Cow::Borrowed(environment));
+    opts.default_integrations = false;
+    opts.send_default_pii = false;
+    opts.attach_stacktrace = false;
+    opts.max_breadcrumbs = 0;
+    opts.server_name = None;
+    opts.before_send = Some(Arc::new(|ev| Some(fault::finalize(ev))));
+    opts.before_breadcrumb = Some(Arc::new(|_| None));
     Ok((dsn, opts))
 }
 
@@ -128,15 +143,4 @@ fn parse_dsn(raw: &str) -> Result<sentry::types::Dsn, ObsError> {
     }
     raw.parse::<sentry::types::Dsn>()
         .map_err(|e| ObsError::InvalidDsn(e.to_string()))
-}
-
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "sentry_tracing::SentryLayer::event_mapper callback signature passes Context<'_, S> by value"
-)]
-fn map_event<S: Subscriber + for<'a> LookupSpan<'a>>(
-    event: &tracing::Event<'_>,
-    _ctx: tracing_subscriber::layer::Context<'_, S>,
-) -> EventMapping {
-    EventMapping::Event(fault::event_from_tracing(event))
 }

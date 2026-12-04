@@ -6,14 +6,49 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::managed_manifest::InstallStep;
+use super::managed_manifest::{InstallPlan, InstallStep};
 use super::str_err;
 
 const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF";
 
-/// Run `prepare`, `probe`, or `post_install`. `restricted` follows the listing:
+/// Step output of the background updater, one file per app, next to `current`.
+const STEP_LOG_FILE: &str = "last-steps.log";
+/// The step log is cleared before a pass that finds it larger than this.
+const STEP_LOG_MAX_BYTES: u64 = 1024 * 1024;
+/// How many trailing lines of the step log a failed step's error carries.
+const STEP_LOG_TAIL_LINES: usize = 20;
+
+/// True inside the background updater (the LaunchAgent sets this variable).
+pub(super) fn registry_poll() -> bool {
+    std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1")
+}
+
+/// The background updater never accepts an install, so it names the app once
+/// instead of printing the whole plan on every pass.
+pub(super) fn print_install_consent(
+    plan: &InstallPlan,
+    app_id: &str,
+    publisher_key: &str,
+) -> Result<(), String> {
+    if registry_poll() {
+        eprintln!(
+            "Install consent needed for {app_id} (publisher {publisher_key}); review it with 'lastdb app upgrade {app_id}'"
+        );
+    } else {
+        let pretty = serde_json::to_string_pretty(plan).map_err(str_err)?;
+        eprintln!("Install consent for {app_id} (publisher {publisher_key}): {pretty}");
+    }
+    Ok(())
+}
+
+/// Run `prepare`, `probe`, `post_install`, or `uninstall`. `restricted` follows the listing:
 /// the app declares LastDB access. Timeouts, accepted exits, and errors stay
 /// as they are.
+///
+/// Interactively, step output goes to this process's stderr. In the background
+/// updater it goes to the app's bounded `last-steps.log` instead: the updater runs
+/// probes on every pass, and their output had grown the LaunchAgent's stderr file
+/// past a gigabyte. A failed step's error then carries the tail of that log.
 pub(super) fn steps(
     source: &Path,
     home: &Path,
@@ -21,10 +56,39 @@ pub(super) fn steps(
     list: &[InstallStep],
     restricted: bool,
 ) -> Result<(), String> {
+    let log = if registry_poll() {
+        Some(step_log(app)?)
+    } else {
+        None
+    };
     for step in list {
-        run(source, home, app, step, restricted)?;
+        run(source, home, app, step, restricted, log.as_deref())?;
     }
     Ok(())
+}
+
+fn step_log(app: &str) -> Result<PathBuf, String> {
+    let root = super::managed::app_root(app)?;
+    std::fs::create_dir_all(&root).map_err(str_err)?;
+    let path = root.join(STEP_LOG_FILE);
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > STEP_LOG_MAX_BYTES) {
+        std::fs::write(&path, b"").map_err(str_err)?;
+    }
+    Ok(path)
+}
+
+/// The last lines of the step log, for a failed step's error.
+fn log_tail(log: Option<&Path>) -> String {
+    let Some(text) = log.and_then(|p| std::fs::read(p).ok()) else {
+        return String::new();
+    };
+    let text = String::from_utf8_lossy(&text);
+    let lines: Vec<&str> = text.lines().collect();
+    let tail = lines[lines.len().saturating_sub(STEP_LOG_TAIL_LINES)..].join("\n");
+    format!(
+        "; last output ({}):\n{tail}",
+        log.map_or_else(String::new, |p| p.display().to_string())
+    )
 }
 
 fn run(
@@ -33,8 +97,9 @@ fn run(
     app: &str,
     step: &InstallStep,
     restricted: bool,
+    log: Option<&Path>,
 ) -> Result<(), String> {
-    let mut cmd = command(source, home, app, step, restricted)?;
+    let mut cmd = command(source, home, app, step, restricted, log)?;
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("cannot run {}: {e}", step.argv[0]))?;
@@ -44,7 +109,11 @@ fn run(
             if st.code().is_some_and(|c| step.accept_exit.contains(&c)) {
                 break;
             }
-            return Err(format!("install step {} exited {st}", step.argv[0]));
+            return Err(format!(
+                "install step {} exited {st}{}",
+                step.argv[0],
+                log_tail(log)
+            ));
         }
         if start.elapsed() >= Duration::from_secs(step.timeout_s) {
             #[cfg(unix)]
@@ -54,8 +123,10 @@ fn run(
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!(
-                "install step {} exceeded {} seconds",
-                step.argv[0], step.timeout_s
+                "install step {} exceeded {} seconds{}",
+                step.argv[0],
+                step.timeout_s,
+                log_tail(log)
             ));
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -69,6 +140,7 @@ fn command(
     app: &str,
     step: &InstallStep,
     restricted: bool,
+    log: Option<&Path>,
 ) -> Result<Command, String> {
     let paths = if restricted {
         Some(app_paths(home, app)?)
@@ -82,9 +154,19 @@ fn command(
         cmd.process_group(0);
     }
     cmd.args(&step.argv[1..]).current_dir(source).env_clear();
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::from(std::io::stderr()))
-        .stderr(Stdio::inherit());
+    cmd.stdin(Stdio::null());
+    if let Some(log) = log {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .map_err(|e| format!("could not open {}: {e}", log.display()))?;
+        cmd.stdout(Stdio::from(file.try_clone().map_err(str_err)?))
+            .stderr(Stdio::from(file));
+    } else {
+        cmd.stdout(Stdio::from(std::io::stderr()))
+            .stderr(Stdio::inherit());
+    }
     cmd.envs(
         PASS.split_whitespace()
             .filter_map(|k| Some((k, std::env::var_os(k)?))),

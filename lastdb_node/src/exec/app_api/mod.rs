@@ -20,6 +20,7 @@ mod owner_file;
 mod propose;
 mod read;
 mod refusal;
+mod schema_metadata;
 mod write;
 mod write_file;
 mod write_signed;

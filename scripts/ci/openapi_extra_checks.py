@@ -4,8 +4,8 @@
 `oasdiff v1.35.0` ignores:
 1. Unreferenced `components.schemas.*` (modifications produce zero findings; removals
    are `INFO`-level and below `oasdiff breaking`'s `WARN` threshold).
-2. Vendor extensions (`x-lastdb-*` limits, body caps, launcher env vars, and
-   `Error.x-lastdb-status-codes`).
+2. Vendor extensions (`x-lastdb-*` limits, body caps, launcher env vars,
+   `Error.x-lastdb-status-codes`, and `x-relay-*` limits).
 
 This module closes both blind spots fail-closed for all OpenAPI contract gates.
 """
@@ -170,4 +170,26 @@ def diff_lastdb_extensions(base_doc: dict, head_doc: dict) -> tuple[list[str], l
                 breaking,
                 additive,
             )
+    return breaking, additive
+
+
+def diff_relay_extensions(base_doc: dict, head_doc: dict) -> tuple[list[str], list[str]]:
+    """Diff root `x-relay-*` extensions (fail-closed; `x-relay-limits` is monotonic)."""
+    breaking: list[str] = []
+    additive: list[str] = []
+    keys = sorted(
+        {k for k in base_doc if k.startswith("x-relay-")}
+        | {k for k in head_doc if k.startswith("x-relay-")}
+    )
+    for key in keys:
+        if key not in head_doc:
+            breaking.append(f"{key}: removed")
+        elif key not in base_doc:
+            additive.append(f"{key}: added")
+        else:
+            b_val, h_val = base_doc[key], head_doc[key]
+            if key == "x-relay-limits" and isinstance(b_val, dict) and isinstance(h_val, dict):
+                _diff_monotonic_map(b_val, h_val, key, breaking, additive)
+            elif json.dumps(b_val, sort_keys=True) != json.dumps(h_val, sort_keys=True):
+                breaking.append(f"{key}: changed ({b_val!r} -> {h_val!r})")
     return breaking, additive

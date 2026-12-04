@@ -38,6 +38,36 @@ impl SnapshotThrough {
         }
     }
 
+    /// Construct a stream position from its explicit parts (used when decoding persisted snapshots).
+    #[must_use]
+    pub fn from_parts(
+        writer_key: Option<NodeKey>,
+        device_id: DeviceId,
+        writer_seq: u64,
+        entry_hash: EntryHash,
+        order: u64,
+    ) -> Self {
+        Self {
+            writer_key,
+            device_id,
+            writer_seq,
+            entry_hash,
+            order,
+        }
+    }
+
+    /// Explicit writer key when the stream was not signed by the snapshot publisher.
+    #[must_use]
+    pub fn writer_key(&self) -> Option<NodeKey> {
+        self.writer_key
+    }
+
+    /// Device id of the covered stream.
+    #[must_use]
+    pub fn device_id(&self) -> DeviceId {
+        self.device_id
+    }
+
     /// The device of a publisher-only position. Single-writer consumers must decline other positions.
     pub fn publisher_device(&self) -> Option<DeviceId> {
         self.writer_key.is_none().then_some(self.device_id)

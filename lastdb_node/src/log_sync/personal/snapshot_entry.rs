@@ -75,6 +75,46 @@ pub(super) fn through_of(
     Ok(through)
 }
 
+/// Total entries applied across all streams (owner and member, excluding the birth
+/// stream) since the last snapshot's `through` positions (falling back to `last_own_seq`
+/// for this device's own stream if absent from `through`).
+pub(super) async fn entries_since(
+    ctx: &Ctx<'_>,
+    through: &[SnapshotThrough],
+    last_own_seq: u64,
+) -> Result<u64, String> {
+    let heads = ctx
+        .runtime
+        .stream_head_rows()
+        .await
+        .map_err(|error| format!("the stream heads could not be read: {error}"))?;
+    let publisher = ctx.owner_key();
+    let birth_stream = format!("{}:{}", ctx.publisher_hex, ctx.birth_device_hex);
+    let covered: std::collections::HashMap<String, u64> = through
+        .iter()
+        .map(|position| {
+            let stream = position.stream_id(publisher);
+            (
+                format!("{}:{}", stream.node_key.to_hex(), stream.device_id.to_hex()),
+                position.writer_seq,
+            )
+        })
+        .collect();
+    Ok(heads
+        .into_iter()
+        .filter(|(stream, _)| *stream != birth_stream)
+        .fold(0u64, |total, (stream, head)| {
+            let prev = covered.get(&stream).copied().unwrap_or_else(|| {
+                if stream == ctx.own_stream {
+                    last_own_seq
+                } else {
+                    0
+                }
+            });
+            total.saturating_add(head.seq.saturating_sub(prev))
+        }))
+}
+
 /// Refuse an initial (`through = []`) snapshot when the relay already holds device entries or a
 /// snapshot that covers any stream. A retry of this device's own initial snapshot (only `birth`
 /// and at most a `through = []` snapshot entry) is allowed.

@@ -18,7 +18,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@0.27.0
+bun add --exact @lastdb/app-sdk@0.28.0
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
@@ -103,9 +103,10 @@ Python 3 is required. Once People is available, setup and sync run locally.
 Run one app in each terminal. The ordinary `connect({appId})` selects that
 terminal's node. Use `process.env.LASTDB_DEV_DATABASE_ID` as the `database`
 on each read and write. There is no global change of active identity.
-Use `lastdb dev stop owner` to see a writer's proposal stay pending, then
-`lastdb dev start owner` to let the owner decide it. A reader sees a published
-change after sync. `exec` fails for a stopped node.
+A `writer` holds a `write` grant and writes directly as `applied` on its own
+stream. Use `lastdb dev stop owner` to see a `contributor`'s (`submit`)
+proposal stay `pending`, then `lastdb dev start owner` to let the owner decide
+it. A reader sees a published change after sync. `exec` fails for a stopped node.
 
 `lastdb dev down` stops the processes. Run `lastdb dev up` in the same working
 directory to resume the same nodes, database and relay. `lastdb dev up` in a
@@ -244,16 +245,20 @@ if (answer.status === 'pending') {
 - `autoIdentity()` — `GET /api/system/auto-identity`.
 - `listSchemas()`, `getSchema(schemaName)`, `resolveSchema(descriptor)` —
   schema catalog.
-- `listDatabases()`, `createDatabase(req)`,
+- `listDatabases()`, `createDatabase(req, options?)` (optional `{ idempotencyKey }`),
   `select(id)` — named databases.
 - `getWriteStatus(mutationId)` — what became of a write that answered `pending`.
 
 ## App API
 
 An app started by the LastDB launcher runs on the app socket. The launcher sets
-`LASTDB_SOCKET_PATH` to that socket and `LASTDB_APP` to the app id.
-`read`, `write`, `changes`, and `databases` send `LASTDB_APP` (or the client's
-`appId` when `LASTDB_APP` is unset) as `X-LastDB-App` with every request. The
+`LASTDB_SOCKET_PATH` to that socket and `LASTDB_APP` to the app id. On an app
+socket (`apps.sock` or a database-bound app socket), `read`, `write`, `changes`,
+and `databases` send `LASTDB_APP` (or the client's `appId` when `LASTDB_APP` is
+unset) as `X-LastDB-App` unless `defaultHeaders` provides an explicit
+`X-LastDB-App` header. On the owner socket (`folddb.sock`), `X-LastDB-App` is
+omitted unless `LASTDB_APP` or `defaultHeaders['X-LastDB-App']` is explicitly
+set, keeping owner calls unattributed for cross-namespace `declare_schema`. The
 app socket serves only these methods.
 
 Pass `database` on a read, a mutation, or `changes` to name a database. These
@@ -267,11 +272,14 @@ addresses the default database.
   exactly one of `key` or `range`, and may set `via`, `limit`, `cursor`,
   `file: true`, and `keys_only: true`. A read with `keys_only: true` and
   neither `key` nor `range` lists the primary keys of the schema; follow
-  `next_cursor` for the next page. `range` is one of three forms: hash alone,
-  hash plus `prefix`, or hash plus `start` and `end`. On the owner socket,
-  `file: true` with `file_dir` set to an existing directory asks the node to
-  name the file. `file_dir` is refused on the app socket. Inline file bytes
-  (`inline_file`) are returned inline with each record on non-`keys_only` reads.
+  `next_cursor` for the next page. `range` is one of seven forms: three text
+  forms for the primary key (`{ hash }`, `{ hash, prefix }`, `{ hash, start, end }`,
+  with `{ hash }` also serving alternate-key fields) plus four typed-value forms
+  for a marked alternate-key or sorted field (`{}` for sorted, `{ hash?, prefix }`,
+  `{ hash?, start, end? }`, and `{ hash?, end }` with `OrderValue[]` bounds). On
+  the owner socket, `file: true` with `file_dir` set to an existing directory asks
+  the node to name the file. `file_dir` is refused on the app socket. Inline file
+  bytes (`inline_file`) are returned inline with each record on non-`keys_only` reads.
 - `write(mutations, options?)` posts `{ mutations }` to `POST /v1/write` and returns
   `{ status: 'applied', written, revisions }` after the write is on disk, or the
   `pending` answer where this node's key may only propose. `create` carries
@@ -286,9 +294,18 @@ addresses the default database.
   foreground demand for a background relay refresh. The reply still uses the
   local feed immediately; later polls may reflect new data. Omit it for a
   passive read.
-- `databases(body, timeoutMs?)` posts one action to `POST /v1/x/databases`.
+- `databases(body, options?)` posts one action to `POST /v1/x/databases`
+  (`options` is a timeout in milliseconds or `{ timeoutMs?, idempotencyKey? }`).
   The reply type follows `body.action`. The body is the owner route's JSON.
 
+Version 0.28.0 follows node API 55 (`MIN_SUPPORTED_API_VERSION` 52): adds `refresh` on
+`changes()` / `Changes::refresh`, updates `DatabasesListItem` (`id`, `name`, `publisher`,
+`state`, grant-backed `role`), accepts additive error codes/reasons forward-compatibly, and
+stops sending `X-LastDB-App` implicitly on owner-socket (`folddb.sock`) calls.
+Version 0.27.0 replaced `'enrolling'` with `'upgrading'` in `BUSY_CODES` for 503
+prepare-stop upgrade holds, removed the stale `DatabasesSpec` type, and exported
+`AllSchemas`, `ListingSchemaSide`, `ManifestSchemaSide`, `OrderValue`,
+`RangeSorted`, `RangeFieldPrefix`, `RangeFieldFrom`, and `RangeFieldUntil`.
 Version 0.26.0 follows node API 52. The TypeScript SDK is unchanged. The Rust client crate gains
 `Client::list_schemas()` and `list_schemas_in(database)`, the twin of `listSchemas()`: they use the `schemas`
 action of `POST /v1/x/databases` on the app socket, so an app does not call `GET /api/schemas` or look for
@@ -303,7 +320,7 @@ Version 0.22.0 followed node API 51: `write()` takes no `alternates`; the types 
 Version 0.21.0 followed node API 50: `submitProposal()`, `changeRecord()` and
 `getShareSubmissionStatus()` are removed (`write()` and `getWriteStatus()` do
 their work on every database), and a database row has `may`, `role` and
-`default` and no `kind`, `access` or `selfAccess`. Version 0.19.0 added `databases()` and takes the app API types from `lastdb_node/app-api.json`.
+`default` and no `kind`, `access` or `selfAccess`. Version 0.19.0 added `databases()` and takes the app API types from `contracts/snapshots/lastdb-app-api.openapi.json`.
 Regenerate them with `python3 scripts/lints/app_api_types.py --write`.
 CI runs the same script with `--check` and fails when the committed file differs.
 `src/interface.ts` lists each app API call and the function that makes it; `scripts/lints/sdk_interface.py` fails in CI when a call of that file has no function, or a function names a call the node no longer serves.
@@ -311,16 +328,18 @@ Use the schema names: `ReadItem`, `WriteItem`, `ChangesRequest`, `ChangesReply`,
 `ChangeEntry`, `ReadResult`, `WriteResult`, `Record`, `FileInfo`, `FileLink`,
 `InlineFileInfo`, `Range`, `ErrorEnvelope`, `WriteCreate`, `WriteReplace`, `WriteDelete`,
 `DatabasesRequest`, and `DatabasesReplyFor`.
-`AppApiError` is the class for a refused reply. `databases` accepts 200 and 202.
+`AppApiError` is the class for a refused reply.
 
-A read list holds at most 64 items. A read page defaults to 100 and is capped
-at 1000. A changes page defaults to 500 and is capped at 500. The node keeps
-the newest 250000 change entries. The app socket accepts a body of at most
-8388608 bytes. A manifest access list holds at most 256 names. The constants
-are `APP_API_READS_PER_REQUEST`, `APP_API_READ_PAGE_DEFAULT`,
+A read list holds at most 64 items. A write list holds at most 1024 mutations.
+A read page defaults to 100 and is capped at 1000. A changes page defaults to
+500 and is capped at 500. The node keeps the newest 250000 change entries. The
+app socket accepts a body of at most 8388608 bytes. A manifest access list holds
+at most 256 names. The exported constants are `APP_API_READS_PER_REQUEST`,
+`APP_API_MUTATIONS_PER_REQUEST`, `APP_API_READ_PAGE_DEFAULT`,
 `APP_API_READ_PAGE_CAP`, `APP_API_CHANGES_PAGE_DEFAULT`,
 `APP_API_CHANGES_PAGE_CAP`, `APP_API_CHANGES_KEPT`,
-`APP_API_MANIFEST_ACCESS_ENTRIES`, and `APP_API_MAX_BODY_BYTES`.
+`APP_API_MANIFEST_ACCESS_ENTRIES`, `APP_API_MAX_BODY_BYTES`,
+`APP_API_ERROR_CODES`, and `APP_API_ERROR_REASONS`.
 
 A non-200 reply throws `AppApiError` with `status`, `code`, and `message`
 from `{ "error": { "code", "message" } }`, plus `retryAfter` (in seconds) when

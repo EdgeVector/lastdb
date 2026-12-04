@@ -14,7 +14,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use disk_format::dto_sync::{
+    ReclaimNamedFile as SavedCount, ReclaimNamedStoredFile as StoredCount,
+};
 
 use super::snapshot_state::file_of;
 use super::Ctx;
@@ -24,22 +26,6 @@ use crate::profile::private_fs as disk;
 
 const NAMED: &str = disk_format::layout::LOG_SYNC_RECLAIM_NAMED_FILE;
 const LIMIT: usize = 1024 * 1024;
-
-use disk_format::dto_sync::ReclaimNamedFile as SavedCount;
-
-#[derive(Serialize)]
-struct SavedCountRef<'a> {
-    named: &'a BTreeMap<String, u64>,
-    files: u64,
-    bytes: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum StoredCount {
-    Current(SavedCount),
-    Legacy(BTreeMap<String, u64>),
-}
 
 fn decode_stored(bytes: &[u8]) -> Result<(BTreeMap<String, u64>, u64, u64), String> {
     let parsed: StoredCount = serde_json::from_slice(bytes)
@@ -164,8 +150,8 @@ impl<'a> Counter<'a> {
         };
         if named.is_empty() {
             let _ = disk::remove_private(&path);
-        } else if let Ok(bytes) = serde_json::to_vec(&SavedCountRef {
-            named: &named,
+        } else if let Ok(bytes) = serde_json::to_vec(&SavedCount {
+            named,
             files: 0,
             bytes: 0,
         }) {
@@ -186,8 +172,8 @@ impl<'a> Counter<'a> {
         let saved = if self.named.is_empty() && self.files == 0 && self.bytes == 0 {
             disk::remove_private(&self.path)
         } else {
-            let bytes = serde_json::to_vec(&SavedCountRef {
-                named: &self.named,
+            let bytes = serde_json::to_vec(&SavedCount {
+                named: self.named.clone(),
                 files: self.files,
                 bytes: self.bytes,
             })

@@ -151,54 +151,7 @@ pub mod kind_partition {
 }
 
 pub mod key_value {
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
-    #[serde(deny_unknown_fields)]
-    pub struct KeyValue {
-        pub hash: Option<String>,
-        pub range: Option<String>,
-    }
-
-    impl KeyValue {
-        #[must_use]
-        pub fn new(hash: Option<String>, range: Option<String>) -> Self {
-            Self { hash, range }
-        }
-
-        #[must_use]
-        pub fn to_storage_key(&self) -> String {
-            serde_json::to_string(self).expect("KeyValue is always JSON-serializable")
-        }
-
-        #[must_use]
-        pub fn cmp_page_order_with(
-            &self,
-            other: &Self,
-            cmp_ranges: impl FnOnce(&str, &str) -> std::cmp::Ordering,
-        ) -> std::cmp::Ordering {
-            cmp_ranges(
-                self.range.as_deref().unwrap_or(""),
-                other.range.as_deref().unwrap_or(""),
-            )
-            .then_with(|| {
-                self.hash
-                    .as_deref()
-                    .unwrap_or("")
-                    .cmp(other.hash.as_deref().unwrap_or(""))
-            })
-        }
-    }
-
-    impl std::fmt::Display for KeyValue {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            match (&self.hash, &self.range) {
-                (Some(h), Some(r)) => write!(f, "{h}:{r}"),
-                (Some(s), None) | (None, Some(s)) => f.write_str(s),
-                (None, None) => Ok(()),
-            }
-        }
-    }
+    pub use disk_format::dto_store::KeyValueRow as KeyValue;
 }
 
 pub use key_value::KeyValue;

@@ -11,6 +11,10 @@ pub const MINIMUM_PROTOCOL_VERSION: u32 = 1;
 /// Maximum clock skew accepted on `X-LastDB-Issued-At`, in seconds.
 pub const SKEW_SECS: u64 = 60;
 
+/// Maximum future clock skew accepted on a member `data` entry's `lamport` order value, in
+/// milliseconds (5 minutes).
+pub const MAX_MEMBER_FUTURE_SKEW_MS: u64 = 300_000;
+
 /// Minimum retention window for seen request nonces (`2 * SKEW_SECS`), in seconds.
 pub const NONCE_RETENTION_SECS: u64 = SKEW_SECS * 2;
 
@@ -35,8 +39,11 @@ pub const CURSOR_MAX_LEN: usize = 256;
 /// Maximum byte length of a single log segment blob accepted on read (16 MiB).
 pub const MAX_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The most stream heads one `blob.drop` may name, the snapshot stream not counted.
-pub const MAX_DROP_HEADS: usize = 32;
+/// The most stream heads one `blob.drop` may name on relays before revision 8 (`1.7` and earlier).
+pub const LEGACY_MAX_DROP_HEADS: usize = 32;
+
+/// The most stream heads one `blob.drop` may name, the snapshot stream not counted (revision 8+).
+pub const MAX_DROP_HEADS: usize = 1024;
 
 /// The most digests one `blob.drop` may name.
 pub const MAX_DROP_DIGESTS: usize = 25;

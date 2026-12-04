@@ -84,18 +84,18 @@ reports the failing stage as JSON. The disposable node is removed afterward.
 ### Add the SDK to an existing app
 
 Keep the dependency pin and lockfile in the app checkout. These are the
-install paths for SDK version 0.27.0.
+install paths for SDK version 0.28.0.
 
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@0.27.0
+bun add --exact @lastdb/app-sdk@0.28.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=0.27.0"
+lastdb_app_client = "=0.28.0"
 ```
 
 Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app
@@ -131,6 +131,14 @@ the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
    ```sh
    lastdb app publish --manifest lastdb-app.json --env prod --channel next
    ```
+
+   To publish from CI instead of your local node, create an optional delegated
+   CI publish key once on your connected node (`lastdb app publish-key create --app notes-demo`),
+   store the returned `lastdb_pub_v1_...` token as `LASTDB_PUBLISH_KEY` in CI,
+   and run `lastdb app publish --manifest lastdb-app.json --channel next` (no
+   running `lastdbd` or personal node credentials required). Revoke and rotate
+   with `lastdb app publish-key revoke <prefix>` without changing the app's
+   pinned root publisher key.
 
 4. Install from `next` in a fresh dev session. Inspect the plan, then consent.
    The registry installer fetches the source commit, installs from the lockfile,

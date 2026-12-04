@@ -45,7 +45,7 @@ def table(rows, inactive):
     return lines
 
 
-def report(rows, problems, missing, baseline, channel, seconds, inactive):
+def report(rows, problems, missing, baseline, channel, seconds, inactive, excluded):
     """Write the job summary and print each failure. Returns the failures."""
     failures = [f"{app}: {text}" for app, row in sorted(rows.items())
                 for text in ([row["install_error"]] if row.get("install_error") else [])
@@ -55,7 +55,9 @@ def report(rows, problems, missing, baseline, channel, seconds, inactive):
              for app, why in sorted(inactive.items()) if app in rows]
     notes += [f"- {app}: new in the list and not in the baseline. Add it to `{BASELINE.name}`."
               for app, row in sorted(rows.items()) if baseline and app not in baseline and row.get("covered")]
-    lines = [f"## Installed apps on this build (PROD `{channel}` lists)", "", *table(rows, inactive),
+    notes += [f"- {app}: excluded before any installation or command: {entry['reason']}"
+              for app, entry in sorted(excluded.items())]
+    lines = [f"## Active installed apps on this build (PROD `{channel}` lists)", "", *table(rows, inactive),
              "", f"{len(rows)} apps, {seconds:.0f} seconds."]
     if notes:
         lines += ["", "### Notes", *notes]

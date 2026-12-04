@@ -105,7 +105,6 @@ pub fn author_birth(
     owner: NodeKey,
     db_salt: Hex32,
     birth_signature: String,
-    policy: crate::DatabasePolicy,
 ) -> Result<SignedEntry, EncodeError> {
     let mut entry = SignedEntry::Birth {
         header: ctx.header_unsigned(),
@@ -113,7 +112,6 @@ pub fn author_birth(
         body: BirthBody {
             owner,
             db_salt,
-            policy,
             birth_signature,
         },
     };

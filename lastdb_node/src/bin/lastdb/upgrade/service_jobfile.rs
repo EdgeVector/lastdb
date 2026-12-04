@@ -31,11 +31,20 @@ pub(super) fn rewrite_definition(
     }
 }
 
+fn plist_buddy_string(value: &str) -> Result<String, String> {
+    if value.contains(['\n', '\r', '\0']) {
+        return Err("service program path cannot contain control characters".into());
+    }
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!("\"{escaped}\""))
+}
+
 fn edit_definition(label: &str, home: &Path, stop_secs: u64) -> Result<(), String> {
     let path = definition_path(label)?;
     let program = format!("{}/current/lastdbd", home.display());
     if is_mac() {
-        let set = plist_buddy(&path, &format!("Set :ProgramArguments:0 {program}"))?;
+        let quoted = plist_buddy_string(&program)?;
+        let set = plist_buddy(&path, &format!("Set :ProgramArguments:0 {quoted}"))?;
         if !set.ok {
             return Err(format!(
                 "cannot rewrite {}: {}",
@@ -112,4 +121,48 @@ pub(super) fn restore_definition(label: &str, backup: &Path) -> Result<(), Strin
         }
     }
     Ok(())
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
+/// Confirm `label` belongs to `home` before stopping or restarting it.
+pub(super) fn verify_service_home(
+    label: &str,
+    home: &Path,
+    configured: bool,
+) -> Result<(), super::switch::Outcome> {
+    use super::service::{home_of, program_of};
+    use super::switch::Outcome;
+    if let Some(job_home) = home_of(label) {
+        if !same_path(&job_home, home) {
+            return Err(Outcome::refused(format!(
+                "no service is installed for {} ({label} serves {}); run 'lastdb setup' or 'lastdb service install' for this home first.",
+                home.display(),
+                job_home.display()
+            )));
+        }
+        return Ok(());
+    }
+    if !configured {
+        return Err(Outcome::refused(format!(
+            "no service is configured for {} and {label} does not declare LASTDB_HOME; run 'lastdb setup' or 'lastdb service adopt --label {label}' first.",
+            home.display()
+        )));
+    }
+    let expected = home.join("current/lastdbd");
+    if program_of(label)
+        .ok()
+        .is_some_and(|program| same_path(&program, &expected))
+    {
+        return Ok(());
+    }
+    Err(Outcome::refused(format!(
+        "service {label} does not appear to serve {}; inspect its definition before restarting.",
+        home.display()
+    )))
 }

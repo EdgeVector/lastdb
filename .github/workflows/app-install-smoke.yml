@@ -707,7 +707,7 @@ jobs:
   notify:
     name: Notify on failure
     needs: [app-install-smoke, smoke-report]
-    if: always() && github.event_name == 'schedule'
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       issues: write

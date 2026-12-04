@@ -236,7 +236,9 @@ impl PackRuntime {
     }
 
     /// Every head row of the store, in key order.
-    async fn stream_head_rows(self: &Arc<Self>) -> StorageResult<Vec<(String, ReplayStreamHead)>> {
+    pub async fn stream_head_rows(
+        self: &Arc<Self>,
+    ) -> StorageResult<Vec<(String, ReplayStreamHead)>> {
         let store = self.open_store(METADATA_NAMESPACE);
         let (start, end) = exact_prefix_bounds(HEAD_PREFIX);
         let rows = store

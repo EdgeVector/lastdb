@@ -15,9 +15,7 @@
 
 use std::path::Path;
 
-use fold_db::fold_db_core::mutation_manager::{
-    LogRow, ReplayAttachmentSlots, ReplayStamp, ReplayStreamHead,
-};
+use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStamp, ReplayStreamHead};
 use fold_db::schema::types::{FileWrite, Mutation, SchemaError};
 use mutation_log::{EntryHash, EntryHeader, SealOpener};
 
@@ -39,29 +37,53 @@ pub(super) fn failed(what: &str, error: &SchemaError) -> String {
     format!("{what}: {error}")
 }
 
-/// True when a file-carrying remote record entry is already completely superseded
-/// and its blob does not need to be downloaded from the relay.
-pub(super) async fn superseded(
-    ctx: &Ctx<'_>,
-    header: &EntryHeader,
-    change: &Change,
-) -> Result<bool, String> {
-    let Change::Record(record) = change else {
-        return Ok(false);
-    };
-    if !matches!(record.file, RecordFile::Put(_)) {
-        return Ok(false);
+/// Maximum amount by which a remote non-owner member's entry may pull an owner's
+/// local author clock ahead of wall clock time (5 minutes).
+pub(super) const MAX_MEMBER_CLOCK_SKEW_MS: u64 = relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS;
+
+/// Maximum amount by which any remote entry (including an owner entry) may pull a
+/// non-owner member's local author clock ahead of wall clock time (3.5 minutes — 30 seconds
+/// below the 4-minute client pre-spool guard and 90 seconds below the relay's 5-minute ceiling).
+pub(super) const MAX_LOCAL_MEMBER_REPLAY_SKEW_MS: u64 =
+    crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS - 30_000;
+
+/// Current wall-clock ceiling for remote timestamps replayed on a non-owner member node.
+pub(super) fn local_member_replay_ceiling() -> u64 {
+    crate::log_sync::chain_grant::now_ms().saturating_add(MAX_LOCAL_MEMBER_REPLAY_SKEW_MS)
+}
+
+/// Clamp a remote member's ordering timestamp against local wall clock time (5 minutes).
+pub(super) fn clamp_member_order(order_ms: u64) -> u64 {
+    let ceiling = crate::log_sync::chain_grant::now_ms().saturating_add(MAX_MEMBER_CLOCK_SKEW_MS);
+    order_ms.min(ceiling)
+}
+
+/// Ordering timestamp passed to `observe_replay_time`:
+/// - On a non-owner member node, every remote entry (including owner entries) is clamped below
+///   the member pre-spool skew ceiling so an owner with a fast clock cannot wedge the member's
+///   spool against the relay's 5-minute `entries.lamport` guard.
+/// - On an owner node, owner entries are trusted as-is while non-owner member entries are clamped
+///   to wall clock + 5 minutes.
+pub(super) fn observed_order(ctx: &Ctx<'_>, signer: mutation_log::NodeKey, order_ms: u64) -> u64 {
+    if !ctx.may(mutation_log::Operation::DepositSegment) {
+        order_ms.min(local_member_replay_ceiling())
+    } else if signer == ctx.owner_key() {
+        order_ms
+    } else {
+        clamp_member_order(order_ms)
     }
-    let stamp = stamp_of(header);
-    let slots = ReplayAttachmentSlots {
-        file: !matches!(record.file, RecordFile::Keep),
-        inline: record.inline.is_some(),
-    };
-    ctx.store
-        .mutation_manager()
-        .is_replay_record_superseded(&record.mutation, &stamp, slots)
-        .await
-        .map_err(|error| failed("a record of another device could not be checked", &error))
+}
+
+/// Ordering timestamp for a `ReplayStamp`, applying the same local-member and remote-member
+/// clock-skew bounds as [`observed_order`].
+pub(super) fn observed_stamp_order(ctx: &Ctx<'_>, stamp: &ReplayStamp) -> u64 {
+    if !ctx.may(mutation_log::Operation::DepositSegment) {
+        stamp.ordering_ms.min(local_member_replay_ceiling())
+    } else if stamp.writer_key == ctx.publisher_hex {
+        stamp.ordering_ms
+    } else {
+        clamp_member_order(stamp.ordering_ms)
+    }
 }
 
 /// Advance a stream head and the replay clock for an entry that changes no record: one that is
@@ -74,9 +96,10 @@ pub(super) async fn at_head(
     rows: &[LogRow],
 ) -> Result<(), String> {
     let manager = ctx.store.mutation_manager();
+    let observed = observed_order(ctx, header.node_key, header.lamport);
     manager
         .write_replay_at_head(stream, next, async {
-            manager.observe_replay_time(header.lamport).await?;
+            manager.observe_replay_time(observed).await?;
             stage(ctx, rows).await
         })
         .await
@@ -99,6 +122,9 @@ async fn stage(ctx: &Ctx<'_>, rows: &[LogRow]) -> Result<(), SchemaError> {
 pub(super) enum ApplyOutcome {
     Applied,
     InvalidEntry(&'static str),
+    /// A member record names a schema this node does not hold yet; defer only this
+    /// stream so it retries once the owner's schema entry arrives.
+    MissingSchema,
 }
 
 /// A verified, opened direct record entry ready to stage in a replay batch.
@@ -109,7 +135,18 @@ pub(super) struct ReplayRecord {
 
 /// Apply consecutive plain record entries and advance their stream once.  The
 /// caller has already checked signatures and chain order for every entry.
-pub(super) async fn records_at_head(
+#[inline(never)]
+pub(super) fn records_at_head<'a>(
+    ctx: &'a Ctx<'_>,
+    stream: &'a str,
+    first_seq: u64,
+    next: &'a ReplayStreamHead,
+    records: Vec<ReplayRecord>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+    Box::pin(records_at_head_inner(ctx, stream, first_seq, next, records))
+}
+
+async fn records_at_head_inner(
     ctx: &Ctx<'_>,
     stream: &str,
     first_seq: u64,
@@ -127,7 +164,8 @@ pub(super) async fn records_at_head(
     manager
         .write_replay_batch_at_head(stream, first_seq, next, async {
             for record in records {
-                apply_record(ctx, &record.stamp, record.mutation, &[]).await?;
+                let by_member = record.stamp.writer_key != ctx.publisher_hex;
+                apply_record(ctx, &record.stamp, record.mutation, &[], by_member).await?;
             }
             Ok(())
         })
@@ -139,7 +177,21 @@ pub(super) async fn records_at_head(
 /// Apply an entry of another device. The record write, its winner row, the
 /// signed-log `rows` and the head row of the stream are one transaction, so a
 /// restart replays nothing. Only a record write carries rows.
-pub(super) async fn remote(
+#[inline(never)]
+pub(super) fn remote<'a>(
+    ctx: &'a Ctx<'_>,
+    stream: &'a str,
+    next: &'a ReplayStreamHead,
+    header: &'a EntryHeader,
+    change: Change,
+    blob: Option<&'a Path>,
+    rows: &'a [LogRow],
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ApplyOutcome, String>> + Send + 'a>>
+{
+    Box::pin(remote_inner(ctx, stream, next, header, change, blob, rows))
+}
+
+async fn remote_inner(
     ctx: &Ctx<'_>,
     stream: &str,
     next: &ReplayStreamHead,
@@ -150,6 +202,7 @@ pub(super) async fn remote(
 ) -> Result<ApplyOutcome, String> {
     let manager = ctx.store.mutation_manager();
     let stamp = stamp_of(header);
+    let by_member = header.node_key != ctx.owner_key();
     match change {
         Change::Record(mut record) => {
             if let Some(reason) = prepare(ctx, &mut record, header, blob)? {
@@ -167,7 +220,7 @@ pub(super) async fn remote(
                     .write_replay_at_head(
                         stream,
                         next,
-                        apply_record(ctx, &stamp, record.mutation.clone(), rows),
+                        apply_record(ctx, &stamp, record.mutation.clone(), rows, by_member),
                     )
                     .await
                 {
@@ -180,6 +233,12 @@ pub(super) async fn remote(
                                 .is_schema_blocked(&record.mutation.schema_name)
                                 .unwrap_or(false) => {}
                     Err(error) => {
+                        if by_member && matches!(error, SchemaError::NotFound(_)) {
+                            return Ok(ApplyOutcome::MissingSchema);
+                        }
+                        if let Some(reason) = invalid_record_error(&error, by_member) {
+                            return Ok(ApplyOutcome::InvalidEntry(reason));
+                        }
                         return Err(failed(
                             "a record of another device could not be applied",
                             &error,
@@ -195,6 +254,28 @@ pub(super) async fn remote(
         Change::Schema(schema) => {
             apply_schema::remote_schema(ctx, stream, next, header, *schema).await
         }
+    }
+}
+
+/// Classify a store error from applying a remote record entry: return an invalid-entry
+/// reason when the entry itself is malformed so only the offending stream freezes, and
+/// `None` for local storage, I/O, or transient errors.
+fn invalid_record_error(error: &SchemaError, by_member: bool) -> Option<&'static str> {
+    match error {
+        SchemaError::RecordTooLarge { .. } => {
+            Some("a record write exceeds the store record size limit")
+        }
+        SchemaError::InvalidField(_) if by_member => {
+            Some("a member's record carries an invalid field")
+        }
+        SchemaError::InvalidData(msg)
+            if by_member
+                && (msg.starts_with("the record write is refused:")
+                    || msg.starts_with("a mutation requires a stable id")) =>
+        {
+            Some("a member's record write is invalid")
+        }
+        _ => None,
     }
 }
 
@@ -243,13 +324,15 @@ async fn apply_record(
     stamp: &ReplayStamp,
     mutation: Mutation,
     rows: &[LogRow],
+    by_member: bool,
 ) -> Result<(), SchemaError> {
     let manager = ctx.store.mutation_manager();
     // Raise the author clock past this entry, so a write made here after it is
-    // above it.
-    manager.observe_replay_time(stamp.ordering_ms).await?;
+    // above it. Member entries are clamped to wall clock + 5 minutes.
+    let observed = observed_stamp_order(ctx, stamp);
+    manager.observe_replay_time(observed).await?;
     stage(ctx, rows).await?;
-    if !schema_holds(ctx, &mutation).await? {
+    if !schema_holds(ctx, &mutation, by_member).await? {
         return Ok(());
     }
     manager.merge_replay_record(mutation, stamp).await
@@ -257,7 +340,11 @@ async fn apply_record(
 
 /// True when the schema of a record entry is installed. False when a newer
 /// schema drop removed it, so the entry changes nothing.
-async fn schema_holds(ctx: &Ctx<'_>, mutation: &Mutation) -> Result<bool, SchemaError> {
+async fn schema_holds(
+    ctx: &Ctx<'_>,
+    mutation: &Mutation,
+    by_member: bool,
+) -> Result<bool, SchemaError> {
     if ctx
         .store
         .schema_manager()
@@ -274,6 +361,8 @@ async fn schema_holds(ctx: &Ctx<'_>, mutation: &Mutation) -> Result<bool, Schema
         .await?;
     if dropped {
         Ok(false)
+    } else if by_member {
+        Err(SchemaError::NotFound(mutation.schema_name.clone()))
     } else {
         Err(SchemaError::InvalidData(format!(
             "Schema '{}' not found",

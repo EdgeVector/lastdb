@@ -1,8 +1,10 @@
 //! Records of the spool in the store, and the note a captured write hands to it.
 
 use super::super::body;
-use super::upload::Checkpoint;
-use serde::{Deserialize, Serialize};
+
+pub(in crate::storage::disk_backup::accepted) use disk_format::dto_store::{
+    SpoolEntryMetaRow as Meta, SpoolStateRow as State,
+};
 
 /// One captured write, signed, as the commit hands it to the spool.
 #[derive(Clone)]
@@ -20,41 +22,8 @@ impl Note {
     }
 }
 
-/// The spool's own row (`accepted_state/state`). The head is not in it: the head is the
-/// last entry record, or `acked` when no entry is left.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::storage::disk_backup::accepted) struct State {
-    pub(in crate::storage::disk_backup::accepted) version: u16,
-    /// Native frontier when the stream started. A first snapshot must cover it.
-    pub(in crate::storage::disk_backup::accepted) opened_frontier: u64,
-    /// Highest sequence the relay acknowledged. Entries at or below it are gone.
-    pub(in crate::storage::disk_backup::accepted) acked: u64,
-    /// The writes of the home from before this stream began are in no entry. A first
-    /// snapshot must cover them before any entry may be read for upload or acknowledged.
-    pub(in crate::storage::disk_backup::accepted) snapshot_required: bool,
-    /// Where the upload of this home stands, written with the acknowledgement it confirms.
-    pub(in crate::storage::disk_backup::accepted) upload: Option<Checkpoint>,
-}
-
 pub(in crate::storage::disk_backup::accepted) const STATE_VERSION: u16 =
     disk_format::versions::SPOOL_STATE_VERSION;
-
-/// What an entry record says about its write, before the signed bytes.
-/// Unknown fields from older builds (`mutation_id`, `plaintext_sha256`) are ignored on read.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::storage::disk_backup::accepted) struct Meta {
-    pub(in crate::storage::disk_backup::accepted) sequence: u64,
-    pub(in crate::storage::disk_backup::accepted) file_sha256: Option<String>,
-    pub(in crate::storage::disk_backup::accepted) file_bytes: u64,
-}
-
-impl Meta {
-    /// Bytes this entry holds in the spool: the signed entry and its sealed file.
-    pub(in crate::storage::disk_backup::accepted) fn weight(&self, signed_bytes: usize) -> u64 {
-        (signed_bytes as u64).saturating_add(self.file_bytes)
-    }
-}
 
 /// An entry record's value: a big-endian `u32` length, the meta as JSON, the signed entry.
 pub(in crate::storage::disk_backup::accepted) fn encode_entry(

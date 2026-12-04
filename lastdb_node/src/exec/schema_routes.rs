@@ -1,9 +1,9 @@
-//! Schema catalog listing, lookup, alias resolution, compatibility check, seed, and drop routes.
+//! Schema catalog listing, lookup, alias resolution, and drop routes.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 use fold_db::access::AccessContext;
-use fold_db::schema::types::{FieldValueType, Schema};
+use fold_db::schema::types::Schema;
 use fold_db::schema::{SchemaState, SchemaWithState};
 use lastdb_api::{DropSchemaReply, DropSchemaRequest, SchemaDetailReply, SchemasListReply};
 use serde::Serialize;
@@ -13,8 +13,6 @@ use super::reply::{content_free, error_response, json_ok, render, render_typed, 
 use super::wire::{query_flag, schema_name_from_target};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
-
-const BREAKING_CHANGE: &str = "this declaration changes an existing field, or the key of an installed schema, or changes its keys without every installed field; declare a new schema name and copy the records explicitly";
 
 fn annotate<T: Serialize>(schemas: impl IntoIterator<Item = T>) -> Option<Vec<Value>> {
     schemas
@@ -27,6 +25,12 @@ fn annotate<T: Serialize>(schemas: impl IntoIterator<Item = T>) -> Option<Vec<Va
             Some(row)
         })
         .collect()
+}
+
+fn note_schema_read(host: &Host) {
+    if host.note_active_read() {
+        crate::log_sync::wake_for_read();
+    }
 }
 
 pub(in crate::exec) fn list_schemas(
@@ -42,6 +46,7 @@ pub(in crate::exec) fn list_schemas(
         Ok(records) => records.schema_manager(),
         Err(unavailable) => return render(Err(unavailable.into()), ctx),
     };
+    note_schema_read(host);
     let rows = if full {
         mgr.get_schemas_with_states()
             .ok()
@@ -104,6 +109,7 @@ fn attach_wire(target: &str, host: &Host, mut rows: Vec<Value>) -> Option<Vec<Va
 
 fn get_schema_value(host: &Host, name: &str) -> Result<Value, HostError> {
     let mgr = host.records()?.schema_manager();
+    note_schema_read(host);
     let nf = || HostError::new(404, format!("Schema not found: {name}"));
     let c = resolve_schema_name(host, name)?.ok_or_else(nf)?;
     let s = mgr
@@ -151,7 +157,9 @@ pub(in crate::exec) async fn drop_schema(
                 "pass exactly one of schema or owner_app",
             ));
         }
-        let mgr = host.records()?.schema_manager();
+        let records = host.records()?;
+        let mgr = records.schema_manager();
+        let _write_guard = mgr.lock_schema_writes().await;
         let drop_err = |e| HostError::internal(format!("schema drop failed: {e}"));
         if !app.is_empty() {
             let names = mgr
@@ -164,6 +172,9 @@ pub(in crate::exec) async fn drop_schema(
                 }
             }
             dropped.sort();
+            if !dropped.is_empty() {
+                crate::log_sync::wake_loop(&host.active_database_id());
+            }
             if b.must_exist && dropped.is_empty() {
                 return Err(HostError::new(
                     404,
@@ -188,6 +199,9 @@ pub(in crate::exec) async fn drop_schema(
             }
             None => (schema.to_string(), false),
         };
+        if existed {
+            crate::log_sync::wake_loop(&host.active_database_id());
+        }
         if b.must_exist && !existed {
             return Err(HostError::new(
                 404,
@@ -338,61 +352,4 @@ fn resolve_matches<'a>(
             ))
         }
     }
-}
-
-pub(super) fn check_owned_local(
-    host: &Host,
-    local_id: &str,
-    p: &Schema,
-) -> Result<Option<(Schema, bool)>, String> {
-    p.validate_owned_schema()?;
-    fn fset(s: &Schema) -> BTreeSet<&str> {
-        s.fields.iter().flatten().map(String::as_str).collect()
-    }
-    let schemas = host
-        .records()?
-        .schema_manager()
-        .get_schemas()
-        .map_err(|e| e.to_string())?;
-    let mut inst = None;
-    for s in schemas.values() {
-        if !(s.name == local_id
-            || s.identity_hash == p.identity_hash
-            || (s.owner_app_id == p.owner_app_id && s.descriptive_name == p.descriptive_name))
-        {
-            continue;
-        }
-        if s.owner_app_id != p.owner_app_id
-            || s.descriptive_name != p.descriptive_name
-            || s.schema_type != p.schema_type
-            || inst.is_some()
-        {
-            return Err(BREAKING_CHANGE.into());
-        }
-        // A mark may be added, changed or removed:
-        // LastDB fills or removes the entries of each key that changed.
-        s.check_record_keys_update(p)?;
-        let keys_added = s.record_keys != p.record_keys || s.field_keys != p.field_keys;
-        let (sf, pf) = (fset(s), fset(p));
-        let ok = sf.intersection(&pf).all(|f| {
-            let (st, pt) = (s.field_types.get(*f), p.field_types.get(*f));
-            let retyped = matches!(st, None | Some(FieldValueType::Any))
-                && pt.is_some_and(|k| *k != FieldValueType::Any);
-            (st == pt || retyped) && s.field_descriptions.get(*f) == p.field_descriptions.get(*f)
-        });
-        let changed = ok
-            .then(|| {
-                if sf == pf {
-                    (keys_added || s.identity_hash == p.identity_hash).then_some(true)
-                } else {
-                    sf.is_subset(&pf)
-                        .then_some(true)
-                        .or_else(|| (pf.is_subset(&sf) && !keys_added).then_some(false))
-                }
-            })
-            .flatten()
-            .ok_or(BREAKING_CHANGE)?;
-        inst = Some((s.clone(), changed));
-    }
-    Ok(inst)
 }

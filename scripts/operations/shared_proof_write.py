@@ -100,7 +100,7 @@ def prove_write(pub, writer, reader, nodes, wait):
     # A key that may only propose: the write is pending, and the owner publishes it.
     status, reply = plain(writer, "direct", "by the plain call", database)
     require(status == 202 and reply.get("status") == "pending" and reply.get("mutation_id"),
-            f"a write member's plain write: HTTP {status} {reply!r}")
+            f"a submit member's plain write: HTTP {status} {reply!r}")
     pending = reply["mutation_id"]
     first = status_of(writer, database, pending)
     for node in nodes:
@@ -122,10 +122,10 @@ def prove_write(pub, writer, reader, nodes, wait):
             f"a read member's plain write: HTTP {status} {reply!r}")
     # The calls that existed for one kind of database are gone, on every node the same.
     gone = {who: removed(node, database) for who, node in
-            (("owner", pub), ("write member", writer), ("read member", reader))}
+            (("owner", pub), ("submit member", writer), ("read member", reader))}
     want = {action: (400, f"unknown action {action}") for action in REMOVED}
     require(all(found == want for found in gone.values()), f"a removed action still answers: {gone!r}")
-    print("2. the plain write call by permission: owner 200 applied; write member 202 pending, published "
+    print("2. the plain write call by permission: owner 200 applied; submit member 202 pending, published "
           f"on {len(nodes)} nodes; two mutations 400; read member 403; {', '.join(REMOVED)} are unknown "
           "actions (400) on the owner, the write member and the read member", flush=True)
     print(f"2a. `note` is a field marked as an alternate key: the proposal carried no key value, the owner's accept "

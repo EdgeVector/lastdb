@@ -101,17 +101,51 @@ pub(super) async fn prepare_stop(
     let detail = if in_flight > 0 {
         format!("{in_flight} writes were still running when the deadline passed")
     } else if request.upload {
-        let left = deadline.saturating_sub(began.elapsed());
-        match tokio::time::timeout(left, crate::log_sync::send_spool(host)).await {
-            Ok(Ok(())) => "uploaded the spool".to_owned(),
-            Ok(Err(error)) => error,
-            Err(_) => "the deadline passed before the upload finished".to_owned(),
-        }
+        upload_spool(host, deadline.saturating_sub(began.elapsed())).await
     } else {
         "upload was not asked for".to_owned()
     };
     hold::set_detail(&detail);
     prepare_stop_state(host, &detail)
+}
+
+/// The most sends of the spool in one drain.
+const UPLOAD_TRIES: u32 = 4;
+/// The wait after the first failed send, doubled after each one after it.
+const UPLOAD_RETRY_BASE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Send the spool within `left`, and send it again after a failure while tries and time
+/// remain. One failed upload, such as a store 500 that outlasts the relay client's own short
+/// retries, would otherwise leave the cloud behind and refuse the upgrade. A send that did not
+/// finish leaves the relay where it was, so the next send starts from what the relay acked.
+async fn upload_spool(host: &Host, left: std::time::Duration) -> String {
+    use std::time::Instant;
+
+    let end = Instant::now() + left;
+    let mut wait = UPLOAD_RETRY_BASE;
+    for tried in 1..=UPLOAD_TRIES {
+        let left = end.saturating_duration_since(Instant::now());
+        let error = match tokio::time::timeout(left, crate::log_sync::send_spool(host)).await {
+            Ok(Ok(())) => return "uploaded the spool".to_owned(),
+            Ok(Err(error)) => error,
+            Err(_) => return "the deadline passed before the upload finished".to_owned(),
+        };
+        // With no relay the send fails the same way every time.
+        let final_try = tried == UPLOAD_TRIES || crate::cloud::relay_base_url(&host.home).is_none();
+        if final_try || end.saturating_duration_since(Instant::now()) <= wait {
+            return error;
+        }
+        tracing::warn!(
+            target: "lastdbd::prepare_stop",
+            tried,
+            retry_after_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+            %error,
+            "prepare-stop: the spool upload failed; sending it again"
+        );
+        tokio::time::sleep(wait).await;
+        wait *= 2;
+    }
+    "the spool upload was not tried".to_owned()
 }
 
 /// `POST /api/system/prepare-stop/cancel`: accept writes again.

@@ -96,12 +96,7 @@ SCAN_PREFIXES: tuple[str, ...] = (
     "cloud_backup_protocol/",
     "contracts/",
     "lastdb_app_sdk/src/",
-    "lastdb_host/",
-    "lastdb_uds/",
-    "lastdb_identity/",
-    "folddb_profile/",
     "app_identity_crypto/",
-    "observability/",
 )
 
 SCAN_SUFFIXES: tuple[str, ...] = (

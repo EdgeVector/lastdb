@@ -68,8 +68,9 @@ mod mark;
 mod replace;
 pub(in crate::log_sync) use join::{abandon as abandon_join, prepare as prepare_join, Asked};
 use keep::keep;
-pub(super) use mark::{has_mark, replacing_birth};
+pub(super) use mark::{has_mark, is_replacing, replacing_birth};
 use mark::{now_ms, read_mark, show, write_mark, Mark};
+pub(super) use replace::pull_tail;
 use replace::{adopt_and_apply, finish, hand_over};
 
 /// How long a start waits for one answer of the relay while it asks whether a database is
@@ -197,12 +198,10 @@ pub(super) async fn start(
     // move did not begin, so the store is the old one. It is the truth, and the catch-up
     // starts again from it.
     let found = match read_mark(home, &id)? {
-        Some(Mark::Replacing { base, .. }) if base.is_none() || place.staging().exists() => {
-            Some(Mark::Behind {
-                cause: None,
-                at_ms: now_ms(),
-            })
-        }
+        Some(Mark::Replacing { .. }) if place.staging().exists() => Some(Mark::Behind {
+            cause: None,
+            at_ms: now_ms(),
+        }),
         found => found,
     };
     // A mark that an earlier run of the node left is in `/api/status` from here on.
@@ -216,6 +215,8 @@ pub(super) async fn start(
             done => return done,
         },
         // The open of the store moved the installed files in: the store holds the snapshot.
+        // Preserve `Mark::Replacing` on adoption failure so `own` (stream head + unsent spool)
+        // and the fail-closed restart guard stay intact until adoption succeeds.
         Some(Mark::Replacing {
             own,
             base: Some(base),
@@ -223,17 +224,18 @@ pub(super) async fn start(
         }) => {
             if let Err(error) = adopt_and_apply(&ctx, client, &base, own).await {
                 if matches!(read_mark(home, &id), Ok(Some(Mark::Replacing { .. }))) {
-                    let mark = Mark::Behind {
-                        cause: Some(error.clone()),
-                        at_ms: now_ms(),
-                    };
-                    let _ = write_mark(host, &id, &mark);
+                    mark::replacing_failed(host, &id, &error);
                 }
                 return Err(error);
             }
             return Ok(());
         }
-        Some(Mark::Replacing { .. } | Mark::Behind { .. }) => {}
+        Some(Mark::Replacing { base: None, .. }) => {
+            let error = "the catch-up mark lacks the installed snapshot metadata".to_owned();
+            mark::replacing_failed(host, &id, &error);
+            return Err(error);
+        }
+        Some(Mark::Behind { .. }) => {}
         None => {
             if !*ask {
                 return Ok(());
@@ -279,12 +281,7 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
     let staged = place.staging();
     manifest::remove_tree(&staged)
         .map_err(|error| format!("remove an earlier restore of this database: {error}"))?;
-    let multi_writer = !ctx.birth_entry.database_policy().is_publisher();
-    let mut streams = if multi_writer {
-        client.all_streams(id).await?
-    } else {
-        client.streams(id, &ctx.publisher_hex).await?
-    };
+    let streams = client.all_streams(id).await?;
     let Some(base) =
         install_database_snapshot(&staged, &SnapshotStream::from_ctx(ctx), client, &streams)
             .await?
@@ -293,10 +290,6 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
             "{BEHIND_THE_TRIM}: the relay holds no snapshot of this database"
         ));
     };
-    // A node that may not list every stream of the database asks for its own.
-    if !multi_writer && !ctx.may(mutation_log::Operation::ListStreams) {
-        streams.extend(client.streams(id, &ctx.node_hex).await?);
-    }
     let relay = streams
         .iter()
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex));

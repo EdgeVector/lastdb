@@ -24,7 +24,8 @@ pub struct ReplayAttachmentSlots {
 }
 
 impl MutationManager {
-    /// True when a remote record entry cannot change the fields or the parts named in `slots`.
+    /// True when a remote record entry cannot change the fields, the parts named in `slots`,
+    /// or the record's creator.
     pub async fn is_replay_record_superseded(
         &self,
         mutation: &Mutation,
@@ -61,6 +62,9 @@ impl MutationManager {
                 return Ok(false);
             }
             if slots.inline && self.beats_slot(target, INLINE_SLOT, stamp).await? {
+                return Ok(false);
+            }
+            if self.could_lower_creator(&address, mutation, stamp).await? {
                 return Ok(false);
             }
             Ok(true)
@@ -384,7 +388,7 @@ impl MutationManager {
         }
         mutation.expected =
             live.map_or(CasExpectation::Absent, |current| CasExpectation::Revision {
-                revision: current.stamp.revision(),
+                revision: lastdb_model::record_value::stamp_revision(&current.stamp),
             });
         self.write_mutations_receipt(vec![mutation]).await?;
         Ok(())

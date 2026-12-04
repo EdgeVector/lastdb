@@ -37,14 +37,18 @@ impl MutationManager {
         let metadata = self.db_ops.metadata();
         transaction::scope(Arc::clone(&runtime), async {
             let previous = metadata.local_replay_head(&self.writer_id).await?;
-            // The clock gives a millisecond above this floor, so the order value is above
-            // the entry before and at least `at_least_order`.
-            let floor = previous
+            // The order value stays above this stream's previous entry and at least
+            // `at_least_order`, without being pulled ahead by a skewed remote member clock.
+            let min_order = previous
                 .as_ref()
                 .map_or(0, |held| held.order)
-                .max(at_least_order.saturating_sub(1));
+                .checked_add(1)
+                .ok_or_else(|| {
+                    SchemaError::InvalidData("mutation author-clock range exhausted".into())
+                })?
+                .max(at_least_order);
             let order = metadata
-                .stage_local_author_ms(&self.writer_id, Some(floor))
+                .stage_stream_order_ms(&self.writer_id, min_order)
                 .await?;
             let mut rows = Vec::new();
             let head =
@@ -68,6 +72,27 @@ impl MutationManager {
             self.db_ops.native_runtime(),
             metadata.local_replay_head(&self.writer_id),
         )
+        .await
+    }
+
+    /// Minimum order millisecond the next local captured record write on this device
+    /// stream will receive, accounting for both the persisted author clock and the
+    /// newest local stream entry.
+    pub async fn local_signing_order_floor(&self) -> Result<u64, SchemaError> {
+        let metadata = self.db_ops.metadata();
+        transaction::scope(self.db_ops.native_runtime(), async {
+            let prev = metadata
+                .local_replay_head(&self.writer_id)
+                .await?
+                .map_or(0, |head| head.order.saturating_add(1));
+            let clock = metadata
+                .author_clock(&self.writer_id)
+                .await?
+                .map_or(0, |state| {
+                    (state.physical_nanos / 1_000_000).saturating_add(1)
+                });
+            Ok::<_, SchemaError>(prev.max(clock))
+        })
         .await
     }
 

@@ -35,8 +35,7 @@ pub(super) fn unlink_commands(
             let Some(name) = entry.file_name().into_string().ok() else {
                 continue;
             };
-            if name.starts_with(&prefix) && unlinked(&entry.path(), app, root, &launcher, command)?
-            {
+            if name.starts_with(&prefix) && unlinked(&entry.path(), app, root, &launcher, &name)? {
                 removed.insert(name);
             }
         }
@@ -210,4 +209,35 @@ fn remove_named(root: &Path, mark: &str, stage: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub(super) fn refuse_odd_files(root: &Path) -> Result<(), String> {
+    for name in ["rejected-source", "last-checked"] {
+        refuse_directory(&root.join(name))?;
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let entry = entry.map_err(str_err)?;
+        let Some(name) = entry.file_name().into_string().ok() else {
+            continue;
+        };
+        if name.contains(".new-") {
+            refuse_directory(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn refuse_directory(path: &Path) -> Result<(), String> {
+    match path.symlink_metadata() {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(str_err(error)),
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => Err(format!(
+            "refusing to remove {}: it is a directory",
+            path.display()
+        )),
+        Ok(_) => Ok(()),
+    }
 }

@@ -66,7 +66,7 @@ pub fn take_waiting() -> bool {
 /// The folder a snapshot of the store at `store` is installed in, beside it.
 pub(crate) fn staging_of(store: &Path) -> PathBuf {
     let mut name = store.file_name().unwrap_or_default().to_os_string();
-    name.push(".restore");
+    name.push(disk_format::layout::DATABASE_RESTORE_SUFFIX);
     store.with_file_name(name)
 }
 
@@ -84,6 +84,28 @@ pub(crate) fn begin_before_first_open(store: &Path) -> std::io::Result<()> {
     let staged = staging_of(store);
     std::fs::write(staged.join(MOVING), b"1")?;
     std::fs::File::open(&staged)?.sync_all()
+}
+
+/// True when a snapshot move has been marked as begun and awaits the next store open.
+pub(crate) fn is_moving(store: &Path) -> bool {
+    staging_of(store).join(MOVING).is_file()
+}
+
+/// True when `database_id` has a `replacing` catch-up mark (or an unreadable/invalid mark)
+/// on disk. Used during boot so unadopted snapshots stay held until startup catch-up settles.
+pub(crate) fn has_replacing_mark(home: &Path, database_id: &str) -> bool {
+    let path = home
+        .join(disk_format::layout::LOG_SYNC_DIR)
+        .join(database_id)
+        .join(disk_format::layout::LOG_SYNC_RESTORE_PENDING_FILE);
+    match crate::profile::private_fs::read_limited(&path, 64 << 20) {
+        Ok(None) => false,
+        Ok(Some(bytes)) => matches!(
+            serde_json::from_slice::<disk_format::dto_sync::CatchUpMarkFile>(&bytes),
+            Ok(disk_format::dto_sync::CatchUpMarkFile::Replacing { .. }) | Err(_)
+        ),
+        Err(_) => true,
+    }
 }
 
 /// Before the store at `store` opens: when a move was marked as begun, move the marker,

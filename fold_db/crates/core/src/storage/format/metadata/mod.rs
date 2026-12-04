@@ -12,7 +12,7 @@ pub use changes::{Change, ChangePage, CHANGES_PAGE};
 pub(crate) use files::{decrypt_file_row, seal_row};
 pub(in crate::storage::format) use files::{encode_files, FileChange};
 pub(in crate::storage::format) use replay::saved_fields_schema_prefix;
-pub use replay::ReplayStamp;
+pub use replay::{FieldMetaStamps, ReplayStamp, SchemaReplayFieldWinners};
 pub(crate) use replay::{
     ReplayCreation, ReplayTarget, SavedReplayFields, SchemaReplayDrop, DELETE_SLOT, DROP_SLOT,
     FILE_SLOT, INLINE_SLOT,
@@ -26,7 +26,6 @@ use crate::storage::disk_pack::{transaction, PackKvStore, PackRuntime};
 use crate::storage::{error::StorageResult, KvMutation, StorageError};
 use lastdb_model::portable_mutation::{Position, Stamp, StreamId, StreamProgress};
 use lastdb_model::record_value::RecordValueError;
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -47,14 +46,7 @@ fn invalid_author(error: impl std::fmt::Display) -> StorageError {
     StorageError::invalid(format!("portable author state: {error}"))
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LocalAuthor {
-    stream: StreamId,
-    progress: StreamProgress,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    clock_floor_ms: Option<u64>,
-}
+use disk_format::dto_store::LocalAuthorRow as LocalAuthor;
 
 pub(in crate::storage) fn initial_local_author(home: uuid::Uuid) -> StorageResult<Vec<u8>> {
     let stream = StreamId::try_from(home.to_string()).map_err(invalid_author)?;
@@ -160,6 +152,48 @@ impl Metadata {
                 }
                 _ => schema_inv(format!("metadata put {key}: {e}")),
             })
+    }
+
+    /// The persisted clock floor from `LOCAL_AUTHOR_KEY`, used when seeding a
+    /// restored node's author clock after adopting a snapshot.
+    pub(crate) async fn local_author_clock_floor_ms(&self) -> Result<u64, SchemaError> {
+        self.require_replay_scope()?;
+        let state = decode_author(
+            self.store
+                .get(LOCAL_AUTHOR_KEY.as_bytes())
+                .await
+                .map_err(read_err)?
+                .as_deref(),
+        )
+        .map_err(read_err)?;
+        Ok(state
+            .clock_floor_ms
+            .unwrap_or(0)
+            .max(state.progress.applied_through_ms.unwrap_or(0)))
+    }
+
+    /// Take an order value for a non-record log entry (grant, heads, proposal): at
+    /// least `min_order` and wall clock time, without being pulled ahead by a remote
+    /// member's skewed clock, while still flooring `author_clock` so later local
+    /// record writes stay strictly above it.
+    pub(crate) async fn stage_stream_order_ms(
+        &self,
+        writer: &str,
+        min_order: u64,
+    ) -> Result<u64, SchemaError> {
+        let exhausted = || schema_inv("mutation author-clock range exhausted");
+        let wall_ms = crate::platform::clock::unix_nanos() / 1_000_000;
+        let order = wall_ms.max(min_order);
+        if order >= crate::schema::types::author_clock::MAX_ORDERING_MS {
+            return Err(exhausted());
+        }
+        let mut state = self.author_clock(writer).await?.unwrap_or_default();
+        let order_nanos = order.checked_mul(1_000_000).ok_or_else(exhausted)?;
+        if state.physical_nanos < order_nanos {
+            state.physical_nanos = order_nanos;
+            self.stage_author_clock(writer, &state).await?;
+        }
+        Ok(order)
     }
 
     /// Take one author time from the clock that stamps record writes, as

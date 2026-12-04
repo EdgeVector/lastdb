@@ -1,13 +1,14 @@
 //! Publisher grants: signed `grant` entries on the owner's stream.
 //!
-//! The signed chain is the only authority. A grant decides whether a member
-//! may propose and what the publisher accepts from it; it never lets a member
-//! write. Grants only add: the grantee holds the strongest role among its
-//! grants still in force, and a grant counts until its grant end (`until_ms`).
-//! A grant may carry renew-until (`renew_until_ms`): owner devices renew it one
-//! grant period at a time while renew-until is ahead ([`super::chain_renewal`]).
-//! Removing a member is a grant whose renew-until is now: renewal stops, and
-//! access ends at the current grant end. There is no revoke and no early end.
+//! The signed chain is the only authority. A `write` grant lets a member sign
+//! direct entries on its own stream; a `submit` grant lets it send proposals
+//! the owner decides. Grants only add: the grantee holds the strongest role
+//! among its grants still in force, and a grant counts until its grant end
+//! (`until_ms`). A grant may carry renew-until (`renew_until_ms`): owner devices
+//! renew it one grant period at a time while renew-until is ahead
+//! ([`super::chain_renewal`]). Removing a member is a grant whose renew-until
+//! is now: renewal stops, and access ends at the current grant end. There is
+//! no revoke and no early end.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -51,6 +52,18 @@ pub(crate) async fn grant(
         request.grantee,
         user_hash,
         move |authored_at_ms, _| {
+            if let Some(until_ms) = request.until_ms {
+                let min_until = if request.role == Role::Read {
+                    authored_at_ms
+                } else {
+                    authored_at_ms.saturating_add(1)
+                };
+                if until_ms <= min_until {
+                    return Err(ChainError::Invalid(
+                        "until_ms must be after the database's current stream order",
+                    ));
+                }
+            }
             Ok(GrantBody {
                 grantee: request.grantee,
                 role: request.role,
@@ -121,18 +134,10 @@ pub(super) async fn author(
         .into_iter()
         .chain(book.latest_for(grantee))
         .collect();
-    let policy = crate::database_author::of(&host.home, &id)
-        .map(|author| author.policy())
-        .unwrap_or_default();
     let signing_key = &target.identity.signing_key;
     let signed: Mutex<Option<(GrantBody, u64)>> = Mutex::new(None);
     let authored = chain_author::author_publisher(&target, &cites, &[], |ctx| {
         let body = make(ctx.authored_at_ms, &book)?;
-        if !policy.is_publisher() && (body.grantee == Grantee::Any || body.role == Role::Submit) {
-            return Err(ChainError::Invalid(
-                "multi-writer databases grant read or write to named members",
-            ));
-        }
         *signed.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((body.clone(), ctx.authored_at_ms));
         author_grant(&ctx, signing_key, body).map_err(|_| ChainError::Unconfirmed)

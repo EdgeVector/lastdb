@@ -165,6 +165,10 @@ fn release_flow(
         )));
     };
     if release.version == run.version {
+        if !args.check && args.channel.is_some() && cfg.channel != channel {
+            cfg.channel.clone_from(&channel);
+            cfg.save(paths)?;
+        }
         return Ok(Outcome::upgraded(format!(
             "{} is already current.",
             run.version
@@ -181,11 +185,11 @@ fn release_flow(
             release.version, release.published_at, release.rollout.percent, run.version
         )));
     }
-    if args.channel.is_some() && cfg.channel != channel {
-        cfg.channel.clone_from(&channel);
-        cfg.save(paths)?;
+    let mut candidate_cfg = cfg.clone();
+    if args.channel.is_some() {
+        candidate_cfg.channel.clone_from(&channel);
     }
-    let label = cfg.label()?.to_owned();
+    let label = candidate_cfg.label()?.to_owned();
     let staged = match stage::stage_release(paths, release, &paths.home) {
         Ok(staged) => staged,
         Err(e) => {
@@ -203,7 +207,7 @@ fn release_flow(
     };
     let outcome = Switch {
         paths,
-        cfg,
+        cfg: &candidate_cfg,
         label: &label,
         from: run.version.clone(),
         to: staged.version,
@@ -214,6 +218,10 @@ fn release_flow(
     }
     .run();
     if outcome.code == 0 {
+        if args.channel.is_some() && cfg.channel != channel {
+            cfg.channel.clone_from(&channel);
+            cfg.save(paths)?;
+        }
         // A person who named a version that was rejected has now taken it.
         let _ = state::clear_rejected(paths, &release.version);
     }

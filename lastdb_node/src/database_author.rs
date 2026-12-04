@@ -26,9 +26,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use fold_db::storage::disk_backup::accepted::{CaptureAuthor, LocalEntry, SignedLocal};
 use mutation_log::{
-    admit_with_policy, author_data, entry_hash, AuthorCtx, DataBody, DatabaseId, DatabasePolicy,
-    EntryHash, GrantState, Hex32, MutationFileRef, NodeKey, Operation, SignedEntry, StreamHead,
-    StreamKind, LAMPORT_LIMIT, SEALED_NAMESPACE,
+    admit, author_data, entry_hash, AuthorCtx, DataBody, DatabaseId, EntryHash, GrantState, Hex32,
+    MutationFileRef, NodeKey, Operation, SignedEntry, StreamHead, StreamKind, LAMPORT_LIMIT,
+    SEALED_NAMESPACE,
 };
 use zeroize::Zeroizing;
 
@@ -39,8 +39,8 @@ const NO_BIRTH: &str = "this database has no signed birth on this node; sync fir
 const NOT_OWNER: &str = "this node may not publish records in this database";
 
 mod member;
-pub(crate) use member::MemberWrite;
-type Birth = (EntryHash, u64, DatabasePolicy);
+pub(crate) use member::{MemberWrite, MAX_MEMBER_CLIENT_FUTURE_SKEW_MS};
+type Birth = (EntryHash, u64);
 
 /// Seals and signs captured writes for a specific database and device.
 pub(crate) struct DatabaseAuthor {
@@ -90,8 +90,9 @@ impl DatabaseAuthor {
     }
 
     /// The author of the database `database_id` that this node received, sealing with its
-    /// read key. `owner` is the key the registration names as the signer of the birth. The
-    /// author never signs a record write here, so it needs no birth.
+    /// read key. `owner` is the key the registration names as the signer of the birth. Its
+    /// birth is bound from persisted `cited::birth` when opening an existing store or once
+    /// learned from the relay.
     pub(crate) fn of_received(
         home: &Path,
         node_seed: &[u8; 32],
@@ -133,7 +134,7 @@ impl DatabaseAuthor {
             == crate::personal_identity::database_id(node_seed)
         {
             let (entry, birth, birth_hash) = crate::database_birth::personal(node_seed, &identity)?;
-            let _ = known.set((birth_hash, birth.position.lamport, entry.database_policy()));
+            let _ = known.set((birth_hash, birth.position.lamport));
             let owner = entry.header().node_key;
             (Some(entry), owner)
         } else {
@@ -141,7 +142,7 @@ impl DatabaseAuthor {
                 Some(material) => {
                     let (entry, hash) =
                         crate::database_birth::owned(&material, node_seed, database_id, &identity)?;
-                    let _ = known.set((hash, entry.header().lamport, entry.database_policy()));
+                    let _ = known.set((hash, entry.header().lamport));
                     Some(entry)
                 }
                 None => None,
@@ -183,15 +184,7 @@ impl DatabaseAuthor {
     /// grants `grants`. The birth names the owner; `admit` reads it as the owner's grant.
     pub(crate) fn admits(&self, grants: &GrantState, at_ms: u64, operation: Operation<'_>) -> bool {
         let node = self.identity.node_key;
-        admit_with_policy(
-            &node,
-            Some(&self.owner),
-            self.policy(),
-            grants,
-            at_ms,
-            operation,
-        )
-        .is_ok()
+        admit(&node, Some(&self.owner), grants, at_ms, operation).is_ok()
     }
 
     /// Whether this node may write records directly in the database: what `admit` answers.
@@ -206,18 +199,22 @@ impl DatabaseAuthor {
 
     /// The birth that every entry cites, once it is known.
     pub(crate) fn birth(&self) -> Option<(EntryHash, u64)> {
-        self.birth.get().map(|(hash, order, _)| (*hash, *order))
+        self.birth.get().copied()
     }
 
     /// Set the birth a second device of the owner pulled. A birth already set stays.
-    pub(crate) fn bind_birth(&self, hash: EntryHash, order: u64, policy: DatabasePolicy) {
-        let _ = self.birth.set((hash, order, policy));
+    pub(crate) fn bind_birth(&self, hash: EntryHash, order: u64) {
+        let _ = self.birth.set((hash, order));
     }
 
-    pub(crate) fn policy(&self) -> DatabasePolicy {
-        self.birth
-            .get()
-            .map_or(DatabasePolicy::Publisher, |birth| birth.2)
+    /// Bind a verified signed birth entry onto this author after checking its owner.
+    pub(crate) fn bind_birth_entry(&self, birth: &SignedEntry) -> Result<(), String> {
+        if birth.header().node_key != self.owner {
+            return Err("the birth of this database does not name its owner".into());
+        }
+        let hash = entry_hash(birth).map_err(|error| error.to_string())?;
+        self.bind_birth(hash, birth.header().lamport);
+        Ok(())
     }
 }
 
@@ -226,10 +223,17 @@ impl CaptureAuthor for DatabaseAuthor {
         &self.device_hex
     }
 
-    fn seal_file(&self, seq: u64, plain: &[u8]) -> Result<Vec<u8>, String> {
-        if self.policy().is_publisher() {
-            self.admitted()?;
+    fn min_order_floor(&self, note: Option<&[u8]>) -> Option<u64> {
+        let birth_order = self.birth().map(|(_, order)| order);
+        let note_order = self.note_order_floor(note);
+        match (birth_order, note_order) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
         }
+    }
+
+    fn seal_file(&self, seq: u64, plain: &[u8]) -> Result<Vec<u8>, String> {
+        // Authorization is decided before capture (`write_path` / `admit`).
         self.sealer
             .seal(self.identity.node_key, self.identity.device_id, seq, plain)
     }

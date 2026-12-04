@@ -36,6 +36,8 @@ ZETA = "proofmarkerzeta"
 THETA = "proofmarkertheta"
 IOTA = "proofmarkeriota"
 KAPPA = "proofmarkerkappa"
+LAMBDA = "proofmarkerlambda"
+MU = "proofmarkermu"
 # Long enough for a turn that would change a settled record to run.
 SETTLE_SECONDS = 8
 _KEEP = object()
@@ -77,6 +79,12 @@ def zeta_seen(device, key, directory):
         return zeta_view(device, key, directory)
     except RuntimeError as error:
         return f"unreadable: {error}"
+
+
+def schema_row(device, name):
+    """Full schema catalog entry (including `fields` and `field_keys`), or None while absent."""
+    listed = v1.reply_body(device.node.call("/api/schemas?include_full=true&include_definition_ids=true"))["schemas"]
+    return next((row for row in listed if row.get("name") == name), None)
 
 
 class Merge:
@@ -209,36 +217,59 @@ def schema_conflicts_do_not_stall(merge, a, b, c):
         theta = f"{THETA}{idx}"
         iota = f"{IOTA}{idx}"
         kappa = f"{KAPPA}{idx}"
+        lam = f"{LAMBDA}{idx}"
+        mu = f"{MU}{idx}"
         after_a = f"after-conflict-a-{idx}"
         after_b = f"after-conflict-b-{idx}"
         merge.relay.stop()
-        # Earlier offline device defines incompatible schema `theta` (field `legacy`) + attachment `lose`,
-        # v1 schema `iota` (fields `id`, `note`), and v1 schema `kappa` with a pre-conflict record.
-        system_seed(a.node, definition(theta, "Hash", ["id", "legacy"], description_prefix="Personal proof "))
+        # Earlier offline device defines incompatible schema `theta` (conflicting `id` description + `legacy`)
+        # + attachment `lose`, v1 schema `iota`, v1 schema `kappa` with a pre-conflict record, concurrent
+        # additive superset schema `lam` with disjoint field + `alternate_key` on `a_tag`, and incompatible
+        # T1 schema `mu` (testing C(T3)->A(T1)->B(T2) and A(T1)->C(T3)->B(T2) convergence).
+        system_seed(a.node, definition(theta, "Hash", ["id", "legacy"], description_prefix="Legacy proof "))
         a.write([v1.create_item(theta, {"hash": "t-lose"}, {"id": "t-lose", "legacy": "old-shape"},
                                 file=merge.files["lose"])])
         system_seed(a.node, definition(iota, "Hash", FIELDS, description_prefix="Personal proof "))
         a.write([v1.create_item(iota, {"hash": "i-v1"}, {"id": "i-v1", "note": "from-a"})])
         system_seed(a.node, definition(kappa, "Hash", FIELDS, description_prefix="Personal proof "))
         a.write([v1.create_item(kappa, {"hash": "k-early"}, {"id": "k-early", "note": "pre-conflict"})])
+        system_seed(a.node, definition(mu, "Hash", FIELDS, description_prefix="Legacy mu "))
+        system_seed(a.node, definition(lam, "Hash", ["id", "note", "a_tag", "x"], description_prefix="Personal proof ",
+                                       field_keys={"a_tag": {"alternate_key": True}, "x": {"alternate_key": True}}))
+        a.write([v1.create_item(lam, {"hash": "s-a"}, {"id": "s-a", "note": "from-a", "a_tag": "alpha", "x": "xa"})])
         time.sleep(1.5)
-        # Later offline device defines incompatible winning schema `theta` (fields `id`, `note`) + attachment `two`,
-        # compatible additive v2 schema `iota`, and an incompatible intermediate schema `kappa`.
+        # Later offline device defines incompatible winning schema `theta` + attachment `two`,
+        # compatible additive v2 schema `iota`, an incompatible intermediate schema `kappa`,
+        # compatible T2 schema `mu` adding `b_only`, and concurrent compatible `lam`.
         system_seed(b.node, definition(theta, "Hash", FIELDS, description_prefix="Personal proof "))
         b.write([v1.create_item(theta, {"hash": "t-win"}, {"id": "t-win", "note": "new-shape"},
                                 file=merge.files["two"])])
         system_seed(b.node, definition(iota, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
         b.write([v1.create_item(iota, {"hash": "i-v2"}, {"id": "i-v2", "note": "from-b", "extra": "kept"})])
-        system_seed(b.node, definition(kappa, "Hash", ["id", "note", "alt_only"], description_prefix="Personal proof "))
+        system_seed(b.node, definition(kappa, "Hash", ["id", "note", "alt_only"],
+                                       description_prefix="Incompatible proof "))
+        system_seed(b.node, definition(mu, "Hash", ["id", "note", "b_only"], description_prefix="Personal proof "))
+        system_seed(b.node, definition(lam, "Hash", ["id", "note", "b_tag", "x"], description_prefix="Personal proof ",
+                                       field_keys={"b_tag": {"sorted": "ascending"}}))
+        b.write([v1.create_item(lam, {"hash": "s-b"}, {"id": "s-b", "note": "from-b", "b_tag": "beta", "x": "xb"})])
         time.sleep(1.5)
         # Device A upgrades `kappa` additively after B's incompatible schema, writes `k-late`, and writes
-        # offline against its losing `theta` plus unrelated ZETA edits.
+        # offline against its losing `theta` plus unrelated ZETA edits. Device C (newest stamp T3) declares
+        # `mu` (compatible with B, incompatible with A) and `lam` with disjoint `c_tag`.
         system_seed(a.node, definition(kappa, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
         a.write([v1.create_item(kappa, {"hash": "k-late"}, {"id": "k-late", "note": "kept", "extra": "v2"})])
         a.write([v1.create_item(theta, {"hash": "t-late-lose"}, {"id": "t-late-lose", "legacy": "stale"})])
         a.write([zeta_create(after_a, "unrelated-after-a", file=merge.files["one"])])
         b.write([zeta_create(after_b, "unrelated-after-b", file=merge.files["two"])])
-        sync_in_order(merge.relay, uploads_first, other)
+        system_seed(c.node, definition(mu, "Hash", FIELDS, description_prefix="Personal proof "))
+        system_seed(c.node, definition(lam, "Hash", ["id", "note", "c_tag"], description_prefix="Personal proof "))
+        c.write([v1.create_item(lam, {"hash": "s-c"}, {"id": "s-c", "note": "from-c", "c_tag": "gamma"})])
+        other.stop()
+        merge.relay.start()
+        first_lam_key = "s-a" if uploads_first is a else "s-b"
+        wait(f"{uploads_first.name} to upload and C to apply {lam}/{first_lam_key}",
+             lambda lm=lam, k=first_lam_key: uploads_first.synced_up() and k in c.records(lm))
+        other.start()
         merge.settled(f"f-after-a-{idx}", after_a, "unrelated-after-a", "one")
         merge.settled(f"f-after-b-{idx}", after_b, "unrelated-after-b", "two")
         expected_theta = {"t-win": {"id": "t-win", "note": "new-shape"}}
@@ -247,11 +278,24 @@ def schema_conflicts_do_not_stall(merge, a, b, c):
             "i-v2": {"id": "i-v2", "note": "from-b", "extra": "kept"},
         }
         expected_kappa = {"k-late": {"id": "k-late", "note": "kept", "extra": "v2"}}
-        wait(f"every device to converge on {theta}, {iota}, and {kappa}",
-             lambda th=theta, io=iota, ka=kappa, et=expected_theta, ei=expected_iota, ek=expected_kappa: all(
+        expected_lam = {
+            "s-a": {"id": "s-a", "note": "from-a", "a_tag": "alpha", "x": "xa"},
+            "s-b": {"id": "s-b", "note": "from-b", "b_tag": "beta", "x": "xb"},
+            "s-c": {"id": "s-c", "note": "from-c", "c_tag": "gamma"},
+        }
+        expected_lam_keys = {"a_tag": {"alternate_key": True}, "b_tag": {"sorted": "ascending"}}
+        wait(f"every device to converge on {theta}, {iota}, {kappa}, {lam}, and {mu}",
+             lambda th=theta, io=iota, ka=kappa, lm=lam, mu_s=mu, et=expected_theta, ei=expected_iota, ek=expected_kappa,
+             el=expected_lam, elk=expected_lam_keys: all(
                  dev.has_schema(th) and dev.records(th) == et
                  and dev.has_schema(io) and dev.records(io) == ei
                  and dev.has_schema(ka) and dev.records(ka) == ek
+                 and dev.has_schema(lm) and dev.records(lm) == el
+                 and (row := schema_row(dev, lm)) is not None
+                 and sorted(row.get("fields") or []) == ["a_tag", "b_tag", "c_tag", "id", "note", "x"]
+                 and row.get("field_keys") == elk
+                 and (mu_row := schema_row(dev, mu_s)) is not None
+                 and sorted(mu_row.get("fields") or []) == ["b_only", "id", "note"]
                  and dev.sync_status().get("databases", {}).get(dev.database, {}).get("download", {}).get("last_error") is None
                  for dev in (a, b, c)))
 

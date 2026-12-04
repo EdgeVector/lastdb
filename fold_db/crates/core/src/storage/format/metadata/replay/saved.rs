@@ -1,7 +1,8 @@
 //! Saved replay fields held while a `file_required` record awaits its file.
 
 use super::{
-    read_err, Metadata, ReplayTarget, Res, CREATED_CTX, SAVED_FIELDS_CTX, STAMP_HIDES_BYTES,
+    read_err, Metadata, ReplayStamp, ReplayTarget, Res, CREATED_CTX, SAVED_FIELDS_CTX,
+    STAMP_HIDES_BYTES, WINNER_SLOT,
 };
 use crate::schema::types::SchemaError;
 use crate::storage::disk_pack::PackRuntime;
@@ -9,13 +10,9 @@ use crate::storage::format::{METADATA_NAMESPACE, SCHEMA_RELEASE_ROWS};
 use crate::storage::KvMutation;
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::record_space::{record_space_uuid, RECORD_PREFIX};
-use lastdb_model::record_value::{InlineFile, RecordMeta};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
-const SAVED_FIELDS_SCHEMA_PREFIX: &str = "signed-replay-fields:schema:";
+const SAVED_FIELDS_SCHEMA_PREFIX: &str = disk_format::kv::REPLAY_FIELDS_SCHEMA_PREFIX;
 
 pub(in crate::storage::format) fn saved_fields_schema_prefix(schema_name: &str) -> String {
     format!(
@@ -36,23 +33,32 @@ pub(super) fn saved_fields_schema_key(address: &str) -> Option<String> {
     ))
 }
 
-/// Winning record payload held while a `file_required` record awaits its file.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SavedReplayFields {
-    pub(crate) fields: BTreeMap<String, Value>,
-    #[serde(default, rename = "alternates", skip_serializing)]
-    pub(crate) _old_alternates: lastdb_model::record_value::DroppedOnRead,
-    pub(crate) writer: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) created_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) meta: Option<RecordMeta>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) ordering_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) inline_file: Option<InlineFile>,
+fn saved_index_digests(schema_name: &str, index_keys: &[Vec<u8>]) -> Res<Vec<String>> {
+    if index_keys.len() > SCHEMA_RELEASE_ROWS {
+        return Err(SchemaError::InvalidData(
+            "schema saved replay release exceeds its row bound".into(),
+        ));
+    }
+    let prefix = saved_fields_schema_prefix(schema_name);
+    let mut digests = Vec::with_capacity(index_keys.len());
+    for key in index_keys {
+        let text = std::str::from_utf8(key)
+            .map_err(|e| SchemaError::InvalidData(format!("bad saved replay key: {e}")))?;
+        let Some(digest) = text
+            .strip_prefix(&prefix)
+            .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            return Err(SchemaError::InvalidData(
+                "saved replay index key has a different owner or format".into(),
+            ));
+        };
+        digests.push(digest.to_owned());
+    }
+    Ok(digests)
 }
+
+/// Winning record payload held while a `file_required` record awaits its file.
+pub(crate) use disk_format::dto_store_replay::SavedReplayFieldsRow as SavedReplayFields;
 
 impl Metadata {
     pub(crate) async fn saved_replay_fields(
@@ -86,6 +92,64 @@ impl Metadata {
         self.stage(staged).await.map_err(read_err)
     }
 
+    /// Delete a page of `signed-replay-fields:schema:<space>:<digest>` entries whose
+    /// record winner stamp is absent or at or below `floor`, preserving writes strictly
+    /// above `floor` when reconciling a raised `drop-winner` floor.
+    pub(crate) async fn clear_saved_replay_at_floor(
+        &self,
+        schema_name: &str,
+        index_keys: Vec<Vec<u8>>,
+        floor: &ReplayStamp,
+    ) -> Res {
+        if index_keys.is_empty() {
+            return Ok(());
+        }
+        self.require_scope().map_err(read_err)?;
+        let digests = saved_index_digests(schema_name, &index_keys)?;
+        let saved_keys: Vec<Vec<u8>> = digests
+            .iter()
+            .map(|digest| format!("{SAVED_FIELDS_CTX}record:{digest}").into_bytes())
+            .collect();
+        let winner_keys: Vec<Vec<u8>> = digests
+            .iter()
+            .map(|digest| format!("{WINNER_SLOT}record:{digest}").into_bytes())
+            .collect();
+        let saved_rows = self
+            .store
+            .get_many(saved_keys.clone())
+            .await
+            .map_err(read_err)?;
+        let winner_rows = self.store.get_many(winner_keys).await.map_err(read_err)?;
+        if saved_rows.len() != index_keys.len() || winner_rows.len() != index_keys.len() {
+            return Err(SchemaError::InvalidData(
+                "saved replay floor read batch is incomplete".into(),
+            ));
+        }
+        let mut ops = Vec::new();
+        for (((index_key, digest), (saved_key, saved_val)), winner_val) in index_keys
+            .into_iter()
+            .zip(digests)
+            .zip(saved_keys.into_iter().zip(saved_rows))
+            .zip(winner_rows)
+        {
+            let winner = winner_val
+                .map(|bytes| serde_json::from_slice::<ReplayStamp>(&bytes).map_err(read_err))
+                .transpose()?;
+            if winner.as_ref().is_some_and(|w| w > floor) {
+                continue;
+            }
+            ops.push(KvMutation::trim(index_key, 0));
+            if let Some(bytes) = saved_val {
+                ops.push(KvMutation::trim(saved_key, bytes.len() as u64));
+            }
+            ops.push(KvMutation::delete(format!("{CREATED_CTX}record:{digest}")));
+        }
+        if ops.is_empty() {
+            return Ok(());
+        }
+        self.store.batch_mutate(ops).await.map_err(read_err)
+    }
+
     /// Delete a page of `signed-replay-fields:schema:<space>:<digest>` index rows
     /// along with their `signed-replay-fields:record:<digest>` payloads and active
     /// record replay stamps when dropping a `file_required` schema.
@@ -98,32 +162,14 @@ impl Metadata {
         if index_keys.is_empty() {
             return Ok(());
         }
-        if index_keys.len() > SCHEMA_RELEASE_ROWS {
-            return Err(SchemaError::InvalidData(
-                "schema saved replay release exceeds its row bound".into(),
-            ));
-        }
         let store = runtime.open_store(METADATA_NAMESPACE);
         let meta = Self::new(store, Arc::clone(runtime));
         meta.require_scope().map_err(read_err)?;
-        let prefix = saved_fields_schema_prefix(schema_name);
-        let mut digests = Vec::with_capacity(index_keys.len());
-        let mut saved_keys = Vec::with_capacity(index_keys.len());
-        for key in &index_keys {
-            let text = std::str::from_utf8(key)
-                .map_err(|e| SchemaError::InvalidData(format!("bad saved replay key: {e}")))?;
-            let Some(digest) = text
-                .strip_prefix(&prefix)
-                .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
-            else {
-                return Err(SchemaError::InvalidData(
-                    "saved replay index key has a different owner or format".into(),
-                ));
-            };
-            digests.push(digest.to_owned());
-            saved_keys
-                .push(format!("signed-replay-{SAVED_FIELDS_CTX}:record:{digest}").into_bytes());
-        }
+        let digests = saved_index_digests(schema_name, &index_keys)?;
+        let saved_keys: Vec<Vec<u8>> = digests
+            .iter()
+            .map(|digest| format!("{SAVED_FIELDS_CTX}record:{digest}").into_bytes())
+            .collect();
         let stored = meta
             .store
             .get_many(saved_keys.clone())
@@ -148,15 +194,12 @@ impl Metadata {
                 if slot == SAVED_FIELDS_CTX {
                     continue;
                 }
-                let hides = if matches!(slot, "winner" | CREATED_CTX) {
+                let hides = if matches!(slot, WINNER_SLOT | CREATED_CTX) {
                     STAMP_HIDES_BYTES
                 } else {
                     0
                 };
-                ops.push(KvMutation::trim(
-                    format!("signed-replay-{slot}:record:{digest}"),
-                    hides,
-                ));
+                ops.push(KvMutation::trim(format!("{slot}record:{digest}"), hides));
             }
         }
         meta.store.batch_mutate(ops).await.map_err(read_err)

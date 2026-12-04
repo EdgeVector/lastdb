@@ -22,6 +22,8 @@ mod identity_cmds;
 mod mutate_cmds;
 #[path = "lastdb/ops_cmds.rs"]
 mod ops_cmds;
+#[path = "lastdb/origin_app.rs"]
+mod origin_app;
 #[path = "lastdb/record_get_cmds.rs"]
 mod record_get_cmds;
 #[path = "lastdb/setup.rs"]
@@ -169,7 +171,7 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::Setup(args) => setup::run(cli.data_dir, args),
+        Command::Setup(args) => setup::run(cli.data_dir, &args),
         Command::Backup(b) | Command::Cloud(CloudCommand::Backup(b)) => {
             backup_command(cli.data_dir, b)
         }

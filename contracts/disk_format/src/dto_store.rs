@@ -2,14 +2,94 @@
 //! `schema_states`, `accepted_entries`, and `accepted_state` collections.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::versions::{MAX_INLINE_FILE_BYTES, MAX_INLINE_LABEL_BYTES};
+
+pub use crate::dto_store_spool::{
+    AcceptedBodyRow, AcceptedFileSectionRow, AcceptedInlineSectionRow, AuthorClockRow,
+    ChangeFeedRow, CloudScopeRow, LocalAuthorRow, ReplayStreamHeadRow, RetentionSourceRow,
+    SchemaRetentionPolicyRow, SpoolEntryMetaRow, SpoolStateRow, SpoolUploadCheckpointRow,
+    StreamProgressRow,
+};
+
+/// Validation error for [`StreamId`], [`PositionRow`], and [`StreamProgressRow`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PortableMutationError {
+    Invalid(&'static str),
+}
+
+impl fmt::Display for PortableMutationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for PortableMutationError {}
+
+/// Canonical non-nil lowercase UUID identifying a local author stream.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct StreamId(String);
+
+impl StreamId {
+    /// Return the canonical UUID string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for StreamId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for StreamId {
+    type Err = PortableMutationError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value.to_owned())
+    }
+}
+
+impl TryFrom<String> for StreamId {
+    type Error = PortableMutationError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if crate::layout::is_canonical_lowercase_uuid(&value)
+            && value != "00000000-0000-0000-0000-000000000000"
+        {
+            Ok(Self(value))
+        } else {
+            Err(PortableMutationError::Invalid(
+                "stream ID must be a canonical nonnil UUID",
+            ))
+        }
+    }
+}
+
+/// Legacy field value accepted on read and never written back to disk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DroppedOnRead;
+
+impl<'de> Deserialize<'de> for DroppedOnRead {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(d).map(|_| Self)
+    }
+}
+
 /// Primary or alternate record key (`hash` / `range`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct KeyValueRow {
@@ -19,17 +99,73 @@ pub struct KeyValueRow {
     pub range: Option<String>,
 }
 
+impl KeyValueRow {
+    /// Construct a record key from optional hash and range components.
+    #[must_use]
+    pub fn new(hash: Option<String>, range: Option<String>) -> Self {
+        Self { hash, range }
+    }
+
+    /// Encode this key into its canonical JSON storage key string.
+    #[must_use]
+    pub fn to_storage_key(&self) -> String {
+        serde_json::to_string(self).expect("KeyValueRow is always JSON-serializable")
+    }
+
+    /// Compare two keys in page order using a custom range comparator.
+    #[must_use]
+    pub fn cmp_page_order_with(
+        &self,
+        other: &Self,
+        cmp_ranges: impl FnOnce(&str, &str) -> std::cmp::Ordering,
+    ) -> std::cmp::Ordering {
+        cmp_ranges(
+            self.range.as_deref().unwrap_or(""),
+            other.range.as_deref().unwrap_or(""),
+        )
+        .then_with(|| {
+            self.hash
+                .as_deref()
+                .unwrap_or("")
+                .cmp(other.hash.as_deref().unwrap_or(""))
+        })
+    }
+}
+
+impl fmt::Display for KeyValueRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (&self.hash, &self.range) {
+            (Some(h), Some(r)) => write!(f, "{h}:{r}"),
+            (Some(s), None) | (None, Some(s)) => f.write_str(s),
+            (None, None) => Ok(()),
+        }
+    }
+}
+
 /// Logical stream position (`source_stream`, `sequence`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PositionRow {
-    pub source_stream: String,
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub source_stream: StreamId,
     pub sequence: u64,
 }
 
+impl PositionRow {
+    /// Validate that the mutation sequence number starts at one.
+    pub fn validate(&self) -> Result<(), PortableMutationError> {
+        if self.sequence == 0 {
+            return Err(PortableMutationError::Invalid(
+                "mutation sequence starts at one",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Last-writer-wins record stamp (`authored_at_ms`, `position`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StampRow {
@@ -37,13 +173,34 @@ pub struct StampRow {
     pub position: PositionRow,
 }
 
-/// Optional metadata stored inside [`StoredRecordRow`] (`lastdb_model::portable_mutation::record_replacement::RecordMetadata`).
+/// Reserved metadata key written by the node for record creation authorship.
+pub const CREATED_BY_META_KEY: &str = "created_by";
+/// Reserved metadata key written by the node for record update authorship.
+pub const UPDATED_BY_META_KEY: &str = "updated_by";
+
+/// Optional metadata stored inside [`StoredRecordRow`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RecordMetadataRow {
     pub source_file_name: Option<String>,
     pub metadata: BTreeMap<String, String>,
+}
+
+impl RecordMetadataRow {
+    /// True when `key` is reserved for node-owned author tracking.
+    #[must_use]
+    pub fn is_reserved_author_key(key: &str) -> bool {
+        key == CREATED_BY_META_KEY || key == UPDATED_BY_META_KEY
+    }
+
+    /// Drop `created_by` and `updated_by` keys, returning `None` if nothing remains.
+    #[must_use]
+    pub fn drop_reserved_authors(mut self) -> Option<Self> {
+        self.metadata
+            .retain(|key, _| !Self::is_reserved_author_key(key));
+        (self.source_file_name.is_some() || !self.metadata.is_empty()).then_some(self)
+    }
 }
 
 /// File attachment marker inside [`StoredRecordRow`] and [`InlineFileRow`].
@@ -59,6 +216,28 @@ pub struct FileMarkerRow {
     pub sha256: String,
 }
 
+impl FileMarkerRow {
+    /// True iff `sha256` is a 64-character lowercase hex digest.
+    #[must_use]
+    pub fn has_valid_hash(&self) -> bool {
+        self.sha256.len() == 64
+            && self
+                .sha256
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
+
+    /// True iff this marker satisfies inline-file digest, label, and size bounds.
+    #[must_use]
+    pub fn fits_inline(&self) -> bool {
+        let ok = |s: &Option<String>| s.as_ref().is_none_or(|l| l.len() <= MAX_INLINE_LABEL_BYTES);
+        self.has_valid_hash()
+            && ok(&self.name)
+            && ok(&self.media_type)
+            && usize::try_from(self.size_bytes).is_ok_and(|n| n <= MAX_INLINE_FILE_BYTES)
+    }
+}
+
 /// Inline file payload row stored under `records/fi:<schema>:<key>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -66,6 +245,16 @@ pub struct FileMarkerRow {
 pub struct InlineFileRow {
     pub marker: FileMarkerRow,
     pub data: String,
+}
+
+impl InlineFileRow {
+    /// True iff the inline marker fits inline bounds and `data` has matching base64 length.
+    #[must_use]
+    pub fn is_well_formed(&self) -> bool {
+        self.marker.fits_inline()
+            && usize::try_from(self.marker.size_bytes)
+                .is_ok_and(|size| self.data.len() == size.div_ceil(3) * 4)
+    }
 }
 
 /// Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).
@@ -78,12 +267,9 @@ pub struct StoredRecordRow {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, Value>,
     /// Legacy pre-marked-field alternate map accepted on read and omitted on write.
-    #[serde(
-        default,
-        rename = "alternates",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub old_alternates: Option<Value>,
+    #[serde(default, rename = "alternates", skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Value>"))]
+    pub old_alternates: DroppedOnRead,
     pub stamp: StampRow,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<RecordMetadataRow>,
@@ -95,13 +281,31 @@ pub struct StoredRecordRow {
     pub inline_file: Option<FileMarkerRow>,
 }
 
-/// Applied delete tombstone stored under `records/ad:<schema>:<key>` (`lastdb_model::portable_mutation::AppliedDelete`).
+/// Applied delete tombstone stored under `records/ad:<schema>:<key>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AppliedDeleteRow {
     pub authored_at_ms: u64,
     pub delete_position: PositionRow,
+}
+
+impl From<StampRow> for AppliedDeleteRow {
+    fn from(stamp: StampRow) -> Self {
+        Self {
+            authored_at_ms: stamp.authored_at_ms,
+            delete_position: stamp.position,
+        }
+    }
+}
+
+impl From<AppliedDeleteRow> for StampRow {
+    fn from(delete: AppliedDeleteRow) -> Self {
+        Self {
+            authored_at_ms: delete.authored_at_ms,
+            position: delete.delete_position,
+        }
+    }
 }
 
 /// Delete audit ledger entry stored under `records/dellog\0<ts:020>:<uuid>`.
@@ -124,186 +328,4 @@ pub struct RecordDeleteLedgerRow {
 pub struct AlternateEntryRow {
     pub primary: KeyValueRow,
     pub matched: KeyValueRow,
-}
-
-/// Monotonic author clock row stored under `metadata/mutation_author_clock:<stream>`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct AuthorClockRow {
-    pub physical_nanos: u64,
-    pub logical_counter: u64,
-}
-
-/// Change feed entry stored under `metadata/changes:<stream>:<seq>`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct ChangeFeedRow {
-    pub s: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub h: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub r: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub d: bool,
-}
-
-/// Cloud upload scope embedded in [`SpoolUploadCheckpointRow`] (`cloud_backup_protocol::CloudScope`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct CloudScopeRow {
-    pub account_id: String,
-    pub account_generation: String,
-}
-
-/// Confirmed upload checkpoint inside [`SpoolStateRow`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct SpoolUploadCheckpointRow {
-    pub scope: CloudScopeRow,
-    pub environment: String,
-    pub database_id: String,
-    pub device_id: String,
-    pub writer_key: String,
-    pub writer_seq: u64,
-    pub spool_through: u64,
-}
-
-/// Spool durable state row stored under `accepted_state/state` (`version = 2`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct SpoolStateRow {
-    pub version: u16,
-    pub opened_frontier: u64,
-    pub acked: u64,
-    pub snapshot_required: bool,
-    pub upload: Option<SpoolUploadCheckpointRow>,
-}
-
-/// JSON header prefixed to each `accepted_entries/<sequence:020>` value.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct SpoolEntryMetaRow {
-    pub sequence: u64,
-    pub file_sha256: Option<String>,
-    pub file_bytes: u64,
-}
-
-/// File attachment section inside [`AcceptedBodyRow`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct AcceptedFileSectionRow {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content_sha256: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sealed_sha256: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub media_type: Option<String>,
-    pub cleared: bool,
-}
-
-/// Inline attachment section inside [`AcceptedBodyRow`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct AcceptedInlineSectionRow {
-    pub cleared: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub marker: Option<FileMarkerRow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<String>,
-}
-
-/// Canonical plaintext body sealed inside each signed log entry (`version = 1`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct AcceptedBodyRow {
-    pub version: u16,
-    pub mutation_id: String,
-    pub kind: String,
-    pub schema: String,
-    pub action: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key: Option<KeyValueRow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fields: Option<BTreeMap<String, Value>>,
-    /// Legacy pre-marked-field alternate map accepted on read and omitted on write.
-    #[serde(
-        default,
-        rename = "alternates",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub old_alternates: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub file: Option<AcceptedFileSectionRow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub inline_file: Option<AcceptedInlineSectionRow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub definition_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub definition: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub contribution: Option<Value>,
-}
-
-/// Stream progress embedded in [`LocalAuthorRow`] (`lastdb_model::portable_mutation::StreamProgress`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct StreamProgressRow {
-    pub applied_through: u64,
-    pub applied_through_ms: Option<u64>,
-    pub uploaded_through: Option<u64>,
-}
-
-/// Local portable author row stored under `metadata/portable-local-author`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct LocalAuthorRow {
-    pub stream: String,
-    pub progress: StreamProgressRow,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clock_floor_ms: Option<u64>,
-}
-
-/// Replay stream head row stored under `metadata/signed-replay-head:<stream>`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct ReplayStreamHeadRow {
-    pub seq: u64,
-    pub hash: String,
-    pub order: u64,
-    #[serde(default)]
-    pub frozen: bool,
-}
-
-/// Origin of a [`SchemaRetentionPolicyRow`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum RetentionSourceRow {
-    Operator,
-    Manifest,
-}
-
-/// Schema retention policy row stored under `schema_states/\0retention_policy\0<schema>`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct SchemaRetentionPolicyRow {
-    pub ttl_seconds: u64,
-    pub source: RetentionSourceRow,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overridden_manifest_ttl_seconds: Option<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hash_partitions: Vec<String>,
 }

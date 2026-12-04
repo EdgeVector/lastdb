@@ -14,6 +14,10 @@ pub const PAYMENTS_CHECKOUT_PATH: &str = "/api/auth/payments/checkout";
 pub const PAYMENTS_PORTAL_PATH: &str = "/api/auth/payments/portal";
 /// Developer API keys CRUD endpoint (`POST`, `GET`, `DELETE`).
 pub const DEVELOPER_API_KEYS_PATH: &str = "/api/developer/api-keys";
+/// Developer Origin App earnings summary endpoint (`GET`).
+pub const DEVELOPER_EARNINGS_PATH: &str = "/api/developer/earnings";
+/// Developer ExeMem billing credit application endpoint (`POST`).
+pub const DEVELOPER_EARNINGS_CREDIT_PATH: &str = "/api/developer/earnings/credit";
 
 /// Machine-readable error code returned on HTTP 403 when a paid subscription is required.
 pub const PAID_ACCOUNT_REQUIRED_CODE: &str = "PAID_ACCOUNT_REQUIRED";
@@ -26,6 +30,17 @@ pub const MAX_AUTH_JSON_BYTES: usize = 65_536;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct EmptyRequest {}
+
+/// Request body for `POST /api/auth/payments/checkout`.
+///
+/// `{}` starts a normal checkout; setting `origin_app` attributes the $1/month Origin App share.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct PaymentCheckoutRequest {
+    /// Optional publicly listed registry app id (`[a-z0-9-]{1,40}`) credited as Origin App.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_app: Option<String>,
+}
 
 /// Request body for `POST /api/auth/cli/register`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +88,21 @@ pub struct PaymentHostedUrlResponse {
     pub url: String,
 }
 
+/// Request body for `POST /api/developer/api-keys`.
+///
+/// All fields are optional: `{}` mints a general developer key, and setting
+/// `delegate_key` (with optional `app_id`) binds a delegated CI publish key.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DeveloperKeyCreateRequest {
+    /// Optional canonical base64 32-byte Ed25519 delegate verifying key bound to this API key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate_key: Option<String>,
+    /// Optional app id scope (`[a-z0-9-]{1,40}`) restricting registry operations for this key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
+}
+
 /// 2xx response body for `POST /api/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -84,6 +114,12 @@ pub struct DeveloperKeyCreateResponse {
     pub prefix: String,
     /// UTC Unix timestamp in seconds when the key was created.
     pub created_at: i64,
+    /// Bound delegate Ed25519 verifying key when created for delegated CI publishing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate_key: Option<String>,
+    /// Optional app id scope when bound to one app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
 }
 
 /// One key metadata row inside [`DeveloperKeyListResponse`].
@@ -95,6 +131,10 @@ pub struct DeveloperKeyRow {
     #[serde(default)]
     pub last_used_at: Option<i64>,
     pub is_active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
 }
 
 /// 2xx response body for `GET /api/developer/api-keys`.
@@ -117,6 +157,45 @@ pub struct DeveloperKeyRevokeRequest {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct DeveloperKeyRevokeResponse {
     pub ok: bool,
+}
+
+/// 2xx response body for `GET /api/developer/earnings`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DeveloperEarningsResponse {
+    pub ok: bool,
+    pub origin_referrals: u64,
+    pub origin_invoices_credited: u64,
+    pub total_earned_cents: u64,
+    pub pending_cents: u64,
+    pub cleared_cents: u64,
+    pub credited_cents: u64,
+    pub paid_out_cents: u64,
+    pub clawed_back_cents: u64,
+    pub clearing_hold_days: u64,
+    pub cash_payout_threshold_cents: u64,
+    pub cash_payout_enabled: bool,
+}
+
+/// Request body for `POST /api/developer/earnings/credit`.
+///
+/// `{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DeveloperBillCreditRequest {
+    /// Optional exact amount in USD cents (>= 100) to apply toward this account's ExeMem bill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount_cents: Option<u64>,
+}
+
+/// 2xx response body for `POST /api/developer/earnings/credit`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DeveloperBillCreditResponse {
+    pub ok: bool,
+    pub credit_id: String,
+    pub amount_cents: u64,
+    pub remaining_cleared_cents: u64,
 }
 
 /// Shared non-2xx / refusal JSON error envelope returned by Exemem account and registry APIs.

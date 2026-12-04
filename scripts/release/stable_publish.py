@@ -14,12 +14,16 @@ import time
 
 from nightly_package import TARGETS, digest, document, validate_bundle
 from nightly_gates import wait_gates
-from nightly_plan import _capture
+from nightly_plan import ACTIONS_APP_ID, MetadataError, _capture
 from stable_plan import APPS, TAP, TARGET, api, load
-from stable_plan_apps import retry_rate_limits_for
-
-# Inside the publish job's 105 minute limit. The Homebrew gate poll uses the same bound.
-HOMEBREW_POLL_SECONDS = 95 * 60
+from stable_plan_apps import HOMEBREW_POLL_SECONDS, retry_rate_limits_for
+TAP_REQUIRED_GATES = {
+    "ci-required": "ci-required.yml",
+    "generated-evidence": "generated-evidence.yml",
+}
+FAILED_CHECK_CONCLUSIONS = frozenset(
+    {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
+)
 
 # The formulas are written whole from these templates, so the tap never keeps a
 # service block, a service wrapper or an OpenSSL dependency (design
@@ -227,6 +231,66 @@ def release(plan, folder, hashes, proof):
     return result
 
 
+def _is_transient_api_error(error):
+    if isinstance(error, MetadataError):
+        return error.http_status is None or error.http_status == 429 or 500 <= error.http_status <= 599
+    return isinstance(error, RuntimeError) and "exceeded its timeout" in str(error)
+
+
+def _failed_tap_gates(head_sha):
+    """Return descriptions of required Homebrew PR gates that finished without passing."""
+    # Query check-runs before actions/runs so an active or just-succeeded rerun observed in
+    # actions/runs always supersedes an older failed check run from the previous attempt.
+    check_rows = api(f"repos/{TAP}/commits/{head_sha}/check-runs?filter=latest&per_page=100").get("check_runs", [])
+    latest_checks = {}
+    for check in check_rows:
+        if check.get("app", {}).get("id") != ACTIONS_APP_ID:
+            continue
+        name = check.get("name")
+        if name and (name not in latest_checks or check["id"] > latest_checks[name]["id"]):
+            latest_checks[name] = check
+    runs = api(f"repos/{TAP}/actions/runs?head_sha={head_sha}&per_page=100").get("workflow_runs", [])
+    latest_runs = {}
+    for run in runs:
+        if run.get("head_sha") != head_sha or run.get("event") == "schedule":
+            continue
+        path = str(run.get("path", ""))
+        if not path.startswith(".github/workflows/"):
+            continue
+        wf_file = path.rsplit("/", 1)[-1]
+        if wf_file not in latest_runs or run["id"] > latest_runs[wf_file]["id"]:
+            latest_runs[wf_file] = run
+    ok_or_active_runs = {
+        str(run["id"]) for run in latest_runs.values()
+        if run.get("status") != "completed" or run.get("conclusion") == "success"
+    }
+    failed_gates = []
+    for gate, wf_file in TAP_REQUIRED_GATES.items():
+        check, run = latest_checks.get(gate), latest_runs.get(wf_file)
+        if check and check.get("status") == "completed" and check.get("conclusion") == "success":
+            continue
+        if run is not None and (run.get("status") != "completed" or run.get("conclusion") == "success"):
+            continue
+        if check and check.get("status") != "completed":
+            continue
+        if check and check.get("status") == "completed" and check.get("conclusion") != "success":
+            failed_gates.append(f'{gate} ({check.get("conclusion")}: {check.get("html_url")})')
+        elif run is not None and run.get("status") == "completed" and run.get("conclusion") != "success":
+            failed_gates.append(f'{gate} workflow {wf_file} ({run.get("conclusion")}: {run.get("html_url")})')
+    if not failed_gates:
+        return []
+    for name, check in sorted(latest_checks.items()):
+        if name in TAP_REQUIRED_GATES:
+            continue
+        if check.get("status") != "completed" or check.get("conclusion") not in FAILED_CHECK_CONCLUSIONS:
+            continue
+        url = str(check.get("html_url", ""))
+        if any(f"/actions/runs/{run_id}/" in url for run_id in ok_or_active_runs):
+            continue
+        failed_gates.append(f'{name} ({check["conclusion"]}: {url})')
+    return failed_gates
+
+
 def tap_pr(plan, commit):
     branch = "stable/" + plan["version"]
     matches = api(f"repos/{TAP}/pulls?state=all&head=EdgeVector:{branch}&per_page=100")
@@ -235,7 +299,6 @@ def tap_pr(plan, commit):
         if not pr.get("merged_at") and pr["state"] != "open":
             raise ValueError("The stable update PR was closed without merging")
     else:
-        from nightly_plan import MetadataError
         try:
             existing = api(f"repos/{TAP}/git/ref/heads/{branch}")["object"]["sha"]
         except MetadataError as error:
@@ -254,21 +317,34 @@ def tap_pr(plan, commit):
                          + "\n\nRewrite each formula from the release template: new version, URL, and checksum; no service block, service wrapper or OpenSSL dependency; the caveat points to `lastdb setup` and `lastdb upgrade`. The primary is unchanged."})
     if pr.get("merged_at"):
         return pr
+    head_sha = pr["head"]["sha"]
     proposed = api(f"repos/{TAP}/git/commits/{commit}")
-    actual = api(f'repos/{TAP}/git/commits/{pr["head"]["sha"]}')
+    actual = api(f"repos/{TAP}/git/commits/{head_sha}")
     if (actual["tree"]["sha"] != proposed["tree"]["sha"]
             or "Source: " + plan["source"] not in pr.get("body", "")
             or "Validation: " + plan["run_url"] not in pr.get("body", "")):
         raise ValueError("The pending Homebrew PR differs from this smoke-tested promotion")
     _capture(["gh", "pr", "merge", str(pr["number"]), "--repo", TAP, "--auto", "--squash",
-              "--match-head-commit", pr["head"]["sha"]], timeout=60)
+              "--match-head-commit", head_sha], timeout=60)
     deadline = time.monotonic() + HOMEBREW_POLL_SECONDS
     while time.monotonic() < deadline:
-        current = api(f'repos/{TAP}/pulls/{pr["number"]}')
-        if current.get("merged_at"):
-            return current
-        if current["state"] != "open":
-            raise RuntimeError("The stable formula PR closed without merging")
+        try:
+            current = api(f'repos/{TAP}/pulls/{pr["number"]}')
+            if current.get("merged_at"):
+                return current
+            if current["state"] != "open":
+                raise RuntimeError("The stable formula PR closed without merging")
+            if current["head"]["sha"] != head_sha:
+                raise RuntimeError(f'The stable formula PR head changed unexpectedly: {current["html_url"]}')
+            failed = _failed_tap_gates(head_sha)
+        except (MetadataError, RuntimeError) as error:
+            if not _is_transient_api_error(error):
+                raise
+            print(f"Transient GitHub API error polling Homebrew PR, will retry: {error}", flush=True)
+            time.sleep(30)
+            continue
+        if failed:
+            raise RuntimeError(f'Homebrew PR gates failed for {current["html_url"]}: ' + "; ".join(failed))
         print("Waiting for normal Homebrew PR gates: " + current["html_url"], flush=True)
         time.sleep(30)
     raise RuntimeError("Homebrew PR gates are still pending; stable promotion remains incomplete")

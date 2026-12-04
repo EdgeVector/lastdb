@@ -29,7 +29,23 @@ impl MemberWrite {
     }
 }
 
+/// Maximum future skew a member's direct write may carry above local wall clock time before
+/// committing to the immutable spool (4 minutes — 60 seconds below the relay's 5-minute
+/// [`relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS`] ceiling).
+pub(crate) const MAX_MEMBER_CLIENT_FUTURE_SKEW_MS: u64 =
+    relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS - 60_000;
+
 impl DatabaseAuthor {
+    pub(super) fn note_order_floor(&self, note: Option<&[u8]>) -> Option<u64> {
+        if self.writes_directly() {
+            note.and_then(|bytes| Acceptance::decode(bytes).ok())
+                .map(|accepted| accepted.lamport)
+        } else {
+            note.and_then(|bytes| serde_json::from_slice::<MemberWrite>(bytes).ok())
+                .map(|grant| grant.lamport)
+        }
+    }
+
     pub(super) fn cite_write_authority(
         &self,
         author: &mut AuthorCtx,
@@ -45,11 +61,18 @@ impl DatabaseAuthor {
             });
         }
         let grant: MemberWrite = note
-            .filter(|_| !self.policy().is_publisher())
             .and_then(|bytes| serde_json::from_slice(bytes).ok())
             .ok_or(NOT_OWNER)?;
         if order <= grant.lamport || order >= grant.until_ms {
             return Err("the member's write grant is outside the write's order window".into());
+        }
+        let max_order =
+            fold_db::clock::unix_millis().saturating_add(MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
+        if order > max_order {
+            return Err(
+                "the member's write order is too far ahead of local wall clock time for the relay"
+                    .into(),
+            );
         }
         author.cite(grant.hash, grant.lamport);
         Ok(None)

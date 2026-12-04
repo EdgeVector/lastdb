@@ -51,8 +51,13 @@ lastdb setup --app lastsecrets --non-interactive --json
 Selecting an app authorizes its signed listing's install steps. Each app declares
 its own requirements and checks. The result includes the selected app's exact
 revision. On failure the exit status is nonzero and `error.stage` and
-`error.detail` explain where setup stopped. If the app needs a dependency,
-install it and repeat the same command. A running database can be reused.
+`error.detail` explain where setup stopped. If the app requires installing or
+changing any transitive dependency, setup exits nonzero with
+`state: "needs_dependency_approval"`, the resolved `plan`, and an
+`accept_dependency_plan` hash; review the plan and repeat with
+`lastdb setup --app <id> --accept-dependency-plan <hash>` (pass
+`--exclude-app <app>` to refuse an app anywhere in the closure). A running
+database can be reused.
 
 ## Telemetry and crash reporting (opt-in)
 
@@ -195,7 +200,7 @@ Use `lastdb --help` to see the commands in the installed release.
 | `mutate` | Submit a conditional write (`--request-file`) and link the record's file when needed. |
 | `app` | Browse the signed registry and install, upgrade, inspect, or remove apps. |
 | `cloud` | Connect to LastDB Cloud, manage snapshots/reclaim/restore, billing, and developer keys (`backup` alias kept). |
-| `share` | Export contacts and manage grants and share links on any database. |
+| `share` | Export or verify contacts, create open share links, and accept links (`contact\|verify-contact\|link\|accept`). |
 | `db` | Create and list databases on this node. |
 | `upgrade` | Safely upgrade the installed LastDB release with verification and automatic rollback. |
 | `service` | Install, restart, or take over the macOS LaunchAgent service for `lastdbd`. |
@@ -234,6 +239,16 @@ Two options replace those defaults, in either environment. `--key-file <path>`
 developer API key in `--api-key`, in `EXEMEM_DEV_API_KEY` or saved with
 `lastdb cloud developer-key create --save` is sent in place of a temporary one.
 
+To publish directly from CI without placing your node's `identity.key` or
+running `lastdbd` in CI, mint a delegated CI publish key once on your connected
+node with `lastdb app publish-key create [--app <app_id>]` and store the
+returned `lastdb_pub_v1_...` token in CI as `LASTDB_PUBLISH_KEY` (or pass
+`--publish-key -` on stdin). The token pairs a publish-only ExeMem developer
+key with an independent Ed25519 signing key delegated by your node's root
+publisher key. Revoking the prefix (`lastdb app publish-key revoke <prefix>`)
+stops that CI key immediately, and minting a replacement preserves the same
+pinned root publisher key so existing users upgrade without `--accept-publisher`.
+
 When the manifest sets `"audience": "private"`, `lastdb app publish` saves a
 mode-0600 private list locator (`private:<env>:<account>`) under the managed
 apps directory and prints that locator in the publish reply. `lastdb app install <app>`
@@ -241,6 +256,14 @@ and `lastdb app list <app>` check saved private list locators when `<app>` is no
 on the public list, without storing raw private URLs in install receipts. Run
 `lastdb app show <app>` (or `--save` to omit the raw URL) to inspect an owned app
 and its list location.
+
+To stop offering an owned app on one interface, run
+`lastdb app withdraw <app> --env prod --channel next --api-version 1`.
+The connected account authenticates the request using the same temporary
+credential flow as publication. Withdrawal removes every eligible version on
+that exact channel/API interface from both signed list formats. It does not
+uninstall existing copies or delete app data. An explicit later publication
+starts a new eligibility epoch.
 
 Every manifest declares `dependencies` as an object mapping app ids to npm
 version ranges, for example `{"people":"^1.0.15"}`, or `{}` when there are none.
@@ -250,15 +273,19 @@ an error before publication. Historical app-id arrays remain signed as written
 and require presence without a minimum version. Indexer opt-ins are declared
 separately with `indexers`; they do not become installation dependencies.
 
-`lastdb app install org --channel next` resolves and installs missing dependencies
-before Org. A compatible installed People stays in place. If People must change,
-the installer displays the exact versions and asks for approval. In an unattended
-command, it returns the plan and its hash; repeat with
-`--accept-dependency-plan <hash>` as well as any required `--accept-install`.
-`--accept-install` alone does not approve an upgrade of another installed app.
-Declining leaves the app set unchanged. Other installed apps' requirements are
-checked before an upgrade, rollback or removal. Implicit downgrades and channel
-or publisher changes are refused.
+`lastdb app install org --channel next` resolves transitive dependencies
+before Org. A compatible installed People stays in place. Whenever any
+transitive dependency must be newly installed or changed, the installer
+displays the exact versions and asks for approval. In an unattended command
+(including `lastdb setup --app <id>`), it returns
+`state: "needs_dependency_approval"` with the `plan` and its
+`accept_dependency_plan` hash; repeat with `--accept-dependency-plan <hash>` as
+well as any required `--accept-install`. `--accept-install` alone never approves
+installing or changing a dependency. Pass `--exclude-app <app>` (repeatable) to
+refuse an app anywhere in the selected dependency closure. Declining leaves the
+app set unchanged. Other installed apps' requirements are checked before an
+upgrade, rollback or removal. Implicit downgrades and channel or publisher
+changes are refused.
 
 Versioned publications use the signed `<channel>/api/<n>/releases.signed.json` catalogue
 with grammar version 2, under the existing public or private index. It includes

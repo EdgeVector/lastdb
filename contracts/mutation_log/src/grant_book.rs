@@ -8,16 +8,17 @@
 //!
 //! The counting rules are plain functions over that state:
 //!
-//! - Only the owner's entries count. A direct data entry changes a record only
-//!   when the owner signed it; a member's direct entry is refused before it gets
-//!   here ([`crate::evaluate`]).
-//! - A member signs proposals. A proposal enters the member's stream when a grant
-//!   it cites lets it propose at the proposal's own order value
+//! - The owner's direct entries count, and so do a write-grant member's direct
+//!   entries on its own stream ([`crate::evaluate`]).
+//! - A submit member signs proposals. A proposal enters the member's stream when
+//!   a grant it cites lets it propose at the proposal's own order value
 //!   ([`may_propose`]). It changes nothing until the owner incorporates it, and
 //!   the owner incorporates it only when the proposer's role at that order value
 //!   allows the change ([`proposal_may_write`]).
 //! - Every grant has a grant end (`until_ms`). Owner devices renew a grant while
 //!   its renew-until is ahead ([`GrantBook::due_renewals`], [`NewestGrant::renewal`]).
+
+mod select;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -217,40 +218,6 @@ impl GrantBook {
             .map(|grant| (grant.entry_hash, grant.position.lamport))
     }
 
-    /// Hash, lamport, and `until_ms` of a grant to `grantee` that permits
-    /// proposing (`submit` or `write`) and is in force at `at_ms`
-    /// (`until_ms > at_ms`), choosing the furthest expiry (breaking ties by
-    /// latest owner order).
-    #[must_use]
-    pub fn propose_grant_for(&self, grantee: Grantee, at_ms: u64) -> Option<(EntryHash, u64, u64)> {
-        self.grants
-            .values()
-            .filter(|grant| {
-                grant.body.grantee == grantee
-                    && may_propose(Some(grant.body.role))
-                    && grant.body.until_ms > at_ms
-            })
-            .max_by_key(|grant| (grant.body.until_ms, grant.order()))
-            .map(|grant| {
-                (
-                    grant.entry_hash,
-                    grant.position.lamport,
-                    grant.body.until_ms,
-                )
-            })
-    }
-
-    /// A member's direct-write grant in force, preferring the furthest expiry.
-    pub fn write_grant_for(&self, node: NodeKey, now: u64) -> Option<&BookGrant> {
-        self.grants()
-            .filter(|grant| {
-                grant.body.grantee == Grantee::Member(node)
-                    && grant.body.role == Role::Write
-                    && grant.body.until_ms > now
-            })
-            .max_by_key(|grant| (grant.body.until_ms, grant.order()))
-    }
-
     /// The newest grant of each grantee in owner order, among those whose
     /// `authored_at_ms` is held. Ascending by owner order.
     #[must_use]
@@ -301,14 +268,17 @@ impl GrantBook {
         hashes
     }
 
-    /// Every member that any grant let propose, ended or not. Their streams
-    /// hold the proposals that the owner's decisions cite.
+    /// Every member that any grant let deposit on its own stream, ended or not:
+    /// submit members keep proposal streams the owner decides, and write members
+    /// keep discoverable direct streams.
     #[must_use]
     pub fn proposers(&self) -> BTreeSet<NodeKey> {
         self.grants
             .values()
             .filter_map(|grant| match grant.body.grantee {
-                Grantee::Member(key) if may_propose(Some(grant.body.role)) => Some(key),
+                Grantee::Member(key) if matches!(grant.body.role, Role::Submit | Role::Write) => {
+                    Some(key)
+                }
                 _ => None,
             })
             .collect()
@@ -328,7 +298,7 @@ impl GrantBook {
 /// Whether a member with this role may sign proposals.
 #[must_use]
 pub fn may_propose(role: Option<Role>) -> bool {
-    matches!(role, Some(Role::Submit | Role::Write))
+    matches!(role, Some(Role::Submit))
 }
 
 /// The record state a proposal expects. `W` names the write that won the
@@ -344,9 +314,11 @@ pub enum ProposalBase<W> {
 
 /// Whether the owner incorporates a proposal. `role` is the proposer's role at
 /// the proposal's order value; `winner` is the live record's winning write and
-/// its creator. A `write` grant may change any record. A `submit` grant may
-/// create a record and change one it created. The expected state must be the
-/// one the owner's store holds.
+/// its creator. A `submit` grant may create a record and change one it created.
+/// The expected state must be the one the owner's store holds. A `write` grant
+/// publishes directly and does not sign new proposals, but an already-admitted
+/// proposal signed under `submit` remains eligible if the member was promoted
+/// to `write` with an overlapping window.
 #[must_use]
 pub fn proposal_may_write<W: PartialEq>(
     role: Option<Role>,
@@ -354,13 +326,13 @@ pub fn proposal_may_write<W: PartialEq>(
     expected: ProposalBase<W>,
     winner: Option<(W, NodeKey)>,
 ) -> bool {
-    let Some(role @ (Role::Write | Role::Submit)) = role else {
+    if !matches!(role, Some(Role::Submit | Role::Write)) {
         return false;
-    };
+    }
     match (expected, winner) {
         (ProposalBase::Absent, None) => true,
         (ProposalBase::Record(Some(want)), Some((have, creator))) => {
-            want == have && (role == Role::Write || creator == *proposer)
+            want == have && creator == *proposer
         }
         _ => false,
     }

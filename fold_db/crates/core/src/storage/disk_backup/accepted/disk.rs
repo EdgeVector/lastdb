@@ -25,7 +25,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use types::{id_ok, spool_cap, State};
-use upload::Checkpoint;
 
 /// The folder of sealed files, beside the main home's runs.
 pub(in crate::storage) const FILES_DIR: &str = disk_format::layout::ACCEPTED_FILES_DIR;
@@ -329,7 +328,7 @@ impl Log {
                 .state
                 .as_ref()
                 .and_then(|state| state.upload.as_ref())
-                .map(Checkpoint::writer_seq),
+                .map(|cp| cp.writer_seq),
         })
     }
 

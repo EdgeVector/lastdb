@@ -13,6 +13,10 @@ mod dependency_install;
 mod dependency_resolve;
 #[path = "app_cmds/dev_install.rs"]
 mod dev_install;
+#[path = "app_cmds/install_command.rs"]
+mod install_command;
+#[path = "app_cmds/install_policy.rs"]
+mod install_policy;
 #[path = "app_cmds/interface_publish.rs"]
 mod interface_publish;
 #[path = "app_cmds/lifecycle.rs"]
@@ -21,10 +25,14 @@ mod lifecycle;
 mod owner_app;
 #[path = "app_cmds/publish_credentials.rs"]
 mod publish_credentials;
+#[path = "app_cmds/publish_key.rs"]
+mod publish_key;
 #[path = "app_cmds/publish_links.rs"]
 mod publish_links;
 #[path = "app_cmds/publish_preview.rs"]
 mod publish_preview;
+#[path = "app_cmds/withdraw.rs"]
+mod withdraw;
 
 /// The apps the running node can install, with where and how they were read.
 struct Catalog {
@@ -56,16 +64,24 @@ fn load_catalog(
     index: Option<&str>,
     env_override: Option<Environment>,
     trust_key: Option<&str>,
+    fresh: bool,
 ) -> Result<Catalog, String> {
     let ch = ch.unwrap_or(registry::DEFAULT_CHANNEL);
     let loc = registry::IndexLocation::resolve(index, env_override)?;
     let (vk, trust) = registry::resolve_list_trust_key(trust_key, &loc, env_override)?;
     let (build, node_src, api, outbox, min_api) = registry::running_node(home)?;
     let range = (min_api, api);
-    let mut list = crate::block_on(
-        "app catalog",
-        registry::fetch_supported(&loc, ch, range, &vk),
-    )?;
+    let mut list = if fresh {
+        crate::block_on(
+            "app catalog",
+            registry::fetch_supported_fresh(&loc, ch, range, &vk),
+        )?
+    } else {
+        crate::block_on(
+            "app catalog",
+            registry::fetch_supported(&loc, ch, range, &vk),
+        )?
+    };
     list.apps
         .retain(|e| e.outbox_format_version.is_none_or(|v| v == outbox));
     Ok(Catalog {
@@ -114,8 +130,10 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         }
         AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),
         AppCommand::Publish(args) => interface_publish::publish_interface(&home, &args),
+        AppCommand::PublishKey { action } => publish_key::run(&home, action),
         AppCommand::DevInstall(args) => dev_install::install(&home, &args),
         AppCommand::Show(args) => owner_app::show_owned_app(&home, &args),
+        AppCommand::Withdraw(args) => withdraw::run(&home, &args),
         AppCommand::List {
             app_id,
             catalog_entry,
@@ -125,44 +143,8 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             pin_app_env(&home, source.env.as_deref())?;
             list_apps(&home, app_id.as_deref(), catalog_entry, json, &source)
         }
-        AppCommand::Install {
-            app_ids,
-            source,
-            accept_install,
-            accept_publisher,
-            accept_dependency_plan,
-            inactive,
-            json,
-            ..
-        } => {
-            pin_app_env(&home, source.env.as_deref())?;
-            let accept = (
-                accept_install,
-                accept_publisher.as_deref(),
-                accept_dependency_plan.as_deref(),
-                json,
-            );
-            dependency_install::install_command(&home, accept, inactive, &app_ids, &source)
-        }
-        AppCommand::Upgrade {
-            app_ids,
-            all,
-            accept_install,
-            accept_publisher,
-            accept_dependency_plan,
-            source,
-            json,
-            ..
-        } => {
-            pin_app_env(&home, source.env.as_deref())?;
-            let consent = dependency_install::Consent {
-                install: accept_install,
-                publisher: accept_publisher.as_deref(),
-                dependency_plan: accept_dependency_plan.as_deref(),
-                json,
-                report: true,
-            };
-            lifecycle::upgrade_apps(&home, all, consent, &app_ids, &source)
+        AppCommand::Install { .. } | AppCommand::Upgrade { .. } => {
+            install_command::run(&home, action)
         }
         AppCommand::Remove {
             app_id,
@@ -194,6 +176,12 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             pin_app_env(&home, Some(&args.registry.env))?;
             advisor::rank(&args)
         }
+        AppCommand::Earnings(args) => match args.action {
+            Some(AppEarningsAction::Credit { amount_cents, json }) => {
+                crate::cloud_cmds::developer_bill_credit(&home, amount_cents, json || args.json)
+            }
+            None => crate::cloud_cmds::developer_earnings(&home, args.json),
+        },
         AppCommand::New(args) => advisor::new_app(args),
     }
 }
@@ -211,6 +199,7 @@ fn find_catalog_for_app(
         src.index.as_deref(),
         env_override,
         src.trust_key.as_deref(),
+        false,
     );
     if explicit {
         return primary;
@@ -233,6 +222,7 @@ fn find_catalog_for_app(
             Some(&loc),
             env_override,
             src.trust_key.as_deref(),
+            false,
         ) {
             Ok(cat) if cat.list.apps.iter().any(|e| e.app_id == app_id) => return Ok(cat),
             Ok(cat) => range_hint = Some(cat.range),
@@ -268,6 +258,7 @@ fn list_apps(
             src.index.as_deref(),
             env_override,
             src.trust_key.as_deref(),
+            false,
         )?;
         if json {
             print_pretty_json(&list);
@@ -307,25 +298,31 @@ fn list_apps(
     Ok(())
 }
 
-/// Setup uses the same resolver and never accepts a dependency upgrade implicitly.
+/// Setup uses the same resolver and never accepts a dependency plan implicitly.
 pub(crate) fn install_selected(
     home: &Path,
-    (accept_install, accept_publisher): (bool, Option<&str>),
+    (accept_install, accept_publisher, dependency_plan): (bool, Option<&str>, Option<&str>),
     inactive: bool,
     app_ids: &[String],
     src: &CatalogSource,
+    excluded: &[String],
 ) -> Result<Vec<host::ManagedReceipt>, String> {
     dependency_install::install(
         home,
         dependency_install::Consent {
             install: accept_install,
             publisher: accept_publisher,
-            dependency_plan: None,
+            dependency_plan,
             json: true,
-            report: true,
+            report: false,
+            excluded,
         },
         inactive,
         app_ids,
         src,
     )
+}
+
+pub(crate) fn pending_dependency_error(error: &str) -> Option<serde_json::Value> {
+    dependency_install::pending_error(error)
 }

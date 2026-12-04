@@ -17,9 +17,8 @@ use app_identity_crypto::SigningKey;
 use hkdf::Hkdf;
 use mutation_log::{
     author_birth, birth_proof_for, encode_signature_b64url, AcceptedMeta, AuthorCtx, DatabaseId,
-    DatabasePolicy, DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
+    DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
 };
-use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use crate::author_identity::AuthorIdentity;
@@ -54,25 +53,46 @@ fn expand(node_seed: &[u8; 32], prefix: &[u8], key: &[u8], out: &mut [u8; 32]) {
 /// The database key seed and birth salt of the shared database that a create
 /// with the retry key `key` makes. Both come from the node seed, so every device
 /// of the owner derives the same database for the same key.
-pub(crate) fn keyed(node_seed: &[u8; 32], key: &str, policy: DatabasePolicy) -> Keyed {
-    // Retry keys contain visible ASCII. A zero byte gives multi-writer creates a
-    // disjoint key derivation and keeps publisher databases on their original IDs.
-    let scoped = (!policy.is_publisher()).then(|| [b"\0".as_slice(), key.as_bytes()].concat());
-    let key = scoped.as_deref().unwrap_or(key.as_bytes());
+pub(crate) fn keyed(node_seed: &[u8; 32], key: &str) -> Keyed {
     let mut seed = zeroize::Zeroizing::new([0u8; 32]);
-    expand(node_seed, KEYED_SEED_PREFIX, key, &mut seed);
+    expand(node_seed, KEYED_SEED_PREFIX, key.as_bytes(), &mut seed);
     let mut salt = [0u8; 32];
-    expand(node_seed, KEYED_SALT_PREFIX, key, &mut salt);
+    expand(node_seed, KEYED_SALT_PREFIX, key.as_bytes(), &mut salt);
     Keyed { seed, salt }
 }
 
-#[derive(Serialize, Deserialize)]
 pub(crate) struct BirthMaterial {
     db_salt: Hex32,
     birth_signature: String,
     authored_at_ms: u64,
-    #[serde(default, skip_serializing_if = "DatabasePolicy::is_publisher")]
-    policy: DatabasePolicy,
+}
+
+impl BirthMaterial {
+    fn to_disk(&self) -> disk_format::dto_sync::BirthMaterialFile {
+        let Self {
+            db_salt,
+            birth_signature,
+            authored_at_ms,
+        } = self;
+        disk_format::dto_sync::BirthMaterialFile {
+            db_salt: db_salt.to_hex(),
+            birth_signature: birth_signature.clone(),
+            authored_at_ms: *authored_at_ms,
+        }
+    }
+
+    fn from_disk(file: disk_format::dto_sync::BirthMaterialFile) -> Result<Self, String> {
+        let disk_format::dto_sync::BirthMaterialFile {
+            db_salt,
+            birth_signature,
+            authored_at_ms,
+        } = file;
+        Ok(Self {
+            db_salt: Hex32::from_hex(&db_salt).map_err(|_| "birth material is invalid")?,
+            birth_signature,
+            authored_at_ms,
+        })
+    }
 }
 
 fn path(home: &std::path::Path, database_id: &str) -> std::path::PathBuf {
@@ -91,7 +111,6 @@ pub(crate) fn mint(
     owner: [u8; 32],
     db_seed: &[u8; 32],
     keyed_salt: Option<[u8; 32]>,
-    policy: DatabasePolicy,
 ) -> Result<(), String> {
     let db_key = SigningKey::from_bytes(db_seed);
     if app_identity_crypto::hex_lower(&db_key.verifying_key().to_bytes()) != database_id {
@@ -105,14 +124,14 @@ pub(crate) fn mint(
         (salt, fold_db::clock::unix_millis())
     };
     let db_salt = Hex32::from_bytes(salt);
-    let proof = birth_proof_for(NodeKey::from_bytes(owner), db_salt, policy);
+    let proof = birth_proof_for(NodeKey::from_bytes(owner), db_salt);
     let material = BirthMaterial {
         db_salt,
         birth_signature: encode_signature_b64url(&app_identity_crypto::sign(&db_key, &proof)),
         authored_at_ms,
-        policy,
     };
-    let bytes = serde_json::to_vec(&material).map_err(|_| "cannot encode birth material")?;
+    let bytes =
+        serde_json::to_vec(&material.to_disk()).map_err(|_| "cannot encode birth material")?;
     disk::write_private(&path(home, database_id), &bytes)
         .map_err(|_| "cannot write birth material".into())
 }
@@ -124,12 +143,11 @@ pub(crate) fn derived(node_seed: &[u8; 32]) -> BirthMaterial {
     let db_key = SigningKey::from_bytes(&crate::personal_identity::database_key_seed(node_seed));
     let db_salt = Hex32::from_bytes(crate::personal_identity::birth_salt(node_seed));
     let owner = NodeKey::from_bytes(SigningKey::from_bytes(node_seed).verifying_key().to_bytes());
-    let proof = birth_proof_for(owner, db_salt, DatabasePolicy::Publisher);
+    let proof = birth_proof_for(owner, db_salt);
     BirthMaterial {
         db_salt,
         birth_signature: encode_signature_b64url(&app_identity_crypto::sign(&db_key, &proof)),
         authored_at_ms: 0,
-        policy: DatabasePolicy::Publisher,
     }
 }
 
@@ -142,9 +160,9 @@ pub(crate) fn load(
     else {
         return Ok(None);
     };
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| "birth material is invalid".into())
+    let wire: disk_format::dto_sync::BirthMaterialFile =
+        serde_json::from_slice(&bytes).map_err(|_| "birth material is invalid")?;
+    BirthMaterial::from_disk(wire).map(Some)
 }
 
 /// The signed birth entry (`writer_seq` 1) for this node's device stream.
@@ -163,7 +181,6 @@ pub(crate) fn entry(
         identity.node_key,
         material.db_salt,
         material.birth_signature.clone(),
-        material.policy,
     )
     .map_err(|error| error.to_string())
 }
@@ -244,4 +261,26 @@ pub(crate) fn owned(
     let entry = entry(material, &ctx, identity)?;
     let hash = mutation_log::entry_hash(&entry).map_err(|e| e.to_string())?;
     Ok((entry, hash))
+}
+
+/// The signed-log row key holding a database's persisted signed birth entry.
+pub(crate) const BIRTH_ROW: &str = disk_format::kv::SIGNED_LOG_SHARE_BIRTH;
+
+/// Read the signed birth entry persisted inside an open store, if any.
+pub(crate) async fn persisted(
+    store: &fold_db::fold_db_core::FoldDB,
+) -> Result<Option<SignedEntry>, String> {
+    let Some(bytes) = store
+        .mutation_manager()
+        .signed_log_row(BIRTH_ROW)
+        .await
+        .map_err(|error| {
+            format!("the signed-log state of this database could not be read: {error}")
+        })?
+    else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| "the birth row of this database is not valid".into())
 }

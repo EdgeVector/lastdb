@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 mod access;
+mod delegation;
 mod dependencies;
 mod list;
 
@@ -17,8 +18,13 @@ pub use access::{
     access_well_formed, registration_value, unknown_extensions, Access, SchemaSet, ALL_SCHEMAS,
     KNOWN_EXTENSIONS,
 };
+pub use delegation::{
+    delegation_statement, sign_delegation, verify_delegation, PublisherDelegation,
+    PUBLISHER_DELEGATION_KIND,
+};
 pub use dependencies::{
-    npm_satisfies, Dependencies, DependencyDeclaration, DependencyRequirements,
+    compare_versions, dependency_satisfies, npm_satisfies, valid_app_version, Dependencies,
+    DependencyDeclaration, DependencyRequirements,
 };
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 pub use exemem_cloud_api::registry::IndexSignatureEnvelope as IndexSignature;

@@ -63,18 +63,21 @@ def exercise(cli, source):
         dev("stop", "owner")
         if subprocess.run([cli, "dev", "exec", "owner", "--", "true"]).returncode == 0:
             raise RuntimeError("exec reached an offline owner")
-        pending = app("writer", "write")
-        if pending["status"] != "pending" or app("reader", "read"):
-            raise RuntimeError("an offline proposal was applied before the owner's decision")
+        # Org writers hold `write`: they publish directly on their own stream (Tom, 2026-12-03).
+        applied = app("writer", "write")
+        if applied.get("status") != "applied":
+            raise RuntimeError(f"an offline writer write was not applied: {applied!r}")
+        wait("the reader's record while the owner is offline", lambda: bool(app("reader", "read")))
+        if not app("reader", "read"):
+            raise RuntimeError("the reader did not fold the writer's offline direct entry")
         dev("start", "owner")
-        wait("publication", lambda: app("writer", "status", pending["mutation_id"]) == "published")
-        wait("the reader's record", lambda: bool(app("reader", "read")))
+        wait("the owner's copy of the writer's record", lambda: bool(app("owner", "read")))
         dev("down")
         dev("up")
         again = json.loads(dev("status", "--json", stdout=subprocess.PIPE).stdout)
         if again["database"] != first["database"] or not app("reader", "read"):
             raise RuntimeError("the session did not resume its org and record")
-        print("The writer proposed offline. The owner published, the reader received, and the org resumed.")
+        print("The writer published offline. The reader received it, the owner caught up, and the org resumed.")
     finally:
         dev("down")
 

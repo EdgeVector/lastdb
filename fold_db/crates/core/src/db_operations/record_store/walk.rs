@@ -211,7 +211,7 @@ impl RecordStore {
         self.walk_store_step(self.reader(), walk).await
     }
 
-    async fn walk_store_step(
+    pub(crate) async fn walk_store_step(
         &self,
         store: &crate::storage::format::read::ReadStore,
         walk: &mut RangeWalk,

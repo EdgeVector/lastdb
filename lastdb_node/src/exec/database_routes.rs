@@ -54,7 +54,8 @@ pub(in crate::exec) async fn execute_database_request(
     if let Some(refusal) = schema_change_refusal(route, &target, host).await {
         return render(Err(refusal), ctx);
     }
-    host.with_records(
+    host.with_database(
+        target.id,
         target.store,
         super::execute_data_route_with_timeout(route, req, ctx, host),
     )

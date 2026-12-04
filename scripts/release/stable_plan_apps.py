@@ -9,7 +9,8 @@ import re
 import time
 from urllib.error import HTTPError
 
-from nightly_plan import MetadataError, _capture, _http_envelope
+from gh_include import _http_envelope
+from nightly_plan import MetadataError, _capture
 
 TAP = "EdgeVector/homebrew-lastdb"
 APPS = ("brain", "lastsecrets")
@@ -87,7 +88,8 @@ def listed_apps(api_version):
     return result
 
 
-# The publish job allows 105 minutes. Callers opt in with that job's existing poll bound.
+# The publish job allows 105 minutes. The Homebrew gate poll uses this same bound.
+HOMEBREW_POLL_SECONDS = 95 * 60
 _RATE_LIMIT_DEADLINE = None
 _BACKOFF_SECONDS = (15, 30, 60, 120)
 

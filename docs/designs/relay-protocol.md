@@ -8,7 +8,7 @@ Companion to `docs/designs/cloud-api.md`. What a node keeps on disk is in
 `docs/home-format.md`.
 
 > **Non-normative behavioral guide.** The canonical wire contract lives in code under
-> `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.5`).
+> `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.7`).
 > `contracts/snapshots/exemem-relay.openapi.json` is generated from those crates
 > (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`) and is never
 > edited by hand. If this prose ever disagrees with the crates or generated OpenAPI snapshot,
@@ -22,8 +22,10 @@ account/billing service. No dual paths, fallback, or unit tests.
 
 Canonical acceptance is **local** (`AcceptEntry`). Relays store, serve, and
 apply a **spam/cost gate** from publisher-signed grant metadata. That gate
-is **not** AcceptEntry: the relay does **not** decrypt payloads, check
-the order value or `seen_heads`, or run full merge. Nodes still verify everything
+is **not** AcceptEntry: the relay does **not** decrypt payloads, check the
+causal floor or `seen_heads`, or run full merge (it only rejects member
+`data` entries whose `lamport` is too far in the future; see "Order value").
+Nodes still verify everything
 locally, so the trust model is unchanged — a relay that lets junk through,
 or wrongly refuses, **cannot** make honest nodes disagree. It can only
 withhold, which is the same as data loss, already handled by failover
@@ -81,8 +83,14 @@ cites in `seen_heads`, and below `4102444800000` (2100-01-01 in milliseconds).
 Nothing else ties the value to the entries before it. An author signs the
 larger of its clock and one more than the highest value it has seen, so a
 write made after another is always above it. Records resolve by
-`(lamport, node_key, device_id)`: the higher position wins. The relay checks
-none of this.
+`(lamport, node_key, device_id)`: the higher position wins.
+
+**Relay future-time guard (member entries).** Relays do not run causal
+`AcceptEntry` checks, but as a spam/clock-skew guard on `log.append`, a relay
+rejects any **member** (non-owner) `data` entry whose
+`lamport > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes =
+`300_000` ms) with **400** `invalid_request`, field `entries.lamport`. Publisher
+(owner) entries are not subject to this wall-clock ceiling.
 
 ## Surface
 
@@ -130,19 +138,14 @@ Bad, replayed, weak-key, out-of-skew, or missing signature headers → **401** `
 
 ### Relay-side access gating (from grant entries)
 
-A birth with `policy: "multi_writer"` adds member publication in relay revision
-1.5. The policy is covered by both birth signatures. Older births keep the
-publisher policy and their original signed bytes. The owning node probes the
-relay revision before minting a multi-writer database.
-
-In a multi-writer database, the publisher signs named `read` and `write`
-grants. Members with `write` append sealed direct record entries to their own
-device streams, citing an owner-signed grant in `seen_heads`. Readers discover
-the publisher's stream and all published member streams with `log.streams`.
-Past writers' entries remain part of the database after their grants expire.
-Nodes verify the cited grant and writer signature, and resolve the existing
-record positions. Snapshots and trim remain publisher-controlled. Blob cleanup
-fences the published streams of every writer, including members.
+Tom, 2026-12-03: direct versus proposal writes are decided by grants only
+(`write` = direct on the member's own stream, `submit` = proposal); no birth
+policy, no database kinds. Readers and the publisher discover every write-grant
+member's direct stream with `log.streams`. Members with `write` append sealed
+direct record entries to their own device streams, citing an owner-signed grant
+in `seen_heads`. Snapshots and trim remain publisher-controlled. Blob cleanup
+fences the published streams of every writer when any write grant exists,
+including members (by contiguous head only for member streams; see `blob.drop`).
 
 The relay keeps a **per-`database_id` grant index**, updated as it accepts
 publisher-signed `birth` / `grant` entries. The index is the union of the
@@ -155,14 +158,35 @@ the birth signature.
 **`log.append`.** Accepted only when the signing `node_key` is the
 publisher, **or** a publisher-signed grant in that database’s chain
 gives that key **`submit`** or **`write`** and is in force (its `until_ms`,
-if any, has not passed by the relay's clock). A member holding `submit` or
-`write` may append only `data` entries with `stream = proposal` to its own
-stream. Everything else, member direct entries, member bundles and the publisher
-kinds, is the publisher’s alone (403 `forbidden`). Only the owner's key signs
-entries that count; a member changes records through proposals that the owner's
-node accepts (see "No `lease` kind"). When the last such grant ends, new appends
-get **403** `forbidden`. Entries the relay already stored before the end
-**stay**; the relay does **not** retroactively delete them.
+if any, has not passed by the relay's clock). A member holding `submit` may
+append only `data` entries with `stream = proposal` to its own stream. A member
+holding `write` may append only `data` entries with `stream = direct` to its own
+stream. Member bundles and the publisher kinds remain the publisher’s alone
+(403 `forbidden`). When the last such grant ends, new appends get **403**
+`forbidden`. Entries the relay already stored before the end **stay**; the
+relay does **not** retroactively delete them.
+
+Any member (non-owner) `data` entry with
+`lamport > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes) is
+rejected with **400** `invalid_request`, field `entries.lamport`.
+
+When a new `data` entry names a record `file` whose `sha256` is not committed
+on the relay, `log.append` answers **404** `not_found`, field `entries.file`,
+and stores nothing from the batch. The relay MUST check whether each entry is
+already stored (duplicate) or at/below its stream's trimmed floor **before**
+rejecting with `entries.file`, so retrying an already-stored or already-trimmed
+file-carrying entry succeeds as `duplicate` without requiring re-upload of a
+dropped blob (which would leak an orphan blob). Whenever an append bridges a
+gap and makes previously stored beyond-gap entries contiguous, the relay MUST
+also revalidate that every joined pending `data` entry's `file.sha256` is still
+committed (answering 404 `entries.file` otherwise), because `blob.drop` does
+not fence beyond-gap member entries. A sender that receives 404 `entries.file`
+(for example after a concurrent `blob.drop`) re-uploads the missing file
+blob(s) for untrimmed entries and retries `log.append` once instead of backing
+off permanently; before skipping post-append blob repair for an entry already
+at or below its known relay head, the sender checks whether that entry was
+trimmed (`log.read` 410 `trimmed`) so untrimmed entries still repair swept
+blobs while trimmed entries never upload orphans.
 
 **`blob.put`.** Accepted for the publisher, or for a key with a **`write`**
 grant in force.
@@ -481,15 +505,17 @@ the entry is appended).
 
 ### No `lease` kind
 
-There is no `lease` entry and no member direct write (design
-`design-lastdb-cloud-definitive`, decision D9). An entry whose `kind` is `lease`
-does not decode as a `mutation_log::SignedEntry`, so a relay or a node that
-decodes entries refuses it (`log.append` answers 400 for the batch). A relay
-refuses a member's `data` entry with `stream = direct` and a member's `bundle`
-entry (403 `forbidden`). A node takes direct entries and bundles from the
-publisher only, and counts a member's change only once the publisher
-incorporates its proposal. (Note: `SignedEntry::Bundle` remains in
-`contracts/mutation_log` for wire-decoding compatibility, while current nodes
+There is no `lease` entry (design `design-lastdb-cloud-definitive`, decision D9).
+An entry whose `kind` is `lease` does not decode as a `mutation_log::SignedEntry`,
+so a relay or a node that decodes entries refuses it (`log.append` answers 400
+for the batch). Direct member writes follow publisher-signed `write` grants
+(revision 7): a member holding `write` publishes `data` entries with
+`stream = direct` on its own stream citing that grant, whereas a member holding
+only `submit` or `read` (or no grant) is refused `stream = direct` (403
+`forbidden`), and a member's `bundle` entry is always refused (403 `forbidden`).
+A `submit` member signs proposals (`stream = proposal`), which change records
+only once the publisher incorporates them. (Note: `SignedEntry::Bundle` remains
+in `contracts/mutation_log` for wire-decoding compatibility, while current nodes
 upload native `snapshot` entries and `relay_protocol` log segments rather than
 emitting `bundle` entries.)
 
@@ -583,31 +609,35 @@ length, and asks again after it appended the `snapshot` entry.
   that stored entry, checks its signature and kind, and refuses the call when a listed
   digest is the manifest that entry names (400 `invalid_request`, field `sha256`).
 - **`heads`** are the stream heads the node saw when it computed the list: every
-  stream of the publisher that `log.streams` listed, the snapshot stream not among
-  them (each `StreamPosition` may also carry an optional `writer_key` for a non-publisher
-  member stream, which is validated for form but is not a fencing condition). At most
-  `relay_protocol::MAX_DROP_HEADS` (32), each stream once, each at an entry (400 field
-  `heads` otherwise). The list is empty only when the publisher has no other stream. A
-  stream of the publisher that the call names neither as the snapshot stream nor in
-  `heads` is refused like a head that moved (409 `heads`, field `heads`). The same in a
-  shared database: members' streams are not part of the fence, and the relay asks no
-  writer whether it still needs a file. A file goes with the snapshot or log entry that
-  owns it; when a newer snapshot is accepted the covered entries go, and so do their
-  files unless the snapshot names them.
+  stream of the publisher that `log.streams` listed (the snapshot stream not among
+  them), plus — when any `write` grant exists in the database — every published member
+  stream (`writer_key` set). At most `relay_protocol::MAX_DROP_HEADS` (1024 on
+  revision 8+, `Feature::ExpandedDropHeads`; `relay_protocol::LEGACY_MAX_DROP_HEADS`
+  = 32 on relays announcing revision 7 or earlier), each
+  stream once, each at an entry (`writer_seq >= 1`, 400 field `heads` otherwise). The
+  list is empty only when no other fenced stream exists. When no `write` grant exists
+  (personal databases, or shared databases with only `read` / `submit` grants), only the
+  publisher's own streams are fenced: member proposal streams are neither read nor
+  fenced by reclaim, and a `StreamPosition` with `writer_key` set is validated for form
+  only. When any `write` grant exists (`GrantState::has_writer`),
+  `BlobDropRequest::fenced_for(&publisher, true)` fences both the publisher's streams
+  and the listed member streams.
 - **`sha256`**: 1 to 25 digests, each once (400 field `sha256` otherwise).
-- **One step.** The relay reads the head of the snapshot stream and of each listed
-  stream once. No head, another head than named, or an entry stored above the head
-  (an entry beyond a gap, which a reader of the stream cannot see and which may name a
-  file) answers **HTTP 409, code `heads`**, field `snapshot` for the snapshot stream
-  and `heads` for a listed one, and nothing is dropped. The same answer, with field
-  `heads`, goes to a call while the publisher has a stream in the database that the
-  call does not name: a device that sent its first entry after the caller listed the
-  streams. Then, in one atomic step:
-  every one of those streams is still as read (its head, and a count of the entries
-  stored beyond a gap, which changes when such an entry is stored), each blob record
-  that exists is deleted with its pending record, and the summed bytes are released
-  from the publisher's stored bytes once. A digest with no committed record is counted
-  as `absent`, is not an error, and its pending record is left alone.
+- **One step.** The relay reads the head of the snapshot stream and of each fenced
+  stream once. No head or another head than named answers **HTTP 409, code `heads`**,
+  field `snapshot` for the snapshot stream and `heads` for a listed one, and nothing is
+  dropped. For **publisher** streams, an entry stored above the head (an entry beyond a
+  gap, which a reader of the stream cannot see and which may name a file) or any unnamed
+  publisher stream (including a stream with `seq == 0` and only pending gapped entries)
+  also answers 409 `heads` (field `heads`). For **member** streams (when fenced), only
+  contiguous heads (`head_seq > 0`) are fenced: entries beyond a gap and `seq == 0`
+  member streams with only pending gapped entries are ignored so a single gapped member
+  stream cannot DoS blob reclaim with permanent 409 `heads` (an unnamed member stream
+  with `head_seq > 0` still answers 409 `heads`). Then, in one atomic step: every fenced
+  stream is still as read (its head, plus the beyond-gap count for publisher streams),
+  each blob record that exists is deleted with its pending record, and the summed bytes
+  are released from the publisher's stored bytes once. A digest with no committed record
+  is counted as `absent`, is not an error, and its pending record is left alone.
 - **After the step** the relay deletes the stored objects for good (every version; a
   hide marker is not a delete). An object that could not be deleted is logged; it is no
   longer charged.
@@ -709,12 +739,12 @@ platform set that number. Once brain text moved into ~44 KB entries, every full
 
 | HTTP | code | notes |
 |---|---|---|
-| 400 | `invalid_request` | arg paths; `grants.any.role` (any must be read); signatures |
+| 400 | `invalid_request` | arg paths; `grants.any.role` (any must be read); signatures; member `data` entry with `lamport > now_ms + MAX_MEMBER_FUTURE_SKEW_MS` (`entries.lamport`) |
 | 400 | `batch_too_large` | batch caps |
 | 401 | `unauthorized` | bad or missing request signature |
 | 403 | `forbidden` | no current grant for this `node_key` / role |
 | 403 | `payment_required` | ExeMem billing refuses the publisher (field `payment.subscription`) |
-| 404 | `not_found` | missing log/blob (incl. after `blob_delete`); `blob.put` commit of a blob not uploaded; `log.read` of a segment whose blob is gone (`segment.sha256`); `log.trim` names no stored snapshot entry |
+| 404 | `not_found` | missing log/blob (incl. after `blob_delete`); `blob.put` commit of a blob not uploaded; `log.append` of a new `data` entry naming an uncommitted file blob (`entries.file`); `log.read` of a segment whose blob is gone (`segment.sha256`); `log.trim` names no stored snapshot entry |
 | 409 | `conflict` | a segment or entry out of order (`segment.first_seq`, `entries.writer_seq`); `blob.put` commit that differs from the stored blob |
 | 409 | `heads` | `blob.drop`: a stream is not as the caller named it, or the caller did not name it (field `snapshot` or `heads`); nothing was dropped, compute the list again |
 | 410 | `trimmed` | `log.read` starts at an entry that `log.trim` dropped |
@@ -784,12 +814,13 @@ made required, a changed type or a removed route is a breaking change and needs 
   - `contracts/relay_protocol` defines request signing and verification (`sign_request_headers`,
     `verify_request`), protocol caps (`MAX_BATCH`, `LIST_PAGE`, `PLATFORM_PAYLOAD_MAX_BYTES`,
     `BATCH_BYTES`, `CURSOR_MAX_LEN`, `MAX_SEGMENT_BYTES`, `MAX_DROP_HEADS`, `MAX_DROP_DIGESTS`,
-    `CHECKSUM_SHA256_HEADER`), canonical `error_fields`, request validators (`LogReadRequest::check`,
+    `MAX_MEMBER_FUTURE_SKEW_MS`, `CHECKSUM_SHA256_HEADER`), canonical `error_fields`, request validators (`LogReadRequest::check`,
     `LogStreamsRequest::check`, `LogTrimRequest::check`, `BlobPutRequest::check`,
     `BlobGetRequest::check`, `BlobListRequest::check`, `BlobDropRequest::check`,
     `SegmentAppend::check`), NDJSON segment framing (`encode_segment`, `decode_segment`),
     `SnapshotManifest`, presigned URL/header validation (`presigned`), and cleanup rules
-    (`trim_permits`, `trim_stop`, `trim_keeps_birth`, `BlobDropRequest::fenced`).
+    (`trim_permits`, `trim_stop`, `trim_keeps_birth`, `BlobDropRequest::fenced`,
+    `BlobDropRequest::fenced_for`).
   - A relay keeps only what depends on its store: how it reads a stream, writes a floor, batches
     deletes and releases bytes.
 

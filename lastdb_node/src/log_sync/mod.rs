@@ -35,13 +35,11 @@ mod device {
 }
 mod incorporate;
 mod incorporate_publish;
-mod multi_writer;
 mod personal;
 mod proposal;
 mod publish_state;
 mod record_files;
 mod relay;
-pub(crate) use multi_writer::require_relay as require_multi_writer_relay;
 mod send;
 mod spawn;
 mod stream_reader;
@@ -89,19 +87,22 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
         Err(errors.join("; "))
     }
 }
+
 /// The startup step of every database: one that is behind what the relay kept takes the
 /// newest snapshot and keeps its own stream (`personal::catch_up`). The daemon calls it after
-/// the host boots and before it serves. Nothing runs without a relay.
+/// the host boots and before it serves. Any database still holding `Mark::Replacing` after
+/// this step — including on an offline start without a relay — is kept closed.
 pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
-    let Some(base) = relay_base_url(&host.home) else {
-        return;
-    };
-    match relay::RelayClient::for_host(host, &base) {
-        Ok(client) => personal::catch_up_at_start(host, &client).await,
-        Err(error) => {
-            tracing::warn!(target: "lastdbd::log_sync", %error, "the catch-up at start has no relay client");
+    let mut failures = std::collections::HashMap::new();
+    if let Some(base) = relay_base_url(&host.home) {
+        match relay::RelayClient::for_host(host, &base) {
+            Ok(client) => failures = personal::catch_up_at_start(host, &client).await,
+            Err(error) => {
+                tracing::warn!(target: "lastdbd::log_sync", %error, "the catch-up at start has no relay client");
+            }
         }
     }
+    personal::settle_replacing_at_start(host, &failures).await;
 }
 pub use spawn::spawn;
 pub(crate) use waiting::{open_waiting, Waited};

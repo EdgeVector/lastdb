@@ -85,7 +85,7 @@ pub(super) fn publisher_signing_key(
     }
 }
 
-fn has_explicit_api_key(auth: &RegistryAuth<'_>) -> bool {
+pub(super) fn has_explicit_api_key(auth: &RegistryAuth<'_>) -> bool {
     auth.api_key.is_some_and(|k| !k.trim().is_empty())
         || std::env::var("EXEMEM_DEV_API_KEY").is_ok_and(|k| !k.trim().is_empty())
 }
@@ -128,7 +128,7 @@ pub(super) fn resolve_target(
     })
 }
 
-fn resolve_registry_url(
+pub(super) fn resolve_registry_url(
     auth: &RegistryAuth<'_>,
     target_env: Environment,
 ) -> Result<String, String> {
@@ -281,7 +281,7 @@ pub(super) async fn get_owned_app(
         .map_err(|e| format!("registry owner response did not match contract: {e}"))
 }
 
-async fn read_registry_json(
+pub(super) async fn read_registry_json(
     action: &str,
     resp: reqwest::Response,
     endpoint: &reqwest::Url,

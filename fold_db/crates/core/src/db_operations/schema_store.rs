@@ -4,69 +4,28 @@ use crate::schema::types::catalog_types::SchemaState;
 use crate::schema::types::{Schema, SchemaError};
 use crate::storage::disk_backup::accepted;
 use crate::storage::disk_pack::transaction;
-use crate::storage::format::metadata::{Metadata, ReplayTarget, DROP_SLOT};
+use crate::storage::format::metadata::{
+    Metadata, ReplayStamp, ReplayTarget, SchemaReplayFieldWinners, DROP_SLOT,
+};
 use crate::storage::format::read::ReadStore;
 use crate::storage::format::schemas::*;
 use lastdb_model::record_space::record_space_uuid;
 use serde::de::DeserializeOwned;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 mod replay;
+mod replay_merge;
+mod replay_prune;
 mod retention;
 mod retention_sweep;
+pub mod superset;
 
 pub(crate) use replay::{is_compatible_schema_update, SchemaDrop};
+pub(crate) use replay_merge::{merge_replay_schemas, replay_field_winners_for};
+pub(crate) use replay_prune::{prune_fenced_schema, resolve_fenced_merge};
 pub use retention_sweep::RetentionFloors;
-
-/// The one rule for an in-place update of an installed schema. The primary
-/// key stays (see `RecordKeys::check_update`). Fields can be added, not
-/// removed or retyped. The marks of fields are free to change: LastDB fills
-/// those keys.
-pub fn require_compatible_schema_update(
-    existing: &Schema,
-    next: &Schema,
-) -> Result<(), SchemaError> {
-    existing
-        .check_record_keys_update(next)
-        .map_err(|e| SchemaError::InvalidData(e.into()))?;
-    if existing.schema_type != next.schema_type {
-        return Err(SchemaError::InvalidData(
-            schema_types::record_keys::KEYS_IMMUTABLE.into(),
-        ));
-    }
-    if existing.file_required != next.file_required {
-        return Err(SchemaError::InvalidData(
-            "changing the file requirement needs a new schema identity".into(),
-        ));
-    }
-    let next_fields: HashSet<&str> = next.fields.iter().flatten().map(String::as_str).collect();
-    for field in existing.fields.iter().flatten() {
-        if !next_fields.contains(field.as_str()) {
-            return Err(SchemaError::InvalidData(format!(
-                "existing field '{field}' cannot be removed from schema '{}'; declare a new schema and copy explicitly",
-                existing.name
-            )));
-        }
-        if existing.get_field_type(field) != next.get_field_type(field) {
-            return Err(SchemaError::InvalidData(format!(
-                "existing field '{field}' cannot change type in schema '{}'; declare a new schema and copy explicitly",
-                existing.name
-            )));
-        }
-    }
-    for (field, existing_type) in &existing.field_types {
-        if (!next_fields.contains(field.as_str()) && !next.field_types.contains_key(field))
-            || next.get_field_type(field) != existing_type
-        {
-            return Err(SchemaError::InvalidData(format!(
-                "existing field '{field}' cannot be removed or change type in schema '{}'; declare a new schema and copy explicitly",
-                existing.name
-            )));
-        }
-    }
-    Ok(())
-}
+pub use superset::require_compatible_schema_update;
 
 #[derive(Clone)]
 pub struct SchemaStore {
@@ -291,13 +250,25 @@ impl SchemaStore {
         let stamp = self
             .metadata
             .local_replay_stamp(&self.writer_id, seq, stamp_order)?;
-        let fences_prior = if definition.is_none() {
-            true
-        } else if was_absent {
-            self.metadata.replay_drop_winner(schema).await?.is_some()
+        let prior_drop = if was_absent && definition.is_some() {
+            self.metadata.replay_drop_winner(schema).await?
         } else {
-            false
+            None
         };
+        let fences_prior = definition.is_none() || prior_drop.is_some();
+        self.stage_local_field_winners(schema, definition, was_absent, &stamp)
+            .await?;
+        if definition.is_none() {
+            self.metadata
+                .accept_replay_schema_fence(schema, &stamp)
+                .await?;
+        } else if let Some(prev_drop) = &prior_drop {
+            if self.metadata.replay_schema_fence(schema).await?.is_none() {
+                self.metadata
+                    .accept_replay_schema_fence(schema, prev_drop)
+                    .await?;
+            }
+        }
         let target = ReplayTarget::Schema(schema);
         let mut rows = vec![(target, None, &stamp)];
         if fences_prior {
@@ -308,6 +279,33 @@ impl SchemaStore {
             self.metadata.stage_local_replay_head(head).await?;
         }
         Ok(())
+    }
+
+    async fn stage_local_field_winners(
+        &self,
+        schema: &str,
+        definition: Option<&Schema>,
+        was_absent: bool,
+        stamp: &ReplayStamp,
+    ) -> Result<(), SchemaError> {
+        let Some(definition) = definition else {
+            return self.metadata.clear_schema_field_winners(schema).await;
+        };
+        let next = if was_absent {
+            SchemaReplayFieldWinners::from_schema(definition, stamp)
+        } else {
+            let stored_winner = self
+                .metadata
+                .replay_winner(ReplayTarget::Schema(schema))
+                .await?;
+            self.metadata
+                .replay_schema_field_winners(schema)
+                .await?
+                .advance_local(definition, stored_winner.as_ref(), stamp)
+        };
+        self.metadata
+            .stage_replay_schema_field_winners(schema, &next)
+            .await
     }
 }
 

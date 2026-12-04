@@ -115,7 +115,7 @@ pub(super) fn inline_put(file: &InlineFile) -> StorageResult<InlineSection<'_>> 
             "accepted inline file does not match its marker".into(),
         ));
     }
-    file.bytes().map_err(|_| {
+    lastdb_model::record_value::inline_file_bytes(file).map_err(|_| {
         StorageError::InvalidOperation("accepted inline file does not match its marker".into())
     })?;
     Ok(InlineSection {
