@@ -206,4 +206,33 @@ impl SchemaStore {
         })
         .await
     }
+
+    /// Replace an installed schema inside an active replay transaction after
+    /// pruning fields, marks, or metadata whose provenance sits at or below a
+    /// rising schema fence.
+    pub(crate) async fn replace_reconciled_schema(
+        &self,
+        schema_name: &str,
+        schema: &Schema,
+    ) -> Result<(), SchemaError> {
+        if !crate::storage::disk_backup::accepted::is_replaying(&self.runtime) {
+            return Err(SchemaError::InvalidData(
+                "schema fence reconciliation requires a replay transaction".into(),
+            ));
+        }
+        transaction::scope(
+            Arc::clone(&self.runtime),
+            Box::pin(async move {
+                schema
+                    .validate_definition()
+                    .map_err(SchemaError::InvalidData)?;
+                if self.get_schema_state(schema_name).await? == Some(SchemaState::Blocked) {
+                    return Err(SchemaError::Blocked("schema removal is in progress".into()));
+                }
+                let input = schema_input(schema_name, schema)?;
+                self.format.put_schema(input).await
+            }),
+        )
+        .await
+    }
 }

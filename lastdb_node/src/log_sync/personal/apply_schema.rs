@@ -275,6 +275,7 @@ async fn commit_put(
             }
             manager.accept_replay_schema_fence(name, &loser).await?;
             manager.accept_replay_drop_schema(name, &winner).await?;
+            reconcile_fenced_fields(ctx, name).await?;
             Ok(())
         }
         SchemaPlan::Load {
@@ -331,6 +332,7 @@ async fn drop_schema(
                 manager.accept_replay_schema_fence(name, &stamp).await?;
                 manager.accept_replay_drop_schema(name, &stamp).await?;
                 manager.accept_replay_schema(name, &stamp).await?;
+                reconcile_fenced_fields(ctx, name).await?;
                 Ok(())
             })
             .await
@@ -342,6 +344,30 @@ async fn drop_schema(
             &error,
         )
     })
+}
+
+async fn reconcile_fenced_fields(ctx: &Ctx<'_>, name: &str) -> Result<(), SchemaError> {
+    let Some(stored) = ctx.store.schema_manager().resolve_schema(name).await? else {
+        return Ok(());
+    };
+    let manager = ctx.store.mutation_manager();
+    let Some(fence) = manager.replay_schema_fence(name).await? else {
+        return Ok(());
+    };
+    let held = manager.replay_schema_winner(name).await?;
+    let stored_fields = manager.replay_schema_field_winners(name).await?;
+    let Some((pruned, next_winners)) =
+        SchemaCore::prune_fenced_update(&stored, held.as_ref(), &stored_fields, &fence)?
+    else {
+        return Ok(());
+    };
+    ctx.store
+        .schema_manager()
+        .replace_reconciled_schema(pruned)
+        .await?;
+    manager
+        .stage_replay_schema_field_winners(name, &next_winners)
+        .await
 }
 
 fn zero_fence_stamp() -> ReplayStamp {
