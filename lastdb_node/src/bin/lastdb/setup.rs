@@ -52,6 +52,11 @@ fn setup_app(
     }
     managed::verify(&root, Some(home), &receipt)?;
     key_reads::check(&root, home, &receipt)?;
+    crate::origin_app::record_first_installed(
+        home,
+        &[id.to_owned()],
+        std::slice::from_ref(&receipt),
+    );
     Ok(json!({"id":id, "state":"ready", "revision":receipt.sha, "channel":receipt.channel}))
 }
 

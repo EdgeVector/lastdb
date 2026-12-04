@@ -4,6 +4,28 @@ use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Args, Debug)]
+pub(crate) struct AppEarningsArgs {
+    #[command(subcommand)]
+    pub action: Option<AppEarningsAction>,
+    /// Machine-readable output.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum AppEarningsAction {
+    /// Apply cleared developer earnings as a billing credit toward this home's ExeMem subscription.
+    Credit {
+        /// Exact amount in USD cents (>= 100). Defaults to all available cleared cents.
+        #[arg(long, value_name = "CENTS")]
+        amount_cents: Option<u64>,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
 pub(crate) struct PublishArgs {
     #[arg(long)]
     pub manifest: PathBuf,
@@ -293,6 +315,8 @@ pub(crate) enum AppCommand {
     Recommend(AppRecommendArgs),
     /// Print the verified signed registry ranking for a channel.
     Rank(AppRankArgs),
+    /// Inspect Origin App developer earnings or apply cleared balances as ExeMem billing credits.
+    Earnings(AppEarningsArgs),
     /// Scaffold a minimal LastDB app checkout.
     New(AppNewArgs),
 }
