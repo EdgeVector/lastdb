@@ -5,28 +5,24 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import timedelta
-
 from node_list_read import node_index, pinned_keys, read_verified
-from node_list_rules import TARGETS, now_utc, parse_time
+from node_list_rules import TARGETS, desired_rollout_percent, now_utc
 
 
 def needs_advance(env: str) -> bool:
     """Return true only when a verified active stable entry can advance."""
     keys = pinned_keys(env)
-    found = read_verified(node_index(env), "stable", TARGETS[0], keys)
-    if found is None:
-        return False
-    doc = found[0]
     moment = now_utc()
-    for entry in doc["releases"]:
-        percent = entry["rollout"]["percent"]
-        if entry["status"] != "active" or percent >= 100:
+    for target in TARGETS:
+        found = read_verified(
+            node_index(env), "stable", target, keys, missing_statuses=(404,)
+        )
+        if found is None:
             continue
-        age = moment - parse_time(entry["rollout"]["started_at"])
-        wanted = 100 if age >= timedelta(hours=48) else 50 if age >= timedelta(hours=24) else percent
-        if wanted > percent:
-            return True
+        for entry in found[0]["releases"]:
+            percent = entry["rollout"]["percent"]
+            if desired_rollout_percent(entry, moment) > percent:
+                return True
     return False
 
 
