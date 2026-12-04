@@ -223,4 +223,3 @@ def choose_source(source):
     if failure is not None:
         raise RuntimeError(f"{failure} Newest main commit with every gate passed: {green or 'none within 12 commits'}.")
     return states
-
