@@ -154,14 +154,8 @@ impl RelayClient {
             };
             let status = resp.status();
             self.note_answer(status.is_success(), resp.headers());
-            let text = match read_bounded_text(
-                resp,
-                path,
-                retried + 1,
-                raw.len(),
-                status.as_u16(),
-            )
-            .await
+            let text = match read_bounded_text(resp, path, retried + 1, raw.len(), status.as_u16())
+                .await
             {
                 Ok(text) => text,
                 Err(RelayBodyReadError::TooLarge(message))
