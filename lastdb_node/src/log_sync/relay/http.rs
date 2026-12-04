@@ -158,8 +158,7 @@ impl RelayClient {
                 .await
             {
                 Ok(text) => text,
-                Err(RelayBodyReadError::TooLarge(message))
-                | Err(RelayBodyReadError::Invalid(message)) => {
+                Err(RelayBodyReadError::TooLarge(message) | RelayBodyReadError::Invalid(message)) => {
                     return Err(CallError::text(message));
                 }
                 Err(RelayBodyReadError::Transport(e))
@@ -284,17 +283,14 @@ async fn read_bounded_text(
         buf.extend_from_slice(&chunk);
     }
     let bytes = buf.len();
-    match String::from_utf8(buf) {
-        Ok(text) => {
-            record_attempt(path, attempt, Some(status), request_body_bytes, bytes);
-            Ok(text)
-        }
-        Err(_) => {
-            record_attempt(path, attempt, Some(status), request_body_bytes, bytes);
-            Err(RelayBodyReadError::Invalid(
-                "relay response is not UTF-8".into(),
-            ))
-        }
+    if let Ok(text) = String::from_utf8(buf) {
+        record_attempt(path, attempt, Some(status), request_body_bytes, bytes);
+        Ok(text)
+    } else {
+        record_attempt(path, attempt, Some(status), request_body_bytes, bytes);
+        Err(RelayBodyReadError::Invalid(
+            "relay response is not UTF-8".into(),
+        ))
     }
 }
 
