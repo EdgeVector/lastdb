@@ -22,21 +22,23 @@
 //! streams are listed again, a bounded number of times, so a grant read in one
 //! pass names the member streams of the next.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::log_sync::stream_reader::StreamReader;
 
 use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use mutation_log::{DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind};
 
-use super::body::{self, Change, RecordFile};
+use super::body::{self, Change};
 use super::verify::{self, Verdict};
-use super::{apply, cited, files, incoming_kinds, member_streams, Ctx};
+use super::{apply, cited, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
 
+mod file;
 mod merge;
 mod own;
+use file::invalid_file_reason;
 pub(super) use own::{apply_spooled, reads_behind};
 
 /// What one run applied.
@@ -172,7 +174,17 @@ pub(super) async fn receive(
     Ok((streams.unwrap_or_default(), Ok(total)))
 }
 
-/// Verify and apply one entry. `false` when it waits for an entry it cites.
+/// Outcome of opening and applying a direct data entry.
+enum DataStep {
+    Applied,
+    /// The stream was frozen or deferred until the next turn.
+    Stopped,
+    /// The entry waits on state not held yet (such as an owner schema); stop this
+    /// cursor and allow another listing pass in this turn.
+    Wait,
+}
+
+/// Verify and apply one entry. `false` when it waits for an entry or schema not held yet.
 async fn apply_entry(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -193,8 +205,10 @@ async fn apply_entry(
     let rows = incoming_kinds::rows(ctx, entry, &hash, &cites)?;
     match entry {
         SignedEntry::Data { body: data, .. } if data.stream == StreamKind::Direct => {
-            if !apply_data(ctx, client, cursor, (header, data), &next, &rows).await? {
-                return Ok(true);
+            match apply_data(ctx, client, cursor, (header, data), &next, &rows).await? {
+                DataStep::Applied => {}
+                DataStep::Stopped => return Ok(true),
+                DataStep::Wait => return Ok(false),
             }
         }
         _ => apply::at_head(ctx, &cursor.name, &next, header, &rows).await?,
@@ -206,7 +220,7 @@ async fn apply_entry(
     Ok(true)
 }
 
-/// Open and apply a direct data entry. `false` when it froze the stream.
+/// Open and apply a direct data entry.
 async fn apply_data(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -214,29 +228,31 @@ async fn apply_data(
     (header, data): (&EntryHeader, &DataBody),
     next: &ReplayStreamHead,
     rows: &[LogRow],
-) -> Result<bool, String> {
+) -> Result<DataStep, String> {
     let Some(plain) = ctx.sealer.open(header, &data.payload) else {
         return freeze(ctx, cursor, "a payload does not open")
             .await
-            .map(|()| false);
+            .map(|()| DataStep::Stopped);
     };
     let Ok(accepted) = body::parse(&plain) else {
         return freeze(ctx, cursor, "a payload is not an accepted write")
             .await
-            .map(|()| false);
+            .map(|()| DataStep::Stopped);
     };
     let Ok(mut change) = body::classify(&accepted) else {
         return freeze(ctx, cursor, "a payload is not a valid change")
             .await
-            .map(|()| false);
+            .map(|()| DataStep::Stopped);
     };
     if header.node_key != ctx.owner_key() && !matches!(&change, Change::Record(_)) {
         return freeze(ctx, cursor, "a member may publish only record changes")
             .await
-            .map(|()| false);
+            .map(|()| DataStep::Stopped);
     }
     if let Some(reason) = invalid_file_reason(data, &change) {
-        return freeze(ctx, cursor, reason).await.map(|()| false);
+        return freeze(ctx, cursor, reason)
+            .await
+            .map(|()| DataStep::Stopped);
     }
     // An owner write that accepts a proposal names the proposer as the writer of
     // the record, as it does in the store of the owner device that signed it.
@@ -249,9 +265,26 @@ async fn apply_data(
     }
     if apply::superseded(ctx, header, &change).await? {
         apply::at_head(ctx, &cursor.name, next, header, rows).await?;
-        return Ok(true);
+        return Ok(DataStep::Applied);
     }
-    let blob = fetch_file(ctx, client, data, &change, cursor.spooled.as_deref()).await?;
+    let blob = match file::fetch(ctx, client, cursor, header, data, &change).await? {
+        file::FetchedFile::Ready(blob) => blob,
+        file::FetchedFile::InvalidEntry(reason) => {
+            return freeze(ctx, cursor, reason)
+                .await
+                .map(|()| DataStep::Stopped);
+        }
+        file::FetchedFile::MissingBlob => {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                stream = %cursor.name,
+                seq = header.writer_seq,
+                "deferring member stream whose record file is not yet available on the relay"
+            );
+            cursor.reader.stop();
+            return Ok(DataStep::Stopped);
+        }
+    };
     let outcome = apply::remote(
         ctx,
         &cursor.name,
@@ -265,10 +298,21 @@ async fn apply_data(
     if let Some(path) = &blob {
         let _ = disk::remove_private(path);
     }
-    if let apply::ApplyOutcome::InvalidEntry(reason) = outcome? {
-        return freeze(ctx, cursor, reason).await.map(|()| false);
+    match outcome? {
+        apply::ApplyOutcome::Applied => Ok(DataStep::Applied),
+        apply::ApplyOutcome::InvalidEntry(reason) => freeze(ctx, cursor, reason)
+            .await
+            .map(|()| DataStep::Stopped),
+        apply::ApplyOutcome::MissingSchema => {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                stream = %cursor.name,
+                seq = header.writer_seq,
+                "deferring member stream whose schema is not yet present locally"
+            );
+            Ok(DataStep::Wait)
+        }
     }
-    Ok(true)
 }
 
 /// Remove any temporary or leftover incoming blob files from an interrupted turn.
@@ -287,67 +331,6 @@ fn clear_orphaned_incoming(ctx: &Ctx<'_>) {
             let _ = disk::remove_private(&entry.path());
         }
     }
-}
-
-fn invalid_file_reason(data: &DataBody, change: &Change) -> Option<&'static str> {
-    let Change::Record(record) = change else {
-        return None;
-    };
-    let RecordFile::Put(marker) = &record.file else {
-        return None;
-    };
-    if data.file.is_none() {
-        return Some("a record sets a file that its entry does not name");
-    }
-    if marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES {
-        return Some("a record file exceeds the 32 MiB store value limit");
-    }
-    None
-}
-
-/// Fetch the sealed blob of the file a record write sets, into a file.
-async fn fetch_file(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    data: &DataBody,
-    change: &Change,
-    spooled: Option<&Path>,
-) -> Result<Option<PathBuf>, String> {
-    let Change::Record(record) = change else {
-        return Ok(None);
-    };
-    let RecordFile::Put(marker) = &record.file else {
-        return Ok(None);
-    };
-    let file = data
-        .file
-        .as_ref()
-        .ok_or("a record sets a file that its entry does not name")?;
-    let sha256 = file.sha256.to_hex();
-    let dest = ctx
-        .host
-        .home
-        .join(disk_format::layout::LOG_SYNC_DIR)
-        .join(&ctx.database_id)
-        .join(disk_format::layout::LOG_SYNC_INCOMING_DIR)
-        .join(&sha256);
-    if let Some(held) = spooled {
-        // The spool keeps its file for the sender. The apply takes a copy, which it removes.
-        let sealed = std::fs::read(held)
-            .map_err(|error| format!("cannot read the file of a spool entry: {error}"))?;
-        disk::write_private(&dest, &sealed)
-            .map_err(|error| format!("cannot copy the file of a spool entry: {error}"))?;
-        return Ok(Some(dest));
-    }
-    client
-        .blob_get(
-            &ctx.database_id,
-            &sha256,
-            marker.size_bytes + files::ENVELOPE_OVERHEAD,
-            &dest,
-        )
-        .await?;
-    Ok(Some(dest))
 }
 
 /// Mark a stream that carried an entry that is not valid. It is never read again.

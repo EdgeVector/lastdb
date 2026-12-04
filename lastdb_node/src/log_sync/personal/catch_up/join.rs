@@ -129,10 +129,15 @@ pub(in crate::log_sync) async fn prepare(
     })
 }
 
-/// The join did not go on after [`prepare`]: remove the installed files and the mark, so a
-/// later join starts from nothing.
+/// The join did not go on after [`prepare`] or adoption: remove the staged and moved-in
+/// files so a later join starts from nothing. Keep the mark if the unadopted store folder
+/// could not be removed so a restart still fails closed.
 pub(in crate::log_sync) fn abandon(host: &Host, database_id: &str, store: &Path) {
     let _ = manifest::remove_tree(&crate::snapshot_move::staging_of(store));
-    let _ = std::fs::remove_file(file_of(&host.home, database_id, MARK));
-    host.cloud_sync.record_catch_up(database_id, None);
+    let removed = manifest::remove_tree(store);
+    let gone = removed.is_ok() && matches!(store.join(NODE_MARKER).try_exists(), Ok(false));
+    if gone {
+        let _ = std::fs::remove_file(file_of(&host.home, database_id, MARK));
+        host.cloud_sync.record_catch_up(database_id, None);
+    }
 }

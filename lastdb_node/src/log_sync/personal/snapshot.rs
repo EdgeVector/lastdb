@@ -45,8 +45,8 @@
 //! key, value or schema name.
 //!
 //! When a snapshot is taken: on request (`lastdb backup snapshot`), and
-//! automatically once [`AUTO_SNAPSHOT_ENTRIES`] entries have been signed on this
-//! device's stream since the last snapshot it took.
+//! automatically once [`AUTO_SNAPSHOT_ENTRIES`] entries have been applied
+//! across all streams of this database since the last snapshot it took.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -71,8 +71,8 @@ use crate::host::cloud_sync::SnapshotState;
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
 
-/// A routine snapshot is taken once this many entries have been signed on this
-/// device's stream since its last snapshot. This is the one place the number is set.
+/// A routine snapshot is taken once this many entries have been applied across
+/// all streams of this database since its last snapshot. This is the one place the number is set.
 pub(super) const AUTO_SNAPSHOT_ENTRIES: u64 = 25_000;
 
 /// The files and positions of one frozen cut, and what the upload needs to finish and to
@@ -191,11 +191,12 @@ fn failed(ctx: &Ctx<'_>, request: Option<&str>, error: String) -> Result<(), Str
 }
 
 async fn auto_due(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool, String> {
-    let own = ctx.own_head().await?.map_or(0, |head| head.seq);
-    let last = load_last(&ctx.host.home, &ctx.database_id)?
-        .filter(|last| same_relay(ctx, client, last))
-        .map_or(0, |last| last.own_seq);
-    Ok(own.saturating_sub(last) >= AUTO_SNAPSHOT_ENTRIES)
+    let last =
+        load_last(&ctx.host.home, &ctx.database_id)?.filter(|last| same_relay(ctx, client, last));
+    let (through, own_seq) = last
+        .as_ref()
+        .map_or((&[][..], 0), |last| (last.through.as_slice(), last.own_seq));
+    Ok(super::snapshot_entry::entries_since(ctx, through, own_seq).await? >= AUTO_SNAPSHOT_ENTRIES)
 }
 
 fn same_relay(ctx: &Ctx<'_>, client: &RelayClient, last: &Last) -> bool {

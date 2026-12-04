@@ -39,6 +39,7 @@ pub(super) async fn adopt_and_apply(
         .map(|own| super::mark::own_stream(own, &file_of(home, id, KEPT)))
         .transpose()?;
     adopt(ctx, base, stream).await?;
+    cited::keep_birth(&ctx.store, &ctx.birth_entry).await?;
     tracing::info!(
         target: "lastdbd::log_sync",
         database = %id,

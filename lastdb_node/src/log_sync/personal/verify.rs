@@ -36,9 +36,10 @@ pub(super) enum Verdict {
 /// Check `entry`, which must be the entry after `head` on the stream of `device` (hex) of
 /// `writer`, against the entries it cites (`cited`, by hash, the birth among them).
 ///
-/// Only an entry with a valid signature on that stream at the expected sequence may freeze
-/// the stream (`Verdict::Refused`). An untrusted or faulty relay returning unverified bytes,
-/// another stream, or another sequence fails transiently with `Err`.
+/// Only an entry with a valid signature on an owner stream at the expected sequence may freeze
+/// an owner stream (`Verdict::Refused`). On a non-publisher member stream, relays do not verify
+/// `Data` signatures while authenticating appends to the member's own stream, so bad signatures,
+/// encode errors, or database mismatches freeze only that member stream instead of halting sync.
 pub(super) fn check(
     ctx: &Ctx<'_>,
     writer: &str,
@@ -48,6 +49,7 @@ pub(super) fn check(
     cited: &HashMap<EntryHash, AcceptedMeta>,
 ) -> Result<Verdict, String> {
     same_stream(ctx, writer, device, entry)?;
+    let member_stream = writer != ctx.publisher_hex;
     let lookup = |hash: &EntryHash| cited.get(hash);
     match evaluate(entry, &context(ctx, head, &lookup)) {
         AcceptOutcome::Accept {
@@ -63,7 +65,7 @@ pub(super) fn check(
         AcceptOutcome::Pending {
             reason: PendingReason::BundleBlob { .. },
         } => Ok(refused("a database takes no bundle entries")),
-        outcome => otherwise(outcome),
+        outcome => otherwise(outcome, member_stream),
     }
 }
 
@@ -126,7 +128,7 @@ fn context<'a>(
 }
 
 /// The verdict of an outcome that is not an accepted new entry.
-fn otherwise(outcome: AcceptOutcome) -> Result<Verdict, String> {
+fn otherwise(outcome: AcceptOutcome, member_stream: bool) -> Result<Verdict, String> {
     match outcome {
         AcceptOutcome::Accept { .. } => Err("an entry that follows the head is a duplicate".into()),
         // A relay page is contiguous from the head, so a missing predecessor
@@ -139,7 +141,7 @@ fn otherwise(outcome: AcceptOutcome) -> Result<Verdict, String> {
                 reason @ (RejectReason::Signature(_)
                 | RejectReason::Encode(_)
                 | RejectReason::DatabaseMismatch),
-        } => Err(format!(
+        } if !member_stream => Err(format!(
             "the relay returned an unverified entry: {reason:?}"
         )),
         AcceptOutcome::Reject { reason } => Ok(refused(&format!("{reason:?}"))),

@@ -262,3 +262,25 @@ pub(crate) fn owned(
     let hash = mutation_log::entry_hash(&entry).map_err(|e| e.to_string())?;
     Ok((entry, hash))
 }
+
+/// The signed-log row key holding a database's persisted signed birth entry.
+pub(crate) const BIRTH_ROW: &str = disk_format::kv::SIGNED_LOG_SHARE_BIRTH;
+
+/// Read the signed birth entry persisted inside an open store, if any.
+pub(crate) async fn persisted(
+    store: &fold_db::fold_db_core::FoldDB,
+) -> Result<Option<SignedEntry>, String> {
+    let Some(bytes) = store
+        .mutation_manager()
+        .signed_log_row(BIRTH_ROW)
+        .await
+        .map_err(|error| {
+            format!("the signed-log state of this database could not be read: {error}")
+        })?
+    else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| "the birth row of this database is not valid".into())
+}

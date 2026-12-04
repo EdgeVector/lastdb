@@ -79,12 +79,14 @@ impl MutationManager {
     }
 
     /// Give each mutation its author time. Every local write takes a
-    /// millisecond of its own, floored above `previous.order` when captured
-    /// and below `MAX_ORDERING_MS`, before staging the updated clock.
+    /// millisecond of its own, floored above `previous.order` (when captured)
+    /// and any existing replay winner (`existing_floor`) and below
+    /// `MAX_ORDERING_MS`, before staging the updated clock.
     pub(super) async fn prepare_mutation_author_clocks(
         &self,
         mutations: &mut [Mutation],
         previous: Option<&LocalEntry>,
+        existing_floor: Option<u64>,
         captured: bool,
         replaying: bool,
     ) -> Result<(), SchemaError> {
@@ -106,15 +108,26 @@ impl MutationManager {
                 }
             }
         } else {
-            if let Some(prev) = previous.filter(|_| captured) {
-                state.floor_above_order(prev.order).ok_or_else(exhausted)?;
+            let floor = previous
+                .filter(|_| captured)
+                .map(|prev| prev.order)
+                .into_iter()
+                .chain(existing_floor)
+                .max();
+            if let Some(order) = floor {
+                state.floor_above_order(order).ok_or_else(exhausted)?;
             }
             let (first, _) = state
                 .advance_local_batch_spaced(clock::unix_nanos(), mutations.len())
                 .ok_or_else(exhausted)?;
             for (m, step) in mutations.iter_mut().zip(0u64..) {
-                if captured || m.imported_written_at.is_none() {
-                    m.imported_written_at = Some(first + step * NANOS_PER_MILLI);
+                let reserved = first + step * NANOS_PER_MILLI;
+                let below_winner = existing_floor.is_some_and(|winner| {
+                    m.imported_written_at
+                        .is_some_and(|ts| ts / NANOS_PER_MILLI <= winner)
+                });
+                if captured || m.imported_written_at.is_none() || below_winner {
+                    m.imported_written_at = Some(reserved);
                 }
             }
         }

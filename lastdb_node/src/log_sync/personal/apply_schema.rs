@@ -206,7 +206,9 @@ async fn commit_put(
     reconciled_floor: Option<&ReplayStamp>,
 ) -> Result<(), SchemaError> {
     let manager = ctx.store.mutation_manager();
-    manager.observe_replay_time(stamp.ordering_ms).await?;
+    manager
+        .observe_replay_time(super::apply::observed_stamp_order(ctx, stamp))
+        .await?;
     let replaced_here = ctx
         .store
         .schema_manager()
@@ -260,7 +262,9 @@ async fn drop_schema(
             .await?;
         manager
             .write_replay_at_head(stream, next, async {
-                manager.observe_replay_time(stamp.ordering_ms).await?;
+                manager
+                    .observe_replay_time(super::apply::observed_stamp_order(ctx, &stamp))
+                    .await?;
                 manager.accept_replay_drop_schema(name, &stamp).await?;
                 manager.accept_replay_schema(name, &stamp).await?;
                 Ok(())

@@ -7,7 +7,7 @@ use std::sync::{Mutex, OnceLock};
 use fold_db::fold_db_core::FoldDB;
 use mutation_log::{DeviceHead, EntryHash, GrantBook, RelayUrl, SignedEntry};
 
-use super::{decode, failed, Mine, Stub, BIRTH, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE, RELAYS};
+use super::{decode, failed, Mine, Stub, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE, RELAYS};
 
 const MAX_CACHED_GRANT_BOOKS: usize = 64;
 static GRANT_BOOK_CACHE: OnceLock<Mutex<HashMap<u64, (u64, GrantBook)>>> = OnceLock::new();
@@ -18,17 +18,7 @@ fn grant_cache() -> &'static Mutex<HashMap<u64, (u64, GrantBook)>> {
 
 /// The signed birth this store holds, once it learned it.
 pub(in crate::log_sync) async fn birth(store: &FoldDB) -> Result<Option<SignedEntry>, String> {
-    let Some(bytes) = store
-        .mutation_manager()
-        .signed_log_row(BIRTH)
-        .await
-        .map_err(|error| failed(&error))?
-    else {
-        return Ok(None);
-    };
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| "the birth row of this database is not valid".into())
+    crate::database_birth::persisted(store).await
 }
 
 async fn grant_stubs(store: &FoldDB) -> Result<Vec<(EntryHash, Stub)>, String> {

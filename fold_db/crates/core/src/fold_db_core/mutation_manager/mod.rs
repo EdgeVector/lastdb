@@ -120,9 +120,15 @@ impl MutationManager {
                 } else {
                     None
                 };
+                let existing_floor = if replaying {
+                    None
+                } else {
+                    self.existing_winner_floor(&groups, &mutations).await?
+                };
                 self.prepare_mutation_author_clocks(
                     &mut mutations,
                     previous.as_ref(),
+                    existing_floor,
                     captured,
                     replaying,
                 )

@@ -52,6 +52,18 @@ pub(crate) async fn grant(
         request.grantee,
         user_hash,
         move |authored_at_ms, _| {
+            if let Some(until_ms) = request.until_ms {
+                let min_until = if request.role == Role::Read {
+                    authored_at_ms
+                } else {
+                    authored_at_ms.saturating_add(1)
+                };
+                if until_ms <= min_until {
+                    return Err(ChainError::Invalid(
+                        "until_ms must be after the database's current stream order",
+                    ));
+                }
+            }
             Ok(GrantBody {
                 grantee: request.grantee,
                 role: request.role,

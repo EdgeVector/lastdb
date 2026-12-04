@@ -68,7 +68,7 @@ mod mark;
 mod replace;
 pub(in crate::log_sync) use join::{abandon as abandon_join, prepare as prepare_join, Asked};
 use keep::keep;
-pub(super) use mark::{has_mark, replacing_birth};
+pub(super) use mark::{has_mark, is_replacing, replacing_birth};
 use mark::{now_ms, read_mark, show, write_mark, Mark};
 use replace::{adopt_and_apply, finish, hand_over};
 
@@ -197,12 +197,10 @@ pub(super) async fn start(
     // move did not begin, so the store is the old one. It is the truth, and the catch-up
     // starts again from it.
     let found = match read_mark(home, &id)? {
-        Some(Mark::Replacing { base, .. }) if base.is_none() || place.staging().exists() => {
-            Some(Mark::Behind {
-                cause: None,
-                at_ms: now_ms(),
-            })
-        }
+        Some(Mark::Replacing { .. }) if place.staging().exists() => Some(Mark::Behind {
+            cause: None,
+            at_ms: now_ms(),
+        }),
         found => found,
     };
     // A mark that an earlier run of the node left is in `/api/status` from here on.
@@ -216,6 +214,8 @@ pub(super) async fn start(
             done => return done,
         },
         // The open of the store moved the installed files in: the store holds the snapshot.
+        // Preserve `Mark::Replacing` on adoption failure so `own` (stream head + unsent spool)
+        // and the fail-closed restart guard stay intact until adoption succeeds.
         Some(Mark::Replacing {
             own,
             base: Some(base),
@@ -223,17 +223,18 @@ pub(super) async fn start(
         }) => {
             if let Err(error) = adopt_and_apply(&ctx, client, &base, own).await {
                 if matches!(read_mark(home, &id), Ok(Some(Mark::Replacing { .. }))) {
-                    let mark = Mark::Behind {
-                        cause: Some(error.clone()),
-                        at_ms: now_ms(),
-                    };
-                    let _ = write_mark(host, &id, &mark);
+                    mark::replacing_failed(host, &id, &error);
                 }
                 return Err(error);
             }
             return Ok(());
         }
-        Some(Mark::Replacing { .. } | Mark::Behind { .. }) => {}
+        Some(Mark::Replacing { base: None, .. }) => {
+            let error = "the catch-up mark lacks the installed snapshot metadata".to_owned();
+            mark::replacing_failed(host, &id, &error);
+            return Err(error);
+        }
+        Some(Mark::Behind { .. }) => {}
         None => {
             if !*ask {
                 return Ok(());

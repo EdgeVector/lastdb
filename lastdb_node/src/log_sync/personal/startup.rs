@@ -1,6 +1,7 @@
 //! The startup step of every database of the node: one that is behind what the relay kept
 //! catches up before the node serves (`catch_up`).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use mutation_log::SignedEntry;
@@ -25,9 +26,9 @@ async fn start(
     if !database.store.db_ops().native_runtime().captures_accepted() {
         return Ok(());
     }
-    let birth = match held_birth(host, database).await? {
+    let birth = match catch_up::replacing_birth(&host.home, &database.id)? {
         Some(birth) => Some(birth),
-        None => catch_up::replacing_birth(&host.home, &database.id)?,
+        None => held_birth(host, database).await?,
     };
     let Some(birth) = birth else {
         return Ok(());
@@ -121,8 +122,12 @@ async fn adopt_joined(
 /// behind is prepared in this one pass over the table, so one restart in place moves all of
 /// them in. The pass starts with the default database, so a relay that stops answering is
 /// asked about that one first.
-pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &RelayClient) {
+pub(in crate::log_sync) async fn catch_up_at_start(
+    host: &Arc<Host>,
+    client: &RelayClient,
+) -> HashMap<String, String> {
     let mut ask = true;
+    let mut failures = HashMap::new();
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
     for database in databases {
@@ -131,7 +136,47 @@ pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>, client: &Re
         }
         if let Err(error) = Box::pin(start(host, client, &database, &mut ask)).await {
             tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "a database did not catch up at start");
+            failures.insert(database.id.clone(), error);
         }
         catch_up::settle(host, &database.id);
+    }
+    failures
+}
+
+/// Fail closed on any database that still carries `Mark::Replacing` (or an unreadable mark)
+/// after startup catch-up, including offline restarts when no relay client ran. A database
+/// whose move was just scheduled by `hand_over` stays open for the immediate in-process
+/// reopen loop; every other unadopted snapshot is evicted and shut down before serving.
+pub(in crate::log_sync) async fn settle_replacing_at_start(
+    host: &Host,
+    failures: &HashMap<String, String>,
+) {
+    for database in host.databases.all() {
+        match catch_up::is_replacing(&host.home, &database.id) {
+            Ok(false) => {
+                host.databases.release(&database.id);
+            }
+            Ok(true) if crate::snapshot_move::is_moving(&database.folder) => {}
+            status => {
+                let mark_error = status.err();
+                let cause = failures
+                    .get(&database.id)
+                    .cloned()
+                    .or(mark_error)
+                    .unwrap_or_else(|| {
+                        "the installed snapshot of this database was not adopted at startup"
+                            .to_owned()
+                    });
+                tracing::warn!(
+                    target: "lastdbd::log_sync",
+                    id = %database.id,
+                    %cause,
+                    "keeping database closed until snapshot adoption completes"
+                );
+                if let Some(evicted) = host.databases.evict_held(&database.id, cause) {
+                    let _ = evicted.store.shutdown().await;
+                }
+            }
+        }
     }
 }

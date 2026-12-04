@@ -131,6 +131,7 @@ impl Host {
         let listed = databases::entries(home, &owned, sent);
         let databases = databases::Table::new(owned.default_id(), None);
         for (id, entry) in listed {
+            let replacing = crate::snapshot_move::has_replacing_mark(home, &id);
             let opened = match entry {
                 // This node did not learn the birth of the database yet: its store opens in
                 // the turn that learns it.
@@ -138,13 +139,23 @@ impl Host {
                     databases.wait(entry, databases::NOT_ASKED);
                     continue;
                 }
-                Ok(entry) => databases::open(home, &keypair, entry, signed_restore)
-                    .await
-                    .map_err(|error| error.at_start(home)),
+                Ok(entry) => {
+                    let moved_snapshot = replacing
+                        && (crate::snapshot_move::is_moving(&entry.folder)
+                            || !crate::snapshot_move::staging_of(&entry.folder).exists());
+                    databases::open(home, &keypair, entry, signed_restore || moved_snapshot)
+                        .await
+                        .map_err(|error| error.at_start(home))
+                }
                 Err(cause) => Err(cause),
             };
             match opened {
-                Ok(database) => databases.insert(database),
+                Ok(database) => {
+                    if replacing {
+                        databases.hold(&id);
+                    }
+                    databases.insert(database);
+                }
                 // Another process holds the store, so another node runs on this home.
                 Err(cause) if cause.contains(HELD_BY_ANOTHER) => return Err(cause),
                 Err(cause) => {
@@ -154,7 +165,7 @@ impl Host {
             }
         }
         let user_hash = user_hash_from_pubkey(&keypair.public_key_base64())?;
-        let captures = databases.default().is_ok_and(|database| {
+        let captures = databases.get(owned.default_id()).is_some_and(|database| {
             let runtime = database.store.db_ops().native_runtime();
             runtime.captures_accepted()
         });

@@ -149,6 +149,16 @@ pub(in crate::log_sync::personal) fn has_mark(
     Ok(read_mark(home, database_id)?.is_some())
 }
 
+pub(in crate::log_sync::personal) fn is_replacing(
+    home: &Path,
+    database_id: &str,
+) -> Result<bool, String> {
+    Ok(matches!(
+        read_mark(home, database_id)?,
+        Some(Mark::Replacing { .. })
+    ))
+}
+
 pub(in crate::log_sync::personal) fn replacing_birth(
     home: &Path,
     database_id: &str,
@@ -192,6 +202,18 @@ pub(super) fn show(host: &Host, database_id: &str, mark: &Mark) {
         own_through,
         cause,
         relay_reached: None,
+    };
+    host.cloud_sync.record_catch_up(database_id, Some(status));
+}
+
+/// Adoption of an installed snapshot failed while `Mark::Replacing` remains on disk.
+/// Record the cause in `/api/status` without overwriting the preserved mark.
+pub(super) fn replacing_failed(host: &Host, database_id: &str, error: &str) {
+    let status = CatchUpStatus {
+        phase: "replacing",
+        own_through: None,
+        cause: Some(error.to_owned()),
+        relay_reached: Some(!not_reached(error)),
     };
     host.cloud_sync.record_catch_up(database_id, Some(status));
 }
