@@ -155,11 +155,11 @@ pub(super) fn load_publish_key(
     Ok(None)
 }
 
-pub(super) fn publish_with_ci_key(
+pub(super) fn send_ci_publish(
     input: &PublishArgs,
     ci_key: &ParsedPublishKey,
     key_source: &str,
-) -> Result<(), String> {
+) -> Result<(Value, Option<String>), String> {
     let auth = RegistryAuth {
         env: input.env.as_deref(),
         api_key: input.api_key.as_deref(),
@@ -236,15 +236,7 @@ pub(super) fn publish_with_ci_key(
     } else {
         None
     };
-    print_pretty_json(&response);
-    if !input.json {
-        if let Some(line) = private_note {
-            println!("{line}");
-        }
-    }
-    (response["status"].as_str() == Some("listed"))
-        .then_some(())
-        .ok_or_else(|| "registry did not list the app".into())
+    Ok((response, private_note))
 }
 
 pub(super) fn run(home: &Path, action: PublishKeyCommand) -> Result<(), String> {

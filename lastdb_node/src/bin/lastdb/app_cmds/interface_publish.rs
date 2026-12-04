@@ -342,38 +342,37 @@ fn resolve_publish_versions(
 }
 
 pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), String> {
-    if input.prepare.is_none() {
-        if let Some((ci_key, source)) = publish_key::load_publish_key(input.publish_key.as_deref())?
-        {
-            return publish_key::publish_with_ci_key(input, &ci_key, source);
-        }
-    }
-    let mut payload = publish_payload(home, input)?;
     if let Some(path) = &input.prepare {
+        let payload = publish_payload(home, input)?;
         let pretty = serde_json::to_vec_pretty(&payload).unwrap_or_default();
         crate::write_new_private_file(path, &pretty, "prepared app declaration")?;
         println!("Validated unsigned app declaration; nothing published");
         return Ok(());
     }
-    let auth = RegistryAuth {
-        env: input.env.as_deref(),
-        api_key: input.api_key.as_deref(),
-        registry_url: input.registry_url.as_deref(),
-    };
-    let target = publish_credentials::resolve_target(home, &auth)?;
-    let key = publish_credentials::publisher_signing_key(home, input.key_file.as_deref())?;
-    let mut stmt = payload
-        .as_object()
-        .ok_or("invalid publish payload")?
-        .clone();
-    stmt.remove("description");
-    let sig = sign(
-        &key,
-        &canonicalize(&Value::Object(stmt)).map_err(|e| e.to_string())?,
-    );
-    payload["publisher_key"] = json!(BASE64.encode(key.verifying_key().as_bytes()));
-    payload["publisher_sig"] = json!(BASE64.encode(sig));
-    let (response, private_note) =
+    let (response, private_note) = if let Some((ci_key, source)) =
+        publish_key::load_publish_key(input.publish_key.as_deref())?
+    {
+        publish_key::send_ci_publish(input, &ci_key, source)?
+    } else {
+        let mut payload = publish_payload(home, input)?;
+        let auth = RegistryAuth {
+            env: input.env.as_deref(),
+            api_key: input.api_key.as_deref(),
+            registry_url: input.registry_url.as_deref(),
+        };
+        let target = publish_credentials::resolve_target(home, &auth)?;
+        let key = publish_credentials::publisher_signing_key(home, input.key_file.as_deref())?;
+        let mut stmt = payload
+            .as_object()
+            .ok_or("invalid publish payload")?
+            .clone();
+        stmt.remove("description");
+        let sig = sign(
+            &key,
+            &canonicalize(&Value::Object(stmt)).map_err(|e| e.to_string())?,
+        );
+        payload["publisher_key"] = json!(BASE64.encode(key.verifying_key().as_bytes()));
+        payload["publisher_sig"] = json!(BASE64.encode(sig));
         publish_credentials::with_registry_credential(home, &auth, &target, |api_key, source| {
             let mut resp = crate::block_on(
                 "app publish",
@@ -385,7 +384,8 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
                 None
             };
             Ok((resp, note))
-        })?;
+        })?
+    };
     print_pretty_json(&response);
     if !input.json {
         if let Some(line) = private_note {
