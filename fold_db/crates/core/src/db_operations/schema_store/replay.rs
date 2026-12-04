@@ -230,7 +230,8 @@ impl SchemaStore {
                     return Err(SchemaError::Blocked("schema removal is in progress".into()));
                 }
                 let input = schema_input(schema_name, schema)?;
-                self.format.put_schema(input).await
+                self.format.put_schema(input).await?;
+                Ok(())
             }),
         )
         .await
