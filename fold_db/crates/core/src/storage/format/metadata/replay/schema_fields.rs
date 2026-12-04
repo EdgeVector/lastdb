@@ -9,17 +9,21 @@
 
 use super::{read_err, Metadata, ReplayStamp, Res, WINNER_SLOT};
 use lastdb_model::hex::sha256_hex;
+use schema_types::field_keys::FieldKey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Originating winning `ReplayStamp` for each field (and `purpose_statement`)
-/// of an installed schema.
+/// of an installed schema, plus active marks temporarily deferred when more
+/// than `MAX_KEYS` higher-stamped marks are concurrently present.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaReplayFieldWinners {
     #[serde(default)]
     pub fields: BTreeMap<String, ReplayStamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<ReplayStamp>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deferred_keys: BTreeMap<String, FieldKey>,
 }
 
 impl SchemaReplayFieldWinners {
@@ -37,6 +41,7 @@ impl SchemaReplayFieldWinners {
                 .map(|field| (field.to_owned(), stamp.clone()))
                 .collect(),
             purpose: has_purpose.then(|| stamp.clone()),
+            deferred_keys: BTreeMap::new(),
         }
     }
 
@@ -79,6 +84,7 @@ impl SchemaReplayFieldWinners {
                 .is_none_or(|prev| stamp > prev)
             {
                 self.fields.insert(field.to_owned(), stamp.clone());
+                self.deferred_keys.remove(field);
             } else if !self.fields.contains_key(field) {
                 if let Some(prev) = stored_winner {
                     self.fields.insert(field.to_owned(), prev.clone());

@@ -158,12 +158,18 @@ impl ReplayMergeCtx<'_> {
                 next_fields.insert(field.to_owned(), stamp);
             }
             merge_replay_field_data(merged, schema_winner, winner, loser, field);
-            if active_key(winner, field).is_some() {
-                if let Some(mark) = winner.field_keys.get(field) {
-                    active_marks.push((field, mark));
-                }
+            let winning_mark = if inc_wins {
+                active_key(self.incoming, field).and_then(|_| self.incoming.field_keys.get(field))
+            } else {
+                active_key(self.stored, field)
+                    .and_then(|_| self.stored.field_keys.get(field))
+                    .or_else(|| self.stored_fields.deferred_keys.get(field))
+            };
+            if let Some(mark) = winning_mark {
+                active_marks.push((field, mark));
             }
         }
+        let mut deferred_keys = BTreeMap::new();
         if active_marks.len() > MAX_KEYS {
             active_marks.sort_by(|a, b| {
                 next_fields
@@ -171,7 +177,9 @@ impl ReplayMergeCtx<'_> {
                     .cmp(&next_fields.get(a.0))
                     .then_with(|| a.0.cmp(b.0))
             });
-            active_marks.truncate(MAX_KEYS);
+            for (field, mark) in active_marks.drain(MAX_KEYS..) {
+                deferred_keys.insert(field.to_owned(), mark.clone());
+            }
         }
         for (field, mark) in active_marks {
             merged.field_keys.insert(field.to_owned(), mark.clone());
@@ -180,6 +188,7 @@ impl ReplayMergeCtx<'_> {
         SchemaReplayFieldWinners {
             fields: next_fields,
             purpose,
+            deferred_keys,
         }
     }
 
