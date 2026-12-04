@@ -84,7 +84,6 @@ impl Solver<'_> {
         let Some((app, constraints)) = unsatisfied else {
             return Ok(selected);
         };
-        self.missing.insert(app.clone());
         let direct = if self.roots.contains(app) && !self.opts.flexible_roots {
             None
         } else {
@@ -93,6 +92,7 @@ impl Solver<'_> {
         if let Some(solution) = direct {
             return Ok(solution);
         }
+        self.missing.insert(app.clone());
         // A selected parent's own version may satisfy its incoming range while
         // contributing the incompatible outgoing range. Try upgrading non-root
         // parents first, then falling back flexible upgrade roots if needed.

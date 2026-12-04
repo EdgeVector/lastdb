@@ -14,6 +14,7 @@ use crate::app_registry_index::{self as registry, managed::ManagedReceipt, Resol
 #[path = "dependency_catalog.rs"]
 mod verify;
 
+use verify::is_private_receipt;
 pub(super) use verify::revalidate;
 
 pub(super) struct ResolveRequest<'a> {
@@ -52,46 +53,55 @@ pub(super) fn resolve(
         }
     }
     let default_channel = scope.channel.clone();
-    let opts = dependency_resolve::ResolveOptions {
-        channel: &default_channel,
-        root_channels: req.root_channels,
-        flexible_roots: req.flexible_roots,
-    };
     let mut searched = BTreeSet::new();
+    let mut allow_root_fallback = false;
     loop {
+        let opts = dependency_resolve::ResolveOptions {
+            channel: &default_channel,
+            root_channels: req.root_channels,
+            flexible_roots: req.flexible_roots && allow_root_fallback,
+        };
         let mut missing = BTreeSet::new();
-        match dependency_resolve::resolve(
+        let result = dependency_resolve::resolve(
             installed,
             scope.rows.clone(),
             req.requested,
             &opts,
             req.excluded,
             &mut missing,
-        ) {
+        );
+        let blocked: Vec<_> = missing.intersection(req.excluded).cloned().collect();
+        let mut attempted = false;
+        if result.is_err() || allow_root_fallback {
+            for app in missing.difference(req.excluded) {
+                if searched.insert(app.clone()) {
+                    attempted = true;
+                    scope.discover(
+                        app,
+                        installed.get(app),
+                        req.requested.contains(app),
+                        req.root_channels,
+                    )?;
+                }
+            }
+        }
+        if attempted {
+            continue;
+        }
+        match result {
             Ok(selected) => return Ok(selected),
             Err(error) => {
-                let mut attempted = false;
-                let blocked: Vec<_> = missing.intersection(req.excluded).cloned().collect();
-                for app in missing.difference(req.excluded) {
-                    if searched.insert(app.clone()) {
-                        attempted = true;
-                        scope.discover(
-                            app,
-                            installed.get(app),
-                            req.requested.contains(app),
-                            req.root_channels,
-                        )?;
-                    }
+                if req.flexible_roots && !allow_root_fallback {
+                    allow_root_fallback = true;
+                    continue;
                 }
-                if !attempted {
-                    if !blocked.is_empty() {
-                        return Err(format!(
-                            "{error}; app(s) excluded by --exclude-app: {}",
-                            blocked.join(", ")
-                        ));
-                    }
-                    return Err(scope.explain(error));
+                if !blocked.is_empty() {
+                    return Err(format!(
+                        "{error}; app(s) excluded by --exclude-app: {}",
+                        blocked.join(", ")
+                    ));
                 }
+                return Err(scope.explain(error));
             }
         }
     }
@@ -378,13 +388,4 @@ impl<'a> Scope<'a> {
             format!("{error}\n{}", details.join("\n"))
         }
     }
-}
-
-fn is_private_receipt(receipt: &ManagedReceipt) -> bool {
-    let idx = receipt.index.trim();
-    idx.starts_with("lastsecrets://")
-        || idx == "private"
-        || idx.starts_with("private:")
-        || lastdb_node::profile::endpoints::private_list_prefix_for(idx).is_some()
-        || receipt.listing.audience.as_deref() == Some("private")
 }

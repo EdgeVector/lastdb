@@ -112,3 +112,14 @@ pub(super) fn append_candidates(
     }
     Ok(())
 }
+
+pub(super) fn is_private_receipt(
+    receipt: &crate::app_registry_index::managed::ManagedReceipt,
+) -> bool {
+    let idx = receipt.index.trim();
+    idx.starts_with("lastsecrets://")
+        || idx == "private"
+        || idx.starts_with("private:")
+        || lastdb_node::profile::endpoints::private_list_prefix_for(idx).is_some()
+        || receipt.listing.audience.as_deref() == Some("private")
+}
