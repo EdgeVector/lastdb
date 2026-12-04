@@ -85,7 +85,7 @@ pub fn owner_api_document() -> Value {
             "title": "LastDB owner socket API",
             "version": API_VERSION.to_string(),
             "description": format!(
-                "{GENERATED_MARK} by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Tier 2 owner-only control and maintenance API served on `{OWNER_SOCKET_FILE_NAME}` (min_supported_api_version={MIN_SUPPORTED_API_VERSION}). The owner socket also serves all Tier 1 `/v1/*` routes defined in `contracts/snapshots/lastdb-app-api.openapi.json` without `X-LastDB-App` or the 8 MiB body cap. Changes to the owner surface are tracked against `API_VERSION` by `scripts/lints/api_surface.py`."
+                "{GENERATED_MARK} by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Tier 2 owner-only control and maintenance API served on `{OWNER_SOCKET_FILE_NAME}` (min_supported_api_version={MIN_SUPPORTED_API_VERSION}). The owner socket also serves all Tier 1 `/v1/*` routes defined in `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the 8 MiB body cap (optional `X-LastDB-App` header attribution is honored on `declare_schema`, `/api/apps/declare-schema`, and `/api/databases/{{database}}/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when `X-LastDB-App != app_id`). Changes to the owner surface are tracked against `API_VERSION` by `scripts/lints/api_surface.py`."
             )
         },
         "x-lastdb-tier": 2,

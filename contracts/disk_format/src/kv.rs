@@ -65,6 +65,8 @@ pub const RECORD_FILE_PREFIX: &str = "fb:";
 // --- `metadata` key prefixes & fixed keys ---
 
 pub const REPLAY_WINNER_PREFIX: &str = "signed-replay-winner:";
+/// Per-field schema replay provenance prefix (`signed-replay-winner:schema-fields:<sha256(schema)>`).
+pub const REPLAY_WINNER_SCHEMA_FIELDS_PREFIX: &str = "signed-replay-winner:schema-fields:";
 pub const REPLAY_FILE_WINNER_PREFIX: &str = "signed-replay-file-winner:";
 pub const REPLAY_INLINE_WINNER_PREFIX: &str = "signed-replay-inline-winner:";
 pub const REPLAY_DELETE_WINNER_PREFIX: &str = "signed-replay-delete-winner:";

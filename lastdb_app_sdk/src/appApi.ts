@@ -55,7 +55,10 @@ function appHeaders(
   ctx: ClientContext,
   extra?: Record<string, string>,
 ): Record<string, string> | undefined {
-  const app = process.env.LASTDB_APP || ctx.appId.trim();
+  const envApp = process.env.LASTDB_APP?.trim() ?? '';
+  const app = ctx.hasExplicitAppHeader
+    ? ''
+    : envApp || (ctx.isAppSocket ? ctx.appId.trim() : '');
   if (!app && !extra) return undefined;
   return app ? { ...(extra ?? {}), 'X-LastDB-App': app } : extra;
 }
@@ -336,7 +339,7 @@ export async function executeAppChanges(
   return parseChanges(body);
 }
 
-/** `POST /v1/x/databases`. Accepts 200 and 202. The body is the owner JSON. */
+/** `POST /v1/x/databases`. The body and reply are the owner JSON. */
 export async function executeAppDatabases<T extends Api.DatabasesRequest>(
   ctx: ClientContext,
   body: T,

@@ -73,7 +73,9 @@
 //! per app is the only place that needs `spawn_blocking`. Do not call the client from an async
 //! task directly: a call can wait up to the client's timeout and would hold a runtime thread.
 //!
-//! No call matches on message text: a failure is an [`Error`] variant with an [`ApiError::code`].
+//! Error classification uses [`Error`] variants and [`ApiError::code`] rather than message text
+//! (except [`Client::write_many`]'s narrow fallback when a submit-only database refuses a
+//! multi-mutation batch with 400 `invalid_request` asking for one mutation per proposal).
 //! The timeout of a client is [`Client::with_timeout`]: how long one socket read or write waits.
 
 mod api_version;

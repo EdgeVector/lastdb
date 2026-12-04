@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::limits::headers::{IDEMPOTENCY_KEY, RETRY_AFTER, X_LASTDB_CLIENT};
+use crate::limits::headers::{IDEMPOTENCY_KEY, RETRY_AFTER, X_LASTDB_APP, X_LASTDB_CLIENT};
 
 pub(super) fn owner_responses() -> Value {
     json!({
@@ -36,6 +36,16 @@ fn client_header_param() -> Value {
         "in": "header",
         "required": false,
         "description": "Optional client label reported by GET /api/ops.",
+        "schema": { "type": "string" }
+    })
+}
+
+fn app_header_param() -> Value {
+    json!({
+        "name": X_LASTDB_APP,
+        "in": "header",
+        "required": false,
+        "description": "Optional calling app attribution (e.g. set by `lastdb app install`). When present and different from `app_id`, cross-namespace `retention` and `field_keys` limits apply.",
         "schema": { "type": "string" }
     })
 }
@@ -267,7 +277,7 @@ fn add_store_routes(
     );
     paths.insert(
         format!("{prefix}/apps/declare-schema"),
-        json!({ "post": post_op(&format!("{id_prefix}AppsDeclareSchema"), "Declare an app-owned schema.", Some("AppDeclareSchemaRequest"), true, "AppDeclareSchemaReply", base_params.to_vec()) }),
+        json!({ "post": post_op(&format!("{id_prefix}AppsDeclareSchema"), "Declare an app-owned schema.", Some("AppDeclareSchemaRequest"), true, "AppDeclareSchemaReply", schema_params(vec![app_header_param()])) }),
     );
     paths.insert(
         format!("{prefix}/schemas/seed-system"),

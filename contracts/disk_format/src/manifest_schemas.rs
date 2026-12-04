@@ -66,6 +66,8 @@ struct DiskFormatSchemas {
     schema_retention_hash_partition_row: dto_store_replay::SchemaRetentionHashPartitionRow,
     share_mine_row: dto_store_replay::ShareMineRow,
     share_stub_row: dto_store_replay::ShareStubRow,
+    field_meta_stamps_row: dto_store_replay::FieldMetaStampsRow,
+    schema_replay_field_winners_row: dto_store_replay::SchemaReplayFieldWinnersRow,
 }
 
 /// Emit all normalized on-disk JSON schemas keyed by Rust type name.

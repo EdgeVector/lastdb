@@ -51,8 +51,13 @@ lastdb setup --app lastsecrets --non-interactive --json
 Selecting an app authorizes its signed listing's install steps. Each app declares
 its own requirements and checks. The result includes the selected app's exact
 revision. On failure the exit status is nonzero and `error.stage` and
-`error.detail` explain where setup stopped. If the app needs a dependency,
-install it and repeat the same command. A running database can be reused.
+`error.detail` explain where setup stopped. If the app requires installing or
+changing any transitive dependency, setup exits nonzero with
+`state: "needs_dependency_approval"`, the resolved `plan`, and an
+`accept_dependency_plan` hash; review the plan and repeat with
+`lastdb setup --app <id> --accept-dependency-plan <hash>` (pass
+`--exclude-app <app>` to refuse an app anywhere in the closure). A running
+database can be reused.
 
 ## Telemetry and crash reporting (opt-in)
 
@@ -268,15 +273,19 @@ an error before publication. Historical app-id arrays remain signed as written
 and require presence without a minimum version. Indexer opt-ins are declared
 separately with `indexers`; they do not become installation dependencies.
 
-`lastdb app install org --channel next` resolves and installs missing dependencies
-before Org. A compatible installed People stays in place. If People must change,
-the installer displays the exact versions and asks for approval. In an unattended
-command, it returns the plan and its hash; repeat with
-`--accept-dependency-plan <hash>` as well as any required `--accept-install`.
-`--accept-install` alone does not approve an upgrade of another installed app.
-Declining leaves the app set unchanged. Other installed apps' requirements are
-checked before an upgrade, rollback or removal. Implicit downgrades and channel
-or publisher changes are refused.
+`lastdb app install org --channel next` resolves transitive dependencies
+before Org. A compatible installed People stays in place. Whenever any
+transitive dependency must be newly installed or changed, the installer
+displays the exact versions and asks for approval. In an unattended command
+(including `lastdb setup --app <id>`), it returns
+`state: "needs_dependency_approval"` with the `plan` and its
+`accept_dependency_plan` hash; repeat with `--accept-dependency-plan <hash>` as
+well as any required `--accept-install`. `--accept-install` alone never approves
+installing or changing a dependency. Pass `--exclude-app <app>` (repeatable) to
+refuse an app anywhere in the selected dependency closure. Declining leaves the
+app set unchanged. Other installed apps' requirements are checked before an
+upgrade, rollback or removal. Implicit downgrades and channel or publisher
+changes are refused.
 
 Versioned publications use the signed `<channel>/api/<n>/releases.signed.json` catalogue
 with grammar version 2, under the existing public or private index. It includes

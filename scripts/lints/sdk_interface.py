@@ -20,7 +20,8 @@ The check fails when:
   * a row names a function that the SDK source does not define;
   * the SDK source names a `/v1/` path that the interface file does not have;
   * a `DatabasesRequest` member type is not exported by the TypeScript or Rust SDK;
-  * the SDKs differ in version (`package.json` and `lastdb_app_client/Cargo.toml`).
+  * the SDKs differ in version (`package.json` and `lastdb_app_client/Cargo.toml`),
+    or app scaffold pins differ from each other or run ahead of the workspace SDK version.
 
 A pull request that adds or removes a call therefore fails until each SDK table, and
 the function it names, change with it. Another SDK plugs in by adding one entry to
@@ -161,26 +162,69 @@ SCAFFOLD_VERSIONS = [
 ]
 
 
+SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+
+
+def _parse_semver(version):
+    match = SEMVER.match(version)
+    if match is None:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
 def version_errors():
-    """The SDKs and app scaffolds carry one version number."""
-    found = {}
+    """Workspace SDKs share one SemVer; app scaffolds share one pin <= the SDK version."""
+    sdk_versions = {}
     for sdk in SDKS:
         path, pattern = sdk["version"]
         match = re.search(pattern, (ROOT / path).read_text(), re.M)
         if match is None:
             raise SystemExit(f"sdk-interface: {path} has no version")
-        found[sdk["name"]] = match[1]
+        sdk_versions[sdk["name"]] = match[1]
+
+    scaffold_versions = {}
     for label, path, pattern in SCAFFOLD_VERSIONS:
         match = re.search(pattern, (ROOT / path).read_text(), re.M)
         if match is None:
             raise SystemExit(f"sdk-interface: {path} has no SDK version pin")
-        found[label] = match[1]
-    if len(set(found.values())) > 1:
-        return [
-            "SDK versions differ across packages and scaffolds: "
-            + ", ".join(f"{name} {version}" for name, version in found.items())
-        ]
-    return []
+        scaffold_versions[label] = match[1]
+
+    errors = []
+    parsed_sdks = {}
+    for name, version in sdk_versions.items():
+        parsed = _parse_semver(version)
+        if parsed is None:
+            errors.append(f"SDK {name} version {version!r} is not a SemVer MAJOR.MINOR.PATCH string")
+        else:
+            parsed_sdks[name] = parsed
+    parsed_scaffolds = {}
+    for label, version in scaffold_versions.items():
+        parsed = _parse_semver(version)
+        if parsed is None:
+            errors.append(
+                f"scaffold {label} SDK pin {version!r} is not a SemVer MAJOR.MINOR.PATCH string"
+            )
+        else:
+            parsed_scaffolds[label] = parsed
+
+    if len(set(sdk_versions.values())) > 1:
+        errors.append(
+            "SDK versions differ across packages: "
+            + ", ".join(f"{name} {version}" for name, version in sdk_versions.items())
+        )
+    if len(set(scaffold_versions.values())) > 1:
+        errors.append(
+            "SDK scaffold version pins differ: "
+            + ", ".join(f"{label} {version}" for label, version in scaffold_versions.items())
+        )
+    if not errors and parsed_sdks and parsed_scaffolds:
+        sdk_ver = next(iter(sdk_versions.values()))
+        scaffold_ver = next(iter(scaffold_versions.values()))
+        if next(iter(parsed_scaffolds.values())) > next(iter(parsed_sdks.values())):
+            errors.append(
+                f"app scaffold SDK version pin ({scaffold_ver}) is ahead of workspace SDKs ({sdk_ver})"
+            )
+    return errors
 
 
 def main():
