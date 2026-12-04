@@ -34,12 +34,12 @@ from harness import save_json  # noqa: E402
 import installed_apps_commands as commands  # noqa: E402
 import installed_apps_generic as generic  # noqa: E402
 import installed_apps_publisher as publisher  # noqa: E402
+import installed_apps_policy as policy  # noqa: E402
 import installed_apps_report as reporting  # noqa: E402
 
 RECEIPT = "lastdb-app-install.json"
 # Installed with --inactive: the registry runs no probe and no post_install step.
 INACTIVE = {
-    "routines": "its post_install step installs services on the machine",
     "remote": "its post_install step installs services on the machine",
     "lastseek": "its probe needs the embedder model files",
 }
@@ -114,6 +114,8 @@ class Home:
 
     def lastdb(self, name, arguments, private=False, timeout=120, keep=True, group="app"):
         """One `lastdb app ...` command. Returns (exit code, stdout); stderr goes to a log."""
+        if (group == "app" and arguments[:1] in (["install"], ["upgrade"])) or (group == "setup" and "--app" in arguments):
+            arguments = [*arguments, *policy.exclusion_arguments()]
         environment = dict(self.environment)
         if private:
             environment["LASTDB_REGISTRY_INDEX"] = self.private
@@ -202,6 +204,9 @@ def exercise(home, app, row):
     receipt = json.loads((current / RECEIPT).read_text())
     manifest = json.loads((current / "source" / "lastdb-app.json").read_text())
     row.update(sha=receipt["sha"], version=receipt["version"])
+    problem = policy.manifest_problem(app, manifest, receipt["listing"])
+    if problem:
+        row["failures"].append(["dependency declaration", problem])
     # Commands first: an app may write records or declare schemas in its own setup.
     done, failures = commands.run_app(app, home.links, home.node.home, home.environment, home.output)
     row["commands"] = done
@@ -281,34 +286,43 @@ def probes(home, rows):
 def run(home, channel, baseline):
     started = time.monotonic()
     found, problems = listed(home, channel)
+    found, excluded, policy_problems = policy.select(found)
+    problems += policy_problems
     rows = {app: {"list": source, "failures": []} for app, (source, _) in found.items()}
 
     def one(app):
         rows[app]["install_seconds"], rows[app]["install_error"] = install(home, app, found[app][0], channel)
         print(f"{app}: install took {rows[app]['install_seconds']}s: {rows[app]['install_error'] or 'ok'}", flush=True)
 
-    print(f"{len(found)} listed apps: {', '.join(sorted(found))}", flush=True)
+    print(f"{len(found)} active listed apps: {', '.join(sorted(found))}", flush=True)
+    for app, entry in sorted(excluded.items()):
+        print(f"{app}: excluded before installation: {entry['reason']}", flush=True)
 
     order = [app for app in FIRST if app in found]
-    with home.source_access():
-        for app in order:
-            one(app)
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(one, [app for app in sorted(found) if app not in order]))
+    if policy_problems:
+        for row in rows.values():
+            row["install_error"] = "not attempted: fleet dependency declarations failed validation"
+    else:
+        with home.source_access():
+            for app in order:
+                one(app)
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(one, [app for app in sorted(found) if app not in order]))
     for app, row in sorted(rows.items()):
         if not row["install_error"]:
             exercise(home, app, row)
             print(f"{app}: {row['generic']['checks']} generic checks over {row['generic']['schemas']} schemas, "
                   f"{row['generic']['alternate_keys']} alternate keys, {len(row['commands'])} commands, "
                   f"{len(row['failures'])} failures", flush=True)
-    problems += probes(home, rows)
-    problems += publisher.check(home, rows, channel, INACTIVE, INSTALL_SECONDS)
+    if not policy_problems:
+        problems += probes(home, rows)
+        problems += publisher.check(home, rows, channel, INACTIVE, INSTALL_SECONDS)
     missing = reporting.coverage(rows, home.private, baseline)
     seconds = time.monotonic() - started
-    failures = reporting.report(rows, problems, missing, baseline, channel, seconds, INACTIVE)
+    failures = reporting.report(rows, problems, missing, baseline, channel, seconds, INACTIVE, excluded)
     save_json(home.output / "installed-apps.json", {
         "schema": "lastdb.installed.apps.proof.v1", "channel": channel, "seconds": round(seconds, 1),
-        "apps": rows, "not_covered": missing, "failures": failures, "passed": not failures})
+        "apps": rows, "excluded": excluded, "not_covered": missing, "failures": failures, "passed": not failures})
     return failures
 
 

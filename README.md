@@ -242,6 +242,14 @@ on the public list, without storing raw private URLs in install receipts. Run
 `lastdb app show <app>` (or `--save` to omit the raw URL) to inspect an owned app
 and its list location.
 
+To stop offering an owned app on one interface, run
+`lastdb app withdraw <app> --env prod --channel next --api-version 1`.
+The connected account authenticates the request using the same temporary
+credential flow as publication. Withdrawal removes every eligible version on
+that exact channel/API interface from both signed list formats. It does not
+uninstall existing copies or delete app data. An explicit later publication
+starts a new eligibility epoch.
+
 Every manifest declares `dependencies` as an object mapping app ids to npm
 version ranges, for example `{"people":"^1.0.15"}`, or `{}` when there are none.
 Caret, tilde, exact versions, comparisons, wildcards, unions and npm's prerelease

@@ -113,6 +113,7 @@ pub(crate) fn plan_document(
     selected: &[Resolution],
     installed: &BTreeMap<String, ManagedReceipt>,
     roots: &BTreeSet<String>,
+    excluded: &BTreeSet<String>,
 ) -> Result<(Value, String), String> {
     let changes: Vec<_> = prepared
         .iter()
@@ -132,6 +133,7 @@ pub(crate) fn plan_document(
         })
         .collect();
     let mut plan = json!({
+        "excluded_apps": excluded,
         "changes": changes,
         "selected": selected.iter().map(|r| json!({
             "listing": r.entry,

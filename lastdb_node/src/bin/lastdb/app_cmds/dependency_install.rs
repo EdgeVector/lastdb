@@ -7,7 +7,7 @@ use std::path::Path;
 use app_identity_crypto::DependencyRequirements;
 use serde_json::{json, Value};
 
-use super::{catalog_candidates, print_pretty_json, CatalogSource};
+use super::{catalog_candidates, install_policy::InstallPolicy, print_pretty_json, CatalogSource};
 use crate::app_registry_index::{
     dependency_state, dependency_transaction as transaction, managed as host,
 };
@@ -19,6 +19,7 @@ pub(super) struct Consent<'a> {
     pub dependency_plan: Option<&'a str>,
     pub json: bool,
     pub report: bool,
+    pub excluded: &'a [String],
 }
 
 pub(super) fn install(
@@ -28,11 +29,14 @@ pub(super) fn install(
     ids: &[String],
     source: &CatalogSource,
 ) -> Result<Vec<host::ManagedReceipt>, String> {
+    let policy = InstallPolicy::new(consent.excluded)?;
+    policy.check_roots(ids)?;
     super::lifecycle::one_app_for_publisher(consent.publisher, ids.len())?;
     let _lock = dependency_state::lock()?;
     transaction::recover(home)?;
     let installed = dependency_state::installed()?;
-    let selected = catalog_candidates::resolve(home, source, ids, &installed)?;
+    let selected = catalog_candidates::resolve(home, source, ids, &installed, &policy.excluded)?;
+    policy.check_selected(&selected)?;
     let roots: BTreeSet<_> = ids.iter().cloned().collect();
     let mut approval_roots = roots.clone();
     if std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1") {
@@ -50,8 +54,13 @@ pub(super) fn install(
         inactive,
         consent.publisher,
     )?;
-    let (document, hash) =
-        transaction::plan_document(&prepared, &selected, &installed, &approval_roots)?;
+    let (document, hash) = transaction::plan_document(
+        &prepared,
+        &selected,
+        &installed,
+        &approval_roots,
+        &policy.excluded,
+    )?;
     let accepted = approve(&document, &hash, &prepared, &approval_roots, &consent)?;
     if serde_json::to_value(dependency_state::installed()?).map_err(|e| e.to_string())?
         != serde_json::to_value(&installed).map_err(|e| e.to_string())?
@@ -61,6 +70,7 @@ pub(super) fn install(
         );
     }
     catalog_candidates::revalidate(home, source, &selected)?;
+    policy.check_selected(&selected)?;
     let mut results = transaction::activate_all(&prepared, home, accepted)?;
     for receipt in unchanged {
         if roots.contains(&receipt.app_id) {
@@ -142,6 +152,7 @@ pub(super) fn install_command(
     inactive: bool,
     ids: &[String],
     source: &CatalogSource,
+    excluded: &[String],
 ) -> Result<(), String> {
     let consent = Consent {
         install: accept_install,
@@ -149,6 +160,7 @@ pub(super) fn install_command(
         dependency_plan,
         json,
         report: true,
+        excluded,
     };
     let receipts = install(home, consent, inactive, ids, source)?;
     print_pretty_json(&receipts);

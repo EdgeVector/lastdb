@@ -454,6 +454,14 @@ than the raw private URL. `lastdb app show <app>` reads `GET /v1/apps/<app>` for
 the owner, refreshes the saved locator, and displays the list URL (or omits the
 raw URL with `--save`).
 
+`lastdb app withdraw <app> --env <dev|prod> --channel <channel> --api-version <n>`
+uses the connected owner's temporary publishing credential and the typed
+`POST /v1/apps/<app>/withdraw` contract. The channel and positive app API are
+explicit. Every eligible release of that owned interface is withdrawn from
+both signed list formats, including private lists. `--json` reports only the
+app, environment, channel, API and withdrawal status; it exposes no credential
+or private location. Withdrawal leaves installed copies and data intact.
+
 ## The app socket
 
 A node serves two sockets in its data directory.
