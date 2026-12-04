@@ -225,7 +225,7 @@ def prove_compatibility(plan_path, bundles, output):
             raise RuntimeError(
                 f"The apps in the signed stable list for app API {api_version} do not work against this "
                 f"build ({error}). Keep the app API compatible, or raise "
-                "MIN_SUPPORTED_APP_API_VERSION in lastdb_node/src/version.rs above "
+                "MIN_SUPPORTED_APP_API_VERSION in contracts/lastdb_api/src/version.rs above "
                 f"{api_version} and run python3 scripts/lints/api_surface.py --write.") from error
         finally:
             node.close()

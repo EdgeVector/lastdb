@@ -34,6 +34,9 @@ def changed(base, head):
     return sorted(names)
 
 
+WORKFLOW_FILE = "stable-release.yml"
+
+
 def latest_check(head):
     shown = subprocess.run(
         ["gh", "api", f"repos/{REPOSITORY}/commits/{head}/check-runs?check_name={CHECK}&filter=latest"],
@@ -44,6 +47,20 @@ def latest_check(head):
     runs = [run for run in json.loads(shown.stdout).get("check_runs", [])
             if run.get("name") == CHECK and run.get("app", {}).get("id") == ACTIONS_APP_ID]
     return max(runs, key=lambda run: run["id"]) if runs else None
+
+
+def latest_workflow_run(head):
+    shown = subprocess.run(
+        ["gh", "api", f"repos/{REPOSITORY}/actions/runs?head_sha={head}&per_page=100"],
+        capture_output=True, text=True, timeout=60)
+    if shown.returncode != 0:
+        print(f"installed-app-gate: workflow query failed, will retry: {shown.stderr.strip()[:200]}", flush=True)
+        return None, False
+    runs = [run for run in json.loads(shown.stdout).get("workflow_runs", [])
+            if run.get("head_sha") == head
+            and run.get("event") != "schedule"
+            and str(run.get("path", "")) == f".github/workflows/{WORKFLOW_FILE}"]
+    return (max(runs, key=lambda run: run["id"]) if runs else None), True
 
 
 def main():
@@ -64,22 +81,31 @@ def main():
     deadline = time.monotonic() + args.wait_seconds
     while True:
         check = latest_check(args.head)
-        if check is not None and check.get("status") == "completed":
-            if check.get("conclusion") == "success":
-                print(f"installed-app-gate: OK {check['html_url']}")
-                return 0
-            print(f"installed-app-gate: FAIL {CHECK} concluded {check.get('conclusion')}: "
-                  f"{check['html_url']}\nThe apps in a supported signed list do not work against this "
-                  "build. Keep the app API compatible, or raise MIN_SUPPORTED_APP_API_VERSION.",
-                  file=sys.stderr)
-            return 1
+        if check is not None and check.get("status") == "completed" and check.get("conclusion") == "success":
+            print(f"installed-app-gate: OK {check['html_url']}")
+            return 0
+        run, run_ok = latest_workflow_run(args.head)
+        if run_ok:
+            if run is not None and run.get("status") != "completed":
+                print(f"installed-app-gate: {WORKFLOW_FILE} is {run.get('status')} ({run.get('html_url')})", flush=True)
+            elif check is not None and check.get("status") == "completed":
+                print(f"installed-app-gate: FAIL {CHECK} concluded {check.get('conclusion')}: "
+                      f"{check['html_url']}\nThe apps in a supported signed list do not work against this "
+                      "build. Keep the app API compatible, or raise MIN_SUPPORTED_APP_API_VERSION.",
+                      file=sys.stderr)
+                return 1
+            elif check is None and run is not None and run.get("conclusion") != "success":
+                print(f"installed-app-gate: FAIL {WORKFLOW_FILE} concluded {run.get('conclusion')} before "
+                      f"{CHECK} ran: {run.get('html_url')}", file=sys.stderr)
+                return 1
+            else:
+                state = "absent" if check is None else check.get("status")
+                print(f"installed-app-gate: {CHECK} is {state}", flush=True)
         if time.monotonic() >= deadline:
             print(f"installed-app-gate: FAIL {CHECK} did not complete on {args.head} within "
                   f"{args.wait_seconds}s. The stable release workflow runs it for a same-repository "
                   "pull request; re-run that workflow, then this job.", file=sys.stderr)
             return 1
-        state = "absent" if check is None else check.get("status")
-        print(f"installed-app-gate: {CHECK} is {state}", flush=True)
         time.sleep(30)
 
 

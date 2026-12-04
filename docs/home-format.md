@@ -540,9 +540,11 @@ Only the first one is the disk format; the complete canonical table lives in
 | v1 | `laststore-pack-node-v1` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |
 | 14 | `RECORD_PROFILE` | An internal profile number of the run home |
+| 4 | `IDENTITY_HASH_ALGO_VERSION` | Schema identity hash algorithm (`schema_types`) |
 | 2 | `REGISTRY_FORMAT` (`databases/registry.json`) | Node database registry format |
+| 2 | `SPOOL_STATE_VERSION` (`accepted_state/state`) | Spool state row version |
 | 1 | `APP_GRANTS_VERSION`, `PRIVATE_LISTS_VERSION`, `NATIVE_BACKUP_REGISTRATION_VERSION`, `LOCAL_FILE_REFS_VERSION`, `SHUTDOWN_FLUSH_READY_VERSION` | Node/home JSON state file schemas |
-| 1 | `SPOOL_STATE_VERSION`, `ACCEPTED_BODY_VERSION`, `CAS_DELETE_INTENT_VERSION`, `NODE_CLEANUP_VERSION`, `ENVELOPE_VERSION`, `IDENTITY_HASH_ALGO_VERSION` | Spool, checkpoint, and encryption envelope versions |
+| 1 | `ACCEPTED_BODY_VERSION`, `CAS_DELETE_INTENT_VERSION`, `NODE_CLEANUP_VERSION`, `ENVELOPE_VERSION` | Spool body, checkpoint, and encryption envelope versions |
 | 1 | `X-LastDB-Relay-Protocol` | The relay wire protocol |
 
 ## Compatibility after distribution

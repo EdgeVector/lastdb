@@ -2,7 +2,8 @@
 """Grant renewal on real nodes: a short grant period, renewed by the owner's node.
 
 A publisher and one member run as real `lastdbd` processes and sync through the
-relay at --relay-url (CI: the Exemem DEV relay). The grant period is short
+relay at --relay-url (CI: reference_relay on PRs and pushes to main, and the
+Exemem DEV relay on daily runs). The grant period is short
 (--period-ms, default 60 s), so the proof runs in minutes:
 
 1. The publisher grants the member `write` for one period, with renew-until an
@@ -26,6 +27,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from shared_database_proof import SCHEMA, Member, converge, dump, wait
 from record_runs import definition, require
@@ -42,9 +44,12 @@ def now_ms():
 def connect_dev(pub):
     """Enroll the publisher's fresh identity with the DEV cloud (`backup connect --dev`), as People does.
 
-    The node key signs a zero-PII registration and the home saves a per-device key. No shared
-    account, API key or phrase is involved. The grant and link routes need saved credentials.
+    Loopback reference relays need no cloud credentials (`LASTDB_DEV_LOCAL_RELAY=1`).
+    For a deployed relay, the node key signs a zero-PII registration and the home saves a
+    per-device key. No shared account, API key or phrase is involved.
     """
+    if urlsplit(pub.node.environment["LASTDB_RELAY_URL"]).hostname in ("127.0.0.1", "::1"):
+        return
     pub.node.stop()
     result = subprocess.run(
         [str(pub.cli), "--data-dir", str(pub.node.home), "backup", "connect", "--dev", "--json"],
@@ -129,7 +134,16 @@ def prove(pub, member, period_ms):
     print(f"2. renewed {len(ends) - 1} times; after the first grant end the member still reads and writes",
           flush=True)
 
-    write_end = member_grant(pub, member.key)["until_ms"]
+    # Wait for enough headroom before write_end (and outside the half-period renewal window)
+    # so the write grant neither expires nor auto-renews across the read grant call.
+    min_remaining_ms = period_ms * 2 // 3
+    row = wait(
+        "a fresh write grant period before role change",
+        lambda: (lambda g: g if g and g.get("role") == "write"
+                 and g["until_ms"] - now_ms() >= min_remaining_ms else None)(member_grant(pub, member.key)),
+        seconds=period_s + MARGIN_S,
+    )
+    write_end = row["until_ms"]
     changed = now_ms()
     pub.act(action="grant", database=pub.db, grantee=member.key, role="read",
             period_ms=period_ms, renew_until_ms=now_ms() + 3_600_000)

@@ -77,7 +77,7 @@ def alive(pid):
     try:
         os.kill(pid, 0)
         return True
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         return False
 
 
@@ -139,8 +139,19 @@ class OwnedCleanup:
                  and env.get("LASTDB_APP_REGISTRY_POLL") == "1", "registry poll plist is not owned")
         return token, data, argv
 
-    def observe(self, updating=True):
+    def observe_poll_state(self, updating=True):
+        if os.path.lexists(self.poll_state):
+            need("com.edgevector.lastdb-app-registry" in self.created_jobs,
+                 "poll state has no observed owned producer; preserving it")
+            need(self.poll_state.is_dir() and not self.poll_state.is_symlink(), "poll state is not an owned directory")
+            token = identity(self.poll_state)
+            need(updating or self.poll_identity is None or token == self.poll_identity,
+                 "poll state directory was replaced")
+            self.poll_identity = token
+
+    def observe(self, updating=True, include_poll_state=True):
         """Record resources after this Host's real product command, not by a directory sweep."""
+        self.job_pids = {pid for pid in self.job_pids if alive(pid)}
         for label, path in self.plists.items():
             if os.path.lexists(path):
                 record = self.owned_plist(label, path)
@@ -161,13 +172,8 @@ class OwnedCleanup:
                 need(updating or path not in self.link_tokens or token == self.link_tokens[path],
                      f"command {path.name} was replaced")
                 self.link_tokens[path] = token
-        if os.path.lexists(self.poll_state):
-            need("com.edgevector.lastdb-app-registry" in self.created_jobs,
-                 "poll state has no observed owned producer; preserving it")
-            need(self.poll_state.is_dir() and not self.poll_state.is_symlink(), "poll state is not an owned directory")
-            token = identity(self.poll_state)
-            need(updating or self.poll_identity is None or token == self.poll_identity, "poll state directory was replaced")
-            self.poll_identity = token
+        if include_poll_state:
+            self.observe_poll_state(updating=updating)
 
     def stop_jobs(self, files):
         errors = []
@@ -182,13 +188,18 @@ class OwnedCleanup:
                     continue
                 need(record and observed["path"] == str(path) and observed["arguments"] == record[2]
                      and observed["program"] == record[2][0], f"loaded {label} is not this proof's job")
+                self.created_jobs.add(label)
                 if observed["pid"] is not None:
                     self.job_pids.add(observed["pid"])
                 result = ctl("bootout", f"gui/{os.getuid()}/{label}")
-                need(result.returncode == 0, f"launchctl bootout {label} failed (exit {result.returncode})")
+                # launchctl bootout can exit 3 (ESRCH), 36 (EINPROGRESS), or 113 when a periodic
+                # job exits or is already unloading; accept it if launchd confirms the job is gone.
+                if result.returncode not in (0, 3, 36, 113) and job(label) is not None:
+                    raise CleanupFailure(f"launchctl bootout {label} failed (exit {result.returncode})")
                 deadline = time.monotonic() + 90
                 while job(label) is not None:
-                    need(time.monotonic() < deadline, f"owned {label} still exists")
+                    need(time.monotonic() < deadline,
+                         f"owned {label} still exists (bootout exit {result.returncode})")
                     time.sleep(1)
             except Exception as error:
                 errors.append(f"job {label}: {safe_error(error)}")
@@ -210,7 +221,10 @@ class OwnedCleanup:
             except Exception as error:
                 errors.append(f"owned plain daemon: {safe_error(error)}")
         deadline = time.monotonic() + 90
-        while any(alive(pid) for pid in self.job_pids):
+        while True:
+            self.job_pids = {pid for pid in self.job_pids if alive(pid)}
+            if not self.job_pids:
+                break
             if time.monotonic() >= deadline:
                 errors.append("an observed owned service process still exists")
                 break
@@ -254,7 +268,7 @@ class OwnedCleanup:
     def cleanup(self):
         errors, files = [], {}
         try:
-            self.observe(updating=False)
+            self.observe(updating=False, include_poll_state=False)
         except Exception as error:
             errors.append(f"resource ownership: {safe_error(error)}")
         try:
@@ -265,6 +279,12 @@ class OwnedCleanup:
             errors.extend(self.stop_processes())
         except Exception as error:
             errors.append(f"owned shutdown: {safe_error(error)}")
+        try:
+            # Observe poll_state after all LaunchAgents and processes have stopped so a periodic
+            # poll firing right before bootout cannot trigger a TOCTOU failure.
+            self.observe_poll_state(updating=False)
+        except Exception as error:
+            errors.append(f"resource ownership: {safe_error(error)}")
         errors.extend(self.restore_environment())
         if not errors:
             try:
