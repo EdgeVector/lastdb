@@ -96,6 +96,31 @@ async fn download(url: &str, dest: &Path, expect_bytes: u64) -> Result<String, S
     Ok(fold_db::hex::hex_lower(hasher.finalize()))
 }
 
+/// The most downloads of one archive in one stage.
+const DOWNLOAD_TRIES: u32 = 3;
+
+/// [`download`], tried again after a transient failure such as one store 500. Each try
+/// writes the archive from its start. A refusal is final.
+async fn download_with_retries(
+    url: &str,
+    dest: &Path,
+    expect_bytes: u64,
+) -> Result<String, StageError> {
+    let mut wait = Duration::from_secs(1);
+    let mut tried = 1;
+    loop {
+        match download(url, dest, expect_bytes).await {
+            Err(StageError::Transient(message)) if tried < DOWNLOAD_TRIES => {
+                super::switch::note(&format!("{message}; downloading again"));
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+                tried += 1;
+            }
+            other => return other,
+        }
+    }
+}
+
 fn finalize_modes(dir: &Path, release_json: Option<&[u8]>) -> Result<(), StageError> {
     for name in ["lastdb", "lastdbd"] {
         fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o555))
@@ -158,7 +183,7 @@ pub(super) fn stage_release(
         .enable_all()
         .build()
         .map_err(|e| refused(format!("cannot construct download runtime: {e}")))?;
-    let hash = runtime.block_on(download(
+    let hash = runtime.block_on(download_with_retries(
         &release.archive_url,
         &archive,
         release.archive_bytes,
