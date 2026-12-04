@@ -961,18 +961,26 @@ directly.
   that link and the receipt, so the registry poll does not install the app
   again. Pruning a version directory that is neither current nor previous still
   does not drop the grant. Remove does.
-- The install manifest has no uninstall step. `post_install` is the step that
-  runs after activation. The receipt does not record what those steps started.
-  Remove refuses an app when a retained version that was not installed with
-  `--inactive` has `post_install` steps. The error names each such version and
-  the step's argv, and the app stays installed. The owner can state that
-  those steps' services are stopped with `lastdb app remove <app>
+- `post_install` is the step that runs after activation. The receipt does not
+  record what those steps started. An app can declare an `uninstall` step list
+  in `lastdb-app.json`, in the same form as `post_install` (Tom, 2026-12-04).
+  When a retained version that was not installed with `--inactive` has
+  `post_install` steps, remove runs the `uninstall` list of the newest such
+  version once, before it drops the grant or deletes a command link or a
+  version. That list must stop what every retained version's `post_install`
+  started, and it must succeed when there is nothing left to stop. A failed
+  step stops the removal, and the app stays installed. The result carries
+  `uninstall_ran`, the sha and the step argv that ran. An empty list is not
+  part of the install consent, so adding the field changes no existing
+  consent; a non-empty list is, so the owner consents to it at install.
+- Without an `uninstall` list, remove refuses such an app. The error names
+  each version and the step's argv, and the app stays installed. The owner can
+  state that those steps' services are stopped with `lastdb app remove <app>
   --post-install-stopped` (Tom, 2026-12-02). The command does not check the
-  statement, and it does not run or guess a stop command. With the flag the
-  removal is the same as for any other app. The result carries
+  statement, and it does not guess a stop command or run `uninstall`. With the
+  flag the removal is the same as for any other app. The result carries
   `post_install_stopped` and `post_install_steps_covered`, the sha and the
-  step argv of each version the statement covered. The manifest still has no
-  uninstall step. An `--inactive` install did
+  step argv of each version the statement covered. An `--inactive` install did
   not run `post_install`, so those steps do not block removal. `prepare` runs
   inside the source tree and is not treated as a service step.
 - The declaration exists to record which app uses which schema (Tom,

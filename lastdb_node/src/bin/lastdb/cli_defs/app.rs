@@ -272,8 +272,9 @@ pub(crate) enum AppCommand {
     /// unless `--delete-data` is set. A not installed app is an error, except a
     /// later run that only has a grant left. If the node is not running, the
     /// files go and the grant stays: run it again when the node is up. An app
-    /// whose install ran `post_install` steps is refused (no uninstall step):
-    /// stop what they started, then pass `--post-install-stopped`. Prints JSON.
+    /// whose install ran `post_install` steps runs its manifest's `uninstall`
+    /// steps first; without them it is refused: stop what they started, then
+    /// pass `--post-install-stopped`. Prints JSON.
     Remove {
         app_id: String,
         /// Also remove the app data folder. Schemas and records stay.

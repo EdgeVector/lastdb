@@ -1,18 +1,23 @@
 //! Remove one installed app from this machine.
 //!
 //! `post_install` is the only install step that runs after the app is on the
-//! machine. `InstallPlan` rejects unknown fields, so the manifest has no
-//! uninstall step, and the receipt does not record which services a step
-//! started. `routines` and `remote` retarget LaunchAgents from `post_install`,
-//! and those agents point at `<apps root>/<app>/current/source`. Deleting that
-//! tree would leave them running against a missing program. The labels live
-//! in the app's script, not in the manifest, so this command cannot name what
-//! is still running. It refuses the app instead of guessing.
+//! machine, and the receipt does not record which services a step started.
+//! `routines` and `remote` retarget LaunchAgents from `post_install`, and those
+//! agents point at `<apps root>/<app>/current/source`. Deleting that tree would
+//! leave them running against a missing program. The labels live in the app's
+//! script, not in the manifest, so this command cannot name what is running.
 //!
-//! The owner can say the steps' services are stopped with
+//! An app stops them with an `uninstall` step list in its manifest. When the
+//! newest installed version that ran `post_install` declares one, remove runs
+//! that list once, before the grant, the command links or any version is
+//! deleted; it covers what every retained version's `post_install` started. A
+//! failed step stops the removal with nothing deleted. Remove never guesses a
+//! stop command: without a declared list it refuses the app.
+//!
+//! The owner can instead say the steps' services are stopped with
 //! `--post-install-stopped`. The command takes that as a statement and does
-//! not check it, run or guess a stop command, or change what it removes. The
-//! result lists the steps the statement covered.
+//! not check it or run `uninstall`. The result lists the steps the statement
+//! covered.
 //!
 //! `lastdb app upgrade --all` installs only apps whose `current` receipt is a
 //! file (`installed_app_ids`). Removing that link is what keeps the registry
@@ -36,6 +41,7 @@ mod files;
 const NODE_DOWN: &str = "failed to connect to daemon socket";
 
 struct Held {
+    dir: PathBuf,
     receipt: Option<ManagedReceipt>,
     plan: InstallPlan,
 }
@@ -72,18 +78,44 @@ pub(crate) fn remove(
     };
     let held = collect(&root, app, opts)?;
     let covered = service_steps(&held);
-    if !covered.is_empty() && !post_install_stopped {
-        return Err(refusal(app, &covered));
-    }
+    let uninstall = if covered.is_empty() || post_install_stopped {
+        None
+    } else {
+        Some(uninstaller(&held).ok_or_else(|| refusal(app, &covered))?)
+    };
     let data = data_state(&root, delete_data)?;
     files::refuse_odd_files(&root)?;
     let commands = command_set(&held);
+    let uninstalled = match uninstall {
+        Some(item) => {
+            let restricted = item
+                .receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.listing.access.is_some());
+            super::managed_steps::steps(
+                &item.dir.join("source"),
+                home,
+                app,
+                &item.plan.uninstall,
+                restricted,
+            )
+            .map_err(|error| {
+                format!("app '{app}' was not removed. Its uninstall step failed: {error}")
+            })?;
+            Some(json!({
+                "sha": item.receipt.as_ref().map_or("unreceipted", |r| r.sha.as_str()),
+                "steps": item.plan.uninstall.iter().map(|s| s.argv.join(" ")).collect::<Vec<_>>(),
+            }))
+        }
+        None => None,
+    };
     // A hard node error stops here, before any command link or version is deleted.
     let grant = drop_grant(app, home)?;
     let removed = files::unlink_commands(app, &root, &commands)?;
     files::delete_tree(&root, data)?;
     let mut body = report(app, grant, data, &removed);
     body["post_install_stopped"] = json!(post_install_stopped);
+    body["uninstall_ran"] = json!(uninstalled);
     body["post_install_steps_covered"] = json!(covered
         .iter()
         .map(|(sha, steps)| json!({"sha": sha, "steps": steps}))
@@ -298,7 +330,7 @@ fn consider(
             dir.display()
         ));
     }
-    held.push(Held { receipt, plan });
+    held.push(Held { dir, receipt, plan });
     Ok(())
 }
 
@@ -326,6 +358,20 @@ fn service_steps(held: &[Held]) -> Vec<(String, Vec<String>)> {
         found.push((sha.to_string(), steps));
     }
     found
+}
+
+/// The newest version that ran `post_install` (current, then previous, then the
+/// rest) owns the stop. Its `uninstall` list, if any, covers the older versions too.
+fn uninstaller(held: &[Held]) -> Option<&Held> {
+    held.iter()
+        .find(|item| {
+            !item
+                .receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.inactive)
+                && !item.plan.post_install.is_empty()
+        })
+        .filter(|item| !item.plan.uninstall.is_empty())
 }
 
 fn refusal(app: &str, covered: &[(String, Vec<String>)]) -> String {
