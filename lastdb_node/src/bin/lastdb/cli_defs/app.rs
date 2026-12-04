@@ -14,14 +14,17 @@ pub(crate) struct PublishArgs {
     pub key_file: Option<PathBuf>,
     #[arg(long)]
     pub api_key: Option<String>,
+    /// Delegated CI publish key token (use `-` to read from stdin). Defaults to `LASTDB_PUBLISH_KEY`.
+    #[arg(long, conflicts_with_all = ["key_file", "api_key", "prepare", "dry_run"])]
+    pub publish_key: Option<String>,
     #[arg(long)]
     pub registry_url: Option<String>,
     #[arg(long)]
     pub channel: Option<String>,
-    #[arg(long, conflicts_with_all = ["key_file", "api_key", "registry_url"])]
+    #[arg(long, conflicts_with_all = ["key_file", "api_key", "publish_key", "registry_url"])]
     pub prepare: Option<PathBuf>,
     /// Validate the checkout declaration and registry install plan locally.
-    #[arg(long, conflicts_with_all = ["prepare", "key_file", "api_key", "registry_url"])]
+    #[arg(long, conflicts_with_all = ["prepare", "key_file", "api_key", "publish_key", "registry_url"])]
     pub dry_run: bool,
     /// Machine-readable output.
     #[arg(long)]
@@ -146,6 +149,29 @@ pub(crate) struct AppNewArgs {
 }
 
 #[derive(Subcommand, Debug)]
+pub(crate) enum PublishKeyCommand {
+    /// Mint a single-token delegated CI publish key bound to this node's publisher key.
+    Create {
+        /// Optional app id scope so this CI key can only publish one app.
+        #[arg(long, value_name = "APP")]
+        app: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List delegated CI publish keys for this node's ExeMem account.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Revoke a CI publish key by its `em_...` prefix.
+    Revoke {
+        prefix: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 pub(crate) enum AppCommand {
     Status {
         app_id: Option<String>,
@@ -174,6 +200,11 @@ pub(crate) enum AppCommand {
         command: Option<String>,
     },
     Publish(PublishArgs),
+    /// Manage delegated CI publish keys bound to this node's publisher key.
+    PublishKey {
+        #[command(subcommand)]
+        action: PublishKeyCommand,
+    },
     /// Install an app from a checkout (a directory with `lastdb-app.json`) on a `lastdb dev` node. No registry.
     DevInstall(super::super::dev::InstallArgs),
     /// Show an app you own in the registry, including its private list location.

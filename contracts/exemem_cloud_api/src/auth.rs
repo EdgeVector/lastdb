@@ -73,6 +73,21 @@ pub struct PaymentHostedUrlResponse {
     pub url: String,
 }
 
+/// Request body for `POST /api/developer/api-keys`.
+///
+/// All fields are optional: `{}` mints a general developer key, and setting
+/// `delegate_key` (with optional `app_id`) binds a delegated CI publish key.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct DeveloperKeyCreateRequest {
+    /// Optional canonical base64 32-byte Ed25519 delegate verifying key bound to this API key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate_key: Option<String>,
+    /// Optional app id scope (`[a-z0-9-]{1,40}`) restricting registry operations for this key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
+}
+
 /// 2xx response body for `POST /api/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -84,6 +99,12 @@ pub struct DeveloperKeyCreateResponse {
     pub prefix: String,
     /// UTC Unix timestamp in seconds when the key was created.
     pub created_at: i64,
+    /// Bound delegate Ed25519 verifying key when created for delegated CI publishing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate_key: Option<String>,
+    /// Optional app id scope when bound to one app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
 }
 
 /// One key metadata row inside [`DeveloperKeyListResponse`].
@@ -95,6 +116,10 @@ pub struct DeveloperKeyRow {
     #[serde(default)]
     pub last_used_at: Option<i64>,
     pub is_active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
 }
 
 /// 2xx response body for `GET /api/developer/api-keys`.

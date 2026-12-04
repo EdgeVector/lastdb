@@ -27,22 +27,30 @@ pub(super) fn run_developer_key(
     }
 }
 
-struct DeveloperKey {
-    raw: Zeroizing<String>,
-    prefix: String,
-    created_at: i64,
+pub(crate) struct IssuedDeveloperKey {
+    pub raw: Zeroizing<String>,
+    pub prefix: String,
+    pub created_at: i64,
+    pub env: Environment,
 }
 
-fn issue_developer_key(session: &CloudSession) -> Result<DeveloperKey, String> {
-    let empty = serde_json::to_value(exemem_cloud_api::auth::EmptyRequest::default())
-        .map_err(|_| "cannot encode developer key create request")?;
+fn issue_developer_key(
+    session: &CloudSession,
+    delegate_key: Option<&str>,
+    app_id: Option<&str>,
+) -> Result<IssuedDeveloperKey, String> {
+    let payload = serde_json::to_value(exemem_cloud_api::auth::DeveloperKeyCreateRequest {
+        delegate_key: delegate_key.map(str::to_owned),
+        app_id: app_id.map(str::to_owned),
+    })
+    .map_err(|_| "cannot encode developer key create request")?;
     let (status, body) = crate::block_on(
         "developer key create",
         exchange_json(
             session,
             Method::POST,
             exemem_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
-            Some(&empty),
+            Some(&payload),
         ),
     )?;
     if status == 403
@@ -65,11 +73,50 @@ fn issue_developer_key(session: &CloudSession) -> Result<DeveloperKey, String> {
     {
         return Err("developer key create returned an invalid API key or mismatched prefix".into());
     }
-    Ok(DeveloperKey {
+    if delegate_key.is_some() && parsed.delegate_key.as_deref() != delegate_key {
+        return Err(
+            "ExeMem did not bind delegate_key on the developer API key; upgrade ExeMem first"
+                .into(),
+        );
+    }
+    if app_id.is_some() && parsed.app_id.as_deref() != app_id {
+        return Err(
+            "ExeMem did not bind app_id scope on the developer API key; upgrade ExeMem first"
+                .into(),
+        );
+    }
+    Ok(IssuedDeveloperKey {
         raw: raw_key,
         prefix,
         created_at,
+        env: session.env,
     })
+}
+
+pub(crate) fn issue_bound_developer_key(
+    home: &Path,
+    delegate_key: Option<&str>,
+    app_id: Option<&str>,
+) -> Result<IssuedDeveloperKey, String> {
+    let session = load_cloud_session(home)?;
+    issue_developer_key(&session, delegate_key, app_id)
+}
+
+pub(crate) fn list_developer_keys_for_home(
+    home: &Path,
+) -> Result<(Environment, Vec<exemem_cloud_api::auth::DeveloperKeyRow>), String> {
+    let session = load_cloud_session(home)?;
+    let keys = fetch_developer_key_rows(&session)?;
+    Ok((session.env, keys))
+}
+
+pub(crate) fn revoke_developer_key_for_home(
+    home: &Path,
+    raw_prefix: &str,
+) -> Result<(Environment, String, bool), String> {
+    let session = load_cloud_session(home)?;
+    let (prefix, removed_saved) = revoke_developer_key_checked(home, &session, raw_prefix)?;
+    Ok((session.env, prefix, removed_saved))
 }
 
 pub(crate) fn with_publishing_credential<T>(
@@ -81,7 +128,7 @@ pub(crate) fn with_publishing_credential<T>(
     if session.env != target_env {
         return Err("the connected ExeMem account does not match the publish environment".into());
     }
-    let credential = issue_developer_key(&session)?;
+    let credential = issue_developer_key(&session, None, None)?;
     let result = publish(credential.raw.as_str());
     if let Err(error) = revoke_developer_key(&session, &credential.prefix) {
         eprintln!(
@@ -98,11 +145,12 @@ fn dev_key_create(
     save: bool,
     json: bool,
 ) -> Result<(), String> {
-    let DeveloperKey {
+    let IssuedDeveloperKey {
         raw: raw_key,
         prefix,
         created_at,
-    } = issue_developer_key(session)?;
+        ..
+    } = issue_developer_key(session, None, None)?;
     if save {
         let key_file = save_developer_key(home, &raw_key)?;
         if json {
@@ -131,7 +179,9 @@ fn dev_key_create(
     Ok(())
 }
 
-fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
+fn fetch_developer_key_rows(
+    session: &CloudSession,
+) -> Result<Vec<exemem_cloud_api::auth::DeveloperKeyRow>, String> {
     let (status, body) = crate::block_on(
         "developer key list",
         exchange_json(
@@ -150,13 +200,30 @@ fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
         if !is_valid_key_prefix(&prefix) {
             return Err("developer key list returned an invalid key prefix".into());
         }
+        let delegate_key = row
+            .delegate_key
+            .as_deref()
+            .map(|k| clean_str(k, "delegate_key", "developer key list"))
+            .transpose()?;
+        let app_id = row
+            .app_id
+            .as_deref()
+            .map(|a| clean_str(a, "app_id", "developer key list"))
+            .transpose()?;
         keys.push(exemem_cloud_api::auth::DeveloperKeyRow {
             prefix,
             created_at: row.created_at,
             last_used_at: row.last_used_at,
             is_active: row.is_active,
+            delegate_key,
+            app_id,
         });
     }
+    Ok(keys)
+}
+
+fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
+    let keys = fetch_developer_key_rows(session)?;
     if json {
         print_pretty_json(&json!({
             "ok": true, "environment": session.env.as_str(), "keys": keys,
@@ -172,20 +239,28 @@ fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
         let used = item
             .last_used_at
             .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+        let mut extras = String::new();
+        if let Some(app_id) = item.app_id.as_deref() {
+            extras.push_str("\tapp=");
+            extras.push_str(app_id);
+        }
+        if let Some(delegate_key) = item.delegate_key.as_deref() {
+            extras.push_str("\tdelegate=");
+            extras.push_str(delegate_key);
+        }
         println!(
-            "{}\t{state}\tcreated_at={}\tlast_used_at={used}",
+            "{}\t{state}\tcreated_at={}\tlast_used_at={used}{extras}",
             item.prefix, item.created_at
         );
     }
     Ok(())
 }
 
-fn dev_key_revoke(
+fn revoke_developer_key_checked(
     home: &Path,
     session: &CloudSession,
     raw_prefix: &str,
-    json: bool,
-) -> Result<(), String> {
+) -> Result<(String, bool), String> {
     let prefix = raw_prefix.trim();
     if !is_valid_key_prefix(prefix) {
         return Err(
@@ -203,6 +278,16 @@ fn dev_key_revoke(
             false
         }
     };
+    Ok((prefix.to_owned(), removed_saved_key))
+}
+
+fn dev_key_revoke(
+    home: &Path,
+    session: &CloudSession,
+    raw_prefix: &str,
+    json: bool,
+) -> Result<(), String> {
+    let (prefix, removed_saved_key) = revoke_developer_key_checked(home, session, raw_prefix)?;
     if json {
         print_pretty_json(&json!({
             "ok": true, "prefix": prefix, "revoked": true,

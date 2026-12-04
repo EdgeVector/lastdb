@@ -117,6 +117,25 @@ impl Default for Dependencies {
     }
 }
 
+/// Domain tag signed by a publisher's root key to authorize a CI delegate key.
+pub const PUBLISHER_DELEGATION_KIND: &str = "lastdb:app-publisher-delegation:v1";
+
+/// Root-signed authorization allowing an independent Ed25519 CI key to sign app listings
+/// under the account's pinned root `publisher_key`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PublisherDelegation {
+    /// Canonical standard base64 32-byte Ed25519 verifying key that signs the listing.
+    pub delegate_key: String,
+    /// Optional app id scope restricting which app this delegate key may sign.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
+    /// Standard base64 64-byte Ed25519 signature by the root `publisher_key` over the
+    /// RFC 8785 canonical delegation statement.
+    pub root_sig: String,
+}
+
 /// Request body for `POST /v1/apps`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -142,6 +161,8 @@ pub struct PublishAppRequest {
     pub indexer: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher_delegation: Option<PublisherDelegation>,
     pub publisher_key: String,
     pub publisher_sig: String,
 }
@@ -229,6 +250,8 @@ pub struct RegistryReleaseEntry<D> {
     pub publisher_account: String,
     pub publisher_key: String,
     pub publisher_sig: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher_delegation: Option<PublisherDelegation>,
     pub status: String,
     pub published_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

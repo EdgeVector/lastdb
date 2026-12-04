@@ -37,12 +37,21 @@ fn entry_signed_fields(entry: &ListEntry) -> Value {
     if let Some(indexer) = entry.indexer {
         fields["indexer"] = json!(indexer);
     }
+    if let Some(delegation) = &entry.publisher_delegation {
+        fields["publisher_delegation"] = json!(delegation);
+    }
     fields
 }
 
 fn verify_entry(entry: &ListEntry) -> Result<(), String> {
-    let key = crate::verifying_key_from_base64(&entry.publisher_key)
-        .map_err(|e| format!("invalid publisher key for {}: {e}", entry.app_id))?;
+    let key = match &entry.publisher_delegation {
+        Some(delegation) => {
+            crate::verify_delegation(&entry.publisher_key, delegation, Some(&entry.app_id))
+                .map_err(|e| format!("invalid publisher delegation for {}: {e}", entry.app_id))?
+        }
+        None => crate::verifying_key_from_base64(&entry.publisher_key)
+            .map_err(|e| format!("invalid publisher key for {}: {e}", entry.app_id))?,
+    };
     let raw = BASE64
         .decode(&entry.publisher_sig)
         .map_err(|e| e.to_string())?;
@@ -194,6 +203,9 @@ fn validate_entry(
             .is_some_and(crate::Dependencies::is_versioned)
     {
         return Err("versioned dependencies require registry list version 2".into());
+    }
+    if list.list_version == 1 && entry.publisher_delegation.is_some() {
+        return Err("delegated publisher signatures require registry list version 2".into());
     }
     verify_entry(entry)
 }

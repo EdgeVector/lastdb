@@ -2,9 +2,9 @@
 
 use super::owner_app::record_published_location;
 use super::publish_credentials::{self, RegistryAuth};
+use super::publish_key;
 use super::*;
 use crate::app_registry_index as registry;
-use app_identity_crypto::DependencyDeclaration;
 use app_identity_crypto::{canonicalize, sign};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fold_db::schema::types::DeclarativeSchemaDefinition;
@@ -244,6 +244,14 @@ pub(super) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
+    build_publish_payload(Some(home), input, None)
+}
+
+pub(super) fn build_publish_payload(
+    home: Option<&Path>,
+    input: &PublishArgs,
+    env_hint: Option<&str>,
+) -> Result<Value, String> {
     let path = input.manifest.canonicalize().map_err(|e| e.to_string())?;
     let root = PathBuf::from(git(
         path.parent().ok_or("manifest parent is missing")?,
@@ -271,11 +279,7 @@ pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value,
         return Err("origin must be a public https://github.com/owner/repo.git URL".into());
     }
     let sha = git(&root, &["rev-parse", "HEAD"])?;
-    let (build, _, api_version, outbox, _) = registry::running_node(home)?;
-    let sock = lastdb_node::lastdb_uds::socket_path(home);
-    for note in held_schema_notes(&sock, app_id, &listed)? {
-        eprintln!("{note}");
-    }
+    let (build, api_version, outbox) = resolve_publish_versions(home, app_id, &listed)?;
     let channel = input
         .channel
         .as_deref()
@@ -300,7 +304,7 @@ pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value,
         }
         payload["audience"] = aud.clone();
     }
-    payload["dependencies"] = json!(manifest_dependencies(&m, app_id)?);
+    payload["dependencies"] = json!(super::publish_links::manifest_dependencies(&m, app_id)?);
     super::publish_links::copy_relationships(&m, app_id, &mut payload)?;
     if let Some(d) = m
         .get("description")
@@ -311,32 +315,39 @@ pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value,
         payload["description"] = json!(text);
     }
     if !input.dry_run {
-        let env = input.env.as_deref().unwrap_or("prod");
+        let env = input.env.as_deref().or(env_hint).unwrap_or("prod");
         super::advisor::print_publish_notes(&input.manifest, env, channel)?;
     }
     Ok(payload)
 }
 
-/// Required manifest `dependencies`: app ids only, no self, no repeats, at most 256.
-fn manifest_dependencies(
-    manifest: &Value,
+fn resolve_publish_versions(
+    home: Option<&Path>,
     app_id: &str,
-) -> Result<app_identity_crypto::Dependencies, String> {
-    let Some(value) = manifest.get("dependencies") else {
-        return Err(
-            "manifest requires dependencies: an object mapping app ids to npm version ranges (empty when none)"
-                .into(),
-        );
+    listed: &[ListedSchema],
+) -> Result<(String, u32, u32), String> {
+    let Some(home) = home else {
+        return Ok((
+            lastdb_node::version::build_version().to_owned(),
+            lastdb_node::version::APP_API_VERSION,
+            lastdb_node::version::CURRENT_OUTBOX_FORMAT_VERSION,
+        ));
     };
-    let deps: app_identity_crypto::Dependencies =
-        serde_json::from_value(value.clone()).map_err(|_| {
-            "dependencies must map app ids to npm ranges, or be a historical app id list"
-        })?;
-    deps.requirements(app_id)?;
-    Ok(deps)
+    let (build, _, api_version, outbox, _) = registry::running_node(home)?;
+    let sock = lastdb_node::lastdb_uds::socket_path(home);
+    for note in held_schema_notes(&sock, app_id, listed)? {
+        eprintln!("{note}");
+    }
+    Ok((build, api_version, outbox))
 }
 
 pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), String> {
+    if input.prepare.is_none() {
+        if let Some((ci_key, source)) = publish_key::load_publish_key(input.publish_key.as_deref())?
+        {
+            return publish_key::publish_with_ci_key(input, &ci_key, source);
+        }
+    }
     let mut payload = publish_payload(home, input)?;
     if let Some(path) = &input.prepare {
         let pretty = serde_json::to_vec_pretty(&payload).unwrap_or_default();

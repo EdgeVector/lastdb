@@ -133,7 +133,7 @@ fn add_auth_paths(map: &mut Map<String, Value>) {
             "post": {
                 "summary": "Issue a new developer API key for app registry publication",
                 "security": bearer,
-                "requestBody": { "required": true, "content": json_content("EmptyRequest") },
+                "requestBody": { "required": true, "content": json_content("DeveloperKeyCreateRequest") },
                 "responses": {
                     "200": ok_response("Newly created developer API key", "DeveloperKeyCreateResponse"),
                     "401": err_response("Rejected cloud API key"),
