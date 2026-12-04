@@ -1,6 +1,7 @@
 //! HTTP client for `/relay/v1/log/*`, speaking the types of [`relay_protocol`].
 
 mod http;
+mod http_metrics;
 mod segments;
 
 pub(super) use http::CallError;
