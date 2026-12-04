@@ -31,5 +31,6 @@ merged commit with no `ci-required` result. Main pushes now use one group per ru
 replace their own older run. `bench.yml`, `log-sync-proofs.yml` and `codeql.yml` already use per-run groups
 on main.
 
-Pull requests run the `gate-dry-run` job, which asserts the classification for the pull request head, for a
-commit whose `ci-required` was cancelled (`57bfd42ee`, must fail at once) and for an all-green commit.
+Pull requests and publications use the real selected-source gate evaluation. Fixed-commit expectation
+checks are retired. The required package, build, attestation and publication paths remain in
+`nightly-complete`; publication still requires every exact-source gate.

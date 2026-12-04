@@ -323,15 +323,12 @@ def main():
     gates = commands.add_parser("gates")
     gates.add_argument("--plan", type=Path, required=True)
     gates.add_argument("--wait-seconds", type=int, default=RELEASE_GATE_WAIT_SECONDS)
-    dry = commands.add_parser("dry-run")
-    dry.add_argument("--pr-head", required=True)
     args = parser.parse_args()
     if args.command == "plan":
         result = make_plan(args.output)
     else:
-        from nightly_gates import dry_run, wait_gates
-        result = (dry_run(args.pr_head) if args.command == "dry-run"
-                  else wait_gates(load_plan(args.plan), args.wait_seconds))
+        from nightly_gates import wait_gates
+        result = wait_gates(load_plan(args.plan), args.wait_seconds)
     print(json.dumps(result, sort_keys=True))
 
 
