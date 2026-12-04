@@ -140,6 +140,17 @@ pub enum ManagedDependenciesFile {
     Ranges(BTreeMap<String, String>),
 }
 
+/// Root-signed publisher delegation stored inside [`ManagedListingFile`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ManagedPublisherDelegationFile {
+    pub delegate_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
+    pub root_sig: String,
+}
+
 /// Publisher-signed listing record embedded inside [`ManagedAppReceiptFile`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -156,6 +167,8 @@ pub struct ManagedListingFile {
     pub publisher_account: String,
     pub publisher_key: String,
     pub publisher_sig: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher_delegation: Option<ManagedPublisherDelegationFile>,
     pub status: String,
     pub published_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,10 +1,10 @@
 //! Exhaustive codec mapping `ManagedReceipt` (and its embedded `ListEntry`)
 //! to and from canonical `disk_format::dto_home::ManagedAppReceiptFile`.
 
-use app_identity_crypto::{Access, Dependencies, ListEntry, SchemaSet};
+use app_identity_crypto::{Access, Dependencies, ListEntry, PublisherDelegation, SchemaSet};
 use disk_format::dto_home::{
     ManagedAccessFile, ManagedAppReceiptFile, ManagedDependenciesFile, ManagedListingFile,
-    ManagedSchemaSetFile,
+    ManagedPublisherDelegationFile, ManagedSchemaSetFile,
 };
 
 use super::managed::ManagedReceipt;
@@ -63,6 +63,32 @@ fn deps_from_disk(deps: ManagedDependenciesFile) -> Dependencies {
     }
 }
 
+fn delegation_to_disk(delegation: &PublisherDelegation) -> ManagedPublisherDelegationFile {
+    let PublisherDelegation {
+        delegate_key,
+        app_id,
+        root_sig,
+    } = delegation;
+    ManagedPublisherDelegationFile {
+        delegate_key: delegate_key.clone(),
+        app_id: app_id.clone(),
+        root_sig: root_sig.clone(),
+    }
+}
+
+fn delegation_from_disk(delegation: ManagedPublisherDelegationFile) -> PublisherDelegation {
+    let ManagedPublisherDelegationFile {
+        delegate_key,
+        app_id,
+        root_sig,
+    } = delegation;
+    PublisherDelegation {
+        delegate_key,
+        app_id,
+        root_sig,
+    }
+}
+
 fn listing_to_disk(entry: &ListEntry) -> ManagedListingFile {
     let ListEntry {
         app_id,
@@ -76,6 +102,7 @@ fn listing_to_disk(entry: &ListEntry) -> ManagedListingFile {
         publisher_account,
         publisher_key,
         publisher_sig,
+        publisher_delegation,
         status,
         published_at,
         audience,
@@ -96,6 +123,7 @@ fn listing_to_disk(entry: &ListEntry) -> ManagedListingFile {
         publisher_account: publisher_account.clone(),
         publisher_key: publisher_key.clone(),
         publisher_sig: publisher_sig.clone(),
+        publisher_delegation: publisher_delegation.as_ref().map(delegation_to_disk),
         status: status.clone(),
         published_at: published_at.clone(),
         audience: audience.clone(),
@@ -119,6 +147,7 @@ fn listing_from_disk(file: ManagedListingFile) -> ListEntry {
         publisher_account,
         publisher_key,
         publisher_sig,
+        publisher_delegation,
         status,
         published_at,
         audience,
@@ -139,6 +168,7 @@ fn listing_from_disk(file: ManagedListingFile) -> ListEntry {
         publisher_account,
         publisher_key,
         publisher_sig,
+        publisher_delegation: publisher_delegation.map(delegation_from_disk),
         status,
         published_at,
         audience,
