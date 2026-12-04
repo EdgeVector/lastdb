@@ -237,7 +237,8 @@ pub struct FieldKeyRow {
 
 /// Originating winning [`ReplayStampRow`] for each optional per-field metadata map
 /// (`field_versions`, `field_declarations`, `field_classifications`,
-/// `field_interest_categories`) inside [`SchemaReplayFieldWinnersRow`].
+/// `field_interest_categories`) plus inherited `field_types` narrowings and
+/// `field_descriptions` inside [`SchemaReplayFieldWinnersRow`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct FieldMetaStampsRow {
@@ -249,6 +250,10 @@ pub struct FieldMetaStampsRow {
     pub classification: Option<ReplayStampRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interest_category: Option<ReplayStampRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<ReplayStampRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<ReplayStampRow>,
 }
 
 impl FieldMetaStampsRow {
@@ -259,6 +264,8 @@ impl FieldMetaStampsRow {
             && self.declaration.is_none()
             && self.classification.is_none()
             && self.interest_category.is_none()
+            && self.field_type.is_none()
+            && self.description.is_none()
     }
 }
 

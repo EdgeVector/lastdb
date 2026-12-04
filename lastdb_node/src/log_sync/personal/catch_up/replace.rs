@@ -10,7 +10,7 @@ use mutation_log::entry_hash;
 use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::{adopt, SnapshotBase};
 use super::super::snapshot_state::file_of;
-use super::super::{cited, incoming, Ctx};
+use super::super::{cited, incoming, normalize_error, outgoing, Ctx};
 use super::mark::{clear, now_ms, waits, write_mark, Mark, Own, KEPT};
 use super::{behind, Place};
 use crate::host::Host;
@@ -50,7 +50,9 @@ pub(super) async fn adopt_and_apply(
         "a database behind the relay took the newest snapshot and kept its own stream"
     );
     let Some(own) = own else {
-        return clear(host, id);
+        clear(host, id)?;
+        pull_tail(ctx, client).await;
+        return Ok(());
     };
     let through = own.head.seq;
     let rows: Vec<LogRow> = own
@@ -71,6 +73,34 @@ pub(super) async fn adopt_and_apply(
     write_mark(host, id, &Mark::Applying { through })?;
     let _ = manifest::remove_tree(&file_of(home, id, KEPT));
     finish(ctx, client, through).await
+}
+
+/// Pull remote streams once after snapshot adoption or non-snapshot join, updating download
+/// telemetry. Transient errors are logged and recorded without failing adoption or opening;
+/// the sync loop retries on the next turn.
+pub(in crate::log_sync::personal) async fn pull_tail(ctx: &Ctx<'_>, client: &RelayClient) {
+    let owned = outgoing::owned(ctx);
+    match incoming::receive(ctx, client, false).await {
+        Ok((_, Ok(applied))) => {
+            ctx.host
+                .cloud_sync
+                .record_download(&ctx.database_id, Some(applied.tip), None, owned);
+        }
+        Ok((_, Err(error))) | Err(error) => {
+            ctx.host.cloud_sync.record_download(
+                &ctx.database_id,
+                None,
+                Some(normalize_error(&error)),
+                owned,
+            );
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                database = %ctx.database_id,
+                %error,
+                "initial tail pull after join or snapshot adoption did not complete; sync will retry"
+            );
+        }
+    }
 }
 
 /// Step 5, and the end of the catch-up: the store holds what every entry this device signed
@@ -130,7 +160,13 @@ async fn apply_own(
     through: u64,
 ) -> Result<Option<(u64, u64)>, String> {
     let (streams, applied) = incoming::receive(ctx, client, true).await?;
-    applied?;
+    let applied = applied?;
+    ctx.host.cloud_sync.record_download(
+        &ctx.database_id,
+        Some(applied.tip),
+        None,
+        outgoing::owned(ctx),
+    );
     let relay = streams
         .iter()
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex))

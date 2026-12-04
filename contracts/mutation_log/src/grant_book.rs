@@ -18,6 +18,8 @@
 //! - Every grant has a grant end (`until_ms`). Owner devices renew a grant while
 //!   its renew-until is ahead ([`GrantBook::due_renewals`], [`NewestGrant::renewal`]).
 
+mod select;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::entry::{EntryHeader, GrantBody};
@@ -214,39 +216,6 @@ impl GrantBook {
             .rev()
             .find(|grant| grant.body.grantee == grantee)
             .map(|grant| (grant.entry_hash, grant.position.lamport))
-    }
-
-    /// Hash, lamport, and `until_ms` of a grant to `grantee` that permits
-    /// proposing (`submit`) and is in force at `at_ms` (`until_ms > at_ms`),
-    /// choosing the furthest expiry (breaking ties by latest owner order).
-    #[must_use]
-    pub fn propose_grant_for(&self, grantee: Grantee, at_ms: u64) -> Option<(EntryHash, u64, u64)> {
-        self.grants
-            .values()
-            .filter(|grant| {
-                grant.body.grantee == grantee
-                    && may_propose(Some(grant.body.role))
-                    && grant.body.until_ms > at_ms
-            })
-            .max_by_key(|grant| (grant.body.until_ms, grant.order()))
-            .map(|grant| {
-                (
-                    grant.entry_hash,
-                    grant.position.lamport,
-                    grant.body.until_ms,
-                )
-            })
-    }
-
-    /// A member's direct-write grant in force, preferring the furthest expiry.
-    pub fn write_grant_for(&self, node: NodeKey, now: u64) -> Option<&BookGrant> {
-        self.grants()
-            .filter(|grant| {
-                grant.body.grantee == Grantee::Member(node)
-                    && grant.body.role == Role::Write
-                    && grant.body.until_ms > now
-            })
-            .max_by_key(|grant| (grant.body.until_ms, grant.order()))
     }
 
     /// The newest grant of each grantee in owner order, among those whose

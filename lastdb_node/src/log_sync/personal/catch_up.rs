@@ -70,6 +70,7 @@ pub(in crate::log_sync) use join::{abandon as abandon_join, prepare as prepare_j
 use keep::keep;
 pub(super) use mark::{has_mark, is_replacing, replacing_birth};
 use mark::{now_ms, read_mark, show, write_mark, Mark};
+pub(super) use replace::pull_tail;
 use replace::{adopt_and_apply, finish, hand_over};
 
 /// How long a start waits for one answer of the relay while it asks whether a database is

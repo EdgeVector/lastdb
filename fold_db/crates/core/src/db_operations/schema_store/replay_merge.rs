@@ -237,54 +237,90 @@ impl ReplayMergeCtx<'_> {
     }
 
     fn merge_field_metadata(&self, merged: &mut Schema, field: &str) -> FieldMetaStamps {
-        let stored_meta = self.stored_fields.meta.get(field);
+        let meta = self.stored_fields.meta.get(field);
+        let (in_s, in_i) = (self.sf.contains(field), self.inf.contains(field));
+        let fallback = in_s
+            .then(|| self.stored_fields.stamp_of(field, self.stored_winner))
+            .flatten();
+        let concrete =
+            |s: &Schema, has: bool| has && *s.get_field_type(field) != FieldValueType::Any;
+        let has_desc =
+            |s: &Schema, has: bool| has && non_empty(s.field_descriptions.get(field)).is_some();
         FieldMetaStamps {
             version: self.merge_meta_slot(
                 &mut merged.field_versions,
-                self.stored.field_versions.get(field),
-                self.incoming.field_versions.get(field),
-                stored_meta.and_then(|m| m.version.as_ref()),
+                (
+                    self.stored.field_versions.get(field),
+                    self.incoming.field_versions.get(field),
+                ),
+                meta.and_then(|m| m.version.as_ref()).or(fallback),
                 field,
             ),
             declaration: self.merge_meta_slot(
                 &mut merged.field_declarations,
-                self.stored.field_declarations.get(field),
-                self.incoming.field_declarations.get(field),
-                stored_meta.and_then(|m| m.declaration.as_ref()),
+                (
+                    self.stored.field_declarations.get(field),
+                    self.incoming.field_declarations.get(field),
+                ),
+                meta.and_then(|m| m.declaration.as_ref()).or(fallback),
                 field,
             ),
             classification: self.merge_meta_slot(
                 &mut merged.field_classifications,
-                self.stored.field_classifications.get(field),
-                self.incoming.field_classifications.get(field),
-                stored_meta.and_then(|m| m.classification.as_ref()),
+                (
+                    self.stored.field_classifications.get(field),
+                    self.incoming.field_classifications.get(field),
+                ),
+                meta.and_then(|m| m.classification.as_ref()).or(fallback),
                 field,
             ),
             interest_category: self.merge_meta_slot(
                 &mut merged.field_interest_categories,
-                self.stored.field_interest_categories.get(field),
-                self.incoming.field_interest_categories.get(field),
-                stored_meta.and_then(|m| m.interest_category.as_ref()),
+                (
+                    self.stored.field_interest_categories.get(field),
+                    self.incoming.field_interest_categories.get(field),
+                ),
+                meta.and_then(|m| m.interest_category.as_ref()).or(fallback),
                 field,
             ),
+            field_type: self.merge_present_stamp(
+                concrete(self.stored, in_s),
+                concrete(self.incoming, in_i),
+                meta.and_then(|m| m.field_type.as_ref()).or(fallback),
+            ),
+            description: self.merge_present_stamp(
+                has_desc(self.stored, in_s),
+                has_desc(self.incoming, in_i),
+                meta.and_then(|m| m.description.as_ref()).or(fallback),
+            ),
+        }
+    }
+
+    fn merge_present_stamp(
+        &self,
+        stored_present: bool,
+        incoming_present: bool,
+        s_stamp: Option<&ReplayStamp>,
+    ) -> Option<ReplayStamp> {
+        match (stored_present, incoming_present) {
+            (true, true) => Some(match s_stamp {
+                Some(st) if st > self.incoming_stamp => st.clone(),
+                _ => self.incoming_stamp.clone(),
+            }),
+            (true, false) => s_stamp.cloned(),
+            (false, true) => Some(self.incoming_stamp.clone()),
+            (false, false) => None,
         }
     }
 
     fn merge_meta_slot<V: Clone>(
         &self,
         dst: &mut HashMap<String, V>,
-        stored_val: Option<&V>,
-        incoming_val: Option<&V>,
-        stored_slot: Option<&ReplayStamp>,
+        vals: (Option<&V>, Option<&V>),
+        s_stamp: Option<&ReplayStamp>,
         field: &str,
     ) -> Option<ReplayStamp> {
-        let fallback = self
-            .sf
-            .contains(field)
-            .then(|| self.stored_fields.stamp_of(field, self.stored_winner))
-            .flatten();
-        let s_stamp = stored_slot.or_else(|| stored_val.is_some().then_some(fallback).flatten());
-        match (stored_val, incoming_val) {
+        match vals {
             (Some(s), Some(i)) => {
                 if s_stamp.is_none_or(|st| self.incoming_stamp > st) {
                     dst.insert(field.to_owned(), i.clone());

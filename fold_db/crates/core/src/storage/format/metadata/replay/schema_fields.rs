@@ -8,7 +8,7 @@
 //! that field's mark provenance to the newer schema's stamp.
 
 use super::{read_err, Metadata, ReplayStamp, Res};
-use crate::schema::types::Schema;
+use crate::schema::types::{FieldValueType, Schema};
 use disk_format::dto_store_replay::{
     AlternateKeyMarkRow, FieldKeyRow, FieldOrderRow, OrderByRow, OrderPartRow, OrderedFieldRow,
     SchemaReplayFieldWinnersRow,
@@ -23,8 +23,9 @@ use std::collections::BTreeMap;
 
 /// Originating winning `ReplayStamp` for each optional per-field metadata map
 /// (`field_versions`, `field_declarations`, `field_classifications`,
-/// `field_interest_categories`) so inherited optional metadata merges in
-/// stamp order independently of replay order.
+/// `field_interest_categories`) plus inherited `field_types` narrowings and
+/// `field_descriptions` so inherited field attributes merge and reconcile at
+/// schema fences independently of replay order.
 pub use disk_format::dto_store_replay::FieldMetaStampsRow as FieldMetaStamps;
 
 /// Originating winning `ReplayStamp` for each field (and `purpose_statement`)
@@ -76,6 +77,13 @@ impl SchemaReplayFieldWinners {
                 interest_category: schema
                     .field_interest_categories
                     .contains_key(field)
+                    .then(|| stamp.clone()),
+                field_type: (*schema.get_field_type(field) != FieldValueType::Any)
+                    .then(|| stamp.clone()),
+                description: schema
+                    .field_descriptions
+                    .get(field)
+                    .is_some_and(|text| !text.is_empty())
                     .then(|| stamp.clone()),
             };
             if !entry.is_empty() {
@@ -168,6 +176,21 @@ impl SchemaReplayFieldWinners {
             bump_meta(
                 &mut entry.interest_category,
                 schema.field_interest_categories.contains_key(field),
+                fallback.as_ref(),
+                stamp,
+            );
+            bump_meta(
+                &mut entry.field_type,
+                *schema.get_field_type(field) != FieldValueType::Any,
+                fallback.as_ref(),
+                stamp,
+            );
+            bump_meta(
+                &mut entry.description,
+                schema
+                    .field_descriptions
+                    .get(field)
+                    .is_some_and(|text| !text.is_empty()),
                 fallback.as_ref(),
                 stamp,
             );

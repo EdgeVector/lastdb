@@ -309,7 +309,7 @@ impl UdsWorkerPool {
             state: Mutex::new(PoolState::default()),
             drained: Condvar::new(),
         });
-        let stack = fold_db::env_flag::var_or("RUST_MIN_STACK", 0usize).max(8 * 1024 * 1024);
+        let stack = fold_db::env_flag::var_or("RUST_MIN_STACK", 0usize).max(64 * 1024 * 1024);
         for i in 0..workers {
             let pool = Arc::clone(&inner);
             let b = thread::Builder::new()

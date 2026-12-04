@@ -113,6 +113,7 @@ impl MutationManager {
                 .map(|prev| prev.order)
                 .into_iter()
                 .chain(existing_floor)
+                .chain(self.author_order_floor(mutations, captured))
                 .max();
             if let Some(order) = floor {
                 state.floor_above_order(order).ok_or_else(exhausted)?;

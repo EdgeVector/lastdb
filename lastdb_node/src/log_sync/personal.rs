@@ -81,7 +81,7 @@ pub(crate) use snapshot_state::{
     reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
     NOT_ADMITTED as SNAPSHOT_NOT_ADMITTED,
 };
-pub(super) use startup::{catch_up_at_start, settle_replacing_at_start, start_joined};
+pub(super) use startup::{catch_up_at_start, pull_joined, settle_replacing_at_start, start_joined};
 pub(super) use turn::{pending, send_spool, turn, waits_for_first_snapshot};
 
 use std::sync::Arc;
@@ -147,10 +147,10 @@ pub(super) fn normalize_error(error: &str) -> String {
     }
 }
 
-/// Whether the store of the registered database `id` holds its birth.
+/// Whether the store of the registered database `id` is open to requests and holds its birth.
 pub(crate) async fn holds_birth(host: &Host, id: &str) -> bool {
-    match host.databases.get(id) {
-        Some(database) => matches!(cited::birth(&database.store).await, Ok(Some(_))),
-        None => false,
+    match host.databases.find(id) {
+        Some(Ok(database)) => matches!(cited::birth(&database.store).await, Ok(Some(_))),
+        _ => false,
     }
 }

@@ -89,8 +89,19 @@ pub(crate) async fn write_path(
     let book = cited::grant_book(store).await?;
     let now = now_ms();
     if author.admits(book.state(), now, Operation::WriteDirect) {
+        let local_floor = store
+            .mutation_manager()
+            .local_signing_order_floor()
+            .await
+            .unwrap_or(0);
+        let birth_floor = author
+            .birth()
+            .map_or(0, |(_, order)| order.saturating_add(1));
+        let min_order = now.max(local_floor).max(birth_floor);
+        let max_order =
+            now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
         let grant = book
-            .write_grant_for(author.identity().node_key, now)
+            .write_grant_for_bounded(author.identity().node_key, now, min_order, max_order)
             .and_then(MemberWrite::from_grant);
         return Ok(grant.map_or(WritePath::Neither, WritePath::MemberDirect));
     }

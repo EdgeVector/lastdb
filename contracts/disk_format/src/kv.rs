@@ -75,6 +75,8 @@ pub const REPLAY_FIELDS_PREFIX: &str = "signed-replay-fields:";
 pub const REPLAY_FIELDS_SCHEMA_PREFIX: &str = "signed-replay-fields:schema:";
 pub const REPLAY_CREATED_PREFIX: &str = "signed-replay-created:";
 pub const REPLAY_DROP_WINNER_PREFIX: &str = "signed-replay-drop-winner:";
+/// Schema-level replay fence prefix (`signed-replay-drop-winner:schema-fence:<sha256(schema)>`).
+pub const REPLAY_DROP_WINNER_SCHEMA_FENCE_PREFIX: &str = "signed-replay-drop-winner:schema-fence:";
 pub const REPLAY_DROP_PREFIX: &str = "signed-replay-drop:";
 pub const REPLAY_CHAIN_PREFIX: &str = "signed-replay-chain:";
 pub const REPLAY_HEAD_PREFIX: &str = "signed-replay-head:";
