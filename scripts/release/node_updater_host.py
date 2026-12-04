@@ -6,12 +6,13 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+
+from node_updater_cleanup import OwnedCleanup
 
 LABEL = "com.edgevector.lastdbd"
 SCHEMA = "updaterproof"
@@ -102,13 +103,24 @@ def running_build(sock):
 
 class Host:
     def __init__(self):
+        require(os.environ.get("GITHUB_ACTIONS") == "true", "the updater operation runs only in CI")
         require(sys.platform == "darwin", "the updater proof runs on macOS, the one release target")
+        self.owned_cleanup = OwnedCleanup()
         self.root = Path(tempfile.mkdtemp(prefix="lu-", dir="/tmp")).resolve()
         self.home = self.root / "home"
-        self.home.mkdir()
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LASTDB", "FOLD", "EXEMEM"))}
-        self.env.update(LASTDB_HOME=str(self.home), LASTDB_ENV="dev", RUST_LOG="off")
-        self.sock = self.home / "folddb.sock"  # the current layout; `locate_socket` asks the build instead
+        self.owned_cleanup.bind(self.root, self.home)
+        try:
+            self.home.mkdir()
+            self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LASTDB", "FOLD", "EXEMEM"))}
+            # Registry reads also write a signed-list cache. Keep that real
+            # client state inside the owned root, separate from the optional
+            # poll job's HOME-based state directory.
+            self.env.update(LASTDB_HOME=str(self.home), LASTDB_ENV="dev", RUST_LOG="off",
+                            XDG_STATE_HOME=str(self.root / "state"))
+            self.sock = self.home / "folddb.sock"  # `locate_socket` asks the build for its layout.
+        except BaseException:
+            self.cleanup()
+            raise
 
     def locate_socket(self, folder):
         """The owner socket of the build in `folder`, as that build reports it in `lastdb status --json`.
@@ -130,10 +142,17 @@ class Host:
 
     def prepare(self):
         """The daemon of the service needs these to accept a seeded schema and stay quiet."""
-        daemon = {"LASTDB_ISOLATED_COPY": "1", "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1", "LASTDB_ENV": "dev",
-                  "RUST_MIN_STACK": "16777216"}
-        for name, value in daemon.items():
-            require(self.manager("launchctl", "setenv", name, value).returncode == 0, f"launchctl setenv {name} failed")
+        self.owned_cleanup.prepare()
+
+    def reserve_links(self, names):
+        self.owned_cleanup.reserve_links(names)
+
+    def make_launcher(self, target):
+        self.owned_cleanup.make_launcher(target)
+
+    def track_process(self, process):
+        self.owned_cleanup.processes.append(process)
+        return process
 
     def lastdb(self, folder, *args, timeout=1500):
         # Exit 5 is "busy": another upgrade holds the lock, e.g. the update check that
@@ -144,6 +163,7 @@ class Host:
             say(f"lastdb {' '.join(args)} -> exit {done.returncode}: {done.stdout.strip()[:300]}")
             for line in done.stderr.strip().splitlines()[-12:]:
                 print(f"    {line}")
+            self.owned_cleanup.observe()
             if not (args and args[0] == "upgrade" and done.returncode == 5) or attempt == 18:
                 return done
             time.sleep(10)
@@ -177,37 +197,38 @@ class Host:
         config.write_text(text)
 
     def diagnostics(self):
-        print("---- diagnostics ----")
-        names = ["upgrade/history.jsonl"]
-        logs = self.home / "logs"
-        names += sorted(f"logs/{p.name}" for p in logs.iterdir()) if logs.is_dir() else []
-        for name in names:
-            path = self.home / name
-            if path.is_file():
-                print(f"== {name}")
-                print("\n".join(path.read_text(errors="replace").splitlines()[-40:]))
-        print("== home top level:", sorted(p.name for p in self.home.iterdir()) if self.home.is_dir() else "missing")
-        done = self.manager("launchctl", "print", f"gui/{os.getuid()}/{LABEL}")
-        print("== launchctl print:\n" + "\n".join((done.stdout or done.stderr).splitlines()[:40]))
+        try:
+            print("---- diagnostics ----")
+            names = ["upgrade/history.jsonl"]
+            logs = self.home / "logs"
+            names += sorted(f"logs/{p.name}" for p in logs.iterdir()) if logs.is_dir() else []
+            for name in names:
+                path = self.home / name
+                if path.is_file():
+                    print(f"== {name}")
+                    print("\n".join(path.read_text(errors="replace").splitlines()[-40:]))
+            print("== home top level:", sorted(p.name for p in self.home.iterdir()) if self.home.is_dir() else "missing")
+            done = self.manager("/bin/launchctl", "print", f"gui/{os.getuid()}/{LABEL}")
+            print(f"== launchctl print: exit {done.returncode}; raw environment output omitted")
+        except Exception as error:
+            print(f"diagnostics unavailable: {type(error).__name__}; original failure retained")
 
     def cleanup(self):
         """Stop and remove what this proof installed. The runner is a throwaway machine, but a rerun is not."""
-        home = Path(os.environ["HOME"])
-        target = f"gui/{os.getuid()}/{LABEL}"
-        self.manager("launchctl", "bootout", target)
-        # `bootout` can return while launchd is still tearing the job down. A second proof that installs the
-        # same label right after would then lose its new job to the old teardown, so wait until it is gone.
-        for _ in range(60):
-            if self.manager("launchctl", "print", target).returncode != 0:
-                break
-            time.sleep(1)
-        (home / "Library/LaunchAgents" / f"{LABEL}.plist").unlink(missing_ok=True)
-        for name in ("LASTDB_ISOLATED_COPY", "LASTDB_SUPPRESS_RECOVERY_PHRASE", "LASTDB_ENV", "RUST_MIN_STACK"):
-            self.manager("launchctl", "unsetenv", name)
-        link = home / ".local/bin/lastdb"
-        if link.is_symlink():
-            link.unlink()
-        shutil.rmtree(self.root, ignore_errors=True)
+        original = sys.exception()
+        try:
+            created = self.owned_cleanup.cleanup()
+        except Exception as error:
+            failure = Fail(f"updater cleanup failed: {error}")
+            if original is not None:
+                raise BaseExceptionGroup("Updater operation and cleanup failed", [original, failure]) from None
+            raise failure from None
+        restored = ", ".join(f"{name}:" + ("unset" if self.owned_cleanup.baselines[name] is None else
+                                         "present-empty" if self.owned_cleanup.baselines[name] == "" else "present")
+                             for name in sorted(self.owned_cleanup.attempted))
+        say(f"cleanup verified: jobs absent, owned processes exited, launchctl environment restored "
+            f"({len(self.owned_cleanup.attempted)} owned keys; {restored or 'none changed'}), "
+            f"owned plists/links/poll state/root absent; created jobs: {', '.join(created) or 'none'}")
 
 
 def broken_pair(host, folder, version):
