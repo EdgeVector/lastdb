@@ -63,6 +63,7 @@ jobs:
           scripts/lints/*.py
           scripts/lints/protocol_pin/*.py
           scripts/harness.py
+          scripts/check-app-versioning.py
           scripts/operations/*.py
           scripts/benchmarks/*.py
           scripts/release/*.py
