@@ -213,6 +213,7 @@ impl serde::Serialize for ManagedReceipt {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct StageOptions<'a> {
     pub accept_install: bool,
     pub inactive: bool,
