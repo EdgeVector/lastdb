@@ -237,14 +237,14 @@ impl Host {
             .unwrap_or_else(|_| self.owned.default_id().to_owned())
     }
 
-    /// Record a local read on the active database and wake background sync if it was quiet.
-    pub(crate) fn note_active_read(&self) {
+    /// Record a local read on the active database, returning true if it was quiet
+    /// and background sync should be woken by the caller.
+    pub(crate) fn note_active_read(&self) -> bool {
         let id = self.active_database_id();
-        if let Some(Ok(database)) = self.databases.find(&id) {
-            if database.note_read() {
-                crate::log_sync::wake_for_read();
-            }
-        }
+        self.databases
+            .find(&id)
+            .and_then(Result::ok)
+            .is_some_and(|database| database.note_read())
     }
 
     pub(crate) async fn with_records<T>(

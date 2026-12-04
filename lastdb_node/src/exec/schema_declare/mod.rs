@@ -149,7 +149,8 @@ async fn dispatch_declare(
     let conflict = |e| HostError::new(409, e);
     let layout = validate_manifest_retention(d.retention, &d.catalog_schema).map_err(conflict)?;
     let records = host.records()?;
-    let _guard = records.schema_manager().lock_schema_writes().await;
+    let mgr = records.schema_manager();
+    let _guard = mgr.lock_schema_writes().await;
     Box::pin(declare_locked(host, d, caller, layout, user_hash)).await
 }
 

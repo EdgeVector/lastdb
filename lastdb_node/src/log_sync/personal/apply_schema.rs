@@ -34,10 +34,9 @@ pub(super) async fn remote_schema(
     header: &EntryHeader,
     schema: SchemaChange,
 ) -> Result<ApplyOutcome, String> {
-    let _write_guard = ctx.store.schema_manager().lock_schema_writes().await;
-    ctx.store
-        .schema_manager()
-        .ensure_unblocked(&schema.name)
+    let mgr = ctx.store.schema_manager();
+    let _write_guard = mgr.lock_schema_writes().await;
+    mgr.ensure_unblocked(&schema.name)
         .await
         .map_err(|error| failed("a schema of another device could not be applied", &error))?;
     if let Some(definition) = schema.definition {

@@ -148,7 +148,7 @@ fn cross_namespace_marks_need_post(
         let wanted = serde_json::to_value(mark).unwrap_or(Value::Null);
         let differs = held_map
             .get(field)
-            .map_or_else(|| is_active_mark(mark), |existing| existing != &wanted);
+            .map_or_else(|| is_active_mark(mark), |existing| *existing != wanted);
         if differs {
             return true;
         }

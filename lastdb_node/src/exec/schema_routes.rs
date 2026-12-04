@@ -27,6 +27,12 @@ fn annotate<T: Serialize>(schemas: impl IntoIterator<Item = T>) -> Option<Vec<Va
         .collect()
 }
 
+fn note_schema_read(host: &Host) {
+    if host.note_active_read() {
+        crate::log_sync::wake_for_read();
+    }
+}
+
 pub(in crate::exec) fn list_schemas(
     req: &UdsRequest,
     ctx: &AccessContext,
@@ -40,7 +46,7 @@ pub(in crate::exec) fn list_schemas(
         Ok(records) => records.schema_manager(),
         Err(unavailable) => return render(Err(unavailable.into()), ctx),
     };
-    host.note_active_read();
+    note_schema_read(host);
     let rows = if full {
         mgr.get_schemas_with_states()
             .ok()
@@ -103,7 +109,7 @@ fn attach_wire(target: &str, host: &Host, mut rows: Vec<Value>) -> Option<Vec<Va
 
 fn get_schema_value(host: &Host, name: &str) -> Result<Value, HostError> {
     let mgr = host.records()?.schema_manager();
-    host.note_active_read();
+    note_schema_read(host);
     let nf = || HostError::new(404, format!("Schema not found: {name}"));
     let c = resolve_schema_name(host, name)?.ok_or_else(nf)?;
     let s = mgr
