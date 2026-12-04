@@ -1,10 +1,8 @@
 //! Request signing, bounded response reading, and retry classification for [`super::RelayClient`].
 
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+use super::http_metrics::record_attempt;
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use relay_protocol::{
@@ -19,87 +17,6 @@ const RETRY_BASE: Duration = Duration::from_millis(250);
 const FAST_TRANSPORT_LIMIT: Duration = Duration::from_secs(5);
 /// Maximum JSON response payload read from `/relay/v1/*` routes (8 MiB above the 6 MiB wire cap).
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
-
-/// Per-process bound for optional local relay HTTP accounting.
-const MAX_RELAY_METRIC_RECORDS: usize = 2048;
-const MAX_RELAY_METRIC_FILE_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_RELAY_METRIC_LINE_BYTES: usize = 512;
-
-#[derive(Default)]
-struct RelayMetricWriterState {
-    records_written: usize,
-    overflow_reported: bool,
-}
-
-/// Record one actual signed API attempt to a runner-local file when explicitly enabled.
-/// Each process writes its own JSONL file, so concurrent nodes never share an append cursor.
-fn record_relay_http_attempt(
-    route: &str,
-    attempt: u32,
-    status: Option<u16>,
-    request_body_bytes: usize,
-    response_body_bytes: usize,
-) {
-    let Some(prefix) = std::env::var_os("LASTDB_RELAY_HTTP_METRICS_FILE") else {
-        return;
-    };
-    static STATE: OnceLock<Mutex<RelayMetricWriterState>> = OnceLock::new();
-    let mut state = STATE
-        .get_or_init(|| Mutex::new(RelayMetricWriterState::default()))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let prefix = prefix.to_string_lossy();
-    let path = PathBuf::from(format!("{prefix}.{}.jsonl", std::process::id()));
-
-    if state.records_written >= MAX_RELAY_METRIC_RECORDS {
-        if !state.overflow_reported {
-            let mut line = br#"{"version":1,"truncated":true,"reason":"attempt_cap"}"#.to_vec();
-            line.push(b'\n');
-            if append_relay_metric_line(&path, &line) {
-                state.overflow_reported = true;
-            }
-        }
-        return;
-    }
-
-    let record = serde_json::json!({
-        "version": 1,
-        "run_id": std::env::var("GITHUB_RUN_ID").ok(),
-        "method": "POST",
-        "route": route,
-        "attempt": attempt,
-        "status": status,
-        "request_body_bytes": request_body_bytes,
-        "response_body_bytes": response_body_bytes,
-    });
-    let Ok(mut line) = serde_json::to_vec(&record) else {
-        return;
-    };
-    line.push(b'\n');
-    if line.len() > MAX_RELAY_METRIC_LINE_BYTES {
-        return;
-    }
-    if append_relay_metric_line(&path, &line) {
-        state.records_written += 1;
-    }
-}
-
-/// Append one small line under the per-process mutex, refusing to grow past the fixed cap.
-fn append_relay_metric_line(path: &PathBuf, line: &[u8]) -> bool {
-    if line.len() > MAX_RELAY_METRIC_LINE_BYTES {
-        return false;
-    }
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
-        return false;
-    };
-    let Ok(metadata) = file.metadata() else {
-        return false;
-    };
-    if metadata.len().saturating_add(line.len() as u64) > MAX_RELAY_METRIC_FILE_BYTES {
-        return false;
-    }
-    file.write_all(line).is_ok()
-}
 
 /// A relay call that failed: the text a caller prints, and the relay's answer when it gave one
 /// other than 200.
@@ -222,13 +139,13 @@ impl RelayClient {
             let resp = match req.send().await {
                 Ok(resp) => resp,
                 Err(e) if retried < RETRIES && retryable_transport(&e, started.elapsed()) => {
-                    record_relay_http_attempt(path, retried + 1, None, raw.len(), 0);
+                    record_attempt(path, retried + 1, None, raw.len(), 0);
                     tokio::time::sleep(retry_wait(retried)).await;
                     retried += 1;
                     continue;
                 }
                 Err(e) => {
-                    record_relay_http_attempt(path, retried + 1, None, raw.len(), 0);
+                    record_attempt(path, retried + 1, None, raw.len(), 0);
                     return Err(CallError::text(format!(
                         "relay request failed: {}",
                         crate::log_sync::blob_transfer::describe(e, &url)
@@ -237,53 +154,34 @@ impl RelayClient {
             };
             let status = resp.status();
             self.note_answer(status.is_success(), resp.headers());
-            let (text, response_body_bytes) = match read_bounded_text(resp, path).await {
-                Ok(Ok((text, bytes))) => (text, bytes),
-                Ok(Err((limit_err, bytes))) => {
-                    record_relay_http_attempt(
-                        path,
-                        retried + 1,
-                        Some(status.as_u16()),
-                        raw.len(),
-                        bytes,
-                    );
-                    return Err(CallError::text(limit_err));
+            let text = match read_bounded_text(
+                resp,
+                path,
+                retried + 1,
+                raw.len(),
+                status.as_u16(),
+            )
+            .await
+            {
+                Ok(text) => text,
+                Err(RelayBodyReadError::TooLarge(message))
+                | Err(RelayBodyReadError::Invalid(message)) => {
+                    return Err(CallError::text(message));
                 }
-                Err((e, bytes))
+                Err(RelayBodyReadError::Transport(e))
                     if retried < RETRIES && retryable_transport(&e, started.elapsed()) =>
                 {
-                    record_relay_http_attempt(
-                        path,
-                        retried + 1,
-                        Some(status.as_u16()),
-                        raw.len(),
-                        bytes,
-                    );
                     tokio::time::sleep(retry_wait(retried)).await;
                     retried += 1;
                     continue;
                 }
-                Err((e, bytes)) => {
-                    record_relay_http_attempt(
-                        path,
-                        retried + 1,
-                        Some(status.as_u16()),
-                        raw.len(),
-                        bytes,
-                    );
+                Err(RelayBodyReadError::Transport(e)) => {
                     return Err(CallError::text(format!(
                         "relay response body: {}",
                         crate::log_sync::blob_transfer::describe(e, &url)
                     )));
                 }
             };
-            record_relay_http_attempt(
-                path,
-                retried + 1,
-                Some(status.as_u16()),
-                raw.len(),
-                response_body_bytes,
-            );
             if status.is_success() {
                 let answer = serde_json::from_str::<E::Answer>(&text).map_err(|error| {
                     CallError::text(if error.is_data() {
@@ -359,30 +257,50 @@ fn is_permanent_refusal(status: u16, answer: Option<&ErrorAnswer>) -> bool {
         || (status == 429 && !is_transient(status, answer))
 }
 
+enum RelayBodyReadError {
+    TooLarge(String),
+    Invalid(String),
+    Transport(reqwest::Error),
+}
+
 async fn read_bounded_text(
     mut resp: reqwest::Response,
     path: &str,
-) -> Result<Result<(String, usize), (String, usize)>, (reqwest::Error, usize)> {
+    attempt: u32,
+    request_body_bytes: usize,
+    status: u16,
+) -> Result<String, RelayBodyReadError> {
     let mut buf = Vec::new();
     loop {
         let chunk = match resp.chunk().await {
             Ok(Some(chunk)) => chunk,
             Ok(None) => break,
-            Err(error) => return Err((error, buf.len())),
+            Err(error) => {
+                record_attempt(path, attempt, Some(status), request_body_bytes, buf.len());
+                return Err(RelayBodyReadError::Transport(error));
+            }
         };
         if buf.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
             let bytes = buf.len().saturating_add(chunk.len());
-            return Ok(Err((
-                format!("relay {path} response exceeded {MAX_RESPONSE_BYTES} bytes"),
-                bytes,
+            record_attempt(path, attempt, Some(status), request_body_bytes, bytes);
+            return Err(RelayBodyReadError::TooLarge(format!(
+                "relay {path} response exceeded {MAX_RESPONSE_BYTES} bytes"
             )));
         }
         buf.extend_from_slice(&chunk);
     }
     let bytes = buf.len();
     match String::from_utf8(buf) {
-        Ok(text) => Ok(Ok((text, bytes))),
-        Err(_) => Ok(Err(("relay response is not UTF-8".into(), bytes))),
+        Ok(text) => {
+            record_attempt(path, attempt, Some(status), request_body_bytes, bytes);
+            Ok(text)
+        }
+        Err(_) => {
+            record_attempt(path, attempt, Some(status), request_body_bytes, bytes);
+            Err(RelayBodyReadError::Invalid(
+                "relay response is not UTF-8".into(),
+            ))
+        }
     }
 }
 
