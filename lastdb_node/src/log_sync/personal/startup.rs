@@ -117,6 +117,7 @@ async fn adopt_joined(
 
 /// Pull remote streams once for a newly joined database that opened without a snapshot,
 /// before it is released to live requests.
+#[inline(never)]
 pub(in crate::log_sync) fn pull_joined<'a>(
     host: &'a Host,
     client: &'a RelayClient,

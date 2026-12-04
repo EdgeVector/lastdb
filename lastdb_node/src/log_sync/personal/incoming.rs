@@ -135,15 +135,22 @@ async fn run(
     Ok(applied)
 }
 
+type ReceiveResult = Result<(Vec<RelayStream>, Result<Applied, String>), String>;
+
 /// Apply what the relay holds of a database: the owner's streams, and the streams of every
 /// member a grant let propose. Returns the last listing with what the read applied or why it
 /// stopped, so a caller can send on that listing after a failed read. `Err` when the relay
 /// gave no listing at all.
-pub(super) async fn receive(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
+#[inline(never)]
+pub(super) fn receive<'a>(
+    ctx: &'a Ctx<'_>,
+    client: &'a RelayClient,
     own: bool,
-) -> Result<(Vec<RelayStream>, Result<Applied, String>), String> {
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ReceiveResult> + Send + 'a>> {
+    Box::pin(receive_inner(ctx, client, own))
+}
+
+async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> ReceiveResult {
     let mut total = Applied::default();
     let mut streams: Option<Vec<RelayStream>> = None;
     for _ in 0..PASSES {

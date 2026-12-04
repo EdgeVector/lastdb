@@ -127,10 +127,10 @@ impl Metadata {
         }
         self.accept_replay(ReplayTarget::Schema(name), replay.stamp)
             .await?;
-        self.accept_replay_drop_schema(name, replay.stamp).await?;
         if let Some(fence) = replay.fence_stamp {
             self.accept_replay_schema_fence(name, fence).await?;
         }
+        self.accept_replay_drop_schema(name, replay.stamp).await?;
         self.stage(vec![(key, Some(intent.into_bytes()))])
             .await
             .map_err(read_err)

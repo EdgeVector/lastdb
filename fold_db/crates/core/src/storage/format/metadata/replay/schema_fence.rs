@@ -37,19 +37,28 @@ impl Metadata {
     }
 
     /// Stage a greater schema-fence stamp in the current write scope.
+    ///
+    /// On a format-16 home created before `schema-fence` existed, an existing
+    /// `drop-winner` row represents the historical schema exclusion floor; keep
+    /// it as a lower bound so writing a lower incompatible-loser stamp never
+    /// weakens that boundary.
     pub(crate) async fn accept_replay_schema_fence(
         &self,
         schema: &str,
         stamp: &ReplayStamp,
     ) -> Res<bool> {
-        if self
-            .replay_schema_fence(schema)
-            .await?
-            .is_some_and(|prev| prev >= *stamp)
-        {
+        let existing = self.replay_schema_fence(schema).await?;
+        if existing.as_ref().is_some_and(|prev| prev >= stamp) {
             return Ok(false);
         }
-        let bytes = serde_json::to_vec(stamp).map_err(read_err)?;
+        let next = match existing {
+            Some(_) => stamp.clone(),
+            None => match self.replay_drop_winner(schema).await? {
+                Some(prior_drop) if &prior_drop > stamp => prior_drop,
+                _ => stamp.clone(),
+            },
+        };
+        let bytes = serde_json::to_vec(&next).map_err(read_err)?;
         self.stage(vec![(schema_fence_key(schema), Some(bytes))])
             .await
             .map_err(read_err)

@@ -80,7 +80,7 @@ pub(super) async fn adopt_and_apply(
 /// the sync loop retries on the next turn.
 pub(in crate::log_sync::personal) async fn pull_tail(ctx: &Ctx<'_>, client: &RelayClient) {
     let owned = outgoing::owned(ctx);
-    match Box::pin(incoming::receive(ctx, client, false)).await {
+    match incoming::receive(ctx, client, false).await {
         Ok((_, Ok(applied))) => {
             ctx.host
                 .cloud_sync

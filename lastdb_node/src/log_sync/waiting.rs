@@ -35,6 +35,7 @@ static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Ask the relay for the birth of the waiting database `database_id`, and open its store when
 /// the relay gives it. A request that joins a database calls it once, and the sync loop calls
 /// it each turn. It does nothing for a database that does not wait.
+#[inline(never)]
 pub(crate) fn open_waiting<'a>(
     host: &'a Host,
     database_id: &'a str,

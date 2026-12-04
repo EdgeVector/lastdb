@@ -135,7 +135,18 @@ pub(super) struct ReplayRecord {
 
 /// Apply consecutive plain record entries and advance their stream once.  The
 /// caller has already checked signatures and chain order for every entry.
-pub(super) async fn records_at_head(
+#[inline(never)]
+pub(super) fn records_at_head<'a>(
+    ctx: &'a Ctx<'_>,
+    stream: &'a str,
+    first_seq: u64,
+    next: &'a ReplayStreamHead,
+    records: Vec<ReplayRecord>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+    Box::pin(records_at_head_inner(ctx, stream, first_seq, next, records))
+}
+
+async fn records_at_head_inner(
     ctx: &Ctx<'_>,
     stream: &str,
     first_seq: u64,
@@ -166,7 +177,21 @@ pub(super) async fn records_at_head(
 /// Apply an entry of another device. The record write, its winner row, the
 /// signed-log `rows` and the head row of the stream are one transaction, so a
 /// restart replays nothing. Only a record write carries rows.
-pub(super) async fn remote(
+#[inline(never)]
+pub(super) fn remote<'a>(
+    ctx: &'a Ctx<'_>,
+    stream: &'a str,
+    next: &'a ReplayStreamHead,
+    header: &'a EntryHeader,
+    change: Change,
+    blob: Option<&'a Path>,
+    rows: &'a [LogRow],
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ApplyOutcome, String>> + Send + 'a>>
+{
+    Box::pin(remote_inner(ctx, stream, next, header, change, blob, rows))
+}
+
+async fn remote_inner(
     ctx: &Ctx<'_>,
     stream: &str,
     next: &ReplayStreamHead,

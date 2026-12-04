@@ -16,6 +16,7 @@
 //! is sent. A proposal that passes can still end `not_accepted`, because the
 //! record can change before the owner decides.
 
+mod draft;
 mod parse;
 pub(super) mod rule;
 
@@ -23,23 +24,19 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::fold_db_core::FoldDB;
-use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
-use mutation_log::{
-    admit, author_data, data_record, entry_hash, AuthorCtx, DatabaseId, EntryHash, GrantBook,
-    Grantee, NodeKey, Operation, SignedEntry, StreamKind,
-};
+use fold_db::storage::disk_backup::accepted::LocalEntry;
+use mutation_log::{admit, entry_hash, DatabaseId, GrantBook, Grantee, NodeKey, Operation};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
+use draft::Draft;
 use parse::{canonicalize_proposed, envelope, parse, Proposed};
 use rule::{Expect, Live, Refusal};
 
-use super::chain_author::{head_of, AuthorIdentity};
-use super::personal::cited::{self, Mine};
+use super::chain_author::AuthorIdentity;
+use super::personal::cited;
 use crate::host::Host;
-use crate::owner_seal::{seal_proposal, ProposalSlot};
 
 /// Share-write contribution failures, in the owner route's terms.
 #[derive(Debug)]
@@ -199,9 +196,23 @@ pub(crate) async fn submit(
     {
         return Err(ContributionError::Forbidden);
     }
+    let prev = store
+        .mutation_manager()
+        .local_stream_head()
+        .await
+        .ok()
+        .flatten();
+    let min_order = now
+        .max(prev.map_or(0, |h| h.order.saturating_add(1)))
+        .max(birth.header().lamport.saturating_add(1));
     let max_order = now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
     let (grant_hash, grant_lamport, grant_until_ms) = book
-        .propose_grant_for_bounded(Grantee::Member(identity.node_key), now, max_order)
+        .propose_grant_for_bounded(
+            Grantee::Member(identity.node_key),
+            now,
+            min_order,
+            max_order,
+        )
         .ok_or(ContributionError::Forbidden)?;
     canonicalize_proposed(&store, &mut proposed)?;
     let (expected, live) = expected_state(&store, &proposed, &owner).await?;
@@ -279,86 +290,6 @@ async fn append_proposal(
         ContributionError::Unavailable
     })?;
     Ok(appended.seq)
-}
-
-/// What a proposal says, before the store gives it its place in this device's stream.
-struct Draft<'a> {
-    database: DatabaseId,
-    owner: NodeKey,
-    /// Hash and order value of the birth, and of the qualifying propose grant to this member.
-    birth: (EntryHash, u64),
-    grant: (EntryHash, u64),
-    /// Expiry (`until_ms`) of `grant`; the signed order value must stay strictly below it.
-    grant_until_ms: u64,
-    namespace: &'a str,
-    record_key: &'a str,
-    value: &'a [u8],
-    mutation_id: &'a str,
-    digest: &'a str,
-}
-
-impl Draft<'_> {
-    /// Seal and sign the proposal as the entry after `previous`, at order value
-    /// `order`, with the rows that commit with it.
-    fn sign(
-        &self,
-        identity: &AuthorIdentity,
-        previous: Option<&LocalEntry>,
-        order: u64,
-    ) -> Result<(SignedLocal, Vec<LogRow>), String> {
-        if order >= self.grant_until_ms {
-            return Err("the proposal's order value is past the cited grant's expiry".to_owned());
-        }
-        let stream_head = head_of(previous).map_err(|()| "a stream head has a bad hash")?;
-        let mut ctx = AuthorCtx {
-            database_id: self.database,
-            node_key: identity.node_key,
-            device_id: identity.device_id,
-            stream_head,
-            seen_heads: Vec::new(),
-            seen_lamports: Vec::new(),
-            authored_at_ms: order,
-        };
-        ctx.cite(self.birth.0, self.birth.1);
-        ctx.cite(self.grant.0, self.grant.1);
-        // Sealed to the owner, not with the shared read key: no other member may
-        // read a proposal before the owner decides it.
-        let slot = ProposalSlot {
-            database: self.database,
-            owner: self.owner,
-            node_key: ctx.node_key,
-            device_id: ctx.device_id,
-            writer_seq: ctx.next_writer_seq(),
-        };
-        let record = data_record(
-            StreamKind::Proposal,
-            self.namespace,
-            self.record_key,
-            self.value,
-        );
-        let body = seal_proposal(&slot, record).map_err(|_| "the proposal could not be sealed")?;
-        let entry = author_data(&ctx, &identity.signing_key, body)
-            .map_err(|_| "the proposal could not be signed")?;
-        if entry.header().lamport != order {
-            return Err("the proposal's order value is not the one the store gave".to_owned());
-        }
-        let hash = entry_hash(&entry).map_err(|_| "the proposal has no hash")?;
-        let mine = Mine {
-            writer_seq: entry.header().writer_seq,
-            entry_hash: hash,
-            body_sha256: self.digest.to_owned(),
-        };
-        let rows = cited::own_proposal_rows(&entry, &hash, self.mutation_id, &mine)?;
-        let signed = SignedLocal {
-            entry: encode(&entry)?,
-            hash: hash.to_hex(),
-        };
-        Ok((signed, rows))
-    }
-}
-
-fn encode(entry: &SignedEntry) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(entry).map_err(|_| "cannot encode a signed entry".to_owned())
 }
 
 pub(super) fn hex_digest(bytes: &[u8]) -> String {

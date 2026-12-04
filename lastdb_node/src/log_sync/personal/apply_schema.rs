@@ -29,13 +29,26 @@ enum SchemaPlan {
         schema: Box<Schema>,
         field_winners: SchemaReplayFieldWinners,
         fence_drop: bool,
+        preserve_fence: Option<ReplayStamp>,
     },
     ReplaceIncompatible {
         loser: Option<ReplayStamp>,
     },
 }
 
-pub(super) async fn remote_schema(
+#[inline(never)]
+pub(super) fn remote_schema<'a>(
+    ctx: &'a Ctx<'_>,
+    stream: &'a str,
+    next: &'a ReplayStreamHead,
+    header: &'a EntryHeader,
+    schema: SchemaChange,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ApplyOutcome, String>> + Send + 'a>>
+{
+    Box::pin(remote_schema_inner(ctx, stream, next, header, schema))
+}
+
+async fn remote_schema_inner(
     ctx: &Ctx<'_>,
     stream: &str,
     next: &ReplayStreamHead,
@@ -95,9 +108,10 @@ async fn put_schema(
         let mut reconciled_floor = None;
         match &plan {
             SchemaPlan::ReplaceIncompatible { loser } => {
+                let fence = loser.clone().unwrap_or_else(zero_fence_stamp);
                 ctx.store
                     .schema_manager()
-                    .drop_replay_schema(&name, &replace_id, &replace_digest, &stamp, loser.as_ref())
+                    .drop_replay_schema(&name, &replace_id, &replace_digest, &stamp, Some(&fence))
                     .await
                     .map_err(fail)?;
             }
@@ -174,7 +188,13 @@ async fn classify_in_scope(
             bound >= stamp
         }
     };
-    if fence_held.as_ref().is_some_and(beats_entry) {
+    // Homes created before `schema-fence` existed carry only `drop-winner`; fall
+    // back to it so pre-drop declarations never merge into a recreated schema.
+    if fence_held
+        .as_ref()
+        .or(drop_held.as_ref())
+        .is_some_and(beats_entry)
+    {
         return Ok(SchemaPlan::NoOp);
     }
     let existing = ctx.store.schema_manager().get_schema_metadata(name)?;
@@ -197,6 +217,7 @@ async fn classify_in_scope(
                         schema: Box::new(merged),
                         field_winners,
                         fence_drop: false,
+                        preserve_fence: None,
                     }
                 },
             );
@@ -213,10 +234,17 @@ async fn classify_in_scope(
         return Ok(SchemaPlan::NoOp);
     }
     let field_winners = SchemaCore::replay_field_winners_for(definition, stamp);
+    let fence_drop = replaced_here || drop_held.is_some();
+    let preserve_fence = if fence_held.is_none() {
+        drop_held
+    } else {
+        None
+    };
     Ok(SchemaPlan::Load {
         schema: Box::new(definition.clone()),
         field_winners,
-        fence_drop: replaced_here || drop_held.is_some(),
+        fence_drop,
+        preserve_fence,
     })
 }
 
@@ -245,14 +273,15 @@ async fn commit_put(
                     "schema winner changed during replay; retrying floor reconciliation".into(),
                 ));
             }
-            manager.accept_replay_drop_schema(name, &winner).await?;
             manager.accept_replay_schema_fence(name, &loser).await?;
+            manager.accept_replay_drop_schema(name, &winner).await?;
             Ok(())
         }
         SchemaPlan::Load {
             schema,
             field_winners,
             fence_drop,
+            preserve_fence,
         } => {
             ctx.store
                 .schema_manager()
@@ -262,6 +291,9 @@ async fn commit_put(
             manager
                 .stage_replay_schema_field_winners(name, &field_winners)
                 .await?;
+            if let Some(fence) = preserve_fence {
+                manager.accept_replay_schema_fence(name, &fence).await?;
+            }
             if fence_drop {
                 manager.accept_replay_drop_schema(name, stamp).await?;
             }
@@ -296,8 +328,8 @@ async fn drop_schema(
                 manager
                     .observe_replay_time(super::apply::observed_stamp_order(ctx, &stamp))
                     .await?;
-                manager.accept_replay_drop_schema(name, &stamp).await?;
                 manager.accept_replay_schema_fence(name, &stamp).await?;
+                manager.accept_replay_drop_schema(name, &stamp).await?;
                 manager.accept_replay_schema(name, &stamp).await?;
                 Ok(())
             })
@@ -310,6 +342,15 @@ async fn drop_schema(
             &error,
         )
     })
+}
+
+fn zero_fence_stamp() -> ReplayStamp {
+    ReplayStamp {
+        ordering_ms: 0,
+        writer_key: String::new(),
+        writer_device: String::new(),
+        writer_seq: 0,
+    }
 }
 
 fn schema_receipt(
