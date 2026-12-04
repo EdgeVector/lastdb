@@ -186,14 +186,6 @@
       "DeveloperEarningsResponse": {
         "description": "2xx response body for `GET /api/developer/earnings`.",
         "properties": {
-          "cash_payout_enabled": {
-            "type": "boolean"
-          },
-          "cash_payout_threshold_cents": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
           "clawed_back_cents": {
             "format": "uint64",
             "minimum": 0,
@@ -227,11 +219,6 @@
             "minimum": 0,
             "type": "integer"
           },
-          "paid_out_cents": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
           "pending_cents": {
             "format": "uint64",
             "minimum": 0,
@@ -251,11 +238,8 @@
           "pending_cents",
           "cleared_cents",
           "credited_cents",
-          "paid_out_cents",
           "clawed_back_cents",
-          "clearing_hold_days",
-          "cash_payout_threshold_cents",
-          "cash_payout_enabled"
+          "clearing_hold_days"
         ],
         "type": "object"
       },
