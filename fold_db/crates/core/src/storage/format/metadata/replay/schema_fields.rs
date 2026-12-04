@@ -7,10 +7,17 @@
 //! order-independent: merging an older field into a newer schema never promotes
 //! that field's mark provenance to the newer schema's stamp.
 
-use super::{read_err, Metadata, ReplayStamp, Res, WINNER_SLOT};
+use super::{read_err, Metadata, ReplayStamp, Res};
 use crate::schema::types::Schema;
+use disk_format::dto_store_replay::{
+    AlternateKeyMarkRow, FieldKeyRow, FieldOrderRow, OrderByRow, OrderPartRow, OrderedFieldRow,
+    SchemaReplayFieldWinnersRow,
+};
+use disk_format::kv as dk;
 use lastdb_model::hex::sha256_hex;
-use schema_types::field_keys::FieldKey;
+use schema_types::field_keys::{
+    AlternateKeyMark, FieldKey, FieldOrder, OrderBy, OrderPart, OrderedField,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -18,27 +25,7 @@ use std::collections::BTreeMap;
 /// (`field_versions`, `field_declarations`, `field_classifications`,
 /// `field_interest_categories`) so inherited optional metadata merges in
 /// stamp order independently of replay order.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FieldMetaStamps {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<ReplayStamp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub declaration: Option<ReplayStamp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub classification: Option<ReplayStamp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interest_category: Option<ReplayStamp>,
-}
-
-impl FieldMetaStamps {
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.version.is_none()
-            && self.declaration.is_none()
-            && self.classification.is_none()
-            && self.interest_category.is_none()
-    }
-}
+pub use disk_format::dto_store_replay::FieldMetaStampsRow as FieldMetaStamps;
 
 /// Originating winning `ReplayStamp` for each field (and `purpose_statement`)
 /// of an installed schema, optional per-field metadata provenance, plus active
@@ -220,8 +207,100 @@ fn bump_meta(
     }
 }
 
+const fn order_to_row(order: FieldOrder) -> FieldOrderRow {
+    match order {
+        FieldOrder::Ascending => FieldOrderRow::Ascending,
+        FieldOrder::LargestFirst => FieldOrderRow::LargestFirst,
+    }
+}
+
+const fn order_from_row(order: FieldOrderRow) -> FieldOrder {
+    match order {
+        FieldOrderRow::Ascending => FieldOrder::Ascending,
+        FieldOrderRow::LargestFirst => FieldOrder::LargestFirst,
+    }
+}
+
+fn order_part_to_row(part: &OrderPart) -> OrderPartRow {
+    match part {
+        OrderPart::Field(name) => OrderPartRow::Field(name.clone()),
+        OrderPart::Ordered(ordered) => OrderPartRow::Ordered(OrderedFieldRow {
+            field: ordered.field.clone(),
+            order: order_to_row(ordered.order),
+        }),
+    }
+}
+
+fn order_part_from_row(part: OrderPartRow) -> OrderPart {
+    match part {
+        OrderPartRow::Field(name) => OrderPart::Field(name),
+        OrderPartRow::Ordered(ordered) => OrderPart::Ordered(OrderedField {
+            field: ordered.field,
+            order: order_from_row(ordered.order),
+        }),
+    }
+}
+
+fn field_key_to_row(key: &FieldKey) -> FieldKeyRow {
+    FieldKeyRow {
+        alternate_key: key.alternate_key.as_ref().map(|mark| match mark {
+            AlternateKeyMark::Flag(flag) => AlternateKeyMarkRow::Flag(*flag),
+            AlternateKeyMark::Ordered(by) => AlternateKeyMarkRow::Ordered(OrderByRow {
+                order_by: by.order_by.iter().map(order_part_to_row).collect(),
+            }),
+        }),
+        sorted: key.sorted.map(order_to_row),
+    }
+}
+
+fn field_key_from_row(row: FieldKeyRow) -> FieldKey {
+    FieldKey {
+        alternate_key: row.alternate_key.map(|mark| match mark {
+            AlternateKeyMarkRow::Flag(flag) => AlternateKeyMark::Flag(flag),
+            AlternateKeyMarkRow::Ordered(by) => AlternateKeyMark::Ordered(OrderBy {
+                order_by: by.order_by.into_iter().map(order_part_from_row).collect(),
+            }),
+        }),
+        sorted: row.sorted.map(order_from_row),
+    }
+}
+
+impl From<&SchemaReplayFieldWinners> for SchemaReplayFieldWinnersRow {
+    fn from(value: &SchemaReplayFieldWinners) -> Self {
+        Self {
+            fields: value.fields.clone(),
+            purpose: value.purpose.clone(),
+            deferred_keys: value
+                .deferred_keys
+                .iter()
+                .map(|(k, v)| (k.clone(), field_key_to_row(v)))
+                .collect(),
+            meta: value.meta.clone(),
+        }
+    }
+}
+
+impl From<SchemaReplayFieldWinnersRow> for SchemaReplayFieldWinners {
+    fn from(row: SchemaReplayFieldWinnersRow) -> Self {
+        Self {
+            fields: row.fields,
+            purpose: row.purpose,
+            deferred_keys: row
+                .deferred_keys
+                .into_iter()
+                .map(|(k, v)| (k, field_key_from_row(v)))
+                .collect(),
+            meta: row.meta,
+        }
+    }
+}
+
 fn schema_fields_key(schema_name: &str) -> String {
-    format!("{WINNER_SLOT}schema-fields:{}", sha256_hex(schema_name))
+    format!(
+        "{}{}",
+        dk::REPLAY_WINNER_SCHEMA_FIELDS_PREFIX,
+        sha256_hex(schema_name)
+    )
 }
 
 impl Metadata {
@@ -237,7 +316,11 @@ impl Metadata {
             .get(key.as_bytes())
             .await
             .map_err(read_err)?
-            .map(|bytes| serde_json::from_slice(&bytes).map_err(read_err))
+            .map(|bytes| {
+                serde_json::from_slice::<SchemaReplayFieldWinnersRow>(&bytes)
+                    .map(SchemaReplayFieldWinners::from)
+                    .map_err(read_err)
+            })
             .transpose()
             .map(Option::unwrap_or_default)
     }
@@ -249,7 +332,8 @@ impl Metadata {
         schema_name: &str,
         winners: &SchemaReplayFieldWinners,
     ) -> Res {
-        let bytes = serde_json::to_vec(winners).map_err(read_err)?;
+        let row = SchemaReplayFieldWinnersRow::from(winners);
+        let bytes = serde_json::to_vec(&row).map_err(read_err)?;
         self.stage(vec![(schema_fields_key(schema_name), Some(bytes))])
             .await
             .map_err(read_err)

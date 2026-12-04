@@ -562,7 +562,11 @@ It reached Homebrew and the DEV update list. The PROD update list excluded it.
 The fixed compatibility baseline is [Homebrew 0.23.63](https://github.com/EdgeVector/homebrew-lastdb/pull/218).
 
 Required CI uses `scripts/operations/upgrade_apps_proof.py` to write a known
-record with that pinned release on a fresh synthetic home. A candidate with
+record with that pinned release on a fresh synthetic home, and
+`scripts/operations/pinned_home_proof.py` on Apple Silicon to prove two-way
+upgrade and rollback compatibility against the pinned format-16 nightly
+(verifying the pinned archive, upgrading to the candidate, writing a second
+record, rolling back, and reading back both records). A candidate with
 the same marker must take over the service and read the record. For a higher
 format number, the previous updater must refuse the switch and preserve the
 home. Keep the baseline fixed for the life of the format. When a new format

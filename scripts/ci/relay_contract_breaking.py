@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 from contracts_lib import ensure_base_commit, git_show_base, run_oasdiff_breaking, strip_doc_keys
-from openapi_extra_checks import diff_unreferenced_schemas
+from openapi_extra_checks import diff_relay_extensions, diff_unreferenced_schemas
 
 CONTRACT = "contracts/snapshots/exemem-relay.openapi.json"
 GENERATED_MARK = "Generated from the relay_protocol crate"
@@ -110,9 +110,10 @@ def main() -> int:
         print(f"::error::relay contract: {report}")
         return 1
 
-    extra_breaking, _ = diff_unreferenced_schemas(
-        json.loads(text), json.loads(head_text), rollback_safe=False
-    )
+    base_doc, head_doc = json.loads(text), json.loads(head_text)
+    schema_breaking, _ = diff_unreferenced_schemas(base_doc, head_doc, rollback_safe=False)
+    ext_breaking, _ = diff_relay_extensions(base_doc, head_doc)
+    extra_breaking = schema_breaking + ext_breaking
     for item in extra_breaking:
         print(f"error [contract-extra]: {item}")
 

@@ -26,6 +26,8 @@ export interface ClientContext {
   readonly appId: string;
   readonly transport: Transport;
   readonly databasePath: string | null;
+  readonly isAppSocket?: boolean;
+  readonly hasExplicitAppHeader?: boolean;
 }
 
 const DATABASE_SELECTOR_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;

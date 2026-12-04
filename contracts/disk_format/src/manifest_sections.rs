@@ -187,6 +187,7 @@ pub(super) fn kv_section() -> Value {
 fn metadata_prefixes_section() -> Value {
     json!({
         "replay_winner": kv::REPLAY_WINNER_PREFIX,
+        "replay_winner_schema_fields": kv::REPLAY_WINNER_SCHEMA_FIELDS_PREFIX,
         "replay_file_winner": kv::REPLAY_FILE_WINNER_PREFIX,
         "replay_inline_winner": kv::REPLAY_INLINE_WINNER_PREFIX,
         "replay_delete_winner": kv::REPLAY_DELETE_WINNER_PREFIX,

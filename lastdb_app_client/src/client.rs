@@ -82,8 +82,9 @@ impl Client {
     }
 
     /// The longest one socket read or write of a call waits for the node. The default is 30
-    /// seconds. A call that times out leaves the outcome of a write unknown: read the records
-    /// before a write is sent again (the retry helpers never resend after a timeout).
+    /// seconds; a zero duration is rejected with [`Error::Request`] on send. A call that times out
+    /// leaves the outcome of a write unknown: read the records before a write is sent again (the
+    /// retry helpers never resend after a timeout).
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
@@ -285,6 +286,9 @@ impl Client {
         body: Option<&[u8]>,
         extra: &[(&str, String)],
     ) -> Result<Response> {
+        if self.timeout.is_zero() {
+            return Err(Error::Request("timeout must be greater than zero".into()));
+        }
         let mut headers: Vec<(&str, String)> = vec![("X-LastDB-Client", self.client_name.clone())];
         let app_header = self.app.as_deref().or_else(|| {
             let is_owner_socket =
@@ -334,7 +338,7 @@ fn refusal(reply: &Response) -> Error {
     api.into()
 }
 
-/// An `Error` object of `app-api.json`. A 503 with no code is `busy`.
+/// An `Error` object of `contracts/snapshots/lastdb-app-api.openapi.json`. A 503 with no code is `busy`.
 pub(crate) fn api_error(status: u16, error: &Value, retry_after: Option<u64>) -> ApiError {
     let text = |name: &str| error.get(name).and_then(Value::as_str).map(str::to_owned);
     let code = text("code").unwrap_or_else(|| {

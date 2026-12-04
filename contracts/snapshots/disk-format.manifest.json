@@ -287,6 +287,7 @@
         "replay_inline_winner": "signed-replay-inline-winner:",
         "replay_receipt": "signed-replay-receipt:",
         "replay_winner": "signed-replay-winner:",
+        "replay_winner_schema_fields": "signed-replay-winner:schema-fields:",
         "retired_prefixes": [
           "portable-entry:",
           "portable-inbox:",
@@ -657,6 +658,17 @@
         "matched"
       ],
       "type": "object"
+    },
+    "AlternateKeyMarkRow": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/schemas/OrderByRow"
+        }
+      ],
+      "description": "Alternate-key mark inside [`FieldKeyRow`]: either a boolean flag or an `order_by` specification."
     },
     "AppGrantsCatalogFile": {
       "additionalProperties": false,
@@ -1405,6 +1417,87 @@
         "stage"
       ],
       "type": "object"
+    },
+    "FieldKeyRow": {
+      "additionalProperties": false,
+      "description": "Persisted field-key mark mirroring `schema_types::field_keys::FieldKey`.",
+      "properties": {
+        "alternate_key": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/AlternateKeyMarkRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sorted": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/FieldOrderRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FieldMetaStampsRow": {
+      "description": "Originating winning [`ReplayStampRow`] for each optional per-field metadata map\n(`field_versions`, `field_declarations`, `field_classifications`,\n`field_interest_categories`) inside [`SchemaReplayFieldWinnersRow`].",
+      "properties": {
+        "classification": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ReplayStampRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "declaration": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ReplayStampRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "interest_category": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ReplayStampRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ReplayStampRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FieldOrderRow": {
+      "description": "Sort order of a sorted field or one `order_by` part inside [`FieldKeyRow`].",
+      "enum": [
+        "ascending",
+        "largest_first"
+      ],
+      "type": "string"
     },
     "FileMarkerRow": {
       "additionalProperties": false,
@@ -2392,6 +2485,50 @@
       },
       "type": "object"
     },
+    "OrderByRow": {
+      "additionalProperties": false,
+      "description": "Ordered alternate-key specification inside [`AlternateKeyMarkRow::Ordered`].",
+      "properties": {
+        "order_by": {
+          "items": {
+            "$ref": "#/schemas/OrderPartRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "order_by"
+      ],
+      "type": "object"
+    },
+    "OrderPartRow": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/schemas/OrderedFieldRow"
+        }
+      ],
+      "description": "One `order_by` part inside [`OrderByRow`]: either a bare field name or an explicit field + order."
+    },
+    "OrderedFieldRow": {
+      "additionalProperties": false,
+      "description": "Explicit field and sort direction inside [`OrderPartRow::Ordered`].",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "order": {
+          "$ref": "#/schemas/FieldOrderRow",
+          "default": "ascending"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "type": "object"
+    },
     "PositionRow": {
       "additionalProperties": false,
       "description": "Logical stream position (`source_stream`, `sequence`).",
@@ -2974,6 +3111,41 @@
         "fields",
         "writer"
       ],
+      "type": "object"
+    },
+    "SchemaReplayFieldWinnersRow": {
+      "description": "Per-field replay stamp provenance stored under\n`metadata/signed-replay-winner:schema-fields:<sha256(schema)>`.",
+      "properties": {
+        "deferred_keys": {
+          "additionalProperties": {
+            "$ref": "#/schemas/FieldKeyRow"
+          },
+          "type": "object"
+        },
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/schemas/ReplayStampRow"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "meta": {
+          "additionalProperties": {
+            "$ref": "#/schemas/FieldMetaStampsRow"
+          },
+          "type": "object"
+        },
+        "purpose": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ReplayStampRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
       "type": "object"
     },
     "SchemaRetentionAgeRow": {

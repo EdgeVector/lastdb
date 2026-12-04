@@ -1,9 +1,9 @@
 /**
  * The LastDB runtime app client facade.
  *
- * Wraps the node's Unix-socket data plane. `read`, `write`, and `changes`
- * call the app API (`/v1`). The other methods are owner-socket operations
- * that are not record calls: version, identity, schemas, databases,
+ * Wraps the node's Unix-socket data plane. `read`, `write`, `changes`, and
+ * `databases` call the app API (`/v1`). The other methods are owner-socket
+ * operations that are not record calls: version, identity, schemas, databases,
  * and the status of a write that waits.
  */
 
@@ -61,6 +61,19 @@ function buildClientHeaders(
   return headers;
 }
 
+const EXPLICIT_APP_HEADER_TRANSPORTS = new WeakSet<Transport>();
+
+function hasAppHeader(headers?: Record<string, string>): boolean {
+  return (
+    headers !== undefined &&
+    Object.keys(headers).some((k) => k.toLowerCase() === 'x-lastdb-app')
+  );
+}
+
+function socketPathFromTarget(target: string): string {
+  return target.startsWith('unix:') ? target.slice('unix:'.length) : target;
+}
+
 /** True for the shared app socket (`apps.sock`) or a database-bound app socket (`.../lastdb-app-<id>/<N>`). */
 function isAppSocketPath(socketPath: string): boolean {
   const name = basename(socketPath);
@@ -76,15 +89,14 @@ export async function connect<DatabaseId extends string | undefined = undefined>
   const transport: Transport = options.socketPath
     ? udsTransport(options.socketPath, defaultHeaders, { timeoutMs: options.timeoutMs })
     : openDiscoveredSocket({ defaultHeaders, timeoutMs: options.timeoutMs });
+  if (hasAppHeader(options.defaultHeaders)) {
+    EXPLICIT_APP_HEADER_TRANSPORTS.add(transport);
+  }
 
   const client = new LastDbClient<DatabaseId>(options.appId, transport, {
     databaseId: options.databaseId,
   });
-  const resolvedSocketPath =
-    options.socketPath ??
-    (transport.target.startsWith('unix:')
-      ? transport.target.slice('unix:'.length)
-      : transport.target);
+  const resolvedSocketPath = options.socketPath ?? socketPathFromTarget(transport.target);
   const skipVersionCheck = Boolean(process.env.LASTDB_APP) || isAppSocketPath(resolvedSocketPath);
   const required = options.requireApiVersion ?? (skipVersionCheck ? 0 : LASTDB_SDK_API_VERSION);
   if (required > 0) {
@@ -113,6 +125,8 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
       appId,
       transport: baseTransport,
       databasePath: databaseScope(options.databaseId),
+      isAppSocket: isAppSocketPath(socketPathFromTarget(baseTransport.target)),
+      hasExplicitAppHeader: EXPLICIT_APP_HEADER_TRANSPORTS.has(baseTransport),
     };
   }
 
@@ -172,9 +186,10 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
 
   /**
    * `POST /v1/x/databases` — one databases action.
-   * The reply is the owner route's JSON. `submit` answers 202.
-   * On the app socket the launcher sets LASTDB_APP, and this call sends that header.
-   * `declare_schema` may set `app_id` to the schema namespace. Omit it to use the calling app.
+   * The reply is the owner route's JSON.
+   * On the app socket this call sends `X-LastDB-App` from `LASTDB_APP` (falling back to `appId`).
+   * On the owner socket `X-LastDB-App` is omitted unless `LASTDB_APP` or `defaultHeaders` sets it.
+   * `declare_schema` may set `app_id` to the schema namespace. Omit it on the app socket to use the calling app.
    */
   databases<T extends DatabasesRequest>(
     body: T,
@@ -250,6 +265,9 @@ export function ownerClient<DatabaseId extends string | undefined = undefined>(
   }
   const headers = buildClientHeaders(options.appId, options.clientId, options.defaultHeaders);
   const transport = udsTransport(socketPath, headers, { timeoutMs });
+  if (hasAppHeader(options.defaultHeaders)) {
+    EXPLICIT_APP_HEADER_TRANSPORTS.add(transport);
+  }
   return new LastDbClient(options.appId, transport, {
     databaseId: options.databaseId,
   });
