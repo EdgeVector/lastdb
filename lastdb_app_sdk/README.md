@@ -18,7 +18,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@0.27.0
+bun add --exact @lastdb/app-sdk@0.28.0
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
@@ -298,6 +298,10 @@ addresses the default database.
   (`options` is a timeout in milliseconds or `{ timeoutMs?, idempotencyKey? }`).
   The reply type follows `body.action`. The body is the owner route's JSON.
 
+Version 0.28.0 follows node API 55 (`MIN_SUPPORTED_API_VERSION` 52): adds `refresh` on
+`changes()` / `Changes::refresh`, updates `DatabasesListItem` (`id`, `name`, `publisher`,
+`state`, grant-backed `role`), accepts additive error codes/reasons forward-compatibly, and
+stops sending `X-LastDB-App` implicitly on owner-socket (`folddb.sock`) calls.
 Version 0.27.0 replaced `'enrolling'` with `'upgrading'` in `BUSY_CODES` for 503
 prepare-stop upgrade holds, removed the stale `DatabasesSpec` type, and exported
 `AllSchemas`, `ListingSchemaSide`, `ManifestSchemaSide`, `OrderValue`,
