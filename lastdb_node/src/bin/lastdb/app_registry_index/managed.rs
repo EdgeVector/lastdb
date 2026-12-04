@@ -127,7 +127,9 @@ pub fn install(
             .map_err(str_err)?;
         fs::rename(&stage, &version).map_err(str_err)?;
         let act = activate(&root, &version, home, &new);
-        if act.is_err() {
+        if act.is_err()
+            && fs::read_link(root.join("current")).ok().as_deref() != Some(version.as_path())
+        {
             let _ = fs::remove_dir_all(&version);
         }
         prune(&root)?;
@@ -310,6 +312,12 @@ pub(super) fn activate(
         .and_then(|()| apply_links(root, home, new, &plan, &owned))
         .and_then(|()| super::register_grant::register(home, new))
         .and_then(|()| verify(root, Some(home), new))
+        .and_then(
+            |()| match old.as_deref().filter(|target| *target != version) {
+                Some(target) => managed_manifest::flip(&root.join("previous"), target),
+                None => Ok(()),
+            },
+        )
     {
         super::register_grant::undo_activation(
             root,
@@ -325,9 +333,6 @@ pub(super) fn activate(
     }
     if old_restricted && new.listing.access.is_none() {
         let _ = super::register_grant::unregister(home, &new.app_id);
-    }
-    if let Some(target) = old {
-        managed_manifest::flip(&root.join("previous"), &target)?;
     }
     Ok(())
 }

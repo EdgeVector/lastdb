@@ -154,20 +154,22 @@ fn upgrade_group(
         .iter()
         .filter_map(|t| t.index.as_ref().map(|idx| (t.app.clone(), idx.clone())))
         .collect();
-    let effective = if group.len() == 1 {
-        CatalogSource {
-            env: src.env.clone(),
-            channel: Some(group[0].channel.clone()),
-            index: group[0].index.clone(),
-            trust_key: src.trust_key.clone(),
-        }
-    } else {
-        CatalogSource {
-            env: src.env.clone(),
-            channel: src.channel.clone(),
-            index: src.index.clone(),
-            trust_key: src.trust_key.clone(),
-        }
+    let shared_channel = src.channel.clone().or_else(|| {
+        let first = &group[0].channel;
+        group
+            .iter()
+            .all(|t| &t.channel == first)
+            .then(|| first.clone())
+    });
+    let effective = CatalogSource {
+        env: src.env.clone(),
+        channel: shared_channel,
+        index: if group.len() == 1 {
+            group[0].index.clone()
+        } else {
+            src.index.clone()
+        },
+        trust_key: src.trust_key.clone(),
     };
     let receipts = dependency_install::upgrade(
         home,

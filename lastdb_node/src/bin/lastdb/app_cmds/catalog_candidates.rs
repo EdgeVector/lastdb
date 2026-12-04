@@ -75,7 +75,12 @@ pub(super) fn resolve(
                 for app in missing.difference(req.excluded) {
                     if searched.insert(app.clone()) {
                         attempted = true;
-                        scope.discover(app, installed.get(app), req.requested.contains(app))?;
+                        scope.discover(
+                            app,
+                            installed.get(app),
+                            req.requested.contains(app),
+                            req.root_channels,
+                        )?;
                     }
                 }
                 if !attempted {
@@ -189,6 +194,7 @@ impl<'a> Scope<'a> {
         app: &str,
         receipt: Option<&ManagedReceipt>,
         requested: bool,
+        root_channels: &BTreeMap<String, String>,
     ) -> Result<(), String> {
         let reason = if registry::IndexLocation::has_explicit_source(self.source.index.as_deref()) {
             self.discover_explicit(app, receipt, requested)?
@@ -196,6 +202,13 @@ impl<'a> Scope<'a> {
             self.discover_installed(receipt)?
         } else if requested {
             self.discover_saved_private()?
+        } else if !root_channels.is_empty() {
+            let channels: BTreeSet<&str> = root_channels.values().map(String::as_str).collect();
+            let mut reason = None;
+            for ch in channels {
+                reason = self.include(None, ch, false)?.or(reason);
+            }
+            reason
         } else {
             None
         };

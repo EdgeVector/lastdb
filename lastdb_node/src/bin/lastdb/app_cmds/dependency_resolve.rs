@@ -176,6 +176,7 @@ fn permitted_for(
     installed: Option<&ManagedReceipt>,
     roots: &BTreeSet<String>,
     opts: &ResolveOptions<'_>,
+    parent_channels: &BTreeSet<&str>,
 ) -> bool {
     if roots.contains(app) {
         let channel = root_channel(app, opts);
@@ -184,7 +185,13 @@ fn permitted_for(
                 .is_none_or(|prior| !cmp_entry_version(&row.entry, &prior.listing).is_lt());
     }
     installed.map_or_else(
-        || row.entry.channel == opts.channel,
+        || {
+            if !opts.root_channels.is_empty() && !parent_channels.is_empty() {
+                parent_channels.contains(row.entry.channel.as_str())
+            } else {
+                row.entry.channel == opts.channel
+            }
+        },
         |prior| {
             row.entry.channel == prior.channel
                 && row.entry.publisher_key == prior.publisher

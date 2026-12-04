@@ -150,13 +150,24 @@ impl Solver<'_> {
         constraints: &[Constraint],
         depth: usize,
     ) -> Result<Option<Selected>, String> {
+        let parent_channels: BTreeSet<&str> = constraints
+            .iter()
+            .filter_map(|c| selected.get(&c.parent).map(|r| r.entry.channel.as_str()))
+            .collect();
         let options = self.candidates.get(app).cloned().unwrap_or_default();
         for row in options {
             if selected
                 .get(app)
                 .is_some_and(|current| current.entry == row.entry)
                 || !matches(&row.entry, constraints)?
-                || !permitted_for(app, &row, self.installed.get(app), self.roots, self.opts)
+                || !permitted_for(
+                    app,
+                    &row,
+                    self.installed.get(app),
+                    self.roots,
+                    self.opts,
+                    &parent_channels,
+                )
             {
                 continue;
             }

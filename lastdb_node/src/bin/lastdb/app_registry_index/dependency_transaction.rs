@@ -260,7 +260,9 @@ fn activate_one(p: &Prepared, home: &Path, accept_install: bool) -> Result<Manag
     fs::create_dir_all(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)?;
     fs::rename(&p.stage, &p.version).map_err(str_err)?;
     if let Err(error) = managed::activate(&root, &p.version, home, &receipt) {
-        let _ = fs::remove_dir_all(&p.version);
+        if fs::read_link(root.join("current")).ok().as_deref() != Some(p.version.as_path()) {
+            let _ = fs::remove_dir_all(&p.version);
+        }
         return Err(error);
     }
     let rejected = root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE);
