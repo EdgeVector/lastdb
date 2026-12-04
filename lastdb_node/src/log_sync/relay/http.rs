@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use super::http_metrics::record_attempt;
+
 use app_identity_crypto::{hex_lower, SigningKey};
 use relay_protocol::{
     sign_request_headers, Endpoint, ErrorAnswer, ErrorCode, LogRead, LogReadRequest, SignInput,
@@ -137,11 +139,13 @@ impl RelayClient {
             let resp = match req.send().await {
                 Ok(resp) => resp,
                 Err(e) if retried < RETRIES && retryable_transport(&e, started.elapsed()) => {
+                    record_attempt(path, retried + 1, None, raw.len(), 0);
                     tokio::time::sleep(retry_wait(retried)).await;
                     retried += 1;
                     continue;
                 }
                 Err(e) => {
+                    record_attempt(path, retried + 1, None, raw.len(), 0);
                     return Err(CallError::text(format!(
                         "relay request failed: {}",
                         crate::log_sync::blob_transfer::describe(e, &url)
@@ -150,15 +154,22 @@ impl RelayClient {
             };
             let status = resp.status();
             self.note_answer(status.is_success(), resp.headers());
-            let text = match read_bounded_text(resp, path).await {
-                Ok(Ok(text)) => text,
-                Ok(Err(limit_err)) => return Err(CallError::text(limit_err)),
-                Err(e) if retried < RETRIES && retryable_transport(&e, started.elapsed()) => {
+            let text = match read_bounded_text(resp, path, retried + 1, raw.len(), status.as_u16())
+                .await
+            {
+                Ok(text) => text,
+                Err(RelayBodyReadError::TooLarge(message))
+                | Err(RelayBodyReadError::Invalid(message)) => {
+                    return Err(CallError::text(message));
+                }
+                Err(RelayBodyReadError::Transport(e))
+                    if retried < RETRIES && retryable_transport(&e, started.elapsed()) =>
+                {
                     tokio::time::sleep(retry_wait(retried)).await;
                     retried += 1;
                     continue;
                 }
-                Err(e) => {
+                Err(RelayBodyReadError::Transport(e)) => {
                     return Err(CallError::text(format!(
                         "relay response body: {}",
                         crate::log_sync::blob_transfer::describe(e, &url)
@@ -240,20 +251,51 @@ fn is_permanent_refusal(status: u16, answer: Option<&ErrorAnswer>) -> bool {
         || (status == 429 && !is_transient(status, answer))
 }
 
+enum RelayBodyReadError {
+    TooLarge(String),
+    Invalid(String),
+    Transport(reqwest::Error),
+}
+
 async fn read_bounded_text(
     mut resp: reqwest::Response,
     path: &str,
-) -> Result<Result<String, String>, reqwest::Error> {
+    attempt: u32,
+    request_body_bytes: usize,
+    status: u16,
+) -> Result<String, RelayBodyReadError> {
     let mut buf = Vec::new();
-    while let Some(chunk) = resp.chunk().await? {
+    loop {
+        let chunk = match resp.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            Err(error) => {
+                record_attempt(path, attempt, Some(status), request_body_bytes, buf.len());
+                return Err(RelayBodyReadError::Transport(error));
+            }
+        };
         if buf.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-            return Ok(Err(format!(
+            let bytes = buf.len().saturating_add(chunk.len());
+            record_attempt(path, attempt, Some(status), request_body_bytes, bytes);
+            return Err(RelayBodyReadError::TooLarge(format!(
                 "relay {path} response exceeded {MAX_RESPONSE_BYTES} bytes"
             )));
         }
         buf.extend_from_slice(&chunk);
     }
-    Ok(String::from_utf8(buf).map_err(|_| "relay response is not UTF-8".into()))
+    let bytes = buf.len();
+    match String::from_utf8(buf) {
+        Ok(text) => {
+            record_attempt(path, attempt, Some(status), request_body_bytes, bytes);
+            Ok(text)
+        }
+        Err(_) => {
+            record_attempt(path, attempt, Some(status), request_body_bytes, bytes);
+            Err(RelayBodyReadError::Invalid(
+                "relay response is not UTF-8".into(),
+            ))
+        }
+    }
 }
 
 fn retryable_transport(error: &reqwest::Error, elapsed: Duration) -> bool {

@@ -23,9 +23,13 @@ Every blob the relay holds afterwards is accounted for in step 21 (`personal_pro
 """
 import base64
 import hashlib
+import http.client
 import json
+import os
+from pathlib import Path
 import secrets
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -43,6 +47,41 @@ except ImportError:  # pragma: no cover - the runner image has it
     Ed25519PrivateKey = None
 
 BEHIND = "behind history that the relay dropped after a snapshot"
+_RELAY_METRICS_LOCK = threading.Lock()
+_RELAY_METRICS_LIMIT = 2048
+_RELAY_METRICS_BYTES = 2 * 1024 * 1024
+_RELAY_METRICS_STATE = {"records": 0, "bytes": 0, "truncated": False}
+
+
+def _record_relay_http_attempt(route, attempt, status, request_body, response_body):
+    """Append payload-free relay request totals when the daily proof opts in."""
+    prefix = os.environ.get("LASTDB_RELAY_HTTP_METRICS_FILE")
+    if not prefix:
+        return
+    path = Path(f"{prefix}.{os.getpid()}.jsonl")
+    row = {"version": 1, "run_id": os.environ.get("GITHUB_RUN_ID"), "method": "POST",
+           "route": route, "attempt": attempt, "status": status,
+           "request_body_bytes": len(request_body), "response_body_bytes": len(response_body)}
+    line = (json.dumps(row, separators=(",", ":")) + "\n").encode()
+    with _RELAY_METRICS_LOCK:
+        state = _RELAY_METRICS_STATE
+        if state["truncated"]:
+            return
+        overflow = (state["records"] >= _RELAY_METRICS_LIMIT
+                    or state["bytes"] + len(line) > _RELAY_METRICS_BYTES)
+        if overflow:
+            line = b'{"version":1,"truncated":true,"reason":"attempt_cap"}\n'
+            state["truncated"] = True
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            with os.fdopen(descriptor, "ab") as handle:
+                handle.write(line)
+                handle.flush()
+        except OSError as error:
+            raise RuntimeError(f"could not record relay HTTP metrics: {error}") from error
+        if not overflow:
+            state["records"] += 1
+            state["bytes"] += len(line)
 
 
 def told_behind(device):
@@ -126,9 +165,17 @@ def relay_post(relay, device, database, node_hex, path, body):
         request = urllib.request.Request(relay.url + path, data=raw, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=60) as answer:
-                return answer.status, json.loads(answer.read())
+                response_raw = answer.read()
+                _record_relay_http_attempt(path, tried + 1, answer.status, raw, response_raw)
+                return answer.status, json.loads(response_raw)
         except urllib.error.HTTPError as error:
-            status, answer = error.code, _json_or_empty(error.read())
+            response_raw = error.read()
+            status, answer = error.code, _json_or_empty(response_raw)
+            _record_relay_http_attempt(path, tried + 1, status, raw, response_raw)
+        except (http.client.HTTPException, urllib.error.URLError, OSError, TimeoutError) as error:
+            partial = getattr(error, "partial", b"")
+            _record_relay_http_attempt(path, tried + 1, None, raw, partial)
+            raise
         if tried == TRANSIENT_RETRIES or not transient(status, answer):
             return status, answer
         print(f"   the relay answered {status} {answer!r} to {path}; asking again", flush=True)

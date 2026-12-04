@@ -89,8 +89,13 @@ class Member:
         out = out / name
         out.mkdir(parents=True)
         self.out = out
-        self.node = Node(Path(args.daemon), args.revision, out,
-                         environment={"LASTDB_RELAY_URL": args.relay_url, "LASTDB_DEV_LOCAL_RELAY": "1" if name.startswith("publisher") else "0", "LASTDB_TTL_SWEEP_INTERVAL_SECS": "2"})
+        environment = {"LASTDB_RELAY_URL": args.relay_url,
+                       "LASTDB_DEV_LOCAL_RELAY": "1" if name.startswith("publisher") else "0",
+                       "LASTDB_TTL_SWEEP_INTERVAL_SECS": "2"}
+        metrics_file = os.environ.get("LASTDB_RELAY_HTTP_METRICS_FILE")
+        if metrics_file:
+            environment["LASTDB_RELAY_HTTP_METRICS_FILE"] = metrics_file
+        self.node = Node(Path(args.daemon), args.revision, out, environment=environment)
         self.sock = Path(self.node.socket).with_name("apps.sock")
 
     def start(self):
