@@ -9,8 +9,8 @@ name: CI required
 # supply-chain check, the cargo-machete unused dependency check, builds, the
 # record home product proof, the schema advisor CLI proof, the installed apps
 # proof (every app of the PROD registry `next` lists installed and exercised on
-# this build), the cloud_backup_protocol check against the
-# exemem-infra main fold pin, the installed-app proof for a socket surface or
+# this build), the cloud_backup_protocol check against the deployed
+# ExeMem prod-relay-source ref, the installed-app proof for a socket surface or
 # interface version change, and the People sharing proof on a local reference relay.
 # The single required check is the `ci-required` job at the bottom.
 
@@ -275,7 +275,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ci/installed_app_gate.py --base "$BASE_SHA" --head "$HEAD_SHA"
 
-  # Compares cloud_backup_protocol with the fold gitlink on exemem-infra main.
+  # Compares cloud_backup_protocol with the fold gitlink at ExeMem's
+  # prod-relay-source ref, published only after a successful PROD deploy.
   # No cloud credentials. Try the default token, PROTOCOL_PIN_READ_TOKEN and
   # GH_PAT independently; one stale credential must not suppress another.
   # A missing pin fails closed and reports safe per-credential access statuses.
