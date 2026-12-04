@@ -87,7 +87,7 @@ def main():
     pub, receiver = members
     relay = type("DeployedRelay", (), {"url": args.relay_url.rstrip("/"), "deployed": True})()
     proposals, outcomes, failure, cleanup_failure = {}, {}, None, None
-    db = None
+    db, receiver_granted = None, False
     try:
         for member in members:
             member.start()
@@ -112,13 +112,16 @@ def main():
         require(published.get("streams", 0) >= 1,
                 f"owner snapshot named no streams: {published!r}")
         reclaim = cli(pub, "backup", "reclaim", "--database", db, "--wait")
+        # Issue grant before writing `tail` so `seq(grant) < seq(tail)` on publisher's
+        # stream; converging on `tail` then guarantees receiver already holds `submit`.
+        pub.act(action="grant", database=db, grantee=receiver.key, role="submit",
+                until_ms=int(time.time() * 1000) + 3_600_000)
         write(pub, "tail", "tail-content")
 
         receiver.db = db
         receiver.act(action="accept", link=link)
-        pub.act(action="grant", database=db, grantee=receiver.key, role="submit",
-                until_ms=int(time.time() * 1000) + 3_600_000)
         converge((receiver,), "seed", "snapshot-content", pub.key, pub.key)
+        receiver_granted = True
         converge((pub, receiver), "tail", "tail-content", pub.key, pub.key)
         installed = wait("receiver to install the owner's snapshot", lambda: known_snapshot(receiver), WAIT_SECONDS)
         require(installed.get("state") == "installed" and installed.get("snapshot_seq") == snapshot_seq,
@@ -128,6 +131,9 @@ def main():
                                     {"type": "absent"})
         proposals["receiver-write"] = (receiver, proposal)
         def proposal_status():
+            # Keep publisher within its 30s READ_ACTIVITY_WINDOW so hosted DEV never
+            # drops to IDLE_POLL (600s) while awaiting proposal incorporation.
+            pub.row("tail")
             status = receiver.status(proposal)
             return status if status in ("published", "not_accepted") else None
 
@@ -162,13 +168,17 @@ def main():
     finally:
         if db is not None and "cleanup" not in outcomes:
             try:
-                before = {"published_log_position": stream_head(relay, pub, db),
-                          "pending_mutation_log_position": stream_head(relay, receiver, db)}
-                outcomes["cleanup"] = prove_cleaned(relay, pub, (pub, receiver), {"daily": db}, cli)["daily"]
-                after = {"published_log_position": stream_head(relay, pub, db),
-                         "pending_mutation_log_position": stream_head(relay, receiver, db)}
+                writers = (pub, receiver) if receiver_granted else (pub,)
+                before = {"published_log_position": stream_head(relay, pub, db)}
+                if receiver_granted:
+                    before["pending_mutation_log_position"] = stream_head(relay, receiver, db)
+                outcomes["cleanup"] = prove_cleaned(relay, pub, writers, {"daily": db}, cli)["daily"]
+                after = {"published_log_position": stream_head(relay, pub, db)}
+                if receiver_granted:
+                    after["pending_mutation_log_position"] = stream_head(relay, receiver, db)
                 require(after["published_log_position"] >= before["published_log_position"]
-                        and after["pending_mutation_log_position"] == before["pending_mutation_log_position"],
+                        and (not receiver_granted
+                             or after["pending_mutation_log_position"] == before["pending_mutation_log_position"]),
                         f"cleanup changed independent log positions: {before!r} -> {after!r}")
                 outcomes["relay_log_positions"] = {"before_last_snapshot_reclaim": before,
                                                     "after_last_snapshot_reclaim": after}

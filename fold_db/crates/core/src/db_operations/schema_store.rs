@@ -16,12 +16,14 @@ use std::sync::Arc;
 
 mod replay;
 mod replay_merge;
+mod replay_prune;
 mod retention;
 mod retention_sweep;
 pub mod superset;
 
 pub(crate) use replay::{is_compatible_schema_update, SchemaDrop};
 pub(crate) use replay_merge::{merge_replay_schemas, replay_field_winners_for};
+pub(crate) use replay_prune::{prune_fenced_schema, resolve_fenced_merge};
 pub use retention_sweep::RetentionFloors;
 pub use superset::require_compatible_schema_update;
 
@@ -248,15 +250,25 @@ impl SchemaStore {
         let stamp = self
             .metadata
             .local_replay_stamp(&self.writer_id, seq, stamp_order)?;
-        let fences_prior = if definition.is_none() {
-            true
-        } else if was_absent {
-            self.metadata.replay_drop_winner(schema).await?.is_some()
+        let prior_drop = if was_absent && definition.is_some() {
+            self.metadata.replay_drop_winner(schema).await?
         } else {
-            false
+            None
         };
+        let fences_prior = definition.is_none() || prior_drop.is_some();
         self.stage_local_field_winners(schema, definition, was_absent, &stamp)
             .await?;
+        if definition.is_none() {
+            self.metadata
+                .accept_replay_schema_fence(schema, &stamp)
+                .await?;
+        } else if let Some(prev_drop) = &prior_drop {
+            if self.metadata.replay_schema_fence(schema).await?.is_none() {
+                self.metadata
+                    .accept_replay_schema_fence(schema, prev_drop)
+                    .await?;
+            }
+        }
         let target = ReplayTarget::Schema(schema);
         let mut rows = vec![(target, None, &stamp)];
         if fences_prior {

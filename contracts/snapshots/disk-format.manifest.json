@@ -280,6 +280,7 @@
         "replay_delete_winner": "signed-replay-delete-winner:",
         "replay_drop": "signed-replay-drop:",
         "replay_drop_winner": "signed-replay-drop-winner:",
+        "replay_drop_winner_schema_fence": "signed-replay-drop-winner:schema-fence:",
         "replay_fields": "signed-replay-fields:",
         "replay_fields_schema": "signed-replay-fields:schema:",
         "replay_file_winner": "signed-replay-file-winner:",
@@ -1446,7 +1447,7 @@
       "type": "object"
     },
     "FieldMetaStampsRow": {
-      "description": "Originating winning [`ReplayStampRow`] for each optional per-field metadata map\n(`field_versions`, `field_declarations`, `field_classifications`,\n`field_interest_categories`) inside [`SchemaReplayFieldWinnersRow`].",
+      "description": "Originating winning [`ReplayStampRow`] for each optional per-field metadata map\n(`field_versions`, `field_declarations`, `field_classifications`,\n`field_interest_categories`) plus inherited `field_types` narrowings and\n`field_descriptions` inside [`SchemaReplayFieldWinnersRow`].",
       "properties": {
         "classification": {
           "anyOf": [
@@ -1459,6 +1460,26 @@
           ]
         },
         "declaration": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ReplayStampRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ReplayStampRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "field_type": {
           "anyOf": [
             {
               "$ref": "#/schemas/ReplayStampRow"

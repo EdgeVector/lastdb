@@ -75,6 +75,27 @@ impl MutationManager {
         .await
     }
 
+    /// Minimum order millisecond the next local captured record write on this device
+    /// stream will receive, accounting for both the persisted author clock and the
+    /// newest local stream entry.
+    pub async fn local_signing_order_floor(&self) -> Result<u64, SchemaError> {
+        let metadata = self.db_ops.metadata();
+        transaction::scope(self.db_ops.native_runtime(), async {
+            let prev = metadata
+                .local_replay_head(&self.writer_id)
+                .await?
+                .map_or(0, |head| head.order.saturating_add(1));
+            let clock = metadata
+                .author_clock(&self.writer_id)
+                .await?
+                .map_or(0, |state| {
+                    (state.physical_nanos / 1_000_000).saturating_add(1)
+                });
+            Ok::<_, SchemaError>(prev.max(clock))
+        })
+        .await
+    }
+
     /// The value of one signed-log row. Inside an open transaction (such as the apply of
     /// [`Self::write_replay_at_head`]) it reads what that transaction staged.
     pub async fn signed_log_row(&self, key: &str) -> Result<Option<Vec<u8>>, SchemaError> {

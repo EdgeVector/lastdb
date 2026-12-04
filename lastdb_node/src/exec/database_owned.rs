@@ -111,7 +111,7 @@ async fn describe_entry(host: &Host, entry: &Entry) -> DatabasesListItem {
 /// is not open yet has no `may`.
 async fn described(host: &Host, id: &str, mut item: DatabasesListItem) -> DatabasesListItem {
     item.default = Some(id == host.owned.default_id());
-    let Some(database) = host.databases.get(id) else {
+    let Some(Ok(database)) = host.databases.find(id) else {
         return item;
     };
     if let Ok((held, role)) = Box::pin(crate::log_sync::held(host, id, &database.store)).await {

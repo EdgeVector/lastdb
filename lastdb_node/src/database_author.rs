@@ -223,6 +223,15 @@ impl CaptureAuthor for DatabaseAuthor {
         &self.device_hex
     }
 
+    fn min_order_floor(&self, note: Option<&[u8]>) -> Option<u64> {
+        let birth_order = self.birth().map(|(_, order)| order);
+        let note_order = self.note_order_floor(note);
+        match (birth_order, note_order) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     fn seal_file(&self, seq: u64, plain: &[u8]) -> Result<Vec<u8>, String> {
         // Authorization is decided before capture (`write_path` / `admit`).
         self.sealer

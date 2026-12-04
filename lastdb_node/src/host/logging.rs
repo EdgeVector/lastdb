@@ -1,4 +1,8 @@
 //! Privacy-preserving daemon event formatting and stdio log file rotation.
+//!
+//! A line is `timestamp=<s> severity=<level> category=<cat>`, the allowlisted numbers, an
+//! optional `code=<fault code>` and `at=<module::file.rs:line>`. The message is never written:
+//! the source line says which event it was.
 
 #[cfg(target_os = "macos")]
 use std::ffi::CStr;
@@ -98,6 +102,13 @@ where
                 write!(w, " {name}={value}")?;
             }
         }
+        // The message and its values stay out (they can hold keys, records or paths). What
+        // names the event comes from the program: its fault code, when it sets one, and the
+        // source line of the macro, the same labels a Sentry fault event carries.
+        if let Some(code) = observability::callsite::event_fault_code(ev) {
+            write!(w, " code={code}")?;
+        }
+        write!(w, " at={}", observability::callsite::location(meta))?;
         writeln!(w)
     }
 }

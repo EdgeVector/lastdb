@@ -78,8 +78,43 @@ impl MutationManager {
             .await
     }
 
-    /// Greatest `ordering_ms` among existing replay-winner rows that a local write batch
-    /// will stamp, so local writes advance strictly above any existing LWW winner.
+    /// Greatest explicit schema drop or losing incompatible schema stamp in the current replay scope.
+    pub async fn replay_schema_fence(
+        &self,
+        schema: &str,
+    ) -> Result<Option<ReplayStamp>, SchemaError> {
+        self.db_ops.metadata().replay_schema_fence(schema).await
+    }
+
+    /// Stage a greater schema-fence stamp in the current replay scope.
+    pub async fn accept_replay_schema_fence(
+        &self,
+        schema: &str,
+        stamp: &ReplayStamp,
+    ) -> Result<bool, SchemaError> {
+        self.db_ops
+            .metadata()
+            .accept_replay_schema_fence(schema, stamp)
+            .await
+    }
+
+    /// Greatest prior order value that the capture author requires this batch's
+    /// signed entries to sit strictly above (such as a cited birth, proposal, or grant).
+    pub(super) fn author_order_floor(&self, mutations: &[Mutation], captured: bool) -> Option<u64> {
+        if !captured {
+            return None;
+        }
+        let runtime = self.db_ops.native_runtime();
+        let author = runtime.capture_author()?;
+        mutations
+            .iter()
+            .filter_map(|m| author.min_order_floor(m.log_note.as_deref()))
+            .max()
+    }
+
+    /// Greatest `ordering_ms` among existing replay-winner rows (including schema
+    /// `drop-winner` floors) that a local write batch will stamp, so local writes
+    /// advance strictly above any existing LWW winner or schema drop floor.
     pub(in crate::fold_db_core::mutation_manager) async fn existing_winner_floor(
         &self,
         groups: &[PreparedGroup],
@@ -92,7 +127,11 @@ impl MutationManager {
                 floor = Some(floor.map_or(held.ordering_ms, |cur| cur.max(held.ordering_ms)));
             }
         };
+        let mut seen_schemas = std::collections::HashSet::new();
         for group in groups {
+            if seen_schemas.insert(group.schema.name.as_str()) {
+                bump(metadata.replay_drop_winner(&group.schema.name).await?);
+            }
             for rec in &group.records {
                 let target = ReplayTarget::Record(rec.address.as_str());
                 let mutation = &mutations[rec.index];
