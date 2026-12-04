@@ -3,6 +3,9 @@
 LastDB apps use [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 Each app has its own release history. Its version does not track the LastDB
 program, SDK, age, or the number of releases in another app.
+Registry channels are distribution lanes: an existing `stable` channel may
+carry an experimental 0.x app. The explicit compatibility stage and SemVer
+number describe its API promise; the channel name does not promote it to 1.0.
 
 ## Compatibility promise
 
