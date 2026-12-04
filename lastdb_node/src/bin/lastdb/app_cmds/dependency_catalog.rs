@@ -8,7 +8,7 @@ use super::{Catalog, CatalogSource, Scope};
 use crate::app_registry_index::Resolution;
 
 /// Recheck only the exact selected catalogue sources after plan approval.
-pub(super) fn revalidate(
+pub fn revalidate(
     home: &Path,
     source: &CatalogSource,
     selected: &[Resolution],
