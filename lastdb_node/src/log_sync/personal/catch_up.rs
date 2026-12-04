@@ -58,7 +58,7 @@ use std::time::Duration;
 use super::snapshot_entry::SnapshotStream;
 use super::snapshot_manifest as manifest;
 use super::snapshot_restore::install_database_snapshot;
-use super::{cited, incoming, Ctx, SyncDatabase};
+use super::{incoming, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, BEHIND_THE_TRIM};
 
@@ -279,16 +279,7 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
     let staged = place.staging();
     manifest::remove_tree(&staged)
         .map_err(|error| format!("remove an earlier restore of this database: {error}"))?;
-    let book = cited::grant_book(&ctx.store).await?;
-    // Revision 7 opened ListStreams to every reader; older relays still answer
-    // whole-database listings for the owner alone.
-    let list_all = ctx.admits(&book, mutation_log::Operation::ListStreams)
-        && client.announced_revision().unwrap_or(0) >= 7;
-    let mut streams = if list_all {
-        client.all_streams(id).await?
-    } else {
-        client.streams(id, &ctx.publisher_hex).await?
-    };
+    let streams = client.all_streams(id).await?;
     let Some(base) =
         install_database_snapshot(&staged, &SnapshotStream::from_ctx(ctx), client, &streams)
             .await?
@@ -297,10 +288,6 @@ async fn prepare(ctx: &Ctx<'_>, client: &RelayClient, place: &Place) -> Result<(
             "{BEHIND_THE_TRIM}: the relay holds no snapshot of this database"
         ));
     };
-    // A node that may not list every stream of the database asks for its own.
-    if !list_all {
-        streams.extend(client.streams(id, &ctx.node_hex).await?);
-    }
     let relay = streams
         .iter()
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex));

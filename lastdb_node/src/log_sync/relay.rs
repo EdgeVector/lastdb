@@ -234,8 +234,7 @@ impl RelayClient {
         self.streams_for(database_id, Some(writer_key)).await
     }
 
-    /// The streams of every writer in a database. Revision 7 admits every reader; older
-    /// relays answer this listing for the owner alone.
+    /// The streams of every writer in a database. Grant-only ListStreams admits every reader.
     pub(super) async fn all_streams(&self, database_id: &str) -> Result<Vec<StreamHead>, String> {
         self.streams_for(database_id, None).await
     }
