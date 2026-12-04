@@ -238,7 +238,7 @@ POST /v1/x/databases
 - `databaseId` on a create joins a database that another device of this owner created. It is a 64-character lowercase hex id and takes no `Idempotency-Key`. This device holds no birth material: the birth comes from the relay. Until it arrives, a `/v1/write` or a `declare_schema` on that database answers 503 with code `birth_pending` and a `Retry-After` header.
 - `include_full` and `include_definition_ids` are booleans. `true` is sent as that query flag. `false` and JSON null are omitted. Another type is `invalid_request`.
 - `declare_schema` is allowed by the `databases` extension. An app that declared the extension may place a schema. The read list and the write list are not consulted for `declare_schema`. Those lists govern `/v1/read` and `/v1/write`.
-- On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field, or send JSON null, and `app_id` is the calling app's id. A value that is not a string is `app_id must be a string`. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace, except that an app on the app socket may only configure `retention` on schemas in its own namespace (otherwise 403 `permission_denied`). Without that field, the owner handler refuses the name: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
+- On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field, or send JSON null, and `app_id` is the calling app's id. A value that is not a string is `app_id must be a string`. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace, with two cross-namespace limits on the app socket: `retention` is only allowed on the calling app's own namespace (otherwise 403 `permission_denied`), and `field_keys` merge additively onto the installed schema — existing `field_keys` are always preserved when omitted, new sparse `field_keys` may be added on unmarked fields (up to the 16-key limit), and attempting to modify or clear an already-installed `field_key` is refused with 403 `permission_denied`. Without `app_id`, the owner handler refuses a foreign namespace: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
 - `intent` is `catalog_sync`. Omit it for that value. `retention` sits beside `schema`, not inside it. It has `ttl_days` or `ttl_seconds`, and optional `confirm_expire_existing`.
 - `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` are answered on this node from the signed log. `grantee` is a 64-character lowercase hex node key, or `any` (public read, which only `read` can give). `role` is `read`, `submit`, or `write`. Every grant has a grant end, `until_ms`, in milliseconds since the epoch (exclusive): in the future and at most one grant period (`period_ms`, default 24 hours) ahead, and one period after signing when omitted. `period_ms` is a default of this call and not a field of the signed grant, which carries its end only. The reply to `grant` and `remove_member`, and each member of `grants`, name a grant's fields as the request and the signed entry do: `until_ms`, `period_ms` (the time from signing to the end), `renew_until_ms`. `renew_until_ms` (renew-until, in the future) asks owner devices to renew the grant: in each sync turn, an owner device renews a grant whose newest grant ends within half a period while renew-until is ahead, copying its role and renew-until. A role change is a new grant, so a weaker role applies from the next period. `remove_member` writes a grant that copies the grantee's newest grant with renew-until now: renewal stops, and access ends at the current grant end. The relay checks only `until_ms`. `grant` authors a publisher-signed `grant` entry with this node's key and device, accepts it locally, appends it to the signed log, and wakes sync. `entryHash` and `writerSeq` name that entry, and `until_ms`, `period_ms` and `renew_until_ms` describe it. Grants only add: a grantee holds the strongest role among its grants still in force, and a grant ends only when its `until_ms` passes. There is no revoke, and a weaker grant does not narrow a stronger one. `grant` and `remove_member` are served where this node's key may make grants (`may.grant` of the row); where it may not, they are 403 with the message `this node's key may not sign that entry in this database`. An unknown database is 404.
 - `grants` lists each member with its strongest role in force now, and `until_ms`, the latest end among its grants of that role or stronger; `any_until_ms` is the latest end of public read. A key whose grants have all ended, and a key that was never granted, are absent. `any` is `read` while public read is in force. `heads` and `relays` read the publisher-signed tips and the latest signed relays entry. `bootstrap_relay` returns the first signed relay URL and is 404 when no relays entry is held. It does not store the URL. This node syncs with `LASTDB_RELAY_URL` when that is set, and otherwise with the Exemem API in its saved cloud credentials, which serves `/relay/v1`.
@@ -380,11 +380,14 @@ A manifest schema placed because a side is `"*"` has no signed definition id
 in the access block. The node already holding that name at the manifest's
 definition id is left as it is. The node holding a different definition is
 posted that manifest declaration, which is what install already does for a
-named schema once the manifest entry is the definition. The node accepts a
-compatible change: new fields, and a field marked or unmarked as an alternate
-key or as sorted. It refuses a declaration that changes or removes an existing
-field, changes the primary key, or names a key in `record_keys.alternates`.
-That refusal fails the install, and the previous version stays active.
+named schema once the manifest entry is the definition. The node merges a
+compatible declaration into the installed schema superset: new fields union
+into the catalog, omitted fields and their marks stay in place, and fields may
+be marked or unmarked as an alternate key or as sorted. It refuses a
+declaration that changes an existing field's type or non-empty description,
+changes `file_required` or the primary key, or names a key in
+`record_keys.alternates`. That refusal fails the install, and the previous
+version stays active.
 
 The declaration is recorded with the install. The installer registers it when
 that version is activated, and again when a failed activation or a rollback
@@ -581,11 +584,16 @@ the stored form it is the field's entry in the map `field_keys`.
   schema's `field_keys` beside its `definition_id`; an install posts a schema
   again when its marks differ from the manifest's.
 - The marks of an installed schema can change, whatever records it holds. A
-  declaration may mark a field, change a mark (its `order_by`, or the
-  direction of `sorted`), or remove one. LastDB fills an added or changed key
-  from the records, in the background, and deletes the entries of a removed
-  or changed one. Writes during a fill keep the entries of the records they
-  touch correct.
+  declaration from the owning namespace or on the owner socket may mark a
+  field, change a mark (its `order_by`, or the direction of `sorted`), or
+  remove a mark on any field present in that declaration, while preserving
+  extra fields and marks added by other declarations that are absent from it.
+  A cross-namespace declaration on the app socket always preserves existing
+  marks, may add new sparse marks on unmarked fields (up to the 16-key limit),
+  and is refused with HTTP 403 `permission_denied` if it tries to modify or
+  clear an existing mark. LastDB fills an added or changed key from the
+  records, in the background, and deletes the entries of a removed or changed
+  one. Writes during a fill keep the entries of the records they touch correct.
 - A read through a key that is being filled waits for the fill, for at most
   10 seconds, and is then refused with HTTP 400, the code `key_filling`
   and the message `alternate key filling; LastDB is computing this key from
@@ -659,9 +667,43 @@ declared under `app_id`.
   "resolution": "register", "bind_eligible": true }
 ```
 
-`descriptive_name` is the local name when the request omits it. `resolution`
-is `reuse` when that definition is already installed. `retention` is present
-only when the request declared one and the retention step finished.
+`descriptive_name` is the local name when the request omits it. `identity_hash`
+and `definition_id` reflect the resulting installed or merged Schema in the
+database. `resolution` is `reuse` when the installed Schema superset already
+satisfies the declaration and no change was written to the store. `retention` is
+present only when the request declared one and the retention step finished.
+
+Schema declarations follow a two-level model — **Declaration (by hash,
+`definition_id`) → Schema superset (by name)**:
+
+- A **Declaration** is one app's exact, immutable view of the fields and sparse
+  `field_keys` it knows how to read or write.
+- A **Schema** (identified by name, e.g. `brain/Note`) is the database's live
+  catalog — the monotonic superset of every compatible Declaration placed under
+  that name:
+  - **Immutable core (HTTP 409 on mismatch):** `owner_app_id`,
+    `descriptive_name`, `schema_type`, `file_required`, primary key shape
+    (`record_keys.primary`), types of overlapping fields (except `Any` narrowing
+    to a concrete type), and conflicting non-empty `field_descriptions`
+    (omitting an optional description on an already-installed field preserves
+    the installed description).
+  - **Additive field union:** overlapping or disjoint field declarations under
+    the same name merge into the union of fields and field metadata, keeping
+    existing metadata for already-installed fields.
+  - **No-op `reuse`:** when the installed Schema superset already contains every
+    field (with matching type) and every `field_key` in the incoming Declaration
+    and no removal or edit is requested by the same-namespace app or owner, the
+    node returns `resolution: "reuse"` without rewriting the store.
+  - **Sparse `field_keys` and namespace control:** alternate keys and sorted
+    marks are sparse (records missing an indexed field simply have no index
+    entry). Cross-namespace callers on `apps.sock` (`app_id != calling app`)
+    always preserve existing `field_keys`, may add new sparse `field_keys` on
+    unmarked fields (up to the 16-key limit), and are refused with HTTP 403
+    when attempting to modify or clear an already-installed `field_key` or
+    configure `retention`. Same-namespace callers and the owner socket retain
+    full control over `field_keys` (and `retention`) on fields present in their
+    Declaration while preserving extra fields and marks from other declarations
+    that are absent from it.
 
 - `{id}` is the id or the name of a database of this node. The schema is
   stored in that database, and its log records the schema with kind `schema`,

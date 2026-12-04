@@ -191,27 +191,20 @@ fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
     // The databases extension is the permission. The read and write lists
     // govern /v1/read and /v1/write. A missing or empty name is the owner
     // handler's refusal, and that handler requires the namespace to match app_id.
+    // Cross-namespace `field_keys` rules (preserving installed marks, additive
+    // sparse keys, refusing conflicting edits with 403) are enforced canonically
+    // in `schema_declare` after `expand_manifest_schema()`.
     let app_id = declared_app_id(body)?;
     if let Some(app) = active_app() {
-        if app_id != app.app {
-            if body.get("retention").is_some_and(|v| !v.is_null()) {
-                return Err(HostError::new(
-                    403,
-                    format!(
-                        "app '{}' may not configure retention on namespace '{app_id}'",
-                        app.app
-                    ),
-                ));
-            }
-            if declares_field_keys(schema) {
-                return Err(HostError::new(
-                    403,
-                    format!(
-                        "app '{}' may not modify field_keys on namespace '{app_id}'",
-                        app.app
-                    ),
-                ));
-            }
+        let namespace = app_id.trim();
+        if namespace != app.app && body.get("retention").is_some_and(|v| !v.is_null()) {
+            return Err(HostError::new(
+                403,
+                format!(
+                    "app '{}' may not configure retention on namespace '{namespace}'",
+                    app.app
+                ),
+            ));
         }
     }
     let id = database_id(body, host)?;
@@ -224,25 +217,6 @@ fn declare_request(body: &Map<String, Value>, host: &Host) -> Result<OwnerCall, 
         scoped(&id, "apps/declare-schema"),
         &Value::Object(owner),
     )
-}
-
-fn declares_field_keys(schema: &Value) -> bool {
-    let explicit = schema
-        .get("field_keys")
-        .is_some_and(|v| !v.is_null() && !v.as_object().is_some_and(Map::is_empty));
-    let marked = schema
-        .get("fields")
-        .and_then(Value::as_object)
-        .is_some_and(|fields| {
-            fields.values().any(|spec| {
-                spec.as_object().is_some_and(|obj| {
-                    schema_types::FIELD_KEY_MARK_PROPS
-                        .iter()
-                        .any(|prop| obj.get(*prop).is_some_and(|v| !v.is_null()))
-                })
-            })
-        });
-    explicit || marked
 }
 
 /// On the app socket a present `app_id` is the schema namespace. Omit it, or

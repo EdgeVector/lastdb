@@ -1,7 +1,7 @@
 //! Schema domain store: catalog reads, internal catalog writes, and state transitions.
 
 use crate::schema::types::catalog_types::SchemaState;
-use crate::schema::types::{Schema, SchemaError};
+use crate::schema::types::{FieldValueType, Schema, SchemaError};
 use crate::storage::disk_backup::accepted;
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{Metadata, ReplayTarget, DROP_SLOT};
@@ -21,8 +21,8 @@ pub use retention_sweep::RetentionFloors;
 
 /// The one rule for an in-place update of an installed schema. The primary
 /// key stays (see `RecordKeys::check_update`). Fields can be added, not
-/// removed or retyped. The marks of fields are free to change: LastDB fills
-/// those keys.
+/// removed or incompatibly retyped (`Any` may narrow to a concrete type).
+/// The marks of fields are free to change: LastDB fills those keys.
 pub fn require_compatible_schema_update(
     existing: &Schema,
     next: &Schema,
@@ -40,6 +40,8 @@ pub fn require_compatible_schema_update(
             "changing the file requirement needs a new schema identity".into(),
         ));
     }
+    let same_or_narrowed =
+        |old: &FieldValueType, new: &FieldValueType| old == new || *old == FieldValueType::Any;
     let next_fields: HashSet<&str> = next.fields.iter().flatten().map(String::as_str).collect();
     for field in existing.fields.iter().flatten() {
         if !next_fields.contains(field.as_str()) {
@@ -48,7 +50,7 @@ pub fn require_compatible_schema_update(
                 existing.name
             )));
         }
-        if existing.get_field_type(field) != next.get_field_type(field) {
+        if !same_or_narrowed(existing.get_field_type(field), next.get_field_type(field)) {
             return Err(SchemaError::InvalidData(format!(
                 "existing field '{field}' cannot change type in schema '{}'; declare a new schema and copy explicitly",
                 existing.name
@@ -57,7 +59,7 @@ pub fn require_compatible_schema_update(
     }
     for (field, existing_type) in &existing.field_types {
         if (!next_fields.contains(field.as_str()) && !next.field_types.contains_key(field))
-            || next.get_field_type(field) != existing_type
+            || !same_or_narrowed(existing_type, next.get_field_type(field))
         {
             return Err(SchemaError::InvalidData(format!(
                 "existing field '{field}' cannot be removed or change type in schema '{}'; declare a new schema and copy explicitly",

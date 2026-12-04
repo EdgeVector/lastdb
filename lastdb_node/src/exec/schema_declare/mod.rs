@@ -1,8 +1,10 @@
 //! App schema declarations and catalog synchronization.
+//!
+//! Each declaration (identified by hash, `definition_id`) is reconciled into the
+//! database's live Schema superset (identified by name) via [`merge::reconcile`].
 
+mod merge;
 mod retention;
-
-use std::collections::HashMap;
 
 use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
@@ -10,11 +12,12 @@ use fold_db::schema::{ManifestRetention, ManifestRetentionPlan};
 use serde::Deserialize;
 use serde_json::Value;
 
+use self::merge::{reconcile, CallerScope, MergeOutcome};
 use self::retention::{
     check_retention, finish_retention, validate_manifest_retention, ManifestRetentionLayout,
 };
+use super::calling_app::active_app;
 use super::reply::{render_typed, HostError};
-use super::schema_routes::check_owned_local;
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
@@ -105,6 +108,17 @@ pub(in crate::exec) async fn execute_apps_declare_schema_route(
         let SchemaSyncIntent::CatalogSync = b.intent;
         let d = normalize_proposal("app_id", &b.app_id, b.schema, b.retention)
             .map_err(|e| HostError::new(400, e))?;
+        if let Some(app) =
+            active_app().filter(|app| app.app != d.namespace && d.retention.is_some())
+        {
+            return Err(HostError::new(
+                403,
+                format!(
+                    "app '{}' may not configure retention on namespace '{}'",
+                    app.app, d.namespace
+                ),
+            ));
+        }
         dispatch_declare(host, &d, &ctx.user_id).await
     }
     .await;
@@ -124,6 +138,12 @@ async fn dispatch_declare(
     Box::pin(declare_locked(host, d, layout, user_hash)).await
 }
 
+struct LoadedSchema {
+    schema: DeclarativeSchemaDefinition,
+    reused: bool,
+    checked: Option<(ManifestRetentionPlan, bool)>,
+}
+
 async fn declare_locked(
     host: &Host,
     d: &Proposal,
@@ -131,18 +151,22 @@ async fn declare_locked(
     user_hash: &str,
 ) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
     let conflict = |e| HostError::new(409, e);
-    let (runtime, reused, checked) = load_owned(host, d, layout.as_ref())
-        .await
-        .map_err(conflict)?;
-    let def_id = crate::log_sync::schema_id(&d.catalog_schema).map_err(conflict)?;
-    let retention = finish_retention(host, d, &runtime, layout, checked.as_ref())
-        .await
-        .map_err(|e| {
-            HostError::new(
-                409,
-                format!("schema declared and bound, but its retention step failed: {e}"),
-            )
-        })?;
+    let loaded = load_owned(host, d, layout.as_ref()).await?;
+    let def_id = crate::log_sync::schema_id(&loaded.schema).map_err(conflict)?;
+    let retention = finish_retention(
+        host,
+        d,
+        &loaded.schema.name,
+        layout,
+        loaded.checked.as_ref(),
+    )
+    .await
+    .map_err(|e| {
+        HostError::new(
+            409,
+            format!("schema declared and bound, but its retention step failed: {e}"),
+        )
+    })?;
     Ok(lastdb_api::AppDeclareSchemaReply {
         ok: true,
         user_hash: user_hash.to_owned(),
@@ -150,11 +174,11 @@ async fn declare_locked(
         namespace: d.namespace.clone(),
         schema: d.local_schema_id.clone(),
         schema_name: d.local_schema_id.clone(),
-        descriptive_name: d.catalog_schema.descriptive_name.clone(),
-        canonical: runtime,
-        identity_hash: d.catalog_schema.identity_hash.clone(),
+        descriptive_name: loaded.schema.descriptive_name.clone(),
+        canonical: loaded.schema.name.clone(),
+        identity_hash: loaded.schema.identity_hash.clone(),
         definition_id: def_id.as_str().to_owned(),
-        resolution: if reused {
+        resolution: if loaded.reused {
             lastdb_api::DeclareResolution::Reuse
         } else {
             lastdb_api::DeclareResolution::Register
@@ -164,63 +188,54 @@ async fn declare_locked(
     })
 }
 
-fn copy_missing<V: Clone>(dst: &mut HashMap<String, V>, src: &HashMap<String, V>, f: &str) {
-    if let Some(v) = src.get(f) {
-        dst.entry(f.to_string()).or_insert_with(|| v.clone());
-    }
-}
-
 async fn load_owned(
     host: &Host,
     d: &Proposal,
     layout: Option<&ManifestRetentionLayout>,
-) -> Result<(String, bool, Option<(ManifestRetentionPlan, bool)>), String> {
-    let installed = check_owned_local(host, &d.local_schema_id, &d.catalog_schema)?;
-    let inst = installed.as_ref().map(|(s, _)| s);
-    let runtime = inst.map_or(d.local_schema_id.as_str(), |s| s.name.as_str());
+) -> Result<LoadedSchema, HostError> {
+    let outcome = {
+        let caller = active_app();
+        let scope = caller
+            .as_deref()
+            .filter(|app| app.app != d.namespace)
+            .map_or(CallerScope::OwnerOrNamespace, |app| {
+                CallerScope::CrossNamespace {
+                    caller: app.app.as_str(),
+                    namespace: d.namespace.as_str(),
+                }
+            });
+        reconcile(host, &d.local_schema_id, &d.catalog_schema, &scope)?
+    };
+    let runtime = outcome.schema().name.as_str();
     let checked = match layout {
-        Some(lay) => {
-            Some(check_retention(host, d, runtime, lay.ttl_seconds, lay.range_keyed).await?)
-        }
+        Some(lay) => Some(
+            check_retention(host, d, runtime, lay.ttl_seconds, lay.range_keyed)
+                .await
+                .map_err(|e| HostError::new(409, e))?,
+        ),
         None => None,
     };
-    if let Some((schema, false)) = &installed {
-        return Ok((schema.name.clone(), true, checked));
-    }
-    let mut s = d.catalog_schema.clone();
-    s.field_hashes.clear();
-    if let Some(i) = inst {
-        for f in s.fields.clone().unwrap_or_default() {
-            if i.field_types.get(&f) == s.field_types.get(&f)
-                && i.field_descriptions.get(&f) == s.field_descriptions.get(&f)
-                && s.field_versions
-                    .get(&f)
-                    .is_none_or(|v| i.field_versions.get(&f) == Some(v))
-            {
-                copy_missing(&mut s.field_versions, &i.field_versions, &f);
-                copy_missing(&mut s.field_hashes, &i.field_hashes, &f);
-                copy_missing(&mut s.field_declarations, &i.field_declarations, &f);
-                copy_missing(&mut s.field_classifications, &i.field_classifications, &f);
-                copy_missing(
-                    &mut s.field_interest_categories,
-                    &i.field_interest_categories,
-                    &f,
-                );
-            }
+    let schema = match outcome {
+        MergeOutcome::Reuse(schema) => {
+            return Ok(LoadedSchema {
+                schema: *schema,
+                reused: true,
+                checked,
+            });
         }
-        s.name.clone_from(&i.name);
-    }
-    s.ensure_field_hashes();
-    s.validate().map_err(|e| e.to_string())?;
-    s.validate_owned_schema()?;
+        MergeOutcome::New(schema) | MergeOutcome::Update(schema) => *schema,
+    };
+    let conflict = |e: String| HostError::new(409, e);
+    schema.validate().map_err(|e| conflict(e.to_string()))?;
+    schema.validate_owned_schema().map_err(conflict)?;
     host.records()?
         .schema_manager()
-        .load_schema_internal(s)
+        .load_schema_internal(schema.clone())
         .await
-        .map_err(|e| e.to_string())?;
-    Ok((
-        runtime.to_string(),
-        inst.is_some_and(|i| i.identity_hash == d.catalog_schema.identity_hash),
+        .map_err(|e| HostError::new(409, e.to_string()))?;
+    Ok(LoadedSchema {
+        schema,
+        reused: false,
         checked,
-    ))
+    })
 }
