@@ -116,8 +116,13 @@ fn resolve_checkout_origin_app(
             ));
         }
         let root = crate::app_registry_index::managed::app_root(&id)?;
-        crate::app_registry_index::managed::receipt(&root.join("current"))
+        let receipt = crate::app_registry_index::managed::receipt(&root.join("current"))
             .map_err(|_| format!("origin app '{id}' is not installed on this home"))?;
+        if !crate::origin_app::is_public_registry_receipt(&receipt) {
+            return Err(format!(
+                "origin app '{id}' was installed from a non-public registry source and is not eligible"
+            ));
+        }
         return Ok(Some(id));
     }
     Ok(crate::origin_app::load_recorded(home))

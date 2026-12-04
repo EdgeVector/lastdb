@@ -81,6 +81,7 @@ not decided (`designs/one-database-type.md`, section 9).
   identity.key               the node seed, 32 bytes. Never leaves the device.
   cloud-credentials.json     the saved relay connection (Exemem)
   developer-api-key          optional mode-0600 saved ExeMem developer API key (`lastdb cloud developer-key create --save`; not in a snapshot)
+  origin-app.json            optional write-once mode-0600 Origin App attribution record (`app_id`, `recorded_at`), written on the first top-level publicly listed third-party registry app install (`lastdb setup --app` or `lastdb app install`) and read by `lastdb cloud payment checkout`; local-only (not in a snapshot; after restore, ExeMem's server-side Origin lock remains authoritative once a subscription is paid)
   app-grants.json            local app grants (a node file, not a database file)
   telemetry-opt-in           optional marker file (written with `1\n`) opting this home into Sentry fault reporting (not in a snapshot)
   recovery-phrase.txt        optional mode-0600 protected recovery phrase written during cloud enrollment (not in a snapshot)

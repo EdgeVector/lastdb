@@ -267,7 +267,7 @@ pub(super) fn install_command(
         excluded,
     };
     let receipts = install(home, consent, inactive, ids, source)?;
-    crate::origin_app::record_first_installed(home, ids);
+    crate::origin_app::record_first_installed(home, ids, &receipts);
     print_pretty_json(&receipts);
     host::install_poll()
 }

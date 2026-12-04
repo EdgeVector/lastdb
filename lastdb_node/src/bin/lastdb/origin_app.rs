@@ -1,9 +1,10 @@
 //! Write-once Origin App tracking for a LastDB home (`<home>/origin-app.json`).
 //!
-//! Records the first top-level third-party registry app installed on this home so
+//! Records the first top-level publicly listed third-party registry app installed on this home so
 //! `lastdb cloud payment checkout` can attribute the $1/month Origin App share
 //! automatically unless overridden with `--origin-app` or `--no-origin-app`.
 
+use crate::app_registry_index::managed::ManagedReceipt;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -43,9 +44,28 @@ pub(crate) fn is_eligible_app_id(app_id: &str) -> bool {
     crate::app_registry_index::valid_app_id(app_id) && !is_reserved_first_party(app_id)
 }
 
-/// Record the first eligible top-level app installed on `home` if `<home>/origin-app.json`
-/// does not already exist. Best-effort: never fails an app install.
-pub(crate) fn record_first_installed(home: &Path, top_level_app_ids: &[String]) {
+/// True only when an installed receipt came from a public registry listing (not a private list
+/// locator, private list URL, or local directory index).
+#[must_use]
+pub(crate) fn is_public_registry_receipt(receipt: &ManagedReceipt) -> bool {
+    let audience_public = receipt
+        .listing
+        .audience
+        .as_deref()
+        .is_none_or(|v| v == "public");
+    let index_public = receipt.index.starts_with("https://")
+        && !receipt.index.contains("/private/")
+        && lastdb_node::profile::endpoints::private_list_prefix_for(&receipt.index).is_none();
+    audience_public && index_public
+}
+
+/// Record the first eligible publicly listed top-level app installed on `home` if
+/// `<home>/origin-app.json` does not already exist. Best-effort: never fails an app install.
+pub(crate) fn record_first_installed(
+    home: &Path,
+    top_level_app_ids: &[String],
+    receipts: &[ManagedReceipt],
+) {
     let path = origin_path(home);
     if path.exists() {
         return;
@@ -53,7 +73,13 @@ pub(crate) fn record_first_installed(home: &Path, top_level_app_ids: &[String]) 
     let Some(app_id) = top_level_app_ids
         .iter()
         .map(|raw| raw.trim().to_ascii_lowercase())
-        .find(|id| is_eligible_app_id(id))
+        .find(|id| {
+            is_eligible_app_id(id)
+                && receipts
+                    .iter()
+                    .find(|r| r.app_id == *id)
+                    .is_some_and(is_public_registry_receipt)
+        })
     else {
         return;
     };
@@ -70,11 +96,22 @@ pub(crate) fn record_first_installed(home: &Path, top_level_app_ids: &[String]) 
     let _ = crate::write_new_private_file(&path, &bytes, "origin app attribution");
 }
 
-/// Read the write-once recorded Origin App for `home`, if present and eligible.
+/// Read the write-once recorded Origin App for `home`, if present, eligible, and still backed by a
+/// publicly listed installed app receipt (when installed).
 #[must_use]
 pub(crate) fn load_recorded(home: &Path) -> Option<String> {
     let bytes = std::fs::read(origin_path(home)).ok()?;
     let parsed: RecordedOriginApp = serde_json::from_slice(&bytes).ok()?;
     let id = parsed.app_id.trim().to_ascii_lowercase();
-    is_eligible_app_id(&id).then_some(id)
+    if !is_eligible_app_id(&id) {
+        return None;
+    }
+    if let Ok(root) = crate::app_registry_index::managed::app_root(&id) {
+        if let Ok(receipt) = crate::app_registry_index::managed::receipt(&root.join("current")) {
+            if !is_public_registry_receipt(&receipt) {
+                return None;
+            }
+        }
+    }
+    Some(id)
 }
