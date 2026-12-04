@@ -7,15 +7,14 @@ use crate::storage::format::metadata::{ReplayStamp, SchemaReplayFieldWinners};
 use schema_types::field_keys::{FieldKey, MAX_KEYS};
 use std::collections::{BTreeSet, HashSet};
 
-/// When `incoming` (at `incoming_stamp < stored_winner`) conflicts only with
-/// contributions inherited from declarations strictly older than
-/// `incoming_stamp`, prune those older contributions at the highest conflicting
-/// stamp `fence`, merge `incoming` into the pruned schema, and return
-/// `Some((merged, winners, fence))`.
+/// When `incoming` conflicts only with contributions inherited from declarations
+/// strictly older than both `stored_winner` and `incoming_stamp`, prune those
+/// older contributions at the highest conflicting stamp `fence`, merge
+/// `incoming` into the pruned schema, and return `Some((merged, winners, fence))`.
 ///
 /// Returns `Ok(None)` when `incoming` conflicts with the immutable core or with
 /// any field, concrete type, description, or key profile stamped at or above
-/// `incoming_stamp`.
+/// `min(stored_winner, incoming_stamp)`.
 pub(crate) fn resolve_fenced_merge(
     stored: &Schema,
     incoming: &Schema,
@@ -23,19 +22,16 @@ pub(crate) fn resolve_fenced_merge(
     stored_fields: &SchemaReplayFieldWinners,
     incoming_stamp: &ReplayStamp,
 ) -> Result<Option<(Schema, SchemaReplayFieldWinners, ReplayStamp)>, SchemaError> {
-    if stored_winner.is_none_or(|winner| winner <= incoming_stamp) {
+    let Some(winner) = stored_winner else {
         return Ok(None);
-    }
+    };
     if check_immutable_core(stored, incoming).is_err() {
         return Ok(None);
     }
-    let Some(fence) = conflicting_inherited_fence(
-        stored,
-        incoming,
-        stored_winner,
-        stored_fields,
-        incoming_stamp,
-    ) else {
+    let cap = winner.min(incoming_stamp);
+    let Some(fence) =
+        conflicting_inherited_fence(stored, incoming, stored_winner, stored_fields, cap)
+    else {
         return Ok(None);
     };
     let Some((pruned, pruned_fields)) =
@@ -61,7 +57,7 @@ fn conflicting_inherited_fence(
     incoming: &Schema,
     stored_winner: Option<&ReplayStamp>,
     stored_fields: &SchemaReplayFieldWinners,
-    incoming_stamp: &ReplayStamp,
+    cap: &ReplayStamp,
 ) -> Option<ReplayStamp> {
     let sf = field_set(stored);
     let inf = field_set(incoming);
@@ -73,7 +69,7 @@ fn conflicting_inherited_fence(
         let rt = incoming.get_field_type(field);
         if lt != rt && *lt != FieldValueType::Any && *rt != FieldValueType::Any {
             let st = meta.and_then(|m| m.field_type.as_ref()).or(fallback)?;
-            if st >= incoming_stamp {
+            if st >= cap {
                 return None;
             }
             bump_max(&mut max_conflict, st);
@@ -82,7 +78,7 @@ fn conflicting_inherited_fence(
         let rd = non_empty(incoming.field_descriptions.get(field));
         if ld.is_some() && rd.is_some() && ld != rd {
             let st = meta.and_then(|m| m.description.as_ref()).or(fallback)?;
-            if st >= incoming_stamp {
+            if st >= cap {
                 return None;
             }
             bump_max(&mut max_conflict, st);
@@ -90,7 +86,7 @@ fn conflicting_inherited_fence(
         if let (Some(sk), Some(ik)) = (active_key(stored, field), active_key(incoming, field)) {
             if sk.range_profile().ok() != ik.range_profile().ok() {
                 let st = fallback?;
-                if st >= incoming_stamp {
+                if st >= cap {
                     return None;
                 }
                 bump_max(&mut max_conflict, st);

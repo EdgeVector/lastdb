@@ -230,28 +230,26 @@ async fn classify_in_scope(
                 },
             );
         }
+        if let Some((merged, field_winners, loser)) = SchemaCore::resolve_fenced_merge(
+            &stored,
+            definition,
+            held.as_ref(),
+            &stored_fields,
+            stamp,
+        )? {
+            let winner = stored_winner.unwrap_or_else(|| stamp.clone());
+            return Ok(SchemaPlan::ReconcileLoad {
+                schema: Box::new(merged),
+                field_winners,
+                winner,
+                loser,
+            });
+        }
         return Ok(match stored_winner {
-            Some(winner) => {
-                if let Some((merged, field_winners, loser)) = SchemaCore::resolve_fenced_merge(
-                    &stored,
-                    definition,
-                    held.as_ref(),
-                    &stored_fields,
-                    stamp,
-                )? {
-                    SchemaPlan::ReconcileLoad {
-                        schema: Box::new(merged),
-                        field_winners,
-                        winner,
-                        loser,
-                    }
-                } else {
-                    SchemaPlan::FenceLoser {
-                        winner,
-                        loser: stamp.clone(),
-                    }
-                }
-            }
+            Some(winner) => SchemaPlan::FenceLoser {
+                winner,
+                loser: stamp.clone(),
+            },
             None => SchemaPlan::ReplaceIncompatible { loser: held },
         });
     }
@@ -320,6 +318,7 @@ async fn commit_put(
                 .schema_manager()
                 .replace_reconciled_schema(*schema)
                 .await?;
+            manager.accept_replay_schema(name, &winner).await?;
             manager
                 .stage_replay_schema_field_winners(name, &field_winners)
                 .await?;

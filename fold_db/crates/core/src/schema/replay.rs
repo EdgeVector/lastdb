@@ -104,9 +104,9 @@ impl SchemaCore {
         )
     }
 
-    /// Resolve a conflict between `stored` and `incoming` (`incoming_stamp < stored_winner`)
-    /// when every conflicting field, type, description, or key profile in `stored`
-    /// came from declarations strictly older than `incoming_stamp`.
+    /// Resolve a conflict between `stored` and `incoming` when every conflicting
+    /// field, type, description, or key profile in `stored` came from declarations
+    /// strictly older than both `stored_winner` and `incoming_stamp`.
     pub fn resolve_fenced_merge(
         stored: &Schema,
         incoming: &Schema,
