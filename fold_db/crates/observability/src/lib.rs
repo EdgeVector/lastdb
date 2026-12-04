@@ -12,6 +12,7 @@ use tracing_subscriber::{layer::SubscriberExt, registry::LookupSpan, EnvFilter, 
 
 static INIT_ONCE: OnceCell<()> = OnceCell::new();
 
+pub mod callsite;
 pub mod crash;
 pub mod release;
 
