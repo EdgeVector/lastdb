@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde_json::{json, Value};
 
-use crate::{auth, bulletin, node_release, openapi_paths, registry};
+use crate::{auth, bulletin, mailbox, node_release, openapi_paths, registry};
 
 /// Marker in `info.description` identifying crate-generated Exemem cloud snapshots.
 pub const GENERATED_MARK: &str = "Generated from the exemem_cloud_api crate";
@@ -35,6 +35,8 @@ struct ExememCloudContract {
     bulletin_list_res: bulletin::BulletinListResponse,
     bulletin_delete_req: bulletin::BulletinDeleteRequest,
     bulletin_delete_res: bulletin::BulletinDeleteResponse,
+    mailbox_upload_req: mailbox::MailboxUploadRequest,
+    mailbox_upload_res: mailbox::MailboxUploadResponse,
     index_sig: registry::IndexSignatureEnvelope,
     publish_app_req: registry::PublishAppRequest,
     publish_app_res: registry::PublishAppResponse,
@@ -71,7 +73,7 @@ pub fn document() -> Value {
             "title": "Exemem Cloud API (non-relay)",
             "version": "1",
             "description": format!(
-                "{GENERATED_MARK} by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, and signed static index, rank, and node release documents. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`."
+                "{GENERATED_MARK} by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload. Public mailbox reads use https://mailbox.{{exemem_domain}}/m/{{address}} and /d/{{address}}. Bulletin routes remain. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`."
             )
         },
         "servers": [

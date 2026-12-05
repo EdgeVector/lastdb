@@ -4,6 +4,7 @@
 //! Covers:
 //! - [`auth`]: CLI device registration, payments status/checkout/portal, and developer API keys.
 //! - [`bulletin`]: Contract-only encrypted discovery board; paid accounts can post.
+//! - [`mailbox`]: Contract-only encrypted mailbox upload; paid accounts can upload one object.
 //! - [`registry`]: App registry publish/inspect/withdraw/health and signed list/rank documents.
 //! - [`node_release`]: Signed node release list (`v1/node/{channel}/{target}.json`).
 //!
@@ -12,9 +13,12 @@
 
 pub mod auth;
 pub mod bulletin;
+pub mod mailbox;
 pub mod node_release;
 #[cfg(feature = "schema")]
 pub mod openapi;
+#[cfg(feature = "schema")]
+mod openapi_mailbox;
 #[cfg(feature = "schema")]
 mod openapi_paths;
 pub mod registry;

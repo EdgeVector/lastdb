@@ -1,0 +1,93 @@
+//! Encrypted mailbox and Deliver wire contract. Pure types and checks, no I/O.
+//!
+//! Address derivation, from the approved design:
+//!
+//! ```text
+//! mailbox = SHA-256("lastdb-mailbox-v2" ‖ 0x00 ‖ receiver_ed25519 ‖ secret ‖ "YYYY-MM-DD")
+//! deliver = SHA-256("lastdb-deliver-v1" ‖ 0x00 ‖ publisher_ed25519 ‖ secret ‖ "YYYY-MM-DD")
+//! ```
+//!
+//! Keys and secrets are 32 raw bytes. The day is the UTC date as 10 ASCII bytes.
+//! An object is canonical header JSON immediately followed by the existing seal.
+//! The seal plaintext is canonical JSON of a [`Signed`] bundle or deliver body,
+//! and the associated data is the canonical header. This crate does not encrypt.
+//!
+//! Bulletin routes and gossip discovery types stay where they are.
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#![warn(missing_docs)]
+
+mod accept;
+mod address;
+mod contact;
+mod day;
+mod deliver;
+mod millis;
+mod notes;
+mod object;
+mod secret;
+mod signed;
+
+pub use accept::{
+    accept_deliver, accept_mailbox, AcceptedDeliver, AcceptedMailbox, DeliverRead, MailboxRead,
+};
+pub use address::{deliver_address, mailbox_address, ObjectAddress};
+pub use contact::{encode_contact_link, parse_contact_link, NodeContact, CONTACT_LINK_PREFIX};
+pub use day::{shift_utc_day, utc_day_from_unix_ms, validate_utc_day, UTC_DAY_LEN};
+pub use deliver::{
+    parse_deliver_link, DeliverBody, DeliverLink, DELIVER_LINK_VERSION, REVOKED_CONTENT_TYPE,
+};
+pub use millis::Millis;
+pub use mutation_log::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey, Role};
+pub use notes::{
+    Bundle, ContactCardBody, GrantReference, InvitationBody, JoinMaterial, Note, MAX_NOTES,
+};
+pub use object::{
+    associated_data, join_object, split_object, ObjectHeader, ObjectKind, SealedObject,
+};
+pub use secret::{LinkKey, ReadKey, Secret};
+pub use signed::{node_fingerprint, Signed, StatementBody, SIGNED_VERSION};
+
+/// Domain mixed into a mailbox address, without the separator byte.
+pub const MAILBOX_ADDRESS_DOMAIN: &[u8] = b"lastdb-mailbox-v2";
+/// Domain mixed into a deliver address, without the separator byte.
+pub const DELIVER_ADDRESS_DOMAIN: &[u8] = b"lastdb-deliver-v1";
+/// Single `0x00` byte between an address domain and the public key.
+pub const ADDRESS_SEPARATOR: u8 = 0;
+/// R2 key prefix for one mailbox object.
+pub const MAILBOX_KEY_PREFIX: &str = "m/";
+/// R2 key prefix for one Deliver object.
+pub const DELIVER_KEY_PREFIX: &str = "d/";
+/// Largest sealed mailbox object, in bytes.
+pub const MAX_MAILBOX_OBJECT_BYTES: usize = 64 * 1024;
+/// Largest sealed Deliver object, in bytes.
+pub const MAX_DELIVER_OBJECT_BYTES: usize = 10 * 1024 * 1024;
+/// Longest a note may remain live after the object's `issued_at_ms`.
+pub const MAX_NOTE_LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
+/// An unclaimed contact secret is dropped after this long.
+pub const UNCLAIMED_SECRET_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// Object header `version`.
+pub const OBJECT_VERSION: u16 = 1;
+/// Header `kind` for a mailbox object.
+pub const MAILBOX_KIND: &str = "mailbox";
+/// Header `kind` for a Deliver object.
+pub const DELIVER_KIND: &str = "deliver";
+
+/// A contract refusal. Callers map it to their own error type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ContractError {
+    /// A field or invariant is malformed. The string is a stable field name.
+    #[error("invalid contract field: {0}")]
+    Invalid(&'static str),
+    /// The signature, signer key, or signature spelling does not verify.
+    #[error("untrusted or invalid signature")]
+    Signature,
+    /// Canonical JSON encoding failed.
+    #[error("cannot encode contract value")]
+    Encoding,
+}
+
+/// Whether an unclaimed secret created at `created_at_ms` is past its 30 days.
+#[must_use]
+pub fn unclaimed_secret_expired(created_at_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(created_at_ms) >= UNCLAIMED_SECRET_MS
+}
