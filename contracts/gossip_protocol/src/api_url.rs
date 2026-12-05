@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{storage, ContractError, Hex32, Scope, U64};
 
+/// Largest canonical exact-part credential; one legal credential always fits a URL page.
+pub const MAX_UPLOAD_URL_CANONICAL_BYTES: usize = 128 * 1024;
+/// Aggregate canonical URL-array budget, separate from the bounded claim and reply framing.
+pub const MAX_UPLOAD_URL_PAGE_BYTES: usize = 512 * 1024;
+
 /// Short-lived credential for one exact direct provider operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,12 +109,23 @@ impl UploadUrl {
             || self.sha256 == Hex32::ZERO
             || self.bytes.get() == 0
             || self.part_number.get() == 0
-            || self.part_number.get() > 10_000
+            || self.part_number.get() > storage::MAX_UPLOAD_PARTS as u64
         {
             return Err(ContractError::Invalid("control.upload_url"));
         }
         storage::check_opaque(&self.upload_id, "control.upload_id")?;
+        if self.canonical_size()? > MAX_UPLOAD_URL_CANONICAL_BYTES {
+            return Err(ContractError::Invalid("control.upload_url.bytes"));
+        }
         Ok(())
+    }
+
+    /// Actual canonical encoded length for building a bounded prefix, including JSON escaping.
+    pub fn canonical_size(&self) -> Result<usize, ContractError> {
+        let value = serde_json::to_value(self).map_err(|_| ContractError::Encoding)?;
+        app_identity_crypto::canonicalize(&value)
+            .map(|bytes| bytes.len())
+            .map_err(|_| ContractError::Encoding)
     }
 
     /// Match the durable exact plan and cap expiry by both slot and current grant.

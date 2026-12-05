@@ -199,6 +199,34 @@ authority. Reading one key then writing another is never a transaction.
 | Activate/cancel transport | Migration record | Prepared wins one transition; active never silently becomes the old writer mode. |
 
 Nodes receive exact multipart **part** URLs for R2 logs/packs and B2 file blobs.
+The client supplies the complete ordered part numbers, lengths and SHA-256
+commitments in `UploadIntent` before ExeMem authorizes any URL. ExeMem chooses
+the provider upload id; the persisted multipart claim must match the client's
+part plan exactly. The shared v1 limit is 256 parts. Canonical upload-intent,
+slot-claim and publication bodies each have a 256 KiB cap, within the enclosing
+1 MiB control-document limit.
+
+Before log-upload initiation, part credentials or B2 holds, the LastDB producer
+must budget the complete future `Publication` and final signed terminal reply.
+Use exact known dependency identities and include every B2 receipt/hold and
+original/current grant commitment. For evidence not yet known, use conservative
+maximum encoded counts and lengths, fixed-width digest placeholders and maximum
+`U64` widths. Close, split or replan a file whose projected publication exceeds
+256 KiB or whose final reply exceeds 1 MiB. Future ExeMem adapters must enforce
+this preflight evidence before provider side effects or hold acquisition. This
+is a required integration precondition; generic shape validation alone proves
+neither admission nor possession of uploaded bytes.
+
+Each canonical exact-part URL credential is capped at 128 KiB, and the complete
+canonical URL array at 512 KiB, including JSON escaping and array framing.
+Together with the 256 KiB claim cap, one legal credential fits within a control
+reply. `PartsAuthorized` returns a nonempty ordered prefix of the requested part
+numbers and `next_part` names the next requested part, or is `null` when that
+request is complete. The client requests the remaining original parts in a new
+bounded control envelope. A prepare reply may return no credentials; it never
+implies that every part URL was returned. Oversized provider credentials are
+refused before authorization is exposed, rather than returning an oversized reply.
+
 ExeMem initiates, selects and completes the upload. Persist a preparing intent
 before initiation, then choose one upload id by slot CAS before issuing URLs.
 Bound ambiguous initiation attempts and reconcile/abort unselected empty uploads

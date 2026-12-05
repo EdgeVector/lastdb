@@ -42,10 +42,10 @@ pub(super) fn check_operation(request: &ControlRequest) -> Result<(), ContractEr
         } => {
             check_slot_scope(request.scope, slot)?;
             if part_numbers.is_empty()
-                || part_numbers.len() > MAX_PAGE_ITEMS
-                || part_numbers
-                    .iter()
-                    .any(|number| number.get() == 0 || number.get() > 10_000)
+                || part_numbers.len() > storage::MAX_UPLOAD_PARTS
+                || part_numbers.iter().any(|number| {
+                    number.get() == 0 || number.get() > storage::MAX_UPLOAD_PARTS as u64
+                })
                 || !part_numbers.windows(2).all(|p| p[0] < p[1])
                 || requested_not_after_ms.get() == 0
             {

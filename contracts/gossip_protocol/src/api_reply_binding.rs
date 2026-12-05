@@ -46,9 +46,15 @@ pub(super) fn check(request: &ControlRequest, reply: &ControlReply) -> Result<()
                 part_numbers,
                 requested_not_after_ms,
             },
-            ControlResult::PartsAuthorized { claim, uploads },
+            ControlResult::PartsAuthorized {
+                claim,
+                uploads,
+                next_part,
+            },
         ) if *slot == claim.intent.id
-            && uploads.len() == part_numbers.len()
+            && !uploads.is_empty()
+            && uploads.len() <= part_numbers.len()
+            && *next_part == part_numbers.get(uploads.len()).copied()
             && uploads.iter().zip(part_numbers).all(|(url, part)| {
                 url.part_number == *part && url.lease.expires_at_ms <= *requested_not_after_ms
             }) =>
