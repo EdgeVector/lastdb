@@ -2,8 +2,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use super::{IDLE_POLL, RETRY_BASE};
-use crate::host::databases::READ_ACTIVITY_WINDOW;
+use super::{ACTIVE_POLL, IDLE_POLL, RETRY_BASE};
 use crate::host::Host;
 
 const MAX_IDLE_POLL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -52,10 +51,10 @@ impl Retries {
                 let Some(database) = host.databases.get(id) else {
                     return false;
                 };
-                // A read since this check can wake its database even if another
-                // database kept the loop busy longer than the activity window.
+                // A read since this check advances an idle poll even if another
+                // database kept the loop busy.
                 if database.last_read().is_some_and(|at| at >= poll.checked_at) {
-                    poll.at = poll.at.min(poll.checked_at + READ_ACTIVITY_WINDOW);
+                    poll.at = poll.at.min(poll.checked_at + ACTIVE_POLL);
                 }
                 return true;
             }

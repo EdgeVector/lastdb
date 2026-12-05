@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use tracing::Instrument;
 
-use crate::host::databases::{Database, READ_ACTIVITY_WINDOW};
+use crate::host::databases::Database;
 use crate::host::Host;
 
 use super::relay::RelayClient;
@@ -20,6 +20,8 @@ use super::wake;
 
 const IDLE: Duration = Duration::from_secs(5);
 const RETRY_BASE: Duration = Duration::from_secs(2);
+/// How often an active database polls its relay.
+pub(super) const ACTIVE_POLL: Duration = Duration::from_secs(2);
 const IDLE_POLL: Duration = Duration::from_secs(10 * 60);
 /// How often a turn that is in flight looks at the stop flag.
 const STOP_POLL: Duration = Duration::from_millis(50);
@@ -243,7 +245,7 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
                 } else if fast_proof {
                     Some(RETRY_BASE)
                 } else {
-                    active_now.then_some(READ_ACTIVITY_WINDOW)
+                    active_now.then_some(ACTIVE_POLL)
                 };
                 let renewal_after = outcome.renewal_at_ms.map(|due| {
                     Duration::from_millis(due.saturating_sub(super::chain_grant::now_ms()))
