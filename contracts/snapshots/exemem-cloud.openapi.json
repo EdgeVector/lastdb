@@ -862,6 +862,78 @@
         ],
         "description": "Either an explicit schema-name-to-definition-id map or `\"*\"`."
       },
+      "MailboxUploadKind": {
+        "description": "Which object the presigned PUT may write.",
+        "oneOf": [
+          {
+            "const": "mailbox",
+            "description": "Key `m/<address>`, at most 64 KiB.",
+            "type": "string"
+          },
+          {
+            "const": "deliver",
+            "description": "Key `d/<address>`, at most 10 MiB.",
+            "type": "string"
+          }
+        ]
+      },
+      "MailboxUploadRequest": {
+        "additionalProperties": false,
+        "description": "`POST /mailbox/v1/upload` body.",
+        "properties": {
+          "address": {
+            "description": "64 lowercase hex characters. SHA-256 address from the mailbox contract.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MailboxUploadKind",
+            "description": "Mailbox (`m/`) or deliver (`d/`)."
+          },
+          "sha256": {
+            "description": "64 lowercase hex characters. SHA-256 of the object bytes. The PUT is bound to it.",
+            "type": "string"
+          },
+          "size": {
+            "description": "Exact object size, in bytes. The PUT is bound to this length.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "address",
+          "size",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "MailboxUploadResponse": {
+        "additionalProperties": false,
+        "description": "Presigned PUT for exactly one object key.",
+        "properties": {
+          "expires_in_seconds": {
+            "description": "Seconds until the URL expires. Always [`PRESIGN_TTL_SECONDS`].",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key": {
+            "description": "Object key: `m/<address>` or `d/<address>`.",
+            "type": "string"
+          },
+          "url": {
+            "description": "R2 PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_in_seconds",
+          "key"
+        ],
+        "type": "object"
+      },
       "NodeList": {
         "additionalProperties": false,
         "description": "Signed node release list served at `GET /v1/node/{channel}/{target}.json`.",
@@ -1685,7 +1757,7 @@
     }
   },
   "info": {
-    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, and signed static index, rank, and node release documents. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`.",
+    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload. Public mailbox reads use https://mailbox.{exemem_domain}/m/{address} and /d/{address}. Bulletin routes remain. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`.",
     "title": "Exemem Cloud API (non-relay)",
     "version": "1"
   },
@@ -2573,6 +2645,180 @@
           }
         ],
         "summary": "Post (paid)",
+        "x-exemem-status": "contract-only"
+      }
+    },
+    "/d/{address}": {
+      "get": {
+        "description": "https://mailbox.{exemem_domain}/d/{address}. Missing and empty are both 404. No account and no listing.",
+        "parameters": [
+          {
+            "description": "64 lowercase hex SHA-256 address",
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Sealed object bytes"
+          },
+          "404": {
+            "description": "No object at this address"
+          }
+        },
+        "servers": [
+          {
+            "description": "Public object host. Reads need no account. Listing is not a route.",
+            "url": "https://mailbox.{exemem_domain}",
+            "variables": {
+              "exemem_domain": {
+                "default": "exemem.example"
+              }
+            }
+          }
+        ],
+        "summary": "Public GET of one deliver object"
+      }
+    },
+    "/m/{address}": {
+      "get": {
+        "description": "https://mailbox.{exemem_domain}/m/{address}. Missing and empty are both 404. No account and no listing.",
+        "parameters": [
+          {
+            "description": "64 lowercase hex SHA-256 address",
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Sealed object bytes"
+          },
+          "404": {
+            "description": "No object at this address"
+          }
+        },
+        "servers": [
+          {
+            "description": "Public object host. Reads need no account. Listing is not a route.",
+            "url": "https://mailbox.{exemem_domain}",
+            "variables": {
+              "exemem_domain": {
+                "default": "exemem.example"
+              }
+            }
+          }
+        ],
+        "summary": "Public GET of one Mailbox object"
+      }
+    },
+    "/mailbox/v1/upload": {
+      "post": {
+        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes and use key `m/<address>`. A deliver object is at most 10485760 bytes and uses key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads are https://mailbox.{exemem_domain}/m/{address} and https://mailbox.{exemem_domain}/d/{address}.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailboxUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxUploadResponse"
+                }
+              }
+            },
+            "description": "Presigned PUT for that one key"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "invalid address, sha256, size, or kind"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "unauthorized credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "currently paid account required (PAID_ACCOUNT_REQUIRED)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "size exceeds the kind cap (mailbox 64 KiB, deliver 10 MiB)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "rate_limited with field quota.bytes, or the account rate limit"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Presign one mailbox or deliver upload",
         "x-exemem-status": "contract-only"
       }
     },
