@@ -16,8 +16,9 @@ pub const MIN_CIPHERTEXT_BYTES: usize = 16;
 pub enum ObjectKind {
     /// A mailbox bundle sealed to the receiver.
     Mailbox,
-    /// A Deliver body sealed with the link key.
-    Deliver,
+    /// A deliver body sealed with the link key.
+    #[serde(rename = "deliver")]
+    DeliverObject,
 }
 
 impl ObjectKind {
@@ -26,7 +27,7 @@ impl ObjectKind {
     pub const fn max_bytes(self) -> usize {
         match self {
             Self::Mailbox => MAX_MAILBOX_OBJECT_BYTES,
-            Self::Deliver => MAX_DELIVER_OBJECT_BYTES,
+            Self::DeliverObject => MAX_DELIVER_OBJECT_BYTES,
         }
     }
 }
@@ -37,7 +38,7 @@ impl ObjectKind {
 pub struct ObjectHeader {
     /// Always [`OBJECT_VERSION`].
     pub version: u16,
-    /// Mailbox or Deliver.
+    /// Mailbox or deliver.
     pub kind: ObjectKind,
     /// Address the object was written to.
     pub address: ObjectAddress,

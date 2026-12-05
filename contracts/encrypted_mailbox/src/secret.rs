@@ -59,12 +59,12 @@ macro_rules! redacted_key {
 }
 
 redacted_key!(
-    /// Mailbox or Deliver secret. 32 raw bytes, lowercase hex on the wire.
+    /// Mailbox or deliver secret. 32 raw bytes, lowercase hex on the wire.
     Secret,
     "secret"
 );
 redacted_key!(
-    /// Deliver AES-256-GCM key. 32 raw bytes, lowercase hex on the wire.
+    /// AES-256-GCM key for a deliver link. 32 raw bytes, lowercase hex on the wire.
     LinkKey,
     "link_key"
 );

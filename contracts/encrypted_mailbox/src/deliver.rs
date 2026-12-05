@@ -1,4 +1,4 @@
-//! Deliver bodies and the `#d1` link.
+//! Bodies and the `#d1` fragment for a deliver link.
 
 use serde::{Deserialize, Serialize};
 
@@ -8,7 +8,7 @@ use crate::{
     MAX_DELIVER_OBJECT_BYTES,
 };
 
-/// Fragment version of a Deliver link.
+/// Fragment version of a deliver link.
 pub const DELIVER_LINK_VERSION: &str = "d1";
 /// Signing domain for [`DeliverBody`].
 pub const DELIVER_DOMAIN: &str = "lastdb-deliver-body-v1";
@@ -17,7 +17,7 @@ pub const REVOKED_CONTENT_TYPE: &str = "revoked";
 const MAX_CONTENT_TYPE_LEN: usize = 128;
 const MAX_TITLE_CHARS: usize = 120;
 
-/// One published Deliver value.
+/// One published deliver value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeliverBody {
@@ -91,7 +91,7 @@ impl DeliverLink {
         )
     }
 
-    /// Parse a fragment or a URL whose fragment is a Deliver link.
+    /// Parse a fragment or a URL whose fragment is a deliver link.
     pub fn parse(text: &str) -> Result<Self, ContractError> {
         let fragment = text.rsplit_once('#').map_or(text, |(_, fragment)| fragment);
         parse_fragment(fragment)
@@ -106,7 +106,7 @@ impl DeliverLink {
     }
 }
 
-/// Parse the Deliver link fragment `d1.<publisher>.<secret>.<link_key>`.
+/// Parse the deliver link fragment `d1.<publisher>.<secret>.<link_key>`.
 pub fn parse_deliver_link(text: &str) -> Result<DeliverLink, ContractError> {
     DeliverLink::parse(text)
 }

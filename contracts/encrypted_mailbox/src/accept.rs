@@ -1,4 +1,4 @@
-//! Acceptance checks for an opened mailbox or Deliver object.
+//! Acceptance checks for an opened mailbox or deliver object.
 
 use crate::object::{require_fresh, require_placed};
 use crate::{
@@ -30,7 +30,7 @@ pub struct AcceptedMailbox {
     pub notes: Vec<crate::Note>,
 }
 
-/// What a Deliver reader already knows from the link.
+/// What a deliver reader already knows from the link.
 pub struct DeliverRead {
     /// Address the bytes were read from.
     pub address: ObjectAddress,
@@ -40,7 +40,7 @@ pub struct DeliverRead {
     pub prior_issued_at_ms: Option<u64>,
 }
 
-/// A Deliver object whose signature matches the link.
+/// A deliver object whose signature matches the link.
 pub struct AcceptedDeliver {
     /// Publisher node key.
     pub publisher: NodeKey,
@@ -82,13 +82,14 @@ pub fn accept_mailbox(
     })
 }
 
-/// Check an opened Deliver plaintext against the header and the link's publisher.
+/// Check an opened deliver plaintext against the header and the link's publisher.
 pub fn accept_deliver(
     header: &ObjectHeader,
     opened: &[u8],
     read: &DeliverRead,
 ) -> Result<AcceptedDeliver, ContractError> {
-    let body = opened_signed::<DeliverBody>(header, opened, ObjectKind::Deliver, read.address)?;
+    let body =
+        opened_signed::<DeliverBody>(header, opened, ObjectKind::DeliverObject, read.address)?;
     require_fresh(header.issued_at_ms.get(), read.prior_issued_at_ms)?;
     if body.signer != read.publisher {
         return Err(ContractError::Invalid("deliver.publisher"));

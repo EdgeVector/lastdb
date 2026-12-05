@@ -66,7 +66,7 @@ pub fn mailbox_address(
     derive(MAILBOX_ADDRESS_DOMAIN, receiver.as_bytes(), secret, utc_day)
 }
 
-/// Deliver address for one publisher, one secret, and one UTC day.
+/// Address for one publisher, one secret, and one UTC day.
 pub fn deliver_address(
     publisher: &NodeKey,
     secret: &[u8; 32],

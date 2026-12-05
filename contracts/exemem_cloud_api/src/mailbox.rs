@@ -11,13 +11,13 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Paid upload of one mailbox or Deliver object.
+/// Paid upload of one mailbox or deliver object.
 pub const MAILBOX_UPLOAD_PATH: &str = "/mailbox/v1/upload";
 /// Presigned PUT lifetime, in seconds.
 pub const PRESIGN_TTL_SECONDS: u64 = 300;
 /// Mailbox object cap. Same number as `encrypted_mailbox::MAX_MAILBOX_OBJECT_BYTES`.
 pub const MAX_MAILBOX_UPLOAD_BYTES: u64 = 64 * 1024;
-/// Deliver object cap. Same number as `encrypted_mailbox::MAX_DELIVER_OBJECT_BYTES`.
+/// Cap for a deliver object. Same number as `encrypted_mailbox::MAX_DELIVER_OBJECT_BYTES`.
 pub const MAX_DELIVER_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
 /// Existing storage-quota field on HTTP 429 [`RATE_LIMITED_CODE`].
 pub const QUOTA_BYTES_FIELD: &str = "quota.bytes";
@@ -25,7 +25,7 @@ pub const QUOTA_BYTES_FIELD: &str = "quota.bytes";
 pub const RATE_LIMITED_CODE: &str = "rate_limited";
 /// Public GET of one mailbox object. `{address}` is 64 lowercase hex characters.
 pub const MAILBOX_READ_URL: &str = "https://mailbox.{exemem_domain}/m/{address}";
-/// Public GET of one Deliver object. `{address}` is 64 lowercase hex characters.
+/// Public GET of one deliver object. `{address}` is 64 lowercase hex characters.
 pub const DELIVER_READ_URL: &str = "https://mailbox.{exemem_domain}/d/{address}";
 
 /// Which object the presigned PUT may write.
@@ -33,10 +33,11 @@ pub const DELIVER_READ_URL: &str = "https://mailbox.{exemem_domain}/d/{address}"
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MailboxUploadKind {
-    /// Key `m/<address>`, at most [`MAX_MAILBOX_UPLOAD_BYTES`].
+    /// Key `m/<address>`, at most 64 KiB.
     Mailbox,
-    /// Key `d/<address>`, at most [`MAX_DELIVER_UPLOAD_BYTES`].
-    Deliver,
+    /// Key `d/<address>`, at most 10 MiB.
+    #[serde(rename = "deliver")]
+    DeliverObject,
 }
 
 /// `POST /mailbox/v1/upload` body.
@@ -44,7 +45,7 @@ pub enum MailboxUploadKind {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MailboxUploadRequest {
-    /// Mailbox (`m/`) or Deliver (`d/`).
+    /// Mailbox (`m/`) or deliver (`d/`).
     pub kind: MailboxUploadKind,
     /// 64 lowercase hex characters. SHA-256 address from the mailbox contract.
     pub address: String,
@@ -72,7 +73,7 @@ pub struct MailboxUploadResponse {
 pub const fn upload_cap(kind: MailboxUploadKind) -> u64 {
     match kind {
         MailboxUploadKind::Mailbox => MAX_MAILBOX_UPLOAD_BYTES,
-        MailboxUploadKind::Deliver => MAX_DELIVER_UPLOAD_BYTES,
+        MailboxUploadKind::DeliverObject => MAX_DELIVER_UPLOAD_BYTES,
     }
 }
 

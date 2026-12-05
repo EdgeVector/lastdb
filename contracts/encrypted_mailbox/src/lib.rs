@@ -1,4 +1,4 @@
-//! Encrypted mailbox and Deliver wire contract. Pure types and checks, no I/O.
+//! Encrypted mailbox and deliver wire contract. Pure types and checks, no I/O.
 //!
 //! Address derivation, from the approved design:
 //!
@@ -55,11 +55,11 @@ pub const DELIVER_ADDRESS_DOMAIN: &[u8] = b"lastdb-deliver-v1";
 pub const ADDRESS_SEPARATOR: u8 = 0;
 /// R2 key prefix for one mailbox object.
 pub const MAILBOX_KEY_PREFIX: &str = "m/";
-/// R2 key prefix for one Deliver object.
+/// R2 key prefix for one deliver object.
 pub const DELIVER_KEY_PREFIX: &str = "d/";
 /// Largest sealed mailbox object, in bytes.
 pub const MAX_MAILBOX_OBJECT_BYTES: usize = 64 * 1024;
-/// Largest sealed Deliver object, in bytes.
+/// Largest sealed deliver object, in bytes.
 pub const MAX_DELIVER_OBJECT_BYTES: usize = 10 * 1024 * 1024;
 /// Longest a note may remain live after the object's `issued_at_ms`.
 pub const MAX_NOTE_LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
@@ -69,7 +69,7 @@ pub const UNCLAIMED_SECRET_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const OBJECT_VERSION: u16 = 1;
 /// Header `kind` for a mailbox object.
 pub const MAILBOX_KIND: &str = "mailbox";
-/// Header `kind` for a Deliver object.
+/// Header `kind` for a deliver object.
 pub const DELIVER_KIND: &str = "deliver";
 
 /// A contract refusal. Callers map it to their own error type.

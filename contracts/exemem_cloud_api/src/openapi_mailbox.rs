@@ -16,16 +16,16 @@ pub(super) fn add_mailbox_paths(map: &mut Map<String, Value>) {
     );
     map.insert(
         "/d/{address}".to_owned(),
-        public_read("Deliver", DELIVER_READ_URL),
+        public_read("deliver", DELIVER_READ_URL),
     );
 }
 
 fn upload_path() -> Value {
     json!({
         "post": {
-            "summary": "Presign one mailbox or Deliver upload",
+            "summary": "Presign one mailbox or deliver upload",
             "description": format!(
-                "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for {PRESIGN_TTL_SECONDS} seconds and is bound to `size` and `sha256`. Mailbox objects are at most {MAX_MAILBOX_UPLOAD_BYTES} bytes and use key `m/<address>`. Deliver objects are at most {MAX_DELIVER_UPLOAD_BYTES} bytes and use key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `{RATE_LIMITED_CODE}` with field `{QUOTA_BYTES_FIELD}`. Public reads are {MAILBOX_READ_URL} and {DELIVER_READ_URL}."
+                "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for {PRESIGN_TTL_SECONDS} seconds and is bound to `size` and `sha256`. Mailbox objects are at most {MAX_MAILBOX_UPLOAD_BYTES} bytes and use key `m/<address>`. A deliver object is at most {MAX_DELIVER_UPLOAD_BYTES} bytes and uses key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `{RATE_LIMITED_CODE}` with field `{QUOTA_BYTES_FIELD}`. Public reads are {MAILBOX_READ_URL} and {DELIVER_READ_URL}."
             ),
             "x-exemem-status": "contract-only",
             "security": [{ "bearerAuth": [] }],
