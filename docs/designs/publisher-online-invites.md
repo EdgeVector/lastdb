@@ -5,6 +5,11 @@ This is the smallest proposed People/VectorPlace invitation flow. It keeps
 the publisher online and uses ordinary publisher-signed grants. The
 [offline proposal](offline-single-use-invites.md) remains withdrawn.
 
+Proposed transport change (2026-12-05, review draft): the
+[encrypted bulletin board design](encrypted-bulletin-board.md) replaces the
+ExeMem mailbox below with a rendezvous card and a direct peer session. All
+binding, grant and recovery rules on this page stay.
+
 ## The user flow
 
 1. Publisher: **Create canvas and copy invite**. For an existing canvas,

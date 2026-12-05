@@ -4,6 +4,8 @@ Status: contract defined; service implementation and deployment remain pending.
 Canonical wire types live in `contracts/exemem_cloud_api/src/bulletin.rs`, alongside
 the other cloud contracts, with the existing OpenAPI snapshot and compatibility gate.
 Reuse ExeMem identity and recipient-encryption primitives.
+The project design, with board kinds, the card format, the `open` route and
+its use for gossip and invitations, is [encrypted-bulletin-board.md](encrypted-bulletin-board.md).
 
 The board carries encrypted discovery announcements for multiple apps. Normal
 LastDB mutation hints travel directly between peers; R2 stores logs/catch-up/restore
