@@ -5,11 +5,12 @@ This is the smallest proposed People/VectorPlace invitation flow. It keeps
 the publisher online and uses ordinary publisher-signed grants. The
 [offline proposal](offline-single-use-invites.md) remains withdrawn.
 
-Proposed transport change (2026-12-05, review draft): the
-[encrypted bulletin board design](encrypted-bulletin-board.md) replaces the
-ExeMem mailbox below: Join and acceptance become two items on the bulletin
-board, each addressed and encrypted to the receiver's public key. All binding,
-grant and recovery rules on this page stay.
+Proposed replacement (2026-12-05, review draft): the
+[encrypted bulletin board design](encrypted-bulletin-board.md) makes an
+invitation one message from the publisher to a known contact, addressed and
+encrypted to the receiver's public key and carrying an already signed ordinary
+grant. It removes the link token, Join request, single-use binding and the
+ExeMem mailbox on this page. Ordinary publisher-signed grants stay.
 
 ## The user flow
 

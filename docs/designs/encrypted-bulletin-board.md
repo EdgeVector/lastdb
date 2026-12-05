@@ -1,9 +1,9 @@
-# Encrypted bulletin board, and invitations as two board messages
+# Encrypted bulletin board, and invitations as one board message
 
 Date: 2026-12-05. Status: **review draft; not implemented**.
 This design makes the ExeMem encrypted bulletin board its own project. There is
 **one kind of board**: every item is addressed to a public key, encrypted to that
-key, and lives at most **one day**. People invitations are two such messages.
+key, and lives at most **one day**. A People invitation is one such message, from the publisher to the receiver.
 Gossip contact cards are the same kind of item. ExeMem stores ciphertext it
 cannot read and decides nothing.
 
@@ -14,7 +14,7 @@ Builds on:
 
 - [Bulletin cloud contract v1](encrypted-bulletin-cloud-contract-v1.md), wire types in
   [`contracts/exemem_cloud_api/src/bulletin.rs`](../../contracts/exemem_cloud_api/src/bulletin.rs)
-  (PR 2246). Paid posting is decision `decision-2026-12-05-bulletin-posting-paid-exemem`.
+  (PR 2246). Paid posting is decision `decision-2026-12-05-bulletin-posting-paid-exemem`; only the sender pays (`decision-2026-12-05-bulletin-sender-pays`).
 - [R2 gossip replication](gossip-replication.md) and the
   [gossip protocol 1.1 contract](gossip-protocol-v1.md).
 - [Publisher-online invitations](publisher-online-invites.md), decision
@@ -40,8 +40,7 @@ That one shape covers everything LastDB needs:
 
 | Use | To | From | Lifetime |
 | --- | --- | --- | --- |
-| Invitation Join request | the publisher's key (from the link) | the recipient | up to 24 h, reposted while the invite is open |
-| Invitation acceptance | the recipient's key (from its Join) | the publisher | up to 24 h, resent on request |
+| Invitation (with a signed grant) | the receiver's key | the publisher | up to 24 h, reposted daily until accepted or expired |
 | Gossip contact card | the database's board key | each member device | 2 min, renewed every 60 s |
 
 There is no rendezvous board, no board policy, no board creation step, no
@@ -54,9 +53,9 @@ Goals:
 1. One reusable bulletin project: service, contract, client library and item
    format, with no app-specific logic in ExeMem.
 2. One item shape for every use: addressed, encrypted, signed, expiring.
-3. Invitations without any direct connection between the two devices. The
-   publisher only has to come online within the item lifetime.
-4. ExeMem never learns an invitation token, a database read key or any plaintext.
+3. Invitations as one message, with no direct connection between devices and
+   no paid account for the receiver.
+4. ExeMem never learns a database read key or any plaintext.
 
 Non-goals:
 
@@ -117,7 +116,7 @@ to ExeMem and link the days, which is what the daily mailbox avoids.
 
 | POST route | Request | Response | Who may call |
 | --- | --- | --- | --- |
-| `/bulletin/v1/put` | `to`, `slot`, `expected_revision`, `expires_at_ms`, `envelope` | `revision`, `item_id` | Any authenticated paid account (section 9 on Join). |
+| `/bulletin/v1/put` | `to`, `slot`, `expected_revision`, `expires_at_ms`, `envelope` | `revision`, `item_id` | Any authenticated paid account. Only the sender pays; the receiver needs no paid account. |
 | `/bulletin/v1/list` | `to`, `cursor`, `limit` | `items`, `next_cursor` | Any authenticated account. |
 | `/bulletin/v1/delete` | `to`, `slot`, `expected_revision`, `expires_at_ms` | `revision`, `deleted` | The sender of that item. |
 
@@ -160,81 +159,95 @@ wire   = header || seal(recipient_x25519, JCS(inner), ad = JCS(header))
 
 ## 5. Invitations
 
-Every rule in the publisher-online design stays: one creating device decides,
-the first valid recipient is bound once and durably, the grant is ordinary and
-published before acceptance, a used invite never reopens, cancel works only
-before binding, and secrets stay local. This section replaces only the transport.
+An invitation is **one message from the publisher to the receiver**, addressed
+and encrypted to the receiver's public key. Only the sender pays (decision
+`decision-2026-12-05-bulletin-sender-pays`), so the receiver needs no paid
+account and never posts anything.
+
+Because the publisher addresses the message to a known key, it already knows
+who the recipient is. It signs an ordinary named grant at once, while it is
+online. There is no link token, no Join request, no first-claim race and no
+single-use binding: the grant names one person from the start.
+
+### Getting the receiver's key
+
+The publisher needs the receiver's signed contact (node signing key and
+encryption key). Either:
+
+- the receiver is already a People contact, or
+- the receiver sends a **contact link** from People (**Copy my contact**). It
+  holds only the receiver's signed contact. It is not secret: it lets someone
+  write to you, nothing more.
+
+The publisher's app shows the contact's name and key fingerprint before it
+invites, as People does for contacts today.
 
 ### Steps
 
 ```
-Publisher daemon                     ExeMem board                   Recipient daemon
-----------------                     ------------                   ----------------
-create invite (local record);
-link = signed invite + token T
-  + publisher address keys
-                                                                    paste link, press Join
-                                     ◀── put to=mailbox(publisher, today):
-                                         JoinRequest (sealed, signed)
-list own mailboxes (on start,
-then every 30 s while invites open)
-  ──▶ JoinRequest
-validate, bind once, sign grant,
+Publisher daemon                         ExeMem board                 Receiver daemon
+----------------                         ------------                 ---------------
+"Invite" a known contact
+sign ordinary named grant,
 publish grant (signed-log path)
-put to=mailbox(recipient, today):
-  JoinAccepted ──▶
-                                                                    list own mailboxes
-                                     ──▶ JoinAccepted
-                                                                    verify, attach database,
-                                                                    fetch logs from R2
+put to=mailbox(receiver, today):
+  Invitation (sealed, signed)  ───────▶
+                                                                      list own mailboxes
+                                         ───────▶ Invitation
+                                                                      verify; show "Accept"
+                                                                      accept → attach database,
+                                                                      fetch logs from R2
+repost to the new day's mailbox
+until accepted or invite expiry
 ```
 
-1. **Create.** People `create_invite` saves the private record as today. The
-   link carries the publisher-signed invite (which names the publisher's node
-   keys, device, database, role and expiry) and the token `T`. Nothing is posted.
-   **Invite ready** needs no network step beyond publishing the database.
-2. **Join.** The recipient daemon verifies the signed invite, then posts a
-   `JoinRequest` to the publisher's address: invite hash, `T`, a stable
-   `request_id`, and the recipient's signed contact (its own address keys).
-   It is signed by the recipient and sealed to the publisher. Only the
-   publisher can read `T`. The app shows **Waiting for publisher**.
-3. **Keep it posted.** While the invite is unexpired and no answer has arrived,
-   the recipient reposts the same request (same `request_id`, same body) to
-   the new day's mailbox before the old item expires. A publisher offline for
-   days still finds it.
-4. **Decide.** The publisher daemon lists its address when it starts and every
-   30 seconds while it has open invites. For each `JoinRequest` it applies every
-   existing check: exact saved invite, token, recipient signature and contact,
-   expiry, atomic single binding, the fixed grant operation id with its
-   idempotency marker, and publication of the grant before acceptance.
-5. **Accept.** The publisher posts `JoinAccepted` to the recipient's address:
-   invite and request ids, recipient, database, exact grant reference and join
-   material. Signed by the publisher, sealed to the recipient. It keeps the
-   acceptance locally, as the publisher-online design already requires, and
-   marks the `JoinRequest` item handled.
-6. **Receive.** The recipient lists its mailboxes, opens and verifies the
-   acceptance, attaches the database, and then deletes its own `JoinRequest`
-   (it is the sender of that item), so the publisher stops seeing it.
-7. **Lost or expired acceptance.** If the recipient sees nothing, its reposted
-   `JoinRequest` reaches the publisher again. Same `request_id` from the bound
-   recipient means the publisher re-sends the saved acceptance. Nothing new is
-   granted.
-8. **Someone else's Join.** After binding, a different recipient gets a
-   `JoinRefused { reason: already_used }` item. Cancellation and expiry answer
-   the same way (`cancelled`, `expired`).
-9. **Cancel.** Saved locally first, as today. Later Join requests get
-   `JoinRefused { cancelled }`.
+1. **Invite.** In People or VectorPlace the publisher picks a contact and
+   presses **Invite**. The publisher daemon signs an ordinary named grant for
+   that contact's node key, with the chosen role and membership lifetime, and
+   publishes it through the normal signed-log path.
+2. **Send.** After publication, the daemon posts an `Invitation` to
+   `mailbox(receiver key, today)`: invite id, database identity, role, the exact
+   grant reference and the join material the receiver needs to attach. Signed
+   by the publisher, sealed to the receiver's encryption key. ExeMem sees a
+   hash and ciphertext.
+3. **Receive.** The receiver daemon lists today's and yesterday's mailboxes on
+   start and every few minutes. It opens the item, checks the publisher's
+   signature, and checks that the grant names this node. The app shows
+   **«Name» invited you to «canvas» — Accept / Ignore**. An invitation from a
+   key that is not a contact shows the fingerprint and asks before accepting.
+4. **Accept.** Accepting is local: the receiver attaches the database with the
+   grant it already has, then loads the data from R2. Nothing is posted back.
+5. **Keep it delivered.** Items live at most a day, and the receiver may be
+   offline for longer. The publisher daemon reposts the same invitation to each
+   new day's mailbox until the invite expires (default 7 days), or until it sees
+   the receiver as a member (for example, a contact card from it on the database
+   mailbox). Reposting never changes the grant.
+6. **Cancel.** The publisher removes the member with the normal membership
+   removal rules and stops reposting. It also deletes its own invitation item.
+
+The publisher must be online to invite, because it signs the grant. That is
+the decision of 2026-12-04, and here it costs nothing: the publisher is at the
+keyboard when it presses **Invite**. The receiver can be offline for up to the
+invite window.
 
 ### What this removes from the earlier drafts
 
-- The ExeMem mailbox (send, receive, ack handles, dedup markers, queues,
-  per-message billing) and the recipient's temporary reply address.
-- The rendezvous board, its read capability and the board kinds.
-- Any need for the two devices to connect to each other. Invitations work
-  between any two devices that can reach ExeMem.
+- The invitation link, its bearer token and token verifier.
+- The Join request, single-use binding, **Already used**, the one-coordinator
+  worker and the recoverable bind-then-grant journal.
+- The acceptance message and its recovery protocol.
+- The ExeMem mailbox, the rendezvous board and any device-to-device connection.
 
-ExeMem still sees who posted to which address and when. It cannot read `T`,
-forge a Join or an acceptance, or choose who is accepted.
+What stays from the publisher-online design: an ordinary publisher-signed
+grant, publication before the invitation is sent, normal grant expiry and
+removal, and secrets kept local.
+
+### What it costs
+
+The receiver has to hand over its contact first, so "send a link to anyone" is
+now two small steps: the receiver sends **Copy my contact**, then the publisher
+presses **Invite**. A link that works for an unknown person would need the
+receiver to post a Join, and receivers are not required to pay.
 
 ## 6. Gossip discovery
 
@@ -281,19 +294,15 @@ do not. Mark it superseded with a pointer here.
 
 ## 9. Decisions for Tom
 
-1. **Who pays for a Join post.** Paid posting means an unpaid recipient cannot
-   post its `JoinRequest`. Options:
-   - (a) Keep it strict: both sides need a paid account.
-   - (b) Allow a Put when the sender is paid **or** the `to` mailbox belongs to
-     a paid account. The publisher's account then covers incoming Joins. With
-     daily mailboxes, the publisher daemon registers each day's mailbox value
-     with its account when it first lists it (one call a day, and only while it
-     has open invites). ExeMem learns nothing new: it already sees which account
-     lists the mailbox.
-   Recommendation: (b), so invited people can join for free.
+Settled 2026-12-05: only the sender of an item pays; receivers need no paid
+account (`decision-2026-12-05-bulletin-sender-pays`).
+
+1. **Contact first, then invite.** Accept that an invitation needs the
+   receiver's contact (an existing People contact or a **Copy my contact**
+   link), replacing the link-to-anyone flow with its Join request?
 2. **Former members and contact cards.** Accept the trade-off in section 6
    (former members can see contact addresses until the read key changes), or
-   keep a server-side grant check for database addresses only?
+   keep a server-side grant check for database mailboxes only?
 3. **Supersede the mailbox design** in favour of this board?
 
 ## 10. Delivery stages
@@ -306,5 +315,5 @@ synthetic data. Tests stay retired. LastDB builds run in CI only.
 | 1. Contracts | Replace the board-scoped DTOs in `exemem_cloud_api` with the addressed routes; add `contracts/bulletin_item`; remove the gossip discovery operations; OpenAPI snapshot. | CI compile, snapshot gate, review. |
 | 2. Service | ExeMem handler and table; payment check; fences; read-time expiry; limits. Add the handler and table to `config/unified-failure-review.toml`. | DEV: post, replace, list, delete; unpaid post refused; another account's delete refused; expired item hidden; stale revision refused; items found across a UTC midnight. |
 | 3. Client library | `lastdb_node::bulletin`. | DEV: two synthetic nodes exchange sealed items and contact cards. |
-| 4. Invitations | People `create_invite` / `join` / `status` / `cancel` on the board. | DEV: join; publisher offline then online; two recipients race; lost acceptance; cancel; expiry. One recipient, one grant, usable canvas. |
+| 4. Invitations | People and VectorPlace **Copy my contact**, **Invite** a contact, receive / accept / ignore, publisher daily repost and cancel. | DEV: an unpaid receiver accepts an invitation from a paid publisher; receiver offline for two days then online; unknown sender shown with fingerprint; cancel stops reposts; usable canvas after accept. |
 | 5. Gossip discovery | Gossip lists and posts contact cards. | Part of the gossip implementation proof. |
