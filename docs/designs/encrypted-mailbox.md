@@ -34,7 +34,7 @@ Builds on and replaces parts of:
 - [Publisher-online invitations](publisher-online-invites.md). This design
   replaces its link, Join request and mailbox; ordinary publisher-signed grants stay.
 - The org-brain message relay design `design-exemem-encrypted-message-relay-20261204`,
-  which this design supersedes.
+  which this design supersedes (`decision-2026-12-05-mailbox-replaces-message-relay`).
 
 Decisions it follows:
 
@@ -358,12 +358,15 @@ synthetic data. Tests stay retired. LastDB builds run in CI only.
 | 4. Invitations | People and VectorPlace: **Copy my contact**, **Invite**, Accept / Ignore, daily repost, cancel. | DEV: an unpaid receiver accepts an invitation from a paid publisher; receiver offline for two days, then online; unknown sender shown by fingerprint; cancel stops reposts; usable canvas after accept. |
 | 5. Discovery | Contact cards sent to members' node mailboxes after the grant check; first peer from the invitation; card exchange between peers; rejoin. | Part of the gossip implementation proof. |
 
-## 15. Open decisions
+## 15. Decisions
 
-Settled 2026-12-05: invitations go to a known contact first
-(`decision-2026-12-05-contact-first-invitations`).
+All settled on 2026-12-05:
 
-Settled 2026-12-05: only nodes have mailboxes
-(`decision-2026-12-05-mailboxes-belong-to-nodes`).
+| Decision | Result |
+| --- | --- |
+| `decision-2026-12-05-bulletin-sender-pays` | Only the sender pays. |
+| `decision-2026-12-05-contact-first-invitations` | Invitations go to a known contact; no link-to-anyone flow. |
+| `decision-2026-12-05-mailboxes-belong-to-nodes` | Only nodes have mailboxes. |
+| `decision-2026-12-05-mailbox-replaces-message-relay` | This design replaces `design-exemem-encrypted-message-relay-20261204`. Do not build that relay. |
 
-1. **Supersede the message relay design** `design-exemem-encrypted-message-relay-20261204`?
+No open decisions remain. Implementation is not approved by this document.
