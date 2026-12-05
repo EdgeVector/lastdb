@@ -1,10 +1,10 @@
-<svg viewBox="0 0 900 786" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;max-width:900px;display:block;margin:0 auto" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<svg viewBox="0 0 900 794" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;max-width:900px;display:block;margin:0 auto" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
 <defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#666" stroke-width="1"/></pattern></defs>
-<rect x="0" y="0" width="900" height="786" fill="#fff"/>
-<line x1="760" y1="138" x2="760" y2="746" stroke="#000" stroke-dasharray="3 4"/>
-<line x1="510" y1="138" x2="510" y2="746" stroke="#000" stroke-dasharray="3 4"/>
-<line x1="300" y1="138" x2="300" y2="746" stroke="#000" stroke-dasharray="3 4"/>
-<line x1="90" y1="138" x2="90" y2="746" stroke="#000" stroke-dasharray="3 4"/>
+<rect x="0" y="0" width="900" height="794" fill="#fff"/>
+<line x1="760" y1="138" x2="760" y2="754" stroke="#000" stroke-dasharray="3 4"/>
+<line x1="510" y1="138" x2="510" y2="754" stroke="#000" stroke-dasharray="3 4"/>
+<line x1="300" y1="138" x2="300" y2="754" stroke="#000" stroke-dasharray="3 4"/>
+<line x1="90" y1="138" x2="90" y2="754" stroke="#000" stroke-dasharray="3 4"/>
 <rect x="28" y="70" width="124" height="44" fill="none" stroke="#000"/>
 <text x="90" y="96" font-size="11" fill="#000" text-anchor="middle" font-weight="bold">BOB NODE</text>
 <rect x="88" y="120" width="4" height="4" fill="#000"/>
@@ -74,22 +74,24 @@
 <line x1="90" y1="586" x2="754" y2="586" stroke="#000"/>
 <polygon points="760,586 752,582 752,590" fill="#000"/>
 <rect x="88" y="584" width="4" height="4" fill="#000"/>
-<rect x="271.0" y="570" width="307.9" height="14" fill="#fff"/>
-<text x="425.0" y="580" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">9  read mailbox(Bob, today), (Bob, yesterday)</text>
-<line x1="760" y1="626" x2="96" y2="626" stroke="#000" stroke-dasharray="5 4"/>
-<polygon points="90,626 98,622 98,630" fill="#000"/>
-<rect x="758" y="624" width="4" height="4" fill="#000"/>
-<rect x="341.5" y="610" width="167.0" height="14" fill="#fff"/>
-<text x="425.0" y="620" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">10  sealed contact cards</text>
-<polygon points="730.0,626.0 734.0,620.0 742.0,620.0 746.0,626.0 742.0,632.0 734.0,632.0" fill="url(#hatch)" stroke="#000"/>
-<polyline points="90,658 116,658 116,676 96,676" fill="none" stroke="#000"/>
-<polygon points="90,676 98,672 98,680" fill="#000"/>
-<rect x="121.0" y="661" width="287.8" height="14" fill="#fff"/>
-<text x="124" y="671" font-size="11" fill="#000" text-anchor="start" font-weight="normal">11  open with Bob's key; verify signatures</text>
-<line x1="90" y1="706" x2="504" y2="706" stroke="#000"/>
-<polygon points="510,706 502,702 502,710" fill="#000"/>
-<rect x="88" y="704" width="4" height="4" fill="#000"/>
-<rect x="229.9" y="690" width="140.2" height="14" fill="#fff"/>
-<text x="300.0" y="700" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">12  dial a live card</text>
-<text x="20" y="772" font-size="10" fill="#666">FIG. 2 - DISCOVERY: FIRST PEER, GOSSIP, AND REJOIN; ONLY NODE MAILBOXES</text>
+<rect x="247.5" y="570" width="354.9" height="14" fill="#fff"/>
+<text x="425.0" y="580" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">9  signed read mailbox(Bob, today), (Bob, yesterday)</text>
+<rect x="354.9" y="596" width="140.2" height="13" fill="#fff"/>
+<text x="425.0" y="605" font-size="10" fill="#666" text-anchor="middle" font-weight="normal">signed by Bob node key</text>
+<line x1="760" y1="634" x2="96" y2="634" stroke="#000" stroke-dasharray="5 4"/>
+<polygon points="90,634 98,630 98,638" fill="#000"/>
+<rect x="758" y="632" width="4" height="4" fill="#000"/>
+<rect x="341.5" y="618" width="167.0" height="14" fill="#fff"/>
+<text x="425.0" y="628" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">10  sealed contact cards</text>
+<polygon points="730.0,634.0 734.0,628.0 742.0,628.0 746.0,634.0 742.0,640.0 734.0,640.0" fill="url(#hatch)" stroke="#000"/>
+<polyline points="90,666 116,666 116,684 96,684" fill="none" stroke="#000"/>
+<polygon points="90,684 98,680 98,688" fill="#000"/>
+<rect x="121.0" y="669" width="287.8" height="14" fill="#fff"/>
+<text x="124" y="679" font-size="11" fill="#000" text-anchor="start" font-weight="normal">11  open with Bob's key; verify signatures</text>
+<line x1="90" y1="714" x2="504" y2="714" stroke="#000"/>
+<polygon points="510,714 502,710 502,718" fill="#000"/>
+<rect x="88" y="712" width="4" height="4" fill="#000"/>
+<rect x="229.9" y="698" width="140.2" height="14" fill="#fff"/>
+<text x="300.0" y="708" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">12  dial a live card</text>
+<text x="20" y="780" font-size="10" fill="#666">FIG. 2 - DISCOVERY: FIRST PEER, GOSSIP, AND REJOIN; ONLY NODE MAILBOXES</text>
 </svg>
