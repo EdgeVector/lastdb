@@ -47,7 +47,10 @@ separate protocol; do not silently include new routes or fields in the relay v1 
 `encrypted_mailbox` is the wire contract for the approved mailbox design: daily addresses,
 contact links, Deliver links, sealed object headers, bundle notes, and signing checks.
 It does not open seals or speak to R2. `POST /mailbox/v1/upload` is documented on the
-Exemem cloud API next to the existing bulletin routes. Those bulletin routes stay, and
+Exemem cloud API next to the existing bulletin routes. Public reads are
+`GET https://mailbox.dev.lastdb.com/m/<hex>` (DEV) and
+`GET https://mailbox.lastdb.com/m/<hex>` (PROD), and `/d/<hex>` on the same hosts.
+Those bulletin routes stay, and
 `gossip_protocol` keeps `RegisterContact`, `DiscoverContacts`, `ContactsDiscovered`,
 `ContactLease`, `RegisteredContact`, `DiscoveryPage`, and `ContactBody`.
 

@@ -4,7 +4,8 @@ use serde_json::{json, Map, Value};
 
 use crate::auth::PAID_ACCOUNT_REQUIRED_CODE;
 use crate::mailbox::{
-    DELIVER_READ_URL, MAILBOX_READ_URL, MAILBOX_UPLOAD_PATH, MAX_DELIVER_UPLOAD_BYTES,
+    DELIVER_DEV_READ_URL, DELIVER_PROD_READ_URL, MAILBOX_DEV_HOST, MAILBOX_DEV_READ_URL,
+    MAILBOX_PROD_HOST, MAILBOX_PROD_READ_URL, MAILBOX_UPLOAD_PATH, MAX_DELIVER_UPLOAD_BYTES,
     MAX_MAILBOX_UPLOAD_BYTES, PRESIGN_TTL_SECONDS, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE,
 };
 
@@ -12,11 +13,11 @@ pub(super) fn add_mailbox_paths(map: &mut Map<String, Value>) {
     map.insert(MAILBOX_UPLOAD_PATH.to_owned(), upload_path());
     map.insert(
         "/m/{address}".to_owned(),
-        public_read("Mailbox", MAILBOX_READ_URL),
+        public_read("Mailbox", MAILBOX_DEV_READ_URL, MAILBOX_PROD_READ_URL),
     );
     map.insert(
         "/d/{address}".to_owned(),
-        public_read("deliver", DELIVER_READ_URL),
+        public_read("deliver", DELIVER_DEV_READ_URL, DELIVER_PROD_READ_URL),
     );
 }
 
@@ -25,7 +26,7 @@ fn upload_path() -> Value {
         "post": {
             "summary": "Presign one mailbox or deliver upload",
             "description": format!(
-                "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for {PRESIGN_TTL_SECONDS} seconds and is bound to `size` and `sha256`. Mailbox objects are at most {MAX_MAILBOX_UPLOAD_BYTES} bytes and use key `m/<address>`. A deliver object is at most {MAX_DELIVER_UPLOAD_BYTES} bytes and uses key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `{RATE_LIMITED_CODE}` with field `{QUOTA_BYTES_FIELD}`. Public reads are {MAILBOX_READ_URL} and {DELIVER_READ_URL}."
+                "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for {PRESIGN_TTL_SECONDS} seconds and is bound to `size` and `sha256`. Mailbox objects are at most {MAX_MAILBOX_UPLOAD_BYTES} bytes and use key `m/<address>`. A deliver object is at most {MAX_DELIVER_UPLOAD_BYTES} bytes and uses key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `{RATE_LIMITED_CODE}` with field `{QUOTA_BYTES_FIELD}`. Public reads are {MAILBOX_DEV_READ_URL} and {MAILBOX_PROD_READ_URL} (DEV and PROD), and {DELIVER_DEV_READ_URL} and {DELIVER_PROD_READ_URL}."
             ),
             "x-exemem-status": "contract-only",
             "security": [{ "bearerAuth": [] }],
@@ -48,16 +49,21 @@ fn upload_path() -> Value {
     })
 }
 
-fn public_read(kind: &str, url: &str) -> Value {
+fn public_read(kind: &str, dev_url: &str, prod_url: &str) -> Value {
     json!({
         "get": {
-            "servers": [{
-                "url": "https://mailbox.{exemem_domain}",
-                "description": "Public object host. Reads need no account. Listing is not a route.",
-                "variables": { "exemem_domain": { "default": "exemem.example" } }
-            }],
+            "servers": [
+                {
+                    "url": format!("https://{MAILBOX_DEV_HOST}"),
+                    "description": "DEV public object host. Reads need no account. Listing is not a route."
+                },
+                {
+                    "url": format!("https://{MAILBOX_PROD_HOST}"),
+                    "description": "PROD public object host. Reads need no account. Listing is not a route."
+                }
+            ],
             "summary": format!("Public GET of one {kind} object"),
-            "description": format!("{url}. Missing and empty are both 404. No account and no listing."),
+            "description": format!("{dev_url} (DEV) and {prod_url} (PROD). Missing and empty are both 404. No account and no listing."),
             "parameters": [{
                 "name": "address",
                 "in": "path",

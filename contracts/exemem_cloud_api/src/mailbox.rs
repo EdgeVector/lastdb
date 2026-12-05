@@ -2,10 +2,10 @@
 //!
 //! `POST /mailbox/v1/upload` returns one presigned R2 PUT for an authenticated
 //! account that is currently paid. The URL lasts 5 minutes and is bound to the
-//! declared size and SHA-256. Public reads are not this API:
-//! `GET https://mailbox.{exemem_domain}/m/{address}` and
-//! `GET https://mailbox.{exemem_domain}/d/{address}`.
-//! Bulletin routes stay in [`crate::bulletin`].
+//! declared size and SHA-256. Public reads are not this API. They are
+//! `GET https://mailbox.dev.lastdb.com/m/{address}` and
+//! `GET https://mailbox.lastdb.com/m/{address}` (DEV and PROD), and `/d/{address}`
+//! on the same hosts. Bulletin routes stay in [`crate::bulletin`].
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -23,10 +23,18 @@ pub const MAX_DELIVER_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
 pub const QUOTA_BYTES_FIELD: &str = "quota.bytes";
 /// HTTP 429 error code shared with the existing quota refusal.
 pub const RATE_LIMITED_CODE: &str = "rate_limited";
-/// Public GET of one mailbox object. `{address}` is 64 lowercase hex characters.
-pub const MAILBOX_READ_URL: &str = "https://mailbox.{exemem_domain}/m/{address}";
-/// Public GET of one deliver object. `{address}` is 64 lowercase hex characters.
-pub const DELIVER_READ_URL: &str = "https://mailbox.{exemem_domain}/d/{address}";
+/// DEV public read host.
+pub const MAILBOX_DEV_HOST: &str = "mailbox.dev.lastdb.com";
+/// PROD public read host.
+pub const MAILBOX_PROD_HOST: &str = "mailbox.lastdb.com";
+/// Public GET of one mailbox object on DEV. `{address}` is 64 lowercase hex characters.
+pub const MAILBOX_DEV_READ_URL: &str = "https://mailbox.dev.lastdb.com/m/{address}";
+/// Public GET of one mailbox object on PROD. `{address}` is 64 lowercase hex characters.
+pub const MAILBOX_PROD_READ_URL: &str = "https://mailbox.lastdb.com/m/{address}";
+/// Public GET of one deliver object on DEV. `{address}` is 64 lowercase hex characters.
+pub const DELIVER_DEV_READ_URL: &str = "https://mailbox.dev.lastdb.com/d/{address}";
+/// Public GET of one deliver object on PROD. `{address}` is 64 lowercase hex characters.
+pub const DELIVER_PROD_READ_URL: &str = "https://mailbox.lastdb.com/d/{address}";
 
 /// Which object the presigned PUT may write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
