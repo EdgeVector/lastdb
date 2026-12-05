@@ -2,8 +2,8 @@
 
 Date: 2026-12-05. Status: **review draft; not implemented**.
 
-Every LastDB node, and every shared database, has a mailbox on ExeMem whose
-address **changes every day**: the hash of a public key and the UTC date. A
+Every LastDB node has a mailbox on ExeMem whose address **changes every
+day**: the hash of a public key and the UTC date. A
 sender seals an item to the receiver's public key and puts it at that address.
 The receiver reads **only its own address**, with one keyed read. Nothing ever
 lists other mailboxes or all messages, and ExeMem stores only hashes and
@@ -13,9 +13,12 @@ The mailbox has two uses:
 
 1. **Invitations.** The publisher puts one sealed invitation, carrying an
    already signed grant, in the receiver's mailbox.
-2. **Gossip rejoin.** Members put a short-lived contact card in the database's
-   mailbox. A node reads it only when it starts or has lost its peers. Normal
-   gossip spreads contact cards between connected peers.
+2. **Finding peers again.** A node sends its signed contact card to the
+   mailboxes of the nodes it shares a database with, after checking each one's
+   current grant. A node uses the cards in its own mailbox only when it starts
+   or has lost its peers. Normal gossip spreads cards between connected peers.
+
+Only nodes have mailboxes. Databases do not.
 
 Merging this document changes no running service, approves no implementation
 and approves no deployment.
@@ -48,7 +51,7 @@ Decisions it follows:
 
 | Word | Meaning |
 | --- | --- |
-| **mailbox key pair** | An Ed25519 signing key and an X25519 encryption key, bound by a signed contact. A node uses its node identity keys. A database uses keys derived from its read key. |
+| **mailbox key pair** | An Ed25519 signing key and an X25519 encryption key, bound by a signed contact. A node uses its node identity keys. Only nodes have mailboxes. |
 | **mailbox** | `SHA-256("lastdb-mailbox-v1" ‖ 0x00 ‖ ed25519_public_key ‖ 0x00 ‖ "YYYY-MM-DD")`, for one UTC day. |
 | **item** | One sealed, signed envelope in a mailbox, at most 32 KiB, living at most 24 hours. |
 | **sender** | The authenticated, paid ExeMem account that puts an item. |
@@ -61,18 +64,6 @@ Decisions it follows:
 
 A node's mailbox key pair is its existing node identity: the Ed25519 node key
 and the X25519 encryption key already in its People contact. No new key.
-
-### Database mailbox
-
-```
-seed            = HKDF-SHA256(database_read_key, salt = database_id,
-                              info = "lastdb-mailbox-database-v1" ‖ transport_epoch)
-signing key     = Ed25519 from seed[0..32]
-encryption key  = X25519 from HKDF(seed, info = "x25519")
-```
-
-Every current member holds the read key, so every member can compute the
-database mailbox and open its items. Nobody else can.
 
 ### The daily address
 
@@ -109,7 +100,7 @@ Item types:
 | `item_type` | To | Body |
 | --- | --- | --- |
 | `invitation` | a node mailbox | invite id, database identity, role, exact grant reference, join material, the publisher's contact card |
-| `contact_card` | a database mailbox | node key, device id, session id, transport key hash, direct and relayed peer addresses, expiry |
+| `contact_card` | another member's node mailbox | node key, device id, session id, transport key hash, direct and relayed peer addresses, expiry |
 
 ## 4. The ExeMem service
 
@@ -151,14 +142,30 @@ is what hides old items.
 
 ## 5. When nodes read their mailboxes
 
-| Mailbox | When the node reads it |
-| --- | --- |
-| Its own node mailbox | When the daemon starts; when People or VectorPlace comes to the front; then every 60 seconds. |
-| A database mailbox | When it attaches the database; when the daemon starts; and when it has fewer than 6 live peers for that database (at most once every 60 seconds). Never on a timer otherwise. |
+A node reads **its own mailbox** (today and yesterday) when the daemon starts,
+when People or VectorPlace comes to the front, and then every 60 seconds.
+Invitations are handled at once. Contact cards are kept, and used only when the
+node has fewer than 6 live peers for a database.
 
-A node posts its own contact card to each database mailbox only if its account
-is paid: lifetime 10 minutes, renewed every 5 minutes with jitter, while the
-daemon runs.
+### Sending contact cards
+
+A node with a paid account sends its contact card to the mailbox of each
+**card recipient**:
+
+- every node it shares an attached database with (the owner and each grantee);
+- whose current grant or ownership passes `authorize_recipient`, the same check
+  as any gossip. A card is a disclosure of addresses, so a node whose grant has
+  ended gets no new card;
+- deduplicated across databases and capped at 64, most recently connected first.
+  Gossip covers anyone past the cap.
+
+It sends a card when the daemon starts, when its addresses change, and once per
+UTC day while it runs. Each card lives 24 hours and uses `slot = device id`, so
+a new card replaces the old one in that mailbox. A receiver therefore holds at
+most one current card from each sender device.
+
+For a node with K card recipients that is about K puts a day, plus one round
+per address change.
 
 ## 6. Use case 1: invitations
 
@@ -220,7 +227,7 @@ it comes back.
 ![Discovery sequence](encrypted-mailbox-discovery.svg)
 
 *FIG. 2 — Bob's first peer comes from the invitation; other peers come from
-gossip; the database mailbox is only for rejoining.*
+gossip; cards in Bob's own mailbox are only for rejoining.*
 
 ### First peer
 
@@ -233,9 +240,10 @@ contact card, so Alice's node is Bob's first peer.
 2. Alice's node checks Bob's current read grant (`authorize_recipient`) before it
    sends him anything.
 3. If Alice's card is stale (her addresses changed, or she is offline), Bob's
-   node reads the **database mailbox** instead and dials whichever members have
-   live cards. If no member is online, Bob still has the data from R2; gossip
-   starts when a member comes online.
+   node uses the cards in **its own mailbox**. Once Bob's grant is published,
+   other paid members see it and send him their cards, as for any member. Bob
+   dials the live ones. If no member is online, Bob still has the data from R2;
+   gossip starts when a member comes online.
 
 ### More peers, through gossip
 
@@ -248,14 +256,15 @@ discovery: everything time-sensitive moves over peer connections.
 ### Rejoin
 
 When a node restarts, or loses all its peers, it first tries the cards it
-cached. If none answers, it reads the database mailbox for today and yesterday,
-dials the live cards it finds, and is back in gossip.
+cached. If none answers, it reads its own mailbox for today and yesterday,
+dials the cards members sent it in the last day, and is back in gossip.
 
-### Who appears in the database mailbox
+### Unpaid members
 
-Only paid members post cards. An unpaid member can read the mailbox and dial
-out to paid members, and it learns other members through gossip, but a node
-that has lost every peer cannot find it until it dials out again.
+Only paid members send cards. An unpaid member receives cards in its own
+mailbox and dials out to paid members, and other members learn its address
+through gossip. A node that has lost every peer cannot find an unpaid member
+until that member dials out again.
 
 ## 8. Peer connections
 
@@ -273,7 +282,7 @@ transport stage, not here.
 | --- | --- | --- |
 | ExeMem | Hashed mailbox values, sizes, times, which account put and which account read each mailbox. | Open items, learn whose mailbox a hash is without the key, forge an item a receiver accepts, grant access. |
 | Someone who knows Bob's public key | That items exist in Bob's mailbox today. | Open them, or put items without a paid account. |
-| A former member | The derived database key, so it can still read the database mailbox and see members' peer addresses until the read key changes. | Receive any data: each peer checks current grants before sending. |
+| A former member | Cards that members sent it before its grant ended, until they expire (at most 24 hours). | Receive new cards or any data: every sender checks current grants first. |
 | A relay | Peer ids, IP addresses, timing and byte counts. | Read or change a session. |
 
 - **Spam:** only paid accounts can put; per-sender rate limits and a cap of live
@@ -289,7 +298,7 @@ transport stage, not here.
 | --- | --- |
 | Bob is offline for three days | Alice's node reposts daily; Bob finds today's copy when he returns. |
 | Alice goes offline after inviting | Bob already has the grant. He catches up from R2. Reposts resume when Alice is back. |
-| Bob opens the invite after Alice's card went stale | Bob reads the database mailbox; failing that, he waits for a member to come online. |
+| Bob opens the invite after Alice's card went stale | Bob uses the cards other members sent to his own mailbox; failing that, he waits for a member to come online. |
 | Clock skew at midnight | The receiver also reads the neighbouring day's mailbox within 10 minutes of midnight. |
 | Alice's account stops being paid | Her puts fail with `PAID_ACCOUNT_REQUIRED`; the app tells her. Existing items live to their expiry. |
 | A mailbox is flooded | The per-mailbox cap refuses new puts; rate limits bound each sender. |
@@ -304,7 +313,7 @@ transport stage, not here.
 | Read page | 16 items, 256 KiB |
 | Live items per mailbox | 256 |
 | Node mailbox check | on start, on app focus, every 60 s |
-| Contact card | 10 min lifetime, renewed every 5 min |
+| Contact card | sent on start, on address change and daily; 24 h lifetime; up to 64 recipients |
 | Invitation repost | daily, until delivered or the invite ends (7 days default) |
 | Live peers per database | 6 |
 
@@ -333,7 +342,7 @@ held connection, not faster polling.
 | Where | Change |
 | --- | --- |
 | `contracts/exemem_cloud_api` | Replace `bulletin.rs` with `mailbox.rs`: the three routes above, 24-hour maximum expiry, no board id or epoch. Regenerate the OpenAPI snapshot. |
-| new `contracts/encrypted_mailbox` | Address derivation, database key derivation, the item envelope, item body types, signing domains and checks. Pure Rust, no I/O. |
+| new `contracts/encrypted_mailbox` | Address derivation, the item envelope, item body types, signing domains and checks. Pure Rust, no I/O. |
 | `contracts/gossip_protocol` | Remove `RegisterContact`, `DiscoverContacts`, `ContactsDiscovered`, `ContactLease`, `RegisteredContact` and `DiscoveryPage`. `ContactBody` moves to the mailbox crate as the `contact_card` body, with its scope moved to the header. |
 
 ## 14. Delivery stages
@@ -347,13 +356,14 @@ synthetic data. Tests stay retired. LastDB builds run in CI only.
 | 2. Service | ExeMem handler and table; payment check; fences; read-time expiry; caps and rate limits. Add the handler and table to `config/unified-failure-review.toml`. | DEV: put, replace, read, delete; unpaid put refused; another account's delete refused; expired item hidden; stale revision refused; items found across a UTC midnight. |
 | 3. Client | `lastdb_node::mailbox`: address and key derivation, seal and open, put, read, check schedule, handled-item memory. | DEV: two synthetic nodes exchange items in both directions. |
 | 4. Invitations | People and VectorPlace: **Copy my contact**, **Invite**, Accept / Ignore, daily repost, cancel. | DEV: an unpaid receiver accepts an invitation from a paid publisher; receiver offline for two days, then online; unknown sender shown by fingerprint; cancel stops reposts; usable canvas after accept. |
-| 5. Discovery | Contact cards in database mailboxes; first peer from the invitation; card exchange between peers; rejoin. | Part of the gossip implementation proof. |
+| 5. Discovery | Contact cards sent to members' node mailboxes after the grant check; first peer from the invitation; card exchange between peers; rejoin. | Part of the gossip implementation proof. |
 
 ## 15. Open decisions
 
 Settled 2026-12-05: invitations go to a known contact first
 (`decision-2026-12-05-contact-first-invitations`).
 
-1. **Former members.** Accept that a former member can still read the database
-   mailbox (peer addresses only) until the read key changes?
-2. **Supersede the message relay design** `design-exemem-encrypted-message-relay-20261204`?
+Settled 2026-12-05: only nodes have mailboxes
+(`decision-2026-12-05-mailboxes-belong-to-nodes`).
+
+1. **Supersede the message relay design** `design-exemem-encrypted-message-relay-20261204`?
