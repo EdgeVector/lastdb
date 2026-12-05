@@ -1,4 +1,4 @@
-//! Developer Origin App earnings and ExeMem billing credit commands
+//! Developer Origin App earnings and LastDB Cloud billing credit commands
 //! (`lastdb app earnings` and `lastdb app earnings credit`).
 
 use super::account::{clean_str, ensure_ok, exchange_json, load_cloud_session};
@@ -71,7 +71,7 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
     }
     if parsed.cleared_cents >= 100 {
         println!(
-            "Tip: run 'lastdb app earnings credit' to apply cleared earnings toward your ExeMem subscription."
+            "Tip: run 'lastdb app earnings credit' to apply cleared earnings toward your LastDB Cloud subscription."
         );
     }
     Ok(())
@@ -111,7 +111,7 @@ pub(crate) fn developer_bill_credit(
         return Ok(());
     }
     println!(
-        "Applied {} billing credit to your ExeMem subscription (credit id: {credit_id}).",
+        "Applied {} billing credit to your LastDB Cloud subscription (credit id: {credit_id}).",
         format_usd_cents(parsed.amount_cents)
     );
     println!(

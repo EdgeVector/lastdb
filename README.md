@@ -222,28 +222,29 @@ optional file.
 ### Publish an app
 
 From a clean app checkout, run `lastdb app publish --manifest lastdb-app.json`
-with the node running on the paid ExeMem account's connected LastDB home.
+with the node running on the paid LastDB Cloud account's connected LastDB home.
 The steps are the same for DEV and PROD; `--env` only selects the registry and
-the ExeMem service:
+the LastDB Cloud service:
 
 - The node's own key signs the listing. LastDB derives it from the home's
   identity; no key file is involved.
-- The account is the home's ExeMem account. LastDB asks ExeMem for a temporary
+- The account is the home's LastDB Cloud account. LastDB asks LastDB Cloud for a temporary
   developer API key, sends the publish with it and revokes it when the request
-  ends. ExeMem issues and accepts that key only for an active paid account
+  ends. LastDB Cloud issues and accepts that key only for an active paid account
   (`lastdb cloud payment checkout`), and never accepts the home's device key
   for a publish.
 
 Two options replace those defaults, in either environment. `--key-file <path>`
 (or `--key-file -` for standard input) signs with the key in that file. A
-developer API key in `--api-key`, in `EXEMEM_DEV_API_KEY` or saved with
+developer API key in `--api-key`, in `LASTDB_CLOUD_API_KEY` (the older name
+`EXEMEM_DEV_API_KEY` still works) or saved with
 `lastdb cloud developer-key create --save` is sent in place of a temporary one.
 
 To publish directly from CI without placing your node's `identity.key` or
 running `lastdbd` in CI, mint a delegated CI publish key once on your connected
 node with `lastdb app publish-key create [--app <app_id>]` and store the
 returned `lastdb_pub_v1_...` token in CI as `LASTDB_PUBLISH_KEY` (or pass
-`--publish-key -` on stdin). The token pairs a publish-only ExeMem developer
+`--publish-key -` on stdin). The token pairs a publish-only LastDB Cloud developer
 key with an independent Ed25519 signing key delegated by your node's root
 publisher key. Revoking the prefix (`lastdb app publish-key revoke <prefix>`)
 stops that CI key immediately, and minting a replacement preserves the same

@@ -33,7 +33,7 @@ pub fn load_verified_cloud_credentials(
         return Ok(None);
     };
     let env = endpoints::environment_for_exemem_api_url(&creds.api_url)
-        .ok_or("saved cloud credentials do not match a compiled Exemem environment")?;
+        .ok_or("saved cloud credentials do not match a compiled LastDB Cloud environment")?;
     let expected_account_id = load_home_account_id(home)?;
     if let Some(conn) = &creds.connection {
         if conn.environment != env.as_str() {
@@ -69,7 +69,7 @@ pub fn app_publisher_signing_key(home: &Path) -> Result<SigningKey, String> {
 }
 
 /// The device id of a credentials-only home rebuilt from an identity seed. It is derived
-/// from the seed, so every rebuild of one identity registers as the same device and ExeMem
+/// from the seed, so every rebuild of one identity registers as the same device and LastDB Cloud
 /// replaces that device's earlier key. A random id left one more live device key per rebuild.
 pub fn recovery_device_id(identity_seed: &[u8; 32]) -> Result<String, String> {
     let mut bytes = [0; 16];
@@ -113,7 +113,7 @@ pub fn account_from_phrase(phrase: &str) -> Result<AccountId, String> {
     AccountId::try_from(hash).map_err(|_| "invalid recovery account".into())
 }
 
-/// Pin the process environment from the home's saved Exemem cloud credentials.
+/// Pin the process environment from the home's saved LastDB Cloud credentials.
 pub fn pin_environment_from_home(home: &Path) {
     let creds = match load_saved_credentials(home) {
         Ok(Some(c)) => c,
@@ -158,7 +158,7 @@ pub async fn register_native_device(
         exemem_api_url_for(environment),
         exemem_cloud_api::auth::CLI_REGISTER_PATH
     ))
-    .map_err(|_| "Invalid Exemem API URL for register".to_owned())?;
+    .map_err(|_| "Invalid LastDB Cloud API URL for register".to_owned())?;
     let expected = user_hash_from_pubkey(&keypair.public_key_base64())
         .map_err(|_| "Cannot derive native account identity".to_owned())?;
     let resp = build_shared_http_client()

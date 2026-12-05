@@ -75,13 +75,13 @@ fn issue_developer_key(
     }
     if delegate_key.is_some() && parsed.delegate_key.as_deref() != delegate_key {
         return Err(
-            "ExeMem did not bind delegate_key on the developer API key; upgrade ExeMem first"
+            "LastDB Cloud did not bind delegate_key on the developer API key; upgrade LastDB Cloud first"
                 .into(),
         );
     }
     if app_id.is_some() && parsed.app_id.as_deref() != app_id {
         return Err(
-            "ExeMem did not bind app_id scope on the developer API key; upgrade ExeMem first"
+            "LastDB Cloud did not bind app_id scope on the developer API key; upgrade LastDB Cloud first"
                 .into(),
         );
     }
@@ -126,7 +126,9 @@ pub(crate) fn with_publishing_credential<T>(
 ) -> Result<T, String> {
     let session = load_cloud_session(home)?;
     if session.env != target_env {
-        return Err("the connected ExeMem account does not match the publish environment".into());
+        return Err(
+            "the connected LastDB Cloud account does not match the publish environment".into(),
+        );
     }
     let credential = issue_developer_key(&session, None, None)?;
     let result = publish(credential.raw.as_str());
