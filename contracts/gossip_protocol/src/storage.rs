@@ -29,6 +29,10 @@ pub use slot_state::*;
 
 /// Maximum members of one bounded storage plan or control record.
 pub const MAX_STORAGE_ITEMS: usize = 256;
+/// Maximum client-committed parts in a v1 multipart upload, including one-part objects.
+pub const MAX_UPLOAD_PARTS: usize = 256;
+/// Canonical intent/claim/publication body cap, leaving room inside a one-MiB reply.
+pub const MAX_UPLOAD_PLAN_BYTES: usize = 256 * 1024;
 /// R2's object-key limit, in UTF-8 bytes; keys are relative, never URLs.
 pub const MAX_OBJECT_KEY_BYTES: usize = 1024;
 
@@ -212,6 +216,18 @@ pub(crate) fn check_key(key: &str) -> Result<(), ContractError> {
 pub(crate) fn check_opaque(value: &str, field: &'static str) -> Result<(), ContractError> {
     if value.is_empty() || value.len() > MAX_OBJECT_KEY_BYTES || value.chars().any(char::is_control)
     {
+        return Err(ContractError::Invalid(field));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_upload_budget<T: Serialize>(
+    value: &T,
+    field: &'static str,
+) -> Result<(), ContractError> {
+    let value = serde_json::to_value(value).map_err(|_| ContractError::Encoding)?;
+    let bytes = app_identity_crypto::canonicalize(&value).map_err(|_| ContractError::Encoding)?;
+    if bytes.len() > MAX_UPLOAD_PLAN_BYTES {
         return Err(ContractError::Invalid(field));
     }
     Ok(())

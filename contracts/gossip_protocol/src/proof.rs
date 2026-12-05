@@ -51,6 +51,7 @@ impl<T: StatementBody> Signed<T> {
         let bytes = statement.signing_bytes()?;
         statement.signature =
             mutation_log::encode_signature_b64url(&app_identity_crypto::sign(key, &bytes));
+        statement.canonical_bytes()?;
         Ok(statement)
     }
 

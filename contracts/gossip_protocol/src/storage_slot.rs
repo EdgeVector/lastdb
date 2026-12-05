@@ -1,6 +1,9 @@
 //! Exact preparation and multipart binding; clients never receive Complete/Abort credentials.
 
-use super::{blob_key, check_key, check_opaque, AllocationId, B2VersionRef, MAX_STORAGE_ITEMS};
+use super::{
+    blob_key, check_key, check_opaque, check_upload_budget, AllocationId, B2VersionRef,
+    MAX_STORAGE_ITEMS, MAX_UPLOAD_PARTS,
+};
 use crate::{ContractError, FileIdentity, Hex32, NodeKey, StatementBody, U64};
 use serde::{Deserialize, Serialize};
 
@@ -74,6 +77,8 @@ pub struct UploadIntent {
     pub sha256: Hex32,
     /// Exact complete byte length.
     pub bytes: U64,
+    /// Client-computed ordered part lengths/digests, signed before provider initiation.
+    pub parts: Vec<UploadPart>,
     /// Maximum issued part-credential expiry.
     pub authorizations_not_after_ms: U64,
     /// Required only for mutation-log upload.
@@ -123,6 +128,35 @@ impl UploadIntent {
                 return Err(ContractError::Invalid("slot.file_identity"));
             }
         }
+        self.check_parts()?;
+        check_upload_budget(self, "slot.intent_bytes")
+    }
+
+    fn check_parts(&self) -> Result<(), ContractError> {
+        if self.parts.is_empty() || self.parts.len() > MAX_UPLOAD_PARTS {
+            return Err(ContractError::Invalid("multipart.parts"));
+        }
+        let mut bytes = 0u64;
+        for (index, part) in self.parts.iter().enumerate() {
+            if part.number.get() != index as u64 + 1
+                || part.bytes.get() == 0
+                || part.sha256 == Hex32::ZERO
+            {
+                return Err(ContractError::Invalid("multipart.part"));
+            }
+            bytes = bytes
+                .checked_add(part.bytes.get())
+                .ok_or(ContractError::Invalid("multipart.bytes"))?;
+        }
+        if bytes != self.bytes.get()
+            || (self.parts.len() == 1
+                && self
+                    .parts
+                    .first()
+                    .is_some_and(|part| part.sha256 != self.sha256))
+        {
+            return Err(ContractError::Invalid("multipart.bytes_or_digest"));
+        }
         Ok(())
     }
 }
@@ -165,6 +199,10 @@ pub struct SlotClaim {
 
 impl SlotClaim {
     /// Verify fixed provider/part bindings and bounded immutable dependency plan.
+    /// Mutation-log admission also requires the LastDB producer's complete future
+    /// Publication and signed-terminal-reply size preflight before provider side effects
+    /// or B2 holds. Future adapters must enforce that evidence; this shape check is
+    /// not admission proof. See the protocol guide's storage preconditions.
     pub fn check(&self) -> Result<(), ContractError> {
         self.intent.check()?;
         if let Some(plan) = &self.b2_plan {
@@ -181,7 +219,7 @@ impl SlotClaim {
             }
         }
         self.check_multipart(&self.multipart)?;
-        Ok(())
+        check_upload_budget(self, "slot.claim_bytes")
     }
 
     fn check_multipart(&self, plan: &MultipartPlan) -> Result<(), ContractError> {
@@ -190,25 +228,10 @@ impl SlotClaim {
         } else {
             MultipartProvider::R2
         };
-        if plan.provider != expected || plan.parts.is_empty() || plan.parts.len() > 10_000 {
+        if plan.provider != expected || plan.parts != self.intent.parts {
             return Err(ContractError::Invalid("slot.multipart"));
         }
         check_opaque(&plan.upload_id, "multipart.upload_id")?;
-        let mut bytes = 0u64;
-        for (index, part) in plan.parts.iter().enumerate() {
-            if part.number.get() != index as u64 + 1
-                || part.bytes.get() == 0
-                || part.sha256 == Hex32::ZERO
-            {
-                return Err(ContractError::Invalid("multipart.part"));
-            }
-            bytes = bytes
-                .checked_add(part.bytes.get())
-                .ok_or(ContractError::Invalid("multipart.bytes"))?;
-        }
-        if bytes != self.intent.bytes.get() {
-            return Err(ContractError::Invalid("multipart.bytes"));
-        }
         Ok(())
     }
 }

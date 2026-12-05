@@ -81,8 +81,10 @@ pub enum ControlResult {
     PartsAuthorized {
         /// Complete durable claim to which all returned parts are bound.
         claim: storage::SlotClaim,
-        /// Only requested exact parts, with no initiation/completion permission.
+        /// Nonempty ordered prefix of requested parts, within the canonical URL-page budget.
         uploads: Vec<UploadUrl>,
+        /// Next requested part not returned, or None when this request's part list is complete.
+        next_part: Option<U64>,
     },
     /// Terminal outcome from the shared slot state machine; pending work returns Retry.
     Finalized {
@@ -196,15 +198,11 @@ impl ControlReply {
                 };
                 self.check_uploads(claim, uploads)
             }
-            ControlResult::PartsAuthorized { claim, uploads } => {
-                claim.check()?;
-                if claim.intent.id.allocation.scope != self.scope
-                    || claim.intent.subject_node_key != self.subject_node_key
-                {
-                    return Err(ContractError::Invalid("control.reply.parts_claim"));
-                }
-                self.check_uploads(claim, uploads)
-            }
+            ControlResult::PartsAuthorized {
+                claim,
+                uploads,
+                next_part,
+            } => self.check_parts(claim, uploads, *next_part),
             ControlResult::Finalized { record } => {
                 self.check_record(record)?;
                 if matches!(
@@ -298,24 +296,52 @@ impl ControlReply {
         Ok(())
     }
 
+    fn check_parts(
+        &self,
+        claim: &storage::SlotClaim,
+        uploads: &[UploadUrl],
+        next_part: Option<U64>,
+    ) -> Result<(), ContractError> {
+        claim.check()?;
+        if claim.intent.id.allocation.scope != self.scope
+            || claim.intent.subject_node_key != self.subject_node_key
+            || uploads.is_empty()
+            || next_part.is_some_and(|next| {
+                uploads.last().is_none_or(|last| next <= last.part_number)
+                    || !claim.multipart.parts.iter().any(|part| part.number == next)
+            })
+        {
+            return Err(ContractError::Invalid("control.reply.parts_claim"));
+        }
+        self.check_uploads(claim, uploads)
+    }
+
     fn check_uploads(
         &self,
         claim: &storage::SlotClaim,
         uploads: &[UploadUrl],
     ) -> Result<(), ContractError> {
-        if uploads.len() > MAX_PAGE_ITEMS
+        if uploads.len() > storage::MAX_UPLOAD_PARTS
             || !uploads
                 .windows(2)
                 .all(|p| p[0].part_number < p[1].part_number)
         {
             return Err(ContractError::Invalid("control.reply.uploads"));
         }
-        for upload in uploads {
+        let mut page_bytes = 2usize;
+        for (index, upload) in uploads.iter().enumerate() {
             upload.check_against_claim(
                 claim,
                 self.issued_at_ms,
                 self.authorization_until_ms.unwrap_or(u64::MAX.into()),
             )?;
+            page_bytes = page_bytes
+                .checked_add(upload.canonical_size()?)
+                .and_then(|bytes| bytes.checked_add(usize::from(index > 0)))
+                .ok_or(ContractError::Invalid("control.reply.upload_bytes"))?;
+            if page_bytes > super::MAX_UPLOAD_URL_PAGE_BYTES {
+                return Err(ContractError::Invalid("control.reply.upload_bytes"));
+            }
         }
         Ok(())
     }

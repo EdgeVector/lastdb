@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::{ContractError, FileIdentity, Hex32, Lane, Scope, StatementBody, MAX_SEEN_HASHES, U64};
 
 use super::{
-    check_file_scope, AllocationId, B2VersionRef, R2ObjectKind, R2ObjectRef, SlotId, UploadIntent,
-    MAX_STORAGE_ITEMS,
+    check_file_scope, check_upload_budget, AllocationId, B2VersionRef, R2ObjectKind, R2ObjectRef,
+    SlotId, UploadIntent, MAX_STORAGE_ITEMS,
 };
 
 /// The operation permission that ExeMem checked at admission time.
@@ -125,7 +125,7 @@ impl StatementBody for Publication {
         {
             return Err(ContractError::Invalid("publication.b2_order"));
         }
-        Ok(())
+        check_upload_budget(self, "publication.bytes")
     }
 }
 
