@@ -77,32 +77,14 @@ pub(super) fn paths() -> Value {
 }
 
 fn add_bulletin_paths(map: &mut Map<String, Value>) {
-    for (path, request, response, summary) in [
-        (
-            BULLETIN_PUT_PATH,
-            "BulletinPutRequest",
-            "BulletinPutResponse",
-            "Post or renew an encrypted discovery card; paid account required",
-        ),
-        (
-            BULLETIN_GET_PATH,
-            "BulletinGetRequest",
-            "BulletinGetResponse",
-            "Read an authorized slot or its revision metadata",
-        ),
-        (
-            BULLETIN_LIST_PATH,
-            "BulletinListRequest",
-            "BulletinListResponse",
-            "List authorized unexpired discovery cards",
-        ),
-        (
-            BULLETIN_DELETE_PATH,
-            "BulletinDeleteRequest",
-            "BulletinDeleteResponse",
-            "Delete the caller's card and advance its revision fence",
-        ),
+    for (path, shape, summary) in [
+        (BULLETIN_PUT_PATH, "BulletinPut", "Post (paid)"),
+        (BULLETIN_GET_PATH, "BulletinGet", "Read"),
+        (BULLETIN_LIST_PATH, "BulletinList", "List"),
+        (BULLETIN_DELETE_PATH, "BulletinDelete", "Delete"),
     ] {
+        let request = format!("{shape}Request");
+        let response = format!("{shape}Response");
         let forbidden = if path == BULLETIN_PUT_PATH {
             format!(
                 "Board/slot authority required; unpaid accounts: {}",
@@ -117,9 +99,9 @@ fn add_bulletin_paths(map: &mut Map<String, Value>) {
                 "description": "Contract only; no handler is deployed by this contract change. Uses existing ExeMem authentication and signing, with account/app/subject-bound board permissions.",
                 "x-exemem-status": "contract-only",
                 "security": [{ "bearerAuth": [] }],
-                "requestBody": { "required": true, "content": json_content(request) },
+                "requestBody": { "required": true, "content": json_content(&request) },
                 "responses": {
-                    "200": ok_response(summary, response),
+                    "200": ok_response(summary, &response),
                     "400": err_response("invalid request"),
                     "401": err_response("unauthorized credentials"),
                     "403": err_response(&forbidden),
