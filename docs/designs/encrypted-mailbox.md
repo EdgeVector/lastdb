@@ -40,6 +40,7 @@ Decisions it follows:
 | `decision-2026-12-04-publisher-online-invites` | The publisher's device signs the grant. It is online when it presses **Invite**. |
 | `decision-2026-12-04-dynamodb-discovery-board` | DynamoDB with TTL is the store (section 12 checks this against R2). |
 | `decision-2026-12-05-bulletin-posting-paid-exemem` | Putting an item needs a currently paid account. |
+| `decision-2026-12-05-contact-first-invitations` | An invitation goes to a known contact. There is no link-to-anyone flow. |
 | `decision-2026-12-05-bulletin-sender-pays` | Only the sender pays. Reading needs no paid account. |
 | `decision-2026-12-04-gossip-recipient-grants` | Each node checks the receiver's grant before it gossips anything. A mailbox item grants nothing. |
 
@@ -350,9 +351,9 @@ synthetic data. Tests stay retired. LastDB builds run in CI only.
 
 ## 15. Open decisions
 
-1. **Contact first.** An invitation needs the receiver's contact first (an
-   existing People contact or **Copy my contact**). This replaces "send a link to
-   anyone". Accept?
-2. **Former members.** Accept that a former member can still read the database
+Settled 2026-12-05: invitations go to a known contact first
+(`decision-2026-12-05-contact-first-invitations`).
+
+1. **Former members.** Accept that a former member can still read the database
    mailbox (peer addresses only) until the read key changes?
-3. **Supersede the message relay design** `design-exemem-encrypted-message-relay-20261204`?
+2. **Supersede the message relay design** `design-exemem-encrypted-message-relay-20261204`?
