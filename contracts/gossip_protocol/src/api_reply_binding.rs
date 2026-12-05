@@ -36,7 +36,7 @@ pub(super) fn check(request: &ControlRequest, reply: &ControlReply) -> Result<()
             Ok(())
         }
         (ControlOperation::PrepareUpload { intent }, ControlResult::Prepared { record, .. })
-            if intent.id == record.id && record_intent(record) == Some(intent) =>
+            if intent.id == record.id && record_intent(record) == Some(intent.as_ref()) =>
         {
             Ok(())
         }

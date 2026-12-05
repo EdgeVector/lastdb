@@ -208,13 +208,12 @@ fn holds_extend(old: &BlobRecord, next: &BlobRecord) -> bool {
             {
                 return false
             }
-            Some(_) => {}
             None if hold.state != HoldState::Released
                 || hold.allocation.generation > next.retired_allocation_through =>
             {
                 return false
             }
-            None => {}
+            Some(_) | None => {}
         }
     }
     true

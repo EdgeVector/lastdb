@@ -64,7 +64,7 @@ pub enum ControlOperation {
     /// Bind and prepare one exact immutable upload using the existing slot authorities.
     PrepareUpload {
         /// Exact intended upload; provider initiation remains service-owned.
-        intent: storage::UploadIntent,
+        intent: Box<storage::UploadIntent>,
     },
     /// Issue only exact multipart-part credentials from a previously persisted plan.
     AuthorizeParts {
