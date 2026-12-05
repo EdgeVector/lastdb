@@ -1,97 +1,84 @@
-<svg viewBox="0 0 900 794" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;max-width:900px;display:block;margin:0 auto" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<svg viewBox="0 0 900 720" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;max-width:900px;display:block;margin:0 auto" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
 <defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#666" stroke-width="1"/></pattern></defs>
-<rect x="0" y="0" width="900" height="794" fill="#fff"/>
-<line x1="760" y1="138" x2="760" y2="754" stroke="#000" stroke-dasharray="3 4"/>
-<line x1="510" y1="138" x2="510" y2="754" stroke="#000" stroke-dasharray="3 4"/>
-<line x1="300" y1="138" x2="300" y2="754" stroke="#000" stroke-dasharray="3 4"/>
-<line x1="90" y1="138" x2="90" y2="754" stroke="#000" stroke-dasharray="3 4"/>
-<rect x="28" y="70" width="124" height="44" fill="none" stroke="#000"/>
-<text x="90" y="96" font-size="11" fill="#000" text-anchor="middle" font-weight="bold">BOB NODE</text>
-<rect x="88" y="120" width="4" height="4" fill="#000"/>
-<rect x="238" y="70" width="124" height="44" fill="none" stroke="#000"/>
-<text x="300" y="96" font-size="11" fill="#000" text-anchor="middle" font-weight="bold">ALICE NODE</text>
-<rect x="298" y="120" width="4" height="4" fill="#000"/>
-<rect x="448" y="70" width="124" height="44" fill="none" stroke="#000"/>
-<text x="510" y="96" font-size="11" fill="#000" text-anchor="middle" font-weight="bold">CAROL NODE</text>
-<rect x="508" y="120" width="4" height="4" fill="#000"/>
+<rect x="0" y="0" width="900" height="720" fill="#fff"/>
+<line x1="120" y1="124" x2="120" y2="680" stroke="#000" stroke-dasharray="3 4"/>
+<line x1="450" y1="124" x2="450" y2="680" stroke="#000" stroke-dasharray="3 4"/>
+<line x1="760" y1="124" x2="760" y2="680" stroke="#000" stroke-dasharray="3 4"/>
+<rect x="40" y="70" width="160" height="44" fill="none" stroke="#000"/>
+<text x="120" y="96" font-size="11" fill="#000" text-anchor="middle" font-weight="bold">BOB NODE</text>
+<rect x="118" y="120" width="4" height="4" fill="#000"/>
+<rect x="370" y="70" width="160" height="44" fill="none" stroke="#000"/>
+<text x="450" y="96" font-size="11" fill="#000" text-anchor="middle" font-weight="bold">ALICE NODE (OWNER)</text>
+<rect x="448" y="120" width="4" height="4" fill="#000"/>
 <path d="M 702 72 A 58 9 0 0 1 818 72 L 818 114 A 58 9 0 0 1 702 114 Z" fill="url(#hatch)" stroke="#000"/>
 <ellipse cx="760" cy="72" rx="58" ry="9" fill="#fff" stroke="#000"/>
 <rect x="706" y="86" width="108" height="18" fill="#fff"/>
-<text x="760" y="99" font-size="11" fill="#000" text-anchor="middle" font-weight="bold">EXEMEM MAILBOX</text>
+<text x="760" y="99" font-size="11" fill="#000" text-anchor="middle" font-weight="bold">MAILBOX (R2)</text>
 <rect x="758" y="120" width="4" height="4" fill="#000"/>
 <line x1="20" y1="156" x2="880" y2="156" stroke="#666" stroke-dasharray="1 3"/>
-<rect x="20" y="147" width="405.3" height="16" fill="#fff"/>
-<text x="26" y="160" font-size="10" fill="#666" text-anchor="start" font-weight="bold">ALWAYS: PAID MEMBERS SEND CARDS TO MEMBERS' OWN MAILBOXES</text>
-<polyline points="510,184 536,184 536,202 516,202" fill="none" stroke="#000"/>
-<polygon points="510,202 518,198 518,206" fill="#000"/>
-<rect x="541.0" y="187" width="187.2" height="14" fill="#fff"/>
-<text x="544" y="197" font-size="11" fill="#000" text-anchor="start" font-weight="normal">1  authorize_recipient(Bob)</text>
-<line x1="510" y1="232" x2="754" y2="232" stroke="#000"/>
-<polygon points="760,232 752,228 752,236" fill="#000"/>
-<rect x="508" y="230" width="4" height="4" fill="#000"/>
-<rect x="497.8" y="216" width="274.4" height="14" fill="#fff"/>
-<text x="635.0" y="226" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">2  put mailbox(Bob, today): contact_card</text>
-<rect x="528.3" y="242" width="213.4" height="13" fill="#fff"/>
-<text x="635.0" y="251" font-size="10" fill="#666" text-anchor="middle" font-weight="normal">on start, on address change, daily</text>
-<polygon points="524.0,232.0 528.0,226.0 536.0,226.0 540.0,232.0 536.0,238.0 528.0,238.0" fill="url(#hatch)" stroke="#000"/>
-<line x1="20" y1="266" x2="880" y2="266" stroke="#666" stroke-dasharray="1 3"/>
-<rect x="20" y="257" width="225.9" height="16" fill="#fff"/>
-<text x="26" y="270" font-size="10" fill="#666" text-anchor="start" font-weight="bold">FIRST PEER: FROM THE INVITATION</text>
-<polyline points="90,294 116,294 116,312 96,312" fill="none" stroke="#000"/>
-<polygon points="90,312 98,308 98,316" fill="#000"/>
-<rect x="121.0" y="297" width="247.6" height="14" fill="#fff"/>
-<text x="124" y="307" font-size="11" fill="#000" text-anchor="start" font-weight="normal">3  accept invitation -&gt; Alice's card</text>
-<line x1="90" y1="342" x2="294" y2="342" stroke="#000"/>
-<polygon points="300,342 292,338 292,346" fill="#000"/>
-<rect x="88" y="340" width="4" height="4" fill="#000"/>
-<rect x="71.2" y="326" width="247.6" height="14" fill="#fff"/>
-<text x="195.0" y="336" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">4  dial: direct / hole punch / relay</text>
-<polyline points="300,374 326,374 326,392 306,392" fill="none" stroke="#000"/>
-<polygon points="300,392 308,388 308,396" fill="#000"/>
-<rect x="331.0" y="377" width="187.2" height="14" fill="#fff"/>
-<text x="334" y="387" font-size="11" fill="#000" text-anchor="start" font-weight="normal">5  authorize_recipient(Bob)</text>
-<line x1="300" y1="422" x2="96" y2="422" stroke="#000" stroke-dasharray="5 4"/>
-<polygon points="90,422 98,418 98,426" fill="#000"/>
-<rect x="298" y="420" width="4" height="4" fill="#000"/>
-<rect x="111.5" y="406" width="167.0" height="14" fill="#fff"/>
-<text x="195.0" y="416" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">6  heads, HAVE_LOG hints</text>
-<line x1="20" y1="448" x2="880" y2="448" stroke="#666" stroke-dasharray="1 3"/>
-<rect x="20" y="439" width="322.5" height="16" fill="#fff"/>
-<text x="26" y="452" font-size="10" fill="#666" text-anchor="start" font-weight="bold">MORE PEERS: THROUGH GOSSIP (NO MAILBOX READS)</text>
-<line x1="300" y1="484" x2="96" y2="484" stroke="#000" stroke-dasharray="5 4"/>
-<polygon points="90,484 98,480 98,488" fill="#000"/>
-<rect x="298" y="482" width="4" height="4" fill="#000"/>
-<rect x="51.1" y="468" width="287.8" height="14" fill="#fff"/>
-<text x="195.0" y="478" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">7  contact cards Alice holds (incl. Carol)</text>
-<line x1="90" y1="524" x2="504" y2="524" stroke="#000"/>
-<polygon points="510,524 502,520 502,528" fill="#000"/>
-<rect x="88" y="522" width="4" height="4" fill="#000"/>
-<rect x="253.4" y="508" width="93.2" height="14" fill="#fff"/>
-<text x="300.0" y="518" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">8  dial Carol</text>
-<line x1="20" y1="550" x2="880" y2="550" stroke="#666" stroke-dasharray="1 3"/>
-<rect x="20" y="541" width="315.6" height="16" fill="#fff"/>
-<text x="26" y="554" font-size="10" fill="#666" text-anchor="start" font-weight="bold">REJOIN: BOB RESTARTS; NO CACHED CARD ANSWERS</text>
-<line x1="90" y1="586" x2="754" y2="586" stroke="#000"/>
-<polygon points="760,586 752,582 752,590" fill="#000"/>
-<rect x="88" y="584" width="4" height="4" fill="#000"/>
-<rect x="247.5" y="570" width="354.9" height="14" fill="#fff"/>
-<text x="425.0" y="580" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">9  signed read mailbox(Bob, today), (Bob, yesterday)</text>
-<rect x="354.9" y="596" width="140.2" height="13" fill="#fff"/>
-<text x="425.0" y="605" font-size="10" fill="#666" text-anchor="middle" font-weight="normal">signed by Bob node key</text>
-<line x1="760" y1="634" x2="96" y2="634" stroke="#000" stroke-dasharray="5 4"/>
-<polygon points="90,634 98,630 98,638" fill="#000"/>
-<rect x="758" y="632" width="4" height="4" fill="#000"/>
-<rect x="341.5" y="618" width="167.0" height="14" fill="#fff"/>
-<text x="425.0" y="628" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">10  sealed contact cards</text>
-<polygon points="730.0,634.0 734.0,628.0 742.0,628.0 746.0,634.0 742.0,640.0 734.0,640.0" fill="url(#hatch)" stroke="#000"/>
-<polyline points="90,666 116,666 116,684 96,684" fill="none" stroke="#000"/>
-<polygon points="90,684 98,680 98,688" fill="#000"/>
-<rect x="121.0" y="669" width="287.8" height="14" fill="#fff"/>
-<text x="124" y="679" font-size="11" fill="#000" text-anchor="start" font-weight="normal">11  open with Bob's key; verify signatures</text>
-<line x1="90" y1="714" x2="504" y2="714" stroke="#000"/>
-<polygon points="510,714 502,710 502,718" fill="#000"/>
-<rect x="88" y="712" width="4" height="4" fill="#000"/>
-<rect x="229.9" y="698" width="140.2" height="14" fill="#fff"/>
-<text x="300.0" y="708" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">12  dial a live card</text>
-<text x="20" y="780" font-size="10" fill="#666">FIG. 2 - DISCOVERY: FIRST PEER, GOSSIP, AND REJOIN; ONLY NODE MAILBOXES</text>
+<rect x="20" y="147" width="271.0" height="16" fill="#fff"/>
+<text x="26" y="160" font-size="10" fill="#666" text-anchor="start" font-weight="bold">FIRST CONNECTION: FROM THE INVITATION</text>
+<polyline points="120,184 146,184 146,202 126,202" fill="none" stroke="#000"/>
+<polygon points="120,202 128,198 128,206" fill="#000"/>
+<rect x="151" y="187" width="253.5" height="14" fill="#fff"/>
+<text x="154" y="197" font-size="11" fill="#000" text-anchor="start" font-weight="normal">1  accept invitation -&gt; Alice&apos;s card</text>
+<line x1="120" y1="236" x2="444" y2="236" stroke="#000"/>
+<polygon points="450,236 442,232 442,240" fill="#000"/>
+<rect x="118" y="234" width="4" height="4" fill="#000"/>
+<rect x="158.2" y="220" width="253.5" height="14" fill="#fff"/>
+<text x="285.0" y="230" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">2  dial: direct / hole punch / relay</text>
+<polyline points="450,256 476,256 476,274 456,274" fill="none" stroke="#000"/>
+<polygon points="450,274 458,270 458,278" fill="#000"/>
+<rect x="481" y="259" width="192.1" height="14" fill="#fff"/>
+<text x="484" y="269" font-size="11" fill="#000" text-anchor="start" font-weight="normal">3  authorize_recipient(Bob)</text>
+<line x1="450" y1="314" x2="126" y2="314" stroke="#000" stroke-dasharray="5 4"/>
+<polygon points="120,314 128,310 128,318" fill="#000"/>
+<rect x="448" y="312" width="4" height="4" fill="#000"/>
+<rect x="154.8" y="298" width="260.3" height="14" fill="#fff"/>
+<text x="285.0" y="308" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">4  sync (gossip design, not this one)</text>
+<line x1="20" y1="346" x2="880" y2="346" stroke="#666" stroke-dasharray="1 3"/>
+<rect x="20" y="337" width="89.0" height="16" fill="#fff"/>
+<text x="26" y="350" font-size="10" fill="#666" text-anchor="start" font-weight="bold">ALICE MOVES</text>
+<polyline points="450,370 476,370 476,388 456,388" fill="none" stroke="#000"/>
+<polygon points="450,388 458,384 458,392" fill="#000"/>
+<rect x="481" y="373" width="130.8" height="14" fill="#fff"/>
+<text x="484" y="383" font-size="11" fill="#000" text-anchor="start" font-weight="normal">5  address changed</text>
+<polyline points="450,408 476,408 476,426 456,426" fill="none" stroke="#000"/>
+<polygon points="450,426 458,422 458,430" fill="#000"/>
+<rect x="481" y="411" width="192.1" height="14" fill="#fff"/>
+<text x="484" y="421" font-size="11" fill="#000" text-anchor="start" font-weight="normal">6  authorize_recipient(Bob)</text>
+<line x1="450" y1="466" x2="754" y2="466" stroke="#000"/>
+<polygon points="760,466 752,462 752,470" fill="#000"/>
+<rect x="448" y="464" width="4" height="4" fill="#000"/>
+<rect x="474.9" y="450" width="260.3" height="14" fill="#fff"/>
+<text x="605.0" y="460" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">7  upload mailbox(Bob, secret, today)</text>
+<rect x="458.4" y="476" width="293.2" height="13" fill="#fff"/>
+<text x="605.0" y="485" font-size="10" fill="#666" text-anchor="middle" font-weight="normal">contact_card; one per member; daily for 7 days</text>
+<polygon points="458,466 462,460 470,460 474,466 470,472 462,472" fill="url(#hatch)" stroke="#000"/>
+<line x1="20" y1="510" x2="880" y2="510" stroke="#666" stroke-dasharray="1 3"/>
+<rect x="20" y="501" width="194.0" height="16" fill="#fff"/>
+<text x="26" y="514" font-size="10" fill="#666" text-anchor="start" font-weight="bold">BOB LEARNS THE NEW ADDRESS</text>
+<line x1="120" y1="548" x2="754" y2="548" stroke="#000"/>
+<polygon points="760,548 752,544 752,552" fill="#000"/>
+<rect x="118" y="546" width="4" height="4" fill="#000"/>
+<rect x="285.9" y="532" width="308.1" height="14" fill="#fff"/>
+<text x="440.0" y="542" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">8  connection fails -&gt; GET today + yesterday</text>
+<rect x="253.1" y="558" width="373.8" height="13" fill="#fff"/>
+<text x="440.0" y="567" font-size="10" fill="#666" text-anchor="middle" font-weight="normal">no regular check; no account; the address is the permission</text>
+<line x1="760" y1="600" x2="126" y2="600" stroke="#000" stroke-dasharray="5 4"/>
+<polygon points="120,600 128,596 128,604" fill="#000"/>
+<rect x="758" y="598" width="4" height="4" fill="#000"/>
+<rect x="361.0" y="584" width="158.0" height="14" fill="#fff"/>
+<text x="440.0" y="594" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">9  Alice&apos;s sealed card</text>
+<polygon points="736,600 740,594 748,594 752,600 748,606 740,606" fill="url(#hatch)" stroke="#000"/>
+<polyline points="120,618 146,618 146,636 126,636" fill="none" stroke="#000"/>
+<polygon points="120,636 128,632 128,640" fill="#000"/>
+<rect x="151" y="621" width="287.6" height="14" fill="#fff"/>
+<text x="154" y="631" font-size="11" fill="#000" text-anchor="start" font-weight="normal">10  open; verify Alice; store new address</text>
+<line x1="120" y1="670" x2="444" y2="670" stroke="#000"/>
+<polygon points="450,670 442,666 442,674" fill="#000"/>
+<rect x="118" y="668" width="4" height="4" fill="#000"/>
+<rect x="199.2" y="654" width="171.7" height="14" fill="#fff"/>
+<text x="285.0" y="664" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">11  dial the new address</text>
+<text x="20" y="706" font-size="10" fill="#666" text-anchor="start" font-weight="normal">FIG. 2 - ADDRESS CHANGES: OWNER TO EACH MEMBER, MEMBER TO OWNER; NEVER MEMBER TO MEMBER</text>
 </svg>
