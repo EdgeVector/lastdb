@@ -161,7 +161,7 @@ wall-clock predicate. [R2 consistency](https://developers.cloudflare.com/r2/refe
 
 | State | Allowed next action |
 | --- | --- |
-| Preparing | Verify prerequisites, then register `OPEN`; no shareable ready link yet. |
+| Preparing | Verify prerequisites, then register `OPEN`; cancellation durably fences this ID/generation even before registration. No shareable ready link yet. |
 | `OPEN` | Conditional transition to `BOUND` for one fully verified signed claim, or `CANCELLED`/`EXPIRED`. |
 | `BOUND` | Irrevocably reserve the one recipient; persist its exact receipt as `CLAIMED`, or fail closed as `EXPIRED` if an in-time decision cannot be established. Never return to `OPEN`. |
 | `CLAIMED` | Recover the same persisted receipt and bundle for the same authenticated recipient. Never assign another recipient. |
@@ -172,10 +172,14 @@ wall-clock predicate. [R2 consistency](https://developers.cloudflare.com/r2/refe
 1. Verify both claim signatures and a fresh challenge, then win the
    `OPEN → BOUND` CAS containing the complete immutable claim. A challenge
    reserves nothing. A claim/cancellation race is decided by this CAS.
-2. After binding is durably confirmed, sample trusted ExeMem time `T` and require
-   `T < accept_before_ms` and `T < access_until_ms`. Equality is expired. This
+2. After binding is durably confirmed, obtain a trusted current-time upper
+   bound `T`, including clock uncertainty, and require `T < accept_before_ms`
+   and `T < access_until_ms`. Equality is expired. This
    conservative check ensures a successful binding preceded the deadline;
    a request that began before expiry but bound too late gains no access.
+   Refuse if a bounded sample is unavailable; reuse the gossip design's clock
+   discipline. The receipt retains this conservative time and its clock-bound
+   metadata, not an unqualified local wall-clock reading.
 3. Sign a receipt for that in-time decision and CAS the exact bytes into
    `BOUND → CLAIMED`. Return no signature, ciphertext or success before this
    commit. The decision was taken at `T`; persistence/recovery is not a new
@@ -195,6 +199,10 @@ refresh does not create another membership or move either deadline.
 Cancellation is a publisher-authenticated transition from `OPEN`. Once binding
 wins, cancellation is too late to promise prevention; report the actual bound
 or claimed state. Cancelling a link does not revoke an existing member's access.
+During preparation, cancellation writes a publisher-signed terminal marker for
+the same ID/generation, including when no `OPEN` object exists. Delayed
+registration must conflict with that marker. Without confirmation, show
+**Cancellation pending** rather than claiming the invitation was cancelled.
 
 ## 7. Redeem and open the local database
 
@@ -230,7 +238,9 @@ them. Membership expiry gates new authorized delivery, not erasure of old data.
 
 For this admission, the effective named role is the exact authorized role,
 valid from receipt admission time `T` until the publisher-signed absolute
-`access_until_ms`. Retain both bounds in the derived membership. Neither ExeMem
+`access_until_ms`. Retain both bounds in the derived membership. A current
+eligibility check requires its trusted clock interval wholly within these
+bounds; unknown clock bounds fail closed. Neither ExeMem
 nor the recipient may calculate a fresh `now + period`, extend the deadline,
 increase the role, authorize a second recipient or subdelegate the invite.
 Existing valid ordinary grants still combine under the existing grant-union
@@ -261,8 +271,9 @@ Proposed canonical integration: a recipient-signed `invite_accept` control
 entry carries the complete admission proof on the recipient's own stream.
 It changes membership evidence only, with no record mutations. Verify it
 under this explicit new admission rule; subsequent member entries cite it in
-`seen_heads`. Its order value must be at least receipt time `T` and above every
-cited publisher dependency and stream predecessor. Derive canonical permission
+`seen_heads`. It must cite the publisher authorization and required verified
+birth/control dependencies. Its order value must be at least receipt time `T`
+and above every cited dependency and stream predecessor. Derive canonical permission
 only from accepted proof metadata, so a backdated entry cannot acquire an
 earlier role. Do not synthesize a publisher signature or exempt later entries
 from `AcceptEntry`. Exact entry encoding and dependency rules require contract
