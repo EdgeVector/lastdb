@@ -37,6 +37,7 @@ MULTILINE_STD_USE_RE = re.compile(r"\bstd::\{[^}]*\}", re.S)
 PATH_ATTR_RE = re.compile(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]')
 
 CRATE_ALLOWED_DEPS: dict[str, frozenset[str]] = {
+    "bulletin_protocol": frozenset({"app_identity_crypto", "base64", "serde", "serde_json", "sha2", "thiserror"}),
     "disk_format": frozenset({"schemars", "serde", "serde_json"}),
     "exemem_cloud_api": frozenset({"schemars", "serde", "serde_json"}),
     "gossip_protocol": frozenset({"app_identity_crypto", "base64", "mutation_log", "serde", "serde_json", "sha2", "thiserror"}),

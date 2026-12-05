@@ -22,6 +22,8 @@ members = [
     # Canonical native cloud backup wire contract; no runtime activation.
     "cloud_backup_protocol",
     # Canonical contracts under contracts/ (no I/O).
+    # Generic encrypted discovery bulletin board. No runtime activation or I/O.
+    "contracts/bulletin_protocol",
     # The LastDB Disk Format contract: versions, binary layouts, crypto domains, layout, snapshot whitelist, and KV prefixes. No I/O.
     "contracts/disk_format",
     # Non-relay Exemem Cloud HTTP API contracts: auth/payments/dev-keys, app registry, signed index/rank, and node release lists. No I/O.
@@ -69,6 +71,7 @@ default-members = [
     "app_identity_crypto",
     "lastdb_app_client",
     "cloud_backup_protocol",
+    "contracts/bulletin_protocol",
     "contracts/disk_format",
     "contracts/exemem_cloud_api",
     "contracts/gossip_protocol",

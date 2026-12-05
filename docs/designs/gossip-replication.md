@@ -19,6 +19,8 @@ earlier R2 contact registry and full DynamoDB-retirement goal. Mutation-log
 announcements still travel over peer connections; R2 holds logs and recovery
 data, and B2 holds file blobs. The board is reusable across apps through scoped
 authorization. This backend choice does not activate a running implementation.
+The independent [encrypted bulletin-board cloud contract](encrypted-bulletin-cloud-contract-v1.md)
+defines the generic board's proposed wire types and DynamoDB adapter obligations.
 
 ## 1. The contract
 

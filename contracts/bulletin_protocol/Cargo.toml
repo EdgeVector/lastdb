@@ -1,0 +1,24 @@
+[package]
+name = "bulletin_protocol"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+autotests = false
+description = "Dormant generic encrypted ExeMem bulletin-board cloud contract. No I/O or runtime activation."
+
+[dependencies]
+app_identity_crypto = { path = "../../app_identity_crypto" }
+base64 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+test = false
+doctest = false
+bench = false

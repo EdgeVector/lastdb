@@ -2,9 +2,11 @@
 
 Status: step 1 contract work; no running implementation. The discovery backend
 decision is DynamoDB with TTL for encrypted contact cards, while mutation files
-and recovery stay in R2 and file blobs stay in B2. Generic encrypted-board
-envelopes and their adapter remain later integration work; current contact types
-contain signed addresses and do not themselves implement encrypted board storage.
+and recovery stay in R2 and file blobs stay in B2. The independent
+[bulletin cloud contract](encrypted-bulletin-cloud-contract-v1.md) defines generic
+encrypted envelopes. Their adapter and integration remain later work; current
+gossip contact types contain signed addresses and do not themselves implement
+encrypted board storage.
 The pure Rust types
 and rules in [`contracts/gossip_protocol`](../../contracts/gossip_protocol/src/lib.rs)
 are the wire authority. This page explains their use and future adapter
