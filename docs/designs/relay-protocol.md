@@ -7,6 +7,10 @@ and `blob.drop` on 2026-11-24.
 Companion to `docs/designs/cloud-api.md`. What a node keeps on disk is in
 `docs/home-format.md`.
 
+Proposed extension: [offline single-use invitations through ExeMem](offline-single-use-invites.md)
+describes preauthorized admission and the People/VectorPlace sharing flow. It
+is a review draft, not part of the implemented relay contract below.
+
 > **Non-normative behavioral guide.** The canonical wire contract lives in code under
 > `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.7`).
 > `contracts/snapshots/exemem-relay.openapi.json` is generated from those crates
