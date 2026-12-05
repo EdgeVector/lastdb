@@ -6,7 +6,7 @@ the publisher online and uses ordinary publisher-signed grants. The
 [offline proposal](offline-single-use-invites.md) remains withdrawn.
 
 Proposed replacement (2026-12-05, review draft): the
-[encrypted bulletin board design](encrypted-bulletin-board.md) makes an
+[encrypted dynamic mailbox design](encrypted-mailbox.md) makes an
 invitation one message from the publisher to a known contact, addressed and
 encrypted to the receiver's public key and carrying an already signed ordinary
 grant. It removes the link token, Join request, single-use binding and the

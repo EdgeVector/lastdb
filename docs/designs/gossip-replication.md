@@ -241,7 +241,8 @@ This file model needs no separate remote provisional-record view.
 ## 5. Peer discovery, gossip and fetching
 
 Proposed (2026-12-05): discovery and the contact card format are owned by
-the [encrypted bulletin board design](encrypted-bulletin-board.md).
+the [encrypted dynamic mailbox design](encrypted-mailbox.md). Normal gossip
+spreads cards between peers; the database mailbox is only for rejoining.
 It removes the separate `RegisterContact`/`DiscoverContacts` contact path.
 
 ExeMem stores small signed, encrypted discovery cards in DynamoDB. A board is
