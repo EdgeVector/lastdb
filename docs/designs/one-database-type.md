@@ -415,4 +415,7 @@ format number**, and existing homes move once, at the end.
 - ~~Whether the personal store can be sealed with its read key without the copy of step 8.~~ It cannot: step 8.3 seals the default store with its read key, and a home sealed the old way is moved by the one copy of step 8.6.
 - How a node gets back the read key of a database it received after it loses its home. Today the
   key lives only in that home's registry.
+  Proposed in `received-read-key-recovery.md` (2026-12-04): keep each accepted link as a record
+  of the personal database, which the phrase already restores, and accept the links again at
+  restore. Waits on Tom.
 - ~~Where the sharing spec of a database should live so that a restore brings it back.~~ Nowhere: the spec is removed (step 8.7).
