@@ -6,6 +6,9 @@ use crate::auth::{
     CLI_REGISTER_PATH, DEVELOPER_API_KEYS_PATH, DEVELOPER_EARNINGS_CREDIT_PATH,
     DEVELOPER_EARNINGS_PATH, PAYMENTS_CHECKOUT_PATH, PAYMENTS_PORTAL_PATH, PAYMENTS_STATUS_PATH,
 };
+use crate::bulletin::{
+    BULLETIN_DELETE_PATH, BULLETIN_GET_PATH, BULLETIN_LIST_PATH, BULLETIN_PUT_PATH,
+};
 use crate::node_release::NODE_LIST_PATH_TEMPLATE;
 use crate::registry::{
     REGISTRY_APPS_PATH, REGISTRY_APP_PATH_TEMPLATE, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE,
@@ -67,9 +70,51 @@ fn signed_get(summary: &str, schema_name: &str, params: &[Value]) -> Value {
 pub(super) fn paths() -> Value {
     let mut map = Map::new();
     add_auth_paths(&mut map);
+    add_bulletin_paths(&mut map);
     add_registry_paths(&mut map);
     add_signed_index_paths(&mut map);
     Value::Object(map)
+}
+
+fn add_bulletin_paths(map: &mut Map<String, Value>) {
+    for (path, shape, summary) in [
+        (BULLETIN_PUT_PATH, "BulletinPut", "Post (paid)"),
+        (BULLETIN_GET_PATH, "BulletinGet", "Read"),
+        (BULLETIN_LIST_PATH, "BulletinList", "List"),
+        (BULLETIN_DELETE_PATH, "BulletinDelete", "Delete"),
+    ] {
+        let request = format!("{shape}Request");
+        let response = format!("{shape}Response");
+        let forbidden = if path == BULLETIN_PUT_PATH {
+            format!(
+                "Board/slot authority required; unpaid accounts: {}",
+                crate::auth::PAID_ACCOUNT_REQUIRED_CODE
+            )
+        } else {
+            "Current board/slot authority required".to_owned()
+        };
+        map.insert(path.to_owned(), json!({
+            "post": {
+                "summary": summary,
+                "description": "Contract only; no handler is deployed by this contract change. ExeMem account authentication binds board permissions to account/app/subject. Client envelopes use existing SDK signing/encryption.",
+                "x-exemem-status": "contract-only",
+                "security": [{ "bearerAuth": [] }],
+                "requestBody": { "required": true, "content": json_content(&request) },
+                "responses": {
+                    "200": ok_response(summary, &response),
+                    "400": err_response("invalid request"),
+                    "401": err_response("unauthorized credentials"),
+                    "403": err_response(&forbidden),
+                    "404": err_response("not_found: inaccessible or unallocated slot"),
+                    "409": err_response("conflict: reread the current revision"),
+                    "410": err_response("expired request or authority"),
+                    "413": err_response("too_large: encoded envelope or response limit exceeded"),
+                    "429": err_response("quota or rate_limited"),
+                    "503": err_response("retry: reconcile an unknown write outcome before retrying")
+                }
+            }
+        }));
+    }
 }
 
 fn add_auth_paths(map: &mut Map<String, Value>) {

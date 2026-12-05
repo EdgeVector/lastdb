@@ -24,6 +24,233 @@
         ],
         "type": "object"
       },
+      "BulletinDeleteRequest": {
+        "description": "Owner cleanup advances the fence even when no payload remains.",
+        "properties": {
+          "board_id": {
+            "type": "string"
+          },
+          "epoch": {
+            "type": "string"
+          },
+          "expected_revision": {
+            "type": "string"
+          },
+          "expires_at_ms": {
+            "description": "Authenticated absolute request deadline; expired requests cannot change the fence.",
+            "type": "string"
+          },
+          "slot": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "board_id",
+          "epoch",
+          "slot",
+          "expected_revision",
+          "expires_at_ms"
+        ],
+        "type": "object"
+      },
+      "BulletinDeleteResponse": {
+        "properties": {
+          "deleted": {
+            "description": "Always true after a successful Delete.",
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "BulletinGetRequest": {
+        "description": "Scope within the authenticated account; an app id alone grants no access.",
+        "properties": {
+          "board_id": {
+            "type": "string"
+          },
+          "epoch": {
+            "type": "string"
+          },
+          "include_item": {
+            "description": "False permits the slot owner to recover its fence without board-read authority.",
+            "type": "boolean"
+          },
+          "slot": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "board_id",
+          "epoch",
+          "slot",
+          "include_item"
+        ],
+        "type": "object"
+      },
+      "BulletinGetResponse": {
+        "properties": {
+          "deleted": {
+            "description": "Whether the current fence records an explicit deletion.",
+            "type": "boolean"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BulletinItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent for metadata-only requests and expired/deleted/missing payloads."
+          },
+          "revision": {
+            "description": "Durable fence, retained even when TTL removes the payload.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "BulletinItem": {
+        "description": "An unexpired item; scope, writer, slot, revision and expiry are crypto-bound.",
+        "properties": {
+          "envelope": {
+            "type": "string"
+          },
+          "expires_at_ms": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "slot": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "revision",
+          "item_id",
+          "expires_at_ms",
+          "envelope"
+        ],
+        "type": "object"
+      },
+      "BulletinListRequest": {
+        "description": "Scope within the authenticated account; an app id alone grants no access.",
+        "properties": {
+          "board_id": {
+            "type": "string"
+          },
+          "cursor": {
+            "description": "Opaque continuation bound to account, app, subject and scope.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "epoch": {
+            "type": "string"
+          },
+          "limit": {
+            "description": "Inclusive range 1..=MAX_BULLETIN_PAGE_ITEMS.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "board_id",
+          "epoch",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "BulletinListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BulletinItem"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "May be present even on an empty page; listing is not a membership snapshot.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "BulletinPutRequest": {
+        "description": "Paid publication or renewal of the caller's allocated slot.",
+        "properties": {
+          "board_id": {
+            "type": "string"
+          },
+          "envelope": {
+            "description": "Base64 of the existing versioned recipient-encrypted envelope (32 KiB cap encoded).",
+            "type": "string"
+          },
+          "epoch": {
+            "type": "string"
+          },
+          "expected_revision": {
+            "description": "Compare-and-swap fence; \"0\" means an allocated, never-used slot.",
+            "type": "string"
+          },
+          "expires_at_ms": {
+            "description": "Signed absolute expiry, also the request deadline; capped by authority.",
+            "type": "string"
+          },
+          "slot": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "board_id",
+          "epoch",
+          "slot",
+          "expected_revision",
+          "expires_at_ms",
+          "envelope"
+        ],
+        "type": "object"
+      },
+      "BulletinPutResponse": {
+        "properties": {
+          "item_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "item_id"
+        ],
+        "type": "object"
+      },
       "CliRegisterRequest": {
         "description": "Request body for `POST /api/auth/cli/register`.",
         "properties": {
@@ -1851,6 +2078,502 @@
           }
         ],
         "summary": "Apply cleared developer earnings as a billing credit on this account's ExeMem subscription"
+      }
+    },
+    "/bulletin/v1/delete": {
+      "post": {
+        "description": "Contract only; no handler is deployed by this contract change. ExeMem account authentication binds board permissions to account/app/subject. Client envelopes use existing SDK signing/encryption.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulletinDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulletinDeleteResponse"
+                }
+              }
+            },
+            "description": "Delete"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "unauthorized credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Current board/slot authority required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "not_found: inaccessible or unallocated slot"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "conflict: reread the current revision"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "expired request or authority"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "too_large: encoded envelope or response limit exceeded"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "quota or rate_limited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "retry: reconcile an unknown write outcome before retrying"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete",
+        "x-exemem-status": "contract-only"
+      }
+    },
+    "/bulletin/v1/get": {
+      "post": {
+        "description": "Contract only; no handler is deployed by this contract change. ExeMem account authentication binds board permissions to account/app/subject. Client envelopes use existing SDK signing/encryption.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulletinGetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulletinGetResponse"
+                }
+              }
+            },
+            "description": "Read"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "unauthorized credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Current board/slot authority required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "not_found: inaccessible or unallocated slot"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "conflict: reread the current revision"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "expired request or authority"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "too_large: encoded envelope or response limit exceeded"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "quota or rate_limited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "retry: reconcile an unknown write outcome before retrying"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read",
+        "x-exemem-status": "contract-only"
+      }
+    },
+    "/bulletin/v1/list": {
+      "post": {
+        "description": "Contract only; no handler is deployed by this contract change. ExeMem account authentication binds board permissions to account/app/subject. Client envelopes use existing SDK signing/encryption.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulletinListRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulletinListResponse"
+                }
+              }
+            },
+            "description": "List"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "unauthorized credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Current board/slot authority required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "not_found: inaccessible or unallocated slot"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "conflict: reread the current revision"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "expired request or authority"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "too_large: encoded envelope or response limit exceeded"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "quota or rate_limited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "retry: reconcile an unknown write outcome before retrying"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List",
+        "x-exemem-status": "contract-only"
+      }
+    },
+    "/bulletin/v1/put": {
+      "post": {
+        "description": "Contract only; no handler is deployed by this contract change. ExeMem account authentication binds board permissions to account/app/subject. Client envelopes use existing SDK signing/encryption.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulletinPutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulletinPutResponse"
+                }
+              }
+            },
+            "description": "Post (paid)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "unauthorized credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Board/slot authority required; unpaid accounts: PAID_ACCOUNT_REQUIRED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "not_found: inaccessible or unallocated slot"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "conflict: reread the current revision"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "expired request or authority"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "too_large: encoded envelope or response limit exceeded"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "quota or rate_limited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "retry: reconcile an unknown write outcome before retrying"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Post (paid)",
+        "x-exemem-status": "contract-only"
       }
     },
     "/v1/apps": {

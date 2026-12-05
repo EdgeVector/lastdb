@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde_json::{json, Value};
 
-use crate::{auth, node_release, openapi_paths, registry};
+use crate::{auth, bulletin, node_release, openapi_paths, registry};
 
 /// Marker in `info.description` identifying crate-generated Exemem cloud snapshots.
 pub const GENERATED_MARK: &str = "Generated from the exemem_cloud_api crate";
@@ -27,6 +27,14 @@ struct ExememCloudContract {
     dev_bill_credit_req: auth::DeveloperBillCreditRequest,
     dev_bill_credit_res: auth::DeveloperBillCreditResponse,
     cloud_api_error: auth::CloudApiError,
+    bulletin_put_req: bulletin::BulletinPutRequest,
+    bulletin_put_res: bulletin::BulletinPutResponse,
+    bulletin_get_req: bulletin::BulletinGetRequest,
+    bulletin_get_res: bulletin::BulletinGetResponse,
+    bulletin_list_req: bulletin::BulletinListRequest,
+    bulletin_list_res: bulletin::BulletinListResponse,
+    bulletin_delete_req: bulletin::BulletinDeleteRequest,
+    bulletin_delete_res: bulletin::BulletinDeleteResponse,
     index_sig: registry::IndexSignatureEnvelope,
     publish_app_req: registry::PublishAppRequest,
     publish_app_res: registry::PublishAppResponse,

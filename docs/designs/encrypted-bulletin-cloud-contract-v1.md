@@ -1,8 +1,9 @@
 # Encrypted bulletin-board cloud API — proposal
 
-Status: review proposal, not a deployed endpoint or canonical Rust wire contract.
-This defines the small API to agree before implementation. Reuse ExeMem identity
-and recipient-encryption primitives; add shared wire types when implementing it.
+Status: contract defined; service implementation and deployment remain pending.
+Canonical wire types live in `contracts/exemem_cloud_api/src/bulletin.rs`, alongside
+the other cloud contracts, with the existing OpenAPI snapshot and compatibility gate.
+Reuse ExeMem identity and recipient-encryption primitives.
 
 The board carries encrypted discovery announcements for multiple apps. Normal
 LastDB mutation hints travel directly between peers; R2 stores logs/catch-up/restore
@@ -14,12 +15,20 @@ All calls use HTTPS and ExeMem authentication. Board permissions bind the accoun
 board, epoch, authenticated app and subject; an unsigned app ID grants no access.
 Owner policy can explicitly share a board across apps.
 
+Posting or renewing a card (`put`) requires a currently paid ExeMem account.
+The server checks billing on every Put and returns HTTP 403 with the existing
+`PAID_ACCOUNT_REQUIRED` code if unpaid. Authentication alone does not permit posting.
+Payload Get/List use current read permissions; payment is not an additional read
+requirement. Owners can Get their own revision metadata without board-read authority
+and delete their own slots after payment ends. Existing cards retain their
+original expiry and remain subject to current read permissions.
+
 | POST route | Request fields | Response |
 | --- | --- | --- |
 | `/bulletin/v1/put` | `board_id`, `epoch`, `slot`, `expected_revision`, `expires_at_ms`, `envelope` | `revision`, `item_id` |
 | `/bulletin/v1/get` | `board_id`, `epoch`, `slot`, `include_item` | Slot metadata and optionally its current encrypted item |
 | `/bulletin/v1/list` | `board_id`, `epoch`, `cursor`, `limit` | `items`, `next_cursor` |
-| `/bulletin/v1/delete` | `board_id`, `epoch`, `slot`, `expected_revision` | Resulting revision and deletion marker |
+| `/bulletin/v1/delete` | `board_id`, `epoch`, `slot`, `expected_revision`, `expires_at_ms` | Resulting revision and deletion marker |
 
 The account and writer identities come from authentication. The service checks
 that the requested board and slot are authorized. Times and revisions use decimal
@@ -29,8 +38,8 @@ recipient-encrypted bytes; the service does not interpret the app payload.
 ## Publish and read rules
 
 - A writer replaces its own allocated slot only at the expected revision.
-  The authenticated request binds the operation, scope, body, precondition and
-  absolute deadline. An exact completed retry acknowledges the existing result;
+  The authenticated HTTPS request binds the operation, scope, body, precondition and
+  absolute deadline (`expires_at_ms` for Put and Delete). An exact completed retry acknowledges the existing result;
   it does not recreate expired payloads or overwrite a newer revision.
 - Readers obtain currently authorized, unexpired items. Metadata-only Get lets
   a writer recover its own revision without whole-board read permission.
@@ -59,15 +68,16 @@ Expiry or deletion must not permit an older still-valid write to recreate a card
 ## Errors and retries
 
 Use stable codes: `invalid`, `unauthorized`, `expired`, `not_found`, `conflict`,
-`too_large`, `quota`, `rate_limited`, `retry`. A conflict returns no success;
+`too_large`, `quota`, `rate_limited`, `retry`, plus `PAID_ACCOUNT_REQUIRED` for unpaid
+posts. Errors use the existing `CloudApiError` envelope. A conflict returns no success;
 read current metadata before choosing a new revision. A timeout means the write
 outcome may be unknown: reconcile the same operation or read its slot metadata.
 Never infer an unused slot from missing TTL payload bytes.
 
 ## Implementation boundary
 
-Implement a small ExeMem handler and DynamoDB adapter, reuse existing crypto in
-the client, and encode the agreed request/response shapes in shared contracts.
+Implement a small ExeMem handler and DynamoDB adapter using these shared types,
+and reuse existing crypto in the client.
 No new crypto implementation, protocol framework or runtime activation is part
 of this proposal. Qualify real service authorization, isolation, conditional
 updates, TTL and retry behavior before using it for production discovery.
