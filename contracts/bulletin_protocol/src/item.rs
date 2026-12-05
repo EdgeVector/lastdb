@@ -196,7 +196,7 @@ impl Item {
     pub fn ttl_seconds(&self) -> Result<U64, ContractError> {
         self.header.check()?;
         let ms = self.header.expires_at_ms.get();
-        Ok(U64::from(ms / 1000 + u64::from(ms % 1000 != 0)))
+        Ok(U64::from(ms / 1000 + u64::from(!ms.is_multiple_of(1000))))
     }
 }
 
