@@ -7,6 +7,12 @@ authorization and payments. **B2 remains the store for file blobs.** The protoco
 details below are proposed for review. Merging this draft changes no running
 service and does not approve implementation or a primary upgrade.
 
+Step 1 now has a [versioned protocol contract draft](gossip-protocol-v1.md) and
+shared `contracts/gossip_protocol` types. It makes upload ownership, lossless
+counters and state transitions concrete. Uploads to R2 and B2 use service-controlled
+multipart part URLs. Active readers may fetch encrypted proposal verification
+envelopes; only the publisher decrypts and settles proposals.
+
 ## 1. The contract
 
 The normal path is **save locally → upload log file to R2 → publish its commit
@@ -75,10 +81,11 @@ file never gets a second admission statement. New storage attempts preserve
 the original signed entries and file bytes; they do not reuse a sequence for
 a new mutation.
 
-Only ExeMem can create a committed manifest. Node upload credentials permit one
-exact log object, never the commit prefix, snapshot selector or accounting
-records. Sign and require `If-None-Match: *` on R2 creation; a plain PUT is not
-an immutable upload. R2 conditional creation prevents overwriting that object.
+Only ExeMem can create a committed manifest. Node upload credentials permit
+exact parts of one registered upload, never whole-object completion, the commit
+prefix, snapshot selector or accounting records. ExeMem requires
+`If-None-Match: *` on R2 multipart completion itself, so the exact attempt cannot
+overwrite an existing object. It reconciles the same upload id after reply loss.
 Competing signed histories with different hashes are retained as distinct
 evidence; first-write-wins at an object key does not choose a canonical mutation
 branch.
@@ -97,9 +104,10 @@ per published mutation before choosing the production batching interval.
    backlog in one local transaction. Local reads see the local write as today.
    Its status is saved locally until cloud publication succeeds.
 2. **Prepare.** Close an exact log file. ExeMem authenticates its author, checks
-   ownership or the current grant, payment and allocated capacity, and returns
-   a presigned R2 PUT bound to key, length, digest and required headers. A member
-   URL expires no later than its applicable grant. Only the original author
+   ownership or the current grant, payment and allocated capacity, then persists
+   one service-owned multipart upload and returns exact part PUT URLs bound to
+   its key, layout, lengths and checksums. A member URL expires no later than
+   its applicable grant. Only the original author
    publishes its unpublished stream; peers cache already published files.
 3. **Upload.** The node sends the file directly to R2. Required encrypted file
    blobs upload directly to B2 and obtain verified storage receipts. Log upload
@@ -560,7 +568,7 @@ throttle; a 250 ms file flush is not a subsecond publication guarantee.
 Expiry of a token or allocation stops new authorization; it neither erases
 committed data nor refunds ambiguous uploads. Return unused capacity only
 after all signed upload URLs have expired and object/slot state is reconciled.
-For B2, bind one multipart upload id and exact part layout durably to its slot
+For R2 and B2, bind one multipart upload id and exact part layout durably to its slot
 before returning part URLs. Clients receive only those exact part URLs; they
 cannot initiate or complete another upload or replace a whole object. ExeMem
 alone completes it and records the exact resulting version. Reconcile ambiguous

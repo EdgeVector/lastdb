@@ -156,7 +156,7 @@ jobs:
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
           cargo clippy --locked -p schema_service_core -p app_identity_crypto -p mutation_log
-          -p disk_format -p exemem_cloud_api -p lastdb_api -p relay_protocol --lib
+          -p disk_format -p exemem_cloud_api -p gossip_protocol -p lastdb_api -p relay_protocol --lib
           -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (canonical contracts with optional features)
         run: |

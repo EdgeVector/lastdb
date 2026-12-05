@@ -26,6 +26,8 @@ members = [
     "contracts/disk_format",
     # Non-relay Exemem Cloud HTTP API contracts: auth/payments/dev-keys, app registry, signed index/rank, and node release lists. No I/O.
     "contracts/exemem_cloud_api",
+    # Dormant R2 log-file publication and peer gossip contract. No runtime activation or I/O.
+    "contracts/gossip_protocol",
     # The LastDB Unix-socket API contract: versions, capabilities, extensions, limits, and DTOs. No I/O.
     "contracts/lastdb_api",
     # The relay protocol: the one definition of every relay route, request, answer and error. No I/O.
@@ -69,6 +71,7 @@ default-members = [
     "cloud_backup_protocol",
     "contracts/disk_format",
     "contracts/exemem_cloud_api",
+    "contracts/gossip_protocol",
     "contracts/lastdb_api",
     "contracts/relay_protocol",
     "contracts/mutation_log",
