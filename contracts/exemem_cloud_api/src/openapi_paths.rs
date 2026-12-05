@@ -96,7 +96,7 @@ fn add_bulletin_paths(map: &mut Map<String, Value>) {
         map.insert(path.to_owned(), json!({
             "post": {
                 "summary": summary,
-                "description": "Contract only; no handler is deployed by this contract change. Uses existing ExeMem authentication and signing, with account/app/subject-bound board permissions.",
+                "description": "Contract only; no handler is deployed by this contract change. ExeMem account authentication binds board permissions to account/app/subject. Client envelopes use existing SDK signing/encryption.",
                 "x-exemem-status": "contract-only",
                 "security": [{ "bearerAuth": [] }],
                 "requestBody": { "required": true, "content": json_content(&request) },

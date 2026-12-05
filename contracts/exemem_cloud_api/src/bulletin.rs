@@ -3,8 +3,9 @@
 //! Every Put (including renewal) requires a currently paid ExeMem account and
 //! current board/slot authority. The server checks billing; no client claim is
 //! accepted. Refuse unpaid Put with HTTP 403 and
-//! [`crate::auth::PAID_ACCOUNT_REQUIRED_CODE`]. Get/List require current read
-//! authority; Delete requires slot ownership, allowing cleanup after payment ends.
+//! [`crate::auth::PAID_ACCOUNT_REQUIRED_CODE`]. Payload Get/List require current
+//! read authority; slot owners can Get metadata without board-read authority.
+//! Delete requires slot ownership, allowing cleanup after payment ends.
 //! Account, app and writer identities come from authenticated service context.
 //! Revisions, epochs and Unix-millisecond times are canonical decimal JSON strings.
 //! Reuse ExeMem signing/encryption; these DTOs do not define a new crypto format.
@@ -114,7 +115,7 @@ pub struct BulletinDeleteRequest {
     pub scope: BulletinScope,
     pub slot: String,
     pub expected_revision: String,
-    /// Signed absolute request deadline; expired requests must not change the fence.
+    /// Authenticated absolute request deadline; expired requests cannot change the fence.
     pub expires_at_ms: String,
 }
 

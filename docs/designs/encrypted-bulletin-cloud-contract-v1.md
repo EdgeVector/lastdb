@@ -18,8 +18,9 @@ Owner policy can explicitly share a board across apps.
 Posting or renewing a card (`put`) requires a currently paid ExeMem account.
 The server checks billing on every Put and returns HTTP 403 with the existing
 `PAID_ACCOUNT_REQUIRED` code if unpaid. Authentication alone does not permit posting.
-Get/List use current read permissions; payment is not an additional read requirement.
-Owners can delete their own slots after payment ends. Existing cards retain their
+Payload Get/List use current read permissions; payment is not an additional read
+requirement. Owners can Get their own revision metadata without board-read authority
+and delete their own slots after payment ends. Existing cards retain their
 original expiry and remain subject to current read permissions.
 
 | POST route | Request fields | Response |
@@ -37,7 +38,7 @@ recipient-encrypted bytes; the service does not interpret the app payload.
 ## Publish and read rules
 
 - A writer replaces its own allocated slot only at the expected revision.
-  The authenticated request binds the operation, scope, body, precondition and
+  The authenticated HTTPS request binds the operation, scope, body, precondition and
   absolute deadline (`expires_at_ms` for Put and Delete). An exact completed retry acknowledges the existing result;
   it does not recreate expired payloads or overwrite a newer revision.
 - Readers obtain currently authorized, unexpired items. Metadata-only Get lets
