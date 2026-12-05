@@ -39,8 +39,8 @@ recipient-encrypted bytes; the service does not interpret the app payload.
 - Start with at most 32 KiB per encoded announcement, a two-minute maximum
   lifetime, and 16 items per page plus a 256 KiB complete-response cap. Enforce
   finite account/board/slot allocations and request-rate limits.
-- Encryption/signing happen in the SDK. Recipient-key bindings must be authenticated;
-  encryption does not replace board authorization. ExeMem sees routing metadata.
+- SDK encryption/signing binds scope, writer, slot, revision and expiry into the envelope.
+  Authenticate recipient keys and cap expiry by current writer authority; encryption grants no service access. Routing metadata remains visible.
 
 ## DynamoDB and expiry
 
