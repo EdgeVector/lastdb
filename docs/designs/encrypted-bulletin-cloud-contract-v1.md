@@ -4,6 +4,9 @@ Status: contract defined; service implementation and deployment remain pending.
 Canonical wire types live in `contracts/exemem_cloud_api/src/bulletin.rs`, alongside
 the other cloud contracts, with the existing OpenAPI snapshot and compatibility gate.
 Reuse ExeMem identity and recipient-encryption primitives.
+Proposed replacement (2026-12-05): the [encrypted dynamic mailbox](encrypted-mailbox.md)
+drops boards and epochs: each receiver reads only its own daily mailbox,
+`SHA-256(public key ‖ UTC date)`, for invitations and gossip contact cards.
 
 The board carries encrypted discovery announcements for multiple apps. Normal
 LastDB mutation hints travel directly between peers; R2 stores logs/catch-up/restore
