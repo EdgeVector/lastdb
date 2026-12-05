@@ -72,10 +72,10 @@
 <line x1="205" y1="452" x2="389" y2="452" stroke="#000"/>
 <polygon points="395,452 387,448 387,456" fill="#000"/>
 <rect x="203" y="450" width="4" height="4" fill="#000"/>
-<rect x="146.0" y="436" width="307.9" height="14" fill="#fff"/>
-<text x="300.0" y="446" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">6  read mailbox(Bob, today), (Bob, yesterday)</text>
-<rect x="193.3" y="462" width="213.4" height="13" fill="#fff"/>
-<text x="300.0" y="471" font-size="10" fill="#666" text-anchor="middle" font-weight="normal">on start, on app focus, every 60 s</text>
+<rect x="122.5" y="436" width="354.9" height="14" fill="#fff"/>
+<text x="300.0" y="446" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">6  signed read mailbox(Bob, today), (Bob, yesterday)</text>
+<rect x="129.2" y="462" width="341.5" height="13" fill="#fff"/>
+<text x="300.0" y="471" font-size="10" fill="#666" text-anchor="middle" font-weight="normal">signed by Bob node key; on start, app focus, every 60 s</text>
 <line x1="395" y1="500" x2="211" y2="500" stroke="#000" stroke-dasharray="5 4"/>
 <polygon points="205,500 213,496 213,504" fill="#000"/>
 <rect x="393" y="498" width="4" height="4" fill="#000"/>

@@ -5,8 +5,9 @@ Date: 2026-12-05. Status: **review draft; not implemented**.
 Every LastDB node has a mailbox on ExeMem whose address **changes every
 day**: the hash of a public key and the UTC date. A
 sender seals an item to the receiver's public key and puts it at that address.
-The receiver reads **only its own address**, with one keyed read. Nothing ever
-lists other mailboxes or all messages, and ExeMem stores only hashes and
+The receiver reads **only its own address**, with one keyed read, and signs
+every read with its node key so ExeMem can check that it is the owner. Nothing
+ever lists other mailboxes or all messages, and ExeMem stores only hashes and
 ciphertext.
 
 The mailbox has two uses:
@@ -75,11 +76,13 @@ mailbox(key, day) = SHA-256("lastdb-mailbox-v1" ‖ 0x00 ‖ ed25519_public_key 
   24 hours ahead. An item therefore never lives past the day after it was put.
 - A **receiver** reads `mailbox(own key, today)` and `mailbox(own key, yesterday)`.
   Within 10 minutes of a UTC midnight it also reads tomorrow's, to absorb clock skew.
-- ExeMem cannot tell whose mailbox it is unless it already knows that public
-  key, and it cannot link one day's mailbox to the next from the values.
-- Anyone who knows the public key can compute the address (a sender must). They
-  can see that items exist but cannot open them. ExeMem can still link days by
-  the authenticated account that reads them. The date hides the key, not the reader.
+- From a stored value alone ExeMem cannot tell whose mailbox it is, or link one
+  day's mailbox to the next.
+- Anyone who knows the public key can compute the address (a sender must) and
+  put to it with a paid account. Only the owner can read it: every read is
+  signed by the node key (section 4).
+- The owner's signed reads tell ExeMem which public key owns each day's
+  mailbox. The date hides the mailbox from other people, not from ExeMem.
 
 ## 3. The item
 
@@ -110,7 +113,7 @@ that lists mailboxes, scans the store or reads more than one address.
 | POST route | Request | Response | Who may call |
 | --- | --- | --- | --- |
 | `/mailbox/v1/put` | `mailbox`, `slot`, `expected_revision`, `expires_at_ms`, `envelope` | `revision`, `item_id` | An authenticated account that is **currently paid**. |
-| `/mailbox/v1/read` | `mailbox`, `cursor`, `limit` | `items`, `next_cursor` | Any authenticated account. |
+| `/mailbox/v1/read` | `read_request` (below), `signature` | `items`, `next_cursor` | Any authenticated account (paid or not) holding the **node key of that mailbox**, proved by `signature`. |
 | `/mailbox/v1/delete` | `mailbox`, `slot`, `expected_revision`, `expires_at_ms` | `revision`, `deleted` | The sender of that item only. |
 
 - ExeMem sets `from` (the sender's account) from authentication. An item key is
@@ -118,6 +121,31 @@ that lists mailboxes, scans the store or reads more than one address.
   replaces itself at the expected revision. An invitation uses a fresh random slot.
 - `read` returns the live items of one mailbox, a page at a time. In a normal
   mailbox there are only a few, so one call returns all of them.
+
+### Signed reads
+
+Every read proves that the caller owns the mailbox:
+
+```
+read_request = { version: 1, node_public_key, day, cursor, limit, issued_at_ms }
+signature    = Ed25519(node private key,
+                       "lastdb-mailbox-read-v1" ‖ 0x00 ‖ JCS(read_request))
+```
+
+ExeMem serves the read only if all of these hold, and otherwise answers
+`unauthorized` without saying whether the mailbox has items:
+
+1. The signature verifies against `node_public_key`.
+2. `issued_at_ms` is within 5 minutes of ExeMem's clock.
+3. `day` is yesterday, today or tomorrow by ExeMem's UTC clock.
+4. ExeMem computes `mailbox(node_public_key, day)` itself and reads that
+   address. The caller never names a mailbox value, so it cannot read anyone
+   else's.
+
+A copied request is useful only for 5 minutes, only over TLS, and only returns
+sealed items that the same node can already read. No nonce store is needed.
+The node key is the one in the node's People contact; ExeMem needs no
+registration and keeps no table of keys.
 - Receivers never delete. Items expire. A receiver keeps the ids of handled
   items locally until they expire, so it never handles one twice.
 - Errors: `invalid`, `unauthorized`, `expired`, `conflict`, `too_large`,
@@ -280,8 +308,8 @@ transport stage, not here.
 
 | Party | Learns | Cannot |
 | --- | --- | --- |
-| ExeMem | Hashed mailbox values, sizes, times, which account put and which account read each mailbox. | Open items, learn whose mailbox a hash is without the key, forge an item a receiver accepts, grant access. |
-| Someone who knows Bob's public key | That items exist in Bob's mailbox today. | Open them, or put items without a paid account. |
+| ExeMem | Hashed mailbox values, sizes, times, which account put to each mailbox, and, from signed reads, which node public key owns each mailbox. | Open items, serve a mailbox to anyone but its owner, forge an item a receiver accepts, grant access. |
+| Someone who knows Bob's public key | Nothing about Bob's mailbox: reads need Bob's node key. | Read or open items, or put items without a paid account. |
 | A former member | Cards that members sent it before its grant ended, until they expire (at most 24 hours). | Receive new cards or any data: every sender checks current grants first. |
 | A relay | Peer ids, IP addresses, timing and byte counts. | Read or change a session. |
 
@@ -342,7 +370,7 @@ held connection, not faster polling.
 | Where | Change |
 | --- | --- |
 | `contracts/exemem_cloud_api` | Replace `bulletin.rs` with `mailbox.rs`: the three routes above, 24-hour maximum expiry, no board id or epoch. Regenerate the OpenAPI snapshot. |
-| new `contracts/encrypted_mailbox` | Address derivation, the item envelope, item body types, signing domains and checks. Pure Rust, no I/O. |
+| new `contracts/encrypted_mailbox` | Address derivation, the item envelope, item body types, the signed read request, signing domains and checks. Pure Rust, no I/O. |
 | `contracts/gossip_protocol` | Remove `RegisterContact`, `DiscoverContacts`, `ContactsDiscovered`, `ContactLease`, `RegisteredContact` and `DiscoveryPage`. `ContactBody` moves to the mailbox crate as the `contact_card` body, with its scope moved to the header. |
 
 ## 14. Delivery stages
@@ -353,7 +381,7 @@ synthetic data. Tests stay retired. LastDB builds run in CI only.
 | Stage | Work | Proof |
 | --- | --- | --- |
 | 1. Contracts | Section 13. | CI compile, OpenAPI snapshot gate, review. |
-| 2. Service | ExeMem handler and table; payment check; fences; read-time expiry; caps and rate limits. Add the handler and table to `config/unified-failure-review.toml`. | DEV: put, replace, read, delete; unpaid put refused; another account's delete refused; expired item hidden; stale revision refused; items found across a UTC midnight. |
+| 2. Service | ExeMem handler and table; payment check; signed-read check; fences; read-time expiry; caps and rate limits. Add the handler and table to `config/unified-failure-review.toml`. | DEV: put, replace, read, delete; unpaid put refused; another account's delete refused; read with a wrong key, a stale time or an out-of-range day refused; expired item hidden; stale revision refused; items found across a UTC midnight. |
 | 3. Client | `lastdb_node::mailbox`: address and key derivation, seal and open, put, read, check schedule, handled-item memory. | DEV: two synthetic nodes exchange items in both directions. |
 | 4. Invitations | People and VectorPlace: **Copy my contact**, **Invite**, Accept / Ignore, daily repost, cancel. | DEV: an unpaid receiver accepts an invitation from a paid publisher; receiver offline for two days, then online; unknown sender shown by fingerprint; cancel stops reposts; usable canvas after accept. |
 | 5. Discovery | Contact cards sent to members' node mailboxes after the grant check; first peer from the invitation; card exchange between peers; rejoin. | Part of the gossip implementation proof. |
@@ -368,5 +396,6 @@ All settled on 2026-12-05:
 | `decision-2026-12-05-contact-first-invitations` | Invitations go to a known contact; no link-to-anyone flow. |
 | `decision-2026-12-05-mailboxes-belong-to-nodes` | Only nodes have mailboxes. |
 | `decision-2026-12-05-mailbox-replaces-message-relay` | This design replaces `design-exemem-encrypted-message-relay-20261204`. Do not build that relay. |
+| `decision-2026-12-05-mailbox-reads-signed-by-node-key` | Every read is signed by the receiver's node key; ExeMem serves a mailbox only to its owner. |
 
 No open decisions remain. Implementation is not approved by this document.
