@@ -664,6 +664,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "encrypted_mailbox"
+version = "0.1.0"
+dependencies = [
+ "app_identity_crypto",
+ "base64",
+ "mutation_log",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

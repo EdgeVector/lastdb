@@ -71,6 +71,7 @@ pub(super) fn paths() -> Value {
     let mut map = Map::new();
     add_auth_paths(&mut map);
     add_bulletin_paths(&mut map);
+    super::openapi_mailbox::add_mailbox_paths(&mut map);
     add_registry_paths(&mut map);
     add_signed_index_paths(&mut map);
     Value::Object(map)
