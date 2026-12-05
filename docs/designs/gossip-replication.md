@@ -13,6 +13,13 @@ counters and state transitions concrete. Uploads to R2 and B2 use service-contro
 multipart part URLs. Active readers may fetch encrypted proposal verification
 envelopes; only the publisher decrypts and settles proposals.
 
+**Discovery decision, 2026-12-04:** use a small encrypted DynamoDB bulletin
+board with TTL for registration, discovery and renewal. This replaces the
+earlier R2 contact registry and full DynamoDB-retirement goal. Mutation-log
+announcements still travel over peer connections; R2 holds logs and recovery
+data, and B2 holds file blobs. The board is reusable across apps through scoped
+authorization. This backend choice does not activate a running implementation.
+
 ## 1. The contract
 
 The normal path is **save locally → upload log file to R2 → publish its commit
@@ -30,13 +37,16 @@ the recipient's current database read access.
 | --- | --- |
 | LastDB node | Local durable writes, original signed entries, file batching, peer connections, verification and record semantics, snapshots and retention decisions. |
 | ExeMem | Paid storage eligibility, peer discovery, scoped object URLs, metadata-only publication admission, quota and exact LastDB-authorized cleanup. It decrypts no record or proposal. |
-| R2 | Mutation-log files, signed commit manifests, snapshot store packs, recovery metadata, expiring discovery contacts, and proposed cloud control records. |
+| DynamoDB | Small encrypted discovery cards and bounded discovery-related state. TTL supplies eventual cleanup; the service enforces current access and contact expiry. |
+| R2 | Mutation-log files, signed commit manifests, snapshot store packs, recovery metadata, and proposed cloud control records. |
 | B2 | Every file-blob payload, regardless of size. R2 stores logical references and storage receipts for these bytes. |
 
-The target log path has **no DynamoDB mutation envelopes, log index, heads,
-nonce-per-poll writes, publication records or discovery contacts**. There is no
-new database-wide mutable head for every file. R2 objects are the durable log
-inventory; gossip supplies the usual lookup hints.
+The target mutation path has **no DynamoDB mutation envelopes, log index,
+heads, per-mutation authentication writes or publication records**. DynamoDB
+registration, lookup, renewal and their authentication work belong to discovery.
+There is no new database-wide mutable head for every file. R2 objects are the
+durable log inventory; gossip supplies the usual lookup hints. Healthy peer
+connections carry normal announcements without a board request per mutation.
 
 The cost changes, rather than disappears: each file still needs object writes,
 publication verification and possibly Lambda calls. Batching controls that
@@ -230,20 +240,39 @@ This file model needs no separate remote provisional-record view.
 
 ## 5. Peer discovery, gossip and fetching
 
-ExeMem stores signed expiring contact objects in R2 under a database-scoped
-prefix. A contact binds node key, device id, addresses, protocol versions,
-session id and expiry. ExeMem checks owner identity or a current read grant
-before registration and discovery, including the normal `any read` rule.
-Lambda-local memory may cache contacts but is not the shared registry.
+ExeMem stores small signed, encrypted discovery cards in DynamoDB. A board is
+scoped by account, board id and epoch; a card is keyed by its publisher/device
+and slot. Authorization ties a LastDB board to its database. Other apps may use
+separate boards, or an explicitly owner-authorized shared board. A contact binds
+node key, device id, addresses, protocol versions, session id and expiry. Client
+encryption protects contact contents while routing metadata remains visible to
+the service. The generic envelope and adapter require later protocol integration;
+the current signed contact type alone does not provide encrypted storage.
+
+ExeMem checks owner identity or a current read grant before registration and
+discovery, including the normal `any read` rule. It enforces publisher ownership,
+conditional revisions, bounded cards/board membership and paginated queries by
+board key. Lambda-local memory may cache contacts but is not the shared registry.
 
 Start with a 120-second lifetime, renewal every 60 seconds with jitter, 16
 contacts per discovery response and six active peers per database. Cache signed
 contacts and exchange them with peers. Periodic discovery refresh and random
 peer rotation repair disconnected cliques. Registry loss causes re-registration;
 cached groups can continue, while an isolated new join may have to wait.
-Ignore expired contacts on reads and delete them through bounded service-control
-cleanup. Limit active contacts per database; reject overflow rather than silently
-truncating a promised inventory. Contact expiry never authorizes log/blob deletion.
+Reject expired access and omit expired contacts at response time. DynamoDB TTL
+uses a numeric Unix-epoch timestamp in seconds and performs eventual cleanup,
+typically within a few days; it is not an access-control timer. Preserve the
+signed contact's precise expiry and current-grant checks independently. A page
+filtered to zero live contacts may still have a continuation key; follow it.
+[DynamoDB TTL behavior](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html).
+
+TTL cleanup also removes a card's stored revision. Bind absolute signed expiry
+and fresh writer/session generations, with conditional updates and rejection
+state sufficient to prevent an older still-valid card from reappearing after
+cleanup. Late expired cards remain unreadable even if an earlier write commits
+late. Limit active contacts per database; reject overflow rather than silently
+truncating a promised inventory. Contact expiry or deletion never authorizes
+R2 log/snapshot or B2 blob deletion.
 
 Use a maintained authenticated P2P transport, initially libp2p QUIC plus NAT
 traversal and bounded encrypted circuit forwarding. Bind the LastDB node key
@@ -438,7 +467,13 @@ refuse new authoring before acknowledgment. Reserve bytes for progress/cleanup
 and check a write's exact size before admission. Cache eviction may free
 published copies; never silently delete the only unpublished copy to meet a cap.
 
-## 8. Payments and the DynamoDB-free target
+## 8. Payments and mutation storage control
+
+DynamoDB remains the discovery-board backend. The R2 authorities below govern
+mutation storage and recovery; they do not move discovery contacts into R2.
+Discovery cost depends on membership, registration/renewal and lookup cadence,
+rather than every mutation. Keep live peer sessions and avoid board polling in
+the normal mutation-announcement path; no numerical cost claim is made here.
 
 R2 strong conditional writes provide durable control records; Lambdas remain
 stateless request handlers. A read/check/write across different keys is not a
@@ -554,11 +589,12 @@ Bound active generations, contact/proof inventories and fork evidence by explici
 plan metadata budgets, counted in storage usage. Retain minimal conflicting
 envelopes/proofs per frozen stream; refuse further intake before exceeding the
 budget rather than deleting known unresolved evidence or truncating membership.
-Control records and expired contacts require bounded reconciliation/cleanup;
-individual record size caps alone do not bound total cloud storage.
+R2 control records require bounded reconciliation/cleanup. DynamoDB discovery
+needs bounded admission and TTL cleanup, with immediate service-side expiry
+filtering. Individual record size caps alone do not bound total cloud storage.
 
-R2 limits writes to one object name to one per second. Distinct slots, contact
-records and file manifests have distinct keys. Account allocations are
+R2 limits writes to one object name to one per second. Distinct upload slots
+and file manifests have distinct keys. Account allocations are
 coalesced; repeated references reuse an existing hold; snapshots update rarely.
 CAS contention/throttling retains the backlog and delays publication. Do not
 claim independent writers can bypass this limit by each choosing a timer.
@@ -578,12 +614,14 @@ Qualify the one-part/small-file variant and provider integrity checks in CI
 before enabling it. Reservations bound authorized storage capacity, not every
 possible request charge from replaying an otherwise valid part URL.
 
-Existing ExeMem account/B2 billing tables can remain during a staged rollout,
-but that stage is **not full DynamoDB retirement**. The final target migrates
-these authorities and their active reservations/holds to the R2 CAS model
-before removing them. No automatic primary data conversion or payment-system
-cutover is authorized by this draft. No additional always-running coordinator
-is needed for the target; it does require this explicit control-state work.
+Existing ExeMem account/B2 billing tables can remain during a staged rollout.
+The proposed mutation-storage target migrates those authorities and their active
+reservations/holds to the R2 CAS model before removing the corresponding old
+paths. The DynamoDB discovery board remains intentional; complete DynamoDB
+retirement is no longer the goal. No automatic primary data conversion or
+payment-system cutover is authorized by this draft. No additional always-running
+coordinator is needed for the target; it does require this explicit control-state
+work.
 
 ## 9. Failure behavior and implementation
 

@@ -5,6 +5,13 @@ after an archive commit. It uses Node built-ins and synthetic data on an isolate
 GitHub Actions runner. It does not activate LastDB's gossip contracts or change
 the daemon, ExeMem, a primary home, B2, or a deployed cloud service.
 
+**Production decision, 2026-12-04:** Tom chose DynamoDB with TTL for the small
+encrypted discovery board. Peer connections carry normal mutation-log hints;
+R2 keeps logs/catch-up/restore, and B2 keeps file blobs. The prototype below
+remains a filesystem-backed flow demonstration. Its DynamoDB-free operation
+does not establish the selected production backend. TTL cleanup is eventual;
+the service must enforce contact expiry and current access immediately.
+
 ## Run and evidence
 
 The CI command, from the repository root, is:
@@ -91,9 +98,11 @@ Production work still needs:
 - Grant and encryption-key bootstrap, rotation and expiry policy. Contacts grant
   no database access. Verify current grants before each disclosure and bind
   peer identity to the actual encrypted transport session.
-- Capped, paginated board discovery with explicit continuation and expiry, and
-  abuse/rate controls. No global full-pool polling or DynamoDB message index is
-  required by this model.
+- A scoped DynamoDB board with conditional updates, bounded membership/cards,
+  paginated queries and TTL cleanup. Filter expired contacts and recheck current
+  access before responding. Preserve continuation on empty filtered pages, and
+  prevent stale-card resurrection when TTL removes a revision. Keep registration,
+  renewal and lookup separate from normal peer mutation announcements.
 - A NAT and reachability strategy, including endpoint validation and a bounded
   fallback relay when peers cannot connect. Localhost demonstrates none of that.
   [ICE](https://www.rfc-editor.org/rfc/rfc8445.html) documents connectivity checks
