@@ -23,7 +23,7 @@ futures = { workspace = true }
 mutation_log = { path = "../contracts/mutation_log" }
 relay_protocol = { path = "../contracts/relay_protocol" }
 relay_transfer = { path = "../relay_transfer" }
-rand = "0.8"
+rand = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "json", "stream"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
