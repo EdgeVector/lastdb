@@ -72,17 +72,24 @@ and the X25519 encryption key already in its People contact. No new key.
 mailbox(key, day) = SHA-256("lastdb-mailbox-v1" ‖ 0x00 ‖ ed25519_public_key ‖ 0x00 ‖ day)
 ```
 
+`ed25519_public_key` is the raw 32 bytes. `day` is the UTC date as 10 ASCII
+bytes, `YYYY-MM-DD`. The signed read request (section 4) carries `day` as the
+same string, so the node and ExeMem derive the same address.
+
 - A **sender** puts to `mailbox(receiver key, today)`, with an expiry at most
   24 hours ahead. An item therefore never lives past the day after it was put.
 - A **receiver** reads `mailbox(own key, today)` and `mailbox(own key, yesterday)`.
   Within 10 minutes of a UTC midnight it also reads tomorrow's, to absorb clock skew.
-- From a stored value alone ExeMem cannot tell whose mailbox it is, or link one
-  day's mailbox to the next.
 - Anyone who knows the public key can compute the address (a sender must) and
   put to it with a paid account. Only the owner can read it: every read is
   signed by the node key (section 4).
-- The owner's signed reads tell ExeMem which public key owns each day's
-  mailbox. The date hides the mailbox from other people, not from ExeMem.
+- The date does **not** hide anything from ExeMem. Every signed read carries the
+  node public key, so ExeMem can compute that node's address for any day and
+  link the days. With the `from` account on each put, ExeMem sees which sender
+  account writes to which node key (section 9).
+- What the daily address still gives: a copy of the stored data, taken without
+  the read traffic, cannot be tied to a node unless its key is known, and an
+  address stops collecting items after its day.
 
 ## 3. The item
 
@@ -121,36 +128,43 @@ that lists mailboxes, scans the store or reads more than one address.
   replaces itself at the expected revision. An invitation uses a fresh random slot.
 - `read` returns the live items of one mailbox, a page at a time. In a normal
   mailbox there are only a few, so one call returns all of them.
+- Receivers never delete. Items expire. A receiver keeps the ids of handled
+  items locally until they expire, so it never handles one twice.
+- Errors: `invalid`, `unauthorized`, `clock_skew`, `expired`, `conflict`,
+  `too_large`, `quota`, `rate_limited`, `retry` and `PAID_ACCOUNT_REQUIRED`, in
+  the existing `CloudApiError` envelope.
 
 ### Signed reads
 
 Every read proves that the caller owns the mailbox:
 
 ```
-read_request = { version: 1, node_public_key, day, cursor, limit, issued_at_ms }
+read_request = { version: 1, node_public_key, account_id, day, cursor, limit, issued_at_ms }
 signature    = Ed25519(node private key,
                        "lastdb-mailbox-read-v1" ‖ 0x00 ‖ JCS(read_request))
 ```
 
-ExeMem serves the read only if all of these hold, and otherwise answers
-`unauthorized` without saying whether the mailbox has items:
+ExeMem checks, in this order:
 
-1. The signature verifies against `node_public_key`.
-2. `issued_at_ms` is within 5 minutes of ExeMem's clock.
-3. `day` is yesterday, today or tomorrow by ExeMem's UTC clock.
-4. ExeMem computes `mailbox(node_public_key, day)` itself and reads that
+1. `issued_at_ms` is within 10 minutes of ExeMem's clock. Otherwise it answers
+   `clock_skew` with its own time in `server_time_ms`, so the node can correct
+   its clock and retry. The window matches the 10 minutes around midnight in
+   which a receiver also reads the next day (section 2). This answer is the same
+   for every mailbox, so it says nothing about any mailbox.
+2. The signature verifies against `node_public_key`.
+3. `account_id` is the authenticated caller's account.
+4. `day` is yesterday, today or tomorrow by ExeMem's UTC clock.
+5. ExeMem computes `mailbox(node_public_key, day)` itself and reads that
    address. The caller never names a mailbox value, so it cannot read anyone
    else's.
 
-A copied request is useful only for 5 minutes, only over TLS, and only returns
-sealed items that the same node can already read. No nonce store is needed.
-The node key is the one in the node's People contact; ExeMem needs no
-registration and keeps no table of keys.
-- Receivers never delete. Items expire. A receiver keeps the ids of handled
-  items locally until they expire, so it never handles one twice.
-- Errors: `invalid`, `unauthorized`, `expired`, `conflict`, `too_large`,
-  `quota`, `rate_limited`, `retry` and `PAID_ACCOUNT_REQUIRED`, in the existing
-  `CloudApiError` envelope.
+If check 2, 3 or 4 fails, ExeMem answers `unauthorized` without saying whether
+the mailbox has items.
+
+A copied request works only for the account that the node signed it for, only
+for 10 minutes, only over TLS, and only returns sealed items that the same node
+can already read. No nonce store is needed. The node key is the one in the
+node's People contact; ExeMem needs no registration and keeps no table of keys.
 
 ### Storage
 
@@ -308,7 +322,7 @@ transport stage, not here.
 
 | Party | Learns | Cannot |
 | --- | --- | --- |
-| ExeMem | Hashed mailbox values, sizes, times, which account put to each mailbox, and, from signed reads, which node public key owns each mailbox. | Open items, serve a mailbox to anyone but its owner, forge an item a receiver accepts, grant access. |
+| ExeMem | Hashed mailbox values, sizes, times, which account put to each mailbox, and, from signed reads, which node public key owns each mailbox. Together: which sender account writes to which node key, on every day. | Open items, forge an item a receiver accepts, grant access. It will not serve a mailbox to anyone but its owner; that is its own rule, and the seal is what protects the items if it breaks it. |
 | Someone who knows Bob's public key | Nothing about Bob's mailbox: reads need Bob's node key. | Read or open items, or put items without a paid account. |
 | A former member | Cards that members sent it before its grant ended, until they expire (at most 24 hours). | Receive new cards or any data: every sender checks current grants first. |
 | A relay | Peer ids, IP addresses, timing and byte counts. | Read or change a session. |
@@ -318,7 +332,9 @@ transport stage, not here.
   never acts on an item without the user.
 - **Withheld items:** ExeMem can delay delivery by hiding items. That is a
   denial of service it can always do; it gains no access.
-- **Replay:** revision and expiry are inside the seal and the signature.
+- **Replay:** for items, revision and expiry are inside the seal and the
+  signature. For reads, the signed request names the account and expires after
+  10 minutes (section 4).
 
 ## 10. Failure cases
 
@@ -328,6 +344,7 @@ transport stage, not here.
 | Alice goes offline after inviting | Bob already has the grant. He catches up from R2. Reposts resume when Alice is back. |
 | Bob opens the invite after Alice's card went stale | Bob uses the cards other members sent to his own mailbox; failing that, he waits for a member to come online. |
 | Clock skew at midnight | The receiver also reads the neighbouring day's mailbox within 10 minutes of midnight. |
+| Node clock more than 10 minutes off | Reads get `clock_skew` with ExeMem's time; the node signs with that offset and retries. |
 | Alice's account stops being paid | Her puts fail with `PAID_ACCOUNT_REQUIRED`; the app tells her. Existing items live to their expiry. |
 | A mailbox is flooded | The per-mailbox cap refuses new puts; rate limits bound each sender. |
 | The same invitation arrives twice | Same invite id; the receiver ignores the second. |
@@ -381,7 +398,7 @@ synthetic data. Tests stay retired. LastDB builds run in CI only.
 | Stage | Work | Proof |
 | --- | --- | --- |
 | 1. Contracts | Section 13. | CI compile, OpenAPI snapshot gate, review. |
-| 2. Service | ExeMem handler and table; payment check; signed-read check; fences; read-time expiry; caps and rate limits. Add the handler and table to `config/unified-failure-review.toml`. | DEV: put, replace, read, delete; unpaid put refused; another account's delete refused; read with a wrong key, a stale time or an out-of-range day refused; expired item hidden; stale revision refused; items found across a UTC midnight. |
+| 2. Service | ExeMem handler and table; payment check; signed-read check; fences; read-time expiry; caps and rate limits. Add the handler and table to `config/unified-failure-review.toml`. | DEV: put, replace, read, delete; unpaid put refused; another account's delete refused; read with a wrong key, another account, a stale time or an out-of-range day refused; a node clock 9 minutes off still reads across a UTC midnight, and one 11 minutes off gets `clock_skew` and recovers; expired item hidden; stale revision refused; items found across a UTC midnight. |
 | 3. Client | `lastdb_node::mailbox`: address and key derivation, seal and open, put, read, check schedule, handled-item memory. | DEV: two synthetic nodes exchange items in both directions. |
 | 4. Invitations | People and VectorPlace: **Copy my contact**, **Invite**, Accept / Ignore, daily repost, cancel. | DEV: an unpaid receiver accepts an invitation from a paid publisher; receiver offline for two days, then online; unknown sender shown by fingerprint; cancel stops reposts; usable canvas after accept. |
 | 5. Discovery | Contact cards sent to members' node mailboxes after the grant check; first peer from the invitation; card exchange between peers; rejoin. | Part of the gossip implementation proof. |
