@@ -125,8 +125,8 @@ the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
    launcher. The dry run uses local validation and requires no registry
    credential. The registry verifies publisher ownership when you publish.
 
-3. Publish from a running LastDB home connected to your paid ExeMem account.
-   The node signs the listing and ExeMem supplies the publisher credential.
+3. Publish from a running LastDB home connected to your paid LastDB Cloud account.
+   The node signs the listing and LastDB Cloud supplies the publisher credential.
 
    ```sh
    lastdb app publish --manifest lastdb-app.json --env prod --channel next
@@ -164,6 +164,6 @@ the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
    ```
 
 `lastdb dev up --env dev` provisions fresh accounts for testing relay behavior
-against ExeMem DEV. Public publisher credentials and registry channels are
+against LastDB Cloud DEV. Public publisher credentials and registry channels are
 managed by `lastdb app publish`. See [the publish reference](../README.md#publish-an-app)
 for DEV publication and private listings.

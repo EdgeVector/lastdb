@@ -14,7 +14,7 @@ pub(crate) struct AppEarningsArgs {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum AppEarningsAction {
-    /// Apply cleared developer earnings as a billing credit toward this home's ExeMem subscription.
+    /// Apply cleared developer earnings as a billing credit toward this home's LastDB Cloud subscription.
     Credit {
         /// Exact amount in USD cents (>= 100). Defaults to all available cleared cents.
         #[arg(long, value_name = "CENTS")]
@@ -180,7 +180,7 @@ pub(crate) enum PublishKeyCommand {
         #[arg(long)]
         json: bool,
     },
-    /// List delegated CI publish keys for this node's ExeMem account.
+    /// List delegated CI publish keys for this node's LastDB Cloud account.
     List {
         #[arg(long)]
         json: bool,
@@ -315,7 +315,7 @@ pub(crate) enum AppCommand {
     Recommend(AppRecommendArgs),
     /// Print the verified signed registry ranking for a channel.
     Rank(AppRankArgs),
-    /// Inspect Origin App developer earnings or apply cleared balances as ExeMem billing credits.
+    /// Inspect Origin App developer earnings or apply cleared balances as LastDB Cloud billing credits.
     Earnings(AppEarningsArgs),
     /// Scaffold a minimal LastDB app checkout.
     New(AppNewArgs),

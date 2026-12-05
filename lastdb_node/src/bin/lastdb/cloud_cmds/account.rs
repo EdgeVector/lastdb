@@ -138,7 +138,7 @@ fn payment_checkout(
     let origin_app = resolve_checkout_origin_app(home, explicit_origin, no_origin_app)?;
     if let Some(id) = origin_app.as_deref() {
         if !json {
-            eprintln!("Origin app: {id} ($1/month ExeMem share for 24 paid months)");
+            eprintln!("Origin app: {id} ($1/month LastDB Cloud share for 24 paid months)");
         }
     }
     let payload = serde_json::to_value(exemem_cloud_api::auth::PaymentCheckoutRequest {
@@ -266,9 +266,9 @@ pub(super) async fn exchange_json(
     body: Option<&Value>,
 ) -> Result<(u16, Value), String> {
     let full = format!("{}{path}", session.api_url.trim_end_matches('/'));
-    let url = Url::parse(&full).map_err(|_| "invalid Exemem API URL")?;
+    let url = Url::parse(&full).map_err(|_| "invalid LastDB Cloud API URL")?;
     if url.scheme() != "https" || url.host_str().is_none() {
-        return Err("Exemem API URL must use HTTPS".into());
+        return Err("LastDB Cloud API URL must use HTTPS".into());
     }
     let mut req = build_shared_http_client()
         .map_err(|_| "cannot construct cloud HTTP client")?

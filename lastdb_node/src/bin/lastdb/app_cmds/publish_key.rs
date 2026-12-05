@@ -90,7 +90,7 @@ fn parse_publish_key(raw: &str) -> Result<ParsedPublishKey, String> {
     let env = Environment::try_from_str(&payload.env)
         .map_err(|_| "CI publish key names an unknown environment")?;
     if !is_valid_developer_key(&payload.api_key) {
-        return Err("CI publish key contains an invalid ExeMem API key".into());
+        return Err("CI publish key contains an invalid LastDB Cloud API key".into());
     }
     let decoded_secret = Zeroizing::new(
         BASE64
@@ -167,7 +167,7 @@ pub(super) fn send_ci_publish(
     };
     if input.key_file.is_some() || publish_credentials::has_explicit_api_key(&auth) {
         return Err(
-            "cannot combine LASTDB_PUBLISH_KEY/--publish-key with --key-file, --api-key, or EXEMEM_DEV_API_KEY"
+            "cannot combine LASTDB_PUBLISH_KEY/--publish-key with --key-file, --api-key, or LASTDB_CLOUD_API_KEY"
                 .into(),
         );
     }

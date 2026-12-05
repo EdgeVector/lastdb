@@ -85,9 +85,23 @@ pub(super) fn publisher_signing_key(
     }
 }
 
+/// Environment variables that carry a developer API key, in the order they
+/// are read. `LASTDB_CLOUD_API_KEY` is the documented name. `EXEMEM_DEV_API_KEY`
+/// is the older name and stays accepted so existing publishers keep working.
+const API_KEY_ENV_VARS: [&str; 2] = ["LASTDB_CLOUD_API_KEY", "EXEMEM_DEV_API_KEY"];
+
+/// The first non-empty developer API key in the environment, with the name of
+/// the variable that held it.
+fn api_key_from_env() -> Option<(Zeroizing<String>, &'static str)> {
+    API_KEY_ENV_VARS.into_iter().find_map(|name| {
+        let value = Zeroizing::new(std::env::var(name).ok()?);
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| (Zeroizing::new(trimmed.to_owned()), name))
+    })
+}
+
 pub(super) fn has_explicit_api_key(auth: &RegistryAuth<'_>) -> bool {
-    auth.api_key.is_some_and(|k| !k.trim().is_empty())
-        || std::env::var("EXEMEM_DEV_API_KEY").is_ok_and(|k| !k.trim().is_empty())
+    auth.api_key.is_some_and(|k| !k.trim().is_empty()) || api_key_from_env().is_some()
 }
 
 pub(super) fn resolve_target(
@@ -159,20 +173,14 @@ fn resolve_publish_api_key(
             "--api-key".to_owned(),
         )));
     }
-    if let Ok(env_key) = std::env::var("EXEMEM_DEV_API_KEY") {
-        let trimmed = env_key.trim();
-        if !trimmed.is_empty() {
-            return Ok(Some((
-                Zeroizing::new(trimmed.to_owned()),
-                "EXEMEM_DEV_API_KEY".to_owned(),
-            )));
-        }
+    if let Some((env_key, name)) = api_key_from_env() {
+        return Ok(Some((env_key, name.to_owned())));
     }
     if let Some(saved_env) = target.home_env {
         if saved_env != target.target_env {
             return Err(format!(
                 "saved home credentials belong to {saved_env}, \
-                 but request targets {} — pass --api-key or set EXEMEM_DEV_API_KEY for {}",
+                 but request targets {} — pass --api-key or set LASTDB_CLOUD_API_KEY for {}",
                 target.target_env, target.target_env
             ));
         }
@@ -181,7 +189,7 @@ fn resolve_publish_api_key(
         {
             return Err(format!(
                 "saved home credentials belong to {saved_env}, \
-                 but registry URL belongs to {url_env} — pass --api-key or set EXEMEM_DEV_API_KEY for {url_env}"
+                 but registry URL belongs to {url_env} — pass --api-key or set LASTDB_CLOUD_API_KEY for {url_env}"
             ));
         }
     }
@@ -192,7 +200,10 @@ fn resolve_publish_api_key(
     if target.native_registry {
         return Ok(None);
     }
-    Err("connect the LastDB home to ExeMem, pass --api-key, or set EXEMEM_DEV_API_KEY".into())
+    Err(
+        "connect the LastDB home to LastDB Cloud, pass --api-key, or set LASTDB_CLOUD_API_KEY"
+            .into(),
+    )
 }
 
 pub(super) fn with_registry_credential<T>(
@@ -204,7 +215,7 @@ pub(super) fn with_registry_credential<T>(
     match resolve_publish_api_key(home, auth, target)? {
         Some((api_key, source)) => op(api_key.as_str(), &source),
         None => crate::cloud_cmds::with_publishing_credential(home, target.target_env, |api_key| {
-            op(api_key, "connected ExeMem account")
+            op(api_key, "connected LastDB Cloud account")
         }),
     }
 }

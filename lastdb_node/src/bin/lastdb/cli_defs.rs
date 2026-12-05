@@ -229,7 +229,7 @@ pub(crate) enum ShareCommand {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Make an open read link for one shareable database (local; no ExeMem).
+    /// Make an open read link for one shareable database (local; LastDB Cloud is not called).
     Link {
         /// Database id or name.
         database: String,
