@@ -98,9 +98,31 @@ Bundle         = { notes: [ { note_type, slot, expires_at_ms, body } ] }
 | --- | --- | --- | --- |
 | `POST /mailbox/v1/upload` | `kind`, `address`, `size`, `sha256` | A presigned R2 PUT URL for that one key, valid 5 minutes, bound to the size and checksum | An authenticated account that is **currently paid**. |
 
-ExeMem checks the payment, the size cap for the kind, and a per-account rate
-limit, then signs the URL. It stores nothing. The client uploads straight to R2;
-a new upload to the same address overwrites the object.
+ExeMem checks the payment, the size cap for the kind, a per-account rate limit
+and the account's cloud storage quota, then signs the URL. The client uploads
+straight to R2; a new upload to the same address overwrites the object.
+
+### Storage counts against the sender
+
+Every object counts toward the cloud storage of the account that uploaded it,
+the same quota as its backups (1 TB on the $10 plan). The reader is never
+charged.
+
+- When ExeMem signs an upload, it writes one small charge record for that
+  address: the account, the size, and the release time (the upload time plus the
+  lifecycle period: 2 days for `m/`, 8 days for `d/`). It adds the size to the
+  account's storage usage.
+- A new upload to the same address replaces the record: the old size comes off
+  the account that made it, and the new size goes on the account that uploads
+  now.
+- At the release time ExeMem removes the record and takes the size off the
+  account. The lifecycle rule deletes the object at the same time.
+- If the account would go over its quota, the upload is refused with `quota`.
+- An expired note is not released early. It still occupies R2 until the
+  lifecycle deletes it, so it counts until then.
+
+The size charged is the size bound into the presigned URL, so the client cannot
+upload more than it is charged for.
 
 ### Read: a public GET
 
@@ -150,7 +172,8 @@ absorb clock skew. A Deliver viewer polls only while it is showing the data
 | A removed contact | Nothing new. | Reach the receiver: nobody reads its address any more. |
 
 - **Spam:** only paid accounts get upload links, with per-account rate limits,
-  and only to addresses they know.
+  and only to addresses they know. Every object counts against the sender's
+  storage quota, so nobody can fill the bucket at ExeMem's expense.
 - **Read cost abuse:** every uncached GET is billed to ExeMem. The edge cache and
   the per-IP rate limit bound it.
 - **Withheld objects:** ExeMem or Cloudflare could refuse to serve. That is a
@@ -185,8 +208,10 @@ two uncached reads per minute per object at each Cloudflare location, however
 many viewers there are.
 
 Uploads are rare (a few per contact per day) and cost about $4.80 per million
-including the Lambda that signs them. Storage is near zero because objects
-expire within days.
+including the Lambda that signs them. Storage is charged to the sender's quota
+(section 4) and is small: an owner with 1,000 members holds at most 1,000
+mailbox objects of up to 64 KiB, about 64 MB; a publisher holds up to 8 days of
+Deliver objects of up to 10 MiB each.
 
 Why not DynamoDB: reads would need a Lambda and usually an API Gateway in front
 (about $1.36 per million calls), an ExeMem account for every reader, and a
@@ -197,7 +222,7 @@ none of that. This supersedes `decision-2026-12-04-dynamodb-discovery-board`.
 
 | Where | Change |
 | --- | --- |
-| `contracts/exemem_cloud_api` | Replace `bulletin.rs` with `mailbox.rs`: the upload route, size caps per kind, the public read URL form. Regenerate the OpenAPI snapshot. |
+| `contracts/exemem_cloud_api` | Replace `bulletin.rs` with `mailbox.rs`: the upload route, size caps per kind, the `quota` error, the public read URL form. Regenerate the OpenAPI snapshot. |
 | new `contracts/encrypted_mailbox` | Address derivation, secrets, contact links and Deliver links, the object envelope, bundle and note body types, signing domains and checks. Pure Rust, no I/O. |
 | `contracts/gossip_protocol` | Remove `RegisterContact`, `DiscoverContacts`, `ContactsDiscovered`, `ContactLease`, `RegisteredContact` and `DiscoveryPage`. `ContactBody` moves to the mailbox crate as the `contact_card` body. |
 
@@ -209,7 +234,7 @@ synthetic data. Tests stay retired. LastDB builds run in CI only.
 | Stage | Work | Proof |
 | --- | --- | --- |
 | 1. Contracts | Section 7. | CI compile, OpenAPI snapshot gate, review. |
-| 2. Service | R2 bucket, public custom domain with listing off, CORS, cache rule, per-IP rate limit, lifecycle rules; the upload Lambda with the payment check, size caps and rate limit. Add the bucket, domain and Lambda to `config/unified-failure-review.toml`. | DEV: upload and GET; overwrite; unpaid upload refused; oversized upload refused; listing the bucket refused; unknown address gives 404; a browser page on another origin can GET; lifecycle removes an old object. |
+| 2. Service | R2 bucket, public custom domain with listing off, CORS, cache rule, per-IP rate limit, lifecycle rules; the upload Lambda with the payment check, size caps, rate limit, quota check and charge records; the release of expired charges. Add the bucket, domain and Lambda to `config/unified-failure-review.toml`. | DEV: upload and GET; overwrite; unpaid upload refused; oversized upload refused; an upload adds its size to the sender's storage usage, an overwrite moves the charge, the charge is released after the lifecycle period, and an upload over quota is refused with `quota`; listing the bucket refused; unknown address gives 404; a browser page on another origin can GET; lifecycle removes an old object. |
 | 3. Client | `lastdb_node::mailbox`: secrets, addresses, bundles, seal and open, upload, parallel GETs, claiming a secret, check schedule. | DEV: two synthetic nodes exchange notes both ways; an object signed by the wrong key is dropped; a removed contact's address is not read. |
 | 4. Addendum A | Invitations. | See Addendum A. |
 | 5. Addendum B | Address changes. | See Addendum B. |
@@ -226,6 +251,7 @@ All settled on 2026-12-05:
 | `decision-2026-12-05-deliver-any-data-any-endpoint` | Deliver means publishing any sealed data at a rotating address for any endpoint to read (Addendum C). Refines the Deliver row of `decision-2026-11-18-one-share-with-read-and-write-settings-deliver-share-org`. |
 | `decision-2026-12-05-bulletin-posting-paid-exemem` | Uploading needs a currently paid account. |
 | `decision-2026-12-05-bulletin-sender-pays` | Only the sender pays. Reading needs no account at all. |
+| `decision-2026-12-05-mailbox-on-r2` (amended) | Mailbox and Deliver objects count toward the sender's cloud storage until the lifecycle deletes them. |
 | `decision-2026-12-05-mailboxes-belong-to-nodes` | Only nodes have mailboxes. |
 | `decision-2026-12-05-mailbox-replaces-message-relay` | This design replaces `design-exemem-encrypted-message-relay-20261204`. Do not build that relay. |
 | `decision-2026-12-05-contact-first-invitations` | Invitations go to a known contact (Addendum A). |
