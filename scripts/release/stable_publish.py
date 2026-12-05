@@ -31,7 +31,7 @@ FAILED_CHECK_CONCLUSIONS = frozenset(
 # libraries). Homebrew is a second way to install: after `lastdb service install`
 # the node updates itself with `lastdb upgrade`.
 FORMULA_BODY = """  desc "@DESC@"
-  homepage "https://thelastdb.com"
+  homepage "https://lastdb.io"
   # Apple Silicon macOS only (Tom, 2026-11-29): the release pipeline builds
   # only aarch64-apple-darwin. Keep url/sha256 at the top level so `brew tap`
   # and `brew info` load cleanly on every platform, while `depends_on` refuses
