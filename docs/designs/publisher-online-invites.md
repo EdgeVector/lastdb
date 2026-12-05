@@ -7,8 +7,9 @@ the publisher online and uses ordinary publisher-signed grants. The
 
 Proposed transport change (2026-12-05, review draft): the
 [encrypted bulletin board design](encrypted-bulletin-board.md) replaces the
-ExeMem mailbox below with a rendezvous card and a direct peer session. All
-binding, grant and recovery rules on this page stay.
+ExeMem mailbox below: Join and acceptance become two items on the bulletin
+board, each addressed and encrypted to the receiver's public key. All binding,
+grant and recovery rules on this page stay.
 
 ## The user flow
 

@@ -240,8 +240,8 @@ This file model needs no separate remote provisional-record view.
 
 ## 5. Peer discovery, gossip and fetching
 
-Proposed (2026-12-05): discovery, card format and the peer dial ladder are
-owned by the [encrypted bulletin board design](encrypted-bulletin-board.md).
+Proposed (2026-12-05): discovery and the contact card format are owned by
+the [encrypted bulletin board design](encrypted-bulletin-board.md).
 It removes the separate `RegisterContact`/`DiscoverContacts` contact path.
 
 ExeMem stores small signed, encrypted discovery cards in DynamoDB. A board is
