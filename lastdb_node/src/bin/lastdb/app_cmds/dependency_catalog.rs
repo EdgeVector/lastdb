@@ -86,19 +86,29 @@ impl CompatibilityTracker {
 
     /// Refuse silently falling back to a historical release of any resolved app
     /// (including transitive dependencies) when a quarantined current/newer entry
-    /// in the same channel would satisfy the selected requirements.
+    /// in the same channel would satisfy all requirements of the effective
+    /// installed-plus-selected dependency graph.
     pub(super) fn incompatible_selected(
         &self,
         selected: &[Resolution],
         installed: &BTreeMap<String, ManagedReceipt>,
     ) -> Result<Option<String>, String> {
+        let selected_ids: BTreeSet<&str> = selected
+            .iter()
+            .map(|row| row.entry.app_id.as_str())
+            .collect();
         let mut constraints: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
-        for row in selected {
+        for entry in selected.iter().map(|row| &row.entry).chain(
+            installed
+                .iter()
+                .filter(|(app, _)| !selected_ids.contains(app.as_str()))
+                .map(|(_, receipt)| &receipt.listing),
+        ) {
             let legacy = matches!(
-                row.entry.dependencies,
+                entry.dependencies,
                 Some(app_identity_crypto::Dependencies::Legacy(_))
             );
-            for (dep, range) in row.entry.dependency_requirements()? {
+            for (dep, range) in entry.dependency_requirements()? {
                 constraints.entry(dep).or_default().push((range, legacy));
             }
         }

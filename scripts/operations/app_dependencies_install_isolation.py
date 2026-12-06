@@ -221,8 +221,50 @@ def catalog_entry_isolation(op):
     require("publisher signature does not verify" in (forged_install.stdout + forged_install.stderr).lower(),
             f"forged known-field install did not fail closed: {forged_install.stderr}")
 
+    # 5. Installed app outside requested closure constraining a dependency `<2.0.0` allows
+    #    upgrading that dependency to verified historical `1.5.0` even when `2.0.0` is quarantined.
+    shared_dep = "iso-shared-dep"
+    pin_app = "iso-pin"
+    caller_app = "iso-caller"
+    dep_10 = op.release(shared_dep, "1.0.0")
+    dep_15 = op.release(shared_dep, "1.5.0")
+    dep_20 = _with_forged_sig(
+        op.release(shared_dep, "2.0.0"),
+        other_key,
+        {"publisher_proof_v2": {"alg": "future-ed448", "sig": "AAAA"}},
+    )
+    pin_10 = op.release(pin_app, "1.0.0", dependencies={shared_dep: "<2.0.0"})
+    caller_10 = op.release(caller_app, "1.0.0", dependencies={shared_dep: ">=1.5.0"})
+    op.seq += 1
+    _write_v2_catalog(
+        op.index, op, op.seq, apps=[valid_12, pin_10, dep_10], releases=[valid_12, pin_10, dep_10]
+    )
+    pin_prop = op.install(pin_app, "--accept-install", succeeds=False)
+    pin_plan = json.loads(pin_prop.stdout).get("accept_dependency_plan")
+    require(isinstance(pin_plan, str) and len(pin_plan) == 64, f"no plan for {pin_app}: {pin_prop.stdout}")
+    op.install(pin_app, "--accept-install", "--accept-dependency-plan", pin_plan)
+    op.run_app(shared_dep, "1.0.0")
+
+    op.seq += 1
+    _write_v2_catalog(
+        op.index,
+        op,
+        op.seq,
+        apps=[valid_12, pin_10, caller_10, dep_20],
+        releases=[valid_12, pin_10, caller_10, dep_10, dep_15, dep_20],
+    )
+    caller_prop = op.install(caller_app, "--accept-install", succeeds=False)
+    caller_plan = json.loads(caller_prop.stdout).get("accept_dependency_plan")
+    require(
+        isinstance(caller_plan, str) and len(caller_plan) == 64,
+        f"installed dependent constraint did not permit historical upgrade: {caller_prop.stdout} {caller_prop.stderr}",
+    )
+    op.install(caller_app, "--accept-install", "--accept-dependency-plan", caller_plan)
+    op.run_app(shared_dep, "1.5.0")
+    op.run_app(caller_app, "1.0.0")
+
     print(
         "V2 catalog isolation verified end-to-end: valid app installed/upgraded alongside future-proof app, "
         "future-format app refused without downgrade or false unlisted state, harmless unknown field accepted, "
-        "and known-field forged entry still failed closed."
+        "installed dependent constraints honored on quarantined upgrades, and known-field forged entry failed closed."
     )
