@@ -862,6 +862,37 @@
         ],
         "description": "Either an explicit schema-name-to-definition-id map or `\"*\"`."
       },
+      "MailboxInviteUploadRequest": {
+        "additionalProperties": false,
+        "description": "`POST /mailbox/v1/invite-upload` body. No account. One use of the voucher.",
+        "properties": {
+          "address": {
+            "description": "64 lowercase hex characters. The invite request address, written at `m/<address>`.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "64 lowercase hex characters. SHA-256 of the object bytes.",
+            "type": "string"
+          },
+          "size": {
+            "description": "Exact object size, in bytes. At most [`MAX_MAILBOX_UPLOAD_BYTES`].",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "voucher": {
+            "description": "64 lowercase hex characters. The raw 32-byte voucher.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "voucher",
+          "address",
+          "size",
+          "sha256"
+        ],
+        "type": "object"
+      },
       "MailboxUploadKind": {
         "description": "Which object the presigned PUT may write.",
         "oneOf": [
@@ -882,7 +913,7 @@
         "description": "`POST /mailbox/v1/upload` body.",
         "properties": {
           "address": {
-            "description": "64 lowercase hex characters. SHA-256 address from the mailbox contract.",
+            "description": "64 lowercase hex characters. Fixed SHA-256 address from the mailbox\ncontract (`lastdb-mailbox-v3` or `lastdb-deliver-v3`). No calendar day.",
             "type": "string"
           },
           "kind": {
@@ -931,6 +962,48 @@
           "url",
           "expires_in_seconds",
           "key"
+        ],
+        "type": "object"
+      },
+      "MailboxVoucherRequest": {
+        "additionalProperties": false,
+        "description": "`POST /mailbox/v1/voucher` body. The paid owner registers a hash, not the voucher.",
+        "properties": {
+          "ends_at_ms": {
+            "description": "Exclusive end, milliseconds since the epoch. At most 24 hours after the caller's now.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "voucher_hash": {
+            "description": "64 lowercase hex characters. SHA-256 from `encrypted_mailbox::voucher_hash`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "voucher_hash",
+          "ends_at_ms"
+        ],
+        "type": "object"
+      },
+      "MailboxVoucherResponse": {
+        "additionalProperties": false,
+        "description": "Confirmation that ExeMem stored the voucher hash.",
+        "properties": {
+          "ends_at_ms": {
+            "description": "The end time that was stored.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "voucher_hash": {
+            "description": "The hash that was stored.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "voucher_hash",
+          "ends_at_ms"
         ],
         "type": "object"
       },
@@ -1757,7 +1830,7 @@
     }
   },
   "info": {
-    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload. Public mailbox reads use https://mailbox.dev.lastdb.com/m/{address} (DEV) and https://mailbox.lastdb.com/m/{address} (PROD), and /d/{address} on the same hosts. Bulletin routes remain. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`.",
+    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use https://mailbox.dev.lastdb.com/m/{address} (DEV) and https://mailbox.lastdb.com/m/{address} (PROD), and /d/{address} on the same hosts. Bulletin routes remain. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`.",
     "title": "Exemem Cloud API (non-relay)",
     "version": "1"
   },
@@ -2736,6 +2809,65 @@
         "summary": "Public GET of one Mailbox object"
       }
     },
+    "/mailbox/v1/invite-upload": {
+      "post": {
+        "description": "Contract only. No account. The caller presents the raw voucher. ExeMem hashes it, accepts that stored hash once, and returns one presigned PUT for `m/<address>`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailboxInviteUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxUploadResponse"
+                }
+              }
+            },
+            "description": "Presigned PUT for that one mailbox key"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "invalid voucher, address, sha256, or size"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "unknown, expired, or already used voucher"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "size exceeds 64 KiB"
+          }
+        },
+        "summary": "Presign one invite request upload",
+        "x-exemem-status": "contract-only"
+      }
+    },
     "/mailbox/v1/upload": {
       "post": {
         "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes and use key `m/<address>`. A deliver object is at most 10485760 bytes and uses key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads are https://mailbox.dev.lastdb.com/m/{address} and https://mailbox.lastdb.com/m/{address} (DEV and PROD), and https://mailbox.dev.lastdb.com/d/{address} and https://mailbox.lastdb.com/d/{address}.",
@@ -2817,6 +2949,80 @@
           }
         ],
         "summary": "Presign one mailbox or deliver upload",
+        "x-exemem-status": "contract-only"
+      }
+    },
+    "/mailbox/v1/voucher": {
+      "post": {
+        "description": "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher. ExeMem stores the hash, not the voucher. The end is at most 86400000 milliseconds after the request. Single use: the matching invite upload burns the hash.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailboxVoucherRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxVoucherResponse"
+                }
+              }
+            },
+            "description": "Stored voucher hash and end time"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "invalid voucher_hash or ends_at_ms"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "unauthorized credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "currently paid account required (PAID_ACCOUNT_REQUIRED)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "rate_limited with field quota.bytes, or the account rate limit"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Register one invite upload voucher",
         "x-exemem-status": "contract-only"
       }
     },

@@ -14,7 +14,7 @@ pub const MIN_CIPHERTEXT_BYTES: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ObjectKind {
-    /// A mailbox bundle sealed to the receiver.
+    /// An invite request or join, sealed to the other node.
     Mailbox,
     /// A deliver body sealed with the link key.
     #[serde(rename = "deliver")]

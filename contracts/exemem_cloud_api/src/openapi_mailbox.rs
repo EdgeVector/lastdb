@@ -5,12 +5,15 @@ use serde_json::{json, Map, Value};
 use crate::auth::PAID_ACCOUNT_REQUIRED_CODE;
 use crate::mailbox::{
     DELIVER_DEV_READ_URL, DELIVER_PROD_READ_URL, MAILBOX_DEV_HOST, MAILBOX_DEV_READ_URL,
-    MAILBOX_PROD_HOST, MAILBOX_PROD_READ_URL, MAILBOX_UPLOAD_PATH, MAX_DELIVER_UPLOAD_BYTES,
-    MAX_MAILBOX_UPLOAD_BYTES, PRESIGN_TTL_SECONDS, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE,
+    MAILBOX_INVITE_UPLOAD_PATH, MAILBOX_PROD_HOST, MAILBOX_PROD_READ_URL, MAILBOX_UPLOAD_PATH,
+    MAILBOX_VOUCHER_PATH, MAX_DELIVER_UPLOAD_BYTES, MAX_MAILBOX_UPLOAD_BYTES,
+    MAX_VOUCHER_LIFETIME_MS, PRESIGN_TTL_SECONDS, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE,
 };
 
 pub(super) fn add_mailbox_paths(map: &mut Map<String, Value>) {
     map.insert(MAILBOX_UPLOAD_PATH.to_owned(), upload_path());
+    map.insert(MAILBOX_VOUCHER_PATH.to_owned(), voucher_path());
+    map.insert(MAILBOX_INVITE_UPLOAD_PATH.to_owned(), invite_upload_path());
     map.insert(
         "/m/{address}".to_owned(),
         public_read("Mailbox", MAILBOX_DEV_READ_URL, MAILBOX_PROD_READ_URL),
@@ -44,6 +47,58 @@ fn upload_path() -> Value {
                 "403": error(&format!("currently paid account required ({PAID_ACCOUNT_REQUIRED_CODE})")),
                 "413": error("size exceeds the kind cap (mailbox 64 KiB, deliver 10 MiB)"),
                 "429": error(&format!("{RATE_LIMITED_CODE} with field {QUOTA_BYTES_FIELD}, or the account rate limit"))
+            }
+        }
+    })
+}
+
+fn voucher_path() -> Value {
+    json!({
+        "post": {
+            "summary": "Register one invite upload voucher",
+            "description": format!(
+                "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher. ExeMem stores the hash, not the voucher. The end is at most {MAX_VOUCHER_LIFETIME_MS} milliseconds after the request. Single use: the matching invite upload burns the hash."
+            ),
+            "x-exemem-status": "contract-only",
+            "security": [{ "bearerAuth": [] }],
+            "requestBody": {
+                "required": true,
+                "content": { "application/json": { "schema": schema_ref("MailboxVoucherRequest") } }
+            },
+            "responses": {
+                "200": {
+                    "description": "Stored voucher hash and end time",
+                    "content": { "application/json": { "schema": schema_ref("MailboxVoucherResponse") } }
+                },
+                "400": error("invalid voucher_hash or ends_at_ms"),
+                "401": error("unauthorized credentials"),
+                "403": error(&format!("currently paid account required ({PAID_ACCOUNT_REQUIRED_CODE})")),
+                "429": error(&format!("{RATE_LIMITED_CODE} with field {QUOTA_BYTES_FIELD}, or the account rate limit"))
+            }
+        }
+    })
+}
+
+fn invite_upload_path() -> Value {
+    json!({
+        "post": {
+            "summary": "Presign one invite request upload",
+            "description": format!(
+                "Contract only. No account. The caller presents the raw voucher. ExeMem hashes it, accepts that stored hash once, and returns one presigned PUT for `m/<address>`, at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, bound to `size` and `sha256`, valid for {PRESIGN_TTL_SECONDS} seconds. A later upload with the same voucher is rejected."
+            ),
+            "x-exemem-status": "contract-only",
+            "requestBody": {
+                "required": true,
+                "content": { "application/json": { "schema": schema_ref("MailboxInviteUploadRequest") } }
+            },
+            "responses": {
+                "200": {
+                    "description": "Presigned PUT for that one mailbox key",
+                    "content": { "application/json": { "schema": schema_ref("MailboxUploadResponse") } }
+                },
+                "400": error("invalid voucher, address, sha256, or size"),
+                "403": error("unknown, expired, or already used voucher"),
+                "413": error("size exceeds 64 KiB")
             }
         }
     })
