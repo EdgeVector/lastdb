@@ -12,7 +12,7 @@ use crate::{
 pub const DELIVER_LINK_VERSION: &str = "d1";
 /// Signing domain for [`DeliverBody`].
 pub const DELIVER_DOMAIN: &str = "lastdb-deliver-body-v1";
-/// `content_type` of a replaced Deliver link. Its data is empty. The wire value is `revoked`.
+/// `content_type` of a replaced deliver link. Its data is empty. The wire value is `revoked`.
 /// This is not a database grant. A grant ends at its `until_ms`.
 pub const REVOKED_CONTENT_TYPE: &str = "revoked";
 const MAX_CONTENT_TYPE_LEN: usize = 128;
