@@ -1,6 +1,10 @@
 //! Wire DTOs and path constants for the Exemem App Registry API and signed static
 //! app interface lists (`v1/lists/*`) and rank documents (`v1/rank/*`).
 
+pub use crate::registry_tarball::{
+    RegistryTarballMeta, UploadTarballRequest, UploadTarballResponse, APP_TARBALL_KIND,
+    MAX_APP_TARBALL_BYTES, MAX_APP_TARBALL_UNCOMPRESSED_BYTES, REGISTRY_APP_TARBALLS_PATH_TEMPLATE,
+};
 use std::collections::BTreeMap;
 
 #[cfg(feature = "schema")]
@@ -13,8 +17,6 @@ pub const REGISTRY_APPS_PATH: &str = "/v1/apps";
 pub const REGISTRY_APP_PATH_TEMPLATE: &str = "/v1/apps/{app_id}";
 /// Withdraw app release endpoint template (`POST`).
 pub const REGISTRY_APP_WITHDRAW_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/withdraw";
-/// Upload immutable source tarball endpoint template (`POST`).
-pub const REGISTRY_APP_TARBALLS_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/tarballs";
 /// Registry health endpoint (`GET`).
 pub const REGISTRY_HEALTH_PATH: &str = "/v1/health";
 /// Signed public app interface list path template (`GET`, paired with `.sig`).
@@ -47,10 +49,6 @@ pub const INTERFACE_LIST_VERSION: u32 = 1;
 pub const INTERFACE_RELEASE_LIST_VERSION: u32 = 2;
 /// Bound for a base64 catalogue and signature delivered in one atomic object.
 pub const MAX_SIGNED_INDEX_OBJECT_BYTES: usize = 3_145_728;
-/// Largest gzipped source tarball mirrored by the registry (5 MiB).
-pub const MAX_APP_TARBALL_BYTES: usize = 5 * 1024 * 1024;
-/// Largest uncompressed source tree accepted inside a mirrored tarball (32 MiB).
-pub const MAX_APP_TARBALL_UNCOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
 /// Supported signed rank document grammar version.
 pub const RANK_DOCUMENT_VERSION: u32 = 1;
 
@@ -125,8 +123,6 @@ impl Default for Dependencies {
 
 /// Domain tag signed by a publisher's root key to authorize a CI delegate key.
 pub const PUBLISHER_DELEGATION_KIND: &str = "lastdb:app-publisher-delegation:v1";
-/// Domain tag signed by a publisher (or authorized delegate) for a mirrored source tarball.
-pub const APP_TARBALL_KIND: &str = "lastdb:app-tarball:v1";
 
 /// Root-signed authorization allowing an independent Ed25519 CI key to sign app listings
 /// under the account's pinned root `publisher_key`.
@@ -195,46 +191,6 @@ pub struct WithdrawAppRequest {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct WithdrawAppResponse {
     pub status: String,
-}
-
-/// Request body for `POST /v1/apps/{app_id}/tarballs`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct UploadTarballRequest {
-    pub sha: String,
-    pub tarball_b64: String,
-    pub tarball_sha256: String,
-    pub size: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audience: Option<String>,
-    pub publisher_key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub publisher_delegation: Option<PublisherDelegation>,
-    pub publisher_sig: String,
-}
-
-/// 2xx response body for `POST /v1/apps/{app_id}/tarballs`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct UploadTarballResponse {
-    pub app_id: String,
-    pub sha: String,
-    pub tarball_sha256: String,
-    pub size: u64,
-    pub status: String,
-}
-
-/// Publisher-signed source tarball metadata projected at top-level `tarballs`
-/// on `list_version: 2` (`releases.signed.json`), keyed by `"<app_id>@<sha>"`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct RegistryTarballMeta {
-    pub sha256: String,
-    pub size: u64,
-    pub publisher_key: String,
-    pub publisher_sig: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub publisher_delegation: Option<PublisherDelegation>,
 }
 
 /// 2xx response body for `GET /v1/health`.

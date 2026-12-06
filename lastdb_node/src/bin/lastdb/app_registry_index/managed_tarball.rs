@@ -31,7 +31,22 @@ impl Drop for TempArchive {
     }
 }
 
-pub(super) fn fetch_and_unpack(checkout: &Path, resolution: &Resolution) -> Result<bool, String> {
+pub(super) fn fetch_source(checkout: &Path, resolution: &Resolution) -> Result<(), String> {
+    if fetch_and_unpack(checkout, resolution)? {
+        return Ok(());
+    }
+    super::managed_manifest::clone_source(checkout, &resolution.entry)
+}
+
+pub(super) fn verify_source(source: &Path, expected_sha: &str) -> Result<(), String> {
+    if source.join(".git").exists() {
+        super::managed_manifest::verify_git_source(source, expected_sha)
+    } else {
+        verify_tarball_source(source, expected_sha)
+    }
+}
+
+fn fetch_and_unpack(checkout: &Path, resolution: &Resolution) -> Result<bool, String> {
     let Some(meta) = resolution.tarball.as_ref() else {
         return Ok(false);
     };
@@ -161,7 +176,7 @@ fn gunzip_bounded(checkout: &Path, gz_bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-pub(super) fn verify_tarball_source(source: &Path, expected_sha: &str) -> Result<(), String> {
+fn verify_tarball_source(source: &Path, expected_sha: &str) -> Result<(), String> {
     if source.join(".git").exists() {
         return Err("tarball source unexpectedly contains .git".into());
     }

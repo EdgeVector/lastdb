@@ -31,6 +31,8 @@ mod publish_key;
 mod publish_links;
 #[path = "app_cmds/publish_preview.rs"]
 mod publish_preview;
+#[path = "app_cmds/publish_tarball.rs"]
+mod publish_tarball;
 #[path = "app_cmds/withdraw.rs"]
 mod withdraw;
 

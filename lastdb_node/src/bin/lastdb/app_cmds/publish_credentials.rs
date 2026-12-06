@@ -260,57 +260,6 @@ pub(super) async fn post_publish(
     Ok(body)
 }
 
-pub(super) enum TarballUploadOutcome {
-    Uploaded,
-    Unsupported,
-}
-
-pub(super) async fn post_tarball(
-    url: &str,
-    api_key: &str,
-    key_source: &str,
-    app_id: &str,
-    req: &exemem_cloud_api::registry::UploadTarballRequest,
-) -> Result<TarballUploadOutcome, String> {
-    if !crate::app_registry_index::valid_app_id(app_id) {
-        return Err("invalid app_id".into());
-    }
-    let path =
-        exemem_cloud_api::registry::REGISTRY_APP_TARBALLS_PATH_TEMPLATE.replace("{app_id}", app_id);
-    let endpoint = reqwest::Url::parse(&format!("{}{path}", url.trim_end_matches('/')))
-        .map_err(|_| "invalid registry URL".to_owned())?;
-    if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
-        return Err("registry URL must use HTTPS".into());
-    }
-    let resp = build_shared_http_client()
-        .map_err(|e| format!("cannot construct registry HTTP client: {e}"))?
-        .post(endpoint.clone())
-        .timeout(Duration::from_secs(120))
-        .bearer_auth(api_key)
-        .json(req)
-        .send()
-        .await
-        .map_err(|e| format!("registry tarball upload failed: {}", e.without_url()))?;
-    if resp.status().is_redirection() || resp.url() != &endpoint {
-        return Err("registry tarball upload request redirected unexpectedly".into());
-    }
-    if resp.status().as_u16() == 404 {
-        return Ok(TarballUploadOutcome::Unsupported);
-    }
-    let app_ctx = serde_json::json!({ "app_id": app_id });
-    let body = read_registry_json(
-        "registry tarball upload",
-        resp,
-        &endpoint,
-        key_source,
-        Some((url, api_key, &app_ctx)),
-    )
-    .await?;
-    let _: exemem_cloud_api::registry::UploadTarballResponse = serde_json::from_value(body)
-        .map_err(|e| format!("registry tarball response did not match contract: {e}"))?;
-    Ok(TarballUploadOutcome::Uploaded)
-}
-
 pub(super) async fn get_owned_app(
     url: &str,
     api_key: &str,
