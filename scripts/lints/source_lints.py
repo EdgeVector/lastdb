@@ -40,6 +40,14 @@ MODEL_PURITY_RE = re.compile(
     r"|^\s*(?:pub(?:\([^)]*\))?\s+)?static\s+[A-Za-z_]"
     r"|\btracing::|\blog::|\bprintln!|\beprintln!|\bdbg!"
 )
+REFERENCE_RELAY_ALLOWED_DEPS = (
+    "app_identity_crypto", "axum", "base64", "clap", "futures", "hmac",
+    "mutation_log", "relay_protocol", "serde", "serde_json", "sha2", "tokio",
+)
+REFERENCE_RELAY_CLOUD_RE = re.compile(
+    r"\baws_sdk\b|\baws_config\b|\bs3::|\br2::|\bdynamodb\b|\bkms\b|\brusoto|\bobject_store\b",
+    re.IGNORECASE,
+)
 ALLOW_URL_PREFIXES = (
     "lastdb_node/environments.json",
     "target/",
@@ -290,41 +298,76 @@ def _check_schema_core_statics(repo: Path) -> bool:
     return True
 
 
-def _check_model_purity(repo: Path) -> bool:
-    src = repo / "fold_db/crates/model/src"
-    manifest = repo / "fold_db/crates/model/Cargo.toml"
-    if not src.is_dir() or not manifest.is_file():
-        print(f"FAIL: model crate not found under {repo}/fold_db/crates/model", file=sys.stderr)
-        return False
-    hits = [
+def _scan_rs_pattern(repo: Path, src: Path, pattern: re.Pattern[str]) -> list[str]:
+    return [
         f"{path.relative_to(repo).as_posix()}:{idx}:{line}"
         for path in sorted(src.rglob("*.rs"))
         for idx, line in enumerate(path.read_text("utf-8", "replace").splitlines(), 1)
-        if not line.lstrip().startswith("//") and MODEL_PURITY_RE.search(line)
+        if not line.lstrip().startswith("//") and pattern.search(line)
     ]
-    ok = True
-    if hits:
-        print("FAIL: behavior markers in the model crate source:", file=sys.stderr)
-        print("\n".join(hits), file=sys.stderr)
-        print("Move the behavior to fold_db (core): pass the time, id or signer value as an argument.", file=sys.stderr)
-        ok = False
+
+
+def _manifest_dep_errors(
+    manifest: Path, label: str, allowed: tuple[str, ...], allowlist_desc: str
+) -> list[str]:
     data = tomllib.loads(manifest.read_text(encoding="utf-8"))
     tables = [data, *(t for t in data.get("target", {}).values() if isinstance(t, dict))]
+    errors: list[str] = []
     for tbl in tables:
         for section, kind in (
             ("dependencies", "normal"), ("dev-dependencies", "dev"), ("dev_dependencies", "dev"),
             ("build-dependencies", "build"), ("build_dependencies", "build"),
         ):
-            for name in tbl.get(section, {}):
+            for key, spec in (tbl.get(section) or {}).items():
+                pkg = spec.get("package", key) if isinstance(spec, dict) else key
                 if kind != "normal":
-                    print(f"FAIL: model manifest lists a {kind} dependency '{name}'; the model has no tests or build scripts", file=sys.stderr)
-                    ok = False
-                elif name not in MODEL_ALLOWED_DEPS:
-                    print(f"FAIL: model dependency '{name}' is outside the pure allowlist ({' '.join(MODEL_ALLOWED_DEPS)})", file=sys.stderr)
-                    ok = False
-    if ok:
-        print(f"OK: lastdb_model has no behavior markers and only pure dependencies ({' '.join(MODEL_ALLOWED_DEPS)})")
-    return ok
+                    errors.append(f"FAIL: {label} manifest lists a {kind} dependency '{key}'; {label} has no tests or build scripts")
+                elif key not in allowed or pkg not in allowed:
+                    dep = key if pkg == key else f"{key} (package '{pkg}')"
+                    errors.append(f"FAIL: {label} dependency '{dep}' is outside the {allowlist_desc} ({' '.join(allowed)})")
+    return errors
+
+
+def _check_model_purity(repo: Path) -> bool:
+    src, manifest = repo / "fold_db/crates/model/src", repo / "fold_db/crates/model/Cargo.toml"
+    if not src.is_dir() or not manifest.is_file():
+        print(f"FAIL: model crate not found under {repo}/fold_db/crates/model", file=sys.stderr)
+        return False
+    hits = _scan_rs_pattern(repo, src, MODEL_PURITY_RE)
+    dep_errs = _manifest_dep_errors(manifest, "model", MODEL_ALLOWED_DEPS, "pure allowlist")
+    if hits:
+        print("FAIL: behavior markers in the model crate source:", file=sys.stderr)
+        print("\n".join(hits), file=sys.stderr)
+        print("Move the behavior to fold_db (core): pass the time, id or signer value as an argument.", file=sys.stderr)
+    for err in dep_errs:
+        print(err, file=sys.stderr)
+    if hits or dep_errs:
+        return False
+    print(f"OK: lastdb_model has no behavior markers and only pure dependencies ({' '.join(MODEL_ALLOWED_DEPS)})")
+    return True
+
+
+def _check_reference_relay_ceiling(repo: Path) -> bool:
+    src, manifest = repo / "reference_relay/src", repo / "reference_relay/Cargo.toml"
+    if not src.is_dir() or not manifest.is_file():
+        print(f"FAIL: reference_relay crate not found under {repo}/reference_relay", file=sys.stderr)
+        return False
+    hits = _scan_rs_pattern(repo, src, REFERENCE_RELAY_CLOUD_RE)
+    dep_errs = _manifest_dep_errors(manifest, "reference_relay", REFERENCE_RELAY_ALLOWED_DEPS, "local ceiling allowlist")
+    if hits:
+        print("FAIL: cloud object-store / AWS markers in reference_relay source:", file=sys.stderr)
+        print("\n".join(hits), file=sys.stderr)
+    for err in dep_errs:
+        print(err, file=sys.stderr)
+    if hits or dep_errs:
+        print(
+            "reference_relay is capped to single-process local dev/CI proofs; "
+            "cloud, storage, and multi-tenant backends belong in private EdgeVector/exemem-infra.",
+            file=sys.stderr,
+        )
+        return False
+    print(f"OK: reference_relay stays within local ceiling (no cloud/AWS markers; allowlisted deps: {' '.join(REFERENCE_RELAY_ALLOWED_DEPS)})")
+    return True
 
 
 def main() -> int:
@@ -337,6 +380,7 @@ def main() -> int:
     ok = _check_edition_inheritance(repo, tracked) and ok
     ok = _check_schema_core_statics(repo) and ok
     ok = _check_model_purity(repo) and ok
+    ok = _check_reference_relay_ceiling(repo) and ok
     from contracts_purity import check_contracts_purity
     ok = check_contracts_purity(repo) and ok
     from workflows_lint import check_workflows

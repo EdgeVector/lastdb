@@ -26,6 +26,13 @@ test = false
 name = "entry_audit"
 path = "src/bin/entry_audit.rs"
 
+# Local-only ceiling: `reference_relay` is strictly a single-process,
+# local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add
+# multi-tenant auth, billing/eligibility, durable cloud object-store backends
+# (S3/R2), horizontal scaling, or fleet GC here; those belong exclusively in
+# private `EdgeVector/exemem-infra`. `scripts/lints/source_lints.py` enforces
+# this dependency allowlist (with no dev- or build-dependencies) and scans
+# `src/` for cloud/AWS markers.
 [dependencies]
 app_identity_crypto = { workspace = true }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
