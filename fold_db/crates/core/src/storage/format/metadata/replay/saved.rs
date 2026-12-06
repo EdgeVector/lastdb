@@ -136,7 +136,7 @@ impl Metadata {
             let winner = winner_val
                 .map(|bytes| serde_json::from_slice::<ReplayStamp>(&bytes).map_err(read_err))
                 .transpose()?;
-            let below_floor = !winner.as_ref().is_some_and(|w| w > floor);
+            let below_floor = winner.as_ref().is_none_or(|w| w <= floor);
             let incompatible = !below_floor
                 && target
                     .is_some_and(|schema| saved_val_incompatible(saved_val.as_deref(), schema));

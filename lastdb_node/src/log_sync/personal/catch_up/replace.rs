@@ -50,14 +50,21 @@ pub(super) async fn adopt_and_apply(
         "a database behind the relay took the newest snapshot and kept its own stream"
     );
     let Some(own) = own else {
-        write_mark(host, id, &Mark::Applying { through: 0 })?;
+        clear(host, id)?;
         if let Err(error) = pull_tail(ctx, client).await {
-            if !behind(&error) {
+            if behind(&error) {
+                let mark = Mark::Behind {
+                    cause: None,
+                    at_ms: now_ms(),
+                };
+                write_mark(host, id, &mark)?;
+            } else {
+                write_mark(host, id, &Mark::Applying { through: 0 })?;
                 waits(host, id, 0, &error);
             }
             return Err(error);
         }
-        return clear(host, id);
+        return Ok(());
     };
     let through = own.head.seq;
     let rows: Vec<LogRow> = own

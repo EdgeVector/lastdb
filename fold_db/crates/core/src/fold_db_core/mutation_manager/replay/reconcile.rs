@@ -83,29 +83,26 @@ impl MutationManager {
         let winner = metadata
             .replay_winner(ReplayTarget::Record(address))
             .await?;
-        if winner.as_ref().is_none_or(|held| held <= floor) {
-            let del = saved_fields::as_mutation(&live_schema.name, key, None);
-            return self
-                .merge_validated_record(live_schema, address, del, floor)
-                .await;
+        if let Some(target) = target.filter(|_| winner.as_ref().is_some_and(|held| held > floor)) {
+            let before = self.replay_preimage(address).await?;
+            if let Some(live) = before
+                .as_deref()
+                .filter(|record| record.is_live() && !fields_compatible(target, &record.fields))
+            {
+                let mut del = saved_fields::as_mutation(&live_schema.name, key, None);
+                del.imported_written_at = live
+                    .written_at()
+                    .or(Some(floor.ordering_ms.saturating_mul(1_000_000)));
+                self.apply_replay_record(live_schema, del, &floor.writer_key)
+                    .await?;
+                return metadata.clear_record_replay(address).await;
+            }
         }
-        let Some(target) = target else {
-            return Ok(());
-        };
-        let before = self.replay_preimage(address).await?;
-        let Some(live) = before.as_deref().filter(|record| record.is_live()) else {
-            return Ok(());
-        };
-        if fields_compatible(target, &live.fields) {
-            return Ok(());
-        }
-        let mut del = saved_fields::as_mutation(&live_schema.name, key, None);
-        del.imported_written_at = live
-            .written_at()
-            .or(Some(floor.ordering_ms.saturating_mul(1_000_000)));
-        self.apply_replay_record(live_schema, del, &floor.writer_key)
-            .await?;
-        metadata.clear_record_replay(address).await
+        // Reconcile both records at/below `floor` and any pre-fence attachment slots
+        // (`FILE_SLOT` / `INLINE_SLOT`) on compatible records whose fields beat `floor`.
+        let del = saved_fields::as_mutation(&live_schema.name, key, None);
+        self.merge_validated_record(live_schema, address, del, floor)
+            .await
     }
 }
 
