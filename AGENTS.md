@@ -50,6 +50,16 @@ changing sync, AcceptEntry, or relay code. Grants live only as signed chain
 entries; relays gate access from publisher-signed grant entries (and list a writer's device streams with `log/streams`, gated like an all-devices `log/read`). The personal database has a snapshot: the native files of the store plus a publisher-signed `snapshot` entry on its own stream (`docs/designs/relay-protocol.md`); the old cloud snapshot is gone. DEV proofs run in
 `.github/workflows/log-sync-proofs.yml` against in-repo `reference_relay`.
 
+### Reference relay ceiling
+
+`reference_relay` (see `reference_relay/README.md`) is strictly a single-process,
+local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add
+multi-tenant auth, billing/eligibility, durable cloud object-store backends
+(S3/R2), horizontal scaling, or fleet GC to `reference_relay`—those belong
+exclusively in private `EdgeVector/exemem-infra`. `scripts/lints/source_lints.py`
+(`_check_reference_relay_ceiling`) enforces its `Cargo.toml` dependency
+allowlist and scans `reference_relay/src/` for cloud/AWS markers.
+
 A pull request merges only when the check `log-sync-proofs-complete` of that
 workflow passes (ruleset `log-sync-proofs-required` on main). The check reports
 on every pull request. It passes when every proof in scope passed, and when the pull

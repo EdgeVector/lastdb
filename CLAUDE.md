@@ -50,6 +50,17 @@ Keep deployed cloud checks small and functional. The LastDB log-sync workflow
 uses the reference relay on PRs and pushes to main. The daily cloud recovery
 workflow enables live DEV checks on accepted main.
 
+### Reference relay ceiling
+
+`reference_relay` (`reference_relay/README.md`) is strictly a single-process,
+local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add
+multi-tenant auth, billing/eligibility, durable cloud object-store backends
+(S3/R2), horizontal scaling, or fleet GC to `reference_relay`—those belong
+exclusively in private `EdgeVector/exemem-infra`. `scripts/lints/source_lints.py`
+(`_check_reference_relay_ceiling`) enforces its `Cargo.toml` dependency
+allowlist (`REFERENCE_RELAY_ALLOWED_DEPS`) and scans `reference_relay/src/` for
+cloud/AWS markers.
+
 > **READ FIRST BEFORE DESIGNING OR PLANNING — LastDB is Dynamo-style NoSQL,
 > NOT a table/SQL database.** There is no WHERE-style field filter and no
 > JOIN. Records are reached by a named key.
