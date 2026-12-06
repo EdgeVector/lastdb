@@ -2,25 +2,32 @@
 
 use super::{saved_fields, MutationManager};
 use crate::schema::types::schema::DeclarativeSchemaType;
-use crate::schema::types::{KeyValue, Schema};
+use crate::schema::types::{KeyValue, Mutation, Schema};
 use crate::schema::SchemaError;
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{Metadata, ReplayStamp, ReplayTarget, DELETE_SLOT};
+use lastdb_model::hex::sha256_hex;
 use lastdb_model::record_replacement::RecordTarget;
 use lastdb_model::record_value::StoredRecord;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+type RecoveredMap = BTreeMap<String, Vec<(ReplayStamp, Mutation)>>;
 
 impl MutationManager {
     /// Reconcile stored records of `schema_name` against a raised `drop-winner` floor
-    /// in bounded transactions, removing records and attachments at or below `floor`
-    /// and pruning any post-floor records incompatible with `target` when inherited
-    /// schema fields are pruned by a schema fence.
+    /// in bounded transactions, removing records and attachments at or below `floor`,
+    /// pruning post-floor records incompatible with `target`, and atomically recovering
+    /// any compatible predecessors supplied in `recovered`. Returns record-address digests
+    /// deferred until `target` is installed (when a recovered entry requires a field type
+    /// that changed between the live schema and `target`).
     pub async fn reconcile_replay_schema_floor(
         &self,
         schema_name: &str,
         floor: &ReplayStamp,
         target: Option<&Schema>,
-    ) -> Result<(), SchemaError> {
+        recovered: &RecoveredMap,
+    ) -> Result<Vec<String>, SchemaError> {
         let runtime = self.db_ops.native_runtime();
         let Some(schema) = transaction::scope(
             Arc::clone(&runtime),
@@ -28,12 +35,14 @@ impl MutationManager {
         )
         .await?
         else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let records = self.db_ops.records();
         let cmp = records.key_comparison_context(&schema)?;
         let ranged = schema.schema_type == DeclarativeSchemaType::HashRange;
         let mut cursor: Option<String> = None;
+        let mut replayed = BTreeSet::new();
+        let mut deferred = Vec::new();
         loop {
             let (pairs, next, has_more) = self
                 .db_ops
@@ -42,31 +51,60 @@ impl MutationManager {
                 .run_result(records.list_record_keys(&schema, &cmp, 64, cursor.as_deref(), None))
                 .await?;
             if !pairs.is_empty() {
-                runtime
+                let (page_replayed, page_deferred) = runtime
                     .replay_accepted(transaction::scope(Arc::clone(&runtime), async {
                         let Some(live_schema) = self.resolve_replay_schema(schema_name).await?
                         else {
-                            return Ok(());
+                            return Ok((Vec::new(), Vec::new()));
                         };
+                        let mut done = Vec::new();
+                        let mut defer = Vec::new();
                         for (hash, range) in &pairs {
                             let key =
                                 KeyValue::new(Some(hash.clone()), ranged.then(|| range.clone()));
                             let Ok(address) = self.replay_record_address(&live_schema, &key) else {
                                 continue;
                             };
-                            self.reconcile_one_record(&live_schema, &address, key, floor, target)
-                                .await?;
+                            match self
+                                .reconcile_one_record(
+                                    &live_schema,
+                                    &address,
+                                    key,
+                                    floor,
+                                    target,
+                                    recovered,
+                                )
+                                .await?
+                            {
+                                RecordAction::Normal => {}
+                                RecordAction::Pruned(digest) => done.push(digest),
+                                RecordAction::Deferred(digest) => defer.push(digest),
+                            }
                         }
-                        Ok::<(), SchemaError>(())
+                        Ok::<_, SchemaError>((done, defer))
                     }))
                     .await?;
+                replayed.extend(page_replayed);
+                deferred.extend(page_deferred);
             }
             if !has_more {
                 break;
             }
             cursor = next;
         }
-        saved_fields::reconcile_saved_replay_floor(self, schema_name, floor, target).await
+        let saved_deferred = saved_fields::reconcile_saved_replay_floor(
+            self,
+            schema_name,
+            floor,
+            target,
+            &replayed,
+            recovered,
+        )
+        .await?;
+        deferred.extend(saved_deferred);
+        deferred.sort();
+        deferred.dedup();
+        Ok(deferred)
     }
 
     async fn reconcile_one_record(
@@ -76,7 +114,8 @@ impl MutationManager {
         key: KeyValue,
         floor: &ReplayStamp,
         target: Option<&Schema>,
-    ) -> Result<(), SchemaError> {
+        recovered: &RecoveredMap,
+    ) -> Result<RecordAction, SchemaError> {
         if let Some(target_schema) = target {
             let metadata = self.db_ops.metadata();
             let above_floor = metadata
@@ -87,19 +126,41 @@ impl MutationManager {
                 let before = self.replay_preimage(address).await?;
                 if let Some(live) = before.as_deref().filter(|record| record.is_live()) {
                     if !Self::is_live_record_compatible(target_schema, live) {
-                        return self
-                            .prune_incompatible_record(live_schema, address, key, floor)
-                            .await;
+                        let digest = sha256_hex(address);
+                        let entries = recovered.get(&digest);
+                        let live_ok = entries.is_none_or(|list| {
+                            list.iter().all(|(_, m)| {
+                                self.replay_compatible_address(live_schema, m).is_some()
+                            })
+                        });
+                        if !live_ok {
+                            return Ok(RecordAction::Deferred(digest));
+                        }
+                        self.prune_incompatible_record(live_schema, address, key, floor)
+                            .await?;
+                        if let Some(list) = entries {
+                            for (rec_stamp, mutation) in list {
+                                self.merge_validated_record(
+                                    live_schema,
+                                    address,
+                                    mutation.clone(),
+                                    rec_stamp,
+                                )
+                                .await?;
+                            }
+                        }
+                        return Ok(RecordAction::Pruned(digest));
                     }
                 }
             }
         }
         let del = saved_fields::as_mutation(&live_schema.name, key, None);
         self.merge_validated_record(live_schema, address, del, floor)
-            .await
+            .await?;
+        Ok(RecordAction::Normal)
     }
 
-    async fn prune_incompatible_record(
+    pub(super) async fn prune_incompatible_record(
         &self,
         live_schema: &Schema,
         address: &str,
@@ -121,7 +182,7 @@ impl MutationManager {
             .await
     }
 
-    fn is_live_record_compatible(target_schema: &Schema, live: &StoredRecord) -> bool {
+    pub(super) fn is_live_record_compatible(target_schema: &Schema, live: &StoredRecord) -> bool {
         let Ok(record_keys) = target_schema.require_record_keys() else {
             return false;
         };
@@ -135,4 +196,10 @@ impl MutationManager {
         target.validate(record_keys).is_ok()
             && Metadata::record_fields_compatible(target_schema, &live.fields)
     }
+}
+
+enum RecordAction {
+    Normal,
+    Pruned(String),
+    Deferred(String),
 }

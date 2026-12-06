@@ -342,7 +342,11 @@ impl MutationManager {
         metadata.stage_saved_replay_fields(address, None).await
     }
 
-    fn replay_compatible_address(&self, schema: &Schema, mutation: &Mutation) -> Option<String> {
+    pub(super) fn replay_compatible_address(
+        &self,
+        schema: &Schema,
+        mutation: &Mutation,
+    ) -> Option<String> {
         let record_keys = schema.require_record_keys().ok()?;
         let key = Self::canonical_primary_key(schema, &mutation.key_value).ok()?;
         let address = self.db_ops.records().record_key(schema, &key).ok()?;
@@ -360,11 +364,7 @@ impl MutationManager {
         for field in mutation.record_fields.keys() {
             schema_types::DeclarativeSchemaDefinition::validate_field_name(field).ok()?;
         }
-        crate::fold_db_core::mutation_manager::replace::validate_fields(
-            schema,
-            &mutation.record_fields,
-        )
-        .ok()?;
+        super::super::replace::validate_fields(schema, &mutation.record_fields).ok()?;
         Some(address)
     }
 

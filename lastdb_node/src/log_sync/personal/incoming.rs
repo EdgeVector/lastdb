@@ -334,6 +334,7 @@ async fn apply_data(
     let outcome = apply::remote(
         ctx,
         apply::RemoteEntry {
+            client,
             stream: &cursor.name,
             next,
             header,

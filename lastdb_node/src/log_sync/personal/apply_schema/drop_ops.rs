@@ -10,12 +10,15 @@ use sha2::{Digest, Sha256};
 
 use super::super::apply::{failed, stamp_of};
 use super::super::Ctx;
+use super::recover::reconcile_with_recovery;
+use crate::log_sync::relay::RelayClient;
 
 /// A schema drop is a paged removal in several transactions, so the head row
 /// cannot join it. The removal keeps a receipt that makes it run once, and the
 /// head row follows it. A crash between the two repeats the removal as a no-op.
 pub(super) async fn drop_schema(
     ctx: &Ctx<'_>,
+    client: &RelayClient,
     stream: &str,
     next: &ReplayStreamHead,
     header: &EntryHeader,
@@ -24,56 +27,73 @@ pub(super) async fn drop_schema(
     let manager = ctx.store.mutation_manager();
     let stamp = stamp_of(header);
     let (id, digest) = schema_receipt(disk_format::crypto::REPLAY_SCHEMA_DROP_DOMAIN, header, next);
-    let done = async {
-        let dropped = ctx
-            .store
-            .schema_manager()
-            .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
-            .await?;
-        if !dropped {
-            let target = planned_fenced_target(ctx, name, &stamp).await?;
-            manager
-                .reconcile_replay_schema_floor(name, &stamp, target.as_ref())
-                .await?;
-        }
-        manager
-            .write_replay_at_head(stream, next, async {
-                manager
-                    .observe_replay_time(super::super::apply::observed_stamp_order(ctx, &stamp))
-                    .await?;
-                let prev_fence = manager.replay_schema_fence(name).await?;
-                manager.accept_replay_schema_fence(name, &stamp).await?;
-                if prev_fence.is_some_and(|prev| prev < stamp) {
-                    manager.lower_replay_drop_schema(name, &stamp).await?;
-                }
-                manager.accept_replay_drop_schema(name, &stamp).await?;
-                manager.accept_replay_schema(name, &stamp).await?;
-                reconcile_fenced_fields(ctx, name).await?;
-                if manager
-                    .replay_schema_epoch(name)
-                    .await?
-                    .is_some_and(|epoch| epoch <= stamp)
-                {
-                    let held = manager.replay_schema_winner(name).await?;
-                    let fields = manager.replay_schema_field_winners(name).await?;
-                    let next_epoch = fields
-                        .min_stamp_above(&stamp)
-                        .or_else(|| held.filter(|h| h > &stamp));
-                    manager
-                        .stage_replay_schema_epoch(name, next_epoch.as_ref())
-                        .await?;
-                }
-                Ok(())
-            })
-            .await
-            .map(|_| ())
-    };
-    done.await.map_err(|error| {
+    let fail = |error: SchemaError| {
         failed(
             "a schema drop of another device could not be applied",
             &error,
         )
-    })
+    };
+    let dropped = ctx
+        .store
+        .schema_manager()
+        .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
+        .await
+        .map_err(fail)?;
+    let reconcile = if dropped {
+        None
+    } else {
+        let target = planned_fenced_target(ctx, name, &stamp)
+            .await
+            .map_err(fail)?;
+        Some(
+            reconcile_with_recovery(
+                ctx,
+                client,
+                (stream, header.writer_seq),
+                name,
+                &stamp,
+                target.as_ref(),
+            )
+            .await?,
+        )
+    };
+    manager
+        .write_replay_at_head(stream, next, async {
+            manager
+                .observe_replay_time(super::super::apply::observed_stamp_order(ctx, &stamp))
+                .await?;
+            let prev_fence = manager.replay_schema_fence(name).await?;
+            manager.accept_replay_schema_fence(name, &stamp).await?;
+            if prev_fence.is_some_and(|prev| prev < stamp) {
+                manager.lower_replay_drop_schema(name, &stamp).await?;
+            }
+            manager.accept_replay_drop_schema(name, &stamp).await?;
+            manager.accept_replay_schema(name, &stamp).await?;
+            reconcile_fenced_fields(ctx, name).await?;
+            if manager
+                .replay_schema_epoch(name)
+                .await?
+                .is_some_and(|epoch| epoch <= stamp)
+            {
+                let held = manager.replay_schema_winner(name).await?;
+                let fields = manager.replay_schema_field_winners(name).await?;
+                let next_epoch = fields
+                    .min_stamp_above(&stamp)
+                    .or_else(|| held.filter(|h| h > &stamp));
+                manager
+                    .stage_replay_schema_epoch(name, next_epoch.as_ref())
+                    .await?;
+            }
+            if let Some(rec) = &reconcile {
+                manager
+                    .finish_deferred_replay_recovery(name, &stamp, &rec.deferred, &rec.recovered)
+                    .await?;
+            }
+            Ok(())
+        })
+        .await
+        .map(|_| ())
+        .map_err(fail)
 }
 
 async fn planned_fenced_target(

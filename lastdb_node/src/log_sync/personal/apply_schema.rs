@@ -9,6 +9,9 @@
 
 mod drop_ops;
 mod plan;
+mod recover;
+mod recover_select;
+mod recover_stream;
 
 use fold_db::fold_db_core::mutation_manager::{ReplayStamp, ReplayStreamHead};
 use fold_db::schema::types::{Schema, SchemaError};
@@ -18,23 +21,29 @@ use mutation_log::EntryHeader;
 use super::apply::{failed, stamp_of, ApplyOutcome};
 use super::body::SchemaChange;
 use super::Ctx;
+use crate::log_sync::relay::RelayClient;
 use drop_ops::{drop_schema, reconcile_fenced_fields, schema_receipt, zero_fence_stamp};
 use plan::{classify_in_scope, plan_put, SchemaPlan};
+use recover::{reconcile_with_recovery, ReconcileOutcome};
 
 #[inline(never)]
 pub(super) fn remote_schema<'a>(
     ctx: &'a Ctx<'_>,
+    client: &'a RelayClient,
     stream: &'a str,
     next: &'a ReplayStreamHead,
     header: &'a EntryHeader,
     schema: SchemaChange,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ApplyOutcome, String>> + Send + 'a>>
 {
-    Box::pin(remote_schema_inner(ctx, stream, next, header, schema))
+    Box::pin(remote_schema_inner(
+        ctx, client, stream, next, header, schema,
+    ))
 }
 
 async fn remote_schema_inner(
     ctx: &Ctx<'_>,
+    client: &RelayClient,
     stream: &str,
     next: &ReplayStreamHead,
     header: &EntryHeader,
@@ -46,16 +55,19 @@ async fn remote_schema_inner(
         .await
         .map_err(|error| failed("a schema of another device could not be applied", &error))?;
     if let Some(definition) = schema.definition {
-        put_schema(ctx, stream, next, header, definition).await
+        put_schema(ctx, client, stream, next, header, definition).await
     } else {
-        drop_schema(ctx, stream, next, header, &schema.name)
+        drop_schema(ctx, client, stream, next, header, &schema.name)
             .await
             .map(|()| ApplyOutcome::Applied)
     }
 }
 
+type PreparedReconcile = (ReplayStamp, Option<Schema>, ReconcileOutcome);
+
 async fn put_schema(
     ctx: &Ctx<'_>,
+    client: &RelayClient,
     stream: &str,
     next: &ReplayStreamHead,
     header: &EntryHeader,
@@ -68,7 +80,7 @@ async fn put_schema(
     }
     let stamp = stamp_of(header);
     let name = definition.name.clone();
-    let (replace_id, replace_digest) = schema_receipt(
+    let receipt = schema_receipt(
         disk_format::crypto::REPLAY_SCHEMA_REPLACE_DOMAIN,
         header,
         next,
@@ -81,44 +93,17 @@ async fn put_schema(
             .ensure_unblocked(&name)
             .await
             .map_err(fail)?;
-        let plan = plan_put(
+        let plan = plan_put(ctx, &name, &definition, &stamp, (&receipt.0, &receipt.1))
+            .await
+            .map_err(fail)?;
+        let reconciled = prepare_plan_reconcile(
             ctx,
-            &name,
-            &definition,
-            &stamp,
-            (&replace_id, &replace_digest),
+            client,
+            (stream, header.writer_seq),
+            (&name, &stamp, &receipt),
+            &plan,
         )
-        .await
-        .map_err(fail)?;
-        let mut reconciled: Option<(ReplayStamp, Option<Schema>)> = None;
-        match &plan {
-            SchemaPlan::ReplaceIncompatible { loser } => {
-                let fence = loser.clone().unwrap_or_else(zero_fence_stamp);
-                let _ = ctx
-                    .store
-                    .schema_manager()
-                    .drop_replay_schema(&name, &replace_id, &replace_digest, &stamp, Some(&fence))
-                    .await
-                    .map_err(fail)?;
-            }
-            SchemaPlan::FenceLoser { floor, target, .. } => {
-                ctx.store
-                    .mutation_manager()
-                    .reconcile_replay_schema_floor(&name, floor, target.as_deref())
-                    .await
-                    .map_err(fail)?;
-                reconciled = Some((floor.clone(), target.as_deref().cloned()));
-            }
-            SchemaPlan::ReconcileLoad { schema, floor, .. } => {
-                ctx.store
-                    .mutation_manager()
-                    .reconcile_replay_schema_floor(&name, floor, Some(schema.as_ref()))
-                    .await
-                    .map_err(fail)?;
-                reconciled = Some((floor.clone(), Some(schema.as_ref().clone())));
-            }
-            SchemaPlan::NoOp | SchemaPlan::Load { .. } => {}
-        }
+        .await?;
         let outcome = ctx
             .store
             .mutation_manager()
@@ -130,7 +115,7 @@ async fn put_schema(
                     &name,
                     definition.clone(),
                     &stamp,
-                    (&replace_id, &replace_digest),
+                    (&receipt.0, &receipt.1),
                     reconciled.as_ref(),
                 ),
             )
@@ -144,13 +129,50 @@ async fn put_schema(
     Err("a schema of another device changed concurrently during replay".into())
 }
 
+async fn prepare_plan_reconcile(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    applying: (&str, u64),
+    meta: (&str, &ReplayStamp, &([u8; 32], [u8; 32])),
+    plan: &SchemaPlan,
+) -> Result<Option<PreparedReconcile>, String> {
+    let (name, stamp, (replace_id, replace_digest)) = meta;
+    let fail =
+        |error: SchemaError| failed("a schema of another device could not be applied", &error);
+    match plan {
+        SchemaPlan::ReplaceIncompatible { loser } => {
+            let fence = loser.clone().unwrap_or_else(zero_fence_stamp);
+            let _ = ctx
+                .store
+                .schema_manager()
+                .drop_replay_schema(name, replace_id, replace_digest, stamp, Some(&fence))
+                .await
+                .map_err(fail)?;
+            Ok(None)
+        }
+        SchemaPlan::FenceLoser { floor, target, .. } => {
+            let rec =
+                reconcile_with_recovery(ctx, client, applying, name, floor, target.as_deref())
+                    .await?;
+            Ok(Some((floor.clone(), target.as_deref().cloned(), rec)))
+        }
+        SchemaPlan::ReconcileLoad { schema, floor, .. } => {
+            let rec =
+                reconcile_with_recovery(ctx, client, applying, name, floor, Some(schema.as_ref()))
+                    .await?;
+            Ok(Some((floor.clone(), Some(schema.as_ref().clone()), rec)))
+        }
+        SchemaPlan::NoOp | SchemaPlan::Load { .. } => Ok(None),
+    }
+}
+
 async fn commit_put(
     ctx: &Ctx<'_>,
     name: &str,
     definition: Schema,
     stamp: &ReplayStamp,
     replace_receipt: (&[u8; 32], &[u8; 32]),
-    reconciled: Option<&(ReplayStamp, Option<Schema>)>,
+    reconciled: Option<&PreparedReconcile>,
 ) -> Result<(), SchemaError> {
     let manager = ctx.store.mutation_manager();
     manager
@@ -168,18 +190,22 @@ async fn commit_put(
             loser,
             target,
         } => {
-            if reconciled.is_none_or(|(f, t)| f != &floor || t.as_ref() != target.as_deref()) {
+            let Some((_, _, rec)) =
+                reconciled.filter(|(f, t, _)| f == &floor && t.as_ref() == target.as_deref())
+            else {
                 return Err(SchemaError::Blocked(
                     "schema winner changed during replay; retrying floor reconciliation".into(),
                 ));
-            }
+            };
             manager.accept_replay_schema_fence(name, &loser).await?;
             manager.accept_replay_drop_schema(name, &floor).await?;
             manager
                 .stage_replay_schema_epoch(name, Some(&floor))
                 .await?;
             reconcile_fenced_fields(ctx, name).await?;
-            Ok(())
+            manager
+                .finish_deferred_replay_recovery(name, &floor, &rec.deferred, &rec.recovered)
+                .await
         }
         SchemaPlan::ReconcileLoad {
             schema,
@@ -188,11 +214,13 @@ async fn commit_put(
             floor,
             loser,
         } => {
-            if reconciled.is_none_or(|(f, t)| f != &floor || t.as_ref() != Some(schema.as_ref())) {
+            let Some((_, _, rec)) =
+                reconciled.filter(|(f, t, _)| f == &floor && t.as_ref() == Some(schema.as_ref()))
+            else {
                 return Err(SchemaError::Blocked(
                     "schema winner changed during replay; retrying floor reconciliation".into(),
                 ));
-            }
+            };
             manager.accept_replay_schema_fence(name, &loser).await?;
             manager.accept_replay_drop_schema(name, &floor).await?;
             manager.lower_replay_drop_schema(name, &floor).await?;
@@ -207,7 +235,9 @@ async fn commit_put(
             manager
                 .stage_replay_schema_epoch(name, Some(&floor))
                 .await?;
-            Ok(())
+            manager
+                .finish_deferred_replay_recovery(name, &floor, &rec.deferred, &rec.recovered)
+                .await
         }
         SchemaPlan::Load {
             schema,
@@ -215,25 +245,44 @@ async fn commit_put(
             epoch,
             preserve_fence,
         } => {
-            ctx.store
-                .schema_manager()
-                .load_schema_internal(*schema)
-                .await?;
-            manager.accept_replay_schema(name, stamp).await?;
-            manager
-                .stage_replay_schema_field_winners(name, &field_winners)
-                .await?;
-            manager
-                .stage_replay_schema_epoch(name, Some(&epoch))
-                .await?;
-            manager.lower_replay_drop_schema(name, &epoch).await?;
-            if let Some(fence) = preserve_fence {
-                manager.accept_replay_schema_fence(name, &fence).await?;
-            }
-            Ok(())
+            commit_load(
+                ctx,
+                name,
+                stamp,
+                *schema,
+                &field_winners,
+                (&epoch, preserve_fence.as_ref()),
+            )
+            .await
         }
         SchemaPlan::ReplaceIncompatible { .. } => Err(SchemaError::Blocked(
             "schema changed incompatibly during replay; retrying replacement".into(),
         )),
     }
+}
+
+async fn commit_load(
+    ctx: &Ctx<'_>,
+    name: &str,
+    stamp: &ReplayStamp,
+    schema: Schema,
+    field_winners: &fold_db::fold_db_core::mutation_manager::SchemaReplayFieldWinners,
+    bounds: (&ReplayStamp, Option<&ReplayStamp>),
+) -> Result<(), SchemaError> {
+    let (epoch, preserve_fence) = bounds;
+    let manager = ctx.store.mutation_manager();
+    ctx.store
+        .schema_manager()
+        .load_schema_internal(schema)
+        .await?;
+    manager.accept_replay_schema(name, stamp).await?;
+    manager
+        .stage_replay_schema_field_winners(name, field_winners)
+        .await?;
+    manager.stage_replay_schema_epoch(name, Some(epoch)).await?;
+    manager.lower_replay_drop_schema(name, epoch).await?;
+    if let Some(fence) = preserve_fence {
+        manager.accept_replay_schema_fence(name, fence).await?;
+    }
+    Ok(())
 }
