@@ -10,16 +10,14 @@ use std::sync::Arc;
 
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::schema::types::{Mutation, Schema};
-use mutation_log::{
-    verify_entry_signature, DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind,
-};
+use mutation_log::{EntryHeader, SealOpener, SignedEntry, StreamKind};
 
 use super::super::apply::{failed, stamp_of};
 use super::super::body::{self, Change, RecordChange, RecordFile};
-use super::super::{member_streams, snapshot_entry, Ctx};
+use super::super::{member_streams, Ctx};
 use super::recover_select::materialize_digest;
-use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
-use crate::log_sync::stream_reader::StreamReader;
+use super::recover_stream::{scan_stream_range, SnapshotCache};
+use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 const SPOOL_PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 
@@ -30,7 +28,7 @@ pub(super) struct ReconcileOutcome {
     pub(super) recovered: RecoveredRecords,
 }
 
-struct RecoveryScope<'a> {
+pub(super) struct RecoveryScope<'a> {
     applying: (&'a str, u64),
     target: &'a Schema,
     floor: &'a ReplayStamp,
@@ -40,7 +38,7 @@ struct RecoveryScope<'a> {
 pub(super) struct Candidate {
     pub(super) digest: String,
     pub(super) header: EntryHeader,
-    pub(super) body: DataBody,
+    pub(super) file_sha256: Option<String>,
     pub(super) record: RecordChange,
     pub(super) spooled_file: Option<PathBuf>,
 }
@@ -128,112 +126,21 @@ async fn collect_from_relay(
         .replay_stream_heads(&names)
         .await
         .map_err(|error| format!("the stream heads could not be read: {error}"))?;
-    let mut snapshot_positions: Option<BTreeMap<String, u64>> = None;
-    let own_cap = (scope.applying.0 == ctx.own_stream).then(|| scope.applying.1.saturating_sub(1));
+    let mut snapshots = SnapshotCache {
+        all_streams: &listed.streams,
+        anchors: None,
+    };
     for (stream, head) in streams.iter().zip(heads) {
-        let limit = if stream.is(&ctx.node_hex, &ctx.device_hex) {
-            let cap = head
-                .as_ref()
-                .filter(|held| held.frozen)
-                .map_or(stream.head_seq, |held| held.seq.min(stream.head_seq));
-            own_cap.map_or(cap, |c| c.min(cap))
-        } else {
-            head.as_ref().map_or(0, |h| h.seq).min(stream.head_seq)
-        };
-        if limit == 0 {
+        let Some(head) = head.filter(|held| held.seq > 0) else {
             continue;
-        }
-        let entries = read_stream_range(
-            ctx,
-            client,
-            stream,
-            limit,
-            &listed.streams,
-            &mut snapshot_positions,
-        )
-        .await?;
-        for entry in entries {
-            consider_entry(ctx, scope, entry, None, candidates);
+        };
+        let stream_candidates =
+            scan_stream_range(ctx, client, scope, stream, &head, &mut snapshots).await?;
+        for (stamp, cand) in stream_candidates {
+            merge_candidate(candidates, stamp, cand);
         }
     }
     Ok(())
-}
-
-async fn read_stream_range(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    stream: &RelayStream,
-    limit: u64,
-    all_streams: &[RelayStream],
-    snapshot_positions: &mut Option<BTreeMap<String, u64>>,
-) -> Result<Vec<SignedEntry>, String> {
-    match drain_verified(ctx, client, stream, 1, limit).await {
-        Ok(entries) => Ok(entries),
-        Err(error) if error.contains(BEHIND_THE_TRIM) => {
-            if snapshot_positions.is_none() {
-                *snapshot_positions =
-                    Some(load_snapshot_positions(ctx, client, all_streams).await?);
-            }
-            let pos = snapshot_positions
-                .as_ref()
-                .and_then(|map| map.get(&stream.row()).copied())
-                .unwrap_or(0);
-            if pos >= limit {
-                return Ok(Vec::new());
-            }
-            drain_verified(ctx, client, stream, pos + 1, limit).await
-        }
-        Err(error) => Err(error),
-    }
-}
-
-async fn drain_verified(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    stream: &RelayStream,
-    first: u64,
-    limit: u64,
-) -> Result<Vec<SignedEntry>, String> {
-    let mut reader = StreamReader::new(&stream.writer, &stream.device_id, first, Some(limit));
-    let mut out = Vec::new();
-    loop {
-        reader.fill(&ctx.database_id, client).await?;
-        let Some(entry) = reader.pop() else {
-            break;
-        };
-        if verify_entry_signature(&entry).is_err() {
-            if stream.writer != ctx.publisher_hex {
-                break;
-            }
-            return Err(
-                "an owner stream entry failed signature verification during recovery".into(),
-            );
-        }
-        out.push(entry);
-    }
-    Ok(out)
-}
-
-async fn load_snapshot_positions(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    streams: &[RelayStream],
-) -> Result<BTreeMap<String, u64>, String> {
-    let Some((_, body)) = snapshot_entry::snapshot_head(ctx, client, streams).await? else {
-        return Ok(BTreeMap::new());
-    };
-    let publisher = ctx.birth_entry.header().node_key;
-    Ok(body
-        .through
-        .iter()
-        .map(|at| {
-            let id = at.stream_id(publisher);
-            (
-                format!("{}:{}", id.node_key.to_hex(), id.device_id.to_hex()),
-                at.writer_seq,
-            )
-        })
-        .collect())
 }
 
 async fn collect_from_spool(
@@ -272,7 +179,7 @@ async fn collect_from_spool(
     Ok(())
 }
 
-fn consider_entry(
+pub(super) fn consider_entry(
     ctx: &Ctx<'_>,
     scope: &RecoveryScope<'_>,
     entry: SignedEntry,
@@ -314,20 +221,30 @@ fn consider_entry(
     else {
         return;
     };
-    if let Some(existing) = candidates.get_mut(&stamp) {
-        if existing.spooled_file.is_none() && spooled_file.is_some() {
-            existing.spooled_file = spooled_file;
-        }
-        return;
-    }
-    candidates.insert(
+    let file_sha256 = body.file.map(|file| file.sha256.to_hex());
+    merge_candidate(
+        candidates,
         stamp,
         Candidate {
             digest,
             header,
-            body,
+            file_sha256,
             record: *record,
             spooled_file,
         },
     );
+}
+
+fn merge_candidate(
+    candidates: &mut BTreeMap<ReplayStamp, Candidate>,
+    stamp: ReplayStamp,
+    cand: Candidate,
+) {
+    if let Some(existing) = candidates.get_mut(&stamp) {
+        if existing.spooled_file.is_none() && cand.spooled_file.is_some() {
+            existing.spooled_file = cand.spooled_file;
+        }
+        return;
+    }
+    candidates.insert(stamp, cand);
 }

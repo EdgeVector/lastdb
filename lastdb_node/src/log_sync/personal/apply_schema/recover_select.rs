@@ -143,12 +143,10 @@ async fn fetch_candidate_blob(
     if let Some(spooled) = &cand.spooled_file {
         return Ok((Some(spooled.clone()), false));
     }
-    let file = cand
-        .body
-        .file
-        .as_ref()
+    let sha256 = cand
+        .file_sha256
+        .as_deref()
         .ok_or("a record sets a file that its entry does not name")?;
-    let sha256 = file.sha256.to_hex();
     let dest = ctx
         .host
         .home

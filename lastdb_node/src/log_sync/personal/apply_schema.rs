@@ -11,6 +11,7 @@ mod drop_ops;
 mod plan;
 mod recover;
 mod recover_select;
+mod recover_stream;
 
 use fold_db::fold_db_core::mutation_manager::{ReplayStamp, ReplayStreamHead};
 use fold_db::schema::types::{Schema, SchemaError};

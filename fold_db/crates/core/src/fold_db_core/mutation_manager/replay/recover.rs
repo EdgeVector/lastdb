@@ -136,10 +136,10 @@ impl MutationManager {
                 let Ok(address) = self.replay_record_address(&live_schema, &key) else {
                     return Ok(Some(entries));
                 };
-                if !metadata
+                if metadata
                     .replay_winner(ReplayTarget::Record(&address))
                     .await?
-                    .is_some_and(|w| &w > floor)
+                    .is_none_or(|w| &w <= floor)
                 {
                     return Ok(None);
                 }
