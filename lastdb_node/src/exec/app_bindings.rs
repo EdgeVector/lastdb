@@ -20,7 +20,7 @@ const MAX_BINDINGS: usize = 256;
 
 pub(super) struct AppBinding {
     app: String,
-    pub(super) database: Arc<str>,
+    pub(super) database: Option<Arc<str>>,
     base_data: PathBuf,
     data: PathBuf,
 }
@@ -48,7 +48,7 @@ pub(super) struct AppBindings {
 #[derive(Default)]
 struct State {
     directory: Option<PathBuf>,
-    listeners: BTreeMap<(String, Arc<str>, PathBuf), Listener>,
+    listeners: BTreeMap<(String, Option<Arc<str>>, PathBuf), Listener>,
 }
 
 struct Listener {
@@ -97,11 +97,17 @@ impl AppBindings {
                 let base = grant.data_dir.as_deref().ok_or_else(|| {
                     reply::HostError::new(403, "the app grant has no data directory")
                 })?;
-                let database = app_api::target(Some(&bind.database), host)?.id;
-                let data = app_data::bound_dir(base, &host.home, &database)?;
+                let (database, data) = match bind.database.as_deref() {
+                    Some(db) => {
+                        let database = app_api::target(Some(db), host)?.id;
+                        let data = app_data::bound_dir(base, &host.home, &database)?;
+                        (Some(Arc::from(database)), data)
+                    }
+                    None => (None, base.to_owned()),
+                };
                 let binding = Arc::new(AppBinding {
                     app: bind.app,
-                    database: Arc::from(database),
+                    database,
                     base_data: base.to_owned(),
                     data,
                 });
@@ -120,7 +126,7 @@ impl AppBindings {
         }
         let key = (
             binding.app.clone(),
-            Arc::clone(&binding.database),
+            binding.database.clone(),
             binding.base_data.clone(),
         );
         if let Some(listener) = state.listeners.get(&key) {

@@ -106,6 +106,73 @@ pub(crate) fn post_json_admin_as(
     )
 }
 
+pub(crate) enum PostOutcome {
+    Ok(Vec<u8>),
+    Status { status: u16, message: String },
+    Unavailable(String),
+    Failed(String),
+}
+
+pub(crate) fn post_json_outcome(
+    socket: &Path,
+    path: &str,
+    body: &Value,
+    timeout: Duration,
+    label: &str,
+) -> PostOutcome {
+    let body = match serde_json::to_vec(body) {
+        Ok(bytes) => bytes,
+        Err(error) => return PostOutcome::Failed(format!("failed to encode JSON: {error}")),
+    };
+    let req = build_post_request(path, "Content-Type: application/json\r\n", &body);
+    let resp = match raw_io(socket, &req, timeout) {
+        Ok(resp) => resp,
+        Err((op @ "connect to daemon socket", err, _))
+            if matches!(
+                err.kind(),
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused | ErrorKind::PermissionDenied
+            ) =>
+        {
+            return PostOutcome::Unavailable(format_socket_io_error(op, &err, timeout));
+        }
+        Err((op, err, _)) => return PostOutcome::Failed(format_socket_io_error(op, &err, timeout)),
+    };
+    let Some(end) = resp.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return PostOutcome::Failed(format!("{label} response had no body"));
+    };
+    let head = match std::str::from_utf8(&resp[..end]) {
+        Ok(head) => head,
+        Err(error) => {
+            return PostOutcome::Failed(format!("invalid {label} response headers: {error}"));
+        }
+    };
+    let line = head.lines().next().unwrap_or("<empty response>");
+    let status = line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse::<u16>().ok());
+    let body_bytes = &resp[end + 4..];
+    if status == Some(200) {
+        return PostOutcome::Ok(body_bytes.to_vec());
+    }
+    let body_text = String::from_utf8_lossy(body_bytes).trim().to_owned();
+    let message = serde_json::from_str::<Value>(&body_text)
+        .ok()
+        .and_then(|v| {
+            v.get("error")
+                .and_then(|err| {
+                    err.as_str()
+                        .or_else(|| err.get("message").and_then(Value::as_str))
+                })
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| format!("{label} returned {line}: {body_text}"));
+    match status {
+        Some(status) => PostOutcome::Status { status, message },
+        None => PostOutcome::Failed(message),
+    }
+}
+
 pub(crate) fn post_json_with_timeout(
     socket: &Path,
     path: &str,

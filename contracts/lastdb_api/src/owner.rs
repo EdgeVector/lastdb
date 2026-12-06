@@ -51,7 +51,8 @@ pub struct HealthErrorReply {
 #[serde(deny_unknown_fields)]
 pub struct AppBindRequest {
     pub app: String,
-    pub database: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
 }
 
 /// `POST /api/apps/bind` 200 OK reply body (raw JSON, no `ok` envelope).

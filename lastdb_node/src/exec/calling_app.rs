@@ -181,7 +181,7 @@ pub(in crate::exec) fn serve(
         Some(binding) => match binding.grant(&grant) {
             Ok(scoped) => AppCall {
                 grant: Arc::new(scoped),
-                database: Some(Arc::clone(&binding.database)),
+                database: binding.database.clone(),
             },
             Err(error) => return app_api::fail(&error),
         },

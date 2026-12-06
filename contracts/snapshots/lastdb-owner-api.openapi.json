@@ -119,12 +119,14 @@
             "type": "string"
           },
           "database": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "app",
-          "database"
+          "app"
         ],
         "type": "object"
       },
