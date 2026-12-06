@@ -157,7 +157,7 @@ async fn fetch_candidate_blob(
     client
         .blob_get(
             &ctx.database_id,
-            &sha256,
+            sha256,
             marker.size_bytes + files::ENVELOPE_OVERHEAD,
             &dest,
         )
