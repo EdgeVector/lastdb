@@ -5,7 +5,6 @@
 //! Other origins stay in `lastdb_node/environments.json`.
 //! Covers:
 //! - [`auth`]: CLI device registration, payments status/checkout/portal, and developer API keys.
-//! - [`bulletin`]: Contract-only encrypted discovery board; paid accounts can post.
 //! - [`mailbox`]: Contract-only encrypted mailbox upload; paid accounts upload objects, and one invite voucher pays for a single 64 KiB request.
 //! - [`registry`]: App registry publish/inspect/withdraw/health and signed list/rank documents.
 //! - [`node_release`]: Signed node release list (`v1/node/{channel}/{target}.json`).
@@ -14,7 +13,6 @@
 //! `contracts/snapshots/exemem-cloud.openapi.json`.
 
 pub mod auth;
-pub mod bulletin;
 pub mod mailbox;
 pub mod node_release;
 #[cfg(feature = "schema")]

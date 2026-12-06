@@ -42,6 +42,10 @@ built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
 
+Unshipped protocol drafts, spikes, and pre-activation cloud designs stay in Brain or private
+`EdgeVector/exemem-infra`. Wire contracts and design docs enter public `EdgeVector/lastdb`
+only when approved for `lastdb_node` implementation.
+
 ## Signed log and sharing (cloud API v3)
 
 The unsigned mutation log, proposal log, and snapshot path are retired.
