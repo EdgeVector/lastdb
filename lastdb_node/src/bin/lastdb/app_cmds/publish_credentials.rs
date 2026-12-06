@@ -255,13 +255,13 @@ pub(super) async fn post_publish(
         Some((url, api_key, payload)),
     )
     .await?;
-    serde_json::from_value(body.clone())
+    let _: exemem_cloud_api::registry::PublishAppResponse = serde_json::from_value(body.clone())
         .map_err(|e| format!("registry publish response did not match contract: {e}"))?;
     Ok(body)
 }
 
 pub(super) enum TarballUploadOutcome {
-    Uploaded(Value),
+    Uploaded,
     Unsupported,
 }
 
@@ -306,9 +306,9 @@ pub(super) async fn post_tarball(
         Some((url, api_key, &app_ctx)),
     )
     .await?;
-    let _: exemem_cloud_api::registry::UploadTarballResponse = serde_json::from_value(body.clone())
+    let _: exemem_cloud_api::registry::UploadTarballResponse = serde_json::from_value(body)
         .map_err(|e| format!("registry tarball response did not match contract: {e}"))?;
-    Ok(TarballUploadOutcome::Uploaded(body))
+    Ok(TarballUploadOutcome::Uploaded)
 }
 
 pub(super) async fn get_owned_app(

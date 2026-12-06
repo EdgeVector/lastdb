@@ -17,6 +17,7 @@ pub mod managed;
 mod managed_manifest;
 mod managed_receipt_codec;
 mod managed_tarball;
+mod managed_tarball_extract;
 
 pub(crate) fn local_install_plan(
     source: &std::path::Path,
