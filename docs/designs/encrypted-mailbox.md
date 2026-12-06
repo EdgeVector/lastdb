@@ -210,10 +210,12 @@ the link as empty.
 ### Reading a mailbox
 
 A read is one GET of that address. While an invite is open, the owner's node
-reads the request address and the new node reads the response address, with
-backoff, and both stop when the token ends (Addendum A). A Deliver viewer
-polls only while it is showing the data (Addendum C). There is no
-node-to-node connection and no unclaimed-link poll.
+checks the request address once at startup and then every 60 seconds while the
+node is running, and stops when the invite is redeemed or ends. The joiner
+checks the response address starting at 5 seconds, backing off to at most 60
+seconds, until the invite ends (Addendum A). A Deliver viewer polls only while
+it is showing the data (Addendum C). There is no node-to-node connection and
+no unclaimed-link poll.
 
 ## 5. Security and privacy
 
@@ -258,11 +260,11 @@ per GB-month, free egress; Lambda about $0.30 per million calls):
 | --- | --- | --- |
 | Deliver viewer, open 8 hours a day, refreshing every 60 s | at most 0.014 M before the edge cache | at most $0.005 per viewer |
 
-An invite is two objects of at most 64 KiB. The owner and the joiner read them
-with backoff until the 24-hour end, then stop. Deliver to a large audience is
-the only cost that grows on its own; the 30-second edge cache holds it to about
-two uncached reads per minute per object at each Cloudflare location, however
-many viewers there are.
+An invite is two objects of at most 64 KiB. Each side makes at most about
+1,440 GETs per open invite per day, and the 24-hour end caps that (Addendum A).
+Deliver to a large audience is the only cost that grows on its own; the
+30-second edge cache holds it to about two uncached reads per minute per
+object at each Cloudflare location, however many viewers there are.
 
 Uploads cost about $4.80 per million including the Lambda that signs them.
 Storage is charged to the sender's quota (section 4). An invite's two objects
@@ -415,21 +417,26 @@ cap, and the end. It does not store the voucher.
    The object is at most 64 KiB.
 3. ExeMem hashes the voucher, accepts that stored hash once, and rejects any
    later upload. The first redeemer wins.
-4. The owner's node reads the request address while the invite is open. It
-   checks the joiner's signature and recomputes the proof. It signs the
-   ordinary grant for that joiner key only, through the normal signed-log
-   path, with the token's database and role, ending no later than the token.
-   It then uploads an `InviteJoin` to the response address on its paid
-   account. The join is signed by the owner and sealed to the joiner key. It
-   carries the joiner key, the database, the role, the grant entry hash, the
-   grant end, and the read key. It does not carry a per-contact mailbox secret.
-   Catch-up is the relay the app already uses.
-5. The new node reads the response address with backoff until the invite ends.
-   It verifies the owner's signature against the token, checks that the join
-   names its key, attaches the database, and catches up from R2.
+4. While the invite is open, the owner's node checks the request address once
+   at startup and then every 60 seconds while the node is running. It stops
+   when the invite is redeemed or ends. It checks the joiner's signature and
+   recomputes the proof. It signs the ordinary grant for that joiner key only,
+   through the normal signed-log path, with the token's database and role,
+   ending no later than the token. It then uploads an `InviteJoin` to the
+   response address on its paid account. The join is signed by the owner and
+   sealed to the joiner key. It carries the joiner key, the database, the
+   role, the grant entry hash, the grant end, and the read key. It does not
+   carry a per-contact mailbox secret. Catch-up is the relay the app already uses.
+5. The new node checks the response address starting at 5 seconds, backing off
+   to at most 60 seconds, until the invite ends. It verifies the owner's
+   signature against the token, checks that the join names its key, attaches
+   the database, and catches up from R2.
 6. The owner sees the joiner's name and key fingerprint. Removing that node
    stops renewal. The grant ends at its `until_ms`, which is at most 24 hours
    for an invite grant. There is no revocation.
+
+That cadence puts at most about 1,440 GETs per open invite per side per day on
+ExeMem. The 24-hour end caps the total.
 
 An invitee has no paid account and cannot upload anything else. If the owner
 is offline, the invite expires when the token ends. The joiner stops reading.
