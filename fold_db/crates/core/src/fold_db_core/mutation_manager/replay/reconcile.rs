@@ -183,69 +183,18 @@ impl MutationManager {
             }
             cursor = next;
         }
-        let saved_cleared =
-            saved_fields::reconcile_saved_replay_floor(self, schema_name, floor, target).await?;
-        let saved_deferred = self
-            .replay_saved_recovered(schema_name, &saved_cleared, &replayed, recovered)
-            .await?;
+        let saved_deferred = saved_fields::reconcile_saved_replay_floor(
+            self,
+            schema_name,
+            floor,
+            target,
+            &replayed,
+            recovered,
+        )
+        .await?;
         deferred.extend(saved_deferred);
-        Ok(deferred)
-    }
-
-    async fn replay_saved_recovered(
-        &self,
-        schema_name: &str,
-        saved_cleared: &[String],
-        replayed: &BTreeSet<String>,
-        recovered: &RecoveredMap,
-    ) -> Result<Vec<String>, SchemaError> {
-        let pending: Vec<&String> = saved_cleared
-            .iter()
-            .filter(|digest| !replayed.contains(*digest) && recovered.contains_key(*digest))
-            .collect();
-        if pending.is_empty() {
-            return Ok(Vec::new());
-        }
-        let runtime = self.db_ops.native_runtime();
-        let mut deferred = Vec::new();
-        for chunk in pending.chunks(32) {
-            let chunk_deferred = runtime
-                .replay_accepted(transaction::scope(Arc::clone(&runtime), async {
-                    let Some(live_schema) = self.resolve_replay_schema(schema_name).await? else {
-                        return Ok(Vec::new());
-                    };
-                    let mut defer = Vec::new();
-                    for &digest in chunk {
-                        let Some(entries) = recovered.get(digest) else {
-                            continue;
-                        };
-                        let live_ok = entries.iter().all(|(_, m)| {
-                            self.replay_compatible_address(&live_schema, m).is_some()
-                        });
-                        if !live_ok {
-                            defer.push(digest.clone());
-                            continue;
-                        }
-                        for (rec_stamp, mutation) in entries {
-                            let Some(address) =
-                                self.replay_compatible_address(&live_schema, mutation)
-                            else {
-                                continue;
-                            };
-                            self.merge_validated_record(
-                                &live_schema,
-                                &address,
-                                mutation.clone(),
-                                rec_stamp,
-                            )
-                            .await?;
-                        }
-                    }
-                    Ok::<_, SchemaError>(defer)
-                }))
-                .await?;
-            deferred.extend(chunk_deferred);
-        }
+        deferred.sort();
+        deferred.dedup();
         Ok(deferred)
     }
 
@@ -264,6 +213,7 @@ impl MutationManager {
         let Some(target) = self.resolve_replay_schema(schema_name).await? else {
             return Ok(());
         };
+        let metadata = self.db_ops.metadata();
         for digest in deferred {
             let Some(entries) = recovered.get(digest).filter(|list| !list.is_empty()) else {
                 continue;
@@ -278,6 +228,14 @@ impl MutationManager {
                     self.prune_incompatible_record(&target, &address, key, floor)
                         .await?;
                 }
+            } else {
+                let prior_delete = metadata
+                    .replay_slot_winner(ReplayTarget::Record(&address), DELETE_SLOT)
+                    .await?
+                    .filter(|stamp| stamp > floor);
+                metadata
+                    .reset_incompatible_record_replay(&address, prior_delete.as_ref())
+                    .await?;
             }
             for (rec_stamp, mutation) in entries {
                 let Some(rec_addr) = self.replay_compatible_address(&target, mutation) else {

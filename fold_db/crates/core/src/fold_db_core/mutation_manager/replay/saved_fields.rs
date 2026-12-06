@@ -285,12 +285,16 @@ pub(super) async fn incompatible_saved_replay_digests(
 
 /// Sweep `signed-replay-fields:schema:<space>:` entries whose winning stamp is
 /// absent or at or below `floor`, or whose fields are incompatible with `target`.
-/// Returns record-address digests cleared as post-floor incompatible.
+/// Compatible predecessors in `recovered` are replayed in the same transaction as
+/// the clear; digests whose recovered entries require a field-type change in
+/// `target` are left untouched on disk and returned for deferred commit.
 pub(super) async fn reconcile_saved_replay_floor(
     manager: &MutationManager,
     schema_name: &str,
     floor: &ReplayStamp,
     target: Option<&Schema>,
+    replayed: &std::collections::BTreeSet<String>,
+    recovered: &std::collections::BTreeMap<String, Vec<(ReplayStamp, Mutation)>>,
 ) -> Result<Vec<String>, SchemaError> {
     let records = manager.db_ops.records();
     let prefix = records.format.saved_replay_prefix(schema_name);
@@ -298,24 +302,75 @@ pub(super) async fn reconcile_saved_replay_floor(
     let store = records.format.metadata_reader();
     let runtime = manager.db_ops.native_runtime();
     let metadata = manager.db_ops.metadata();
+    let page_rows = if target.is_some() {
+        32
+    } else {
+        crate::storage::format::SCHEMA_RELEASE_ROWS
+    };
     let mut walk = crate::db_operations::record_store::RangeWalk::new(
         start.as_bytes(),
         end.as_bytes(),
-        crate::storage::format::SCHEMA_RELEASE_ROWS,
+        page_rows,
     );
-    let mut cleared = Vec::new();
+    let mut deferred = Vec::new();
     while !walk.done() {
         let rows = records.walk_store_step(&store, &mut walk).await?;
-        if !rows.is_empty() {
-            let keys = rows.into_iter().map(|(k, _)| k).collect();
-            let page = runtime
-                .replay_accepted(crate::storage::disk_pack::transaction::scope(
-                    std::sync::Arc::clone(&runtime),
-                    metadata.clear_saved_replay_at_floor(schema_name, keys, floor, target),
-                ))
-                .await?;
-            cleared.extend(page);
+        if rows.is_empty() {
+            continue;
         }
+        let keys = rows.into_iter().map(|(k, _)| k).collect();
+        let page_deferred = runtime
+            .replay_accepted(crate::storage::disk_pack::transaction::scope(
+                std::sync::Arc::clone(&runtime),
+                async {
+                    let live_schema = manager.resolve_replay_schema(schema_name).await?;
+                    let skip: std::collections::BTreeSet<String> = live_schema
+                        .as_ref()
+                        .map_or_else(std::collections::BTreeSet::new, |live| {
+                            recovered
+                                .iter()
+                                .filter(|(digest, entries)| {
+                                    !replayed.contains(*digest)
+                                        && entries.iter().any(|(_, m)| {
+                                            manager.replay_compatible_address(live, m).is_none()
+                                        })
+                                })
+                                .map(|(digest, _)| digest.clone())
+                                .collect()
+                        });
+                    let (cleared, skipped) = metadata
+                        .clear_saved_replay_at_floor(schema_name, keys, floor, target, &skip)
+                        .await?;
+                    if let Some(live) = &live_schema {
+                        for digest in cleared {
+                            if replayed.contains(&digest) {
+                                continue;
+                            }
+                            let Some(entries) = recovered.get(&digest) else {
+                                continue;
+                            };
+                            for (rec_stamp, mutation) in entries {
+                                let Some(address) =
+                                    manager.replay_compatible_address(live, mutation)
+                                else {
+                                    continue;
+                                };
+                                manager
+                                    .merge_validated_record(
+                                        live,
+                                        &address,
+                                        mutation.clone(),
+                                        rec_stamp,
+                                    )
+                                    .await?;
+                            }
+                        }
+                    }
+                    Ok::<_, SchemaError>(skipped)
+                },
+            ))
+            .await?;
+        deferred.extend(page_deferred);
     }
-    Ok(cleared)
+    Ok(deferred)
 }

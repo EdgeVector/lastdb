@@ -210,17 +210,18 @@ impl Metadata {
 
     /// Delete a page of `signed-replay-fields:schema:<space>:<digest>` entries whose
     /// record winner stamp is absent or at or below `floor`, plus any post-floor
-    /// saved fields incompatible with `target` when pruning inherited schema fields.
-    /// Returns record-address digests cleared as post-floor incompatible.
+    /// saved fields incompatible with `target` that are not in `skip_incompatible`.
+    /// Returns `(cleared_incompatible, deferred_incompatible)` digests.
     pub(crate) async fn clear_saved_replay_at_floor(
         &self,
         schema_name: &str,
         index_keys: Vec<Vec<u8>>,
         floor: &ReplayStamp,
         target: Option<&Schema>,
-    ) -> Res<Vec<String>> {
+        skip_incompatible: &std::collections::BTreeSet<String>,
+    ) -> Res<(Vec<String>, Vec<String>)> {
         if index_keys.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         self.require_scope().map_err(read_err)?;
         let digests = saved_index_digests(schema_name, &index_keys)?;
@@ -245,6 +246,7 @@ impl Metadata {
         }
         let mut ops = Vec::new();
         let mut cleared_incompatible = Vec::new();
+        let mut deferred_incompatible = Vec::new();
         for (((index_key, digest), (saved_key, saved_val)), winner_val) in index_keys
             .into_iter()
             .zip(digests)
@@ -256,6 +258,10 @@ impl Metadata {
                 .transpose()?;
             if winner.as_ref().is_some_and(|w| w > floor) {
                 if target.is_none_or(|schema| is_saved_compatible(schema, saved_val.as_deref())) {
+                    continue;
+                }
+                if skip_incompatible.contains(&digest) {
+                    deferred_incompatible.push(digest);
                     continue;
                 }
                 ops.push(KvMutation::trim(index_key, 0));
@@ -283,7 +289,7 @@ impl Metadata {
         if !ops.is_empty() {
             self.store.batch_mutate(ops).await.map_err(read_err)?;
         }
-        Ok(cleared_incompatible)
+        Ok((cleared_incompatible, deferred_incompatible))
     }
 
     /// Delete a page of `signed-replay-fields:schema:<space>:<digest>` index rows

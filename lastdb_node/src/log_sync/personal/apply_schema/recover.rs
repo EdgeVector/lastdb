@@ -112,11 +112,12 @@ async fn collect_from_relay(
     let mut snapshot_positions: Option<BTreeMap<String, u64>> = None;
     let own_cap = (scope.applying.0 == ctx.own_stream).then(|| scope.applying.1.saturating_sub(1));
     for (stream, head) in streams.iter().zip(heads) {
-        if head.as_ref().is_some_and(|held| held.frozen) {
-            continue;
-        }
         let limit = if stream.is(&ctx.node_hex, &ctx.device_hex) {
-            own_cap.map_or(stream.head_seq, |cap| cap.min(stream.head_seq))
+            let cap = head
+                .as_ref()
+                .filter(|held| held.frozen)
+                .map_or(stream.head_seq, |held| held.seq.min(stream.head_seq));
+            own_cap.map_or(cap, |c| c.min(cap))
         } else {
             head.as_ref().map_or(0, |h| h.seq).min(stream.head_seq)
         };
@@ -221,8 +222,12 @@ async fn collect_from_spool(
     scope: &RecoveryScope<'_>,
     candidates: &mut BTreeMap<ReplayStamp, Candidate>,
 ) -> Result<(), String> {
+    let status = ctx.runtime.accepted_status();
+    let mut after = status.acked;
+    if status.head <= after {
+        return Ok(());
+    }
     let own_cap = (scope.applying.0 == ctx.own_stream).then(|| scope.applying.1.saturating_sub(1));
-    let mut after = 0u64;
     loop {
         if own_cap.is_some_and(|cap| after >= cap) {
             break;
@@ -302,7 +307,7 @@ fn consider_entry(
             digest,
             header,
             body,
-            record,
+            record: *record,
             spooled_file,
         },
     );
