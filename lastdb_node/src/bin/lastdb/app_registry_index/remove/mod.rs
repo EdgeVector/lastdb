@@ -34,7 +34,7 @@ use super::managed::{self, ManagedReceipt};
 use super::managed_manifest::InstallPlan;
 use super::{str_err, RECEIPT_FILE};
 
-mod files;
+pub(in crate::app_registry_index) mod files;
 mod uninstall;
 
 /// Connect failures use this text. A timeout says `client timeout after` and

@@ -40,6 +40,8 @@ struct ExememCloudContract {
     upload_tarball_req: registry::UploadTarballRequest,
     upload_tarball_res: registry::UploadTarballResponse,
     tarball_meta: registry::RegistryTarballMeta,
+    revoke_app_req: registry::SignedAppRevocation,
+    revoke_app_res: registry::RevokeAppResponse,
     registry_health_res: registry::RegistryHealthResponse,
     owner_app_res: registry::OwnerAppResponse,
     interface_list: registry::InterfaceListDoc,

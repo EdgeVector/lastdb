@@ -95,3 +95,37 @@ pub fn install_poll(data_home: &std::path::Path) -> Result<(), String> {
 pub fn install_poll(_data_home: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
+
+/// The updater LaunchAgent's stdout and stderr files (`install_poll.rs`) are cleared
+/// at the start of a pass once either is larger than this. Nothing else rotates them.
+const POLL_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Clear an oversized updater log. launchd opens both files for appending, so the
+/// pass's own writes continue at the new end. Best effort: a failure here must not
+/// stop the upgrade.
+pub(crate) fn trim_poll_logs() {
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(home).join(".local/state/lastdb-app-registry");
+    for name in ["upgrade.err", "upgrade.log"] {
+        let path = dir.join(name);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.len() <= POLL_LOG_MAX_BYTES {
+            continue;
+        }
+        let cleared = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_len(0));
+        if cleared.is_ok() {
+            eprintln!(
+                "cleared {} ({} bytes, limit {POLL_LOG_MAX_BYTES})",
+                path.display(),
+                meta.len()
+            );
+        }
+    }
+}

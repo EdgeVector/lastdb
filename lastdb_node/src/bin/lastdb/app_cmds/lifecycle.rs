@@ -28,12 +28,12 @@ fn installed_app_ids() -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-struct UpgradeTarget {
-    app: String,
-    cur: host::ManagedReceipt,
-    channel: String,
-    index: Option<String>,
-    stamp: PathBuf,
+pub(super) struct UpgradeTarget {
+    pub app: String,
+    pub cur: host::ManagedReceipt,
+    pub channel: String,
+    pub index: Option<String>,
+    pub stamp: PathBuf,
 }
 
 fn prepare_target(
@@ -138,13 +138,13 @@ fn partition_targets(
     groups
 }
 
-fn upgrade_group(
+pub(super) fn upgrade_group(
     home: &Path,
     consent: dependency_install::Consent<'_>,
     polling: bool,
     src: &CatalogSource,
     group: &[UpgradeTarget],
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<(Vec<serde_json::Value>, bool), String> {
     let ids: Vec<String> = group.iter().map(|t| t.app.clone()).collect();
     let root_channels: BTreeMap<String, String> = group
         .iter()
@@ -171,7 +171,8 @@ fn upgrade_group(
         },
         trust_key: src.trust_key.clone(),
     };
-    let receipts = dependency_install::upgrade(
+    let mut revocations = Vec::new();
+    let upgrade_res = dependency_install::upgrade(
         home,
         dependency_install::Consent {
             report: false,
@@ -181,7 +182,28 @@ fn upgrade_group(
         &effective,
         &root_channels,
         &root_indexes,
-    )?;
+        &mut revocations,
+    );
+    match upgrade_res {
+        Ok(receipts) => record_upgraded_group(polling, group, &receipts, &revocations),
+        Err(error) => super::revocation_enforce::handle_revoked_group_error(
+            home,
+            consent,
+            polling,
+            src,
+            group,
+            &revocations,
+            error,
+        ),
+    }
+}
+
+fn record_upgraded_group(
+    polling: bool,
+    group: &[UpgradeTarget],
+    receipts: &[host::ManagedReceipt],
+    revocations: &[registry::SignedAppRevocation],
+) -> Result<(Vec<serde_json::Value>, bool), String> {
     let now = chrono::Utc::now().to_rfc3339();
     let mut rows = Vec::new();
     for target in group {
@@ -192,13 +214,32 @@ fn upgrade_group(
                 || r.channel != target.cur.channel
                 || r.index != target.cur.index
         });
-        if !polling || changed {
-            rows.push(
-                json!({"app": target.app, "state": "current", "receipt": receipt, "receipts": receipts}),
+        let matched_rev = (!target.cur.inactive)
+            .then(|| registry::matching_revocation(&target.cur.listing, revocations))
+            .flatten();
+        if let (Some(rev), Some(new_receipt)) =
+            (matched_rev, receipt.filter(|r| r.sha != target.cur.sha))
+        {
+            eprintln!(
+                "warning: app '{}' ({} {}) matched signed revocation for {} '{}'; switched to safe release {} ({})",
+                target.app,
+                target.cur.version,
+                target.cur.sha,
+                rev.statement.target.target_type.as_str(),
+                rev.statement.target.value,
+                new_receipt.version,
+                new_receipt.sha,
             );
         }
+        if !polling || changed {
+            let mut row = json!({"app": target.app, "state": "current", "receipt": receipt, "receipts": receipts});
+            if let Some(rev) = matched_rev.filter(|_| changed) {
+                row["revocation"] = json!(rev);
+            }
+            rows.push(row);
+        }
     }
-    Ok(rows)
+    Ok((rows, false))
 }
 
 /// The resolver's answer when the selected registry lists no release of an app
@@ -209,44 +250,10 @@ const UNLISTED_ERROR: &str = "no eligible signed release of";
 const CATALOGUE_UNAVAILABLE: &str = "' is unavailable: ";
 
 /// True when the app's catalogue was read and lists no release of it.
-fn unlisted(error: &str) -> bool {
+pub(super) fn unlisted(error: &str) -> bool {
     error.contains(UNLISTED_ERROR)
         && !error.contains(CATALOGUE_UNAVAILABLE)
         && !error.contains(super::INCOMPATIBLE_APP_NEEDLE)
-}
-
-/// The updater LaunchAgent's stdout and stderr files (`install_poll.rs`) are cleared
-/// at the start of a pass once either is larger than this. Nothing else rotates them.
-const POLL_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
-
-/// Clear an oversized updater log. launchd opens both files for appending, so the
-/// pass's own writes continue at the new end. Best effort: a failure here must not
-/// stop the upgrade.
-fn trim_poll_logs() {
-    let Some(home) = std::env::var_os("HOME") else {
-        return;
-    };
-    let dir = PathBuf::from(home).join(".local/state/lastdb-app-registry");
-    for name in ["upgrade.err", "upgrade.log"] {
-        let path = dir.join(name);
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if meta.len() <= POLL_LOG_MAX_BYTES {
-            continue;
-        }
-        let cleared = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&path)
-            .and_then(|f| f.set_len(0));
-        if cleared.is_ok() {
-            eprintln!(
-                "cleared {} ({} bytes, limit {POLL_LOG_MAX_BYTES})",
-                path.display(),
-                meta.len()
-            );
-        }
-    }
 }
 
 /// `--accept-publisher` names one key, so it goes with exactly one app.
@@ -274,7 +281,7 @@ pub(super) fn upgrade_apps(
         return Err("the registry poll never accepts a changed publisher key".into());
     }
     if polling {
-        trim_poll_logs();
+        host::trim_poll_logs();
     }
     one_app_for_publisher(consent.publisher, names.len())?;
     let (mut results, mut failed) = (Vec::new(), false);
@@ -299,7 +306,10 @@ pub(super) fn upgrade_apps(
     };
     for group in &groups {
         match upgrade_group(home, consent, polling, src, group) {
-            Ok(rows) => results.extend(rows),
+            Ok((rows, group_failed)) => {
+                results.extend(rows);
+                failed |= group_failed;
+            }
             // An installed app whose registry no longer lists it (for example an app
             // that was turned off) has nothing to upgrade to. The updater reports it and
             // keeps the installed version, instead of failing every pass.

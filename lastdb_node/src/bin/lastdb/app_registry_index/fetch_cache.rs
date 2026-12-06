@@ -329,6 +329,11 @@ async fn fetch_supported_with_freshness(
             for (key, meta) in loaded.list.tarballs {
                 top.list.tarballs.entry(key).or_insert(meta);
             }
+            for rev in loaded.list.revocations {
+                if !top.list.revocations.contains(&rev) {
+                    top.list.revocations.push(rev);
+                }
+            }
             top.list.list_version = top.list.list_version.max(loaded.list.list_version);
         } else {
             merged = Some(loaded);

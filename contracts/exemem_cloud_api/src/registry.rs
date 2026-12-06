@@ -17,6 +17,8 @@ pub const REGISTRY_APPS_PATH: &str = "/v1/apps";
 pub const REGISTRY_APP_PATH_TEMPLATE: &str = "/v1/apps/{app_id}";
 /// Withdraw app release endpoint template (`POST`).
 pub const REGISTRY_APP_WITHDRAW_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/withdraw";
+/// Revoke app release or signing key endpoint template (`POST`).
+pub const REGISTRY_APP_REVOKE_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/revoke";
 /// Registry health endpoint (`GET`).
 pub const REGISTRY_HEALTH_PATH: &str = "/v1/health";
 /// Signed public app interface list path template (`GET`, paired with `.sig`).
@@ -184,6 +186,8 @@ pub struct PublishAppResponse {
 pub struct WithdrawAppRequest {
     pub channel: String,
     pub api_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_version: Option<String>,
 }
 
 /// 2xx response body for `POST /v1/apps/{app_id}/withdraw`.
@@ -192,6 +196,11 @@ pub struct WithdrawAppRequest {
 pub struct WithdrawAppResponse {
     pub status: String,
 }
+
+pub use crate::registry_revocation::{
+    AppRevocationStatement, AppRevocationTarget, AppRevocationTargetType, RevokeAppResponse,
+    SignedAppRevocation, APP_REVOCATION_KIND,
+};
 
 /// 2xx response body for `GET /v1/health`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -296,6 +305,8 @@ pub struct RegistryListDoc<E> {
     pub releases: Vec<E>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tarballs: BTreeMap<String, RegistryTarballMeta>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revocations: Vec<SignedAppRevocation>,
 }
 
 /// Legacy response grammar; it never emits npm range maps.

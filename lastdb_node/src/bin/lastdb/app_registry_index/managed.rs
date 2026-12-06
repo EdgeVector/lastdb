@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 pub use super::install_poll::install_poll;
+pub(crate) use super::install_poll::trim_poll_logs;
 use super::managed_manifest::{self, InstallPlan};
 use super::managed_receipt_codec as receipt_codec;
 pub(crate) use super::managed_receipt_codec::expected_receipt_index;
@@ -241,7 +242,9 @@ pub fn verify(
     if plan.consent_hash()? != current.consent_hash {
         return Err("install manifest changed since consent".into());
     }
-    managed_manifest::verify(root, &plan, current.listing.access.is_some())?;
+    let verify_links =
+        !(current.inactive && super::managed_recovery::is_rejected_source(root, &current.sha));
+    managed_manifest::verify(root, &plan, current.listing.access.is_some(), verify_links)?;
     super::managed_tarball::verify_source(&src, &current.sha)?;
     if let Some(home) = active_home.filter(|_| !current.inactive) {
         let restricted = current.listing.access.is_some();
@@ -252,13 +255,15 @@ pub fn verify(
 
 pub fn verify_or_restore(root: &Path, home: &Path, current: &ManagedReceipt) -> Result<(), String> {
     if let Err(error) = verify(root, Some(home), current) {
-        restore_previous(root, home)?;
+        super::managed_recovery::restore_previous(root, home)?;
         fs::write(
             root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE),
             &current.sha,
         )
         .map_err(str_err)?;
-        return Err(format!("current app failed its health check; restored previous version and held source: {error}"));
+        return Err(format!(
+            "current app failed its health check; restored previous version and held source: {error}"
+        ));
     }
     Ok(())
 }
@@ -334,59 +339,7 @@ pub(super) fn activate(
     Ok(())
 }
 
-pub fn rollback(app: &str, home: &Path) -> Result<ManagedReceipt, String> {
-    let _set_lock = super::dependency_state::lock()?;
-    super::dependency_transaction::recover(home)?;
-    let root = app_root(app)?;
-    let _lock = lock(&root)?;
-    let rejected = receipt(&root.join("current"))?;
-    let restored = restore_previous(&root, home)?;
-    fs::write(
-        root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE),
-        rejected.sha,
-    )
-    .map_err(str_err)?;
-    Ok(restored)
-}
-
-fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceipt, String> {
-    let target = fs::canonicalize(root.join("previous")).map_err(str_err)?;
-    let versions_dir =
-        fs::canonicalize(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)?;
-    if !target.starts_with(versions_dir) {
-        return Err("rollback target is outside app versions".into());
-    }
-    let prior = receipt(&target)?;
-    super::dependency_state::check_change(&prior.app_id, Some(&prior.listing))?;
-    if fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
-        .is_ok_and(|s| s.trim() == prior.sha)
-    {
-        return Err(
-            "previous source is held after rollback; explicit install consent is required".into(),
-        );
-    }
-    let (_, _, api, outbox, min_api) = super::running_node(home)?;
-    if !(min_api..=api).contains(&prior.listing.api_version)
-        || prior
-            .listing
-            .outbox_format_version
-            .is_some_and(|v| v != outbox)
-    {
-        return Err(
-            "previous app does not match the running node app API; install the app again from the registry"
-                .into(),
-        );
-    }
-    let source = target.join("source");
-    let plan = InstallPlan::load(&source, &prior.app_id)?;
-    let restricted = prior.listing.access.is_some();
-    // A restricted app is probed by `activate` -> `verify` after its prior schemas
-    // and grant are restored, matching `stage`.
-    if !restricted && !prior.inactive {
-        steps(&source, home, &prior.app_id, &plan.probe, restricted)?;
-    }
-    activate(root, &target, home, &prior)?;
-    Ok(prior)
-}
-
-pub(super) use super::managed_manifest::prune;
+pub(crate) use super::managed_recovery::{
+    deactivate_revoked, is_rejected_source, prune, record_rejected_source, rollback,
+    rollback_if_safe,
+};

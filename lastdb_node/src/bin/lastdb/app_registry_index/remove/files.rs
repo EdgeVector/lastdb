@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use super::super::command_names;
 use super::super::str_err;
 
-pub(super) fn unlink_commands(
+pub(in crate::app_registry_index) fn unlink_commands(
     app: &str,
     root: &Path,
     commands: &BTreeSet<String>,

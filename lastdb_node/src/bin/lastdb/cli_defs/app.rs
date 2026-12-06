@@ -83,9 +83,57 @@ pub(crate) struct WithdrawAppArgs {
     /// Exact registry channel to withdraw from.
     #[arg(long)]
     pub channel: String,
-    /// Exact app API interface. Every version on this interface is withdrawn.
+    /// Exact app API interface. Without `--version`, every version on this interface is withdrawn.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     pub api_version: u32,
+    /// Optional single app version to yank without withdrawing other versions on this interface.
+    #[arg(long, value_name = "VERSION")]
+    pub version: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+#[group(required = true, multiple = false)]
+pub(crate) struct RevokeTargetArgs {
+    /// Revoke one published `app_version`.
+    #[arg(long, value_name = "VERSION")]
+    pub version: Option<String>,
+    /// Revoke one exact git commit `sha`.
+    #[arg(long, value_name = "SHA")]
+    pub sha: Option<String>,
+    /// Revoke all releases signed by one delegated CI key (base64 Ed25519 pubkey).
+    #[arg(long, value_name = "PUBKEY")]
+    pub delegate_key: Option<String>,
+    /// Revoke all releases signed under one compromised root publisher key (base64 Ed25519 pubkey).
+    #[arg(long, value_name = "PUBKEY")]
+    pub publisher_key: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct RevokeAppArgs {
+    /// Owned app whose release or signing key should be revoked.
+    pub app_id: String,
+    /// Exact registry channel (`stable` or `next`).
+    #[arg(long)]
+    pub channel: String,
+    /// Exact app API interface (defaults to 1).
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..), default_value_t = 1)]
+    pub api_version: u32,
+    #[command(flatten)]
+    pub target: RevokeTargetArgs,
+    /// Optional human-readable revocation reason (up to 512 chars).
+    #[arg(long, value_name = "TEXT")]
+    pub reason: Option<String>,
+    #[arg(long, value_parser = ["dev", "prod"])]
+    pub env: Option<String>,
+    #[arg(long)]
+    pub api_key: Option<String>,
+    /// Existing root publisher signing key. Use `-` to read it from stdin.
+    #[arg(long)]
+    pub key_file: Option<PathBuf>,
+    #[arg(long)]
+    pub registry_url: Option<String>,
     #[arg(long)]
     pub json: bool,
 }
@@ -244,8 +292,10 @@ pub(crate) enum AppCommand {
     Show(OwnerAppArgs),
     /// Inspect a public app's signed registry listing and optional rank score.
     Info(AppInfoArgs),
-    /// Withdraw all registry releases of one owned channel/API interface. Installed apps stay.
+    /// Withdraw registry releases of one owned channel/API interface (or one `--version`). Installed apps stay.
     Withdraw(WithdrawAppArgs),
+    /// Submit a root-signed revocation for a compromised app version, commit, or signing key.
+    Revoke(RevokeAppArgs),
     List {
         #[arg(value_name = "APP")]
         app_id: Option<String>,

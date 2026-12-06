@@ -275,9 +275,17 @@ pub(super) fn install(
     Ok(())
 }
 
-pub(super) fn verify(root: &Path, plan: &InstallPlan, restricted: bool) -> Result<(), String> {
+pub(super) fn verify(
+    root: &Path,
+    plan: &InstallPlan,
+    restricted: bool,
+    verify_links: bool,
+) -> Result<(), String> {
     let (src, bin) = (root.join("current/source"), bin_root()?);
     validate_sources(&src, plan)?;
+    if !verify_links {
+        return Ok(());
+    }
     if restricted {
         validate_launcher_target(&bin)?;
     }
@@ -372,22 +380,4 @@ pub(super) fn verify_git_source(source: &Path, expected_sha: &str) -> Result<(),
     git_ok(source, &["diff", "--quiet", "HEAD", "--"])
         .map(|_| ())
         .map_err(|_| "installed tracked source changed".into())
-}
-
-pub(super) fn prune(root: &Path) -> Result<(), String> {
-    let cur = fs::canonicalize(root.join("current")).ok();
-    let prev = fs::canonicalize(root.join("previous")).ok();
-    let mut versions = Vec::new();
-    for e in fs::read_dir(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)? {
-        let p = e.map_err(str_err)?.path();
-        if let Ok(r) = super::managed::receipt(&p) {
-            versions.push((r.installed_at, p));
-        }
-    }
-    versions.sort_by(|a, b| b.0.cmp(&a.0));
-    let keep = |p: &Path| cur.as_deref() == Some(p) || prev.as_deref() == Some(p);
-    for (_, p) in versions.into_iter().filter(|(_, p)| !keep(p)).skip(1) {
-        fs::remove_dir_all(p).map_err(str_err)?;
-    }
-    Ok(())
 }

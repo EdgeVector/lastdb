@@ -12,6 +12,7 @@ pub(super) struct ResolveOptions<'a> {
     pub channel: &'a str,
     pub root_channels: &'a BTreeMap<String, String>,
     pub flexible_roots: bool,
+    pub revoked_installed: &'a BTreeSet<String>,
 }
 
 #[derive(Clone)]
@@ -78,7 +79,9 @@ pub(super) fn resolve(
                 format!("no eligible signed release of '{app}' in the selected registry")
             })?;
         if let Some(prior) = installed.get(app) {
-            if cmp_entry_version(&row.entry, &prior.listing).is_lt() {
+            if !opts.revoked_installed.contains(app)
+                && cmp_entry_version(&row.entry, &prior.listing).is_lt()
+            {
                 missing.insert(app.clone());
                 return Err(format!(
                     "installing '{app}' would downgrade {}; choose a compatible release explicitly",
@@ -179,11 +182,13 @@ fn permitted_for(
     opts: &ResolveOptions<'_>,
     parent_channels: &BTreeSet<&str>,
 ) -> bool {
+    let allow_downgrade = opts.revoked_installed.contains(app);
     if roots.contains(app) {
         let channel = root_channel(app, opts);
         return row.entry.channel == channel
-            && installed
-                .is_none_or(|prior| !cmp_entry_version(&row.entry, &prior.listing).is_lt());
+            && (allow_downgrade
+                || installed
+                    .is_none_or(|prior| !cmp_entry_version(&row.entry, &prior.listing).is_lt()));
     }
     installed.map_or_else(
         || {
@@ -196,7 +201,7 @@ fn permitted_for(
         |prior| {
             row.entry.channel == prior.channel
                 && row.entry.publisher_key == prior.publisher
-                && !cmp_entry_version(&row.entry, &prior.listing).is_lt()
+                && (allow_downgrade || !cmp_entry_version(&row.entry, &prior.listing).is_lt())
         },
     )
 }

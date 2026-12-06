@@ -2,7 +2,7 @@
 
 use crate::{
     canonicalize, list::valid_sha, sign, valid_app_id, verify, verify_delegation,
-    verifying_key_from_base64, SigningKey, SIGNATURE_LEN,
+    verifying_key_from_base64, ListEntry, SigningKey, SIGNATURE_LEN,
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -10,6 +10,7 @@ pub use exemem_cloud_api::registry::{
     RegistryTarballMeta, APP_TARBALL_KIND, MAX_APP_TARBALL_BYTES,
 };
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
 
 /// Map key used in `list_version: 2` top-level `tarballs` objects (`<app_id>@<sha>`).
 #[must_use]
@@ -82,4 +83,35 @@ pub fn verify_tarball_meta(
         .map_err(|e| e.to_string())?;
     verify(&key, &sig, &bytes)
         .map_err(|_| format!("tarball signature does not verify for {app_id}@{sha}"))
+}
+
+pub(crate) fn validate_tarballs(
+    tarballs: &BTreeMap<String, RegistryTarballMeta>,
+    apps: &[ListEntry],
+    releases: &[ListEntry],
+) -> Result<(), String> {
+    if tarballs.is_empty() {
+        return Ok(());
+    }
+    let mut expected_publishers: BTreeMap<(&str, &str), HashSet<&str>> = BTreeMap::new();
+    for entry in apps.iter().chain(releases) {
+        expected_publishers
+            .entry((entry.app_id.as_str(), entry.sha.as_str()))
+            .or_default()
+            .insert(entry.publisher_key.as_str());
+    }
+    for (key, meta) in tarballs {
+        let Some((app_id, sha)) = key.split_once('@') else {
+            return Err("invalid registry tarball key".into());
+        };
+        verify_tarball_meta(app_id, sha, meta)?;
+        if let Some(publishers) = expected_publishers.get(&(app_id, sha)) {
+            if !publishers.contains(meta.publisher_key.as_str()) {
+                return Err(format!(
+                    "tarball publisher key does not match release entry for {app_id}"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
