@@ -155,10 +155,8 @@ fn command(
     let (mut cmd, sandboxed) = match &paths {
         Some(step_paths) if step_paths.ctx.paths.bound => {
             let apps_root = super::managed::apps_root()?;
-            let owner_socket = lastdb_node::lastdb_uds::socket_path(home);
             let spec = SandboxSpec {
                 home,
-                owner_socket: &owner_socket,
                 socket: &step_paths.ctx.paths.socket,
                 apps_root: &apps_root,
                 app_data: &step_paths.ctx.paths.data_dir,

@@ -2,8 +2,9 @@
 //!
 //! Launches and restricted install steps keep `(allow default)` so compilers,
 //! runtimes, network access, `/tmp`, and user workspace files work normally.
-//! Only `<home>` (daemon sockets, keys, grants, raw databases) and writes to
-//! `<apps_root>` outside the app's own writable directories are denied.
+//! Only sensitive `<home>` state, `<home>/apps.sock`, other apps' bound
+//! sockets, and writes to `<apps_root>` outside the app's own writable
+//! directories are denied.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,6 @@ pub(crate) const ENV_DISABLE_APP_SANDBOX: &str = "LASTDB_DISABLE_APP_SANDBOX";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct SandboxSpec<'a> {
     pub(crate) home: &'a Path,
-    pub(crate) owner_socket: &'a Path,
     pub(crate) socket: &'a Path,
     pub(crate) apps_root: &'a Path,
     pub(crate) app_data: &'a Path,
@@ -52,42 +52,65 @@ pub(crate) fn command(program: &OsStr, spec: &SandboxSpec<'_>) -> (Command, bool
     if app_data == home || app_data.starts_with(&home) {
         return (Command::new(program), false);
     }
+    let rules = build_rules(spec, &home, &app_data);
+    let mut cmd = Command::new("/usr/bin/sandbox-exec");
+    cmd.arg("-p").arg(rules.join("\n")).arg(program);
+    (cmd, true)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn command(program: &OsStr, _spec: &SandboxSpec<'_>) -> (Command, bool) {
+    (Command::new(program), false)
+}
+
+#[cfg(target_os = "macos")]
+fn build_rules(spec: &SandboxSpec<'_>, home: &Path, app_data: &Path) -> Vec<String> {
     let socket = canonical_path(spec.socket);
-    let owner_socket = canonical_path(spec.owner_socket);
     let apps_root = canonical_path(spec.apps_root);
-    let extra_sockets: Vec<PathBuf> = spec
-        .extra_sockets
-        .iter()
-        .map(|p| canonical_path(p))
-        .filter(|p| *p != home && !p.starts_with(&home))
-        .collect();
-    let mut rules = vec![
-        "(version 1)".to_owned(),
-        "(allow default)".to_owned(),
-        format!("(deny file-read* file-write* (subpath {}))", quote(&home)),
-        format!("(allow file-read-metadata (literal {}))", quote(&home)),
-        format!(
-            "(deny network-outbound (remote unix-socket (subpath {})))",
-            quote(&home)
-        ),
-    ];
-    if owner_socket != home
-        && !owner_socket.starts_with(&home)
-        && owner_socket != socket
-        && !extra_sockets.contains(&owner_socket)
-    {
+    let mut rules = vec!["(version 1)".to_owned(), "(allow default)".to_owned()];
+    append_home_rules(&mut rules, home);
+    append_socket_rules(&mut rules, spec, home, &socket, &apps_root);
+    append_apps_rules(&mut rules, spec, home, &apps_root, app_data);
+    rules
+}
+
+#[cfg(target_os = "macos")]
+fn append_home_rules(rules: &mut Vec<String>, home: &Path) {
+    rules.push(format!("(deny file-write* (subpath {}))", quote(home)));
+    for file in ["identity.key", "app-grants.json"] {
         rules.push(format!(
-            "(deny file-read* file-write* (literal {}))",
-            quote(&owner_socket)
-        ));
-        rules.push(format!(
-            "(deny network-outbound (remote unix-socket (path-literal {})))",
-            quote(&owner_socket)
+            "(deny file-read* (literal {}))",
+            quote(&home.join(file))
         ));
     }
+    for dir in ["databases", "data", "cloud", "upgrade", "spool"] {
+        rules.push(format!(
+            "(deny file-read* (subpath {}))",
+            quote(&home.join(dir))
+        ));
+    }
+    let apps_sock = home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME);
+    rules.push(format!(
+        "(deny file-read* file-write* (literal {}))",
+        quote(&apps_sock)
+    ));
+    rules.push(format!(
+        "(deny network-outbound (remote unix-socket (path-literal {})))",
+        quote(&apps_sock)
+    ));
+}
+
+#[cfg(target_os = "macos")]
+fn append_socket_rules(
+    rules: &mut Vec<String>,
+    spec: &SandboxSpec<'_>,
+    home: &Path,
+    socket: &Path,
+    apps_root: &Path,
+) {
     if let Some(socket_dir) = socket.parent().filter(|&dir| {
-        dir != home.as_path()
-            && dir != apps_root.as_path()
+        dir != home
+            && dir != apps_root
             && dir
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -103,7 +126,7 @@ pub(crate) fn command(program: &OsStr, spec: &SandboxSpec<'_>) -> (Command, bool
         ));
         rules.push(format!(
             "(allow file-read* file-write* (literal {}))",
-            quote(&socket)
+            quote(socket)
         ));
         rules.push(format!(
             "(deny network-outbound (remote unix-socket (subpath {})))",
@@ -111,30 +134,38 @@ pub(crate) fn command(program: &OsStr, spec: &SandboxSpec<'_>) -> (Command, bool
         ));
         rules.push(format!(
             "(allow network-outbound (remote unix-socket (path-literal {})))",
-            quote(&socket)
+            quote(socket)
         ));
     }
-    for extra in &extra_sockets {
+    for extra in spec.extra_sockets {
+        let extra = canonical_path(extra);
+        if extra == home || extra.starts_with(home) {
+            continue;
+        }
         rules.push(format!(
             "(allow file-read* file-write* (literal {}))",
-            quote(extra)
+            quote(&extra)
         ));
         rules.push(format!(
             "(allow network-outbound (remote unix-socket (path-literal {})))",
-            quote(extra)
+            quote(&extra)
         ));
     }
-    rules.push(format!(
-        "(deny file-write* (subpath {}))",
-        quote(&apps_root)
-    ));
-    rules.push(format!(
-        "(allow file-write* (subpath {}))",
-        quote(&app_data)
-    ));
+}
+
+#[cfg(target_os = "macos")]
+fn append_apps_rules(
+    rules: &mut Vec<String>,
+    spec: &SandboxSpec<'_>,
+    home: &Path,
+    apps_root: &Path,
+    app_data: &Path,
+) {
+    rules.push(format!("(deny file-write* (subpath {}))", quote(apps_root)));
+    rules.push(format!("(allow file-write* (subpath {}))", quote(app_data)));
     for dir in spec.extra_writable_dirs {
         let dir = canonical_path(dir);
-        if dir != home && !dir.starts_with(&home) {
+        if dir != home && !dir.starts_with(home) {
             rules.push(format!("(allow file-write* (subpath {}))", quote(&dir)));
         }
     }
@@ -146,14 +177,6 @@ pub(crate) fn command(program: &OsStr, spec: &SandboxSpec<'_>) -> (Command, bool
         let log = canonical_path(log);
         rules.push(format!("(allow file-write* (literal {}))", quote(&log)));
     }
-    let mut cmd = Command::new("/usr/bin/sandbox-exec");
-    cmd.arg("-p").arg(rules.join("\n")).arg(program);
-    (cmd, true)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn command(program: &OsStr, _spec: &SandboxSpec<'_>) -> (Command, bool) {
-    (Command::new(program), false)
 }
 
 fn env_flag(name: &str) -> bool {

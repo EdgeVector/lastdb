@@ -101,10 +101,8 @@ fn prepare(
     std::fs::create_dir_all(&temp)
         .map_err(|error| format!("could not create {}: {error}", temp.display()))?;
     let apps_root = crate::app_registry_index::managed::apps_root()?;
-    let owner_socket = lastdb_node::lastdb_uds::socket_path(home);
     let spec = SandboxSpec {
         home,
-        owner_socket: &owner_socket,
         socket: &ctx.paths.socket,
         apps_root: &apps_root,
         app_data: &ctx.paths.data_dir,
