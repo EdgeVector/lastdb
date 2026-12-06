@@ -27,7 +27,7 @@ const SIGNED_MID_SIGNER: &[u8] = b"\",\"signer\":\"";
 const SIGNED_MID_VER: &[u8] = b"\",\"version\":";
 
 /// A validated statement body. Each payload has its own fixed signing domain.
-pub trait StatementBody: Serialize {
+pub trait StatementBody: Serialize + Sized {
     /// UTF-8 domain with no NUL.
     const DOMAIN: &'static str;
     /// Structural checks that do not need the signer.
