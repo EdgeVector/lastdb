@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ContractError, Hex32, NodeKey, ADDRESS_SEPARATOR, DELIVER_ADDRESS_DOMAIN, DELIVER_KEY_PREFIX,
-    INVITE_REQUEST_DOMAIN, INVITE_RESPONSE_DOMAIN, MAILBOX_ADDRESS_DOMAIN, MAILBOX_KEY_PREFIX,
+    INVITE_REQUEST_DOMAIN, INVITE_RESPONSE_DOMAIN, MAILBOX_KEY_PREFIX,
 };
 
 /// SHA-256 address of one object, lowercase hex on the wire and in object headers.
@@ -63,19 +63,9 @@ impl std::fmt::Display for ObjectAddress {
     }
 }
 
-/// Fixed mailbox address for one receiver and one per-contact secret.
-///
-/// The secret is 32 bytes. The receiver mints it and sends it to that one
-/// contact in the contact link. The address mixes the receiver's Ed25519 key
-/// and is not the raw key.
-#[must_use]
-pub fn mailbox_address(receiver: &NodeKey, secret: &[u8; 32]) -> ObjectAddress {
-    derive(MAILBOX_ADDRESS_DOMAIN, receiver.as_bytes(), secret)
-}
-
 /// Fixed deliver address for one publisher and one secret.
 ///
-/// The domain differs from the mailbox domain, so the two addresses cannot collide.
+/// The domain differs from the invite domains, so those addresses cannot collide.
 /// The secret is 32 bytes.
 #[must_use]
 pub fn deliver_address(publisher: &NodeKey, secret: &[u8; 32]) -> ObjectAddress {
@@ -85,7 +75,7 @@ pub fn deliver_address(publisher: &NodeKey, secret: &[u8; 32]) -> ObjectAddress 
 /// Invite request address. It uses the invite secret and no public key.
 ///
 /// The object lives at `m/<hex>`. The domain keeps it distinct from the
-/// response address and from a mailbox or deliver address.
+/// response address and from a deliver address.
 #[must_use]
 pub fn invite_request_address(secret: &[u8; 32]) -> ObjectAddress {
     derive_secret(INVITE_REQUEST_DOMAIN, secret)

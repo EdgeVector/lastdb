@@ -913,7 +913,7 @@
         "description": "`POST /mailbox/v1/upload` body.",
         "properties": {
           "address": {
-            "description": "64 lowercase hex characters. Fixed SHA-256 address from the mailbox\ncontract (`lastdb-mailbox-v3` or `lastdb-deliver-v3`). No calendar day.",
+            "description": "64 lowercase hex characters. Fixed SHA-256 address from the mailbox\ncontract (`lastdb-invite-req-v1`, `lastdb-invite-resp-v1`, or\n`lastdb-deliver-v3`). No calendar day.",
             "type": "string"
           },
           "kind": {

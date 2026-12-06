@@ -54,21 +54,21 @@ on the relay.
 ## 2. Addresses
 
 ```
-mailbox address  = SHA-256("lastdb-mailbox-v3"     ‖ 0x00 ‖ receiver_ed25519_public_key  ‖ secret)
 deliver address  = SHA-256("lastdb-deliver-v3"     ‖ 0x00 ‖ publisher_ed25519_public_key ‖ secret)
 request address  = SHA-256("lastdb-invite-req-v1"  ‖ 0x00 ‖ invite_secret)
 response address = SHA-256("lastdb-invite-resp-v1" ‖ 0x00 ‖ invite_secret)
 ```
 
 Keys and secrets are 32 raw bytes each. There is no date. The domain strings
-differ, so these addresses cannot collide. A mailbox or invite object lives at
+differ, so these addresses cannot collide. An invite object lives at
 `m/<hex address>`. A deliver object lives at `d/<hex address>`. The invite
 addresses use the existing `m/` prefix, so they need no new Cloudflare rule.
 
-The `lastdb-mailbox-v3` address stays the fixed mailbox address: the receiver's
-key mixed with a secret, never the raw key. Invite request and response
-addresses are named by the invite secret alone (Addendum A). A Deliver secret
-belongs to one publisher.
+Invite request and response addresses are named by the invite secret alone
+(Addendum A). A Deliver secret belongs to one publisher. Nothing uses a
+per-contact mailbox address. No contract derives one, and the join does not
+carry a per-contact mailbox secret. A contact link can still carry its own
+secret. That secret is not join material and does not name an address.
 
 - **Knowing the address is the permission.** Nobody can compute an address
   without the secret, a 256-bit name cannot be guessed, and the bucket allows no
@@ -303,9 +303,9 @@ All settled on 2026-12-05:
 | Decision | Result |
 | --- | --- |
 | `decision-2026-12-05-mailbox-on-r2` | One object per address in R2; uploads through a presigned URL for paid accounts; public GET, no listing; lifecycle expiry. Supersedes `decision-2026-12-04-dynamodb-discovery-board`. |
-| `decision-2026-12-05-per-contact-mailbox-secrets` | One secret per contact; the address is the read permission; reads are not signed; the owner is the only hub; no peer discovery. Supersedes `decision-2026-12-05-mailbox-reads-signed-by-node-key`. |
+| `decision-2026-12-05-per-contact-mailbox-secrets` | One secret per contact; the address is the read permission; reads are not signed; the owner is the only hub; no peer discovery. Supersedes `decision-2026-12-05-mailbox-reads-signed-by-node-key`. Nothing uses that address after Addendum B, so it is removed. The join does not carry the secret. |
 | `decision-2026-12-05-deliver-any-data-any-endpoint` | Deliver means publishing any sealed data at a fixed address for any endpoint to read (Addendum C). Refines the Deliver row of `decision-2026-11-18-one-share-with-read-and-write-settings-deliver-share-org`. |
-| `decision-2026-12-06-fixed-mailbox-addresses` | Addresses are fixed: `lastdb-mailbox-v3` and `lastdb-deliver-v3`, no day. Invite request and response use `lastdb-invite-req-v1` and `lastdb-invite-resp-v1`. An invite and its grant last at most 24 hours. An unchanged object is not refreshed. Tom accepted the fixed-address privacy tradeoff. |
+| `decision-2026-12-06-fixed-mailbox-addresses` | Addresses are fixed: `lastdb-deliver-v3`, no day. Invite request and response use `lastdb-invite-req-v1` and `lastdb-invite-resp-v1`. The per-contact mailbox address is unused after Addendum B and is removed. An invite and its grant last at most 24 hours. An unchanged object is not refreshed. Tom accepted the fixed-address privacy tradeoff. |
 | `decision-2026-12-05-bulletin-posting-paid-exemem` | Uploading needs a currently paid account, except one invite request, which spends a voucher that paid account registered. |
 | `decision-2026-12-05-bulletin-sender-pays` | Only the sender pays. Reading needs no account at all. |
 | `decision-2026-12-05-mailbox-on-r2` (amended) | Mailbox and Deliver objects count toward the sender's `storage_used_bytes`, charged at signing and released by ExeMem's hourly job at the end time, through the existing storage charging rule. |
@@ -393,7 +393,7 @@ response = SHA-256("lastdb-invite-resp-v1" ‖ 0x00 ‖ invite_secret)
 
 Both objects live at `m/<hex>`. They use the existing 2-day `m/` lifecycle, so
 no new Cloudflare rule is needed. The domains differ from each other and from
-`lastdb-mailbox-v3` and `lastdb-deliver-v3`.
+`lastdb-deliver-v3`.
 
 ### Creating the invite
 
@@ -422,7 +422,8 @@ cap, and the end. It does not store the voucher.
    It then uploads an `InviteJoin` to the response address on its paid
    account. The join is signed by the owner and sealed to the joiner key. It
    carries the joiner key, the database, the role, the grant entry hash, the
-   grant end, and the read key. Catch-up is the relay the app already uses.
+   grant end, and the read key. It does not carry a per-contact mailbox secret.
+   Catch-up is the relay the app already uses.
 5. The new node reads the response address with backoff until the invite ends.
    It verifies the owner's signature against the token, checks that the join
    names its key, attaches the database, and catches up from R2.
