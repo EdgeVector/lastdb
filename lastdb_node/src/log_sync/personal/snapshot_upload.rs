@@ -90,38 +90,39 @@ pub(super) async fn ensure_birth(
     }
 }
 
+/// Options controlling how a snapshot cut is uploaded and named.
+pub(super) struct UploadOpts<'a> {
+    pub(super) first: bool,
+    pub(super) cached_held: Option<&'a BTreeMap<String, u64>>,
+    pub(super) existing_snap_seq: u64,
+}
+
 /// Upload missing files of `cut` and `list`, append the `snapshot` entry, and re-verify on the
-/// relay. On failure returns `(error, committed_any)`.
+/// relay.
 pub(super) async fn upload_and_name(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     cut: &DatabaseSnapshot,
     list: &Manifest,
     through: &[mutation_log::SnapshotThrough],
-    (first, cached_held): (bool, Option<&BTreeMap<String, u64>>),
-) -> Result<(mutation_log::SignedEntry, String, usize, u64), (String, bool)> {
-    let mut committed_any = false;
+    opts: UploadOpts<'_>,
+) -> Result<(mutation_log::SignedEntry, String, usize, u64), String> {
     let ((uploaded_files, uploaded_bytes), (sha256, length)) =
-        stage_cut_blobs(ctx, client, cut, list, cached_held, &mut committed_any)
-            .await
-            .map_err(|e| (e, committed_any))?;
+        stage_cut_blobs(ctx, client, cut, list, &opts).await?;
     let entry = super::snapshot_entry::append_snapshot(
         ctx,
         client,
-        first,
+        opts.first,
         (sha256.as_str(), length),
         through,
     )
-    .await
-    .map_err(|e| (e, committed_any))?;
+    .await?;
     let named = Named {
         list,
         sha256: &sha256,
         bytes: length,
     };
-    let (again_files, again_bytes) = verify_named(ctx, client, cut, &named)
-        .await
-        .map_err(|e| (e, committed_any))?;
+    let (again_files, again_bytes) = verify_named(ctx, client, cut, &named).await?;
     Ok((
         entry,
         sha256,
@@ -130,25 +131,28 @@ pub(super) async fn upload_and_name(
     ))
 }
 
-/// Upload missing files of `cut` and `list` to the relay, setting `*committed_any = true` once
-/// at least one blob commit succeeds.
+/// Upload missing files of `cut` and `list` to the relay. Persists a reclaim mark before the
+/// first blob upload whenever a prior snapshot exists so a crash or failure mid-upload cannot
+/// leave orphaned blobs unswept.
 async fn stage_cut_blobs(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     cut: &DatabaseSnapshot,
     list: &Manifest,
-    cached_held: Option<&BTreeMap<String, u64>>,
-    committed_any: &mut bool,
+    opts: &UploadOpts<'_>,
 ) -> Result<((usize, u64), (String, u64)), String> {
     let fetched;
-    let held = if let Some(held) = cached_held {
+    let held = if let Some(held) = opts.cached_held {
         held
     } else {
         fetched = client.blob_list(&ctx.database_id).await?;
         &fetched
     };
-    let uploaded = upload_files(ctx, client, cut, &list.files, held, committed_any).await?;
-    let manifest = put_manifest(ctx, client, list, committed_any).await?;
+    if opts.existing_snap_seq > 0 {
+        super::reclaim::mark_due(ctx, &client.base, opts.existing_snap_seq);
+    }
+    let uploaded = upload_files(ctx, client, cut, &list.files, held).await?;
+    let manifest = put_manifest(ctx, client, list).await?;
     Ok((uploaded, manifest))
 }
 
@@ -157,14 +161,12 @@ async fn put_manifest(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     list: &Manifest,
-    committed_any: &mut bool,
 ) -> Result<(String, u64), String> {
     let bytes = serde_json::to_vec(list).map_err(|_| "cannot encode the manifest")?;
     let sha256 = app_identity_crypto::hex_lower(&Sha256::digest(&bytes));
     client
         .blob_put_bytes(&ctx.database_id, &sha256, &bytes)
         .await?;
-    *committed_any = true;
     Ok((sha256, bytes.len() as u64))
 }
 
@@ -177,12 +179,13 @@ async fn upload_files(
     cut: &DatabaseSnapshot,
     files: &[FileEntry],
     held: &BTreeMap<String, u64>,
-    committed_any: &mut bool,
 ) -> Result<(usize, u64), String> {
-    let todo: Vec<&FileEntry> = files
+    let mut todo: Vec<&FileEntry> = files
         .iter()
         .filter(|entry| held.get(&entry.sha256) != Some(&entry.bytes))
         .collect();
+    // Upload largest files first so a relay SIZE_REFUSED fails before smaller blobs are committed.
+    todo.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
     let total_bytes: u64 = todo.iter().map(|entry| entry.bytes).sum();
     let (mut uploaded_files, mut uploaded_bytes) = (0, 0);
     let progress = |files: usize, bytes: u64| {
@@ -198,7 +201,6 @@ async fn upload_files(
     progress(0, 0);
     for entry in &todo {
         put_file(ctx, client, cut, entry).await?;
-        *committed_any = true;
         uploaded_files += 1;
         uploaded_bytes += entry.bytes;
         progress(uploaded_files, uploaded_bytes);
@@ -263,8 +265,7 @@ async fn verify_named(
         bytes += entry.bytes;
     }
     if held.get(named.sha256) != Some(&named.bytes) {
-        let mut ignored = false;
-        let (sha256, length) = put_manifest(ctx, client, named.list, &mut ignored).await?;
+        let (sha256, length) = put_manifest(ctx, client, named.list).await?;
         if sha256 != named.sha256 || length != named.bytes {
             return Err("the manifest changed after its snapshot entry was signed".into());
         }

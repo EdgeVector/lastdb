@@ -44,16 +44,25 @@ async fn start(
     Ok(())
 }
 
+/// Why opening a joined database did not complete.
+pub(in crate::log_sync) enum JoinError {
+    /// A transient relay or catch-up tail failure: clean up any fresh join and retry later.
+    Retry(String),
+    /// A permanent local or snapshot-adoption failure: fail closed without re-queuing.
+    Fatal(String),
+}
+
 /// The startup step of the one database `database_id`, right after its store opened for the
 /// first time on the snapshot that [`catch_up::prepare_join`] installed: adopt the snapshot.
-/// The node serves, and nothing reached this store yet. Returns `Err` when adoption failed
-/// so the caller keeps the store closed instead of releasing an unadopted snapshot.
+/// The node serves, and nothing reached this store yet. Returns `Err` when adoption or the
+/// initial tail pull failed so the caller keeps the store closed instead of releasing an
+/// unadopted or stale snapshot.
 pub(in crate::log_sync) fn start_joined<'a>(
     host: &'a Host,
     client: &'a RelayClient,
     database_id: &'a str,
     joined_birth: Option<Box<SignedEntry>>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), JoinError>> + Send + 'a>> {
     Box::pin(start_joined_inner(host, client, database_id, joined_birth))
 }
 
@@ -62,11 +71,14 @@ async fn start_joined_inner(
     client: &RelayClient,
     database_id: &str,
     joined_birth: Option<Box<SignedEntry>>,
-) -> Result<(), String> {
+) -> Result<(), JoinError> {
     let started = Box::pin(adopt_joined(host, client, database_id, joined_birth)).await;
     catch_up::settle(host, database_id);
     if let Err(error) = started {
-        tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "a database this node joined did not adopt its snapshot");
+        let message = match &error {
+            JoinError::Retry(msg) | JoinError::Fatal(msg) => msg.as_str(),
+        };
+        tracing::warn!(target: "lastdbd::log_sync", id = %database_id, error = %message, "a database this node joined did not finish startup");
         return Err(error);
     }
     Ok(())
@@ -77,40 +89,64 @@ async fn adopt_joined(
     client: &RelayClient,
     database_id: &str,
     joined_birth: Option<Box<SignedEntry>>,
-) -> Result<(), String> {
+) -> Result<(), JoinError> {
     let Some(database) = host.databases.get(database_id) else {
-        return Err("its store is not open on this node".to_owned());
+        return Err(JoinError::Fatal(
+            "its store is not open on this node".to_owned(),
+        ));
     };
     let lock = engine::turn_lock(&host.home, database_id);
     let _turn = lock.lock().await;
     if !database.store.db_ops().native_runtime().captures_accepted() {
-        return Err("the joined database store does not capture accepted writes".to_owned());
+        return Err(JoinError::Fatal(
+            "the joined database store does not capture accepted writes".to_owned(),
+        ));
     }
     let birth = match joined_birth {
         Some(birth) => Some(birth),
-        None => catch_up::replacing_birth(&host.home, database_id)?.map(Box::new),
+        None => catch_up::replacing_birth(&host.home, database_id)
+            .map_err(JoinError::Fatal)?
+            .map(Box::new),
     };
     let birth = match birth {
         Some(birth) => birth,
         None => held_birth(host, &database)
-            .await?
+            .await
+            .map_err(JoinError::Fatal)?
             .map(Box::new)
             .ok_or_else(|| {
-                "the joined database has no verified birth to adopt its snapshot".to_owned()
+                JoinError::Fatal(
+                    "the joined database has no verified birth to adopt its snapshot".to_owned(),
+                )
             })?,
     };
-    let target = Arc::new(SyncDatabase::of(host, &database, (*birth).clone())?);
+    let target =
+        Arc::new(SyncDatabase::of(host, &database, (*birth).clone()).map_err(JoinError::Fatal)?);
     let place = catch_up::Place {
         store: database.folder.clone(),
     };
     // Only the mark starts the catch-up here: the relay is not asked again.
     let mut ask = false;
-    Box::pin(catch_up::start(host, client, target, &place, &mut ask)).await?;
-    if catch_up::has_mark(&host.home, database_id)? {
-        return Err("the joined database did not finish adopting its snapshot".to_owned());
+    if let Err(error) = Box::pin(catch_up::start(host, client, target, &place, &mut ask)).await {
+        return if matches!(catch_up::is_replacing(&host.home, database_id), Ok(false)) {
+            Err(JoinError::Retry(error))
+        } else {
+            Err(JoinError::Fatal(error))
+        };
     }
-    if Box::pin(cited::birth(&database.store)).await?.is_none() {
-        Box::pin(cited::keep_birth(&database.store, &birth)).await?;
+    if catch_up::has_mark(&host.home, database_id).map_err(JoinError::Fatal)? {
+        return Err(JoinError::Fatal(
+            "the joined database did not finish adopting its snapshot".to_owned(),
+        ));
+    }
+    if Box::pin(cited::birth(&database.store))
+        .await
+        .map_err(JoinError::Fatal)?
+        .is_none()
+    {
+        Box::pin(cited::keep_birth(&database.store, &birth))
+            .await
+            .map_err(JoinError::Fatal)?;
     }
     Ok(())
 }
@@ -122,33 +158,35 @@ pub(in crate::log_sync) fn pull_joined<'a>(
     host: &'a Host,
     client: &'a RelayClient,
     database_id: &'a str,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), JoinError>> + Send + 'a>> {
     Box::pin(pull_joined_inner(host, client, database_id))
 }
 
-async fn pull_joined_inner(host: &Host, client: &RelayClient, database_id: &str) {
+async fn pull_joined_inner(
+    host: &Host,
+    client: &RelayClient,
+    database_id: &str,
+) -> Result<(), JoinError> {
     let Some(database) = host.databases.get(database_id) else {
-        return;
+        return Err(JoinError::Fatal(
+            "its store is not open on this node".to_owned(),
+        ));
     };
     let lock = engine::turn_lock(&host.home, database_id);
     let _turn = lock.lock().await;
-    let birth = match held_birth(host, &database).await {
-        Ok(Some(birth)) => birth,
-        Ok(None) => return,
-        Err(error) => {
-            tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "joined database birth could not be read for initial tail pull");
-            return;
-        }
-    };
-    let target = match SyncDatabase::of(host, &database, birth) {
-        Ok(target) => Arc::new(target),
-        Err(error) => {
-            tracing::warn!(target: "lastdbd::log_sync", id = %database_id, %error, "joined database could not prepare initial tail pull");
-            return;
-        }
-    };
+    let birth = held_birth(host, &database)
+        .await
+        .map_err(JoinError::Fatal)?
+        .ok_or_else(|| {
+            JoinError::Fatal(
+                "the joined database has no verified birth for its initial tail pull".to_owned(),
+            )
+        })?;
+    let target = Arc::new(SyncDatabase::of(host, &database, birth).map_err(JoinError::Fatal)?);
     let ctx = super::Ctx { host, target };
-    catch_up::pull_tail(&ctx, client).await;
+    catch_up::pull_tail(&ctx, client)
+        .await
+        .map_err(JoinError::Retry)
 }
 
 /// Catch up every database of this node that is behind what the relay kept: the ones

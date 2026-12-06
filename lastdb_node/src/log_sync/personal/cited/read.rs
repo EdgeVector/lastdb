@@ -169,6 +169,32 @@ pub(in crate::log_sync::personal) async fn mine_rows(
     }
 }
 
+/// True when this member holds at least one proposal in `share/mine/` without a
+/// `share/decided/<hash>` row yet.
+pub(in crate::log_sync) async fn has_undecided_mine(store: &FoldDB) -> Result<bool, String> {
+    let manager = store.mutation_manager();
+    let mut after: Option<String> = None;
+    loop {
+        let page = manager
+            .signed_log_rows(MINE, after.as_deref(), PAGE)
+            .await
+            .map_err(|error| failed(&error))?;
+        let full = page.len() == PAGE;
+        for (key, value) in page {
+            let wire: disk_format::dto_store_replay::ShareMineRow = serde_json::from_slice(&value)
+                .map_err(|_| "a proposal row is not valid".to_owned())?;
+            let mine = Mine::from_disk(wire)?;
+            if decided(store, &mine.entry_hash).await?.is_none() {
+                return Ok(true);
+            }
+            after = Some(key);
+        }
+        if !full {
+            return Ok(false);
+        }
+    }
+}
+
 /// The owner's latest relay list.
 pub(in crate::log_sync) async fn relays(store: &FoldDB) -> Result<Vec<RelayUrl>, String> {
     row(store, RELAYS).await?.map_or(Ok(Vec::new()), |bytes| {

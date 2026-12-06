@@ -130,7 +130,8 @@ impl Metadata {
         if let Some(fence) = replay.fence_stamp {
             self.accept_replay_schema_fence(name, fence).await?;
         }
-        self.accept_replay_drop_schema(name, replay.stamp).await?;
+        let drop_floor = replay.fence_stamp.unwrap_or(replay.stamp);
+        self.accept_replay_drop_schema(name, drop_floor).await?;
         self.stage(vec![(key, Some(intent.into_bytes()))])
             .await
             .map_err(read_err)

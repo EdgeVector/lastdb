@@ -7,7 +7,7 @@ use crate::kinds::{Grantee, Role};
 impl GrantBook {
     /// Hash, lamport, and `until_ms` of a grant to `grantee` that permits
     /// proposing (`submit`) and is in force at `at_ms` (`until_ms > at_ms`),
-    /// preferring immediately usable grants (`lamport <= at_ms`) with the
+    /// preferring immediately usable grants (`lamport < at_ms`) with the
     /// furthest expiry.
     #[must_use]
     pub fn propose_grant_for(&self, grantee: Grantee, at_ms: u64) -> Option<(EntryHash, u64, u64)> {
@@ -29,13 +29,18 @@ impl GrantBook {
         let floor = min_order_ms.max(at_ms);
         self.grants
             .values()
-            .filter(|grant| {
-                grant.body.grantee == grantee
-                    && may_propose(Some(grant.body.role))
-                    && grant.body.until_ms > at_ms
+            .filter_map(|grant| {
+                if grant.body.grantee != grantee
+                    || !may_propose(Some(grant.body.role))
+                    || grant.body.until_ms <= at_ms
+                {
+                    return None;
+                }
+                let rank = grant_rank(grant, floor, max_order_ms)?;
+                Some((rank, grant))
             })
-            .max_by_key(|grant| grant_rank(grant, floor, max_order_ms))
-            .map(|grant| {
+            .max_by_key(|(rank, _)| *rank)
+            .map(|(_, grant)| {
                 (
                     grant.entry_hash,
                     grant.position.lamport,
@@ -45,7 +50,7 @@ impl GrantBook {
     }
 
     /// A member's direct-write grant in force, preferring immediately usable grants
-    /// (`lamport <= now`) with the furthest expiry.
+    /// (`lamport < now`) with the furthest expiry.
     #[must_use]
     pub fn write_grant_for(&self, node: NodeKey, now: u64) -> Option<&BookGrant> {
         self.write_grant_for_bounded(node, now, now, u64::MAX)
@@ -63,38 +68,58 @@ impl GrantBook {
     ) -> Option<&BookGrant> {
         let floor = min_order_ms.max(now);
         self.grants()
-            .filter(|grant| {
-                grant.body.grantee == Grantee::Member(node)
-                    && grant.body.role == Role::Write
-                    && grant.body.until_ms > now
+            .filter_map(|grant| {
+                if grant.body.grantee != Grantee::Member(node)
+                    || grant.body.role != Role::Write
+                    || grant.body.until_ms <= now
+                {
+                    return None;
+                }
+                let rank = grant_rank(grant, floor, max_order_ms)?;
+                Some((rank, grant))
             })
-            .max_by_key(|grant| grant_rank(grant, floor, max_order_ms))
+            .max_by_key(|(rank, _)| *rank)
+            .map(|(_, grant)| grant)
     }
 }
 
 /// Rank an active grant for signing at or above `min_order_ms` under a
-/// `max_order_ms` ceiling:
-/// - tier 3: accommodates `min_order_ms` within `max_order_ms` without bumping
-///   the clock past `min_order_ms` (`lamport <= min_order_ms`);
-/// - tier 2: accommodates `effective_order` within `max_order_ms` (future-stamped
-///   renewal within skew allowance);
-/// - tier 1: valid order window above `max_order_ms`;
-/// - tier 0: expires at or before `effective_order` (cannot sign at `min_order_ms`).
+/// `max_order_ms` ceiling. Returns `None` when the grant is already closed at
+/// `effective_order` (`effective_order >= until_ms` or `>= LAMPORT_LIMIT`):
+/// - tier 5: fits `max_order_ms`, covers `max_order_ms` (`until_ms > max_order_ms`),
+///   and needs no clock bump (`lamport < min_order_ms`);
+/// - tier 4: fits `max_order_ms` and covers `max_order_ms` (with a small future
+///   bump within skew allowance, beating a near-expiry grant that cannot cover a
+///   high record winner floor);
+/// - tier 3: fits `max_order_ms` without bumping (`lamport < min_order_ms`);
+/// - tier 2: fits `max_order_ms` with a future-stamped renewal within skew allowance;
+/// - tier 1: valid order window above `max_order_ms`.
 ///
 /// Ties within a tier prefer the furthest `until_ms`, then owner order.
-fn grant_rank(grant: &BookGrant, min_order_ms: u64, max_order_ms: u64) -> (u8, u64, OrderKey) {
+fn grant_rank(
+    grant: &BookGrant,
+    min_order_ms: u64,
+    max_order_ms: u64,
+) -> Option<(u8, u64, OrderKey)> {
     let effective_order = min_order_ms.max(grant.position.lamport.saturating_add(1));
     let fits_window =
         effective_order < grant.body.until_ms && effective_order < crate::LAMPORT_LIMIT;
+    if !fits_window {
+        return None;
+    }
     let fits_ceiling = effective_order <= max_order_ms;
-    let tier = if fits_window && fits_ceiling && grant.position.lamport <= min_order_ms {
+    let no_bump = grant.position.lamport < min_order_ms;
+    let covers_ceiling = max_order_ms < crate::LAMPORT_LIMIT && grant.body.until_ms > max_order_ms;
+    let tier = if fits_ceiling && covers_ceiling && no_bump {
+        5
+    } else if fits_ceiling && covers_ceiling {
+        4
+    } else if fits_ceiling && no_bump {
         3
-    } else if fits_window && fits_ceiling {
+    } else if fits_ceiling {
         2
-    } else if fits_window {
-        1
     } else {
-        0
+        1
     };
-    (tier, grant.body.until_ms, grant.order())
+    Some((tier, grant.body.until_ms, grant.order()))
 }

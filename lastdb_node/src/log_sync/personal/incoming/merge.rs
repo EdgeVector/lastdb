@@ -21,7 +21,7 @@ pub(super) async fn apply(
         })
         .await?
     {
-        if cursors.len() == 1 && batchable(&entry) {
+        if cursors.len() == 1 && !applied.paused_earlier && batchable(&entry) {
             let mut entries = vec![entry.clone()];
             entries.extend(cursors[index].reader.peek_batch(89, batchable));
             if entries.len() > 1 && apply_batch(ctx, &mut cursors[index], &entries, applied).await?
@@ -37,12 +37,14 @@ pub(super) async fn apply(
             if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
                 cursors[index].reader.stop();
                 applied.waited = true;
+                applied.paused_earlier = true;
             }
             continue;
         }
         if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
             cursors[index].reader.stop();
             applied.waited = true;
+            applied.paused_earlier = true;
         }
     }
     Ok(())

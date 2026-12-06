@@ -43,7 +43,9 @@ use super::Ctx;
 mod codec;
 mod read;
 pub(super) use read::mine_rows;
-pub(in crate::log_sync) use read::{birth, decided, grant_book, heads, inbox, mine, relays};
+pub(in crate::log_sync) use read::{
+    birth, decided, grant_book, has_undecided_mine, heads, inbox, mine, relays,
+};
 
 /// The row of the signed birth.
 pub(super) const BIRTH: &str = crate::database_birth::BIRTH_ROW;

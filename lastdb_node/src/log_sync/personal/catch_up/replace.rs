@@ -50,9 +50,14 @@ pub(super) async fn adopt_and_apply(
         "a database behind the relay took the newest snapshot and kept its own stream"
     );
     let Some(own) = own else {
-        clear(host, id)?;
-        pull_tail(ctx, client).await;
-        return Ok(());
+        write_mark(host, id, &Mark::Applying { through: 0 })?;
+        if let Err(error) = pull_tail(ctx, client).await {
+            if !behind(&error) {
+                waits(host, id, 0, &error);
+            }
+            return Err(error);
+        }
+        return clear(host, id);
     };
     let through = own.head.seq;
     let rows: Vec<LogRow> = own
@@ -76,15 +81,18 @@ pub(super) async fn adopt_and_apply(
 }
 
 /// Pull remote streams once after snapshot adoption or non-snapshot join, updating download
-/// telemetry. Transient errors are logged and recorded without failing adoption or opening;
-/// the sync loop retries on the next turn.
-pub(in crate::log_sync::personal) async fn pull_tail(ctx: &Ctx<'_>, client: &RelayClient) {
+/// telemetry and returning any relay or apply error to the caller.
+pub(in crate::log_sync::personal) async fn pull_tail(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+) -> Result<(), String> {
     let owned = outgoing::owned(ctx);
     match incoming::receive(ctx, client, false).await {
         Ok((_, Ok(applied))) => {
             ctx.host
                 .cloud_sync
                 .record_download(&ctx.database_id, Some(applied.tip), None, owned);
+            Ok(())
         }
         Ok((_, Err(error))) | Err(error) => {
             ctx.host.cloud_sync.record_download(
@@ -97,8 +105,9 @@ pub(in crate::log_sync::personal) async fn pull_tail(ctx: &Ctx<'_>, client: &Rel
                 target: "lastdbd::log_sync",
                 database = %ctx.database_id,
                 %error,
-                "initial tail pull after join or snapshot adoption did not complete; sync will retry"
+                "initial tail pull after join or snapshot adoption did not complete"
             );
+            Err(error)
         }
     }
 }

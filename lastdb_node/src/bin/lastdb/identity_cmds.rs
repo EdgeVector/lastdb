@@ -80,5 +80,8 @@ fn show_recovery_phrase(data_dir: Option<PathBuf>, yes: bool) -> Result<(), Stri
     println!("{}", phrase.as_str());
     println!("===========================================================");
     println!("Use 'lastdb cloud restore --recovery-phrase-stdin --into <DIR>' on a new Mac to recover your account.");
+    println!(
+        "Note: 'lastdb cloud restore' recovers your default personal database from this phrase; owned non-default databases also require '--database <id>', and joined shared databases require their share links or re-invitation."
+    );
     Ok(())
 }

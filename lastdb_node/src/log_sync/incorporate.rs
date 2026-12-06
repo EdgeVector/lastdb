@@ -47,12 +47,19 @@ use super::relay::StreamHead as RelayStream;
 use crate::database_author::Acceptance;
 use crate::owner_seal::OwnerOpener;
 
+/// Deadlines discovered during one owner moderation pass.
+#[derive(Default)]
+pub(super) struct ModerateOutcome {
+    pub(super) renewal_at_ms: Option<u64>,
+    pub(super) inbox_due_at_ms: Option<u64>,
+}
+
 /// Renew the grants that are due, then decide every proposal in the inbox of the
 /// shared database `ctx` names. The caller holds the turn lock of the database.
 pub(super) async fn moderate(
     ctx: &Ctx<'_>,
     streams: &[RelayStream],
-) -> Result<Option<u64>, String> {
+) -> Result<ModerateOutcome, String> {
     let renewed = Box::pin(super::chain_renewal::renew_owned(
         ctx.host,
         &ctx.store,
@@ -60,13 +67,18 @@ pub(super) async fn moderate(
     ))
     .await;
     let decided = Box::pin(decide_inbox(ctx, streams)).await;
-    decided.and(renewed)
+    let inbox_due_at_ms = decided?;
+    let renewal_at_ms = renewed?;
+    Ok(ModerateOutcome {
+        renewal_at_ms,
+        inbox_due_at_ms,
+    })
 }
 
-async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<(), String> {
+async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Option<u64>, String> {
     let pending = cited::inbox(&ctx.store).await?;
     if pending.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let target = chain_author::owned_target(ctx.host, &ctx.database_id)
         .map_err(|error| error.reply().message.to_owned())?;
@@ -75,14 +87,20 @@ async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<(), Stri
     let book = cited::grant_book(&ctx.store).await?;
     let now_ms = fold_db::clock::unix_millis();
     let mut waiting = HashSet::new();
+    let mut next_due_ms: Option<u64> = None;
     for entry in pending {
         let stream = stream_id_of(&entry);
         // The entry that accepts a proposal orders after it, and the store
         // stamps it with this node's clock. A proposal at or past that clock
         // waits for a later turn with the rest of its stream, so a member clock
         // ahead of the owner's delays only that member.
-        if waiting.contains(&stream) || entry.header().lamport >= now_ms {
+        if waiting.contains(&stream) {
+            continue;
+        }
+        if entry.header().lamport >= now_ms {
             waiting.insert(stream);
+            let due = entry.header().lamport.saturating_add(1);
+            next_due_ms = Some(next_due_ms.map_or(due, |prev| prev.min(due)));
             continue;
         }
         let planned = plan(&ctx.store, &book, &owner, &opener, &entry).await?;
@@ -95,7 +113,7 @@ async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<(), Stri
             Box::pin(decline(&target, &entry, others)).await?;
         }
     }
-    Ok(())
+    Ok(next_due_ms)
 }
 
 /// The heads of the owner's device streams that this store holds, other than this

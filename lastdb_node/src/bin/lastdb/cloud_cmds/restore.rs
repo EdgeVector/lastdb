@@ -104,6 +104,9 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
         println!(
             "Next: start LastDB ('lastdb {flag}setup') and run 'lastdb {flag}cloud connect --env {env_flag}' to resume cloud sync."
         );
+        println!(
+            "Note: 'lastdb cloud restore' recovers your default personal database from the recovery phrase; owned non-default databases also require '--database <id>', and joined shared databases require their share links or re-invitation."
+        );
     }
     Ok(())
 }

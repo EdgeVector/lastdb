@@ -66,4 +66,35 @@ impl Metadata {
         }
         self.stage(staged).await.map_err(read_err)
     }
+
+    /// Remove every replay stamp, creation, and saved-fields row for `address` in
+    /// the current write scope so an incompatible record pruned during schema
+    /// reconciliation leaves no stale stamps behind.
+    pub(crate) async fn clear_record_replay(&self, address: &str) -> Res {
+        self.require_scope().map_err(read_err)?;
+        let digest = lastdb_model::hex::sha256_hex(address);
+        let mut ops = Vec::with_capacity(7);
+        for slot in [
+            WINNER_SLOT,
+            super::FILE_SLOT,
+            super::INLINE_SLOT,
+            super::DELETE_SLOT,
+            CREATED_CTX,
+            SAVED_FIELDS_CTX,
+        ] {
+            let hides = if matches!(slot, WINNER_SLOT | CREATED_CTX) {
+                super::STAMP_HIDES_BYTES
+            } else {
+                0
+            };
+            ops.push(crate::storage::KvMutation::trim(
+                format!("{slot}record:{digest}"),
+                hides,
+            ));
+        }
+        if let Some(index_key) = super::saved::saved_fields_schema_key(address) {
+            ops.push(crate::storage::KvMutation::trim(index_key, 0));
+        }
+        self.store.batch_mutate(ops).await.map_err(read_err)
+    }
 }

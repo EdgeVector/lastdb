@@ -3,10 +3,20 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use super::{IDLE_POLL, RETRY_BASE};
-use crate::host::databases::READ_ACTIVITY_WINDOW;
+use crate::host::databases::{READ_ACTIVITY_WINDOW, SHARED_READ_ACTIVITY_WINDOW};
 use crate::host::Host;
 
 const MAX_IDLE_POLL: Duration = Duration::from_secs(24 * 60 * 60);
+/// Progressive active polling cadence for shared databases after activity or a fresh read.
+const SHARED_ACTIVE_STEPS: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
+const SHARED_PENDING_PROPOSAL_POLL: Duration = Duration::from_secs(15);
+const SHARED_SUBMIT_IDLE_BASE: Duration = Duration::from_secs(30);
+const SHARED_SUBMIT_IDLE_MAX: Duration = Duration::from_secs(60);
 
 const TRANSIENT_MAX: Duration = Duration::from_secs(60);
 const FORBIDDEN_BASE: Duration = Duration::from_secs(15);
@@ -21,6 +31,19 @@ pub(super) struct Retries {
     streaks: HashMap<String, u32>,
 }
 
+pub(super) struct PollPlan {
+    pub(super) checked_at: Instant,
+    pub(super) immediate: bool,
+    pub(super) fast_proof: bool,
+    pub(super) had_activity: bool,
+    pub(super) read_active: bool,
+    pub(super) last_read: Option<Instant>,
+    pub(super) shared: bool,
+    pub(super) has_active_submitters: bool,
+    pub(super) has_pending_proposals: bool,
+    pub(super) due_after: Option<Duration>,
+}
+
 enum Until {
     Retry(Instant),
     Poll(Poll),
@@ -31,6 +54,7 @@ struct Poll {
     at: Instant,
     checked_at: Instant,
     quiet_wait: Option<Duration>,
+    active_step: usize,
 }
 
 impl Retries {
@@ -55,7 +79,12 @@ impl Retries {
                 // A read since this check can wake its database even if another
                 // database kept the loop busy longer than the activity window.
                 if database.last_read().is_some_and(|at| at >= poll.checked_at) {
-                    poll.at = poll.at.min(poll.checked_at + READ_ACTIVITY_WINDOW);
+                    let window = if database.is_shared() {
+                        SHARED_READ_ACTIVITY_WINDOW
+                    } else {
+                        READ_ACTIVITY_WINDOW
+                    };
+                    poll.at = poll.at.min(poll.checked_at + window);
                 }
                 return true;
             }
@@ -72,31 +101,27 @@ impl Retries {
         }
     }
 
-    pub(super) fn poll_after(
-        &mut self,
-        id: &str,
-        checked_at: Instant,
-        active_wait: Option<Duration>,
-        renewal_after: Option<Duration>,
-    ) {
+    pub(super) fn poll_after(&mut self, id: &str, plan: &PollPlan) {
         self.streaks.remove(id);
-        let (wait, quiet_wait) = if let Some(wait) = active_wait {
-            (wait, None)
-        } else {
-            let previous = match self.blocked.get(id) {
-                Some(Until::Poll(poll)) => poll.quiet_wait,
-                _ => None,
+        let (prev_checked_at, prev_quiet, prev_step) =
+            if let Some(Until::Poll(poll)) = self.blocked.get(id) {
+                (Some(poll.checked_at), poll.quiet_wait, poll.active_step)
+            } else {
+                (None, None, 0)
             };
-            let wait = previous.map_or(IDLE_POLL, |wait| (wait * 2).min(MAX_IDLE_POLL));
-            (wait, Some(wait))
-        };
-        let wait = renewal_after.map_or(wait, |renewal| wait.min(renewal));
+        let fresh_read = plan
+            .last_read
+            .is_some_and(|at| prev_checked_at.is_none_or(|prev_at| at >= prev_at));
+        let (wait, quiet_wait, active_step) =
+            next_poll_wait(plan, prev_quiet, prev_step, fresh_read);
+        let wait = plan.due_after.map_or(wait, |due| wait.min(due));
         self.blocked.insert(
             id.to_owned(),
             Until::Poll(Poll {
-                at: checked_at + wait,
-                checked_at,
+                at: plan.checked_at + wait,
+                checked_at: plan.checked_at,
                 quiet_wait,
+                active_step,
             }),
         );
     }
@@ -108,6 +133,7 @@ impl Retries {
             if let Some(Until::Poll(poll)) = self.blocked.get_mut(id) {
                 poll.at = now;
                 poll.quiet_wait = None;
+                poll.active_step = 0;
             }
         }
     }
@@ -173,4 +199,46 @@ impl Retries {
             .min()
             .unwrap_or(IDLE_POLL)
     }
+}
+
+fn next_poll_wait(
+    plan: &PollPlan,
+    prev_quiet: Option<Duration>,
+    prev_step: usize,
+    fresh_read: bool,
+) -> (Duration, Option<Duration>, usize) {
+    if plan.immediate {
+        return (Duration::ZERO, None, 0);
+    }
+    if plan.fast_proof {
+        return (RETRY_BASE, None, 0);
+    }
+    if plan.shared {
+        let settled = SHARED_ACTIVE_STEPS.len();
+        if plan.had_activity || fresh_read {
+            return (SHARED_ACTIVE_STEPS[0], None, 1);
+        }
+        if let Some(&step) = SHARED_ACTIVE_STEPS.get(prev_step) {
+            return (step, None, prev_step + 1);
+        }
+        if plan.has_pending_proposals {
+            return (SHARED_PENDING_PROPOSAL_POLL, None, settled);
+        }
+        if plan.read_active {
+            return (SHARED_ACTIVE_STEPS[settled - 1], None, settled);
+        }
+        if plan.has_active_submitters {
+            let wait = prev_quiet.map_or(SHARED_SUBMIT_IDLE_BASE, |w| {
+                (w * 2).min(SHARED_SUBMIT_IDLE_MAX)
+            });
+            return (wait, Some(wait), settled);
+        }
+        let wait = prev_quiet.map_or(IDLE_POLL, |w| (w * 2).max(IDLE_POLL).min(MAX_IDLE_POLL));
+        return (wait, Some(wait), settled);
+    }
+    if plan.had_activity || plan.read_active {
+        return (READ_ACTIVITY_WINDOW, None, 0);
+    }
+    let wait = prev_quiet.map_or(IDLE_POLL, |w| (w * 2).max(IDLE_POLL).min(MAX_IDLE_POLL));
+    (wait, Some(wait), 0)
 }

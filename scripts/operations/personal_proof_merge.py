@@ -38,6 +38,8 @@ IOTA = "proofmarkeriota"
 KAPPA = "proofmarkerkappa"
 LAMBDA = "proofmarkerlambda"
 MU = "proofmarkermu"
+NU = "proofmarkernu"
+XI = "proofmarkerxi"
 # Long enough for a turn that would change a settled record to run.
 SETTLE_SECONDS = 8
 _KEEP = object()
@@ -300,6 +302,65 @@ def schema_conflicts_do_not_stall(merge, a, b, c):
                  for dev in (a, b, c)))
 
 
+def _converged(devs, name, expected):
+    return all(
+        dev.synced_up() and dev.has_schema(name) and dev.records(name) == expected
+        and dev.sync_status().get("databases", {}).get(dev.database, {}).get("download", {}).get("last_error") is None
+        for dev in devs)
+
+
+def late_loser_preserves_evolved_records(merge, a, b, c):
+    """g. A late incompatible schema loser after additive evolution preserves post-replacement records."""
+    for idx, (uploads_first, other) in enumerate(((a, b), (b, a))):
+        nu = f"{NU}{idx}"
+        merge.relay.stop()
+        system_seed(a.node, definition(nu, "Hash", ["id", "legacy"], description_prefix="Legacy nu "))
+        a.write([v1.create_item(nu, {"hash": "n-lose"}, {"id": "n-lose", "legacy": "old"})])
+        time.sleep(1.5)
+        system_seed(b.node, definition(nu, "Hash", FIELDS, description_prefix="Personal proof "))
+        b.write([v1.create_item(nu, {"hash": "n-win"}, {"id": "n-win", "note": "between-t3-and-t4"})])
+        time.sleep(1.5)
+        system_seed(b.node, definition(nu, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
+        b.write([v1.create_item(nu, {"hash": "n-after"}, {"id": "n-after", "note": "after-t4", "extra": "v2"})])
+        other.stop()
+        merge.relay.start()
+        first_key = "n-lose" if uploads_first is a else "n-after"
+        wait(f"{uploads_first.name} to upload and C to apply {nu}/{first_key}",
+             lambda n=nu, k=first_key: uploads_first.synced_up() and c.has_schema(n) and k in c.records(n))
+        other.start()
+        expected = {
+            "n-win": {"id": "n-win", "note": "between-t3-and-t4"},
+            "n-after": {"id": "n-after", "note": "after-t4", "extra": "v2"},
+        }
+        wait(f"every device to converge on {nu}", lambda n=nu, exp=expected: _converged((a, b, c), n, exp))
+
+
+def out_of_order_drop_reconciles_records(merge, a, b, c):
+    """h. An out-of-order schema drop arriving after a newer schema put still prunes pre-drop records."""
+    for idx, (uploads_first, other) in enumerate(((a, b), (b, a))):
+        xi = f"{XI}{idx}"
+        system_seed(a.node, definition(xi, "Hash", FIELDS, description_prefix="Personal proof "))
+        a.write([v1.create_item(xi, {"hash": "x-pre"}, {"id": "x-pre", "note": "before-drop"})])
+        wait(f"every device to hold {xi}/x-pre",
+             lambda x=xi: all(dev.has_schema(x) and "x-pre" in dev.records(x) for dev in (a, b, c)))
+        merge.relay.stop()
+        reply = b.node.call("/api/schemas/drop", {"schema": xi, "must_exist": True})[0]
+        require(reply.get("existed"), f"schema drop did not find {xi}: {reply!r}")
+        time.sleep(1.5)
+        system_seed(a.node, definition(xi, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
+        a.write([v1.create_item(xi, {"hash": "x-post"}, {"id": "x-post", "note": "after-drop", "extra": "kept"})])
+        other.stop()
+        merge.relay.start()
+        if uploads_first is a:
+            wait(f"A to upload and C to apply {xi}/x-post",
+                 lambda x=xi: a.synced_up() and c.has_schema(x) and "x-post" in c.records(x))
+        else:
+            wait(f"B to upload and C to drop {xi}", lambda x=xi: b.synced_up() and not c.has_schema(x))
+        other.start()
+        expected = {"x-post": {"id": "x-post", "note": "after-drop", "extra": "kept"}}
+        wait(f"every device to converge on {xi}", lambda x=xi, exp=expected: _converged((a, b, c), x, exp))
+
+
 def prove_merge(relay, a, b, c, out):
     """22. Fields and files written on several devices at once end the same on every device."""
     merge = Merge(relay, (a, b, c), out)
@@ -310,10 +371,13 @@ def prove_merge(relay, a, b, c, out):
     delete_under_a_later_edit(merge, a, b)
     clear_under_a_later_edit(merge, a, b)
     schema_conflicts_do_not_stall(merge, a, b, c)
+    late_loser_preserves_evolved_records(merge, a, b, c)
+    out_of_order_drop_reconciles_records(merge, a, b, c)
     wait("A, B and C to upload", lambda: a.synced_up() and b.synced_up() and c.synced_up())
     print("22. A record and its file written on two and three devices at once ended the same on every "
           "device: the newest text, the file of the newest attachment write, and schema conflicts converged",
           flush=True)
     return {"cases": ["file under a later edit", "file while an edit waits", "two creates",
                       "delete under a later edit", "clear under a later edit",
-                      "schema conflicts do not stall"]}
+                      "schema conflicts do not stall", "late loser preserves evolved records",
+                      "out-of-order drop reconciles records"]}

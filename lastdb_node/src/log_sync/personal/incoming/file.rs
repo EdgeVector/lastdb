@@ -30,6 +30,7 @@ pub(super) async fn pre_fetch(
     ctx: &Ctx<'_>,
     header: &EntryHeader,
     change: &Change,
+    earlier_paused: bool,
 ) -> Result<PreFetch, String> {
     let Change::Record(record) = change else {
         return Ok(PreFetch::Proceed);
@@ -55,16 +56,23 @@ pub(super) async fn pre_fetch(
     if schema_present(ctx, schema).await? {
         return Ok(PreFetch::Proceed);
     }
-    // Schema is not installed. Check whether a newer drop removed it (which makes the record a
-    // no-op without downloading any blob); otherwise the schema is missing.
-    if is_superseded(ctx, &record.mutation, &stamp, slots).await? {
+    // Schema is not installed. Skip when `stamp <= drop_winner`, or when genuinely dropped with
+    // no earlier paused stream in this pass; otherwise wait for a paused stream or missing schema.
+    let manager = ctx.store.mutation_manager();
+    let dropped = manager
+        .in_replay_read_scope(manager.is_replay_schema_dropped_at(schema, &stamp, !earlier_paused))
+        .await
+        .map_err(|error| {
+            apply::failed("a record of another device could not be checked", &error)
+        })?;
+    if dropped {
         return Ok(PreFetch::Skip);
     }
     // Re-check in case a concurrent local declaration installed the schema while checking drops.
     if schema_present(ctx, schema).await? {
         return Ok(PreFetch::Proceed);
     }
-    if header.node_key == ctx.owner_key() {
+    if header.node_key == ctx.owner_key() && !earlier_paused {
         Err(apply::failed(
             "a record of another device could not be applied",
             &SchemaError::InvalidData(format!("Schema '{schema}' not found")),
@@ -218,4 +226,22 @@ fn is_missing_blob_404(error: &str) -> bool {
         .find('{')
         .and_then(|at| serde_json::from_str::<ErrorAnswer>(&error[at..]).ok())
         .is_some_and(|body| body.code == ErrorCode::NotFound)
+}
+
+/// Remove any temporary or leftover incoming blob files from an interrupted turn.
+pub(super) fn clear_orphaned_incoming(ctx: &Ctx<'_>) {
+    let dir = ctx
+        .host
+        .home
+        .join(disk_format::layout::LOG_SYNC_DIR)
+        .join(&ctx.database_id)
+        .join(disk_format::layout::LOG_SYNC_INCOMING_DIR);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = disk::remove_private(&entry.path());
+        }
+    }
 }

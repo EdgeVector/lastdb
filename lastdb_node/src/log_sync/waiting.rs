@@ -86,7 +86,9 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
     // and pulls the initial tail from the relay so no request sees an unadopted store or a
     // pre-grant snapshot cut.
     host.databases.hold(database_id);
+    let retry_entry = entry.clone();
     let folder = entry.folder.clone();
+    let fresh_join = birth.is_some();
     let installed = if snapshot {
         Box::pin(host.install_restored(entry)).await
     } else {
@@ -101,20 +103,20 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
         host.databases.fail(database_id, error.clone());
         return Waited::Failed(error);
     }
-    if snapshot {
-        // Adopt the snapshot, as after any catch-up. Fail closed if adoption fails so an
-        // unadopted or wrong-birth snapshot never opens to live traffic, and remove the
-        // unadopted store folder so a restart does not treat it as holding a birth.
-        if let Err(error) = personal::start_joined(host, &client, database_id, birth).await {
-            if let Some(database) = host.databases.evict_held(database_id, error.clone()) {
-                let _ = database.store.shutdown().await;
-                drop(database);
-            }
-            personal::abandon_join(host, database_id, &folder);
-            return Waited::Failed(error);
-        }
+    let finished = if snapshot {
+        // Adopt the snapshot and pull its tail before releasing to live traffic.
+        personal::start_joined(host, &client, database_id, birth).await
     } else {
-        finish_non_snapshot_join(host, &client, database_id, birth).await;
+        finish_non_snapshot_join(host, &client, database_id, birth).await
+    };
+    if let Err(error) = finished {
+        let cleanup = JoinCleanup {
+            database_id,
+            folder: &folder,
+            entry: retry_entry,
+            wipe_on_abort: snapshot || fresh_join,
+        };
+        return fail_or_retry_join(host, &client, cleanup, error).await;
     }
     host.databases.release(database_id);
     let _ = writeln!(
@@ -124,28 +126,85 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
     Waited::Open
 }
 
+struct JoinCleanup<'a> {
+    database_id: &'a str,
+    folder: &'a std::path::Path,
+    entry: crate::host::databases::Entry,
+    wipe_on_abort: bool,
+}
+
+async fn fail_or_retry_join(
+    host: &Host,
+    client: &RelayClient,
+    cleanup: JoinCleanup<'_>,
+    error: personal::JoinError,
+) -> Waited {
+    let (retryable, message) = match error {
+        personal::JoinError::Retry(message) => (true, message),
+        personal::JoinError::Fatal(message) => (false, message),
+    };
+    let upgrade = client.take_upgrade(cleanup.database_id);
+    if let Some(database) = host
+        .databases
+        .evict_held(cleanup.database_id, message.clone())
+    {
+        let _ = database.store.shutdown().await;
+        drop(database);
+    }
+    if cleanup.wipe_on_abort {
+        personal::abandon_join(host, cleanup.database_id, cleanup.folder);
+    }
+    if !retryable {
+        return Waited::Failed(message);
+    }
+    let clean = !cleanup.wipe_on_abort
+        || matches!(
+            cleanup
+                .folder
+                .join(fold_db::storage::disk_pack::NODE_MARKER)
+                .try_exists(),
+            Ok(false)
+        );
+    if !clean {
+        return Waited::Failed(message);
+    }
+    if let Some(reason) = upgrade {
+        host.databases.wait(cleanup.entry, &reason);
+        return Waited::NeedsUpgrade;
+    }
+    let cause = format!("waiting for the relay: {message}");
+    host.databases.wait(cleanup.entry, &cause);
+    Waited::Waits
+}
+
 async fn finish_non_snapshot_join(
     host: &Host,
     client: &RelayClient,
     database_id: &str,
     birth: Option<Box<mutation_log::SignedEntry>>,
-) {
+) -> Result<(), personal::JoinError> {
     if let Some(birth) = birth {
-        if let Some(database) = host.databases.get(database_id) {
-            if Box::pin(personal::cited::birth(&database.store))
+        let Some(database) = host.databases.get(database_id) else {
+            return Err(personal::JoinError::Fatal(
+                "its store is not open on this node".to_owned(),
+            ));
+        };
+        if Box::pin(personal::cited::birth(&database.store))
+            .await
+            .map_err(personal::JoinError::Fatal)?
+            .is_none()
+        {
+            Box::pin(personal::cited::keep_birth(&database.store, &birth))
                 .await
-                .ok()
-                .flatten()
-                .is_none()
-            {
-                let _ = Box::pin(personal::cited::keep_birth(&database.store, &birth)).await;
-            }
+                .map_err(personal::JoinError::Fatal)?;
         }
         if let Some(author) = crate::database_author::of(&host.home, database_id) {
-            let _ = author.bind_birth_entry(&birth);
+            author
+                .bind_birth_entry(&birth)
+                .map_err(personal::JoinError::Fatal)?;
         }
     }
-    personal::pull_joined(host, client, database_id).await;
+    personal::pull_joined(host, client, database_id).await
 }
 
 fn client_of(host: &Host) -> Result<RelayClient, String> {

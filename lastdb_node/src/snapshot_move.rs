@@ -108,18 +108,28 @@ pub(crate) fn has_replacing_mark(home: &Path, database_id: &str) -> bool {
     }
 }
 
+/// The temporary name of an already-moved staging folder while it is being removed.
+fn done_of(store: &Path) -> PathBuf {
+    let mut name = store.file_name().unwrap_or_default().to_os_string();
+    name.push(disk_format::layout::DATABASE_RESTORE_SUFFIX);
+    name.push(".done");
+    store.with_file_name(name)
+}
+
 /// Before the store at `store` opens: when a move was marked as begun, move the marker,
 /// `disk-run` and `disk-cas` of the installed snapshot into the store's folder. A stop at any
 /// point leaves the mark of the move, and the next call goes on: a piece that is moved is no
 /// longer in the staging folder. Nothing happens when no move began.
 pub(crate) fn move_in(store: &Path) -> Result<(), String> {
+    let failed = |error: std::io::Error| {
+        format!("the snapshot of a database could not be moved into its store: {error}")
+    };
+    let done = done_of(store);
+    remove(&done).map_err(failed)?;
     let staged = staging_of(store);
     if !staged.join(MOVING).is_file() {
         return Ok(());
     }
-    let failed = |error: std::io::Error| {
-        format!("the snapshot of a database could not be moved into its store: {error}")
-    };
     // The files move only under a store that nothing holds open. The mark of the move stays,
     // so the next open of the store goes on.
     if !store_is_released(store).map_err(failed)? {
@@ -150,7 +160,15 @@ pub(crate) fn move_in(store: &Path) -> Result<(), String> {
     for piece in PIECES {
         remove(&old(piece)).map_err(failed)?;
     }
-    remove(&staged).map_err(failed)
+    // Atomically move the staging folder aside before recursive removal so a crash
+    // mid-deletion never leaves a partial staging folder behind.
+    std::fs::rename(&staged, &done).map_err(failed)?;
+    if let Some(parent) = done.parent().filter(|path| !path.as_os_str().is_empty()) {
+        std::fs::File::open(parent)
+            .and_then(|folder| folder.sync_all())
+            .map_err(failed)?;
+    }
+    remove(&done).map_err(failed)
 }
 
 /// Drop any pre-replacement local file reference sidecars so reads and future snapshots use the
