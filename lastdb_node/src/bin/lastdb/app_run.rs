@@ -1,8 +1,8 @@
 //! The app launcher. An installed app that declares LastDB access starts
-//! here, on the app socket. The node serves it the schemas its grant allows,
-//! which keeps the record of which app uses which schema true. The grant was
-//! stored when this version was activated. An explicit database asks the node
-//! for a socket bound to that database. This is not an OS sandbox.
+//! here, on a per-app capability socket outside the LastDB home. The node
+//! binds the socket to that app's grant (and optional target database) and
+//! serves only the schemas its grant allows. On macOS, launches with an
+//! external capability socket run inside a minimal deny-only Seatbelt profile.
 
 use serde::Deserialize;
 use std::ffi::OsString;
@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::app_registry_index::launch;
+use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
+use crate::uds_client::{self, PostOutcome};
 use crate::AppCommand;
 
 pub(super) fn dispatch(
@@ -90,16 +92,39 @@ fn prepare(
     }
     // Install registers this id, and the node echoes the id it was sent.
     let app_id = launch.receipt.app_id.clone();
-    let AppPaths {
-        socket,
-        data_dir: app_data,
-    } = match database {
-        Some(database) => bound_paths(home, &app_id, database)?,
-        None => AppPaths {
-            socket: home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME),
-            data_dir: crate::app_registry_index::managed::app_root(app)?.join("data"),
-        },
+    let paths = resolve_app_paths(home, app, &app_id, database, false)?;
+    validate_app_data(&paths.data_dir)?;
+    let temp = paths.data_dir.join("tmp");
+    std::fs::create_dir_all(&temp)
+        .map_err(|error| format!("could not create {}: {error}", temp.display()))?;
+    let apps_root = crate::app_registry_index::managed::apps_root()?;
+    let spec = SandboxSpec {
+        home,
+        socket: &paths.socket,
+        apps_root: &apps_root,
+        app_data: &paths.data_dir,
+        install_source: None,
+        step_log: None,
     };
+    let (mut child, sandboxed) = if paths.bound {
+        app_sandbox::command(launch.program.as_os_str(), &spec)
+    } else {
+        (Command::new(&launch.program), false)
+    };
+    child
+        .env("LASTDB_SOCKET_PATH", &paths.socket)
+        .env("LASTDB_APP", &app_id)
+        .env("LASTDB_APP_DATA", &paths.data_dir)
+        .env("TMPDIR", &temp)
+        .env_remove("LASTDB_SOCKET")
+        .env_remove("FOLDDB_SOCKET_PATH");
+    if sandboxed {
+        child.env(ENV_IN_APP_SANDBOX, "1");
+    }
+    Ok(child)
+}
+
+fn validate_app_data(app_data: &Path) -> Result<(), String> {
     let data_text = app_data.to_str().ok_or_else(|| {
         format!(
             "the app data folder must be an absolute path: {}",
@@ -111,39 +136,134 @@ fn prepare(
             "the app data folder must be an absolute path: {data_text}"
         ));
     }
-    if std::fs::symlink_metadata(&app_data)
+    if std::fs::symlink_metadata(app_data)
         .is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_dir())
     {
         return Err("the app data folder must be a directory and not a symlink".into());
     }
-    let temp = app_data.join("tmp");
-    std::fs::create_dir_all(&temp)
-        .map_err(|error| format!("could not create {}: {error}", temp.display()))?;
-    let mut child = Command::new(&launch.program);
-    child
-        .env("LASTDB_SOCKET_PATH", &socket)
-        .env("LASTDB_APP", &app_id)
-        .env("LASTDB_APP_DATA", &app_data)
-        .env("TMPDIR", &temp)
-        .env_remove("FOLDDB_SOCKET_PATH");
-    Ok(child)
+    Ok(())
+}
+
+pub(crate) struct AppPaths {
+    pub(crate) socket: PathBuf,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) bound: bool,
 }
 
 #[derive(Deserialize)]
-struct AppPaths {
+struct BoundReply {
     socket: PathBuf,
     data_dir: PathBuf,
 }
 
-fn bound_paths(home: &Path, app: &str, database: &str) -> Result<AppPaths, String> {
+enum BindError {
+    Unavailable(String),
+    Unsupported(String),
+    Unregistered(String),
+    Fatal(String),
+}
+
+impl BindError {
+    fn into_message(self) -> String {
+        match self {
+            Self::Unavailable(msg)
+            | Self::Unsupported(msg)
+            | Self::Unregistered(msg)
+            | Self::Fatal(msg) => msg,
+        }
+    }
+
+    fn allows_fallback(&self, allow_unregistered: bool) -> bool {
+        match self {
+            Self::Unavailable(_) | Self::Unsupported(_) => true,
+            Self::Unregistered(_) => allow_unregistered,
+            Self::Fatal(_) => false,
+        }
+    }
+}
+
+pub(crate) fn resolve_app_paths(
+    home: &Path,
+    app: &str,
+    app_id: &str,
+    database: Option<&str>,
+    allow_unregistered: bool,
+) -> Result<AppPaths, String> {
+    match try_bind(home, app_id, database) {
+        Ok(paths) => Ok(paths),
+        Err(error) if database.is_none() && error.allows_fallback(allow_unregistered) => {
+            let data_dir = crate::app_registry_index::managed::app_root(app)?.join("data");
+            if let Some(socket) = inherited_external_socket(home, app_id) {
+                return Ok(AppPaths {
+                    socket,
+                    data_dir,
+                    bound: true,
+                });
+            }
+            Ok(AppPaths {
+                socket: home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME),
+                data_dir,
+                bound: false,
+            })
+        }
+        Err(error) => Err(error.into_message()),
+    }
+}
+
+fn inherited_external_socket(home: &Path, app_id: &str) -> Option<PathBuf> {
+    if !app_sandbox::active_or_disabled() {
+        return None;
+    }
+    let same_app = std::env::var("LASTDB_APP").as_deref() == Ok(app_id)
+        || std::env::var("LASTDB_APP_ID").as_deref() == Ok(app_id);
+    if !same_app {
+        return None;
+    }
+    let socket = PathBuf::from(std::env::var_os("LASTDB_SOCKET_PATH")?);
+    (app_sandbox::is_external_socket(home, &socket) && socket.exists()).then_some(socket)
+}
+
+fn try_bind(home: &Path, app: &str, database: Option<&str>) -> Result<AppPaths, BindError> {
     let socket = lastdb_node::lastdb_uds::socket_path(home);
-    let body = serde_json::json!({ "app": app, "database": database });
-    let reply = crate::post_json_with_timeout(
+    let body = match database {
+        Some(database) => serde_json::json!({ "app": app, "database": database }),
+        None => serde_json::json!({ "app": app }),
+    };
+    let timeout =
+        std::time::Duration::from_secs(lastdb_node::lastdb_uds::DEFAULT_CLI_UDS_TIMEOUT_SECS);
+    match uds_client::post_json_outcome(
         &socket,
         lastdb_node::lastdb_uds::APP_BIND_PATH,
         &body,
-        std::time::Duration::from_secs(lastdb_node::lastdb_uds::DEFAULT_CLI_UDS_TIMEOUT_SECS),
-    )?;
-    let value = crate::parse_json_or_error(&reply, "app database binding")?;
-    serde_json::from_value(value).map_err(|e| format!("invalid app database binding: {e}"))
+        timeout,
+        "app database binding",
+    ) {
+        PostOutcome::Ok(bytes) => {
+            let reply: BoundReply = serde_json::from_slice(&bytes)
+                .map_err(|e| BindError::Fatal(format!("invalid app database binding: {e}")))?;
+            Ok(AppPaths {
+                socket: reply.socket,
+                data_dir: reply.data_dir,
+                bound: true,
+            })
+        }
+        PostOutcome::Unavailable(msg) => Err(BindError::Unavailable(msg)),
+        PostOutcome::Status {
+            status: 404,
+            message,
+        } => Err(BindError::Unsupported(message)),
+        PostOutcome::Status {
+            status: 400,
+            message,
+        } if database.is_none() && message.contains("database") => {
+            Err(BindError::Unsupported(message))
+        }
+        PostOutcome::Status {
+            status: 403,
+            message,
+        } => Err(BindError::Unregistered(message)),
+        PostOutcome::Status { message, .. } | PostOutcome::Failed(message) => {
+            Err(BindError::Fatal(message))
+        }
+    }
 }
