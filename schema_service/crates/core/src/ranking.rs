@@ -1,4 +1,5 @@
-//! Signed registry rank documents (`v1/rank/{channel}/api/1.json`).
+//! Signed registry rank documents (`v1/rank/{channel}/api/1/rank.signed.json`
+//! and `v1/rank/{channel}/api/1.json`).
 //!
 //! Ranking is computed only from signed app manifests. This module verifies the
 //! KMS envelope with the pinned registry list key (same as signed lists) and
@@ -50,7 +51,32 @@ impl RankDocument {
         }
         let signature: IndexSignature =
             serde_json::from_slice(signature_bytes).map_err(|e| e.to_string())?;
-        verify_signed_bytes(trust, bytes, &signature)?;
+        Self::load_with_signature(bytes, &signature, trust, channel, api_version)
+    }
+
+    /// Decode an atomic `{ payload, signature }` signed rank bundle, verify it
+    /// against the pinned registry list key, and parse the rank document.
+    pub fn load_bundle(
+        envelope_bytes: &[u8],
+        trust: &VerifyingKey,
+        channel: &str,
+        api_version: u32,
+    ) -> Result<Self, String> {
+        let (bytes, signature) = app_identity_crypto::decode_signed_bundle(envelope_bytes)?;
+        Self::load_with_signature(&bytes, &signature, trust, channel, api_version)
+    }
+
+    fn load_with_signature(
+        bytes: &[u8],
+        signature: &IndexSignature,
+        trust: &VerifyingKey,
+        channel: &str,
+        api_version: u32,
+    ) -> Result<Self, String> {
+        if bytes.len() > MAX_LIST_BYTES {
+            return Err("registry rank document exceeds 2 MiB".into());
+        }
+        verify_signed_bytes(trust, bytes, signature)?;
         let wire: RankDocumentDto =
             serde_json::from_slice(bytes).map_err(|e| format!("invalid registry rank: {e}"))?;
         let by_schema = wire
@@ -132,4 +158,10 @@ impl RankDocument {
 #[must_use]
 pub fn rank_document_path(channel: &str) -> String {
     format!("{channel}/api/1.json")
+}
+
+/// Public S3 path for one channel's atomic `{ payload, signature }` rank bundle.
+#[must_use]
+pub fn rank_bundle_path(channel: &str) -> String {
+    format!("{channel}/api/1/rank.signed.json")
 }

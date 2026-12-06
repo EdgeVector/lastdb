@@ -162,6 +162,17 @@ pub(crate) struct AppRankArgs {
 }
 
 #[derive(Args, Debug)]
+pub(crate) struct AppInfoArgs {
+    /// Public app id to inspect in the signed registry catalog.
+    pub app_id: String,
+    /// Print structured JSON instead of a human-readable summary.
+    #[arg(long)]
+    pub json: bool,
+    #[command(flatten)]
+    pub registry: AdvisorRegistryArgs,
+}
+
+#[derive(Args, Debug)]
 pub(crate) struct AppNewArgs {
     /// App id for the new checkout directory and `lastdb-app.json`.
     pub app_id: String,
@@ -231,6 +242,8 @@ pub(crate) enum AppCommand {
     DevInstall(super::super::dev::InstallArgs),
     /// Show an app you own in the registry, including its private list location.
     Show(OwnerAppArgs),
+    /// Inspect a public app's signed registry listing and optional rank score.
+    Info(AppInfoArgs),
     /// Withdraw all registry releases of one owned channel/API interface. Installed apps stay.
     Withdraw(WithdrawAppArgs),
     List {

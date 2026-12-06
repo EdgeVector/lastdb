@@ -31,9 +31,9 @@ pub use dependencies::{
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 pub use exemem_cloud_api::registry::IndexSignatureEnvelope as IndexSignature;
 pub use list::{
-    github_repo, interface_list_path, load_interface_list, load_interface_list_detailed,
-    valid_app_id, valid_dependencies, valid_source, validate_channel, InterfaceList, ListEntry,
-    LoadedInterfaceList, MAX_DEPENDENCIES,
+    github_repo, interface_list_path, load_interface_list, load_interface_list_bundle,
+    load_interface_list_detailed, valid_app_id, valid_dependencies, valid_source, validate_channel,
+    InterfaceList, ListEntry, LoadedInterfaceList, MAX_DEPENDENCIES,
 };
 pub use list_compat::IncompatibleEntry;
 pub use tarball::{
@@ -142,6 +142,24 @@ pub fn verify(
 #[must_use]
 pub fn key_id(verifying_key: &VerifyingKey) -> String {
     sha256_hex(&verifying_key.to_bytes())
+}
+
+/// Decode an atomic `{ payload, signature }` signed index envelope into its raw
+/// JSON bytes and detached signature metadata, enforcing the 3 MiB envelope cap.
+pub fn decode_signed_bundle(envelope_bytes: &[u8]) -> Result<(Vec<u8>, IndexSignature), String> {
+    if envelope_bytes.len() > exemem_cloud_api::registry::MAX_SIGNED_INDEX_OBJECT_BYTES {
+        return Err("signed index bundle exceeds 3 MiB".into());
+    }
+    let bundle: exemem_cloud_api::registry::SignedInterfaceListEnvelope =
+        serde_json::from_slice(envelope_bytes)
+            .map_err(|e| format!("invalid signed index bundle: {e}"))?;
+    let bytes = BASE64
+        .decode(bundle.payload)
+        .map_err(|_| "signed index bundle payload is not base64".to_string())?;
+    if bytes.len() > MAX_LIST_BYTES {
+        return Err("signed index payload exceeds 2 MiB".into());
+    }
+    Ok((bytes, bundle.signature))
 }
 
 /// Verify a registry list or rank document against the pinned list key.

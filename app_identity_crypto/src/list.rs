@@ -86,18 +86,41 @@ pub fn load_interface_list_detailed(
     channel: &str,
     api_version: u32,
 ) -> Result<LoadedInterfaceList, String> {
-    if bytes.len() > MAX_LIST_BYTES {
-        return Err("registry list exceeds 2 MiB".into());
-    }
     if signature_bytes.len() > MAX_SIGNATURE_BYTES {
         return Err("registry list signature exceeds 4 KiB".into());
     }
     let signature: IndexSignature =
         serde_json::from_slice(signature_bytes).map_err(|e| e.to_string())?;
-    verify_signed_bytes(trust, bytes, &signature)?;
+    load_interface_list_with_signature(bytes, &signature, trust, channel, api_version)
+}
+
+fn load_interface_list_with_signature(
+    bytes: &[u8],
+    signature: &IndexSignature,
+    trust: &VerifyingKey,
+    channel: &str,
+    api_version: u32,
+) -> Result<LoadedInterfaceList, String> {
+    if bytes.len() > MAX_LIST_BYTES {
+        return Err("registry list exceeds 2 MiB".into());
+    }
+    verify_signed_bytes(trust, bytes, signature)?;
     let raw: RegistryListDoc<Value> =
         serde_json::from_slice(bytes).map_err(|e| format!("invalid registry list: {e}"))?;
     validate_and_decode_list(raw, channel, api_version)
+}
+
+/// Authenticate an atomic `{ payload, signature }` signed interface list bundle,
+/// then validate every publisher statement and dependency.
+pub fn load_interface_list_bundle(
+    envelope_bytes: &[u8],
+    trust: &VerifyingKey,
+    channel: &str,
+    api_version: u32,
+) -> Result<InterfaceList, String> {
+    let (bytes, signature) = crate::decode_signed_bundle(envelope_bytes)?;
+    load_interface_list_with_signature(&bytes, &signature, trust, channel, api_version)
+        .map(|loaded| loaded.list)
 }
 
 /// Authenticate exact list bytes, then validate every publisher statement and dependency.

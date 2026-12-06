@@ -155,6 +155,10 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         AppCommand::PublishKey { action } => publish_key::run(&home, action),
         AppCommand::DevInstall(args) => dev_install::install(&home, &args),
         AppCommand::Show(args) => owner_app::show_owned_app(&home, &args),
+        AppCommand::Info(args) => {
+            pin_app_env(&home, Some(&args.registry.env))?;
+            advisor::info(&args)
+        }
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
         AppCommand::List {
             app_id,
