@@ -38,7 +38,11 @@ pub(super) async fn drop_schema(
                 manager
                     .observe_replay_time(super::super::apply::observed_stamp_order(ctx, &stamp))
                     .await?;
+                let prev_fence = manager.replay_schema_fence(name).await?;
                 manager.accept_replay_schema_fence(name, &stamp).await?;
+                if prev_fence.is_some_and(|prev| prev < stamp) {
+                    manager.lower_replay_drop_schema(name, &stamp).await?;
+                }
                 manager.accept_replay_drop_schema(name, &stamp).await?;
                 manager.accept_replay_schema(name, &stamp).await?;
                 reconcile_fenced_fields(ctx, name).await?;

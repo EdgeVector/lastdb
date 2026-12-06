@@ -114,12 +114,25 @@ impl SchemaReplayFieldWinners {
         self.fields.get(field).or(schema_fallback)
     }
 
-    /// Lowest recorded field or purpose stamp strictly above `floor`.
+    /// Lowest recorded field, metadata, or purpose stamp strictly above `floor`.
     #[must_use]
     pub fn min_stamp_above(&self, floor: &ReplayStamp) -> Option<ReplayStamp> {
+        let meta_stamps = self.meta.values().flat_map(|entry| {
+            [
+                entry.version.as_ref(),
+                entry.declaration.as_ref(),
+                entry.classification.as_ref(),
+                entry.interest_category.as_ref(),
+                entry.field_type.as_ref(),
+                entry.description.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+        });
         self.fields
             .values()
             .chain(self.purpose.iter())
+            .chain(meta_stamps)
             .filter(|stamp| *stamp > floor)
             .min()
             .cloned()

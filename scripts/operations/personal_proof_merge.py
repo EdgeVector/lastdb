@@ -251,6 +251,7 @@ def schema_conflicts_do_not_stall(merge, a, b, c):
         system_seed(b.node, definition(kappa, "Hash", ["id", "note", "alt_only"],
                                        description_prefix="Incompatible proof "))
         system_seed(b.node, definition(mu, "Hash", ["id", "note", "b_only"], description_prefix="Personal proof "))
+        b.write([v1.create_item(mu, {"hash": "m-b"}, {"id": "m-b", "note": "from-b", "b_only": "kept"})])
         system_seed(b.node, definition(lam, "Hash", ["id", "note", "b_tag", "x"], description_prefix="Personal proof ",
                                        field_keys={"b_tag": {"sorted": "ascending"}}))
         b.write([v1.create_item(lam, {"hash": "s-b"}, {"id": "s-b", "note": "from-b", "b_tag": "beta", "x": "xb"})])
@@ -286,9 +287,10 @@ def schema_conflicts_do_not_stall(merge, a, b, c):
             "s-c": {"id": "s-c", "note": "from-c", "c_tag": "gamma"},
         }
         expected_lam_keys = {"a_tag": {"alternate_key": True}, "b_tag": {"sorted": "ascending"}}
+        expected_mu = {"m-b": {"id": "m-b", "note": "from-b", "b_only": "kept"}}
         wait(f"every device to converge on {theta}, {iota}, {kappa}, {lam}, and {mu}",
              lambda th=theta, io=iota, ka=kappa, lm=lam, mu_s=mu, et=expected_theta, ei=expected_iota, ek=expected_kappa,
-             el=expected_lam, elk=expected_lam_keys: all(
+             el=expected_lam, elk=expected_lam_keys, em=expected_mu: all(
                  dev.has_schema(th) and dev.records(th) == et
                  and dev.has_schema(io) and dev.records(io) == ei
                  and dev.has_schema(ka) and dev.records(ka) == ek
@@ -298,6 +300,7 @@ def schema_conflicts_do_not_stall(merge, a, b, c):
                  and row.get("field_keys") == elk
                  and (mu_row := schema_row(dev, mu_s)) is not None
                  and sorted(mu_row.get("fields") or []) == ["b_only", "id", "note"]
+                 and dev.records(mu_s) == em
                  and dev.sync_status().get("databases", {}).get(dev.database, {}).get("download", {}).get("last_error") is None
                  for dev in (a, b, c)))
 

@@ -282,7 +282,10 @@ fn plan_existing_schema(
         stamp,
     )? {
         let winner = meta.winner.unwrap_or_else(|| stamp.clone());
-        let floor = effective_epoch_floor(meta.epoch.as_ref(), &field_winners, &winner, &loser);
+        let mut floor = effective_epoch_floor(meta.epoch.as_ref(), &field_winners, &winner, &loser);
+        if stamp > &loser {
+            floor = floor.min(stamp.clone());
+        }
         return Ok(SchemaPlan::ReconcileLoad {
             schema: Box::new(merged),
             field_winners,
@@ -348,6 +351,7 @@ async fn commit_put(
             }
             manager.accept_replay_schema_fence(name, &loser).await?;
             manager.accept_replay_drop_schema(name, &floor).await?;
+            manager.lower_replay_drop_schema(name, &floor).await?;
             ctx.store
                 .schema_manager()
                 .replace_reconciled_schema(*schema)
@@ -378,6 +382,7 @@ async fn commit_put(
             manager
                 .stage_replay_schema_epoch(name, Some(&epoch))
                 .await?;
+            manager.lower_replay_drop_schema(name, &epoch).await?;
             if let Some(fence) = preserve_fence {
                 manager.accept_replay_schema_fence(name, &fence).await?;
             }

@@ -54,6 +54,19 @@ impl MutationManager {
             .await
     }
 
+    /// Lower a conflict-derived `drop-winner` floor when an earlier compatible
+    /// declaration lowers `schema`'s live epoch above `schema-fence`.
+    pub async fn lower_replay_drop_schema(
+        &self,
+        schema: &str,
+        epoch: &ReplayStamp,
+    ) -> Result<bool, SchemaError> {
+        self.db_ops
+            .metadata()
+            .lower_replay_drop_schema(schema, epoch)
+            .await
+    }
+
     /// The stamp of the newest write of the fields of the record at `key` in `schema`,
     /// or `None` when no captured or applied write has one. `key` is the primary key: the
     /// hash, and the range in a range schema. An unknown or blocked schema has none.
