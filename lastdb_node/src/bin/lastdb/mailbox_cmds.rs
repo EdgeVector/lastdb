@@ -57,9 +57,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, command: MailboxCommand) -> Result<
             role,
             name,
         } => create(&home, &database, &role, &name),
-        InviteCommand::Redeem { token, name } => {
-            crate::block_on("mailbox invite", redeem(&home, &token, &name))
-        }
+        InviteCommand::Redeem { token, name } => redeem(&home, &token, &name),
     }
 }
 
@@ -115,17 +113,41 @@ fn register_voucher(home: &Path, issued: &IssuedInvite) -> Result<(), String> {
     Ok(())
 }
 
-async fn redeem(home: &Path, token_word: &str, name: &str) -> Result<(), String> {
+fn redeem(home: &Path, token_word: &str, name: &str) -> Result<(), String> {
     let token = invite::parse_token(token_word).map_err(|error| error.to_string())?;
     let key = signing_key(home)?;
+    // The release list fetch builds its own runtime. It must run before redeem's.
     crate::upgrade::require_verified_release(home)?;
-    let now = now_ms()?;
+    let object = stored_request(home, &key, &token, name)?;
+    crate::block_on("mailbox invite", finish_redeem(home, &key, &token, &object))
+}
+
+fn stored_request(
+    home: &Path,
+    key: &SigningKey,
+    token: &Signed<InviteToken>,
+    name: &str,
+) -> Result<Vec<u8>, String> {
+    let address = request_address(token);
+    if let Some(existing) =
+        invite::load_request(home, &address).map_err(|error| error.to_string())?
+    {
+        return Ok(existing);
+    }
     let object =
-        invite::seal_request(&key, &token, name, now).map_err(|error| error.to_string())?;
-    let address = request_address(&token);
+        invite::seal_request(key, token, name, now_ms()?).map_err(|error| error.to_string())?;
     invite::save_request(home, &address, &object).map_err(|error| error.to_string())?;
-    spend(home, &token, &object).await?;
-    let joined = poll_response(&key, &token).await?;
+    Ok(object)
+}
+
+async fn finish_redeem(
+    home: &Path,
+    key: &SigningKey,
+    token: &Signed<InviteToken>,
+    object: &[u8],
+) -> Result<(), String> {
+    spend(home, token, object).await?;
+    let joined = poll_response(key, token).await?;
     invite::save_response(home, &response_address(&token), &joined.object)
         .map_err(|error| error.to_string())?;
     println!(
@@ -205,7 +227,7 @@ fn response_address(token: &Signed<InviteToken>) -> encrypted_mailbox::ObjectAdd
 
 fn signing_key(home: &Path) -> Result<SigningKey, String> {
     let seed = identity_seed(home)?;
-    Ok(SigningKey::from_bytes(&*seed))
+    Ok(SigningKey::from_bytes(&seed))
 }
 
 fn identity_seed(home: &Path) -> Result<Zeroizing<[u8; 32]>, String> {

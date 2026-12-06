@@ -21,7 +21,7 @@ use crate::mailbox::{fetch_public, MailboxClient, MailboxError};
 const MIN_PERIOD_MS: u64 = 1_000;
 
 /// The owner poll when the mailbox flag is on. Otherwise no task.
-pub(crate) fn background(
+pub fn background(
     host: Arc<Host>,
     shutdown: Arc<AtomicBool>,
 ) -> Option<(&'static str, JoinHandle<()>)> {
@@ -70,7 +70,7 @@ async fn one(host: &Host, invite: &OpenInvite) -> Result<(), MailboxError> {
     else {
         return Err(MailboxError::Configuration("identity"));
     };
-    let key = SigningKey::from_bytes(&*seed);
+    let key = SigningKey::from_bytes(&seed);
     let Some(object) = read_request(invite).await? else {
         return Ok(());
     };
@@ -92,7 +92,7 @@ async fn one(host: &Host, invite: &OpenInvite) -> Result<(), MailboxError> {
     let pending = PendingJoin {
         invite,
         key: &key,
-        seed: &*seed,
+        seed: &seed,
         accepted: &accepted,
         entry_hash: &entry_hash,
         until_ms,
@@ -176,7 +176,7 @@ async fn upload_join(host: &Host, pending: &PendingJoin<'_>) -> Result<(), Mailb
     let material = JoinMaterial {
         joiner: pending.accepted.joiner,
         joiner_encryption: pending.accepted.encryption_key,
-        read_key: &*read_key,
+        read_key: &read_key,
         entry_hash: pending.entry_hash,
         until_ms: pending.until_ms,
         now_ms: pending.now_ms,
