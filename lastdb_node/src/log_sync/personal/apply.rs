@@ -176,6 +176,7 @@ async fn records_at_head_inner(
 
 /// Verified remote direct entry ready for [`remote`].
 pub(super) struct RemoteEntry<'a> {
+    pub(super) client: &'a crate::log_sync::relay::RelayClient,
     pub(super) stream: &'a str,
     pub(super) next: &'a ReplayStreamHead,
     pub(super) header: &'a EntryHeader,
@@ -199,6 +200,7 @@ pub(super) fn remote<'a>(
 
 async fn remote_inner(ctx: &Ctx<'_>, entry: RemoteEntry<'_>) -> Result<ApplyOutcome, String> {
     let RemoteEntry {
+        client,
         stream,
         next,
         header,
@@ -267,7 +269,7 @@ async fn remote_inner(ctx: &Ctx<'_>, entry: RemoteEntry<'_>) -> Result<ApplyOutc
             "an entry that decides a proposal is not a record write",
         )),
         Change::Schema(schema) => {
-            apply_schema::remote_schema(ctx, stream, next, header, *schema).await
+            apply_schema::remote_schema(ctx, client, stream, next, header, *schema).await
         }
     }
 }
@@ -297,7 +299,7 @@ fn invalid_record_error(error: &SchemaError, by_member: bool) -> Option<&'static
 /// Put the file bytes of a record write into the mutation. Returns an invalid-entry
 /// reason when the sealed blob does not open or does not match the signed marker;
 /// returns `Err` only for local disk or store failures.
-fn prepare(
+pub(super) fn prepare(
     ctx: &Ctx<'_>,
     change: &mut RecordChange,
     header: &EntryHeader,

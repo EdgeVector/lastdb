@@ -163,18 +163,64 @@ impl Metadata {
         self.stage(staged).await.map_err(read_err)
     }
 
+    /// Read-only scan returning record-address digests of post-floor deferred
+    /// `SavedReplayFields` entries whose fields are incompatible with `target`.
+    pub(crate) async fn incompatible_saved_replay_digests(
+        &self,
+        schema_name: &str,
+        index_keys: Vec<Vec<u8>>,
+        floor: &ReplayStamp,
+        target: &Schema,
+    ) -> Res<Vec<String>> {
+        if index_keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.require_scope().map_err(read_err)?;
+        let digests = saved_index_digests(schema_name, &index_keys)?;
+        let saved_keys: Vec<Vec<u8>> = digests
+            .iter()
+            .map(|digest| format!("{SAVED_FIELDS_CTX}record:{digest}").into_bytes())
+            .collect();
+        let winner_keys: Vec<Vec<u8>> = digests
+            .iter()
+            .map(|digest| format!("{WINNER_SLOT}record:{digest}").into_bytes())
+            .collect();
+        let saved_rows = self.store.get_many(saved_keys).await.map_err(read_err)?;
+        let winner_rows = self.store.get_many(winner_keys).await.map_err(read_err)?;
+        if saved_rows.len() != index_keys.len() || winner_rows.len() != index_keys.len() {
+            return Err(SchemaError::InvalidData(
+                "saved replay floor read batch is incomplete".into(),
+            ));
+        }
+        let mut incompatible = Vec::new();
+        for ((digest, saved_val), winner_val) in
+            digests.into_iter().zip(saved_rows).zip(winner_rows)
+        {
+            let winner = winner_val
+                .map(|bytes| serde_json::from_slice::<ReplayStamp>(&bytes).map_err(read_err))
+                .transpose()?;
+            if winner.as_ref().is_some_and(|w| w > floor)
+                && !is_saved_compatible(target, saved_val.as_deref())
+            {
+                incompatible.push(digest);
+            }
+        }
+        Ok(incompatible)
+    }
+
     /// Delete a page of `signed-replay-fields:schema:<space>:<digest>` entries whose
     /// record winner stamp is absent or at or below `floor`, plus any post-floor
     /// saved fields incompatible with `target` when pruning inherited schema fields.
+    /// Returns record-address digests cleared as post-floor incompatible.
     pub(crate) async fn clear_saved_replay_at_floor(
         &self,
         schema_name: &str,
         index_keys: Vec<Vec<u8>>,
         floor: &ReplayStamp,
         target: Option<&Schema>,
-    ) -> Res {
+    ) -> Res<Vec<String>> {
         if index_keys.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         self.require_scope().map_err(read_err)?;
         let digests = saved_index_digests(schema_name, &index_keys)?;
@@ -198,6 +244,7 @@ impl Metadata {
             ));
         }
         let mut ops = Vec::new();
+        let mut cleared_incompatible = Vec::new();
         for (((index_key, digest), (saved_key, saved_val)), winner_val) in index_keys
             .into_iter()
             .zip(digests)
@@ -224,6 +271,7 @@ impl Metadata {
                     .transpose()?
                     .filter(|stamp| stamp > floor);
                 push_record_replay_reset(&mut ops, &digest, prior_delete.as_ref())?;
+                cleared_incompatible.push(digest);
                 continue;
             }
             ops.push(KvMutation::trim(index_key, 0));
@@ -232,10 +280,10 @@ impl Metadata {
             }
             ops.push(KvMutation::delete(format!("{CREATED_CTX}record:{digest}")));
         }
-        if ops.is_empty() {
-            return Ok(());
+        if !ops.is_empty() {
+            self.store.batch_mutate(ops).await.map_err(read_err)?;
         }
-        self.store.batch_mutate(ops).await.map_err(read_err)
+        Ok(cleared_incompatible)
     }
 
     /// Delete a page of `signed-replay-fields:schema:<space>:<digest>` index rows

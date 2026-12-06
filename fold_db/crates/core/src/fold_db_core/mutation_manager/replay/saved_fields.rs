@@ -248,14 +248,14 @@ pub(super) fn apply_attachment_patch(
     }
 }
 
-/// Sweep `signed-replay-fields:schema:<space>:` entries whose winning stamp is
-/// absent or at or below `floor`, or whose fields are incompatible with `target`.
-pub(super) async fn reconcile_saved_replay_floor(
+/// Read-only scan returning digests of post-floor `SavedReplayFields` entries
+/// incompatible with `target`.
+pub(super) async fn incompatible_saved_replay_digests(
     manager: &MutationManager,
     schema_name: &str,
     floor: &ReplayStamp,
-    target: Option<&Schema>,
-) -> Result<(), SchemaError> {
+    target: &Schema,
+) -> Result<std::collections::BTreeSet<String>, SchemaError> {
     let records = manager.db_ops.records();
     let prefix = records.format.saved_replay_prefix(schema_name);
     let (start, end) = lastdb_model::kind_partition::exact_prefix_bounds(&prefix);
@@ -267,17 +267,55 @@ pub(super) async fn reconcile_saved_replay_floor(
         end.as_bytes(),
         crate::storage::format::SCHEMA_RELEASE_ROWS,
     );
+    let mut digests = std::collections::BTreeSet::new();
     while !walk.done() {
         let rows = records.walk_store_step(&store, &mut walk).await?;
         if !rows.is_empty() {
             let keys = rows.into_iter().map(|(k, _)| k).collect();
-            runtime
+            let page = crate::storage::disk_pack::transaction::scope(
+                std::sync::Arc::clone(&runtime),
+                metadata.incompatible_saved_replay_digests(schema_name, keys, floor, target),
+            )
+            .await?;
+            digests.extend(page);
+        }
+    }
+    Ok(digests)
+}
+
+/// Sweep `signed-replay-fields:schema:<space>:` entries whose winning stamp is
+/// absent or at or below `floor`, or whose fields are incompatible with `target`.
+/// Returns record-address digests cleared as post-floor incompatible.
+pub(super) async fn reconcile_saved_replay_floor(
+    manager: &MutationManager,
+    schema_name: &str,
+    floor: &ReplayStamp,
+    target: Option<&Schema>,
+) -> Result<Vec<String>, SchemaError> {
+    let records = manager.db_ops.records();
+    let prefix = records.format.saved_replay_prefix(schema_name);
+    let (start, end) = lastdb_model::kind_partition::exact_prefix_bounds(&prefix);
+    let store = records.format.metadata_reader();
+    let runtime = manager.db_ops.native_runtime();
+    let metadata = manager.db_ops.metadata();
+    let mut walk = crate::db_operations::record_store::RangeWalk::new(
+        start.as_bytes(),
+        end.as_bytes(),
+        crate::storage::format::SCHEMA_RELEASE_ROWS,
+    );
+    let mut cleared = Vec::new();
+    while !walk.done() {
+        let rows = records.walk_store_step(&store, &mut walk).await?;
+        if !rows.is_empty() {
+            let keys = rows.into_iter().map(|(k, _)| k).collect();
+            let page = runtime
                 .replay_accepted(crate::storage::disk_pack::transaction::scope(
                     std::sync::Arc::clone(&runtime),
                     metadata.clear_saved_replay_at_floor(schema_name, keys, floor, target),
                 ))
                 .await?;
+            cleared.extend(page);
         }
     }
-    Ok(())
+    Ok(cleared)
 }

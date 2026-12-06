@@ -276,16 +276,12 @@ def schema_conflicts_do_not_stall(merge, a, b, c):
         merge.settled(f"f-after-a-{idx}", after_a, "unrelated-after-a", "one")
         merge.settled(f"f-after-b-{idx}", after_b, "unrelated-after-b", "two")
         expected_theta = {"t-win": {"id": "t-win", "note": "new-shape"}}
-        expected_iota = {
-            "i-v1": {"id": "i-v1", "note": "from-a"},
-            "i-v2": {"id": "i-v2", "note": "from-b", "extra": "kept"},
-        }
+        expected_iota = {"i-v1": {"id": "i-v1", "note": "from-a"},
+                         "i-v2": {"id": "i-v2", "note": "from-b", "extra": "kept"}}
         expected_kappa = {"k-late": {"id": "k-late", "note": "kept", "extra": "v2"}}
-        expected_lam = {
-            "s-a": {"id": "s-a", "note": "from-a", "a_tag": "alpha", "x": "xa"},
-            "s-b": {"id": "s-b", "note": "from-b", "b_tag": "beta", "x": "xb"},
-            "s-c": {"id": "s-c", "note": "from-c", "c_tag": "gamma"},
-        }
+        expected_lam = {"s-a": {"id": "s-a", "note": "from-a", "a_tag": "alpha", "x": "xa"},
+                        "s-b": {"id": "s-b", "note": "from-b", "b_tag": "beta", "x": "xb"},
+                        "s-c": {"id": "s-c", "note": "from-c", "c_tag": "gamma"}}
         expected_lam_keys = {"a_tag": {"alternate_key": True}, "b_tag": {"sorted": "ascending"}}
         expected_mu = {"m-b": {"id": "m-b", "note": "from-b", "b_only": "kept"}}
         wait(f"every device to converge on {theta}, {iota}, {kappa}, {lam}, and {mu}",
@@ -338,14 +334,19 @@ def late_loser_preserves_evolved_records(merge, a, b, c):
              lambda n=nu, o=om, k=first_key, af=(uploads_first is a): uploads_first.synced_up()
              and c.has_schema(n) and k in c.records(n)
              and (not af or "legacy" in ((schema_row(c, o) or {}).get("fields") or [])))
-        om_writes = [v1.create_item(om, {"hash": "o-good"}, {"id": "o-good", "note": "kept"})]
+        om_writes = [v1.create_item(om, {"hash": "o-good"}, {"id": "o-good", "note": "kept"}),
+                     v1.create_item(om, {"hash": "o-over"}, {"id": "o-over", "note": "compat-predecessor"})]
         if uploads_first is a:
             om_writes.append(v1.create_item(om, {"hash": "o-bad"}, {"id": "o-bad", "legacy": "pruned", "note": "c"}))
         c.write(om_writes)
+        if uploads_first is a:
+            c.change([{"schema": om, "op": "replace", "key": {"hash": "o-over"},
+                       "record": {"id": "o-over", "legacy": "pruned-overwrite", "note": "incompat"}}])
         other.start()
         exp_nu = {"n-win": {"id": "n-win", "note": "between-t3-and-t4"},
                   "n-after": {"id": "n-after", "note": "after-t4", "extra": "v2"}}
-        exp_om = {"o-good": {"id": "o-good", "note": "kept"}}
+        exp_om = {"o-good": {"id": "o-good", "note": "kept"},
+                  "o-over": {"id": "o-over", "note": "compat-predecessor"}}
         wait(f"every device to converge on {nu} and {om}", lambda n=nu, o=om, en=exp_nu, eo=exp_om: (
             _converged((a, b, c), n, en) and _converged((a, b, c), o, eo)
             and all(sorted((schema_row(d, o) or {}).get("fields") or []) == FIELDS for d in (a, b, c))))
