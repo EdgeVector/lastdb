@@ -15,11 +15,19 @@ use crate::{
 pub struct ObjectAddress(Hex32);
 
 impl ObjectAddress {
-    /// Parse 64 lowercase hex characters.
+    /// Parse 64 lowercase hex characters. All zeros are rejected.
     pub fn parse(hex: &str) -> Result<Self, ContractError> {
-        Hex32::from_hex(hex)
-            .map(Self)
-            .map_err(|_| ContractError::Invalid("address"))
+        let raw = Hex32::from_hex(hex).map_err(|_| ContractError::Invalid("address"))?;
+        if raw == Hex32::ZERO {
+            return Err(ContractError::Invalid("address"));
+        }
+        Ok(Self(raw))
+    }
+
+    /// Whether the address is all zero bytes.
+    #[must_use]
+    pub fn is_zero(self) -> bool {
+        self.0 == Hex32::ZERO
     }
 
     /// Lowercase hex, 64 characters.

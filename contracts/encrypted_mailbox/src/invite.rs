@@ -10,8 +10,9 @@ use sha2::{Digest, Sha256};
 use crate::contact::display_name_ok;
 use crate::signed::require_node_key;
 use crate::{
-    ContractError, DatabaseId, EntryHash, Hex32, Millis, NodeKey, ObjectAddress, ReadKey, Role,
-    Secret, StatementBody, Voucher, MAX_INVITE_GRANT_MS,
+    require_x25519_key, ContractError, DatabaseId, EntryHash, Hex32, Millis, NodeKey,
+    ObjectAddress, ObjectBody, ObjectKind, ReadKey, Role, Secret, StandaloneBody, StatementBody,
+    Voucher, MAX_INVITE_GRANT_MS,
 };
 
 /// Signing domain for an [`InviteToken`].
@@ -57,12 +58,10 @@ impl StatementBody for InviteToken {
 
     fn check(&self) -> Result<(), ContractError> {
         require_node_key(self.node_key)?;
+        require_x25519_key(self.encryption_key)?;
         self.invite_secret.check()?;
         self.voucher.check()?;
-        if self.encryption_key == Hex32::ZERO
-            || self.database_id == Hex32::ZERO
-            || !display_name_ok(&self.display_name)
-        {
+        if self.database_id == Hex32::ZERO || !display_name_ok(&self.display_name) {
             return Err(ContractError::Invalid("invite"));
         }
         check_invite_end(self.issued_at_ms.get(), self.ends_at_ms.get())
@@ -77,15 +76,21 @@ impl StatementBody for InviteToken {
     }
 }
 
-/// Join request. The joiner signs it and seals it to the owner's encryption key.
+impl StandaloneBody for InviteToken {}
+
+/// Join request. The joiner signs it bound to its [`crate::ObjectHeader`] and
+/// seals it to the owner's encryption key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InviteRequest {
     /// Joiner node key. It must be the statement signer.
     pub node_key: NodeKey,
+    /// Joiner X25519 key. The owner seals the [`InviteJoin`] response to this key.
+    pub encryption_key: Hex32,
     /// Name shown to the owner with the key fingerprint.
     pub display_name: String,
-    /// [`invite_possession_proof`] for this secret, joiner, owner, and request address.
+    /// [`invite_possession_proof`] for this secret, joiner, joiner encryption key,
+    /// owner, and request address.
     pub proof: Hex32,
 }
 
@@ -94,6 +99,7 @@ impl StatementBody for InviteRequest {
 
     fn check(&self) -> Result<(), ContractError> {
         require_node_key(self.node_key)?;
+        require_x25519_key(self.encryption_key)?;
         if self.proof == Hex32::ZERO || !display_name_ok(&self.display_name) {
             return Err(ContractError::Invalid("invite.request"));
         }
@@ -107,6 +113,10 @@ impl StatementBody for InviteRequest {
             Err(ContractError::Invalid("invite.request.signer"))
         }
     }
+}
+
+impl ObjectBody for InviteRequest {
+    const KIND: ObjectKind = ObjectKind::Mailbox;
 }
 
 /// What the owner seals to the joiner after the grant is on the signed log.
@@ -146,8 +156,15 @@ impl StatementBody for InviteJoin {
     }
 }
 
-/// Whether `ends_at_ms` is within 24 hours after `issued_at_ms`.
+impl ObjectBody for InviteJoin {
+    const KIND: ObjectKind = ObjectKind::Mailbox;
+}
+
+/// Whether `issued_at_ms` is non-zero and `ends_at_ms` is within 24 hours after it.
 pub fn check_invite_end(issued_at_ms: u64, ends_at_ms: u64) -> Result<(), ContractError> {
+    if issued_at_ms == 0 {
+        return Err(ContractError::Invalid("invite.end"));
+    }
     let Some(life) = ends_at_ms.checked_sub(issued_at_ms) else {
         return Err(ContractError::Invalid("invite.end"));
     };
@@ -170,15 +187,16 @@ pub fn check_grant_end(
     Ok(())
 }
 
-/// Prove possession of `secret` for this joiner, owner, and request address.
+/// Prove possession of `secret` for this joiner, joiner encryption key, owner, and request address.
 ///
 /// The output does not contain the secret. The request address is the nonce:
-/// it is unique to this invite, and the signed request binds the joiner key.
-/// The owner signs the grant only for `joiner`.
+/// it is unique to this invite, and the signed request binds the joiner node
+/// and encryption keys. The owner signs the grant only for `joiner`.
 #[must_use]
 pub fn invite_possession_proof(
     secret: &Secret,
     joiner: NodeKey,
+    joiner_encryption_key: Hex32,
     owner: NodeKey,
     request_address: &ObjectAddress,
 ) -> [u8; 32] {
@@ -187,6 +205,7 @@ pub fn invite_possession_proof(
     hasher.update([0u8]);
     hasher.update(secret.as_bytes());
     hasher.update(joiner.as_bytes());
+    hasher.update(joiner_encryption_key.as_bytes());
     hasher.update(owner.as_bytes());
     hasher.update(request_address.as_bytes());
     hasher.finalize().into()

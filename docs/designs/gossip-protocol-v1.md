@@ -6,14 +6,16 @@ Tom, 2026-12-06: "Let's cancel the gossip model since hole punching is hard."
 
 Node-to-node connections are gone. Sync stays on the relay: `log.streams` head listing, then `log.read`. The `contracts/gossip_protocol` crate is removed. The text below is the withdrawn draft and is not a wire contract.
 
+---
+
 The discovery backend
 decision is DynamoDB with TTL for encrypted contact cards, while mutation files
 and recovery stay in R2 and file blobs stay in B2. Generic encrypted-board
 envelopes and their adapter remain later integration work; current contact types
 contain signed addresses and do not themselves implement encrypted board storage.
 The pure Rust types
-and rules in [`contracts/gossip_protocol`](../../contracts/gossip_protocol/src/lib.rs)
-are the wire authority. This page explains their use and future adapter
+and rules formerly in `contracts/gossip_protocol` (removed)
+were the draft wire authority. This page explains their use and future adapter
 obligations. The [architecture review](gossip-replication.md) describes the
 direction. Existing relay protocol **1.8** remains unchanged.
 

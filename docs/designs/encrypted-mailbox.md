@@ -86,20 +86,43 @@ secret. That secret is not join material and does not name an address.
 ## 3. Objects
 
 ```
-request object  = header ‖ seal(owner_x25519,    JCS(Signed<InviteRequest>), associated_data = JCS(header))
-response object = header ‖ seal(joiner_x25519,   JCS(Signed<InviteJoin>),    associated_data = JCS(header))
-deliver object  = header ‖ AES-256-GCM(link_key, JCS(Signed<DeliverBody>),   associated_data = JCS(header))
+request object  = JCS(header) ‖ seal(owner_x25519,  JCS(Signed<InviteRequest>), aad = JCS(header))
+response object = JCS(header) ‖ seal(joiner_x25519, JCS(Signed<InviteJoin>),    aad = JCS(header))
+deliver object  = JCS(header) ‖ aead(link_key,      JCS(Signed<DeliverBody>),   aad = JCS(header))
 header          = { version: 1, kind: "mailbox" | "deliver", address, issued_at_ms }
 ```
 
-- `Signed<T>` uses the sender's node key; `seal` and AES-256-GCM are the
-  existing primitives. No new cryptography.
+- **Header-bound Ed25519 signatures:**
+  - Standalone statements (`InviteToken`, `NodeContact`) sign
+    `UTF8(DOMAIN) ‖ 0x00 ‖ JCS({body, signer, version})`.
+  - Sealed object payloads (`InviteRequest`, `InviteJoin`, `DeliverBody`) sign
+    `UTF8(DOMAIN) ‖ 0x00 ‖ JCS(header) ‖ 0x00 ‖ JCS({body, signer, version})`.
+    Binding the full canonical `ObjectHeader` (`version`, `kind`, `address`,
+    `issued_at_ms`) under the sender's Ed25519 signature prevents any symmetric
+    `link_key` holder or intermediary from forging `issued_at_ms` or replaying
+    an older signed body under a newer header.
+- **Exact seal wire framing and key derivation:**
+  - `deliver` (`d/<hex>`, minimum ciphertext trailer **29 bytes**):
+    `0x01 ‖ nonce(12) ‖ ciphertext ‖ tag(16)` using AES-256-GCM under
+    `link_key` with `AAD = JCS(header)`. Every upload—including every update
+    and revocation overwrite under a reused `link_key`—**must generate a fresh
+    96-bit (12-byte) CSPRNG nonce**.
+  - `mailbox` (`m/<hex>`, minimum ciphertext trailer **61 bytes**):
+    `ephemeral_x25519_pk(32) ‖ 0x01 ‖ nonce(12) ‖ ciphertext ‖ tag(16)`.
+    Both `ephemeral_x25519_pk` and `recipient_x25519_pk` must be canonical
+    (`bytes[31] & 0x80 == 0`, `u < 2^255 - 19`) and non-low-order;
+    non-contributory X25519 outputs are rejected. The 32-byte AES-256-GCM key
+    is derived via HKDF-SHA256 with
+    `salt = "lastdb-mailbox-seal-v1"`, `ikm = shared_secret`, and
+    `info = "lastdb-mailbox-seal-aes256gcm-v1" ‖ 0x00 ‖ ephemeral_x25519_pk(32) ‖ recipient_x25519_pk(32) ‖ address(32)`,
+    then sealed with a fresh 96-bit CSPRNG nonce and `AAD = JCS(header)`.
 - An invite request and an invite join are mailbox objects (Addendum A). There
   is no contact-card note.
-- The receiver accepts an object only if it opens, the signature verifies, the
-  proof or join binding matches, and the header matches the address it was
-  read from. An object whose `issued_at_ms` is older than one already accepted
-  at that address never wins.
+- The receiver accepts an object only if the header and seal framing validate,
+  it opens, the header-bound Ed25519 signature verifies, the proof or join
+  scope/window bindings match, and the header matches the address it was read
+  from. An object whose `issued_at_ms` is older than or equal to one already
+  accepted at that address never wins.
 - Deliver objects are described in Addendum C.
 
 ## 4. The service
@@ -108,13 +131,22 @@ header          = { version: 1, kind: "mailbox" | "deliver", address, issued_at_
 
 | Route | Request | Response | Who may call |
 | --- | --- | --- | --- |
-| `POST /mailbox/v1/upload` | `kind`, `address`, `size`, `sha256` | A presigned R2 PUT URL for that one key, valid 5 minutes, bound to the size and checksum | An authenticated account that is **currently paid**. |
-| `POST /mailbox/v1/voucher` | `voucher_hash`, `ends_at_ms` | The stored hash and end | An authenticated account that is **currently paid**. |
-| `POST /mailbox/v1/invite-upload` | `voucher`, `address`, `size`, `sha256` | A presigned PUT for `m/<address>`, at most 64 KiB | The holder of an unused, unexpired voucher. No account. |
+| `POST /mailbox/v1/upload` | `kind`, `address`, `size`, `sha256` | A presigned R2 PUT URL for that one key, valid 5 minutes, bound to the size and checksum (plus `If-None-Match: *` for `m/`) | An authenticated account that is **currently paid**. |
+| `POST /mailbox/v1/voucher` | `voucher_hash`, `address`, `ends_at_ms` | The stored hash, bound `address`, and end | An authenticated account that is **currently paid**. |
+| `POST /mailbox/v1/invite-upload` | `voucher`, `address`, `size`, `sha256` | A presigned PUT for `m/<address>` with `If-None-Match: *`, at most 64 KiB | The holder of an unused, unexpired voucher bound to `address`. No account. |
 
 ExeMem checks the payment, the size cap for the kind, a per-account rate limit
 and the account's cloud storage quota (below), then signs the URL. The client uploads
-straight to R2; a new upload to the same address overwrites the object.
+straight to R2:
+
+- **`m/<address>` is write-once.** Any `upload` or `invite-upload` to an
+  `m/<address>` that already has a charge record is rejected with HTTP `409`
+  `already_exists`. ExeMem enforces this with a conditional DynamoDB charge-record
+  create (`attribute_not_exists`) and presigns the R2 PUT with `If-None-Match: *`.
+- **Live `d/<address>` objects are owner-bound.** Every live `d/<address>`
+  charge record belongs to its creating `user_hash`. A same-account upload
+  overwrites the object and restarts its lifecycle; a cross-account upload to a
+  live `d/<address>` is rejected with HTTP `403`.
 
 ### Storage counts against the sender
 
@@ -141,17 +173,21 @@ design does not depend on hearing about it.
   end time (the signing time plus the lifecycle period: 2 days for `m/`, 8 days
   for `d/`), and the end hour.
 - **Upload.** When ExeMem signs the upload, one transaction writes the charge
-  record and does `ADD storage_used_bytes :size` with the same quota condition
-  as `blob/put` and `log/append`
+  record (`attribute_not_exists` for write-once `m/<address>`, answering HTTP
+  `409` `already_exists` if one exists) and does `ADD storage_used_bytes :size`
+  with the same quota condition as `blob/put` and `log/append`
   (`attribute_not_exists(storage_used_bytes) OR storage_used_bytes <= :max_before`,
   `:max_before = quota - size`). Over quota answers the existing HTTP 429
   `rate_limited` / `quota.bytes`, and nothing is charged.
-- **Overwrite.** A new upload to an address that already has a charge record is
-  one transaction: delete the old record (conditional on it being exactly the
-  record read), subtract its size from its account, write the new record, and
-  add the new size to the uploading account under the quota condition. The
-  clock restarts. R2's lifecycle age also restarts on a new upload, so the two
-  stay in step.
+- **Overwrite (`d/<address>` only, same account only).** `m/<address>` never
+  overwrites (HTTP `409` `already_exists`). For `d/<address>`, if a live charge
+  record exists for a different `user_hash`, ExeMem rejects the request with
+  HTTP `403`. When the same `user_hash` uploads a new version of its live
+  `d/<address>`, one transaction replaces the old record (conditional on it
+  being exactly the record read and owned by that `user_hash`), replaces it with
+  the new record, and adjusts `storage_used_bytes` on that same account by the
+  net size delta under the quota condition. The clock restarts. R2's lifecycle
+  age also restarts on a new upload, so the two stay in step.
 - **Release.** An hourly scheduled job reads the charge records whose end hour
   has passed, by the end-hour key (a keyed read, no scan). For each one, one
   transaction deletes the record, conditional on it still existing unchanged,
@@ -192,9 +228,10 @@ GET https://mailbox.<exemem domain>/d/<hex address>     → the object, or 404
 ### Expiry
 
 R2 lifecycle rules delete objects by age since their last upload: `m/` after 2
-days, `d/` after 8 days. A re-upload overwrites the same key and restarts that
-age. The charge for an upload ends at that upload's time plus the lifecycle
-for its prefix. An overwrite already replaces the previous charge.
+days, `d/` after 8 days. For `d/`, a same-account re-upload overwrites the same
+key and restarts that age; `m/` is write-once. The charge for an upload ends at
+that upload's time plus the lifecycle for its prefix. A same-account `d/`
+overwrite replaces the previous charge.
 
 An invite object is written once. Its readers stop at the token end, at most
 24 hours after `issued_at_ms`, which is inside the 2-day `m/` lifecycle, so
@@ -223,7 +260,7 @@ no unclaimed-link poll.
 | --- | --- | --- |
 | ExeMem (and Cloudflare) | Which paid account asked to upload to which address, object sizes, times, and the IP addresses that read each address. Because it sees the uploading account, ExeMem can link that account to a fixed address over time. No reader accounts: reads are anonymous. | Open objects, forge an object a receiver accepts, compute any address, or list the bucket. |
 | Someone with a node's public key | Nothing about that node's other objects. | Compute an invite or deliver address without the secret. |
-| Someone who intercepts an invite token | The owner's signed contact, the invite secret, the voucher, the database identity, the role, and the end. The token is a bearer secret. | Sign a grant, or upload more than the one request. The first upload of the voucher wins. A later upload is rejected. The secret is not a command argument, so it is not sitting in shell history or the process list. |
+| Someone who intercepts an invite token | The owner's signed contact, the invite secret, the voucher, the database identity, the role, and the end. The token is a bearer secret. | Sign a grant, redirect the voucher to another address, or upload more than the one request. The voucher is bound to `m/<request_address>`, `m/` is write-once, and the first upload of the voucher wins. A later upload is rejected. The secret is not a command argument, so it is not sitting in shell history or the process list. |
 | A removed member | Nothing new. | Keep using the database after `until_ms`. Removal stops renewal. The grant ends at that time, at most 24 hours for an invite grant. There is no revocation. |
 
 A fixed address lets anyone who can see bucket traffic link repeated reads
@@ -281,8 +318,8 @@ none of that. This supersedes `decision-2026-12-04-dynamodb-discovery-board`.
 
 | Where | Change |
 | --- | --- |
-| `contracts/exemem_cloud_api` | Mailbox upload, plus `POST /mailbox/v1/voucher` (paid; stores a hash) and `POST /mailbox/v1/invite-upload` (voucher, no account, 64 KiB). Regenerate the OpenAPI snapshot. |
-| `contracts/encrypted_mailbox` | Fixed addresses, invite request and response addresses, the invite token, request, join, voucher hash, Deliver links, the object envelope, and signing checks. Pure Rust, no I/O. No contact-card note. |
+| `contracts/exemem_cloud_api` | Mailbox upload (write-once `m/<address>` with HTTP 409 `already_exists`, owner-bound live `d/<address>` with HTTP 403 on cross-account overwrite), plus `POST /mailbox/v1/voucher` (paid; stores a hash bound to `m/<address>`) and `POST /mailbox/v1/invite-upload` (voucher, no account, 64 KiB, HTTP 409/429). Regenerate the OpenAPI snapshot. |
+| `contracts/encrypted_mailbox` | Fixed addresses, invite request and response addresses, the invite token, request (with joiner X25519 `encryption_key`), join, voucher hash, Deliver links, the object envelope and exact seal framing/HKDF constants, canonical X25519 validation, and header-bound signing checks. Pure Rust, no I/O. No contact-card note. |
 
 ## 8. Delivery stages
 
@@ -292,10 +329,10 @@ synthetic data. Tests stay retired. LastDB builds run in CI only.
 | Stage | Work | Proof |
 | --- | --- | --- |
 | 1. Contracts | Section 7. | CI compile, OpenAPI snapshot gate, review. |
-| 2. Service | R2 bucket, public custom domain with listing off, CORS, cache rule, per-IP rate limit, lifecycle rules; the upload Lambda with the payment check, size caps, rate limit, and the charge transaction on `storage_used_bytes`; the hourly release job. Add a "Mailbox/Deliver object" row to the storage charging rule in exemem-infra `docs/cloud-byte-service-v2.md`. Add the bucket, domain, Lambda and release job to `config/unified-failure-review.toml`. | DEV: upload and GET; overwrite; unpaid upload refused; oversized upload refused; a PUT through the link with a different size or content is refused by R2; an upload adds its size to the sender's `storage_used_bytes`; an overwrite moves the bytes between accounts; the release job subtracts them within an hour of the end time, once, even when run twice; an upload over quota is refused with `quota.bytes` and charges nothing; listing the bucket refused; unknown address gives 404; a browser page on another origin can GET; lifecycle removes an old object. |
+| 2. Service | R2 bucket, public custom domain with listing off, CORS, cache rule, per-IP rate limit, lifecycle rules; the upload Lambda with the payment check, size caps, rate limit, write-once `m/` (`attribute_not_exists` + `If-None-Match: *`), owner-bound `d/`, and the charge transaction on `storage_used_bytes`; the hourly release job. Add a "Mailbox/Deliver object" row to the storage charging rule in exemem-infra `docs/cloud-byte-service-v2.md`. Add the bucket, domain, Lambda and release job to `config/unified-failure-review.toml`. | DEV: upload and GET; same-account `d/` overwrite updates that account's `storage_used_bytes` by the size delta; cross-account overwrite of a live `d/` address is refused with HTTP 403; a second upload to an existing `m/` address is refused with HTTP 409 `already_exists`; unpaid upload refused; oversized upload refused; a PUT through the link with a different size or content is refused by R2; an upload adds its size to the sender's `storage_used_bytes`; the release job subtracts them within an hour of the end time, once, even when run twice; an upload over quota is refused with `quota.bytes` and charges nothing; listing the bucket refused; unknown address gives 404; a browser page on another origin can GET; lifecycle removes an old object. |
 | 3. Client | `lastdb_node::mailbox`: invite token, request and response addresses, seal and open, voucher upload, one GET per address. | DEV: a request signed by the wrong key is dropped; the owner signs the grant only for the joiner key in the proof. |
 | 4. Addendum A | Invitations. | See Addendum A. |
-| 5. Voucher service | In exemem-infra: the voucher route, a voucher table that stores the hash, single use, and a TTL of at most 24 hours. The invite upload burns the hash and presigns one `m/` object of at most 64 KiB. | DEV: the paid owner registers a hash; the joiner uploads once; a second upload is rejected; an end later than 24 hours is rejected; ExeMem's stored item is the hash, not the voucher. |
+| 5. Voucher service | In exemem-infra: the voucher route, a voucher table that stores the hash bound to `m/<address>`, single use, and a TTL of at most 24 hours. The invite upload verifies the bound address, burns the hash, creates the write-once charge record, and presigns one `m/` object of at most 64 KiB with `If-None-Match: *`. | DEV: the paid owner registers a hash bound to `m/<address>`; an invite upload to a different address is refused with HTTP 403; the joiner uploads once; a second upload is rejected (403/409); an end later than 24 hours is rejected; ExeMem's stored item is the hash and bound address, not the voucher. |
 | 6. Addendum C | Deliver. | See Addendum C. |
 
 ## 9. Decisions
@@ -401,35 +438,49 @@ no new Cloudflare rule is needed. The domains differ from each other and from
 
 The owner's node has a paid account. It registers the voucher with ExeMem on
 `POST /mailbox/v1/voucher`. The body is the voucher hash from
-`voucher_hash` (`lastdb-invite-voucher-v1` ‖ 0x00 ‖ voucher) and an end time
-at most 24 hours out. ExeMem stores the hash, the single-use bit, the 64 KiB
-cap, and the end. It does not store the voucher.
+`voucher_hash` (`lastdb-invite-voucher-v1` ‖ 0x00 ‖ voucher), the bound
+`address` (`request_address`), and an end time at most 24 hours out. ExeMem
+stores the hash, bound `m/<address>`, the single-use bit, the 64 KiB cap, and
+the end. It does not store the raw voucher.
 
 ### Redeeming
 
 1. The new node installs from the signed channel, reads the token, and checks
-   the owner's signature and the end time.
-2. It builds an `InviteRequest`: its node key, its display name, and
-   `proof = SHA-256("lastdb-invite-proof-v1" ‖ 0x00 ‖ secret ‖ joiner_ed25519_pk ‖ owner_ed25519_pk ‖ request_address)`.
-   It signs that with its node key, seals it to the owner's encryption key,
-   and uploads it to the request address with
-   `POST /mailbox/v1/invite-upload`. The voucher stands in for an account.
-   The object is at most 64 KiB.
-3. ExeMem hashes the voucher, accepts that stored hash once, and rejects any
-   later upload. The first redeemer wins.
+   the owner's signature, canonical X25519 key, and the end time.
+2. It builds an `InviteRequest`: its node key, its canonical non-low-order
+   X25519 `encryption_key`, its display name, and
+   `proof = SHA-256("lastdb-invite-proof-v1" ‖ 0x00 ‖ secret ‖ joiner_ed25519_pk ‖ joiner_x25519_pk ‖ owner_ed25519_pk ‖ request_address)`.
+   It signs that bound to its `ObjectHeader`
+   (`lastdb-invite-request-v1` ‖ 0x00 ‖ `JCS(header)` ‖ 0x00 ‖ `JCS(unsigned)`),
+   seals it to the owner's encryption key (section 3), and uploads it to the
+   request address with `POST /mailbox/v1/invite-upload`. The voucher stands in
+   for an account. The object is at most 64 KiB.
+3. ExeMem hashes the voucher, verifies it is unused, unexpired, and bound to
+   `address`, atomically burns it and creates the write-once charge record for
+   `m/<address>` (answering HTTP `409` `already_exists` if a charge record
+   already exists), and presigns one PUT with `If-None-Match: *`. Any later
+   upload is rejected. The first redeemer wins.
 4. While the invite is open, the owner's node checks the request address once
    at startup and then every 60 seconds while the node is running. It stops
-   when the invite is redeemed or ends. It checks the joiner's signature and
-   recomputes the proof. It signs the ordinary grant for that joiner key only,
-   through the normal signed-log path, with the token's database and role,
-   ending no later than the token. It then uploads an `InviteJoin` to the
-   response address on its paid account. The join is signed by the owner and
-   sealed to the joiner key. It carries the joiner key, the database, the
-   role, the grant entry hash, the grant end, and the read key. It does not
-   carry a per-contact mailbox secret. Catch-up is the relay the app already uses.
+   when the invite is redeemed or ends. It verifies the token window
+   (`now_ms < token_ends_at_ms` and `header.issued_at_ms < token_ends_at_ms`),
+   checks the joiner's header-bound signature and canonical `encryption_key`,
+   and compares the recomputed proof in constant time. It signs the ordinary
+   grant for that joiner key only, through the normal signed-log path, with the
+   token's database and role, ending no later than the token. It then uploads
+   an `InviteJoin` to the response address on its paid account. The join is
+   signed by the owner bound to its `ObjectHeader`
+   (`lastdb-invite-join-v1` ‖ 0x00 ‖ `JCS(header)` ‖ 0x00 ‖ `JCS(unsigned)`)
+   and sealed to the joiner's `encryption_key` from the request (section 3). It
+   carries the joiner key, the database, the role, the grant entry hash, the
+   grant end, and the read key. It does not carry a per-contact mailbox secret.
+   Catch-up is the relay the app already uses.
 5. The new node checks the response address starting at 5 seconds, backing off
-   to at most 60 seconds, until the invite ends. It verifies the owner's
-   signature against the token, checks that the join names its key, attaches
+   to at most 60 seconds, until the invite ends. It verifies the token window
+   (`now_ms < token_ends_at_ms` and `header.issued_at_ms < token_ends_at_ms`),
+   verifies the owner's header-bound signature against the token, checks that
+   the join names its key, matches the token's `database_id` and `role`, and
+   has `grant_until_ms` in `(token_issued_at_ms, token_ends_at_ms]`, attaches
    the database, and catches up from R2.
 6. The owner sees the joiner's name and key fingerprint. Removing that node
    stops renewal. The grant ends at its `until_ms`, which is at most 24 hours
@@ -473,9 +524,14 @@ read; that is the point of Deliver.
 ### Publishing
 
 1. The publisher's node builds a `DeliverBody` (content type, data, optional
-   title), signs it, encrypts it with `link_key`, and uploads it to the fixed
-   deliver address. ExeMem checks the paid account and the 10 MiB cap.
-2. When the data changes, it uploads again to the same address; the new object
+   title), signs it bound to its `ObjectHeader`
+   (`lastdb-deliver-body-v1` ‖ 0x00 ‖ `JCS(header)` ‖ 0x00 ‖ `JCS(unsigned)`),
+   encrypts it with `link_key` and a **fresh 96-bit CSPRNG nonce** into
+   `0x01 ‖ nonce(12) ‖ ciphertext ‖ tag(16)` with `AAD = JCS(header)`, and
+   uploads it to the fixed deliver address. ExeMem checks the paid account,
+   same-account ownership of any live `d/<address>`, and the 10 MiB cap.
+2. When the data changes, it uploads again to the same address with a newly
+   generated 96-bit CSPRNG nonce and newer `issued_at_ms`; the new object
    replaces the old. An unchanged object is not uploaded again.
 
 ### Reading
@@ -485,8 +541,10 @@ read; that is the point of Deliver.
 2. A 404 means empty. The last upload stays until the 8-day lifecycle, so a
    publisher that is offline for less than that long leaves the last version
    in place. After the lifecycle deletes it, the link is empty.
-3. It decrypts with `link_key`, verifies the publisher's signature against the
-   key in the link, and checks `issued_at_ms`.
+3. It checks the header and `0x01` envelope framing, decrypts with `link_key`
+   and `AAD = JCS(header)`, verifies the publisher's header-bound Ed25519
+   signature against the key in the link, and checks `header.issued_at_ms`
+   freshness.
 4. To stay current it polls (for example every 60 seconds); the 30-second edge
    cache makes repeated reads by many viewers nearly free.
 

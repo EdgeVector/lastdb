@@ -4,8 +4,7 @@ This directory is the single source of truth for LastDB's external and on-disk c
 Every contract is defined in pure, no-I/O Rust code here. Generated machine-readable snapshots
 for the existing runtime contracts live under `contracts/snapshots/` and are checked in CI by
 the unified `contracts` job (`scripts/ci/check_contracts.py` in
-`.github/workflows/ci-required.yml`). The dormant gossip v1 contract has no generated snapshot
-in its first contract-only stage, as described below.
+`.github/workflows/ci-required.yml`).
 
 Markdown documents under `docs/` explain behavior, workflows, and examples, and are never the
 normative wire or disk specification.
@@ -17,8 +16,8 @@ normative wire or disk specification.
 | `contracts/lastdb_api/` | LastDB Unix-socket API: versions, capabilities, extensions, limits, Tier 1 App API (`/v1/*`, `/v1/x/*`), and Tier 2 Owner Socket API (`/health`, `/api/*`, `/api/databases/{database}/*`) | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` | **Tier 1 (GA):** backward-compatible, additions-only (`oasdiff breaking` + `installed_app_gate`). **Tier 2 (skew-window):** blocking `oasdiff breaking` + `API_VERSION` / `MIN_SUPPORTED_API_VERSION`. TS (`app_api_types.py`) and Rust (`app_client_types.py`) SDK bindings are checked in CI. | `lastdb-app-api-break-approved` (Tier 1), `lastdb-owner-api-break-approved` (Tier 2) |
 | `contracts/relay_protocol/` | Exemem Relay v1 HTTP routes, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules | `exemem-relay.openapi.json` | **Full (negotiated):** additions-only under `/relay/v1/` (`oasdiff breaking` + semantic `REVISION` bump, ignoring doc-only edits). | `relay-contract-break-approved` |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `exemem-relay.openapi.json` via feature `schema` | Governed by the same relay contract gate. | `relay-contract-break-approved` |
-| `contracts/exemem_cloud_api/` | Non-relay Exemem cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, contract-only encrypted bulletin discovery (`bulletin.rs`), and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; public read URLs). Bulletin routes stay. | `exemem-cloud.openapi.json` | **Backward (deployed CLI skew):** blocking `oasdiff breaking` + tracked changelog (use expand-and-contract on Exemem before retiring fields). | `exemem-cloud-api-break-approved` |
-| `contracts/encrypted_mailbox/` | Encrypted mailbox and Deliver: fixed addresses, invite request and response addresses, secrets, Deliver links, the object envelope, and signing checks. Pure Rust, no I/O. No contact-card note. | None for this crate. The upload, voucher, and invite-upload routes are in `exemem-cloud.openapi.json`. | Stage 1 only. | None. |
+| `contracts/exemem_cloud_api/` | Non-relay Exemem cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, contract-only encrypted bulletin discovery (`bulletin.rs`), and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). Bulletin routes stay. | `exemem-cloud.openapi.json` | **Backward (deployed CLI skew):** blocking `oasdiff breaking` + tracked changelog (use expand-and-contract on Exemem before retiring fields). | `exemem-cloud-api-break-approved` |
+| `contracts/encrypted_mailbox/` | Encrypted mailbox and Deliver: fixed addresses, invite request and response addresses, secrets, Deliver links, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O. No contact-card note. | None for this crate. The upload, voucher, and invite-upload routes are in `exemem-cloud.openapi.json`. | Stage 1 only. | None. |
 | `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` | **Full within Format 16 (upgrade + rollback):** blocking constant/list/schema diff (`disk_format_breaking.py`, including `format`, `required_files`/`retired_prefixes`, and rollback hazards on `deny_unknown_fields`). | `disk-format-break-approved` |
 
 ## Interface Evolution Rules
@@ -31,10 +30,13 @@ normative wire or disk specification.
 ## Encrypted mailbox (stage 1)
 
 `encrypted_mailbox` is the wire contract for the approved mailbox design: fixed addresses,
-invite request and response addresses, Deliver links, sealed object headers, and signing checks.
-It does not open seals or speak to R2. `POST /mailbox/v1/upload`, `POST /mailbox/v1/voucher`,
-and `POST /mailbox/v1/invite-upload` are documented on the
-Exemem cloud API next to the existing bulletin routes. Public reads are
+invite request and response addresses, Deliver links, sealed object headers and seal framing,
+and header-bound signing checks. It does not open seals or speak to R2. `POST /mailbox/v1/upload`,
+`POST /mailbox/v1/voucher`, and `POST /mailbox/v1/invite-upload` are documented on the Exemem
+cloud API next to the existing bulletin routes. `m/<address>` is write-once (HTTP 409
+`already_exists`, enforced by conditional DynamoDB create and R2 `If-None-Match: *`); live
+`d/<address>` objects are bound to their creating `user_hash` (HTTP 403 on cross-account
+overwrite); vouchers are bound exclusively to their registered `m/<address>`. Public reads are
 `GET https://mailbox.dev.lastdb.com/m/<hex>` (DEV) and
 `GET https://mailbox.lastdb.com/m/<hex>` (PROD), and `/d/<hex>` on the same hosts.
 Those bulletin routes stay. The gossip protocol crate is withdrawn. Sync stays
