@@ -493,6 +493,12 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "tarballs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RegistryTarballMeta"
+            },
+            "type": "object"
           }
         },
         "required": [
@@ -1294,6 +1300,42 @@
         ],
         "type": "object"
       },
+      "RegistryTarballMeta": {
+        "description": "Publisher-signed source tarball metadata projected at top-level `tarballs`\non `list_version: 2` (`releases.signed.json`), keyed by `\"<app_id>@<sha>\"`.",
+        "properties": {
+          "publisher_delegation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha256",
+          "size",
+          "publisher_key",
+          "publisher_sig"
+        ],
+        "type": "object"
+      },
       "Release": {
         "additionalProperties": false,
         "description": "One candidate or withdrawn LastDB node release inside [`NodeList`].",
@@ -1397,6 +1439,86 @@
         ],
         "type": "object"
       },
+      "UploadTarballRequest": {
+        "description": "Request body for `POST /v1/apps/{app_id}/tarballs`.",
+        "properties": {
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher_delegation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tarball_b64": {
+            "type": "string"
+          },
+          "tarball_sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "tarball_b64",
+          "tarball_sha256",
+          "size",
+          "publisher_key",
+          "publisher_sig"
+        ],
+        "type": "object"
+      },
+      "UploadTarballResponse": {
+        "description": "2xx response body for `POST /v1/apps/{app_id}/tarballs`.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tarball_sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "sha",
+          "tarball_sha256",
+          "size",
+          "status"
+        ],
+        "type": "object"
+      },
       "VersionedInterfaceListDoc": {
         "description": "Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`\nand `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.",
         "properties": {
@@ -1444,6 +1566,12 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "tarballs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RegistryTarballMeta"
+            },
+            "type": "object"
           }
         },
         "required": [
@@ -2458,6 +2586,89 @@
           }
         ],
         "summary": "Inspect owned app metadata, private list prefix, and published interfaces"
+      }
+    },
+    "/v1/apps/{app_id}/tarballs": {
+      "post": {
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadTarballRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadTarballResponse"
+                }
+              }
+            },
+            "description": "Tarball uploaded"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Paid subscription required or scope mismatch"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Stale publisher key or conflicting tarball digest"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Tarball exceeds 5 MiB limit or archive limits"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Upload a publisher-signed immutable source tarball for an app commit"
       }
     },
     "/v1/apps/{app_id}/withdraw": {

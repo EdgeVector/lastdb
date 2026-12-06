@@ -1,6 +1,10 @@
 //! Wire DTOs and path constants for the Exemem App Registry API and signed static
 //! app interface lists (`v1/lists/*`) and rank documents (`v1/rank/*`).
 
+pub use crate::registry_tarball::{
+    RegistryTarballMeta, UploadTarballRequest, UploadTarballResponse, APP_TARBALL_KIND,
+    MAX_APP_TARBALL_BYTES, MAX_APP_TARBALL_UNCOMPRESSED_BYTES, REGISTRY_APP_TARBALLS_PATH_TEMPLATE,
+};
 use std::collections::BTreeMap;
 
 #[cfg(feature = "schema")]
@@ -290,6 +294,8 @@ pub struct RegistryListDoc<E> {
     pub apps: Vec<E>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub releases: Vec<E>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tarballs: BTreeMap<String, RegistryTarballMeta>,
 }
 
 /// Legacy response grammar; it never emits npm range maps.

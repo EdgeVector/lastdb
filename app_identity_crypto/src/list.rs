@@ -142,6 +142,9 @@ fn validate_and_decode_list(
     if raw.list_version == 1 && !raw.releases.is_empty() {
         return Err("release history requires registry list version 2".into());
     }
+    if raw.list_version == 1 && !raw.tarballs.is_empty() {
+        return Err("tarballs require registry list version 2".into());
+    }
     let (apps, releases, incompatible) = if raw.list_version == 1 {
         let mut apps = Vec::with_capacity(raw.apps.len());
         let mut seen = HashSet::new();
@@ -166,6 +169,7 @@ fn validate_and_decode_list(
             verify_entry,
         )?;
         check_release_identities(&decoded.0, &decoded.1)?;
+        validate_tarballs(&raw.tarballs, &decoded.0, &decoded.1)?;
         decoded
     };
     Ok(LoadedInterfaceList {
@@ -179,9 +183,41 @@ fn validate_and_decode_list(
             seq: raw.seq,
             apps,
             releases,
+            tarballs: raw.tarballs,
         },
         incompatible,
     })
+}
+
+fn validate_tarballs(
+    tarballs: &BTreeMap<String, crate::RegistryTarballMeta>,
+    apps: &[ListEntry],
+    releases: &[ListEntry],
+) -> Result<(), String> {
+    if tarballs.is_empty() {
+        return Ok(());
+    }
+    let mut expected_publishers: BTreeMap<(&str, &str), HashSet<&str>> = BTreeMap::new();
+    for entry in apps.iter().chain(releases) {
+        expected_publishers
+            .entry((entry.app_id.as_str(), entry.sha.as_str()))
+            .or_default()
+            .insert(entry.publisher_key.as_str());
+    }
+    for (key, meta) in tarballs {
+        let Some((app_id, sha)) = key.split_once('@') else {
+            return Err("invalid registry tarball key".into());
+        };
+        crate::verify_tarball_meta(app_id, sha, meta)?;
+        if let Some(publishers) = expected_publishers.get(&(app_id, sha)) {
+            if !publishers.contains(meta.publisher_key.as_str()) {
+                return Err(format!(
+                    "tarball publisher key does not match release entry for {app_id}"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_release_identities(apps: &[ListEntry], releases: &[ListEntry]) -> Result<(), String> {

@@ -16,6 +16,8 @@ pub mod launch;
 pub mod managed;
 mod managed_manifest;
 mod managed_receipt_codec;
+mod managed_tarball;
+mod managed_tarball_extract;
 
 pub(crate) fn local_install_plan(
     source: &std::path::Path,
@@ -335,4 +337,5 @@ pub struct Resolution {
     pub index: String,
     pub raw_base: Option<String>,
     pub trust: String,
+    pub tarball: Option<app_identity_crypto::RegistryTarballMeta>,
 }

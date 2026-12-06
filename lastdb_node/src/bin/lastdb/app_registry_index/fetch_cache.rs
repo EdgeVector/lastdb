@@ -326,6 +326,9 @@ async fn fetch_supported_with_freshness(
                     top.incompatible.push(inc);
                 }
             }
+            for (key, meta) in loaded.list.tarballs {
+                top.list.tarballs.entry(key).or_insert(meta);
+            }
             top.list.list_version = top.list.list_version.max(loaded.list.list_version);
         } else {
             merged = Some(loaded);

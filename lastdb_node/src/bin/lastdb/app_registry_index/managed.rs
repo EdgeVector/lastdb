@@ -179,9 +179,9 @@ pub(super) fn stage_version(
     })?;
     let source = stage.join("source");
     if source.exists() {
-        managed_manifest::verify_git_source(&source, &entry.sha)?;
+        super::managed_tarball::verify_source(&source, &entry.sha)?;
     } else {
-        managed_manifest::clone_source(&source, entry)?;
+        super::managed_tarball::fetch_source(&source, resolution)?;
     }
     let plan = InstallPlan::load(&source, &entry.app_id)?;
     let hash = plan.consent_hash()?;
@@ -242,7 +242,7 @@ pub fn verify(
         return Err("install manifest changed since consent".into());
     }
     managed_manifest::verify(root, &plan, current.listing.access.is_some())?;
-    managed_manifest::verify_git_source(&src, &current.sha)?;
+    super::managed_tarball::verify_source(&src, &current.sha)?;
     if let Some(home) = active_home.filter(|_| !current.inactive) {
         let restricted = current.listing.access.is_some();
         steps(&src, home, &current.app_id, &plan.probe, restricted)?;

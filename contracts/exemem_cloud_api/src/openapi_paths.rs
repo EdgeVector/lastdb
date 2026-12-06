@@ -247,6 +247,7 @@ fn add_registry_paths(map: &mut Map<String, Value>) {
             }
         }),
     );
+    super::openapi_tarball::add_tarball_path(map, &bearer);
     map.insert(
         REGISTRY_HEALTH_PATH.to_owned(),
         json!({

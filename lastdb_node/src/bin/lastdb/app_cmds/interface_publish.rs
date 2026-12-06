@@ -3,9 +3,9 @@
 use super::owner_app::record_published_location;
 use super::publish_credentials::{self, RegistryAuth};
 use super::publish_key;
+use super::publish_tarball;
 use super::*;
 use crate::app_registry_index as registry;
-use app_identity_crypto::{canonicalize, sign};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use lastdb_node::exec::normalize_app_manifest_schema;
@@ -362,18 +362,16 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
         };
         let target = publish_credentials::resolve_target(home, &auth)?;
         let key = publish_credentials::publisher_signing_key(home, input.key_file.as_deref())?;
-        let mut stmt = payload
-            .as_object()
-            .ok_or("invalid publish payload")?
-            .clone();
-        stmt.remove("description");
-        let sig = sign(
-            &key,
-            &canonicalize(&Value::Object(stmt)).map_err(|e| e.to_string())?,
-        );
-        payload["publisher_key"] = json!(BASE64.encode(key.verifying_key().as_bytes()));
-        payload["publisher_sig"] = json!(BASE64.encode(sig));
+        let pub_b64 = BASE64.encode(key.verifying_key().as_bytes());
+        publish_tarball::sign_publish_payload(&mut payload, &pub_b64, &key)?;
         publish_credentials::with_registry_credential(home, &auth, &target, |api_key, source| {
+            publish_tarball::upload_root(
+                &input.manifest,
+                &target,
+                (api_key, source),
+                &payload,
+                &key,
+            )?;
             let mut resp = crate::block_on(
                 "app publish",
                 publish_credentials::post_publish(&target.url, api_key, source, &payload),

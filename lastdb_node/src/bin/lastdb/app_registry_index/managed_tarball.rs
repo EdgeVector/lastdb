@@ -1,0 +1,263 @@
+//! Registry-mirrored source tarball download, verification, and receipt manifest checks.
+
+use std::fs;
+use std::io::Read as _;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::{Deserialize, Serialize};
+
+use super::managed_tarball_extract::{unpack_tar_stream, EntryKind, TarballManifestEntry};
+use super::{str_err, ListEntry, Resolution};
+
+const TARBALL_MANIFEST_FILE: &str = ".lastdb-tarball-manifest.json";
+const MAX_TAR_STREAM_BYTES: usize =
+    exemem_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES + 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct TarballManifest {
+    sha: String,
+    tarball_sha256: String,
+    entries: Vec<TarballManifestEntry>,
+}
+
+struct TempArchive(PathBuf);
+
+impl Drop for TempArchive {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+pub(super) fn fetch_source(checkout: &Path, resolution: &Resolution) -> Result<(), String> {
+    if fetch_and_unpack(checkout, resolution)? {
+        return Ok(());
+    }
+    super::managed_manifest::clone_source(checkout, &resolution.entry)
+}
+
+pub(super) fn verify_source(source: &Path, expected_sha: &str) -> Result<(), String> {
+    if source.join(".git").exists() {
+        super::managed_manifest::verify_git_source(source, expected_sha)
+    } else {
+        verify_tarball_source(source, expected_sha)
+    }
+}
+
+fn fetch_and_unpack(checkout: &Path, resolution: &Resolution) -> Result<bool, String> {
+    let Some(meta) = resolution.tarball.as_ref() else {
+        return Ok(false);
+    };
+    let entry = &resolution.entry;
+    let Some(bytes) = download_tarball(resolution, entry, meta)? else {
+        return Ok(false);
+    };
+    if bytes.len() as u64 != meta.size {
+        return Err(format!(
+            "tarball size mismatch for {}@{}: expected {} bytes, got {}",
+            entry.app_id,
+            entry.sha,
+            meta.size,
+            bytes.len()
+        ));
+    }
+    let actual_sha256 = fold_db::hex::sha256_hex(&bytes);
+    if actual_sha256 != meta.sha256 {
+        return Err(format!(
+            "tarball SHA-256 mismatch for {}@{}: expected {}, got {actual_sha256}",
+            entry.app_id, entry.sha, meta.sha256
+        ));
+    }
+    let tar_bytes = gunzip_bounded(checkout, &bytes)?;
+    let entries = unpack_tar_stream(checkout, &tar_bytes)?;
+    let parent = checkout
+        .parent()
+        .ok_or("tarball staging parent is missing")?;
+    let manifest = TarballManifest {
+        sha: entry.sha.clone(),
+        tarball_sha256: actual_sha256,
+        entries,
+    };
+    let encoded = serde_json::to_vec(&manifest).map_err(str_err)?;
+    fs::write(parent.join(TARBALL_MANIFEST_FILE), encoded).map_err(str_err)?;
+    Ok(true)
+}
+
+fn download_tarball(
+    resolution: &Resolution,
+    entry: &ListEntry,
+    meta: &app_identity_crypto::RegistryTarballMeta,
+) -> Result<Option<Vec<u8>>, String> {
+    if let Some(base) = resolution.raw_base.as_deref() {
+        if !base.starts_with("https://") {
+            return Err("registry list URL must use HTTPS".into());
+        }
+        let url = format!(
+            "{}/tarballs/{}/{}.tar.gz",
+            base.trim_end_matches('/'),
+            entry.app_id,
+            entry.sha
+        );
+        let shown = format!("tarball {}@{}", entry.app_id, entry.sha);
+        let client = super::registry_http_client()?;
+        match crate::block_on(
+            "app tarball",
+            super::fetch_url_capped(client, &url, &shown, meta.size),
+        ) {
+            Ok(bytes) => return Ok(Some(bytes)),
+            Err(err) if err.starts_with(super::ABSENT) => return Ok(None),
+            Err(err) => return Err(err),
+        }
+    }
+    let suffix = format!("/{}/api/{}.json", entry.channel, entry.api_version);
+    let Some(dir_base) = resolution.index.strip_suffix(&suffix) else {
+        return Ok(None);
+    };
+    let archive_path = Path::new(dir_base)
+        .join("tarballs")
+        .join(&entry.app_id)
+        .join(format!("{}.tar.gz", entry.sha));
+    match fs::metadata(&archive_path) {
+        Ok(file_meta) => {
+            if !file_meta.is_file() || file_meta.len() > meta.size {
+                return Err(format!(
+                    "local registry tarball {} exceeds listed size {}",
+                    archive_path.display(),
+                    meta.size
+                ));
+            }
+            fs::read(&archive_path).map(Some).map_err(str_err)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(str_err(err)),
+    }
+}
+
+fn gunzip_bounded(checkout: &Path, gz_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let parent = checkout
+        .parent()
+        .ok_or("tarball staging parent is missing")?;
+    let archive = TempArchive(parent.join("source.tar.gz"));
+    fs::write(&archive.0, gz_bytes).map_err(str_err)?;
+    let gzip_bin = ["/usr/bin/gzip", "/bin/gzip"]
+        .into_iter()
+        .find(|p| Path::new(p).is_file())
+        .ok_or("gzip binary not found at /usr/bin/gzip or /bin/gzip")?;
+    let mut child = Command::new(gzip_bin)
+        .args(["-dc"])
+        .arg(&archive.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to start gzip: {e}"))?;
+    let mut out = Vec::new();
+    let stdout = child.stdout.take().ok_or("failed to capture gzip stdout")?;
+    stdout
+        .take(MAX_TAR_STREAM_BYTES as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("failed to read gzip output: {e}"))?;
+    if out.len() > MAX_TAR_STREAM_BYTES {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("tarball uncompressed stream exceeds 32 MiB limit".into());
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("gzip decompression failed: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "tarball gzip decompression failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(out)
+}
+
+fn verify_tarball_source(source: &Path, expected_sha: &str) -> Result<(), String> {
+    if source.join(".git").exists() {
+        return Err("tarball source unexpectedly contains .git".into());
+    }
+    let parent = source
+        .parent()
+        .ok_or("installed source parent directory is missing")?;
+    let manifest_path = parent.join(TARBALL_MANIFEST_FILE);
+    let raw = fs::read(&manifest_path).map_err(|_| {
+        "installed source has neither .git checkout nor tarball manifest".to_owned()
+    })?;
+    let manifest: TarballManifest = serde_json::from_slice(&raw)
+        .map_err(|_| "installed tarball manifest is invalid".to_owned())?;
+    if manifest.sha != expected_sha {
+        return Err("installed source commit drift".into());
+    }
+    let canon_source = fs::canonicalize(source).map_err(str_err)?;
+    let mut has_app_manifest = false;
+    for entry in &manifest.entries {
+        verify_manifest_entry(source, &canon_source, entry)?;
+        if entry.path == "lastdb-app.json" && entry.kind == EntryKind::File {
+            has_app_manifest = true;
+        }
+    }
+    if !has_app_manifest {
+        return Err("installed tarball manifest is missing lastdb-app.json".into());
+    }
+    Ok(())
+}
+
+fn verify_manifest_entry(
+    source: &Path,
+    canon_source: &Path,
+    entry: &TarballManifestEntry,
+) -> Result<(), String> {
+    let rel = Path::new(&entry.path);
+    if rel.as_os_str().is_empty()
+        || rel.is_absolute()
+        || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err("installed tarball manifest contains an invalid path".into());
+    }
+    let path = source.join(rel);
+    let meta =
+        fs::symlink_metadata(&path).map_err(|_| "installed tracked source changed".to_owned())?;
+    if let Some(parent_dir) = path.parent() {
+        let canon_parent = fs::canonicalize(parent_dir)
+            .map_err(|_| "installed tracked source changed".to_owned())?;
+        if !canon_parent.starts_with(canon_source) {
+            return Err("installed tracked source changed".into());
+        }
+    }
+    match entry.kind {
+        EntryKind::Dir => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err("installed tracked source changed".into());
+            }
+        }
+        EntryKind::Symlink => {
+            if !meta.file_type().is_symlink() {
+                return Err("installed tracked source changed".into());
+            }
+            let actual_target =
+                fs::read_link(&path).map_err(|_| "installed tracked source changed".to_owned())?;
+            if entry.target.as_deref() != actual_target.to_str() {
+                return Err("installed tracked source changed".into());
+            }
+        }
+        EntryKind::File => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err("installed tracked source changed".into());
+            }
+            #[cfg(unix)]
+            if (meta.permissions().mode() & 0o111 != 0) != entry.executable {
+                return Err("installed tracked source changed".into());
+            }
+            let bytes =
+                fs::read(&path).map_err(|_| "installed tracked source changed".to_owned())?;
+            if entry.sha256.as_deref() != Some(fold_db::hex::sha256_hex(&bytes).as_str()) {
+                return Err("installed tracked source changed".into());
+            }
+        }
+    }
+    Ok(())
+}

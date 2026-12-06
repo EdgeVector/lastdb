@@ -4,10 +4,10 @@
 use super::interface_publish::build_publish_payload;
 use super::owner_app::record_published_location;
 use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
+use super::publish_tarball::{sign_publish_payload, upload_source_tarball, TarballSigner};
 use super::{print_pretty_json, PublishArgs, PublishKeyCommand};
 use app_identity_crypto::{
-    canonicalize, sign, sign_delegation, valid_app_id, verify_delegation, PublisherDelegation,
-    SigningKey,
+    sign_delegation, valid_app_id, verify_delegation, PublisherDelegation, SigningKey,
 };
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
 use base64::Engine as _;
@@ -207,23 +207,30 @@ pub(super) fn send_ci_publish(
         }
     }
     payload["publisher_delegation"] = json!(&ci_key.delegation);
-    let mut stmt = payload
-        .as_object()
-        .ok_or("invalid publish payload")?
-        .clone();
-    stmt.remove("description");
-    let sig = sign(
+    sign_publish_payload(
+        &mut payload,
+        &ci_key.publisher_key,
         &ci_key.delegate_signing_key,
-        &canonicalize(&Value::Object(stmt)).map_err(|e| e.to_string())?,
-    );
-    payload["publisher_key"] = json!(&ci_key.publisher_key);
-    payload["publisher_sig"] = json!(BASE64.encode(sig));
+    )?;
     let target = RegistryTarget {
         home_env: None,
         target_env: ci_key.env,
         url,
         native_registry: false,
     };
+    let signer = TarballSigner {
+        publisher_key: &ci_key.publisher_key,
+        signing_key: &ci_key.delegate_signing_key,
+        delegation: Some(&ci_key.delegation),
+    };
+    upload_source_tarball(
+        &input.manifest,
+        &target,
+        ci_key.api_key.as_str(),
+        key_source,
+        &payload,
+        &signer,
+    )?;
     let mut response = crate::block_on(
         "app publish",
         publish_credentials::post_publish(
