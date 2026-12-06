@@ -3,7 +3,6 @@
 //! Address derivation, from the approved design:
 //!
 //! ```text
-//! mailbox  = SHA-256("lastdb-mailbox-v3"     ‖ 0x00 ‖ receiver_ed25519 ‖ secret)
 //! deliver  = SHA-256("lastdb-deliver-v3"     ‖ 0x00 ‖ publisher_ed25519 ‖ secret)
 //! request  = SHA-256("lastdb-invite-req-v1"  ‖ 0x00 ‖ invite_secret)
 //! response = SHA-256("lastdb-invite-resp-v1" ‖ 0x00 ‖ invite_secret)
@@ -32,8 +31,7 @@ pub use accept::{
     AcceptedInviteRequest, DeliverRead, InviteJoinRead, InviteRequestRead,
 };
 pub use address::{
-    deliver_address, invite_request_address, invite_response_address, mailbox_address,
-    ObjectAddress,
+    deliver_address, invite_request_address, invite_response_address, ObjectAddress,
 };
 pub use contact::{encode_contact_link, parse_contact_link, NodeContact, CONTACT_LINK_PREFIX};
 pub use deliver::{
@@ -52,10 +50,8 @@ pub use object::{
 pub use secret::{LinkKey, ReadKey, Secret, Voucher};
 pub use signed::{node_fingerprint, Signed, StatementBody, SIGNED_VERSION};
 
-/// Domain mixed into a mailbox address, without the separator byte.
-pub const MAILBOX_ADDRESS_DOMAIN: &[u8] = b"lastdb-mailbox-v3";
 /// Domain mixed into a deliver address, without the separator byte.
-/// Distinct from [`MAILBOX_ADDRESS_DOMAIN`], so the two addresses cannot collide.
+/// Distinct from the invite address domains, so those addresses cannot collide.
 pub const DELIVER_ADDRESS_DOMAIN: &[u8] = b"lastdb-deliver-v3";
 /// Domain mixed into an invite request address. No public key.
 pub const INVITE_REQUEST_DOMAIN: &[u8] = b"lastdb-invite-req-v1";

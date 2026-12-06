@@ -54,21 +54,21 @@ on the relay.
 ## 2. Addresses
 
 ```
-mailbox address  = SHA-256("lastdb-mailbox-v3"     ‖ 0x00 ‖ receiver_ed25519_public_key  ‖ secret)
 deliver address  = SHA-256("lastdb-deliver-v3"     ‖ 0x00 ‖ publisher_ed25519_public_key ‖ secret)
 request address  = SHA-256("lastdb-invite-req-v1"  ‖ 0x00 ‖ invite_secret)
 response address = SHA-256("lastdb-invite-resp-v1" ‖ 0x00 ‖ invite_secret)
 ```
 
 Keys and secrets are 32 raw bytes each. There is no date. The domain strings
-differ, so these addresses cannot collide. A mailbox or invite object lives at
+differ, so these addresses cannot collide. An invite object lives at
 `m/<hex address>`. A deliver object lives at `d/<hex address>`. The invite
 addresses use the existing `m/` prefix, so they need no new Cloudflare rule.
 
-The `lastdb-mailbox-v3` address stays the fixed mailbox address: the receiver's
-key mixed with a secret, never the raw key. Invite request and response
-addresses are named by the invite secret alone (Addendum A). A Deliver secret
-belongs to one publisher.
+Invite request and response addresses are named by the invite secret alone
+(Addendum A). A Deliver secret belongs to one publisher. Nothing uses a
+per-contact mailbox address. No contract derives one, and the join does not
+carry a per-contact mailbox secret. A contact link can still carry its own
+secret. That secret is not join material and does not name an address.
 
 - **Knowing the address is the permission.** Nobody can compute an address
   without the secret, a 256-bit name cannot be guessed, and the bucket allows no
@@ -210,10 +210,12 @@ the link as empty.
 ### Reading a mailbox
 
 A read is one GET of that address. While an invite is open, the owner's node
-reads the request address and the new node reads the response address, with
-backoff, and both stop when the token ends (Addendum A). A Deliver viewer
-polls only while it is showing the data (Addendum C). There is no
-node-to-node connection and no unclaimed-link poll.
+checks the request address once at startup and then every 60 seconds while the
+node is running, and stops when the invite is redeemed or ends. The joiner
+checks the response address starting at 5 seconds, backing off to at most 60
+seconds, until the invite ends (Addendum A). A Deliver viewer polls only while
+it is showing the data (Addendum C). There is no node-to-node connection and
+no unclaimed-link poll.
 
 ## 5. Security and privacy
 
@@ -258,11 +260,11 @@ per GB-month, free egress; Lambda about $0.30 per million calls):
 | --- | --- | --- |
 | Deliver viewer, open 8 hours a day, refreshing every 60 s | at most 0.014 M before the edge cache | at most $0.005 per viewer |
 
-An invite is two objects of at most 64 KiB. The owner and the joiner read them
-with backoff until the 24-hour end, then stop. Deliver to a large audience is
-the only cost that grows on its own; the 30-second edge cache holds it to about
-two uncached reads per minute per object at each Cloudflare location, however
-many viewers there are.
+An invite is two objects of at most 64 KiB. Each side makes at most about
+1,440 GETs per open invite per day, and the 24-hour end caps that (Addendum A).
+Deliver to a large audience is the only cost that grows on its own; the
+30-second edge cache holds it to about two uncached reads per minute per
+object at each Cloudflare location, however many viewers there are.
 
 Uploads cost about $4.80 per million including the Lambda that signs them.
 Storage is charged to the sender's quota (section 4). An invite's two objects
@@ -303,9 +305,9 @@ All settled on 2026-12-05:
 | Decision | Result |
 | --- | --- |
 | `decision-2026-12-05-mailbox-on-r2` | One object per address in R2; uploads through a presigned URL for paid accounts; public GET, no listing; lifecycle expiry. Supersedes `decision-2026-12-04-dynamodb-discovery-board`. |
-| `decision-2026-12-05-per-contact-mailbox-secrets` | One secret per contact; the address is the read permission; reads are not signed; the owner is the only hub; no peer discovery. Supersedes `decision-2026-12-05-mailbox-reads-signed-by-node-key`. |
+| `decision-2026-12-05-per-contact-mailbox-secrets` | One secret per contact; the address is the read permission; reads are not signed; the owner is the only hub; no peer discovery. Supersedes `decision-2026-12-05-mailbox-reads-signed-by-node-key`. Nothing uses that address after Addendum B, so it is removed. The join does not carry the secret. |
 | `decision-2026-12-05-deliver-any-data-any-endpoint` | Deliver means publishing any sealed data at a fixed address for any endpoint to read (Addendum C). Refines the Deliver row of `decision-2026-11-18-one-share-with-read-and-write-settings-deliver-share-org`. |
-| `decision-2026-12-06-fixed-mailbox-addresses` | Addresses are fixed: `lastdb-mailbox-v3` and `lastdb-deliver-v3`, no day. Invite request and response use `lastdb-invite-req-v1` and `lastdb-invite-resp-v1`. An invite and its grant last at most 24 hours. An unchanged object is not refreshed. Tom accepted the fixed-address privacy tradeoff. |
+| `decision-2026-12-06-fixed-mailbox-addresses` | Addresses are fixed: `lastdb-deliver-v3`, no day. Invite request and response use `lastdb-invite-req-v1` and `lastdb-invite-resp-v1`. The per-contact mailbox address is unused after Addendum B and is removed. An invite and its grant last at most 24 hours. An unchanged object is not refreshed. Tom accepted the fixed-address privacy tradeoff. |
 | `decision-2026-12-05-bulletin-posting-paid-exemem` | Uploading needs a currently paid account, except one invite request, which spends a voucher that paid account registered. |
 | `decision-2026-12-05-bulletin-sender-pays` | Only the sender pays. Reading needs no account at all. |
 | `decision-2026-12-05-mailbox-on-r2` (amended) | Mailbox and Deliver objects count toward the sender's `storage_used_bytes`, charged at signing and released by ExeMem's hourly job at the end time, through the existing storage charging rule. |
@@ -393,7 +395,7 @@ response = SHA-256("lastdb-invite-resp-v1" ‖ 0x00 ‖ invite_secret)
 
 Both objects live at `m/<hex>`. They use the existing 2-day `m/` lifecycle, so
 no new Cloudflare rule is needed. The domains differ from each other and from
-`lastdb-mailbox-v3` and `lastdb-deliver-v3`.
+`lastdb-deliver-v3`.
 
 ### Creating the invite
 
@@ -415,20 +417,26 @@ cap, and the end. It does not store the voucher.
    The object is at most 64 KiB.
 3. ExeMem hashes the voucher, accepts that stored hash once, and rejects any
    later upload. The first redeemer wins.
-4. The owner's node reads the request address while the invite is open. It
-   checks the joiner's signature and recomputes the proof. It signs the
-   ordinary grant for that joiner key only, through the normal signed-log
-   path, with the token's database and role, ending no later than the token.
-   It then uploads an `InviteJoin` to the response address on its paid
-   account. The join is signed by the owner and sealed to the joiner key. It
-   carries the joiner key, the database, the role, the grant entry hash, the
-   grant end, and the read key. Catch-up is the relay the app already uses.
-5. The new node reads the response address with backoff until the invite ends.
-   It verifies the owner's signature against the token, checks that the join
-   names its key, attaches the database, and catches up from R2.
+4. While the invite is open, the owner's node checks the request address once
+   at startup and then every 60 seconds while the node is running. It stops
+   when the invite is redeemed or ends. It checks the joiner's signature and
+   recomputes the proof. It signs the ordinary grant for that joiner key only,
+   through the normal signed-log path, with the token's database and role,
+   ending no later than the token. It then uploads an `InviteJoin` to the
+   response address on its paid account. The join is signed by the owner and
+   sealed to the joiner key. It carries the joiner key, the database, the
+   role, the grant entry hash, the grant end, and the read key. It does not
+   carry a per-contact mailbox secret. Catch-up is the relay the app already uses.
+5. The new node checks the response address starting at 5 seconds, backing off
+   to at most 60 seconds, until the invite ends. It verifies the owner's
+   signature against the token, checks that the join names its key, attaches
+   the database, and catches up from R2.
 6. The owner sees the joiner's name and key fingerprint. Removing that node
    stops renewal. The grant ends at its `until_ms`, which is at most 24 hours
    for an invite grant. There is no revocation.
+
+That cadence puts at most about 1,440 GETs per open invite per side per day on
+ExeMem. The 24-hour end caps the total.
 
 An invitee has no paid account and cannot upload anything else. If the owner
 is offline, the invite expires when the token ends. The joiner stops reading.
