@@ -1,16 +1,15 @@
 # Simple publisher online invitations
 
-Date: 2026-12-04. Status: **review draft; not implemented**.
-This is the smallest proposed People/VectorPlace invitation flow. It keeps
-the publisher online and uses ordinary publisher-signed grants. The
+Date: 2026-12-04. Status: **superseded by [encrypted mailbox Addendum A](encrypted-mailbox.md#addendum-a-first-contact-invitations) (approved 2026-12-05, amended 2026-12-06)**.
+This was the earlier People/VectorPlace invitation draft. The
 [offline proposal](offline-single-use-invites.md) remains withdrawn.
 
-Proposed replacement (2026-12-05, review draft): the
-[encrypted dynamic mailbox design](encrypted-mailbox.md) makes an
-invitation one message from the publisher to a known contact, addressed and
-encrypted to the receiver's public key and carrying an already signed ordinary
-grant. It removes the link token, Join request, single-use binding and the
-ExeMem mailbox on this page. Ordinary publisher-signed grants stay.
+Replacement (approved 2026-12-05, amended 2026-12-06):
+[encrypted mailbox Addendum A](encrypted-mailbox.md#addendum-a-first-contact-invitations)
+keeps ordinary publisher-signed grants and the two-message request/join flow,
+and replaces this page's ExeMem queue with two fixed, write-once mailbox objects
+under `m/<hex>`, a bearer invite token capped at 24 hours, and a single-use
+address-bound upload voucher.
 
 ## The user flow
 

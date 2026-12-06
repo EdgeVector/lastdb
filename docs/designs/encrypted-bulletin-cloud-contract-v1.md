@@ -1,12 +1,14 @@
 # Encrypted bulletin-board cloud API — proposal
 
-Status: contract defined; service implementation and deployment remain pending.
-Canonical wire types live in `contracts/exemem_cloud_api/src/bulletin.rs`, alongside
-the other cloud contracts, with the existing OpenAPI snapshot and compatibility gate.
-Reuse ExeMem identity and recipient-encryption primitives.
-Proposed replacement (2026-12-05): the [encrypted dynamic mailbox](encrypted-mailbox.md)
-drops boards and epochs: each receiver reads only its own daily mailbox,
-`SHA-256(public key ‖ UTC date)`, for invitations and gossip contact cards.
+Status: **superseded for invitations and Deliver** by the approved
+[encrypted mailbox](encrypted-mailbox.md) design (fixed secret addresses `m/<hex>`
+and `d/<hex>`, no daily rotation, no gossip contact cards; gossip was withdrawn on
+2026-12-06 and sync stays on the relay). The contract-only bulletin DTOs and
+`/bulletin/v1/*` OpenAPI routes stay in
+[`contracts/exemem_cloud_api/src/bulletin.rs`](../../contracts/exemem_cloud_api/src/bulletin.rs)
+with the existing OpenAPI snapshot and compatibility gate; no bulletin handler is
+deployed. Reuse ExeMem identity and recipient-encryption primitives if a board
+handler is ever implemented.
 
 The board carries encrypted discovery announcements for multiple apps. Normal
 LastDB mutation hints travel directly between peers; R2 stores logs/catch-up/restore

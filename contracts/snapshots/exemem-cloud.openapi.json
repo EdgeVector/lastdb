@@ -864,14 +864,14 @@
       },
       "MailboxInviteUploadRequest": {
         "additionalProperties": false,
-        "description": "`POST /mailbox/v1/invite-upload` body. No account. One use of the voucher.",
+        "description": "`POST /mailbox/v1/invite-upload` body. No account. One use of the voucher,\nvalid only for the `m/<address>` registered with that voucher.",
         "properties": {
           "address": {
-            "description": "64 lowercase hex characters. The invite request address, written at `m/<address>`.",
+            "description": "64 lowercase hex characters, non-zero. The invite request address, written once at `m/<address>`.",
             "type": "string"
           },
           "sha256": {
-            "description": "64 lowercase hex characters. SHA-256 of the object bytes.",
+            "description": "64 lowercase hex characters, non-zero. SHA-256 of the object bytes.",
             "type": "string"
           },
           "size": {
@@ -881,7 +881,7 @@
             "type": "integer"
           },
           "voucher": {
-            "description": "64 lowercase hex characters. The raw 32-byte voucher.",
+            "description": "64 lowercase hex characters, non-zero. The raw 32-byte voucher.",
             "type": "string"
           }
         },
@@ -898,12 +898,12 @@
         "oneOf": [
           {
             "const": "mailbox",
-            "description": "Key `m/<address>`, at most 64 KiB.",
+            "description": "Key `m/<address>`, write-once, at most 64 KiB.",
             "type": "string"
           },
           {
             "const": "deliver",
-            "description": "Key `d/<address>`, at most 10 MiB.",
+            "description": "Key `d/<address>`, owner-bound while live, at most 10 MiB.",
             "type": "string"
           }
         ]
@@ -913,7 +913,7 @@
         "description": "`POST /mailbox/v1/upload` body.",
         "properties": {
           "address": {
-            "description": "64 lowercase hex characters. Fixed SHA-256 address from the mailbox\ncontract (`lastdb-invite-req-v1`, `lastdb-invite-resp-v1`, or\n`lastdb-deliver-v3`). No calendar day.",
+            "description": "64 lowercase hex characters, non-zero. Fixed SHA-256 address from the mailbox\ncontract (`lastdb-invite-req-v1`, `lastdb-invite-resp-v1`, or\n`lastdb-deliver-v3`). No calendar day.",
             "type": "string"
           },
           "kind": {
@@ -921,7 +921,7 @@
             "description": "Mailbox (`m/`) or deliver (`d/`)."
           },
           "sha256": {
-            "description": "64 lowercase hex characters. SHA-256 of the object bytes. The PUT is bound to it.",
+            "description": "64 lowercase hex characters, non-zero. SHA-256 of the object bytes. The PUT is bound to it.",
             "type": "string"
           },
           "size": {
@@ -954,7 +954,7 @@
             "type": "string"
           },
           "url": {
-            "description": "R2 PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`.",
+            "description": "R2 PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`\n(plus `If-None-Match: *` for write-once `m/<address>`).",
             "type": "string"
           }
         },
@@ -967,8 +967,12 @@
       },
       "MailboxVoucherRequest": {
         "additionalProperties": false,
-        "description": "`POST /mailbox/v1/voucher` body. The paid owner registers a hash, not the voucher.",
+        "description": "`POST /mailbox/v1/voucher` body. The paid owner registers a hash bound exclusively\nto one invite request address (`m/<address>`), not the raw voucher.",
         "properties": {
+          "address": {
+            "description": "64 lowercase hex characters, non-zero. Fixed invite request address (`m/<address>`)\nthis voucher is bound to.",
+            "type": "string"
+          },
           "ends_at_ms": {
             "description": "Exclusive end, milliseconds since the epoch. At most 24 hours after the caller's now.",
             "format": "uint64",
@@ -976,20 +980,25 @@
             "type": "integer"
           },
           "voucher_hash": {
-            "description": "64 lowercase hex characters. SHA-256 from `encrypted_mailbox::voucher_hash`.",
+            "description": "64 lowercase hex characters, non-zero. SHA-256 from `encrypted_mailbox::voucher_hash`.",
             "type": "string"
           }
         },
         "required": [
           "voucher_hash",
+          "address",
           "ends_at_ms"
         ],
         "type": "object"
       },
       "MailboxVoucherResponse": {
         "additionalProperties": false,
-        "description": "Confirmation that ExeMem stored the voucher hash.",
+        "description": "Confirmation that ExeMem stored the voucher hash and its bound address.",
         "properties": {
+          "address": {
+            "description": "The bound invite request address (`m/<address>`).",
+            "type": "string"
+          },
           "ends_at_ms": {
             "description": "The end time that was stored.",
             "format": "uint64",
@@ -1003,6 +1012,7 @@
         },
         "required": [
           "voucher_hash",
+          "address",
           "ends_at_ms"
         ],
         "type": "object"
@@ -2762,7 +2772,8 @@
             "url": "https://mailbox.lastdb.com"
           }
         ],
-        "summary": "Public GET of one deliver object"
+        "summary": "Public GET of one deliver object",
+        "x-exemem-status": "contract-only"
       }
     },
     "/m/{address}": {
@@ -2806,12 +2817,13 @@
             "url": "https://mailbox.lastdb.com"
           }
         ],
-        "summary": "Public GET of one Mailbox object"
+        "summary": "Public GET of one Mailbox object",
+        "x-exemem-status": "contract-only"
       }
     },
     "/mailbox/v1/invite-upload": {
       "post": {
-        "description": "Contract only. No account. The caller presents the raw voucher. ExeMem hashes it, accepts that stored hash once, and returns one presigned PUT for `m/<address>`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected.",
+        "description": "Contract only. No account. The caller presents the raw voucher and request address. ExeMem hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and creates the write-once charge record for `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing charge record at `m/<address>` answers HTTP 409 `already_exists`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2851,7 +2863,17 @@
                 }
               }
             },
-            "description": "unknown, expired, or already used voucher"
+            "description": "unknown, expired, already used, or wrong-address voucher"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "already_exists: m/<address> is write-once and already has a charge record"
           },
           "413": {
             "content": {
@@ -2862,6 +2884,16 @@
               }
             },
             "description": "size exceeds 64 KiB"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "rate_limited: per-IP rate limit or registering account quota.bytes"
           }
         },
         "summary": "Presign one invite request upload",
@@ -2870,7 +2902,7 @@
     },
     "/mailbox/v1/upload": {
       "post": {
-        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes and use key `m/<address>`. A deliver object is at most 10485760 bytes and uses key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads are https://mailbox.dev.lastdb.com/m/{address} and https://mailbox.lastdb.com/m/{address} (DEV and PROD), and https://mailbox.dev.lastdb.com/d/{address} and https://mailbox.lastdb.com/d/{address}.",
+        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already has a charge record is rejected with HTTP 409 `already_exists`, enforced by a conditional DynamoDB charge-record create and R2 `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, and while live is bound to its creating `user_hash`: same-account uploads overwrite the object and restart its lifecycle, while a cross-account overwrite is rejected with HTTP 403. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads are https://mailbox.dev.lastdb.com/m/{address} and https://mailbox.lastdb.com/m/{address} (DEV and PROD), and https://mailbox.dev.lastdb.com/d/{address} and https://mailbox.lastdb.com/d/{address}.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2920,7 +2952,17 @@
                 }
               }
             },
-            "description": "currently paid account required (PAID_ACCOUNT_REQUIRED)"
+            "description": "currently paid account required (PAID_ACCOUNT_REQUIRED), or live d/<address> belongs to another account"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "already_exists: m/<address> is write-once and already has a charge record"
           },
           "413": {
             "content": {
@@ -2954,7 +2996,7 @@
     },
     "/mailbox/v1/voucher": {
       "post": {
-        "description": "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher. ExeMem stores the hash, not the voucher. The end is at most 86400000 milliseconds after the request. Single use: the matching invite upload burns the hash.",
+        "description": "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). ExeMem stores the hash and bound address, not the raw voucher. The end is at most 86400000 milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2974,7 +3016,7 @@
                 }
               }
             },
-            "description": "Stored voucher hash and end time"
+            "description": "Stored voucher hash, bound address, and end time"
           },
           "400": {
             "content": {
@@ -2984,7 +3026,7 @@
                 }
               }
             },
-            "description": "invalid voucher_hash or ends_at_ms"
+            "description": "invalid voucher_hash, address, or ends_at_ms"
           },
           "401": {
             "content": {
