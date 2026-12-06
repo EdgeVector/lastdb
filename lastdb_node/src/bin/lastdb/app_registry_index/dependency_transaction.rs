@@ -69,7 +69,7 @@ pub(crate) fn prepare(
     };
     let source = prepared.stage.join("source");
     fs::create_dir_all(&prepared.stage).map_err(str_err)?;
-    managed_manifest::clone_source(&source, &prepared.row.entry)?;
+    managed_manifest::fetch_source(&source, &prepared.row)?;
     check_manifest(&source, &prepared.row.entry)?;
     let plan = InstallPlan::load(&source, &prepared.row.entry.app_id)?;
     // A prepare step may build the command (for example dist/lastseek).

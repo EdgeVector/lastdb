@@ -8,9 +8,9 @@ use crate::auth::{
 };
 use crate::node_release::NODE_LIST_PATH_TEMPLATE;
 use crate::registry::{
-    REGISTRY_APPS_PATH, REGISTRY_APP_PATH_TEMPLATE, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE,
-    REGISTRY_HEALTH_PATH, REGISTRY_LIST_PATH_TEMPLATE, REGISTRY_PRIVATE_LIST_PATH_TEMPLATE,
-    REGISTRY_PRIVATE_RELEASE_LIST_PATH_TEMPLATE,
+    REGISTRY_APPS_PATH, REGISTRY_APP_PATH_TEMPLATE, REGISTRY_APP_TARBALLS_PATH_TEMPLATE,
+    REGISTRY_APP_WITHDRAW_PATH_TEMPLATE, REGISTRY_HEALTH_PATH, REGISTRY_LIST_PATH_TEMPLATE,
+    REGISTRY_PRIVATE_LIST_PATH_TEMPLATE, REGISTRY_PRIVATE_RELEASE_LIST_PATH_TEMPLATE,
     REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_RANK_PATH_TEMPLATE,
     REGISTRY_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
 };
@@ -243,6 +243,24 @@ fn add_registry_paths(map: &mut Map<String, Value>) {
                     "200": ok_response("Withdrawal confirmation", "WithdrawAppResponse"),
                     "401": err_response("Rejected developer API key"),
                     "404": err_response("Listing not found")
+                }
+            }
+        }),
+    );
+    map.insert(
+        REGISTRY_APP_TARBALLS_PATH_TEMPLATE.to_owned(),
+        json!({
+            "post": {
+                "summary": "Upload a publisher-signed immutable source tarball for an app commit",
+                "security": bearer,
+                "parameters": [path_param("app_id", "Lowercase app identifier")],
+                "requestBody": { "required": true, "content": json_content("UploadTarballRequest") },
+                "responses": {
+                    "200": ok_response("Tarball uploaded", "UploadTarballResponse"),
+                    "401": err_response("Rejected developer API key"),
+                    "403": err_response("Paid subscription required or scope mismatch"),
+                    "409": err_response("Stale publisher key or conflicting tarball digest"),
+                    "413": err_response("Tarball exceeds 5 MiB limit or archive limits")
                 }
             }
         }),

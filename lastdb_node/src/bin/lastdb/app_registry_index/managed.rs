@@ -181,7 +181,7 @@ pub(super) fn stage_version(
     if source.exists() {
         managed_manifest::verify_git_source(&source, &entry.sha)?;
     } else {
-        managed_manifest::clone_source(&source, entry)?;
+        managed_manifest::fetch_source(&source, resolution)?;
     }
     let plan = InstallPlan::load(&source, &entry.app_id)?;
     let hash = plan.consent_hash()?;

@@ -110,6 +110,7 @@ fn receipt_resolution(receipt: &ManagedReceipt) -> Resolution {
         index: receipt.index.clone(),
         raw_base: None,
         trust: receipt.trust.clone(),
+        tarball: None,
     }
 }
 

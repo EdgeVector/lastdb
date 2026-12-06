@@ -326,6 +326,13 @@ fn git_ok(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
+pub(super) fn fetch_source(checkout: &Path, resolution: &super::Resolution) -> Result<(), String> {
+    if super::managed_tarball::fetch_and_unpack(checkout, resolution)? {
+        return Ok(());
+    }
+    clone_source(checkout, &resolution.entry)
+}
+
 pub(super) fn clone_source(checkout: &Path, entry: &ListEntry) -> Result<(), String> {
     if entry.sha.len() != 40 || !entry.sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!(
@@ -366,12 +373,16 @@ pub(super) fn clone_source(checkout: &Path, entry: &ListEntry) -> Result<(), Str
 }
 
 pub(super) fn verify_git_source(source: &Path, expected_sha: &str) -> Result<(), String> {
-    if git_ok(source, &["rev-parse", "HEAD"]).ok().as_deref() != Some(expected_sha) {
-        return Err("installed source commit drift".into());
+    if source.join(".git").exists() {
+        if git_ok(source, &["rev-parse", "HEAD"]).ok().as_deref() != Some(expected_sha) {
+            return Err("installed source commit drift".into());
+        }
+        git_ok(source, &["diff", "--quiet", "HEAD", "--"])
+            .map(|_| ())
+            .map_err(|_| "installed tracked source changed".into())
+    } else {
+        super::managed_tarball::verify_tarball_source(source, expected_sha)
     }
-    git_ok(source, &["diff", "--quiet", "HEAD", "--"])
-        .map(|_| ())
-        .map_err(|_| "installed tracked source changed".into())
 }
 
 pub(super) fn prune(root: &Path) -> Result<(), String> {

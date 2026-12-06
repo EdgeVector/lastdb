@@ -1,7 +1,7 @@
 //! Delegated CI app publish keys (`lastdb app publish-key {create,list,revoke}`)
 //! and single-token codec (`lastdb_pub_v1_...`).
 
-use super::interface_publish::build_publish_payload;
+use super::interface_publish::{build_publish_payload, upload_source_tarball, TarballSigner};
 use super::owner_app::record_published_location;
 use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
 use super::{print_pretty_json, PublishArgs, PublishKeyCommand};
@@ -224,6 +224,19 @@ pub(super) fn send_ci_publish(
         url,
         native_registry: false,
     };
+    let signer = TarballSigner {
+        publisher_key: &ci_key.publisher_key,
+        signing_key: &ci_key.delegate_signing_key,
+        delegation: Some(&ci_key.delegation),
+    };
+    upload_source_tarball(
+        &input.manifest,
+        &target,
+        ci_key.api_key.as_str(),
+        key_source,
+        &payload,
+        &signer,
+    )?;
     let mut response = crate::block_on(
         "app publish",
         publish_credentials::post_publish(

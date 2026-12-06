@@ -5,7 +5,7 @@ use super::publish_credentials::{self, RegistryAuth};
 use super::publish_key;
 use super::*;
 use crate::app_registry_index as registry;
-use app_identity_crypto::{canonicalize, sign};
+use app_identity_crypto::{canonicalize, sign, sign_tarball, PublisherDelegation, SigningKey};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use lastdb_node::exec::normalize_app_manifest_schema;
@@ -341,6 +341,85 @@ fn resolve_publish_versions(
     Ok((build, api_version, outbox))
 }
 
+pub(super) struct TarballSigner<'a> {
+    pub(super) publisher_key: &'a str,
+    pub(super) signing_key: &'a SigningKey,
+    pub(super) delegation: Option<&'a PublisherDelegation>,
+}
+
+fn create_source_tarball(manifest: &Path, sha: &str) -> Result<Option<(Vec<u8>, String)>, String> {
+    let canonical = manifest.canonicalize().map_err(|e| e.to_string())?;
+    let root = PathBuf::from(git(
+        canonical.parent().ok_or("manifest parent is missing")?,
+        &["rev-parse", "--show-toplevel"],
+    )?);
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["archive", "--format=tar.gz", sha])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("git archive --format=tar.gz failed".into());
+    }
+    if out.stdout.len() > exemem_cloud_api::registry::MAX_APP_TARBALL_BYTES {
+        eprintln!(
+            "note: source archive ({} bytes) exceeds 5 MiB registry mirror limit; skipping tarball upload",
+            out.stdout.len()
+        );
+        return Ok(None);
+    }
+    let digest = fold_db::hex::sha256_hex(&out.stdout);
+    Ok(Some((out.stdout, digest)))
+}
+
+pub(super) fn upload_source_tarball(
+    manifest: &Path,
+    target: &publish_credentials::RegistryTarget,
+    api_key: &str,
+    key_source: &str,
+    payload: &Value,
+    signer: &TarballSigner<'_>,
+) -> Result<(), String> {
+    let app_id = payload["app_id"]
+        .as_str()
+        .ok_or("publish payload missing app_id")?;
+    let sha = payload["sha"]
+        .as_str()
+        .ok_or("publish payload missing sha")?;
+    let Some((bytes, tarball_sha256)) = create_source_tarball(manifest, sha)? else {
+        return Ok(());
+    };
+    let size = bytes.len() as u64;
+    let publisher_sig = sign_tarball(signer.signing_key, app_id, sha, &tarball_sha256, size)?;
+    let req = exemem_cloud_api::registry::UploadTarballRequest {
+        sha: sha.to_owned(),
+        tarball_b64: BASE64.encode(&bytes),
+        tarball_sha256,
+        size,
+        audience: payload
+            .get("audience")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        publisher_key: signer.publisher_key.to_owned(),
+        publisher_delegation: signer.delegation.cloned(),
+        publisher_sig,
+    };
+    let outcome = crate::block_on(
+        "app tarball upload",
+        publish_credentials::post_tarball(&target.url, api_key, key_source, app_id, &req),
+    )?;
+    if matches!(
+        outcome,
+        publish_credentials::TarballUploadOutcome::Unsupported
+    ) {
+        eprintln!(
+            "note: registry does not support source tarball upload yet (HTTP 404); proceeding with git-only listing"
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), String> {
     if let Some(path) = &input.prepare {
         let payload = publish_payload(home, input)?;
@@ -362,6 +441,7 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
         };
         let target = publish_credentials::resolve_target(home, &auth)?;
         let key = publish_credentials::publisher_signing_key(home, input.key_file.as_deref())?;
+        let publisher_key = BASE64.encode(key.verifying_key().as_bytes());
         let mut stmt = payload
             .as_object()
             .ok_or("invalid publish payload")?
@@ -371,9 +451,15 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
             &key,
             &canonicalize(&Value::Object(stmt)).map_err(|e| e.to_string())?,
         );
-        payload["publisher_key"] = json!(BASE64.encode(key.verifying_key().as_bytes()));
+        payload["publisher_key"] = json!(publisher_key);
         payload["publisher_sig"] = json!(BASE64.encode(sig));
+        let signer = TarballSigner {
+            publisher_key: &publisher_key,
+            signing_key: &key,
+            delegation: None,
+        };
         publish_credentials::with_registry_credential(home, &auth, &target, |api_key, source| {
+            upload_source_tarball(&input.manifest, &target, api_key, source, &payload, &signer)?;
             let mut resp = crate::block_on(
                 "app publish",
                 publish_credentials::post_publish(&target.url, api_key, source, &payload),

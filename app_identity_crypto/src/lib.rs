@@ -14,6 +14,7 @@ mod delegation;
 mod dependencies;
 mod list;
 mod list_compat;
+mod tarball;
 
 pub use access::{
     access_well_formed, registration_value, unknown_extensions, Access, SchemaSet, ALL_SCHEMAS,
@@ -35,6 +36,10 @@ pub use list::{
     LoadedInterfaceList, MAX_DEPENDENCIES,
 };
 pub use list_compat::IncompatibleEntry;
+pub use tarball::{
+    sign_tarball, tarball_key, tarball_statement, valid_sha256_hex, verify_tarball_meta,
+    RegistryTarballMeta, APP_TARBALL_KIND, MAX_APP_TARBALL_BYTES,
+};
 
 const PUBLIC_KEY_LEN: usize = ed25519_dalek::PUBLIC_KEY_LENGTH;
 pub(crate) const SIGNATURE_LEN: usize = ed25519_dalek::SIGNATURE_LENGTH;

@@ -283,6 +283,18 @@ pub(super) fn append_candidates(
             ));
         }
         let index = location.describe_interface(&entry.channel, entry.api_version);
+        let tarball = list
+            .tarballs
+            .get(&app_identity_crypto::tarball_key(&entry.app_id, &entry.sha))
+            .cloned();
+        if let Some(meta) = &tarball {
+            if meta.publisher_key != entry.publisher_key {
+                return Err(format!(
+                    "tarball publisher key does not match release entry for {}",
+                    entry.app_id
+                ));
+            }
+        }
         if rows.iter().any(|row| {
             row.entry == entry
                 && row.index == index
@@ -296,6 +308,7 @@ pub(super) fn append_candidates(
             raw_base: raw_base.clone(),
             entry,
             trust: trust.clone(),
+            tarball,
         });
     }
     Ok(())
