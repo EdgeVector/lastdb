@@ -1,8 +1,16 @@
 //! Forward-compatible v2 registry entry inspection and quarantine helpers.
 
-use crate::{valid_app_id, Access, Dependencies, ListEntry, PublisherDelegation};
+use crate::{valid_app_id, ListEntry};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
+
+#[path = "list_compat_shapes.rs"]
+mod shapes;
+
+use shapes::{
+    core_known_fields_present_and_typed, has_unrecognized_future_field_shape,
+    optional_fields_allow_quarantine, KNOWN_ACCESS_FIELDS, KNOWN_DELEGATION_FIELDS,
+};
 
 const KNOWN_ENTRY_FIELDS: &[&str] = &[
     "app_id",
@@ -27,9 +35,6 @@ const KNOWN_ENTRY_FIELDS: &[&str] = &[
     "description",
 ];
 
-const KNOWN_DELEGATION_FIELDS: &[&str] = &["delegate_key", "app_id", "root_sig"];
-const KNOWN_ACCESS_FIELDS: &[&str] = &["read", "write", "extensions"];
-
 /// One v2 catalogue entry quarantined because it carries unknown fields or an
 /// unrecognized future field shape that this build cannot verify.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,12 +55,6 @@ enum EntryOutcome {
     Incompatible(IncompatibleEntry),
 }
 
-enum FieldCheck {
-    Valid,
-    FutureShape,
-    Invalid,
-}
-
 type DecodedV2 = (Vec<ListEntry>, Vec<ListEntry>, Vec<IncompatibleEntry>);
 
 pub(crate) fn decode_v2_entries(
@@ -63,13 +62,14 @@ pub(crate) fn decode_v2_entries(
     raw_releases: &[Value],
     channel: &str,
     api_version: u32,
-    validate: impl Fn(&ListEntry) -> Result<(), String>,
+    validate_fields: impl Fn(&ListEntry) -> Result<(), String>,
+    verify: impl Fn(&ListEntry) -> Result<(), String>,
 ) -> Result<DecodedV2, String> {
     let mut seen_apps = HashSet::new();
     let mut apps = Vec::with_capacity(raw_apps.len());
     let mut incompatible = Vec::new();
     for value in raw_apps {
-        match inspect_v2_entry(value, channel, api_version, true, &validate)? {
+        match inspect_v2_entry(value, channel, api_version, true, &validate_fields, &verify)? {
             EntryOutcome::Verified(entry) => {
                 if !seen_apps.insert(entry.app_id.clone()) {
                     return Err("registry list has an invalid or duplicate app entry".into());
@@ -88,7 +88,14 @@ pub(crate) fn decode_v2_entries(
     let mut releases = Vec::with_capacity(raw_releases.len());
     let mut seen_releases = HashSet::new();
     for value in raw_releases {
-        match inspect_v2_entry(value, channel, api_version, false, &validate)? {
+        match inspect_v2_entry(
+            value,
+            channel,
+            api_version,
+            false,
+            &validate_fields,
+            &verify,
+        )? {
             EntryOutcome::Verified(entry) => {
                 if !seen_apps.contains(&entry.app_id) {
                     return Err("release history names an unlisted app".into());
@@ -126,68 +133,113 @@ fn record_incompatible(entries: &mut Vec<IncompatibleEntry>, inc: IncompatibleEn
     }
 }
 
-fn inspect_v2_entry(
-    raw_entry: &Value,
+/// Top-level unknown fields explicitly scoped to unsigned presentation metadata.
+/// Any other unknown field is treated as potentially security- or signature-relevant.
+fn is_non_security_metadata_field(name: &str) -> bool {
+    !name.contains('.') && name.starts_with("display_")
+}
+
+fn parse_entry_header(
+    obj: &Map<String, Value>,
     channel: &str,
     api_version: u32,
     in_apps: bool,
-    validate: impl FnOnce(&ListEntry) -> Result<(), String>,
-) -> Result<EntryOutcome, String> {
-    let Some(obj) = raw_entry.as_object() else {
-        return Err("registry list has an invalid app entry".into());
-    };
-    let Some(app_id) = obj.get("app_id").and_then(Value::as_str) else {
-        return Err("registry list has an invalid app entry".into());
-    };
-    let Some(entry_channel) = obj.get("channel").and_then(Value::as_str) else {
-        return Err("registry list has an invalid app entry".into());
-    };
-    let Some(entry_api) = obj.get("api_version").and_then(Value::as_u64) else {
-        return Err("registry list has an invalid app entry".into());
-    };
-    let Some(status) = obj.get("status").and_then(Value::as_str) else {
-        return Err("registry list has an invalid app entry".into());
-    };
+) -> Result<(String, Option<String>), String> {
+    let invalid = || "registry list has an invalid app entry".to_owned();
+    let app_id = obj
+        .get("app_id")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid)?;
+    let entry_channel = obj
+        .get("channel")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid)?;
+    let entry_api = obj
+        .get("api_version")
+        .and_then(Value::as_u64)
+        .ok_or_else(invalid)?;
+    let status = obj
+        .get("status")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid)?;
     if !valid_app_id(app_id)
         || entry_channel != channel
         || entry_api != u64::from(api_version)
         || status != "listed"
     {
-        return Err("registry list has an invalid app entry".into());
+        return Err(invalid());
     }
     let app_version = match obj.get("app_version") {
         Some(Value::String(v)) if crate::valid_app_version(v) => Some(v.clone()),
         None if in_apps => None,
-        _ => return Err("registry list has an invalid app entry".into()),
+        _ => return Err(invalid()),
     };
+    Ok((app_id.to_owned(), app_version))
+}
 
-    let app_id = app_id.to_owned();
+fn inspect_v2_entry(
+    raw_entry: &Value,
+    channel: &str,
+    api_version: u32,
+    in_apps: bool,
+    validate_fields: impl FnOnce(&ListEntry) -> Result<(), String>,
+    verify: impl FnOnce(&ListEntry) -> Result<(), String>,
+) -> Result<EntryOutcome, String> {
+    let Some(obj) = raw_entry.as_object() else {
+        return Err("registry list has an invalid app entry".into());
+    };
+    let (app_id, app_version) = parse_entry_header(obj, channel, api_version, in_apps)?;
     let unknown_fields = unknown_field_names(obj);
-    let has_unknown = !unknown_fields.is_empty();
+    let semantic_unknown: Vec<&str> = unknown_fields
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !is_non_security_metadata_field(name))
+        .collect();
+    let has_semantic_unknown = !semantic_unknown.is_empty();
 
     match serde_json::from_value::<ListEntry>(raw_entry.clone()) {
-        Ok(entry) => match validate(&entry) {
-            Ok(()) => Ok(EntryOutcome::Verified(Box::new(entry))),
-            Err(err) if has_unknown => Ok(EntryOutcome::Incompatible(IncompatibleEntry {
+        Ok(entry) => {
+            validate_fields(&entry)?;
+            match verify(&entry) {
+                Ok(()) if !has_semantic_unknown => Ok(EntryOutcome::Verified(Box::new(entry))),
+                Ok(()) => Ok(EntryOutcome::Incompatible(IncompatibleEntry {
+                    app_id,
+                    app_version: Some(entry.app_version),
+                    in_apps,
+                    reason: format!(
+                        "entry carries unrecognized field(s) ({}) that this build cannot enforce",
+                        semantic_unknown.join(", ")
+                    ),
+                })),
+                Err(err) if has_semantic_unknown => {
+                    Ok(EntryOutcome::Incompatible(IncompatibleEntry {
+                        app_id,
+                        app_version: Some(entry.app_version),
+                        in_apps,
+                        reason: format!(
+                            "entry carries unknown field(s) ({}) and could not be verified by this build: {err}",
+                            semantic_unknown.join(", ")
+                        ),
+                    }))
+                }
+                Err(err) => Err(err),
+            }
+        }
+        Err(de_err)
+            if has_semantic_unknown
+                && core_known_fields_present_and_typed(obj)
+                && optional_fields_allow_quarantine(obj) =>
+        {
+            Ok(EntryOutcome::Incompatible(IncompatibleEntry {
                 app_id,
-                app_version: Some(entry.app_version),
+                app_version,
                 in_apps,
                 reason: format!(
-                    "entry carries unknown field(s) ({}) and could not be verified by this build: {err}",
-                    unknown_fields.join(", ")
+                    "entry carries unknown field(s) ({}) that this build cannot parse: {de_err}",
+                    semantic_unknown.join(", ")
                 ),
-            })),
-            Err(err) => Err(err),
-        },
-        Err(de_err) if has_unknown => Ok(EntryOutcome::Incompatible(IncompatibleEntry {
-            app_id,
-            app_version,
-            in_apps,
-            reason: format!(
-                "entry carries unknown field(s) ({}) that this build cannot parse: {de_err}",
-                unknown_fields.join(", ")
-            ),
-        })),
+            }))
+        }
         Err(de_err) if has_unrecognized_future_field_shape(obj) => {
             Ok(EntryOutcome::Incompatible(IncompatibleEntry {
                 app_id,
@@ -225,116 +277,4 @@ fn unknown_field_names(obj: &Map<String, Value>) -> Vec<String> {
     }
     unknown.sort();
     unknown
-}
-
-fn core_known_fields_present_and_typed(obj: &Map<String, Value>) -> bool {
-    const REQUIRED_STRINGS: &[&str] = &[
-        "app_id",
-        "channel",
-        "app_version",
-        "source",
-        "sha",
-        "lastdb_build",
-        "publisher_account",
-        "publisher_key",
-        "publisher_sig",
-        "status",
-        "published_at",
-    ];
-    REQUIRED_STRINGS
-        .iter()
-        .all(|field| obj.get(*field).is_some_and(Value::is_string))
-        && obj.get("api_version").is_some_and(Value::is_u64)
-}
-
-fn access_has_future_shape(value: &Value) -> bool {
-    let Some(acc) = value.as_object() else {
-        return false;
-    };
-    let Some(read) = acc.get("read") else {
-        return false;
-    };
-    let Some(write) = acc.get("write") else {
-        return false;
-    };
-    let Some(extensions) = acc.get("extensions") else {
-        return false;
-    };
-    read.is_array()
-        || read.is_object()
-        || write.is_array()
-        || write.is_object()
-        || extensions.is_object()
-        || extensions.is_array()
-}
-
-fn check_optional_field(
-    obj: &Map<String, Value>,
-    name: &str,
-    matches_current: impl FnOnce(&Value) -> bool,
-    matches_future: impl FnOnce(&Value) -> bool,
-) -> FieldCheck {
-    let Some(value) = obj.get(name).filter(|v| !v.is_null()) else {
-        return FieldCheck::Valid;
-    };
-    if matches_current(value) {
-        FieldCheck::Valid
-    } else if matches_future(value) {
-        FieldCheck::FutureShape
-    } else {
-        FieldCheck::Invalid
-    }
-}
-
-fn has_unrecognized_future_field_shape(obj: &Map<String, Value>) -> bool {
-    if !core_known_fields_present_and_typed(obj) {
-        return false;
-    }
-    let checks = [
-        check_optional_field(
-            obj,
-            "dependencies",
-            |v| serde_json::from_value::<Dependencies>(v.clone()).is_ok(),
-            |v| v.is_object() || v.is_array(),
-        ),
-        check_optional_field(
-            obj,
-            "publisher_delegation",
-            |v| serde_json::from_value::<PublisherDelegation>(v.clone()).is_ok(),
-            Value::is_array,
-        ),
-        check_optional_field(
-            obj,
-            "access",
-            |v| serde_json::from_value::<Access>(v.clone()).is_ok(),
-            access_has_future_shape,
-        ),
-        check_optional_field(
-            obj,
-            "indexers",
-            |v| serde_json::from_value::<Vec<String>>(v.clone()).is_ok(),
-            |v| v.is_object() || v.is_array(),
-        ),
-        check_optional_field(obj, "indexer", Value::is_boolean, |v| {
-            v.is_object() || v.is_string()
-        }),
-        check_optional_field(obj, "audience", Value::is_string, |v| {
-            v.is_object() || v.is_array()
-        }),
-        check_optional_field(
-            obj,
-            "outbox_format_version",
-            |v| serde_json::from_value::<u32>(v.clone()).is_ok(),
-            |v| v.is_object() || v.is_array() || v.is_string(),
-        ),
-    ];
-    let mut found_future = false;
-    for check in checks {
-        match check {
-            FieldCheck::Valid => {}
-            FieldCheck::FutureShape => found_future = true,
-            FieldCheck::Invalid => return false,
-        }
-    }
-    found_future
 }

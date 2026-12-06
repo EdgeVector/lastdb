@@ -123,7 +123,28 @@ pub(super) fn restore_definition(label: &str, backup: &Path) -> Result<(), Strin
     Ok(())
 }
 
-fn same_path(left: &Path, right: &Path) -> bool {
+/// Retry transient `launchctl bootstrap` failures (such as exit 5 immediately after
+/// `bootout`) with short bounded backoff (5 attempts over 2.5 seconds).
+pub(super) fn bootstrap_macos(label: &str, plist_text: &str) -> Result<(), String> {
+    const BACKOFF_MS: [u64; 4] = [200, 400, 700, 1200];
+
+    let dom = super::service::domain();
+    let mut last_err = String::new();
+    for attempt in 0..=BACKOFF_MS.len() {
+        let boot = ctl(super::service::LAUNCHCTL, &["bootstrap", &dom, plist_text])?;
+        // A job that is loaded already makes `bootstrap` fail; the kickstart still runs it.
+        if boot.ok || super::service::is_loaded(label)? {
+            return Ok(());
+        }
+        last_err = boot.stderr.trim().to_owned();
+        if let Some(&delay_ms) = BACKOFF_MS.get(attempt) {
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        }
+    }
+    Err(format!("the service did not load: {last_err}"))
+}
+
+pub(super) fn same_path(left: &Path, right: &Path) -> bool {
     match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
         (Ok(left), Ok(right)) => left == right,
         _ => left == right,

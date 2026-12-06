@@ -37,9 +37,11 @@ impl Switch<'_> {
                 note("this daemon has no prepare-stop; using the sampled status");
                 d
             }
-            Drain::Failed(e) => {
-                daemon::cancel_stop(&self.socket());
-                return Err(("drain", Outcome::refused(e)));
+            Drain::Failed { message, may_hold } => {
+                if may_hold {
+                    daemon::cancel_stop(&self.socket());
+                }
+                return Err(("drain", Outcome::refused(message)));
             }
         };
         if drained.cloud == "behind" && !self.accept_behind {

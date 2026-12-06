@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use app_identity_crypto::DependencyDeclaration;
+use app_identity_crypto::{DependencyDeclaration, DependencyRequirements};
 use lastdb_node::profile::endpoints::Environment;
 
 use super::{load_catalog, Catalog, CatalogSource, Scope};
@@ -12,7 +12,9 @@ use crate::app_registry_index::{self as registry, managed::ManagedReceipt, Resol
 #[derive(Default)]
 pub(super) struct CompatibilityTracker {
     verified_current: BTreeSet<(String, String)>,
+    verified_versions: BTreeSet<(String, String, String)>,
     incompatible_current: BTreeSet<(String, String)>,
+    incompatible_versions: BTreeMap<(String, String), Vec<Option<String>>>,
     incompatible_any: BTreeSet<String>,
 }
 
@@ -22,12 +24,31 @@ impl CompatibilityTracker {
         for entry in &catalog.list.apps {
             self.verified_current
                 .insert((entry.app_id.clone(), channel.clone()));
+            self.verified_versions.insert((
+                entry.app_id.clone(),
+                channel.clone(),
+                entry.app_version.clone(),
+            ));
+        }
+        for entry in &catalog.list.releases {
+            self.verified_versions.insert((
+                entry.app_id.clone(),
+                channel.clone(),
+                entry.app_version.clone(),
+            ));
         }
         for inc in &catalog.incompatible {
             self.incompatible_any.insert(inc.app_id.clone());
             if inc.in_apps {
                 self.incompatible_current
                     .insert((inc.app_id.clone(), channel.clone()));
+            }
+            let versions = self
+                .incompatible_versions
+                .entry((inc.app_id.clone(), channel.clone()))
+                .or_default();
+            if !versions.contains(&inc.app_version) {
+                versions.push(inc.app_version.clone());
             }
         }
     }
@@ -36,6 +57,13 @@ impl CompatibilityTracker {
         self.incompatible_any.insert(app_id.to_owned());
         self.incompatible_current
             .insert((app_id.to_owned(), channel.to_owned()));
+        let versions = self
+            .incompatible_versions
+            .entry((app_id.to_owned(), channel.to_owned()))
+            .or_default();
+        if !versions.contains(&None) {
+            versions.push(None);
+        }
     }
 
     pub(super) fn incompatible_requested<'a>(
@@ -54,6 +82,73 @@ impl CompatibilityTracker {
             }
         }
         None
+    }
+
+    /// Refuse silently falling back to a historical release of any resolved app
+    /// (including transitive dependencies) when a quarantined current/newer entry
+    /// in the same channel would satisfy the selected requirements.
+    pub(super) fn incompatible_selected(
+        &self,
+        selected: &[Resolution],
+        installed: &BTreeMap<String, ManagedReceipt>,
+    ) -> Result<Option<String>, String> {
+        let mut constraints: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
+        for row in selected {
+            let legacy = matches!(
+                row.entry.dependencies,
+                Some(app_identity_crypto::Dependencies::Legacy(_))
+            );
+            for (dep, range) in row.entry.dependency_requirements()? {
+                constraints.entry(dep).or_default().push((range, legacy));
+            }
+        }
+        for row in selected {
+            let unchanged_installed = installed.get(&row.entry.app_id).is_some_and(|prior| {
+                prior.sha == row.entry.sha
+                    && prior.version == row.entry.app_version
+                    && prior.channel == row.entry.channel
+                    && prior.publisher == row.entry.publisher_key
+            });
+            if unchanged_installed {
+                continue;
+            }
+            let key = (row.entry.app_id.clone(), row.entry.channel.clone());
+            let Some(inc_versions) = self.incompatible_versions.get(&key) else {
+                continue;
+            };
+            let reqs = constraints
+                .get(&row.entry.app_id)
+                .map_or(&[][..], Vec::as_slice);
+            for inc_ver in inc_versions {
+                let Some(ver) = inc_ver.as_deref() else {
+                    if !self.verified_current.contains(&key) {
+                        return Ok(Some(row.entry.app_id.clone()));
+                    }
+                    continue;
+                };
+                if self.verified_versions.contains(&(
+                    row.entry.app_id.clone(),
+                    row.entry.channel.clone(),
+                    ver.to_owned(),
+                )) {
+                    continue;
+                }
+                if app_identity_crypto::compare_versions(ver, &row.entry.app_version)?.is_lt() {
+                    continue;
+                }
+                let mut satisfies = true;
+                for (range, legacy) in reqs {
+                    if !app_identity_crypto::dependency_satisfies(ver, range, *legacy)? {
+                        satisfies = false;
+                        break;
+                    }
+                }
+                if satisfies {
+                    return Ok(Some(row.entry.app_id.clone()));
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn push_incompatible_details(&self, missing: &BTreeSet<String>, details: &mut Vec<String>) {
@@ -247,6 +342,9 @@ pub(super) fn retain_installed(
         .list
         .releases
         .retain(|entry| entry == &receipt.listing);
+    catalog
+        .incompatible
+        .retain(|inc| inc.app_id == receipt.app_id);
     if catalog.list.apps.is_empty() && catalog.list.releases.is_empty() {
         if catalog.has_incompatible_app(&receipt.app_id) {
             scope

@@ -13,6 +13,8 @@ pub use exemem_cloud_api::registry::{
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 const MAX_LIST_APPS: usize = 500;
+/// Largest detached list signature envelope accepted before JSON parsing.
+const MAX_SIGNATURE_BYTES: usize = 4096;
 /// Largest dependency declaration accepted by a publisher or reader.
 pub const MAX_DEPENDENCIES: usize = 256;
 
@@ -87,6 +89,9 @@ pub fn load_interface_list_detailed(
     if bytes.len() > MAX_LIST_BYTES {
         return Err("registry list exceeds 2 MiB".into());
     }
+    if signature_bytes.len() > MAX_SIGNATURE_BYTES {
+        return Err("registry list signature exceeds 4 KiB".into());
+    }
     let signature: IndexSignature =
         serde_json::from_slice(signature_bytes).map_err(|e| e.to_string())?;
     verify_signed_bytes(trust, bytes, &signature)?;
@@ -146,14 +151,20 @@ fn validate_and_decode_list(
             if !seen.insert(entry.app_id.clone()) {
                 return Err("registry list has an invalid or duplicate app entry".into());
             }
-            validate_entry(1, &entry, channel, api_version)?;
+            validate_entry_fields(1, &entry, channel, api_version)?;
+            verify_entry(&entry)?;
             apps.push(entry);
         }
         (apps, Vec::new(), Vec::new())
     } else {
-        let decoded = decode_v2_entries(&raw.apps, &raw.releases, channel, api_version, |entry| {
-            validate_entry(2, entry, channel, api_version)
-        })?;
+        let decoded = decode_v2_entries(
+            &raw.apps,
+            &raw.releases,
+            channel,
+            api_version,
+            |entry| validate_entry_fields(2, entry, channel, api_version),
+            verify_entry,
+        )?;
         check_release_identities(&decoded.0, &decoded.1)?;
         decoded
     };
@@ -206,7 +217,7 @@ fn check_release_identities(apps: &[ListEntry], releases: &[ListEntry]) -> Resul
     Ok(())
 }
 
-fn validate_entry(
+fn validate_entry_fields(
     list_version: u32,
     entry: &ListEntry,
     channel: &str,
@@ -252,7 +263,7 @@ fn validate_entry(
     if list_version == 1 && entry.publisher_delegation.is_some() {
         return Err("delegated publisher signatures require registry list version 2".into());
     }
-    verify_entry(entry)
+    Ok(())
 }
 /// Shape check for a listing or manifest `dependencies` array.
 #[must_use]
@@ -269,7 +280,7 @@ pub fn valid_dependencies(app_id: &str, dependencies: &[String]) -> bool {
     true
 }
 
-fn valid_sha(value: &str) -> bool {
+pub(crate) fn valid_sha(value: &str) -> bool {
     value.len() == 40
         && value
             .bytes()

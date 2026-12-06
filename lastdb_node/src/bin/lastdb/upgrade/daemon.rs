@@ -275,7 +275,11 @@ pub(super) enum Drain {
     Done(Drained),
     /// The daemon has no `prepare-stop`. The sampled status stands in for it.
     Unsupported(Drained),
-    Failed(String),
+    Failed {
+        message: String,
+        /// False when the daemon explicitly refused the request before taking a hold.
+        may_hold: bool,
+    },
 }
 
 /// Step 4: `POST /api/system/prepare-stop`. The daemon refuses new writes and sends what
@@ -289,14 +293,28 @@ pub(super) fn prepare_stop(socket: &Path, snap: &Snapshot) -> Drain {
         Duration::from_secs(180),
     ) {
         Ok(raw) => raw,
-        Err(e) => return Drain::Failed(format!("prepare-stop failed: {e}")),
+        Err(e) => {
+            return Drain::Failed {
+                message: format!("prepare-stop failed: {e}"),
+                may_hold: true,
+            };
+        }
     };
     match status_code(&raw) {
         200 => {
             let Ok(v) = serde_json::from_str::<Value>(body_of(&raw)) else {
-                return Drain::Failed("prepare-stop answered with invalid JSON".into());
+                return Drain::Failed {
+                    message: "prepare-stop answered with invalid JSON".into(),
+                    may_hold: true,
+                };
             };
-            drained_reply(&v).map_or_else(Drain::Failed, Drain::Done)
+            drained_reply(&v).map_or_else(
+                |message| Drain::Failed {
+                    message,
+                    may_hold: true,
+                },
+                Drain::Done,
+            )
         }
         404 => {
             // An old daemon: the sampled status. A backlog counts as behind whenever cloud
@@ -315,10 +333,10 @@ pub(super) fn prepare_stop(socket: &Path, snap: &Snapshot) -> Drain {
                 detail: "this daemon has no prepare-stop; the status was sampled".into(),
             })
         }
-        code => Drain::Failed(format!(
-            "prepare-stop answered HTTP {code}: {}",
-            body_of(&raw)
-        )),
+        code => Drain::Failed {
+            message: format!("prepare-stop answered HTTP {code}: {}", body_of(&raw)),
+            may_hold: !matches!(code, 400 | 403 | 409 | 503),
+        },
     }
 }
 

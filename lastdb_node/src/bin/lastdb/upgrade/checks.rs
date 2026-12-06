@@ -198,15 +198,46 @@ pub(super) fn check_code_signature(dir: &Path, notarized: bool) -> Result<(), St
             ],
             Duration::from_secs(120),
         )
-        .map_err(StageError::Refused)?;
+        .map_err(StageError::Transient)?;
         if !assess.ok || !assess.stderr.contains("source=Notarized Developer ID") {
+            let stderr = assess.stderr.trim();
+            if spctl_is_transient(stderr) {
+                return Err(StageError::Transient(format!(
+                    "{name} notarization check failed transiently (spctl --assess: {stderr})"
+                )));
+            }
             return Err(refused(format!(
-                "{name} is not notarized (spctl --assess: {})",
-                assess.stderr.trim()
+                "{name} is not notarized (spctl --assess: {stderr})"
             )));
         }
     }
     Ok(())
+}
+
+fn spctl_is_transient(stderr: &str) -> bool {
+    if stderr.is_empty() {
+        return true;
+    }
+    let lower = stderr.to_ascii_lowercase();
+    let hard_rejection = lower.contains("unnotarized")
+        || lower.contains("no usable signature")
+        || lower.contains("invalid signature")
+        || lower.contains("revoked")
+        || lower.contains("not signed");
+    if hard_rejection {
+        return false;
+    }
+    lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("network")
+        || lower.contains("connection")
+        || lower.contains("offline")
+        || lower.contains("temporarily unavailable")
+        || lower.contains("could not connect")
+        || lower.contains("unable to contact")
+        || lower.contains("service unavailable")
+        || lower.contains("syspolicyd")
+        || lower.contains("interrupted")
 }
 
 /// `build` as the daemon reports it equals the list version, up to a suffix after a

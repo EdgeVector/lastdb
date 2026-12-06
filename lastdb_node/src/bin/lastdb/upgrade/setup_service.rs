@@ -29,6 +29,19 @@ pub(crate) fn ensure_service(home: &Path) -> Result<(&'static str, String), Stri
         let label = cfg.service_label.as_deref().unwrap_or(DEFAULT_LABEL);
         let definition = service::definition_path(label)?;
         let defined = definition.symlink_metadata().is_ok();
+        if defined {
+            if let Some(job_home) = service::home_of(label) {
+                if !super::service_jobfile::same_path(&job_home, &paths.home) {
+                    return Err(format!(
+                        "service label {label} at {} already serves {}, not {}; use that home or configure a distinct service_label in {}/upgrade/config.toml",
+                        definition.display(),
+                        job_home.display(),
+                        paths.home.display(),
+                        paths.home.display()
+                    ));
+                }
+            }
+        }
         if !pending && !defined {
             guard_fresh(&paths, label)?;
             state::atomic_write(&marker, b"1\n", disk_format::layout::PRIVATE_FILE_MODE)?;
@@ -100,8 +113,12 @@ fn resume(paths: &Paths, mut cfg: Config, pending: bool, healthy: bool) -> Resul
     }
     if definition.symlink_metadata().is_ok() {
         if cfg.service_label.as_deref() != Some(&label)
-            || service::program_of(&label)? != paths.home.join("current/lastdbd")
-            || service::home_of(&label).as_deref() != Some(paths.home.as_path())
+            || !super::service_jobfile::same_path(
+                &service::program_of(&label)?,
+                &paths.home.join("current/lastdbd"),
+            )
+            || service::home_of(&label)
+                .is_none_or(|job_home| !super::service_jobfile::same_path(&job_home, &paths.home))
         {
             return Err(format!(
                 "start the existing {label} job and verify its home before rerunning setup"

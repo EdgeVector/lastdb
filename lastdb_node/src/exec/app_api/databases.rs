@@ -103,6 +103,9 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
         database_routes::execute_database_request(&mut inner, ctx, host),
     )
     .await;
+    if is_upgrading_response(&response) {
+        return Err(HostError::upgrading());
+    }
     let response = pass_owner(response)?;
     if action == "schemas" {
         return super::schema_metadata::restrict(response);
@@ -363,6 +366,14 @@ fn flag(body: &Map<String, Value>, key: &str) -> Result<bool, HostError> {
         Some(Value::Bool(value)) => Ok(*value),
         Some(_) => Err(bad(format!("{key} must be a boolean"))),
     }
+}
+
+fn is_upgrading_response(response: &UdsResponse) -> bool {
+    response.status == 503
+        && serde_json::from_slice::<Value>(&response.body).is_ok_and(|v| {
+            v.get("error").and_then(Value::as_str)
+                == Some(lastdb_api::ErrorCode::Upgrading.as_str())
+        })
 }
 
 fn scoped(id: &str, suffix: &str) -> String {

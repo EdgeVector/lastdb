@@ -14,6 +14,7 @@ fn cache_file(
     location: &IndexLocation,
     channel: &str,
     api: u32,
+    trust: &VerifyingKey,
     releases: bool,
 ) -> Result<PathBuf, String> {
     let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
@@ -22,8 +23,18 @@ fn cache_file(
     let mut root = state
         .ok_or("HOME or XDG_STATE_HOME is required for the registry cache")?
         .join(disk_format::layout::APP_REGISTRY_CACHE_DIR);
-    if !matches!(location, IndexLocation::Url { base, .. } if base == PROD_INDEX_BASE_URL) {
-        let key = fold_db::hex::sha256_hex(location.fetch_address(channel, api).as_bytes());
+    let trust_id = app_identity_crypto::key_id(trust);
+    let pinned_prod = matches!(location, IndexLocation::Url { base, .. } if base == PROD_INDEX_BASE_URL)
+        && app_identity_crypto::verifying_key_from_base64(
+            lastdb_node::profile::endpoints::registry_list_key_for(
+                lastdb_node::profile::endpoints::Environment::Prod,
+            ),
+        )
+        .is_ok_and(|pinned| app_identity_crypto::key_id(&pinned) == trust_id);
+    if !pinned_prod {
+        let key = fold_db::hex::sha256_hex(
+            format!("{trust_id}\0{}", location.fetch_address(channel, api)).as_bytes(),
+        );
         root = root.join("sources").join(key);
     }
     let name = if releases {
@@ -166,7 +177,7 @@ async fn fetch_list(
         }
         Err(err) => Download::Transport(err),
     };
-    let path = cache_file(location, channel, api, releases)?;
+    let path = cache_file(location, channel, api, trust, releases)?;
     let parent = path.parent().ok_or("registry cache parent missing")?;
     std::fs::create_dir_all(parent).map_err(str_err)?;
     let mut opts = std::fs::OpenOptions::new();
@@ -279,12 +290,15 @@ async fn fetch_supported_with_freshness(
                 }
             }
             for entry in loaded.list.releases {
-                if !top
-                    .list
-                    .releases
-                    .iter()
-                    .any(|old| old.app_id == entry.app_id && old.app_version == entry.app_version)
-                {
+                let shadowed =
+                    top.list.releases.iter().any(|old| {
+                        old.app_id == entry.app_id && old.app_version == entry.app_version
+                    }) || top.incompatible.iter().any(|inc| {
+                        inc.app_id == entry.app_id
+                            && (inc.app_version.as_deref() == Some(entry.app_version.as_str())
+                                || (inc.in_apps && inc.app_version.is_none()))
+                    });
+                if !shadowed {
                     top.list.releases.push(entry);
                 }
             }

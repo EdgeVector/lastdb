@@ -188,6 +188,15 @@ pub(super) fn send_ci_publish(
             ));
         }
     }
+    let url = publish_credentials::resolve_registry_url(&auth, ci_key.env)?;
+    if let Some(url_env) = lastdb_node::profile::endpoints::environment_for_registry_api_url(&url)
+        .filter(|&env| env != ci_key.env)
+    {
+        return Err(format!(
+            "CI publish key belongs to {}, but registry URL belongs to {url_env}",
+            ci_key.env
+        ));
+    }
     let mut payload = build_publish_payload(None, input, Some(ci_key.env.as_str()))?;
     if let Some(scoped) = ci_key.delegation.app_id.as_deref() {
         let app_id = payload["app_id"].as_str().unwrap_or_default();
@@ -209,7 +218,6 @@ pub(super) fn send_ci_publish(
     );
     payload["publisher_key"] = json!(&ci_key.publisher_key);
     payload["publisher_sig"] = json!(BASE64.encode(sig));
-    let url = publish_credentials::resolve_registry_url(&auth, ci_key.env)?;
     let target = RegistryTarget {
         home_env: None,
         target_env: ci_key.env,

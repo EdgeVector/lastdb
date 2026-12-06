@@ -103,6 +103,27 @@ def catalog_entry_isolation(op):
             "future-format app silently downgraded to older historical release")
     op.unchanged(before, "failed future-format install changed active apps")
 
+    # 1b. Transitive dependency whose current `apps` entry is quarantined must not silently
+    #     downgrade to historical `1.0.0` when the parent's range (`>=1.0.0`) would match `2.0.0`.
+    parent_app = "iso-parent"
+    parent_10 = op.release(parent_app, "1.0.0", dependencies={future_app: ">=1.0.0"})
+    op.seq += 1
+    _write_v2_catalog(
+        op.index,
+        op,
+        op.seq,
+        apps=[valid_10, parent_10, future_20],
+        releases=[valid_10, parent_10, future_10, future_20],
+    )
+    before = op.snapshot()
+    transitive_refusal = op.install(parent_app, "--accept-install", succeeds=False)
+    transitive_combined = transitive_refusal.stdout + transitive_refusal.stderr
+    require("uses a newer registry format" in transitive_combined and "lastdb upgrade" in transitive_combined,
+            f"transitive quarantined dependency did not report upgrade guidance: {transitive_combined}")
+    require(not (op.apps / future_app / "current").exists(),
+            "transitive quarantined dependency silently downgraded to older historical release")
+    op.unchanged(before, "failed transitive quarantined install changed active apps")
+
     # 2. Harmless unsigned unknown field on a validly signed v2 entry installs cleanly.
     valid_11 = {**op.release(valid_app, "1.1.0"), "display_badge": "verified"}
     op.seq += 1

@@ -116,7 +116,7 @@ pub(super) fn link_cli(home: &Path) -> Result<(), String> {
 /// `lastdb upgrade --auto`; on Linux a systemd user timer.
 pub(super) fn install_update_check(home: &Path) -> Result<(), String> {
     if service::is_mac() {
-        return crate::app_registry_index::managed::install_poll();
+        return crate::app_registry_index::managed::install_poll(home);
     }
     let dir = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is required")?)
         .join(".config/systemd/user");

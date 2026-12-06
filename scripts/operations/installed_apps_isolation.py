@@ -230,7 +230,7 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
     if code == 0 or "publisher signature does not verify" not in err.lower():
         problems.append(f"v1 unknown-field bad entry did not fail closed: exit={code}, err={err[:300]}")
 
-    # 4. Harmless unsigned unknown field on a validly signed v2 entry is STILL accepted normally.
+    # 4. Harmless unsigned display_* field on a validly signed v2 entry is STILL accepted normally.
     badge_entry = {**entry1, "display_badge": "verified"}
     badge_dir = scratch / "iso-harmless-unknown"
     _write_v2(badge_dir, keys["list"], channel, api_version, 1, [badge_entry], [badge_entry], helpers)
@@ -238,6 +238,41 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
     listed_badge = json.loads(out) if code == 0 and out.strip() else {}
     if code != 0 or listed_badge.get("app_id") != app:
         problems.append(f"harmless unknown field entry was not accepted: exit={code}, err={err[:300]}")
+
+    # 4b. Unrecognized non-display field on a validly signed v2 entry is quarantined (never silently ignored).
+    policy_entry = {**entry1, "min_lastdb_version": "9.0.0"}
+    policy_dir = scratch / "iso-semantic-unknown"
+    _write_v2(policy_dir, keys["list"], channel, api_version, 1, [policy_entry], [policy_entry], helpers)
+    code, _, err = _run_list(home, policy_dir, trust_pub, channel, "semantic-unknown", timeout, app=app, as_json=True)
+    if code == 0 or "uses a newer registry format" not in err:
+        problems.append(f"unrecognized semantic field was not quarantined: exit={code}, err={err[:300]}")
+
+    # 4c. Forged entry carrying only display_* metadata STILL fails closed.
+    forged_badge = _sign_root_entry(
+        base_entry, forged_known, "1.0.0", keys["root"], keys["attacker"], helpers,
+        extra={"display_badge": "verified"},
+    )
+    forged_badge_dir = scratch / "iso-forged-badge"
+    _write_v2(forged_badge_dir, keys["list"], channel, api_version, 1, [entry1, forged_badge], [entry1, forged_badge], helpers)
+    code, _, err = _run_list(home, forged_badge_dir, trust_pub, channel, "forged-badge", timeout, as_json=True)
+    if code == 0 or "publisher signature does not verify" not in err.lower():
+        problems.append(f"forged display_badge entry did not fail closed: exit={code}, err={err[:300]}")
+
+    # 4d. Primitive garbage in known fields fails closed instead of quarantining.
+    garbage_cases = [
+        ("garbage-deps", {"dependencies": [123, False]}),
+        ("garbage-outbox", {"outbox_format_version": ""}),
+        ("garbage-access", {"access": {"read": {}, "write": 123, "extensions": []}}),
+    ]
+    for label, bad_extra in garbage_cases:
+        bad_entry = _sign_root_entry(
+            base_entry, forged_known, "1.0.0", keys["root"], keys["root"], helpers, extra=bad_extra
+        )
+        g_dir = scratch / f"iso-{label}"
+        _write_v2(g_dir, keys["list"], channel, api_version, 1, [entry1, bad_entry], [entry1, bad_entry], helpers)
+        code, _, err = _run_list(home, g_dir, trust_pub, channel, label, timeout, as_json=True)
+        if code == 0:
+            problems.append(f"{label} did not fail closed: exit={code}, err={err[:300]}")
 
     # 5. Structural invariants still fail closed on quarantined entries (duplicate app_id & unlisted release).
     dup_dir = scratch / "iso-dup-quarantined"
@@ -271,8 +306,8 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
         problems.append(f"quarantined unlisted release did not fail closed: exit={code}, err={err[:300]}")
 
     print(
-        f"{app}: v2 catalog entry isolation (future proof/delegation/deps quarantine, known-field forged fail-closed, "
-        f"v1 strictness, harmless unknown field accepted, structural invariants): "
+        f"{app}: v2 catalog entry isolation (future proof/delegation/deps/semantic quarantine, "
+        f"known/display forged & garbage fail-closed, v1 strictness, display_* accepted, structural invariants): "
         f"{'ok' if not problems else 'FAILED'}",
         flush=True,
     )
