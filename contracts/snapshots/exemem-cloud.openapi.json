@@ -885,6 +885,13 @@
             "description": "64 lowercase hex characters. SHA-256 address from the mailbox contract.",
             "type": "string"
           },
+          "content_md5": {
+            "description": "Optional standard base64 MD5 of the object bytes (16 raw bytes). When present, the presigned PUT is also bound to `Content-MD5`. Absent requests stay bound to `content-length` and SHA-256.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/MailboxUploadKind",
             "description": "Mailbox (`m/`) or deliver (`d/`)."

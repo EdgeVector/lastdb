@@ -61,6 +61,9 @@ pub struct MailboxUploadRequest {
     pub size: u64,
     /// 64 lowercase hex characters. SHA-256 of the object bytes. The PUT is bound to it.
     pub sha256: String,
+    /// Optional standard base64 MD5 of the object bytes (16 raw bytes). When present, the presigned PUT is also bound to `Content-MD5`. Absent requests stay bound to `content-length` and SHA-256.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_md5: Option<String>,
 }
 
 /// Presigned PUT for exactly one object key.
@@ -96,7 +99,50 @@ pub fn check_upload(request: &MailboxUploadRequest) -> Result<(), &'static str> 
     if request.size == 0 || request.size > upload_cap(request.kind) {
         return Err("size");
     }
+    if request
+        .content_md5
+        .as_deref()
+        .is_some_and(|value| !is_content_md5(value))
+    {
+        return Err("content_md5");
+    }
     Ok(())
+}
+
+/// Standard base64 of 16 bytes: 24 characters, padded with `==`.
+fn is_content_md5(value: &str) -> bool {
+    if value.len() != 24 || !value.ends_with("==") {
+        return false;
+    }
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    let mut count = 0usize;
+    for byte in value.bytes() {
+        if byte == b'=' {
+            break;
+        }
+        let Some(digit) = base64_digit(byte) else {
+            return false;
+        };
+        acc = acc.wrapping_shl(6) | u32::from(digit);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            count += 1;
+        }
+    }
+    count == 16
+}
+
+fn base64_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
 }
 
 fn is_hex64(value: &str) -> bool {

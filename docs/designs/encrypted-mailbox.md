@@ -100,7 +100,7 @@ Bundle         = { notes: [ { note_type, slot, expires_at_ms, body } ] }
 
 | Route | Request | Response | Who may call |
 | --- | --- | --- | --- |
-| `POST /mailbox/v1/upload` | `kind`, `address`, `size`, `sha256` | A presigned R2 PUT URL for that one key, valid 5 minutes, bound to the size and checksum | An authenticated account that is **currently paid**. |
+| `POST /mailbox/v1/upload` | `kind`, `address`, `size`, `sha256`, optional `content_md5` (standard base64 MD5; when present the PUT is also bound to `Content-MD5`) | A presigned R2 PUT URL for that one key, valid 5 minutes, bound to the size and checksum | An authenticated account that is **currently paid**. |
 
 ExeMem checks the payment, the size cap for the kind, a per-account rate limit
 and the account's cloud storage quota (below), then signs the URL. The client uploads
