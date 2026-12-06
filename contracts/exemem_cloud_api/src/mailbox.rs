@@ -14,7 +14,7 @@
 //! Public reads are not this API. They are
 //! `GET https://mailbox.dev.lastdb.com/m/{address}` and
 //! `GET https://mailbox.lastdb.com/m/{address}` (DEV and PROD), and `/d/{address}`
-//! on the same hosts. Bulletin routes stay in [`crate::bulletin`].
+//! on the same hosts.
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

@@ -28,16 +28,16 @@ Tom approved this design for implementation on 2026-12-05, in the stages of
 service. Each stage ships through its own PR, with the normal checks and
 deployment gates.
 
-Replaces: the board model of [Bulletin cloud contract v1](encrypted-bulletin-cloud-contract-v1.md)
-and [`contracts/exemem_cloud_api/src/bulletin.rs`](../../contracts/exemem_cloud_api/src/bulletin.rs)
-(PR 2246, contract only, not deployed); and the org-brain design
-`design-exemem-encrypted-message-relay-20261204`. Addendum A keeps the
-publisher-signed grant from
+Replaces: the board model of `encrypted-bulletin-cloud-contract-v1.md` and
+`contracts/exemem_cloud_api/src/bulletin.rs` (PR 2246, contract only, not
+deployed; withdrawn and archived in private `EdgeVector/exemem-infra`), and the
+org-brain design `design-exemem-encrypted-message-relay-20261204`. Addendum A
+keeps the publisher-signed grant from
 [Publisher-online invitations](publisher-online-invites.md) and replaces that
 page's queue with two mailbox objects.
-[R2 gossip replication](gossip-replication.md) and the
-[gossip protocol 1.1 contract](gossip-protocol-v1.md) are withdrawn. Sync stays
-on the relay.
+The withdrawn R2 gossip replication design (`gossip-replication.md`) and
+gossip protocol 1.1 contract (`gossip-protocol-v1.md`) are archived in private
+`EdgeVector/exemem-infra`. Sync stays on the relay.
 
 ## 1. Words
 
