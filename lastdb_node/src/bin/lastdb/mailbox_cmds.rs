@@ -148,7 +148,7 @@ async fn finish_redeem(
 ) -> Result<(), String> {
     spend(home, token, object).await?;
     let joined = poll_response(key, token).await?;
-    invite::save_response(home, &response_address(&token), &joined.object)
+    invite::save_response(home, &response_address(token), &joined.object)
         .map_err(|error| error.to_string())?;
     println!(
         "joined {} as {} until {}; owner {}",
