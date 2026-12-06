@@ -408,6 +408,7 @@
       "ops_history_dir": "ops-history",
       "ops_history_file_prefix": "ops-",
       "ops_history_file_suffix": ".jsonl",
+      "origin_app": "origin-app.json",
       "programs_dir": "programs",
       "recovery_phrase": "recovery-phrase.txt",
       "registry_file": "registry.json",
@@ -2547,6 +2548,24 @@
       },
       "required": [
         "field"
+      ],
+      "type": "object"
+    },
+    "OriginAppFile": {
+      "description": "Write-once Origin App attribution record at `<home>/origin-app.json`.",
+      "properties": {
+        "app_id": {
+          "type": "string"
+        },
+        "recorded_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "app_id",
+        "recorded_at"
       ],
       "type": "object"
     },

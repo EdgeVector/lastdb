@@ -23,6 +23,31 @@ ALLOWED_PREFIX = "dist/"
 FORBIDDEN = re.compile(r"(\.map$|\.env|\.npmrc|secret|fixture|\.tgz$|node_modules/|/__tests__/|\.test\.)", re.I)
 
 
+def _load_pack_entry(raw_pack: object, expected_name: object) -> dict[str, object]:
+    """Normalize npm <=11 (`[{...}]`) and npm >=12 (`{"<name>": {...}}`) pack JSON."""
+    if not isinstance(expected_name, str) or not expected_name:
+        raise ValueError("package.json has no valid package name to match pack output")
+    if isinstance(raw_pack, list):
+        if len(raw_pack) != 1 or not isinstance(raw_pack[0], dict):
+            raise ValueError(f"npm pack JSON array must contain 1 object, got {len(raw_pack)}")
+        entry = raw_pack[0]
+    elif isinstance(raw_pack, dict):
+        if len(raw_pack) != 1:
+            raise ValueError(f"npm pack JSON object must contain 1 entry, got {len(raw_pack)}")
+        key, entry = next(iter(raw_pack.items()))
+        if key != expected_name or not isinstance(entry, dict):
+            raise ValueError(f"npm pack JSON key {key!r} does not match manifest name {expected_name!r}")
+    else:
+        raise ValueError(f"unexpected npm pack JSON shape: {type(raw_pack).__name__}")
+    pack_name = entry.get("name")
+    if pack_name is not None and pack_name != expected_name:
+        raise ValueError(f"npm pack entry name {pack_name!r} does not match manifest name {expected_name!r}")
+    files = entry.get("files")
+    if not isinstance(files, list) or any(not isinstance(item, dict) or not isinstance(item.get("path"), str) for item in files):
+        raise ValueError("npm pack entry has an invalid files list")
+    return entry
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pack", type=Path, required=True, help="npm pack --dry-run --json output")
@@ -52,7 +77,14 @@ def main() -> int:
     if args.tag and args.tag != f"sdk-v{version}":
         errors.append(f"tag {args.tag} differs from package version sdk-v{version}")
 
-    pack = json.loads(args.pack.read_text())[0]
+    try:
+        raw_pack = json.loads(args.pack.read_text())
+        pack = _load_pack_entry(raw_pack, manifest.get("name"))
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        msg = f"invalid npm pack JSON: {exc}"
+        print(f"::error::{msg}")
+        return 1
+
     paths = [f["path"] for f in pack["files"]]
     for path in paths:
         if path not in ALLOWED_TOP and not path.startswith(ALLOWED_PREFIX):

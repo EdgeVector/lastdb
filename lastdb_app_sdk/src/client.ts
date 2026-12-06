@@ -198,12 +198,12 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
     return executeAppDatabases(this.context, body, options);
   }
 
-  /** `GET /api/schemas` — list schemas loaded on the selected database. */
+  /** List schemas loaded on the selected database (`POST /v1/x/databases` `schemas` on app sockets; `GET /api/schemas` on owner sockets). */
   listSchemas(): Promise<LoadedSchema[]> {
     return executeListSchemas(this.context);
   }
 
-  /** `GET /api/schema/<name>` — fetch a single loaded schema entry, or `null` on `404`. */
+  /** Fetch a single loaded schema entry, or `null` when absent (`POST /v1/x/databases` `schemas` on app sockets; `GET /api/schema/<name>` on owner sockets). */
   getSchema(schemaName: string): Promise<LoadedSchema | null> {
     return executeGetSchema(this.context, schemaName);
   }

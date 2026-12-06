@@ -52,6 +52,16 @@ export function databaseScope(databaseId: string | undefined): string | null {
     : `${LASTDB_API_ROUTES.databases}/${validateDatabaseSelector(databaseId)}`;
 }
 
+/** Extract the validated database selector from a `databaseScope` path, or `undefined` for default. */
+export function selectedDatabase(scope: string | null): string | undefined {
+  if (scope === null) return undefined;
+  const prefix = `${LASTDB_API_ROUTES.databases}/`;
+  if (!scope.startsWith(prefix)) {
+    throw new RequestRejectedError('invalid_request', 'invalid database selector scope');
+  }
+  return validateDatabaseSelector(scope.slice(prefix.length));
+}
+
 /** Resolve an `/api/*` data route against an optional database scope and query string. */
 export function scopedApiPath(
   scope: string | null,

@@ -26,6 +26,8 @@ pub const LAST_BOOT_ERROR_FILE: &str = "last_boot_error.txt";
 pub const CLOUD_CREDENTIALS_FILE: &str = "cloud-credentials.json";
 /// Developer API key file (`0o600`).
 pub const DEVELOPER_API_KEY_FILE: &str = "developer-api-key";
+/// Write-once Origin App attribution JSON (`0o600`).
+pub const ORIGIN_APP_FILE: &str = "origin-app.json";
 /// Installed-app grants catalog JSON (`0o600`).
 pub const APP_GRANTS_FILE: &str = "app-grants.json";
 /// Telemetry opt-in marker file (content `b"1\n"`).

@@ -4,7 +4,7 @@ members = [
     # fold_db internal crates
     "fold_db/crates/core",
     # Pure LastDB models split out of core: data plus pure functions, no
-    # clock, I/O, random ids or ambient state (scripts/ci/model-purity-lint.sh).
+    # clock, I/O, random ids or ambient state (scripts/lints/source_lints.py).
     "fold_db/crates/model",
     "fold_db/crates/observability",
 
@@ -16,7 +16,7 @@ members = [
     "app_identity_crypto",
 
     # Blocking Rust client for the app API (the twin of lastdb_app_sdk). Two dependencies; no
-    # workspace crate. Apps take it as a git dependency until it is published.
+    # workspace crate. Published on crates.io.
     "lastdb_app_client",
 
     # Canonical native cloud backup wire contract; no runtime activation.
@@ -52,8 +52,8 @@ members = [
     # archive/desktop-dmg-pre-removal.)
     "lastdb_node",
 
-    # Storage-v2 crates vendored from LastDB Nano so fold's forge checkout can
-    # compile the feature-gated Mini facade without requiring sibling repos.
+    # Storage-v2 disk engine crate (`laststore::disk_run`) vendored in-tree so
+    # workspace builds require no sibling repos.
     "vendor/laststore",
 
 ]
@@ -376,10 +376,7 @@ tracing-subscriber = "0.3"
 #
 # Later additions:
 base64 = "0.22"
-# Still "1" on purpose: opentelemetry 0.27 pins thiserror 1, so bumping this
-# key to 2 converges nothing (both majors stay in the graph) and only risks the
-# derive surface. Converging thiserror needs the opentelemetry 0.27 -> 0.28+
-# bump first.
+# Kept at "1" until workspace crates migrate to thiserror 2.
 thiserror = "1"
 sha2 = "0.10"
 uuid = "1.0"

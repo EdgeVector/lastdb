@@ -9,6 +9,7 @@ on:
       - '.github/workflows/nightly-release.yml'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
+      - 'scripts/release/gh_include.py'
       - 'scripts/release/entitlements.plist'
       - 'scripts/release/macos_sign.py'
       - 'scripts/benchmarks/artifact.py'
@@ -166,7 +167,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -z "$(git status --porcelain)"
           test "$(uname -m)" = '${{ matrix.architecture }}'
-          python3 -m py_compile scripts/release/nightly_*.py
+          python3 -m py_compile scripts/release/nightly_*.py scripts/release/gh_include.py
           # rustup show auto-installs today and warns that this will stop.
           rustup toolchain install
           rustup show active-toolchain

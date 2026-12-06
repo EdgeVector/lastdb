@@ -39,8 +39,13 @@ export interface NodeVersion {
   apiVersion: number;
   build: string | null;
   capabilities: Record<string, boolean>;
+  extensions?: string[];
   instanceId: string | null;
   minSupportedApiVersion?: number | null;
+  appApiVersion?: number | null;
+  minSupportedAppApiVersion?: number | null;
+  currentOutboxFormatVersion?: number | null;
+  minSupportedOutboxFormatVersion?: number | null;
 }
 
 /** What became of a write that waits for a node that may decide it. */

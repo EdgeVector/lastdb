@@ -291,9 +291,8 @@ impl Client {
         }
         let mut headers: Vec<(&str, String)> = vec![("X-LastDB-Client", self.client_name.clone())];
         let app_header = self.app.as_deref().or_else(|| {
-            let is_owner_socket =
-                self.socket.file_name().and_then(|n| n.to_str()) == Some("folddb.sock");
-            (!is_owner_socket && !self.client_name.is_empty()).then_some(self.client_name.as_str())
+            (is_app_socket_path(&self.socket) && !self.client_name.is_empty())
+                .then_some(self.client_name.as_str())
         });
         if let Some(app) = app_header {
             headers.push(("X-LastDB-App", app.to_owned()));
@@ -311,6 +310,23 @@ impl Client {
         }
         Err(refusal(&reply))
     }
+}
+
+/// True for the shared app socket (`apps.sock`) or a database-bound app socket
+/// (`.../lastdb-app-<id>/<N>`), matching `@lastdb/app-sdk`.
+fn is_app_socket_path(socket: &Path) -> bool {
+    let Some(name) = socket.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+    if name == "apps.sock" {
+        return true;
+    }
+    let parent_is_bound = socket
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|dir| dir.starts_with("lastdb-app-"));
+    parent_is_bound && !name.is_empty() && name.as_bytes().iter().all(u8::is_ascii_digit)
 }
 
 fn json(reply: &Response) -> Result<Value> {

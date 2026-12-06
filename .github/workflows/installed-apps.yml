@@ -82,10 +82,6 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install
-          # The release build links Homebrew openssl@3 on macOS; this debug build uses the same.
-          brew list --versions openssl@3 > /dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
-          OPENSSL_DIR="$(brew --prefix openssl@3)"
-          export OPENSSL_DIR
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: Install every listed app on this build and exercise it
         env:
@@ -139,10 +135,6 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install
-          # The release build links Homebrew openssl@3 on macOS; this debug build uses the same.
-          brew list --versions openssl@3 > /dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
-          OPENSSL_DIR="$(brew --prefix openssl@3)"
-          export OPENSSL_DIR
           build() {
             FOLDDB_BUILD_VERSION_OVERRIDE="$1" cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
             mkdir -p "$RUNNER_TEMP/pairs/$2"

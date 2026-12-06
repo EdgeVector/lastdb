@@ -14,16 +14,11 @@ import time
 
 from nightly_package import TARGETS, digest, document, validate_bundle
 from nightly_gates import wait_gates
-from nightly_plan import ACTIONS_APP_ID, MetadataError, _capture
+from nightly_plan import MetadataError, _capture
 from stable_plan import APPS, TAP, TARGET, api, load
-from stable_plan_apps import HOMEBREW_POLL_SECONDS, retry_rate_limits_for
-TAP_REQUIRED_GATES = {
-    "ci-required": "ci-required.yml",
-    "generated-evidence": "generated-evidence.yml",
-}
-FAILED_CHECK_CONCLUSIONS = frozenset(
-    {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
-)
+from stable_plan_apps import (HOMEBREW_POLL_SECONDS, _failed_tap_gates, _is_transient_api_error,
+                              rate_limit_deadline, retry_rate_limits_for,
+                              run_with_rate_limit_retries, tap_release_for_tag, upload_tap_asset)
 
 # The formulas are written whole from these templates, so the tap never keeps a
 # service block, a service wrapper or an OpenSSL dependency (design
@@ -201,10 +196,8 @@ def merged_promotion(plan, mac_hash):
 
 def release(plan, folder, hashes, proof):
     marker = f'<!-- lastdb-stable:v1 source={plan["source"]} version={plan["version"]} -->'
-    rows = api(f"repos/{TAP}/releases?per_page=100")
-    matches = [row for row in rows if row["tag_name"] == plan["tag"]]
-    if matches:
-        result = matches[0]
+    result = tap_release_for_tag(plan["tag"])
+    if result is not None:
         if marker not in result.get("body", ""):
             raise ValueError("The release tag belongs to another publisher or source")
     else:
@@ -213,17 +206,24 @@ def release(plan, folder, hashes, proof):
             "prerelease": True, "body": marker + "\n\nThe shipped Apple silicon bundle passed the release smoke test in CI.\n\n"
             + f'Home format {proof["home_format"]}, API {proof["api_version"]}. Older homes require an explicit conversion; this release does not convert or upgrade a primary.\n\n'
             + plan["run_url"]})
-    # Existing assets are immutable, including on retry. Never --clobber.
-    existing = {row["name"]: row for row in result["assets"]}
-    if set(existing) - set(hashes):
+    # Existing uploaded assets are immutable, including on retry. Never --clobber.
+    assets = result.get("assets", [])
+    if {row["name"] for row in assets} - set(hashes):
         raise ValueError("The release contains unexpected assets")
+    existing = {}
+    for row in assets:
+        if row.get("state") == "starter":
+            api(f'repos/{TAP}/releases/assets/{row["id"]}', "DELETE")
+        else:
+            existing[row["name"]] = row
     for name, checksum in hashes.items():
         row = existing.get(name)
         if row:
-            if row.get("digest") != "sha256:" + checksum or row.get("size") != (folder / name).stat().st_size:
+            if (row.get("state") != "uploaded" or row.get("digest") != "sha256:" + checksum
+                    or row.get("size") != (folder / name).stat().st_size):
                 raise ValueError("An existing release asset differs from the smoke-tested bytes")
         else:
-            _capture(["gh", "release", "upload", plan["tag"], str(folder / name), "--repo", TAP], timeout=300)
+            upload_tap_asset(result["id"], plan["tag"], folder / name, checksum)
     # A prerelease exposes the exact assets for Homebrew's normal PR checks.
     # It becomes stable only after that PR has actually merged.
     if result["draft"]:
@@ -231,67 +231,7 @@ def release(plan, folder, hashes, proof):
     return result
 
 
-def _is_transient_api_error(error):
-    if isinstance(error, MetadataError):
-        return error.http_status is None or error.http_status == 429 or 500 <= error.http_status <= 599
-    return isinstance(error, RuntimeError) and "exceeded its timeout" in str(error)
-
-
-def _failed_tap_gates(head_sha):
-    """Return descriptions of required Homebrew PR gates that finished without passing."""
-    # Query check-runs before actions/runs so an active or just-succeeded rerun observed in
-    # actions/runs always supersedes an older failed check run from the previous attempt.
-    check_rows = api(f"repos/{TAP}/commits/{head_sha}/check-runs?filter=latest&per_page=100").get("check_runs", [])
-    latest_checks = {}
-    for check in check_rows:
-        if check.get("app", {}).get("id") != ACTIONS_APP_ID:
-            continue
-        name = check.get("name")
-        if name and (name not in latest_checks or check["id"] > latest_checks[name]["id"]):
-            latest_checks[name] = check
-    runs = api(f"repos/{TAP}/actions/runs?head_sha={head_sha}&per_page=100").get("workflow_runs", [])
-    latest_runs = {}
-    for run in runs:
-        if run.get("head_sha") != head_sha or run.get("event") == "schedule":
-            continue
-        path = str(run.get("path", ""))
-        if not path.startswith(".github/workflows/"):
-            continue
-        wf_file = path.rsplit("/", 1)[-1]
-        if wf_file not in latest_runs or run["id"] > latest_runs[wf_file]["id"]:
-            latest_runs[wf_file] = run
-    ok_or_active_runs = {
-        str(run["id"]) for run in latest_runs.values()
-        if run.get("status") != "completed" or run.get("conclusion") == "success"
-    }
-    failed_gates = []
-    for gate, wf_file in TAP_REQUIRED_GATES.items():
-        check, run = latest_checks.get(gate), latest_runs.get(wf_file)
-        if check and check.get("status") == "completed" and check.get("conclusion") == "success":
-            continue
-        if run is not None and (run.get("status") != "completed" or run.get("conclusion") == "success"):
-            continue
-        if check and check.get("status") != "completed":
-            continue
-        if check and check.get("status") == "completed" and check.get("conclusion") != "success":
-            failed_gates.append(f'{gate} ({check.get("conclusion")}: {check.get("html_url")})')
-        elif run is not None and run.get("status") == "completed" and run.get("conclusion") != "success":
-            failed_gates.append(f'{gate} workflow {wf_file} ({run.get("conclusion")}: {run.get("html_url")})')
-    if not failed_gates:
-        return []
-    for name, check in sorted(latest_checks.items()):
-        if name in TAP_REQUIRED_GATES:
-            continue
-        if check.get("status") != "completed" or check.get("conclusion") not in FAILED_CHECK_CONCLUSIONS:
-            continue
-        url = str(check.get("html_url", ""))
-        if any(f"/actions/runs/{run_id}/" in url for run_id in ok_or_active_runs):
-            continue
-        failed_gates.append(f'{name} ({check["conclusion"]}: {url})')
-    return failed_gates
-
-
-def tap_pr(plan, commit):
+def tap_pr(plan, commit, deadline=None):
     branch = "stable/" + plan["version"]
     matches = api(f"repos/{TAP}/pulls?state=all&head=EdgeVector:{branch}&per_page=100")
     if matches:
@@ -324,9 +264,15 @@ def tap_pr(plan, commit):
             or "Source: " + plan["source"] not in pr.get("body", "")
             or "Validation: " + plan["run_url"] not in pr.get("body", "")):
         raise ValueError("The pending Homebrew PR differs from this smoke-tested promotion")
-    _capture(["gh", "pr", "merge", str(pr["number"]), "--repo", TAP, "--auto", "--squash",
-              "--match-head-commit", head_sha], timeout=60)
-    deadline = time.monotonic() + HOMEBREW_POLL_SECONDS
+    run_with_rate_limit_retries(
+        lambda: _capture(["gh", "pr", "merge", str(pr["number"]), "--repo", TAP, "--auto", "--squash",
+                          "--match-head-commit", head_sha], timeout=60),
+        "GitHub PR merge",
+    )
+    if deadline is None:
+        deadline = rate_limit_deadline()
+    if deadline is None:
+        deadline = time.monotonic() + HOMEBREW_POLL_SECONDS
     while time.monotonic() < deadline:
         try:
             current = api(f'repos/{TAP}/pulls/{pr["number"]}')
@@ -338,15 +284,15 @@ def tap_pr(plan, commit):
                 raise RuntimeError(f'The stable formula PR head changed unexpectedly: {current["html_url"]}')
             failed = _failed_tap_gates(head_sha)
         except (MetadataError, RuntimeError) as error:
-            if not _is_transient_api_error(error):
+            if not _is_transient_api_error(error, deadline):
                 raise
             print(f"Transient GitHub API error polling Homebrew PR, will retry: {error}", flush=True)
-            time.sleep(30)
+            time.sleep(min(30, max(0.0, deadline - time.monotonic())))
             continue
         if failed:
             raise RuntimeError(f'Homebrew PR gates failed for {current["html_url"]}: ' + "; ".join(failed))
         print("Waiting for normal Homebrew PR gates: " + current["html_url"], flush=True)
-        time.sleep(30)
+        time.sleep(min(30, max(0.0, deadline - time.monotonic())))
     raise RuntimeError("Homebrew PR gates are still pending; stable promotion remains incomplete")
 
 
@@ -359,7 +305,7 @@ def main():
     plan = load(args.plan)
     if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         raise ValueError("Untrusted release invocation")
-    retry_rate_limits_for(HOMEBREW_POLL_SECONDS)
+    publish_deadline = retry_rate_limits_for(HOMEBREW_POLL_SECONDS)
     proof = smoke(args.proof, plan)
     expected = {f"lastdb-{target}{suffix}" for target in TARGETS
                 for suffix in (".tar.gz", ".manifest.json", ".proof.json")}
@@ -373,7 +319,7 @@ def main():
                 or native["proof"]["current_outbox_format_version"] != proof["outbox_format_version"]):
             raise ValueError("The native packages report different interfaces")
     provenance(args.bundles, args.proof, plan)
-    wait_gates(plan, wait_seconds=0)
+    run_with_rate_limit_retries(lambda: wait_gates(plan, wait_seconds=0), "GitHub release gates")
     tap_token = os.environ.get("HOMEBREW_TAP_TOKEN", "").strip()
     if tap_token:
         os.environ["GH_TOKEN"] = tap_token
@@ -386,7 +332,7 @@ def main():
     pr = merged_promotion(plan, mac_hash)
     commit = None if pr else formula_tree(plan, mac_hash)
     result = release(plan, args.bundles, hashes, proof)
-    pr = pr or tap_pr(plan, commit)
+    pr = pr or tap_pr(plan, commit, deadline=publish_deadline)
     verified = merged_promotion(plan, mac_hash)
     if verified is None or verified["number"] != pr["number"]:
         raise ValueError("The merged Homebrew promotion could not be verified")

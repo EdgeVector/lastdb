@@ -15,7 +15,7 @@ import tempfile
 import time
 import urllib.parse
 
-from gh_include import _http_envelope, _status_line, _uint
+from gh_include import _http_envelope, _http_envelope_with_status, _retry_after_seconds, _uint
 
 
 REPOSITORY = "EdgeVector/lastdb"
@@ -38,10 +38,12 @@ class MetadataError(RuntimeError):
     The message is the `message` field of the API's JSON error body (for example "Resource not
     accessible by integration"), bounded and limited to printable text. Child stderr is never shown.
     `reset_at` is the `X-RateLimit-Reset` epoch when that header was present. `retry_after` is an
-    integer `Retry-After` delay in seconds when that header was present.
+    integer `Retry-After` delay in seconds (from delta-seconds or HTTP-date) when present.
+    `ratelimit_remaining` is the `X-RateLimit-Remaining` count when present.
     """
 
-    def __init__(self, exit_code, http_status=None, message=None, reset_at=None, retry_after=None):
+    def __init__(self, exit_code, http_status=None, message=None, reset_at=None, retry_after=None,
+                 ratelimit_remaining=None):
         if type(exit_code) is not int:
             raise ValueError("The metadata exit code is invalid")
         if http_status is not None and (type(http_status) is not int or not 100 <= http_status <= 599):
@@ -50,10 +52,13 @@ class MetadataError(RuntimeError):
             raise ValueError("The metadata rate-limit reset is invalid")
         if retry_after is not None and (type(retry_after) is not int or retry_after < 0):
             raise ValueError("The metadata rate-limit delay is invalid")
+        if ratelimit_remaining is not None and (type(ratelimit_remaining) is not int or ratelimit_remaining < 0):
+            raise ValueError("The metadata rate-limit remaining count is invalid")
         self.http_status = http_status
         self.message = message
         self.reset_at = reset_at
         self.retry_after = retry_after
+        self.ratelimit_remaining = ratelimit_remaining
         suffix = f" (HTTP {http_status})" if http_status is not None else ""
         detail = f": {message}" if message else ""
         super().__init__(f"A nightly metadata command failed with exit code {exit_code}{suffix}{detail}")
@@ -76,12 +81,13 @@ def _api_message(raw):
 
 def _metadata_error(out, err, code):
     statuses = re.findall(rb"\bHTTP ([1-5][0-9]{2})\b", err)
-    headers, body = _http_envelope(out)
-    http_status = int(statuses[-1]) if statuses else _status_line(out)
+    envelope_status, headers, body = _http_envelope_with_status(out)
+    http_status = int(statuses[-1]) if statuses else envelope_status
     reason = _api_message(body) or _api_message(err)
     fields = headers or {}
     return MetadataError(code, http_status, reason, _uint(fields.get("x-ratelimit-reset")),
-                         _uint(fields.get("retry-after")))
+                         _retry_after_seconds(fields.get("retry-after")),
+                         _uint(fields.get("x-ratelimit-remaining")))
 
 
 def _capture(command, body=b"", timeout=45):
@@ -138,13 +144,15 @@ def gh_json(endpoint, method="GET", payload=None):
     body = b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode()
     if len(body) > MAX_ERROR_BYTES:
         raise ValueError("The nightly API payload exceeds its bound")
-    command = ["gh", "api", "--hostname", "github.com", "--method", method,
+    command = ["gh", "api", "--include", "--hostname", "github.com", "--method", method,
                "--header", "Accept: application/vnd.github+json",
                "--header", "X-GitHub-Api-Version: 2022-11-28", endpoint]
     if payload is not None:
         command += ["--input", "-"]
     output = _capture(command, body)
-    return json.loads(output) if output.strip() else None
+    headers, payload_bytes = _http_envelope(output.encode("utf-8"))
+    text = output if headers is None else payload_bytes.decode("utf-8")
+    return json.loads(text) if text.strip() else None
 
 
 def _git(*arguments):

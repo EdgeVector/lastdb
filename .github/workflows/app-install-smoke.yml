@@ -60,9 +60,6 @@ jobs:
         with:
           key: app-smoke-macos-aarch64
 
-      - name: Pin supported OpenSSL for the native programs
-        run: echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
-
       - name: Build LastDB Mini binaries
         run: |
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
@@ -692,6 +689,7 @@ jobs:
     if: ${{ always() }}
     needs: [app-install-smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Report smoke test results
         run: |

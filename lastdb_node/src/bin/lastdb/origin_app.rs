@@ -5,11 +5,10 @@
 //! automatically unless overridden with `--origin-app` or `--no-origin-app`.
 
 use crate::app_registry_index::managed::ManagedReceipt;
-use serde::{Deserialize, Serialize};
+use disk_format::dto_home::OriginAppFile;
+use disk_format::layout::ORIGIN_APP_FILE;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-const ORIGIN_APP_FILE: &str = "origin-app.json";
 
 /// Reserved first-party apps excluded from claiming third-party Origin App slots.
 const RESERVED_FIRST_PARTY_APPS: &[&str] = &[
@@ -23,12 +22,6 @@ const RESERVED_FIRST_PARTY_APPS: &[&str] = &[
     "search",
     "situations",
 ];
-
-#[derive(Debug, Serialize, Deserialize)]
-struct RecordedOriginApp {
-    app_id: String,
-    recorded_at: u64,
-}
 
 fn origin_path(home: &Path) -> PathBuf {
     home.join(ORIGIN_APP_FILE)
@@ -86,7 +79,7 @@ pub(crate) fn record_first_installed(
     let recorded_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let payload = RecordedOriginApp {
+    let payload = OriginAppFile {
         app_id,
         recorded_at,
     };
@@ -101,7 +94,7 @@ pub(crate) fn record_first_installed(
 #[must_use]
 pub(crate) fn load_recorded(home: &Path) -> Option<String> {
     let bytes = std::fs::read(origin_path(home)).ok()?;
-    let parsed: RecordedOriginApp = serde_json::from_slice(&bytes).ok()?;
+    let parsed: OriginAppFile = serde_json::from_slice(&bytes).ok()?;
     let id = parsed.app_id.trim().to_ascii_lowercase();
     if !is_eligible_app_id(&id) {
         return None;

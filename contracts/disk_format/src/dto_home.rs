@@ -231,3 +231,11 @@ pub struct NativeBackupRegistrationFile {
     pub device_id: String,
     pub registration_attempted: bool,
 }
+
+/// Write-once Origin App attribution record at `<home>/origin-app.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct OriginAppFile {
+    pub app_id: String,
+    pub recorded_at: u64,
+}

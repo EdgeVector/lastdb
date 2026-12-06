@@ -10,7 +10,7 @@ import time
 from urllib.error import HTTPError
 
 from gh_include import _http_envelope
-from nightly_plan import MetadataError, _capture
+from nightly_plan import ACTIONS_APP_ID, MetadataError, _capture
 
 TAP = "EdgeVector/homebrew-lastdb"
 APPS = ("brain", "lastsecrets")
@@ -99,33 +99,64 @@ def retry_rate_limits_for(seconds):
 
     Only the stable publish job opts in. Its Homebrew poll already stops at 95 minutes,
     inside the job's 105 minute timeout. Every other caller still fails on the first limit.
+    Returns the shared monotonic deadline.
     """
     global _RATE_LIMIT_DEADLINE
     if type(seconds) is not int or seconds < 0:
         raise ValueError("The rate-limit retry bound is invalid")
     _RATE_LIMIT_DEADLINE = time.monotonic() + seconds
+    return _RATE_LIMIT_DEADLINE
+
+
+def rate_limit_deadline():
+    """Return the active monotonic rate-limit retry deadline, or None."""
+    return _RATE_LIMIT_DEADLINE
+
+
+def _is_rate_limit_error(error):
+    if not isinstance(error, MetadataError):
+        return False
+    if error.http_status == 429:
+        return True
+    if error.http_status != 403:
+        return False
+    if error.ratelimit_remaining == 0 or error.retry_after is not None:
+        return True
+    lower = (error.message or "").lower()
+    return "rate limit" in lower or "abuse detection" in lower
 
 
 def _rate_limit_wait(error, attempt):
     """Seconds to sleep, or None when this failure must propagate."""
-    if (_RATE_LIMIT_DEADLINE is None or not isinstance(error, MetadataError)
-            or error.http_status not in (403, 429) or not error.message
-            or "rate limit" not in error.message.lower()):
+    if _RATE_LIMIT_DEADLINE is None or not _is_rate_limit_error(error):
         return None
-    # A secondary limit carries Retry-After. The primary window's X-RateLimit-Reset is
-    # also present and can be most of an hour, so it is the wrong wait for that case.
-    if error.retry_after is not None and "secondary" in error.message.lower():
-        wait = float(error.retry_after)
+    backoff = float(_BACKOFF_SECONDS[min(attempt, len(_BACKOFF_SECONDS) - 1)])
+    # Always prefer Retry-After over X-RateLimit-Reset whenever present.
+    if error.retry_after is not None:
+        wait = float(error.retry_after) if error.retry_after > 0 else backoff
     elif error.reset_at is not None:
-        wait = error.reset_at - time.time() + 1
-    elif error.retry_after is not None:
-        wait = float(error.retry_after)
+        wait = max(backoff, error.reset_at - time.time() + 1)
     else:
-        wait = float(_BACKOFF_SECONDS[min(attempt, len(_BACKOFF_SECONDS) - 1)])
+        wait = backoff
     wait = max(1.0, wait)
     if time.monotonic() + wait > _RATE_LIMIT_DEADLINE:
         return None
     return wait
+
+
+def run_with_rate_limit_retries(action, label="GitHub API"):
+    """Run `action`, retrying GitHub rate limits inside the shared monotonic deadline."""
+    attempt = 0
+    while True:
+        try:
+            return action()
+        except MetadataError as error:
+            wait = _rate_limit_wait(error, attempt)
+            if wait is None:
+                raise
+            print(f"{label} rate limit (HTTP {error.http_status}); waiting {wait:.0f}s", flush=True)
+            time.sleep(wait)
+            attempt += 1
 
 
 def _response_json(text):
@@ -138,25 +169,58 @@ def api(path, method="GET", payload=None):
     if not path.startswith(("repos/EdgeVector/lastdb/", "repos/" + TAP + "/",
                             *(f"repos/EdgeVector/{app}/" for app in APPS))):
         raise ValueError("Release request outside the fixed repositories")
-    # `--include` retains X-RateLimit-Reset and Retry-After on the limited response.
+    # `--include` retains X-RateLimit-Reset, X-RateLimit-Remaining and Retry-After on limited replies.
     cmd = ["gh", "api", "--include", "--method", method, path]
     body = b""
     if payload is not None:
         cmd += ["--input", "-"]
         body = json.dumps(payload).encode()
-    attempt = 0
-    while True:
-        try:
-            text = _capture(cmd, body)
-        except MetadataError as error:
-            wait = _rate_limit_wait(error, attempt)
-            if wait is None:
-                raise
-            print(f"GitHub API rate limit (HTTP {error.http_status}); waiting {wait:.0f}s", flush=True)
-            time.sleep(wait)
-            attempt += 1
-            continue
-        return _response_json(text)
+    return _response_json(run_with_rate_limit_retries(lambda: _capture(cmd, body)))
+
+
+def tap_release_for_tag(tag):
+    """Look up a tap release by tag first, then paginate releases for drafts."""
+    try:
+        return api(f"repos/{TAP}/releases/tags/{tag}")
+    except MetadataError as error:
+        if error.http_status != 404:
+            raise
+    matches = []
+    for page in range(1, 11):
+        rows = api(f"repos/{TAP}/releases?per_page=100&page={page}")
+        if not isinstance(rows, list) or len(rows) > 100 or any(not isinstance(row, dict) for row in rows):
+            raise ValueError("The tap release lookup exceeds its page bound")
+        matches.extend(row for row in rows if row.get("tag_name") == tag)
+        if len(matches) > 1:
+            raise ValueError("The stable release tag has more than one release")
+        if len(rows) < 100:
+            return matches[0] if matches else None
+    raise ValueError("The tap release lookup exceeds its history bound")
+
+
+def upload_tap_asset(release_id, tag, path, checksum):
+    """Upload one release asset with rate-limit retries and partial starter-asset cleanup."""
+    size = path.stat().st_size
+    first_try = True
+
+    def attempt():
+        nonlocal first_try
+        if not first_try:
+            current = api(f"repos/{TAP}/releases/{release_id}")
+            for row in current.get("assets", []):
+                if row.get("name") != path.name:
+                    continue
+                if row.get("state") == "starter":
+                    api(f'repos/{TAP}/releases/assets/{row["id"]}', "DELETE")
+                elif (row.get("state") == "uploaded" and row.get("digest") == "sha256:" + checksum
+                        and row.get("size") == size):
+                    return
+                else:
+                    raise ValueError("An existing release asset differs from the smoke-tested bytes")
+        first_try = False
+        _capture(["gh", "release", "upload", tag, str(path), "--repo", TAP], timeout=300)
+
+    run_with_rate_limit_retries(attempt, f"GitHub release upload ({path.name})")
 
 
 def app_sources():
@@ -183,6 +247,80 @@ def app_sources():
                 sha = None
         result[app] = sha or api(f"repos/EdgeVector/{app}/commits/main")["sha"]
     return result
+
+
+TAP_REQUIRED_GATES = {
+    "ci-required": "ci-required.yml",
+    "generated-evidence": "generated-evidence.yml",
+}
+FAILED_CHECK_CONCLUSIONS = frozenset(
+    {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
+)
+
+
+def _is_transient_api_error(error, deadline=None):
+    limit = deadline if deadline is not None else rate_limit_deadline()
+    if limit is not None and time.monotonic() >= limit:
+        return False
+    if isinstance(error, MetadataError):
+        if error.http_status == 429:
+            return limit is None
+        return error.http_status is None or 500 <= error.http_status <= 599
+    return isinstance(error, RuntimeError) and "exceeded its timeout" in str(error)
+
+
+def _failed_tap_gates(head_sha):
+    """Return descriptions of required Homebrew PR gates that finished without passing."""
+    # Query check-runs before actions/runs so an active or just-succeeded rerun observed in
+    # actions/runs always supersedes an older failed check run from the previous attempt.
+    check_rows = api(f"repos/{TAP}/commits/{head_sha}/check-runs?filter=latest&per_page=100").get("check_runs", [])
+    latest_checks = {}
+    for check in check_rows:
+        if check.get("app", {}).get("id") != ACTIONS_APP_ID:
+            continue
+        name = check.get("name")
+        if name and (name not in latest_checks or check["id"] > latest_checks[name]["id"]):
+            latest_checks[name] = check
+    runs = api(f"repos/{TAP}/actions/runs?head_sha={head_sha}&per_page=100").get("workflow_runs", [])
+    latest_runs = {}
+    for run in runs:
+        if run.get("head_sha") != head_sha or run.get("event") == "schedule":
+            continue
+        path = str(run.get("path", ""))
+        if not path.startswith(".github/workflows/"):
+            continue
+        wf_file = path.rsplit("/", 1)[-1]
+        if wf_file not in latest_runs or run["id"] > latest_runs[wf_file]["id"]:
+            latest_runs[wf_file] = run
+    ok_or_active_runs = {
+        str(run["id"]) for run in latest_runs.values()
+        if run.get("status") != "completed" or run.get("conclusion") == "success"
+    }
+    failed_gates = []
+    for gate, wf_file in TAP_REQUIRED_GATES.items():
+        check, run = latest_checks.get(gate), latest_runs.get(wf_file)
+        if check and check.get("status") == "completed" and check.get("conclusion") == "success":
+            continue
+        if run is not None and (run.get("status") != "completed" or run.get("conclusion") == "success"):
+            continue
+        if check and check.get("status") != "completed":
+            continue
+        if check and check.get("status") == "completed" and check.get("conclusion") != "success":
+            failed_gates.append(f'{gate} ({check.get("conclusion")}: {check.get("html_url")})')
+        elif run is not None and run.get("status") == "completed" and run.get("conclusion") != "success":
+            failed_gates.append(f'{gate} workflow {wf_file} ({run.get("conclusion")}: {run.get("html_url")})')
+    if not failed_gates:
+        return []
+    for name, check in sorted(latest_checks.items()):
+        if name in TAP_REQUIRED_GATES:
+            continue
+        if check.get("status") != "completed" or check.get("conclusion") not in FAILED_CHECK_CONCLUSIONS:
+            continue
+        url = str(check.get("html_url", ""))
+        if any(f"/actions/runs/{run_id}/" in url for run_id in ok_or_active_runs):
+            continue
+        failed_gates.append(f'{name} ({check["conclusion"]}: {url})')
+    return failed_gates
 
 
 def installed_app_sources(current):

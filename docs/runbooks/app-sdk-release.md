@@ -41,6 +41,15 @@ The workflow cannot create accounts, scopes or tokens. Someone with the owner's 
 4. For a manual run, select **SDK release** in Actions and run on `main`. Select `publish` for npm, `publish_rust` for crates.io, or neither for a dry run. Select just the missing registry when one publish has already succeeded.
 5. Verify `npm view @lastdb/app-sdk@<version> version` and `cargo info --registry crates-io lastdb_app_client@<version>`. Check the npm package page for provenance.
 
+### Phase 2: post-publish pins (after both registries serve `<version>`)
+
+Only after step 5 confirms `<version>` is live on both npm and crates.io, open a follow-up PR to advance the starter pins and release compatibility floor:
+
+1. Update `STARTER_SDK_VERSION` in `scripts/dev/scaffold.py` and `SDK_VERSION` in `lastdb_node/src/bin/lastdb/app_cmds/advisor/new_app.rs` to `<version>` (`scripts/lints/sdk_interface.py` requires them to match and stay `<=` the workspace SDK version).
+2. Update `PREVIOUS_SDK` in `scripts/release/stable_plan.py` to the prior published SDK version when retiring an older compatibility floor.
+3. Update the pinned install examples in `docs/runbooks/app-sdk-release.md`, `lastdb_app_sdk/README.md`, `lastdb_app_client/src/lib.rs`, and `docs/develop-app.md`.
+4. Verify `ci-required`, `SDK release`, and `Stable Homebrew release` (`sdk-compatibility`) pass before merging.
+
 Changes to either SDK run the packaging checks on pull requests.
 
 ## Pin and update the SDK in an app
