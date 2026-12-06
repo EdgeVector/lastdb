@@ -93,13 +93,14 @@ impl Metadata {
     }
 
     /// Delete a page of `signed-replay-fields:schema:<space>:<digest>` entries whose
-    /// record winner stamp is absent or at or below `floor`, preserving writes strictly
-    /// above `floor` when reconciling a raised `drop-winner` floor.
+    /// record winner stamp is absent or at or below `floor`, or whose deferred fields
+    /// are incompatible with `target`, preserving valid writes strictly above `floor`.
     pub(crate) async fn clear_saved_replay_at_floor(
         &self,
         schema_name: &str,
         index_keys: Vec<Vec<u8>>,
         floor: &ReplayStamp,
+        target: Option<&crate::schema::types::Schema>,
     ) -> Res {
         if index_keys.is_empty() {
             return Ok(());
@@ -135,14 +136,35 @@ impl Metadata {
             let winner = winner_val
                 .map(|bytes| serde_json::from_slice::<ReplayStamp>(&bytes).map_err(read_err))
                 .transpose()?;
-            if winner.as_ref().is_some_and(|w| w > floor) {
+            let below_floor = winner.as_ref().is_none_or(|w| w <= floor);
+            let incompatible = !below_floor
+                && target
+                    .is_some_and(|schema| saved_val_incompatible(saved_val.as_deref(), schema));
+            if !below_floor && !incompatible {
                 continue;
             }
             ops.push(KvMutation::trim(index_key, 0));
             if let Some(bytes) = saved_val {
                 ops.push(KvMutation::trim(saved_key, bytes.len() as u64));
             }
-            ops.push(KvMutation::delete(format!("{CREATED_CTX}record:{digest}")));
+            if incompatible {
+                for slot in [
+                    WINNER_SLOT,
+                    super::FILE_SLOT,
+                    super::INLINE_SLOT,
+                    super::DELETE_SLOT,
+                    CREATED_CTX,
+                ] {
+                    let hides = if matches!(slot, WINNER_SLOT | CREATED_CTX) {
+                        STAMP_HIDES_BYTES
+                    } else {
+                        0
+                    };
+                    ops.push(KvMutation::trim(format!("{slot}record:{digest}"), hides));
+                }
+            } else {
+                ops.push(KvMutation::delete(format!("{CREATED_CTX}record:{digest}")));
+            }
         }
         if ops.is_empty() {
             return Ok(());
@@ -204,4 +226,17 @@ impl Metadata {
         }
         meta.store.batch_mutate(ops).await.map_err(read_err)
     }
+}
+
+fn saved_val_incompatible(bytes: Option<&[u8]>, schema: &crate::schema::types::Schema) -> bool {
+    let Some(bytes) = bytes else {
+        return false;
+    };
+    let Ok(saved) = serde_json::from_slice::<SavedReplayFields>(bytes) else {
+        return true;
+    };
+    saved.fields.iter().any(|(field, value)| {
+        !schema.fields.iter().flatten().any(|f| f == field)
+            || schema.get_field_type(field).validate(value).is_err()
+    })
 }

@@ -194,14 +194,21 @@ pub(super) async fn start(
     let home = &host.home;
     let id = target.database_id.clone();
     let ctx = Ctx { host, target };
-    // A mark that says `replacing` while the installed files still wait beside the store: the
-    // move did not begin, so the store is the old one. It is the truth, and the catch-up
-    // starts again from it.
+    // A mark that says `replacing` while the installed snapshot marker still waits beside
+    // the store: the move did not begin, so the store is the old one. It is the truth, and
+    // the catch-up starts again from it.
     let found = match read_mark(home, &id)? {
-        Some(Mark::Replacing { .. }) if place.staging().exists() => Some(Mark::Behind {
-            cause: None,
-            at_ms: now_ms(),
-        }),
+        Some(Mark::Replacing { .. })
+            if place
+                .staging()
+                .join(fold_db::storage::disk_pack::NODE_MARKER)
+                .exists() =>
+        {
+            Some(Mark::Behind {
+                cause: None,
+                at_ms: now_ms(),
+            })
+        }
         found => found,
     };
     // A mark that an earlier run of the node left is in `/api/status` from here on.

@@ -100,10 +100,12 @@ pub(crate) async fn write_path(
         let min_order = now.max(local_floor).max(birth_floor);
         let max_order =
             now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
-        let grant = book
+        if let Some(grant) = book
             .write_grant_for_bounded(author.identity().node_key, now, min_order, max_order)
-            .and_then(MemberWrite::from_grant);
-        return Ok(grant.map_or(WritePath::Neither, WritePath::MemberDirect));
+            .and_then(MemberWrite::from_grant)
+        {
+            return Ok(WritePath::MemberDirect(grant));
+        }
     }
     if author.admits(book.state(), now, Operation::Propose) {
         return Ok(WritePath::Propose);

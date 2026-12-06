@@ -64,7 +64,8 @@ use super::snapshot_state::{
     clear_unverified, load_last, record_published, unverified, Last, PublishedCut, Report, SNAPSHOT,
 };
 use super::snapshot_upload::{
-    check_unchanged, elapsed_ms, ensure_birth, upload_and_name, UnchangedCheck, TOO_LARGE,
+    check_unchanged, elapsed_ms, ensure_birth, upload_and_name, UnchangedCheck, UploadOpts,
+    TOO_LARGE,
 };
 use super::{list_streams, Ctx};
 use crate::host::cloud_sync::SnapshotState;
@@ -344,24 +345,19 @@ async fn publish_cut(
         upload_id: uuid::Uuid::new_v4().to_string(),
         files,
     };
-    let (entry, sha256, uploaded_files, uploaded_bytes) = match upload_and_name(
+    let (entry, sha256, uploaded_files, uploaded_bytes) = upload_and_name(
         ctx,
         client,
         &cut,
         &list,
         &through,
-        (first, cached_held.as_ref()),
+        UploadOpts {
+            first,
+            cached_held: cached_held.as_ref(),
+            existing_snap_seq,
+        },
     )
-    .await
-    {
-        Ok(done) => done,
-        Err((error, committed_any)) => {
-            if committed_any && existing_snap_seq > 0 {
-                reclaim::mark_due(ctx, &client.base, existing_snap_seq);
-            }
-            return Err(error);
-        }
-    };
+    .await?;
     drop(cut);
     let report = record_published(
         ctx,

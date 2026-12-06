@@ -30,6 +30,9 @@ fn post_accept(data_dir: Option<PathBuf>, body: &Value) -> Result<(), String> {
     let path = target.path("/api/databases/accept");
     let raw = post_json_with_timeout(&target.socket, path.as_ref(), body, Duration::from_secs(10))?;
     println!("{}", parse_json_response(&raw, "database registration")?);
+    eprintln!(
+        "Note: 'lastdb cloud restore' recovers only your default personal database from your recovery phrase; keep this share link or ask the owner to re-invite you if you ever restore a new home."
+    );
     Ok(())
 }
 
@@ -43,6 +46,9 @@ fn mint_link(data_dir: Option<PathBuf>, database: &str) -> Result<(), String> {
         handler_timeout(),
     )?;
     println!("{}", owner_json(&raw, "open read link")?);
+    eprintln!(
+        "Note: 'lastdb cloud restore' recovers the default personal database from your recovery phrase; record the database id ('--database <id>') to restore owned non-default databases, and recipients need a share link or re-invitation to rejoin after home loss."
+    );
     Ok(())
 }
 

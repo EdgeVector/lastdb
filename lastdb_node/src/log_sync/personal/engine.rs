@@ -97,11 +97,16 @@ pub(super) async fn turn_of(
         }
     }
     // An owner device decides the proposals it holds and renews the grants that are due, so
-    // the entries go up with this turn's send.
+    // the entries go up with this turn's send. Skip background spool writes while a
+    // prepare-stop hold is set so the drain sees a quiet spool.
     let moderated = if ctx.may(Operation::DepositSegment) && read.is_ok() {
-        crate::log_sync::incorporate::moderate(&ctx, &streams).await
+        if let Some(_admitted) = crate::prepare_stop::admit() {
+            crate::log_sync::incorporate::moderate(&ctx, &streams).await
+        } else {
+            Ok(crate::log_sync::incorporate::ModerateOutcome::default())
+        }
     } else {
-        Ok(None)
+        Ok(crate::log_sync::incorporate::ModerateOutcome::default())
     };
     let sent = send(&ctx, client, &streams).await;
     // A sweep that is due or asked for runs after the send step: the relay then drops every
@@ -114,20 +119,49 @@ pub(super) async fn turn_of(
     // A snapshot is frozen only after a clean turn: the spool is on the relay and the streams
     // are applied, so the cut holds exactly what the relay holds. Its upload then goes on in
     // the snapshot lane, and the next turns send and read as usual.
-    let snapped = if ctx.may(Operation::DepositSegment) && sent.is_ok() && read.is_ok() {
+    let snapped = if ctx.may(Operation::DepositSegment)
+        && sent.is_ok()
+        && read.is_ok()
+        && !crate::prepare_stop::holding()
+    {
         snapshot::run(&ctx, client, host).await
     } else {
         Ok(())
     };
     let applied = read?;
-    let renewal_at_ms = moderated?;
+    let moderated = moderated?;
     sent?;
     swept?;
     snapped?;
+    let (shared, has_active_submitters, has_pending_proposals) = share_activity(&ctx).await?;
     Ok(TurnOutcome {
         received: applied.entries > 0,
-        renewal_at_ms,
+        renewal_at_ms: moderated.renewal_at_ms,
+        inbox_due_at_ms: moderated.inbox_due_at_ms,
+        shared,
+        has_active_submitters,
+        has_pending_proposals,
     })
+}
+
+/// Classify whether this database is actively shared and needs faster polling:
+/// `(shared, has_active_submitters, has_pending_proposals)`.
+async fn share_activity(ctx: &Ctx<'_>) -> Result<(bool, bool, bool), String> {
+    if ctx.may(Operation::DepositSegment) {
+        let now_ms = crate::log_sync::chain_grant::now_ms();
+        let book = super::cited::grant_book(&ctx.store).await?;
+        let has_active_grants = book.grants().any(|grant| grant.body.until_ms > now_ms);
+        let has_active_submitters = book.grants().any(|grant| {
+            matches!(
+                grant.body.role,
+                mutation_log::Role::Submit | mutation_log::Role::Write
+            ) && grant.body.until_ms > now_ms
+        });
+        Ok((has_active_grants, has_active_submitters, false))
+    } else {
+        let pending = super::cited::has_undecided_mine(&ctx.store).await?;
+        Ok((true, false, pending))
+    }
 }
 
 /// The send step of a turn. A node that may send log segments sends its entries; any other

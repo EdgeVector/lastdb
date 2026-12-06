@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use tracing::Instrument;
 
-use crate::host::databases::{Database, READ_ACTIVITY_WINDOW};
+use crate::host::databases::Database;
 use crate::host::Host;
 
 use super::relay::RelayClient;
@@ -205,12 +205,16 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
         if crate::soft_restart::requested() {
             return;
         }
-        if retries.due(&waiting.id) {
-            match Box::pin(super::waiting::open_waiting(host, &waiting.id)).await {
-                super::Waited::Waits => retries.back_off_waiting(&waiting.id),
-                super::Waited::NeedsUpgrade => retries.hold(&waiting.id),
-                super::Waited::Open | super::Waited::Failed(_) => {}
-            }
+        if !retries.due(&waiting.id) {
+            continue;
+        }
+        let Some(_admitted) = crate::prepare_stop::admit() else {
+            continue;
+        };
+        match Box::pin(super::waiting::open_waiting(host, &waiting.id)).await {
+            super::Waited::Waits => retries.back_off_waiting(&waiting.id),
+            super::Waited::NeedsUpgrade => retries.hold(&waiting.id),
+            super::Waited::Open | super::Waited::Failed(_) => {}
         }
     }
     let mut databases = host.databases.all();
@@ -234,21 +238,22 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
         }
         match turn {
             Ok(outcome) => {
+                one.database.set_shared(outcome.shared);
                 // Keep reads arriving after this sample eligible to pull the deadline forward.
                 let checked_at = Instant::now();
-                let active_now =
-                    outcome.received || one.was_pending || one.database.read_active(checked_at);
-                let wait = if one.ready(host) {
-                    Some(Duration::ZERO)
-                } else if fast_proof {
-                    Some(RETRY_BASE)
-                } else {
-                    active_now.then_some(READ_ACTIVITY_WINDOW)
+                let plan = retry::PollPlan {
+                    checked_at,
+                    immediate: one.ready(host),
+                    fast_proof,
+                    had_activity: outcome.received || one.was_pending,
+                    read_active: one.database.read_active(checked_at),
+                    last_read: one.database.last_read(),
+                    shared: outcome.shared,
+                    has_active_submitters: outcome.has_active_submitters,
+                    has_pending_proposals: outcome.has_pending_proposals,
+                    due_after: next_due_after(outcome.renewal_at_ms, outcome.inbox_due_at_ms),
                 };
-                let renewal_after = outcome.renewal_at_ms.map(|due| {
-                    Duration::from_millis(due.saturating_sub(super::chain_grant::now_ms()))
-                });
-                retries.poll_after(id, checked_at, wait, renewal_after);
+                retries.poll_after(id, &plan);
                 host.cloud_sync.record_turn(id, None);
             }
             Err(err) => {
@@ -284,4 +289,14 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
     if let Some(revision) = client.announced_revision() {
         host.cloud_sync.record_relay_revision(revision);
     }
+}
+
+fn next_due_after(renewal_at_ms: Option<u64>, inbox_due_at_ms: Option<u64>) -> Option<Duration> {
+    let due = match (renewal_at_ms, inbox_due_at_ms) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }?;
+    Some(Duration::from_millis(
+        due.saturating_sub(super::chain_grant::now_ms()),
+    ))
 }

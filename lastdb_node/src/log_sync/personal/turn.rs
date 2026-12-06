@@ -51,6 +51,10 @@ async fn target_of(host: &Host, database: &Database) -> Result<Option<Arc<SyncDa
 pub(in crate::log_sync) struct TurnOutcome {
     pub(in crate::log_sync) received: bool,
     pub(in crate::log_sync) renewal_at_ms: Option<u64>,
+    pub(in crate::log_sync) inbox_due_at_ms: Option<u64>,
+    pub(in crate::log_sync) shared: bool,
+    pub(in crate::log_sync) has_active_submitters: bool,
+    pub(in crate::log_sync) has_pending_proposals: bool,
 }
 
 /// One sync turn of `database`: learn its birth when this node does not hold it, keep the
@@ -71,7 +75,10 @@ pub(in crate::log_sync) async fn turn(
         Ok(None) => {
             host.cloud_sync
                 .record_download(&database.id, None, None, false);
-            return Ok(TurnOutcome::default());
+            return Ok(TurnOutcome {
+                shared: database.is_shared(),
+                ..TurnOutcome::default()
+            });
         }
         Err(error) => {
             let shown = Some(normalize_error(&error));
@@ -91,6 +98,7 @@ pub(in crate::log_sync) async fn turn(
     if !catch_up::in_turn(&ctx, client).await? {
         return Ok(TurnOutcome {
             received: true,
+            shared: database.is_shared() || !target.may(mutation_log::Operation::DepositSegment),
             ..TurnOutcome::default()
         });
     }

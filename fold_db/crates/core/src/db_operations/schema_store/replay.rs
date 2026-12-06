@@ -33,6 +33,31 @@ pub(crate) fn is_compatible_schema_update(
     Ok(true)
 }
 
+/// True when `existing` and `next` share the same physical storage layout
+/// (`schema_type`, `file_required`, primary `record_keys`, and overlapping
+/// alternate-key range profiles), so incompatible replacement can reconcile
+/// records in place rather than dropping the entire schema.
+pub(crate) fn is_storage_layout_compatible(
+    existing: &Schema,
+    next: &Schema,
+) -> Result<bool, SchemaError> {
+    if existing.schema_type != next.schema_type
+        || existing.file_required != next.file_required
+        || existing.check_record_keys_update(next).is_err()
+    {
+        return Ok(false);
+    }
+    let prev: std::collections::HashMap<_, _> = super::schema_field_key_profiles(existing)?
+        .into_iter()
+        .collect();
+    for (key, profile) in super::schema_field_key_profiles(next)? {
+        if prev.get(&key).is_some_and(|stored| stored != &profile) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 impl SchemaStore {
     pub(crate) async fn block_for_drop(
         &self,

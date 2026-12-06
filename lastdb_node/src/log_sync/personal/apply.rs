@@ -165,7 +165,7 @@ async fn records_at_head_inner(
         .write_replay_batch_at_head(stream, first_seq, next, async {
             for record in records {
                 let by_member = record.stamp.writer_key != ctx.publisher_hex;
-                apply_record(ctx, &record.stamp, record.mutation, &[], by_member).await?;
+                apply_record(ctx, &record.stamp, record.mutation, &[], (by_member, false)).await?;
             }
             Ok(())
         })
@@ -174,32 +174,39 @@ async fn records_at_head_inner(
         .map_err(|error| failed("entries of another stream could not be applied", &error))
 }
 
+/// Verified remote direct entry ready for [`remote`].
+pub(super) struct RemoteEntry<'a> {
+    pub(super) stream: &'a str,
+    pub(super) next: &'a ReplayStreamHead,
+    pub(super) header: &'a EntryHeader,
+    pub(super) change: Change,
+    pub(super) blob: Option<&'a Path>,
+    pub(super) rows: &'a [LogRow],
+    pub(super) earlier_paused: bool,
+}
+
 /// Apply an entry of another device. The record write, its winner row, the
 /// signed-log `rows` and the head row of the stream are one transaction, so a
 /// restart replays nothing. Only a record write carries rows.
 #[inline(never)]
 pub(super) fn remote<'a>(
     ctx: &'a Ctx<'_>,
-    stream: &'a str,
-    next: &'a ReplayStreamHead,
-    header: &'a EntryHeader,
-    change: Change,
-    blob: Option<&'a Path>,
-    rows: &'a [LogRow],
+    entry: RemoteEntry<'a>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ApplyOutcome, String>> + Send + 'a>>
 {
-    Box::pin(remote_inner(ctx, stream, next, header, change, blob, rows))
+    Box::pin(remote_inner(ctx, entry))
 }
 
-async fn remote_inner(
-    ctx: &Ctx<'_>,
-    stream: &str,
-    next: &ReplayStreamHead,
-    header: &EntryHeader,
-    change: Change,
-    blob: Option<&Path>,
-    rows: &[LogRow],
-) -> Result<ApplyOutcome, String> {
+async fn remote_inner(ctx: &Ctx<'_>, entry: RemoteEntry<'_>) -> Result<ApplyOutcome, String> {
+    let RemoteEntry {
+        stream,
+        next,
+        header,
+        change,
+        blob,
+        rows,
+        earlier_paused,
+    } = entry;
     let manager = ctx.store.mutation_manager();
     let stamp = stamp_of(header);
     let by_member = header.node_key != ctx.owner_key();
@@ -220,7 +227,13 @@ async fn remote_inner(
                     .write_replay_at_head(
                         stream,
                         next,
-                        apply_record(ctx, &stamp, record.mutation.clone(), rows, by_member),
+                        apply_record(
+                            ctx,
+                            &stamp,
+                            record.mutation.clone(),
+                            rows,
+                            (by_member, earlier_paused),
+                        ),
                     )
                     .await
                 {
@@ -233,7 +246,9 @@ async fn remote_inner(
                                 .is_schema_blocked(&record.mutation.schema_name)
                                 .unwrap_or(false) => {}
                     Err(error) => {
-                        if by_member && matches!(error, SchemaError::NotFound(_)) {
+                        if (by_member || earlier_paused)
+                            && matches!(error, SchemaError::NotFound(_))
+                        {
                             return Ok(ApplyOutcome::MissingSchema);
                         }
                         if let Some(reason) = invalid_record_error(&error, by_member) {
@@ -324,7 +339,7 @@ async fn apply_record(
     stamp: &ReplayStamp,
     mutation: Mutation,
     rows: &[LogRow],
-    by_member: bool,
+    (by_member, earlier_paused): (bool, bool),
 ) -> Result<(), SchemaError> {
     let manager = ctx.store.mutation_manager();
     // Raise the author clock past this entry, so a write made here after it is
@@ -332,18 +347,19 @@ async fn apply_record(
     let observed = observed_stamp_order(ctx, stamp);
     manager.observe_replay_time(observed).await?;
     stage(ctx, rows).await?;
-    if !schema_holds(ctx, &mutation, by_member).await? {
+    if !schema_holds(ctx, &mutation, stamp, (by_member, earlier_paused)).await? {
         return Ok(());
     }
     manager.merge_replay_record(mutation, stamp).await
 }
 
-/// True when the schema of a record entry is installed. False when a newer
-/// schema drop removed it, so the entry changes nothing.
+/// True when the schema of a record entry is installed. False when a schema drop
+/// covers `stamp` (or no earlier stream paused in this pass), so the entry changes nothing.
 async fn schema_holds(
     ctx: &Ctx<'_>,
     mutation: &Mutation,
-    by_member: bool,
+    stamp: &ReplayStamp,
+    (by_member, earlier_paused): (bool, bool),
 ) -> Result<bool, SchemaError> {
     if ctx
         .store
@@ -357,11 +373,11 @@ async fn schema_holds(
     let dropped = ctx
         .store
         .mutation_manager()
-        .is_replay_schema_dropped(&mutation.schema_name)
+        .is_replay_schema_dropped_at(&mutation.schema_name, stamp, !earlier_paused)
         .await?;
     if dropped {
         Ok(false)
-    } else if by_member {
+    } else if by_member || earlier_paused {
         Err(SchemaError::NotFound(mutation.schema_name.clone()))
     } else {
         Err(SchemaError::InvalidData(format!(

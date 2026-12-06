@@ -54,6 +54,8 @@ pub(super) struct Applied {
     pub(super) streams: usize,
     /// True when a stream stopped at an entry that cites one not held yet.
     waited: bool,
+    /// True when any stream paused earlier in this pass (`Wait` or `MissingBlob`).
+    paused_earlier: bool,
 }
 
 /// The most listings of one turn.
@@ -79,7 +81,7 @@ async fn run(
     streams: &[RelayStream],
     own: bool,
 ) -> Result<Applied, String> {
-    clear_orphaned_incoming(ctx);
+    file::clear_orphaned_incoming(ctx);
     // This device's own entries are in its store already, with their rows: a
     // member's proposal leaves its cited stub in the commit that signs it.
     let others: Vec<&RelayStream> = streams
@@ -185,8 +187,10 @@ async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> Receiv
 /// Outcome of opening and applying a direct data entry.
 enum DataStep {
     Applied,
-    /// The stream was frozen or deferred until the next turn.
+    /// The stream was frozen.
     Stopped,
+    /// The stream was deferred until the next turn (e.g. `MissingBlob`).
+    Deferred,
     /// The entry waits on state not held yet (such as an owner schema); stop this
     /// cursor and allow another listing pass in this turn.
     Wait,
@@ -213,9 +217,22 @@ async fn apply_entry(
     let rows = incoming_kinds::rows(ctx, entry, &hash, &cites)?;
     match entry {
         SignedEntry::Data { body: data, .. } if data.stream == StreamKind::Direct => {
-            match apply_data(ctx, client, cursor, (header, data), &next, &rows).await? {
+            match apply_data(
+                ctx,
+                client,
+                cursor,
+                (header, data),
+                &next,
+                (&rows, applied.paused_earlier),
+            )
+            .await?
+            {
                 DataStep::Applied => {}
                 DataStep::Stopped => return Ok(true),
+                DataStep::Deferred => {
+                    applied.paused_earlier = true;
+                    return Ok(true);
+                }
                 DataStep::Wait => return Ok(false),
             }
         }
@@ -275,12 +292,12 @@ async fn apply_data(
     cursor: &mut Cursor,
     (header, data): (&EntryHeader, &DataBody),
     next: &ReplayStreamHead,
-    rows: &[LogRow],
+    (rows, earlier_paused): (&[LogRow], bool),
 ) -> Result<DataStep, String> {
     let Some(change) = open_direct_change(ctx, cursor, header, data).await? else {
         return Ok(DataStep::Stopped);
     };
-    match file::pre_fetch(ctx, header, &change).await? {
+    match file::pre_fetch(ctx, header, &change, earlier_paused).await? {
         file::PreFetch::Proceed => {}
         file::PreFetch::Skip => {
             apply::at_head(ctx, &cursor.name, next, header, rows).await?;
@@ -291,7 +308,7 @@ async fn apply_data(
                 target: "lastdbd::log_sync",
                 stream = %cursor.name,
                 seq = header.writer_seq,
-                "deferring member stream whose schema is not yet present locally"
+                "deferring stream whose schema is not yet present locally"
             );
             return Ok(DataStep::Wait);
         }
@@ -311,17 +328,20 @@ async fn apply_data(
                 "deferring member stream whose record file is not yet available on the relay"
             );
             cursor.reader.stop();
-            return Ok(DataStep::Stopped);
+            return Ok(DataStep::Deferred);
         }
     };
     let outcome = apply::remote(
         ctx,
-        &cursor.name,
-        next,
-        header,
-        change,
-        blob.as_deref(),
-        rows,
+        apply::RemoteEntry {
+            stream: &cursor.name,
+            next,
+            header,
+            change,
+            blob: blob.as_deref(),
+            rows,
+            earlier_paused,
+        },
     )
     .await;
     if let Some(path) = &blob {
@@ -337,27 +357,9 @@ async fn apply_data(
                 target: "lastdbd::log_sync",
                 stream = %cursor.name,
                 seq = header.writer_seq,
-                "deferring member stream whose schema is not yet present locally"
+                "deferring stream whose schema is not yet present locally"
             );
             Ok(DataStep::Wait)
-        }
-    }
-}
-
-/// Remove any temporary or leftover incoming blob files from an interrupted turn.
-fn clear_orphaned_incoming(ctx: &Ctx<'_>) {
-    let dir = ctx
-        .host
-        .home
-        .join(disk_format::layout::LOG_SYNC_DIR)
-        .join(&ctx.database_id)
-        .join(disk_format::layout::LOG_SYNC_INCOMING_DIR);
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
-            let _ = disk::remove_private(&entry.path());
         }
     }
 }

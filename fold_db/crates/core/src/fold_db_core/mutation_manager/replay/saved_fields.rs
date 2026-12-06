@@ -249,11 +249,13 @@ pub(super) fn apply_attachment_patch(
 }
 
 /// Sweep `signed-replay-fields:schema:<space>:` entries whose winning stamp is
-/// absent or at or below `floor`, preserving writes strictly above `floor`.
+/// absent or at or below `floor` (or incompatible with `target`), preserving valid
+/// writes strictly above `floor`.
 pub(super) async fn reconcile_saved_replay_floor(
     manager: &MutationManager,
     schema_name: &str,
     floor: &ReplayStamp,
+    target: Option<&Schema>,
 ) -> Result<(), SchemaError> {
     let records = manager.db_ops.records();
     let prefix = records.format.saved_replay_prefix(schema_name);
@@ -273,7 +275,7 @@ pub(super) async fn reconcile_saved_replay_floor(
             runtime
                 .replay_accepted(crate::storage::disk_pack::transaction::scope(
                     std::sync::Arc::clone(&runtime),
-                    metadata.clear_saved_replay_at_floor(schema_name, keys, floor),
+                    metadata.clear_saved_replay_at_floor(schema_name, keys, floor, target),
                 ))
                 .await?;
         }

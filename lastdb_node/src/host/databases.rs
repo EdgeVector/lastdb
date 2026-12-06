@@ -137,14 +137,17 @@ impl Entry {
     }
 }
 
-/// How long a local read makes a database active.
+/// How long a local read makes a personal database active.
 pub(crate) const READ_ACTIVITY_WINDOW: Duration = Duration::from_secs(30);
+/// Minimum interval between read-triggered wakes on an active shared database.
+pub(crate) const SHARED_READ_ACTIVITY_WINDOW: Duration = Duration::from_secs(2);
 
 /// One open database.
 pub(crate) struct Database {
     pub(crate) id: String,
     pub(crate) store: Arc<FoldDB>,
     last_read: Mutex<Option<Instant>>,
+    shared: std::sync::atomic::AtomicBool,
     /// The folder of the store.
     pub(crate) folder: PathBuf,
     /// Where the keys of the store come from.
@@ -159,7 +162,22 @@ impl Database {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
-        last.replace(now).is_none_or(|at| !recent_read(at, now))
+        let window = if self.is_shared() {
+            SHARED_READ_ACTIVITY_WINDOW
+        } else {
+            READ_ACTIVITY_WINDOW
+        };
+        last.replace(now)
+            .is_none_or(|at| now.saturating_duration_since(at) >= window)
+    }
+
+    pub(crate) fn is_shared(&self) -> bool {
+        self.shared.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn set_shared(&self, shared: bool) {
+        self.shared
+            .store(shared, std::sync::atomic::Ordering::Release);
     }
 
     pub(crate) fn last_read(&self) -> Option<Instant> {
@@ -308,6 +326,24 @@ pub(crate) async fn open(
         existing,
         cause: error.to_string(),
     })?;
+    finish_opened_store(home, &id, &store, (existing, capture, restore)).await?;
+    let is_link = matches!(keys, KeySource::Link { .. });
+    Ok(Arc::new(Database {
+        id,
+        store,
+        last_read: Mutex::new(None),
+        shared: std::sync::atomic::AtomicBool::new(is_link),
+        folder,
+        keys,
+    }))
+}
+
+async fn finish_opened_store(
+    home: &Path,
+    id: &str,
+    store: &FoldDB,
+    (existing, capture, restore): (bool, bool, bool),
+) -> Result<(), OpenError> {
     // The node refuses to serve a store when it cannot keep the cut, because a capture that
     // began without it would leave that data out of the signed log. The call does nothing
     // for a store that captured from its first write.
@@ -322,22 +358,27 @@ pub(crate) async fn open(
                 ))
             })?;
     }
-    if capture && !crate::snapshot_move::has_replacing_mark(home, &id) {
-        if let Some(author) = crate::database_author::of(home, &id) {
+    let replacing = crate::snapshot_move::has_replacing_mark(home, id);
+    if capture && !replacing {
+        if let Some(author) = crate::database_author::of(home, id) {
             if author.birth().is_none() {
-                if let Ok(Some(birth)) = crate::database_birth::persisted(&store).await {
-                    let _ = author.bind_birth_entry(&birth);
+                if let Ok(Some(birth)) = crate::database_birth::persisted(store).await {
+                    author.bind_birth_entry(&birth).map_err(OpenError::Before)?;
                 }
             }
         }
     }
-    Ok(Arc::new(Database {
-        id,
-        store,
-        last_read: Mutex::new(None),
-        folder,
-        keys,
-    }))
+    if !restore && !replacing {
+        store
+            .schema_manager()
+            .recover_blocked_schemas()
+            .await
+            .map_err(|error| OpenError::Store {
+                existing,
+                cause: format!("cannot recover interrupted schema drop of database {id}: {error}"),
+            })?;
+    }
+    Ok(())
 }
 
 /// One database the registries name: its id, and its entry or why it has none.

@@ -85,7 +85,10 @@ fn conflicting_inherited_fence(
         }
         if let (Some(sk), Some(ik)) = (active_key(stored, field), active_key(incoming, field)) {
             if sk.range_profile().ok() != ik.range_profile().ok() {
-                let st = fallback?;
+                let type_stamp = (sk.range_type.as_ref() == Some(lt) && *lt != FieldValueType::Any)
+                    .then(|| meta.and_then(|m| m.field_type.as_ref()))
+                    .flatten();
+                let st = type_stamp.or(fallback)?;
                 if st >= cap {
                     return None;
                 }

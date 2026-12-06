@@ -21,7 +21,7 @@ mod retention;
 mod retention_sweep;
 pub mod superset;
 
-pub(crate) use replay::{is_compatible_schema_update, SchemaDrop};
+pub(crate) use replay::{is_compatible_schema_update, is_storage_layout_compatible, SchemaDrop};
 pub(crate) use replay_merge::{merge_replay_schemas, replay_field_winners_for};
 pub(crate) use replay_prune::{prune_fenced_schema, resolve_fenced_merge};
 pub use retention_sweep::RetentionFloors;
@@ -255,7 +255,7 @@ impl SchemaStore {
         } else {
             None
         };
-        let fences_prior = definition.is_none() || prior_drop.is_some();
+        let fences_prior = definition.is_none();
         self.stage_local_field_winners(schema, definition, was_absent, &stamp)
             .await?;
         if definition.is_none() {

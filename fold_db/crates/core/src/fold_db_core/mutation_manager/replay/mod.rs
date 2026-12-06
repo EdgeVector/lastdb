@@ -1,6 +1,7 @@
 //! Signed-log replay clock, the stamps of local writes, and schema-level replay coordination.
 
 mod creator;
+mod reconcile;
 mod records;
 mod saved_fields;
 mod stream;
@@ -11,11 +12,9 @@ pub use records::ReplayAttachmentSlots;
 use super::MutationManager;
 use crate::platform::clock;
 use crate::schema::types::author_clock::MAX_ORDERING_MS;
-use crate::schema::types::schema::DeclarativeSchemaType;
 use crate::schema::types::{KeyValue, Mutation, MutationType, Schema};
 use crate::schema::SchemaError;
 use crate::storage::disk_backup::accepted::LocalEntry;
-use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{
     ReplayCreation, ReplayStamp, ReplayTarget, DELETE_SLOT, FILE_SLOT, INLINE_SLOT,
 };
@@ -274,63 +273,6 @@ impl MutationManager {
             .await
     }
 
-    /// Reconcile stored records of `schema_name` against a raised `drop-winner` floor
-    /// in bounded transactions, removing records and attachments at or below `floor`
-    /// while preserving writes strictly above `floor`.
-    pub async fn reconcile_replay_schema_floor(
-        &self,
-        schema_name: &str,
-        floor: &ReplayStamp,
-    ) -> Result<(), SchemaError> {
-        let runtime = self.db_ops.native_runtime();
-        let Some(schema) = transaction::scope(
-            Arc::clone(&runtime),
-            self.resolve_replay_schema(schema_name),
-        )
-        .await?
-        else {
-            return Ok(());
-        };
-        let records = self.db_ops.records();
-        let cmp = records.key_comparison_context(&schema)?;
-        let ranged = schema.schema_type == DeclarativeSchemaType::HashRange;
-        let mut cursor: Option<String> = None;
-        loop {
-            let (pairs, next, has_more) = self
-                .db_ops
-                .read_scope()
-                .await?
-                .run_result(records.list_record_keys(&schema, &cmp, 64, cursor.as_deref(), None))
-                .await?;
-            if !pairs.is_empty() {
-                runtime
-                    .replay_accepted(transaction::scope(Arc::clone(&runtime), async {
-                        let Some(live_schema) = self.resolve_replay_schema(schema_name).await?
-                        else {
-                            return Ok(());
-                        };
-                        for (hash, range) in &pairs {
-                            let key =
-                                KeyValue::new(Some(hash.clone()), ranged.then(|| range.clone()));
-                            let Ok(address) = self.replay_record_address(&live_schema, &key) else {
-                                continue;
-                            };
-                            let del = saved_fields::as_mutation(&live_schema.name, key, None);
-                            self.merge_validated_record(&live_schema, &address, del, floor)
-                                .await?;
-                        }
-                        Ok::<(), SchemaError>(())
-                    }))
-                    .await?;
-            }
-            if !has_more {
-                break;
-            }
-            cursor = next;
-        }
-        saved_fields::reconcile_saved_replay_floor(self, schema_name, floor).await
-    }
-
     /// True when `schema` is absent because a schema drop is its current winning state.
     pub async fn is_replay_schema_dropped(&self, schema: &str) -> Result<bool, SchemaError> {
         let metadata = self.db_ops.metadata();
@@ -345,6 +287,31 @@ impl MutationManager {
             .replay_winner(ReplayTarget::Schema(schema))
             .await?
             .is_some())
+    }
+
+    /// True when `schema` is absent and a remote record at `stamp` may be skipped:
+    /// always when `stamp <= drop_winner` (covered by the drop), and when `allow_post_drop`
+    /// is true (no earlier stream paused in the pass that might recreate `schema`).
+    pub async fn is_replay_schema_dropped_at(
+        &self,
+        schema: &str,
+        stamp: &ReplayStamp,
+        allow_post_drop: bool,
+    ) -> Result<bool, SchemaError> {
+        let metadata = self.db_ops.metadata();
+        metadata.require_replay_scope()?;
+        let schemas = self.db_ops.schemas();
+        if schemas.get_schema_state(schema).await?.is_some()
+            || schemas.get_schema(schema).await?.is_some()
+        {
+            return Ok(false);
+        }
+        let drop_winner = metadata.replay_drop_winner(schema).await?;
+        let schema_winner = metadata.replay_winner(ReplayTarget::Schema(schema)).await?;
+        let Some(floor) = drop_winner.or(schema_winner) else {
+            return Ok(false);
+        };
+        Ok(stamp <= &floor || allow_post_drop)
     }
 
     pub(super) fn replay_record_address(

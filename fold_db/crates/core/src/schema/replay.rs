@@ -2,8 +2,8 @@
 
 use super::{require_explicit_record_keys, Schema, SchemaCore, SchemaError, SchemaState};
 use crate::db_operations::schema_store::{
-    is_compatible_schema_update, merge_replay_schemas, prune_fenced_schema,
-    replay_field_winners_for, resolve_fenced_merge, SchemaDrop,
+    is_compatible_schema_update, is_storage_layout_compatible, merge_replay_schemas,
+    prune_fenced_schema, replay_field_winners_for, resolve_fenced_merge, SchemaDrop,
 };
 use crate::db_operations::AlternateIndexReport;
 use crate::storage::disk_pack::transaction;
@@ -15,6 +15,8 @@ impl SchemaCore {
     }
 
     /// Apply a signed schema removal once, using bounded native cleanup transactions.
+    /// Returns `Ok(true)` when a stored schema was dropped and `Ok(false)` when the
+    /// drop was a no-op (already applied or superseded by a newer schema winner).
     pub async fn drop_replay_schema(
         &self,
         schema_name: &str,
@@ -22,7 +24,7 @@ impl SchemaCore {
         digest: &[u8; 32],
         stamp: &ReplayStamp,
         fence_stamp: Option<&ReplayStamp>,
-    ) -> Result<(), SchemaError> {
+    ) -> Result<bool, SchemaError> {
         let drop_op = SchemaReplayDrop {
             id: receipt_id,
             digest,
@@ -33,7 +35,21 @@ impl SchemaCore {
         runtime
             .replay_accepted(self.drop_with_receipt(schema_name, Some(&drop_op)))
             .await
-            .map(|_| ())
+    }
+
+    /// Complete any crash-interrupted schema drops left in `SchemaState::Blocked`
+    /// when a store opens so declarations and writes never stay permanently blocked.
+    pub async fn recover_blocked_schemas(&self) -> Result<(), SchemaError> {
+        let mut blocked: Vec<String> = self
+            .get_schema_states()?
+            .into_iter()
+            .filter_map(|(name, state)| (state == SchemaState::Blocked).then_some(name))
+            .collect();
+        blocked.sort();
+        for name in blocked {
+            self.ensure_unblocked(&name).await?;
+        }
+        Ok(())
     }
 
     /// Wait for any in-flight drop of `schema_name`, and finish a crash-interrupted drop
@@ -70,6 +86,17 @@ impl SchemaCore {
         existing.ensure_field_hashes();
         next.ensure_field_hashes();
         is_compatible_schema_update(&existing, &next)
+    }
+
+    pub fn is_storage_layout_compatible(
+        existing: &Schema,
+        next: &Schema,
+    ) -> Result<bool, SchemaError> {
+        let mut existing = existing.clone();
+        let mut next = next.clone();
+        existing.ensure_field_hashes();
+        next.ensure_field_hashes();
+        is_storage_layout_compatible(&existing, &next)
     }
 
     /// Build per-field replay provenance for a freshly installed remote schema.
