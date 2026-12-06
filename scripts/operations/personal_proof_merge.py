@@ -313,32 +313,42 @@ def _converged(devs, name, expected):
 
 
 def late_loser_preserves_evolved_records(merge, a, b, c):
-    """g. A late incompatible schema loser after additive evolution preserves post-replacement records."""
+    """g. Late incompatible schema losers preserve post-replacement records and prune fenced fields."""
     for idx, (uploads_first, other) in enumerate(((a, b), (b, a))):
-        nu = f"{NU}{idx}"
+        nu, om = f"{NU}{idx}", f"proofmarkerom{idx}"
         merge.relay.stop()
         system_seed(a.node, definition(nu, "Hash", ["id", "legacy"], description_prefix="Legacy nu "))
         a.write([v1.create_item(nu, {"hash": "n-lose"}, {"id": "n-lose", "legacy": "old"}),
                  v1.create_item(nu, {"hash": "n-compat"}, {"id": "n-compat"})])
         a.change([{"schema": nu, "op": "replace", "key": {"hash": "n-compat"},
                    "record": {"id": "n-compat", "legacy": "overwritten"}}])
+        system_seed(a.node, definition(om, "Hash", ["id", "legacy"], description_prefix="Legacy om "))
         time.sleep(1.5)
         system_seed(b.node, definition(nu, "Hash", FIELDS, description_prefix="Personal proof "))
         b.write([v1.create_item(nu, {"hash": "n-win"}, {"id": "n-win", "note": "between-t3-and-t4"})])
+        system_seed(b.node, definition(om, "Hash", FIELDS, description_prefix="Personal proof "))
         time.sleep(1.5)
         system_seed(b.node, definition(nu, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
         b.write([v1.create_item(nu, {"hash": "n-after"}, {"id": "n-after", "note": "after-t4", "extra": "v2"})])
+        system_seed(c.node, definition(om, "Hash", FIELDS) | {"field_descriptions": {}})
         other.stop()
         merge.relay.start()
         first_key = "n-lose" if uploads_first is a else "n-after"
         wait(f"{uploads_first.name} to upload and C to apply {nu}/{first_key}",
-             lambda n=nu, k=first_key: uploads_first.synced_up() and c.has_schema(n) and k in c.records(n))
+             lambda n=nu, o=om, k=first_key, af=(uploads_first is a): uploads_first.synced_up()
+             and c.has_schema(n) and k in c.records(n)
+             and (not af or "legacy" in ((schema_row(c, o) or {}).get("fields") or [])))
+        om_writes = [v1.create_item(om, {"hash": "o-good"}, {"id": "o-good", "note": "kept"})]
+        if uploads_first is a:
+            om_writes.append(v1.create_item(om, {"hash": "o-bad"}, {"id": "o-bad", "legacy": "pruned", "note": "c"}))
+        c.write(om_writes)
         other.start()
-        expected = {
-            "n-win": {"id": "n-win", "note": "between-t3-and-t4"},
-            "n-after": {"id": "n-after", "note": "after-t4", "extra": "v2"},
-        }
-        wait(f"every device to converge on {nu}", lambda n=nu, exp=expected: _converged((a, b, c), n, exp))
+        exp_nu = {"n-win": {"id": "n-win", "note": "between-t3-and-t4"},
+                  "n-after": {"id": "n-after", "note": "after-t4", "extra": "v2"}}
+        exp_om = {"o-good": {"id": "o-good", "note": "kept"}}
+        wait(f"every device to converge on {nu} and {om}", lambda n=nu, o=om, en=exp_nu, eo=exp_om: (
+            _converged((a, b, c), n, en) and _converged((a, b, c), o, eo)
+            and all(sorted((schema_row(d, o) or {}).get("fields") or []) == FIELDS for d in (a, b, c))))
 
 
 def out_of_order_drop_reconciles_records(merge, a, b, c):
