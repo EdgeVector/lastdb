@@ -88,10 +88,20 @@ impl MutationManager {
         mutations: Vec<Mutation>,
     ) -> Result<ResidentCommitReceipt, SchemaError> {
         Box::pin(async move {
-            let keys = self.prepare_mutation_batch(&mutations)?;
             if mutations.is_empty() {
                 return Ok(ResidentCommitReceipt::default());
             }
+            let runtime = self.db_ops.native_runtime();
+            let _reconcile_guards = if accepted::is_replaying(&runtime) {
+                Vec::new()
+            } else {
+                let schemas: std::collections::BTreeSet<&str> =
+                    mutations.iter().map(|m| m.schema_name.as_str()).collect();
+                self.schema_manager
+                    .read_schema_reconcile_guards(schemas)
+                    .await
+            };
+            let keys = self.prepare_mutation_batch(&mutations)?;
             self.commit_native_batch(mutations, keys).await
         })
         .await
