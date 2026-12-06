@@ -42,6 +42,7 @@ struct DiskFormatSchemas {
     dependency_transaction_entry_file: dto_home::DependencyTransactionEntryFile,
     stored_registry_list_file: dto_home::StoredRegistryListFile,
     native_backup_registration_file: dto_home::NativeBackupRegistrationFile,
+    origin_app_file: dto_home::OriginAppFile,
 
     // Store KV row schemas (`dto_store` + `dto_store_replay`)
     stored_record_row: dto_store::StoredRecordRow,

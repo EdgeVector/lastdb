@@ -42,7 +42,7 @@ stream, while `accepted-files/` and `log-sync/` stay outside the snapshot.
 
 ## Restore by id
 
-A home that is lost is rebuilt into a new home with `lastdb backup restore --recovery-phrase-stdin
+A home that is lost is rebuilt into a new home with `lastdb cloud restore --recovery-phrase-stdin
 --into DIR [--database ID]...`. The phrase gives the node key. The call always restores the default
 database (the id the phrase gives, which a home always has) and restores each database it names
 besides. Every database goes through the same steps, so a restored home has the layout above:
@@ -79,9 +79,9 @@ not decided (`designs/one-database-type.md`, section 9).
 ```text
 <home>/
   identity.key               the node seed, 32 bytes. Never leaves the device.
-  cloud-credentials.json     the saved relay connection (Exemem)
-  developer-api-key          optional mode-0600 saved ExeMem developer API key (`lastdb cloud developer-key create --save`; not in a snapshot)
-  origin-app.json            optional write-once mode-0600 Origin App attribution record (`app_id`, `recorded_at`), written on the first top-level publicly listed third-party registry app install (`lastdb setup --app` or `lastdb app install`) and read by `lastdb cloud payment checkout`; local-only (not in a snapshot; after restore, ExeMem's server-side Origin lock remains authoritative once a subscription is paid)
+  cloud-credentials.json     the saved relay connection (LastDB Cloud)
+  developer-api-key          optional mode-0600 saved LastDB Cloud developer API key (`lastdb cloud developer-key create --save`; not in a snapshot)
+  origin-app.json            optional write-once mode-0600 Origin App attribution record (`app_id`, `recorded_at`), written on the first top-level publicly listed third-party registry app install (`lastdb setup --app` or `lastdb app install`) and read by `lastdb cloud payment checkout`; local-only (not in a snapshot; after restore, LastDB Cloud's server-side Origin lock remains authoritative once a subscription is paid)
   app-grants.json            local app grants (a node file, not a database file)
   telemetry-opt-in           optional marker file (written with `1\n`) opting this home into Sentry fault reporting (not in a snapshot)
   recovery-phrase.txt        optional mode-0600 protected recovery phrase written during cloud enrollment (not in a snapshot)
@@ -529,7 +529,7 @@ one is.
 | `disk-cas`, `cas_blobs` | The file blob store. Keyed by record and write. |
 | `portable-local-author` | The local author stream. The other `portable-*` keys are retired and the store refuses them. |
 | `folddb.sock` | The owner socket of the daemon. |
-| "cloud sync", `lastdb backup`, "relay", Exemem | One connection. The copy of the streams and snapshots on the relay is the backup, and reading it is the sync. |
+| "cloud sync", `lastdb cloud` (alias `lastdb backup`), "relay", LastDB Cloud | One connection. The copy of the streams and snapshots on the relay is the backup, and reading it is the sync. |
 
 ## Version numbers
 

@@ -370,7 +370,19 @@ pub struct DatabasesDatabaseReply {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DatabasesSchemasReply {
     pub count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts_included: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_included: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_algo_version: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer_identity_algo_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer_identity_algo_schemas: Option<Vec<String>>,
     pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<bool>,
     pub schemas: Vec<Map<String, Value>>,
     pub user_hash: String,
     #[serde(default, flatten)]

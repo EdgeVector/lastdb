@@ -495,7 +495,15 @@ export interface DatabasesSchema {
 export interface DatabasesSchemasReply {
   /** Integer. Minimum 0. */
   count: number;
+  counts_included?: boolean;
+  full_included?: boolean;
+  /** Integer. Minimum 0. */
+  identity_algo_version?: number;
+  /** Integer. Minimum 0. */
+  newer_identity_algo_count?: number;
+  newer_identity_algo_schemas?: string[];
   ok: boolean;
+  ready?: boolean;
   schemas: { [key: string]: unknown }[];
   user_hash: string;
   [key: string]: unknown;

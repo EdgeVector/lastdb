@@ -111,6 +111,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
       - name: Check Node/npm toolchain
         run: |
           node --version
@@ -118,6 +121,9 @@ jobs:
       - name: npm ci
         working-directory: lastdb_app_sdk
         run: npm ci
+      - name: npm audit
+        working-directory: lastdb_app_sdk
+        run: npm audit --audit-level=moderate
       - name: npm run typecheck
         working-directory: lastdb_app_sdk
         run: npm run typecheck

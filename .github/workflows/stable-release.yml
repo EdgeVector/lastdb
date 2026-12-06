@@ -13,11 +13,13 @@ on:
     paths:
       - '.github/workflows/stable-release.yml'
       - 'scripts/release/stable_*.py'
+      - 'scripts/release/gh_include.py'
       - 'scripts/release/sdk_floor.py'
       - 'lastdb_app_sdk/**'
       - 'lastdb_app_client/**'
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'scripts/operations/installed_apps_*'
+      - 'scripts/operations/installed_schema_metadata_capture.py'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
       - 'scripts/release/entitlements.plist'

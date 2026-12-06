@@ -66,8 +66,8 @@ exceptions = [
   #   { allow = ["LGPL-2.1-or-later"], name = "some-crate" },
 ]
 
-# All workspace member crates are private / unpublished. Skip them
-# from the license check rather than adding ~14 noisy exceptions.
+# Skip private/unpublished workspace member crates (`publish = false`) from the
+# license check; published crates such as `lastdb_app_client` declare `license`.
 [licenses.private]
 ignore = true
 
@@ -75,11 +75,8 @@ ignore = true
 # Bans — duplicate versions, wildcards, explicitly-forbidden crates.
 # ---------------------------------------------------------------------------
 [bans]
-# Promote to "deny" in a follow-up after the existing duplicates listed
-# in the PR description are unified. Today's lockfile has ~31 duplicates
-# across 27 crate families (mostly the windows-sys 0.52/0.60/0.61 and
-# rand 0.8/0.9/0.10 / getrandom 0.2/0.3/0.4 splits) — most are transitive
-# and not trivially unifiable.
+# Keep as "warn" while transitive multi-major splits (such as windows-sys and
+# rand/getrandom) remain in the dependency graph.
 multiple-versions = "warn"
 wildcards = "deny"
 # Workspace path deps inherit a wildcard version by construction

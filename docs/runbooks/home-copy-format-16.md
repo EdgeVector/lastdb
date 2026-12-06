@@ -112,8 +112,8 @@ under test starts on it with the same relay and account. Observed (run 467607629
 
 So with the old backup present, the new home cannot back itself up. The first-snapshot guard counts the old
 device and snapshot streams as data. No call a node or this repo offers removes them: `log.trim` leaves the stream
-heads, `lastdb backup reclaim` drops files, and ExeMem `manage/delete` erases the logs but tombstones the database
-id, which is derived from the same identity. What is missing is one of: (a) an ExeMem/relay operation that erases
+heads, `lastdb cloud reclaim` drops files, and LastDB Cloud `manage/delete` erases the logs but tombstones the database
+id, which is derived from the same identity. What is missing is one of: (a) a LastDB Cloud/relay operation that erases
 the old streams of this database and lets the same id be used again, or (b) a product change that lets the first
 snapshot go over streams this node cannot open. Neither exists. The runbook cannot be run to the end until the
 owner picks one; steps 1 to 11 are not affected (the new home works with no relay).

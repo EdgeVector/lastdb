@@ -82,6 +82,7 @@ fn home_entries_section() -> Value {
         "last_boot_error": layout::LAST_BOOT_ERROR_FILE,
         "cloud_credentials": layout::CLOUD_CREDENTIALS_FILE,
         "developer_api_key": layout::DEVELOPER_API_KEY_FILE,
+        "origin_app": layout::ORIGIN_APP_FILE,
         "app_grants": layout::APP_GRANTS_FILE,
         "telemetry_opt_in": layout::TELEMETRY_OPT_IN_FILE,
         "recovery_phrase": layout::RECOVERY_PHRASE_FILE,

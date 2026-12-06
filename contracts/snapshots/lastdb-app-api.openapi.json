@@ -940,7 +940,30 @@
             "minimum": 0,
             "type": "integer"
           },
+          "counts_included": {
+            "type": "boolean"
+          },
+          "full_included": {
+            "type": "boolean"
+          },
+          "identity_algo_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "newer_identity_algo_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "newer_identity_algo_schemas": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "ok": {
+            "type": "boolean"
+          },
+          "ready": {
             "type": "boolean"
           },
           "schemas": {

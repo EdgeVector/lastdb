@@ -88,7 +88,7 @@ See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting) for details.
 ├── app_identity_crypto/        # Ed25519 + JCS + signed registry-list helpers
 ├── cloud_backup_protocol/      # canonical native cloud backup wire contract
 ├── contracts/                  # canonical wire & on-disk contracts + OpenAPI/manifest snapshots
-│   └── {disk_format,exemem_cloud_api,lastdb_api,mutation_log,relay_protocol,snapshots}
+│   └── {disk_format,encrypted_mailbox,exemem_cloud_api,lastdb_api,mutation_log,relay_protocol,snapshots}
 ├── docs/                       # app API contract, home format, developer guide, and designs
 ├── examples/                   # schema-advisor example inputs
 ├── fold_db/                    # core LastDB engine, pure model, and observability
@@ -350,7 +350,10 @@ grant-gating relay. Connect a home with `lastdb cloud connect` (defaults to
 The personal database is sealed: the relay stores the
 streams of every device of the owner and cannot read them, and a new device
 or a restore needs only the recovery phrase
-(`lastdb cloud restore --recovery-phrase-stdin --into <dir>`). Each write goes into the
+(`lastdb cloud restore --recovery-phrase-stdin --into <dir>`). The recovery
+phrase restores the default personal database; owned non-default databases
+also require `--database <id>`, and joined shared databases require their
+share links or re-invitation. Each write goes into the
 spool of accepted writes, is signed as the next entry of its device's stream,
 and is applied on the other devices by the store's last-writer stamp, so the
 later edit wins. A snapshot of the store's own files, named by a signed

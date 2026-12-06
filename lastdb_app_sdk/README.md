@@ -3,12 +3,15 @@
 The runtime SDK for LastDB apps. A dependency-free TypeScript client over a
 node's Unix socket.
 
-Record calls are the app API: `read`, `write`, and `changes`. Those shapes
+App API calls are `read`, `write`, `changes`, and `databases`. Those shapes
 are defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
 The TypeScript types are generated from that contract.
 
-The owner socket still serves version, identity, the schema list, named
-databases, and the status of a write that waits.
+On the app socket, `listSchemas()`, `getSchema()`, and `resolveSchema()` route
+through `POST /v1/x/databases` (`action: 'schemas'`, which works under schema
+read grants without the `databases` extension), and `getWriteStatus()` routes
+through `POST /v1/x/databases` (`action: 'write_status'`). The owner socket also
+serves `version`, `autoIdentity`, and the `/api/*` catalog routes.
 `LASTDB_SDK_API_VERSION` and `LASTDB_MIN_SUPPORTED_API_VERSION`
 are generated from the node source.
 
@@ -188,8 +191,10 @@ const [album] = await root.read([
 ]);
 ```
 
-Schema list and schema get on a selected database use
-`/api/databases/<selector>/...`.
+On the owner socket, schema list and schema get on a selected database use
+`/api/databases/<selector>/...`. On an app socket, `listSchemas()`, `getSchema()`,
+and `resolveSchema()` route through `POST /v1/x/databases` (`action: 'schemas'`)
+and work under schema read grants without the `databases` extension.
 
 ## Set up sharing with People
 
@@ -239,27 +244,32 @@ if (answer.status === 'pending') {
 }
 ```
 
-## Owner operations
+## Owner and convenience operations
 
-- `version()`, `requireApiVersion(required)` — `GET /api/version`.
-- `autoIdentity()` — `GET /api/system/auto-identity`.
+- `version()`, `requireApiVersion(required)` — `GET /api/version` (owner socket).
+- `autoIdentity()` — `GET /api/system/auto-identity` (owner socket).
 - `listSchemas()`, `getSchema(schemaName)`, `resolveSchema(descriptor)` —
-  schema catalog.
+  schema catalog (`GET /api/schemas` / `GET /api/schema/<name>` on the owner socket;
+  `POST /v1/x/databases` `action: 'schemas'` on the app socket, where schema read
+  grants suffice without the `databases` extension).
 - `listDatabases()`, `createDatabase(req, options?)` (optional `{ idempotencyKey }`),
-  `select(id)` — named databases.
+  `select(id)` — named databases (`listDatabases` and `createDatabase` use the owner socket).
 - `getWriteStatus(mutationId)` — what became of a write that answered `pending`.
+  Calls `POST /v1/x/databases` (`action: 'write_status'`), so it works on both the
+  owner socket and an app socket granted the `databases` extension.
 
 ## App API
 
 An app started by the LastDB launcher runs on the app socket. The launcher sets
 `LASTDB_SOCKET_PATH` to that socket and `LASTDB_APP` to the app id. On an app
 socket (`apps.sock` or a database-bound app socket), `read`, `write`, `changes`,
-and `databases` send `LASTDB_APP` (or the client's `appId` when `LASTDB_APP` is
-unset) as `X-LastDB-App` unless `defaultHeaders` provides an explicit
-`X-LastDB-App` header. On the owner socket (`folddb.sock`), `X-LastDB-App` is
-omitted unless `LASTDB_APP` or `defaultHeaders['X-LastDB-App']` is explicitly
-set, keeping owner calls unattributed for cross-namespace `declare_schema`. The
-app socket serves only these methods.
+and `databases` (along with the convenience wrappers `listSchemas()`, `getSchema()`,
+`resolveSchema()`, and `getWriteStatus()`) send `LASTDB_APP` (or the client's
+`appId` when `LASTDB_APP` is unset) as `X-LastDB-App` unless `defaultHeaders`
+provides an explicit `X-LastDB-App` header. On the owner socket (`folddb.sock`),
+`X-LastDB-App` is omitted unless `LASTDB_APP` or `defaultHeaders['X-LastDB-App']`
+is explicitly set, keeping owner calls unattributed for cross-namespace
+`declare_schema`. The app socket serves only `/v1/*` calls.
 
 Pass `database` on a read, a mutation, or `changes` to name a database. These
 methods do not copy the database chosen by `select`. An omitted `database`
@@ -297,6 +307,10 @@ addresses the default database.
 - `databases(body, options?)` posts one action to `POST /v1/x/databases`
   (`options` is a timeout in milliseconds or `{ timeoutMs?, idempotencyKey? }`).
   The reply type follows `body.action`. The body is the owner route's JSON.
+  On an app socket, `action: 'schemas'` is permitted under the app's schema read
+  grants without the `databases` extension and restricts returned `schemas` and
+  `newer_identity_algo_*` aggregates to read-granted schemas; every other action
+  requires the `databases` extension.
 
 Version 0.28.0 follows node API 55 (`MIN_SUPPORTED_API_VERSION` 52): adds `refresh` on
 `changes()` / `Changes::refresh`, updates `DatabasesListItem` (`id`, `name`, `publisher`,

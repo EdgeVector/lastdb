@@ -83,9 +83,9 @@ One cargo workspace: `fold_db/crates/{core,model,observability}` (core engine,
 pure domain model, and telemetry), `schema_service/crates/{schema_types,core}`
 (shared wire types and offline advice vocabulary for schema-advisor),
 `lastdb_node` (the `lastdb`/`lastdbd` Mini daemon — the shipped product,
-including the `host`, `lastdb_uds`, `lastdb_identity`, and `folddb_profile`
-modules), plus shared `app_identity_crypto`, `cloud_backup_protocol`,
-`mutation_log`, and `vendor/laststore`. (The `fold_db_node`
+including the `host`, `lastdb_uds`, `profile`, `personal_identity`,
+`author_identity`, and `device_identity` modules), plus shared `app_identity_crypto`,
+`cloud_backup_protocol`, `mutation_log`, and `vendor/laststore`. (The `fold_db_node`
 desktop node, Tauri app, and `file_to_markdown` were deleted in the Mini-only
 cutover 2026-07-12; restore point: branch `archive/desktop-dmg-pre-removal`.)
 
@@ -123,8 +123,8 @@ python3 scripts/lints/source_lints.py
 PR / merge: this repo is canonical on GitHub since 2026-09-29 (brain
 `decision-2026-09-29-fold-venue-back-to-github`). Open PRs with
 `gh pr create -R EdgeVector/lastdb --head <branch>` and merge with
-`gh pr merge <n> -R EdgeVector/lastdb --auto --squash`. The required check is
-`ci-required`, `generated-evidence`, and `benchmark-complete`. The Forgejo copy is archived: do not push to it and do not use
+`gh pr merge <n> -R EdgeVector/lastdb --auto --squash`. The required checks are
+`ci-required`, `generated-evidence`, `benchmark-complete`, and `log-sync-proofs-complete`. The Forgejo copy is archived: do not push to it and do not use
 `last-stack-forge-api` for fold.
 
 After you publish or update a PR, read its comments, reviews, and CI results.
@@ -160,7 +160,7 @@ is not checked until you touch it.
   workspace already carries dozens of these allows from earlier splits; do not
   add to them, and remove the ones in code you touch.
 - CI job `diff_file_size` runs the SHA-pinned `EdgeVector/.github/source-diff-policy`
-  action on `.rs` and `.py` files: newly added or newly crossed files stay `<= 400`
+  action on `.rs`, `.py`, and `.ts` files: newly added or newly crossed files stay `<= 400`
   lines, touched Rust functions stay `<= 100` lines, and a PR may not add more
   `too_many_arguments` allows than it removes (override one line with
   `lint:allow-ok <reason>`).
@@ -195,14 +195,14 @@ caveats, current gates/approvals, and gotchas, ask the brain
 - `concepts-fold-build-test-ci-safety` — fmt gate, non-test lints (incl. byte-slice ban), workspace path-dep model, downstream submodule pointer policy.
 - `concepts-fold-dev-run-and-app-isolation` — dev-node flags, app-isolation opt-out, socket-only-default vs `--with-tcp`, keyless dev, log volume knobs, Lambda/CDK.
 - `concepts-fold-error-handling-idioms` — `From<SourceError>` + bare `?`; error types; coding standards.
-- `concepts-fold-endpoint-registry` — `lastdb_node/environments.json` single source of truth (`folddb_profile` via `lastdb_node/build.rs`), no-hardcoded-urls lint.
+- `concepts-fold-endpoint-registry` — `lastdb_node/environments.json` single source of truth (`lastdb_node::profile` via `lastdb_node/build.rs`), no-hardcoded-urls lint.
 - `concepts-fold-trust-boundary-loopback` — loopback owner-context invariant + target trust model + door-2 release gate.
 - `concepts-fold-db-node-internals` — fold_db core architecture, storage, schema system, feature flags, AI provider config.
 - `concepts-fold-schema-service` — historical note; Schema Service HTTP is removed (advice vocabulary remains for schema-advisor).
 - `concepts-observability-conventions` — tracing/redaction/spawn/egress rules.
 - `concepts-edgevector-repo-layout`, `projects-monorepo-consolidation` — layout + migration history.
 - `concepts-claude-shell-gotchas-edgevector` — zsh glob / sandboxed PATH.
-- Size limits (`fold_db/crates/model/src/record_value.rs`, `fold_db/crates/model/src/keys.rs`, `fold_db/crates/core/src/limits.rs`). A local write has the 64 KiB record cap (`MAX_RECORD_BYTES`). `LASTDB_MAX_FIELD_VALUE_BYTES` (256 KiB default, absolute max 1 MiB) configures the status-only `max_peer_field_value` field; no write path reads it. A growing list is one record per entry in a HashRange schema; large bytes go in a file blob.
+- Size limits (`contracts/disk_format/src/versions.rs`, `contracts/lastdb_api/src/limits.rs`, `fold_db/crates/model/src/record_value.rs`, `fold_db/crates/model/src/keys.rs`). A local write has the 64 KiB record cap (`MAX_RECORD_BYTES`). A growing list is one record per entry in a HashRange schema; large bytes go in a file blob.
 
 The docs folders were removed on 2026-11-02 (Tom). `docs/app-api.md` is the
 app API contract. `docs/home-format.md` describes the format 16 home on disk as
