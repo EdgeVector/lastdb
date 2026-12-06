@@ -213,9 +213,14 @@ Edge cases:
 ### Read: a public GET
 
 ```
-GET https://mailbox.<exemem domain>/m/<hex address>     → the object, or 404
-GET https://mailbox.<exemem domain>/d/<hex address>     → the object, or 404
+GET https://mailbox-dev.lastdb.com/m/<hex address>     → the object, or 404 (DEV)
+GET https://mailbox.lastdb.com/m/<hex address>         → the object, or 404 (PROD)
+GET https://mailbox-dev.lastdb.com/d/<hex address>     → the object, or 404 (DEV)
+GET https://mailbox.lastdb.com/d/<hex address>         → the object, or 404 (PROD)
 ```
+
+DEV is `mailbox-dev.lastdb.com` and PROD is `mailbox.lastdb.com`. The
+certificate covers `*.lastdb.com`, so the DEV name is one label.
 
 - The bucket is served on a custom domain with public read and **no listing**.
   No account, no ExeMem call. A missing object and an empty mailbox are the same
