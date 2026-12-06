@@ -4,16 +4,23 @@
 
 use crate::app_registry_index::{self as registry, ABSENT};
 use app_identity_crypto::{
-    github_repo, verifying_key_from_base64, InterfaceList, LIST_CHANNELS, MAX_LIST_BYTES,
+    github_repo, verifying_key_from_base64, InterfaceList, VerifyingKey, LIST_CHANNELS,
+    MAX_LIST_BYTES,
 };
+use exemem_cloud_api::registry::MAX_SIGNED_INDEX_OBJECT_BYTES;
 use lastdb_node::profile::endpoints::{registry_index_url_for, registry_list_key_for, Environment};
 use schema_service_core::advice::CatalogSchema;
-use schema_service_core::ranking::{rank_document_path, RankDocument};
+use schema_service_core::ranking::{rank_bundle_path, rank_document_path, RankDocument};
 use schema_types::{expand_manifest_schema, DeclarativeSchemaDefinition};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
+
+enum FetchOutcome {
+    Bytes(Vec<u8>),
+    Absent(String),
+}
 
 /// Verified rank document plus owned schema definitions for catalog advice.
 pub(crate) struct RegistrySnapshot {
@@ -67,21 +74,23 @@ impl RegistryClient {
         })
     }
 
-    /// Fetch and verify `v1/rank/{channel}/api/1.json`. Failures are fatal.
+    /// Fetch and verify `{channel}/api/1/rank.signed.json`, falling back to
+    /// `{channel}/api/1.json` + `.sig` only when the atomic bundle is absent.
     pub(crate) fn load_rank(&self) -> Result<RankDocument, String> {
-        let path = rank_document_path(&self.channel);
-        let url = format!("{}/{}", self.rank_base()?, path);
-        let (bytes, signature) = self.fetch_signed(&url)?;
-        let raw_key = registry_list_key_for(self.environment);
-        if raw_key.is_empty() {
-            return Err(format!(
-                "registry list key for {} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)",
-                self.environment
-            ));
-        }
-        let trust = verifying_key_from_base64(raw_key)
-            .map_err(|error| format!("pinned registry list key is invalid: {error}"))?;
-        RankDocument::load(&bytes, &signature, &trust, &self.channel, 1).map_err(|error| {
+        let trust = self.trust_key()?;
+        let base = self.rank_base()?;
+        let bundle_url = format!("{base}/{}", rank_bundle_path(&self.channel));
+        let loaded = match self.fetch_outcome(&bundle_url, MAX_SIGNED_INDEX_OBJECT_BYTES as u64)? {
+            FetchOutcome::Bytes(envelope_bytes) => {
+                RankDocument::load_bundle(&envelope_bytes, &trust, &self.channel, 1)
+            }
+            FetchOutcome::Absent(_) => {
+                let url = format!("{base}/{}", rank_document_path(&self.channel));
+                let (bytes, signature) = self.fetch_signed(&url)?;
+                RankDocument::load(&bytes, &signature, &trust, &self.channel, 1)
+            }
+        };
+        loaded.map_err(|error| {
             format!(
                 "registry rank for {}/{} could not be verified: {error}",
                 self.environment.as_str(),
@@ -105,44 +114,38 @@ impl RegistryClient {
         let needed = ranked_app_ids(&rank);
         let mut definitions = Vec::new();
         let mut meta = Vec::new();
+        let mut skipped_apps = BTreeSet::new();
         for entry in &list.apps {
             if !needed.contains(entry.app_id.as_str()) {
                 continue;
             }
-            let manifest = self.fetch_manifest(entry)?;
-            let schemas = manifest
-                .get("schemas")
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
-                    format!(
-                        "listed app {} at {} has no schemas array",
-                        entry.app_id, entry.sha
-                    )
-                })?;
-            for schema in schemas {
-                let prepared = prepare_definition(&entry.app_id, schema).map_err(|error| {
-                    format!(
-                        "listed app {} schema could not be prepared: {error}",
-                        entry.app_id
-                    )
-                })?;
-                if rank.schema(&prepared.name).is_none() {
-                    continue;
+            match self.load_app_schemas(entry, &rank) {
+                Ok(rows) => {
+                    for (prepared, row_meta) in rows {
+                        meta.push(row_meta);
+                        definitions.push(prepared);
+                    }
                 }
-                meta.push(CatalogMeta {
-                    app_id: entry.app_id.clone(),
-                    source: entry.source.clone(),
-                    sha: entry.sha.clone(),
-                    channel: entry.channel.clone(),
-                    api_version: entry.api_version,
-                    schema_name: prepared.name.clone(),
-                });
-                definitions.push(prepared);
+                Err(err) => {
+                    eprintln!(
+                        "warning: skipping catalog schemas for {}: {err}",
+                        entry.app_id
+                    );
+                    skipped_apps.insert(entry.app_id.as_str());
+                }
             }
         }
         let loaded: BTreeSet<_> = meta.iter().map(|row| row.schema_name.as_str()).collect();
         for row in &rank.schemas {
-            if !loaded.contains(row.name.as_str()) {
+            let skipped = row
+                .apps
+                .iter()
+                .any(|app| skipped_apps.contains(app.as_str()))
+                || row
+                    .name
+                    .split_once('/')
+                    .is_some_and(|(owner, _)| skipped_apps.contains(owner));
+            if !loaded.contains(row.name.as_str()) && !skipped {
                 return Err(format!(
                     "ranked schema {} has no matching listed definition",
                     row.name
@@ -156,14 +159,71 @@ impl RegistryClient {
         })
     }
 
-    fn rank_base(&self) -> Result<String, String> {
+    fn load_app_schemas(
+        &self,
+        entry: &app_identity_crypto::ListEntry,
+        rank: &RankDocument,
+    ) -> Result<Vec<(DeclarativeSchemaDefinition, CatalogMeta)>, String> {
+        let manifest = self.fetch_manifest(entry)?;
+        let schemas = manifest
+            .get("schemas")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                format!(
+                    "listed app {} at {} has no schemas array",
+                    entry.app_id, entry.sha
+                )
+            })?;
+        let mut rows = Vec::new();
+        for schema in schemas {
+            let prepared = prepare_definition(&entry.app_id, schema).map_err(|error| {
+                format!(
+                    "listed app {} schema could not be prepared: {error}",
+                    entry.app_id
+                )
+            })?;
+            if rank.schema(&prepared.name).is_none() {
+                continue;
+            }
+            let row_meta = CatalogMeta {
+                app_id: entry.app_id.clone(),
+                source: entry.source.clone(),
+                sha: entry.sha.clone(),
+                channel: entry.channel.clone(),
+                api_version: entry.api_version,
+                schema_name: prepared.name.clone(),
+            };
+            rows.push((prepared, row_meta));
+        }
+        Ok(rows)
+    }
+
+    fn missing_config(&self, what: &str) -> String {
+        format!(
+            "{what} for {} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)",
+            self.environment
+        )
+    }
+
+    fn trust_key(&self) -> Result<VerifyingKey, String> {
+        let raw_key = registry_list_key_for(self.environment);
+        if raw_key.is_empty() {
+            return Err(self.missing_config("registry list key"));
+        }
+        verifying_key_from_base64(raw_key)
+            .map_err(|error| format!("pinned registry list key is invalid: {error}"))
+    }
+
+    fn index_base(&self) -> Result<String, String> {
         let index = registry_index_url_for(self.environment).trim_end_matches('/');
         if index.is_empty() {
-            return Err(format!(
-                "registry index URL for {} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)",
-                self.environment
-            ));
+            return Err(self.missing_config("registry index URL"));
         }
+        Ok(index.to_owned())
+    }
+
+    fn rank_base(&self) -> Result<String, String> {
+        let index = self.index_base()?;
         let Some(root) = index.strip_suffix("/v1/lists") else {
             return Err(format!(
                 "registry index URL is not a /v1/lists endpoint: {index}"
@@ -172,33 +232,50 @@ impl RegistryClient {
         Ok(format!("{root}/v1/rank"))
     }
 
-    fn load_list(&self) -> Result<InterfaceList, String> {
-        let index = registry_index_url_for(self.environment).trim_end_matches('/');
-        if index.is_empty() {
-            return Err(format!(
-                "registry index URL for {} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)",
-                self.environment
-            ));
-        }
-        let url = format!("{index}/{}/api/1.json", self.channel);
-        let (bytes, signature) = self.fetch_signed(&url)?;
-        let raw_key = registry_list_key_for(self.environment);
-        if raw_key.is_empty() {
-            return Err(format!(
-                "registry list key for {} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)",
-                self.environment
-            ));
-        }
-        let trust = verifying_key_from_base64(raw_key)
-            .map_err(|error| format!("pinned registry list key is invalid: {error}"))?;
-        app_identity_crypto::load_interface_list(&bytes, &signature, &trust, &self.channel, 1)
-            .map_err(|error| {
-                format!(
-                    "registry list for {}/{} could not be verified: {error}",
-                    self.environment.as_str(),
-                    self.channel
+    /// Fetch and verify `{channel}/api/1/releases.signed.json`, falling back to
+    /// `{channel}/api/1.json` + `.sig` only when the atomic v2 bundle is absent.
+    pub(crate) fn load_list(&self) -> Result<InterfaceList, String> {
+        let trust = self.trust_key()?;
+        let base = self.index_base()?;
+        let bundle_url = format!("{base}/{}/api/1/releases.signed.json", self.channel);
+        let list = match self.fetch_outcome(&bundle_url, MAX_SIGNED_INDEX_OBJECT_BYTES as u64)? {
+            FetchOutcome::Bytes(envelope_bytes) => app_identity_crypto::load_interface_list_bundle(
+                &envelope_bytes,
+                &trust,
+                &self.channel,
+                1,
+            ),
+            FetchOutcome::Absent(_) => {
+                let url = format!("{base}/{}/api/1.json", self.channel);
+                let (bytes, signature) = self.fetch_signed(&url)?;
+                app_identity_crypto::load_interface_list(
+                    &bytes,
+                    &signature,
+                    &trust,
+                    &self.channel,
+                    1,
                 )
-            })
+            }
+        }
+        .map_err(|error| {
+            format!(
+                "registry list for {}/{} could not be verified: {error}",
+                self.environment.as_str(),
+                self.channel
+            )
+        })?;
+        if let Some(env) = list
+            .environment
+            .as_deref()
+            .filter(|env| *env != self.environment.as_str())
+        {
+            return Err(format!(
+                "registry list for {}/{} belongs to environment {env}",
+                self.environment.as_str(),
+                self.channel
+            ));
+        }
+        Ok(list)
     }
 
     fn fetch_signed(&self, url: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
@@ -228,16 +305,23 @@ impl RegistryClient {
     }
 
     fn fetch_bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
+        match self.fetch_outcome(url, limit)? {
+            FetchOutcome::Bytes(bytes) => Ok(bytes),
+            FetchOutcome::Absent(error) => {
+                Err(format!("could not fetch {url}: HTTP absent ({error})"))
+            }
+        }
+    }
+
+    fn fetch_outcome(&self, url: &str, limit: u64) -> Result<FetchOutcome, String> {
         let client = registry::registry_http_client()?;
         let result = crate::block_on(
             "registry fetch",
             registry::fetch_url_capped(client, url, url, limit),
         );
         match result {
-            Ok(bytes) => Ok(bytes),
-            Err(error) if error.starts_with(ABSENT) => {
-                Err(format!("could not fetch {url}: HTTP absent ({error})"))
-            }
+            Ok(bytes) => Ok(FetchOutcome::Bytes(bytes)),
+            Err(error) if error.starts_with(ABSENT) => Ok(FetchOutcome::Absent(error)),
             Err(error) => Err(format!("could not fetch {url}: {error}")),
         }
     }
@@ -274,41 +358,6 @@ fn prepare_definition(app_id: &str, entry: &Value) -> Result<DeclarativeSchemaDe
     };
     schema.normalize_owned_declaration("app_id", &namespace)?;
     Ok(schema)
-}
-
-/// JSON view of a verified rank document for `lastdb app rank`.
-pub(crate) fn rank_json(rank: &RankDocument) -> Result<Value, String> {
-    serde_json::to_value(rank).map_err(|error| error.to_string())
-}
-
-/// Human-readable rank summary.
-pub(crate) fn print_rank(rank: &RankDocument) {
-    println!(
-        "channel={} api_version={} seq={} generated_at={} apps={} schemas={}",
-        rank.channel,
-        rank.api_version,
-        rank.seq,
-        rank.generated_at,
-        rank.apps.len(),
-        rank.schemas.len()
-    );
-    for app in &rank.apps {
-        println!(
-            "  app {} score={} indexer={} reader_writer={} adoption={}",
-            app.app_id, app.score, app.links.indexer, app.links.reader_writer, app.links.adoption
-        );
-    }
-    for schema in &rank.schemas {
-        println!(
-            "  schema {} score={} apps={} indexer={} reader_writer={} adoption={}",
-            schema.name,
-            schema.score,
-            schema.apps.len(),
-            schema.links.indexer,
-            schema.links.reader_writer,
-            schema.links.adoption
-        );
-    }
 }
 
 pub(crate) fn parse_environment(raw: &str) -> Result<Environment, String> {

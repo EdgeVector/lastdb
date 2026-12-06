@@ -1,10 +1,10 @@
 //! Review, plan, recommend, and rank entry points for `lastdb app`.
 
-use super::registry::{self, parse_environment, RegistryClient, RegistrySnapshot};
+use super::registry::{parse_environment, RegistryClient, RegistrySnapshot};
 use crate::cli_defs::{
     AdvisorRegistryArgs, AppPlanArgs, AppRankArgs, AppRecommendArgs, AppReviewArgs,
 };
-use schema_service_core::{advice::SchemaAdviceRequest, SchemaServiceState};
+use schema_service_core::{advice::SchemaAdviceRequest, ranking::RankDocument, SchemaServiceState};
 use schema_types::expand_manifest_schema;
 use serde_json::{json, Value};
 use std::io::{self, Read};
@@ -173,13 +173,41 @@ pub(crate) fn rank(args: &AppRankArgs) -> Result<(), String> {
     if args.json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&registry::rank_json(&rank)?)
-                .map_err(|error| error.to_string())?
+            serde_json::to_string_pretty(&rank).map_err(|error| error.to_string())?
         );
     } else {
-        registry::print_rank(&rank);
+        print_rank(&rank);
     }
     Ok(())
+}
+
+fn print_rank(rank: &RankDocument) {
+    println!(
+        "channel={} api_version={} seq={} generated_at={} apps={} schemas={}",
+        rank.channel,
+        rank.api_version,
+        rank.seq,
+        rank.generated_at,
+        rank.apps.len(),
+        rank.schemas.len()
+    );
+    for app in &rank.apps {
+        println!(
+            "  app {} score={} indexer={} reader_writer={} adoption={}",
+            app.app_id, app.score, app.links.indexer, app.links.reader_writer, app.links.adoption
+        );
+    }
+    for schema in &rank.schemas {
+        println!(
+            "  schema {} score={} apps={} indexer={} reader_writer={} adoption={}",
+            schema.name,
+            schema.score,
+            schema.apps.len(),
+            schema.links.indexer,
+            schema.links.reader_writer,
+            schema.links.adoption
+        );
+    }
 }
 
 /// Run advisor findings for a manifest without failing the caller when rank

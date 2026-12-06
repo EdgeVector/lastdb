@@ -1,0 +1,183 @@
+//! Public registry app inspection (`lastdb app info`).
+
+use super::registry::{parse_environment, RegistryClient};
+use crate::cli_defs::AppInfoArgs;
+use app_identity_crypto::ListEntry;
+use exemem_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
+use schema_service_core::ranking::RankedApp;
+use serde_json::{json, Value};
+
+/// Inspect one public app listing from `releases.signed.json` plus optional rank score.
+pub(crate) fn info(args: &AppInfoArgs) -> Result<(), String> {
+    if !app_identity_crypto::valid_app_id(&args.app_id) {
+        return Err("invalid app_id".into());
+    }
+    let env = parse_environment(&args.registry.env)?;
+    let client = RegistryClient::new(env, &args.registry.channel)?;
+    let list = client.load_list()?;
+    let entry = list
+        .apps
+        .iter()
+        .find(|row| row.app_id == args.app_id)
+        .ok_or_else(|| {
+            format!(
+                "app '{}' is not listed on {}/{}",
+                args.app_id, args.registry.env, args.registry.channel
+            )
+        })?;
+    let rank = match client.load_rank() {
+        Ok(doc) => doc.apps.into_iter().find(|app| app.app_id == args.app_id),
+        Err(error) => {
+            eprintln!("note: signed registry rank unavailable ({error})");
+            None
+        }
+    };
+    let releases: Vec<&ListEntry> = list
+        .releases
+        .iter()
+        .filter(|row| row.app_id == args.app_id)
+        .collect();
+    if args.json {
+        crate::print_pretty_json(&info_json(
+            entry,
+            &args.registry.env,
+            rank.as_ref(),
+            &releases,
+        ));
+    } else {
+        print_human_info(entry, &args.registry.env, rank.as_ref(), &releases);
+    }
+    Ok(())
+}
+
+fn info_json(
+    entry: &ListEntry,
+    env: &str,
+    rank: Option<&RankedApp>,
+    releases: &[&ListEntry],
+) -> Value {
+    let release_rows: Vec<Value> = releases
+        .iter()
+        .map(|row| {
+            json!({
+                "app_version": row.app_version,
+                "sha": row.sha,
+                "published_at": row.published_at,
+                "lastdb_build": row.lastdb_build,
+            })
+        })
+        .collect();
+    json!({
+        "app_id": entry.app_id,
+        "environment": env,
+        "channel": entry.channel,
+        "api_version": entry.api_version,
+        "app_version": entry.app_version,
+        "status": entry.status,
+        "published_at": entry.published_at,
+        "lastdb_build": entry.lastdb_build,
+        "outbox_format_version": entry.outbox_format_version,
+        "publisher_account": entry.publisher_account,
+        "publisher_key": entry.publisher_key,
+        "publisher_delegation": entry.publisher_delegation,
+        "source": entry.source,
+        "sha": entry.sha,
+        "access": entry.access,
+        "dependencies": entry.dependencies,
+        "indexers": entry.indexers,
+        "indexer": entry.indexer,
+        "rank": rank,
+        "releases": release_rows,
+    })
+}
+
+fn print_human_info(
+    entry: &ListEntry,
+    env: &str,
+    rank: Option<&RankedApp>,
+    releases: &[&ListEntry],
+) {
+    println!("App:           {}", entry.app_id);
+    println!("Environment:   {env}");
+    println!(
+        "Channel:       {} (app API {})",
+        entry.channel, entry.api_version
+    );
+    println!("Version:       {}", entry.app_version);
+    println!("Status:        {}", entry.status);
+    println!("Published at:  {}", entry.published_at);
+    println!("LastDB build:  {}", entry.lastdb_build);
+    println!("Publisher:     {}", entry.publisher_account);
+    println!("Publisher key: {}", entry.publisher_key);
+    if let Some(delegation) = &entry.publisher_delegation {
+        println!("Delegate key:  {}", delegation.delegate_key);
+    }
+    println!("Source:        {}", entry.source);
+    println!("Commit SHA:    {}", entry.sha);
+    if let Some(ranked) = rank {
+        println!(
+            "Rank score:    {} (reader_writer={} adoption={} indexer={})",
+            ranked.score, ranked.links.reader_writer, ranked.links.adoption, ranked.links.indexer
+        );
+    } else {
+        println!("Rank score:    unranked");
+    }
+    print_access(entry);
+    print_dependencies(entry);
+    if let Some(indexers) = entry.indexers.as_deref().filter(|ids| !ids.is_empty()) {
+        println!("Indexers:      {}", indexers.join(", "));
+    }
+    if entry.indexer == Some(true) {
+        println!("Indexer:       true");
+    }
+    if !releases.is_empty() {
+        println!("Releases:");
+        for row in releases {
+            println!("  {}\t{}\t{}", row.app_version, row.sha, row.published_at);
+        }
+    }
+}
+
+fn print_access(entry: &ListEntry) {
+    let Some(access) = &entry.access else {
+        println!("Access:        none");
+        return;
+    };
+    println!("Access:");
+    print_schema_set("read", &access.read);
+    print_schema_set("write", &access.write);
+    let extensions = if access.extensions.is_empty() {
+        "none".to_owned()
+    } else {
+        access.extensions.join(", ")
+    };
+    println!("  extensions:  {extensions}");
+}
+
+fn print_schema_set(side: &str, set: &InterfaceSchemaSet) {
+    match set {
+        InterfaceSchemaSet::All(star) => println!("  {side:<11}  {star}"),
+        InterfaceSchemaSet::Named(map) if map.is_empty() => println!("  {side:<11}  none"),
+        InterfaceSchemaSet::Named(map) => {
+            println!("  {side}:");
+            for (name, hash) in map {
+                println!("    {name} ({hash})");
+            }
+        }
+    }
+}
+
+fn print_dependencies(entry: &ListEntry) {
+    match &entry.dependencies {
+        None => println!("Dependencies:  none"),
+        Some(Dependencies::Legacy(list)) if list.is_empty() => println!("Dependencies:  none"),
+        Some(Dependencies::Legacy(list)) => println!("Dependencies:  {}", list.join(", ")),
+        Some(Dependencies::Ranges(map)) if map.is_empty() => println!("Dependencies:  none"),
+        Some(Dependencies::Ranges(map)) => {
+            println!("Dependencies:");
+            for (app, range) in map {
+                println!("  {app}: {range}");
+            }
+        }
+    }
+}
