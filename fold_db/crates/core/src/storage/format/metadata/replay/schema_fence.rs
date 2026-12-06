@@ -69,4 +69,31 @@ impl Metadata {
             .map_err(read_err)
             .map(|()| true)
     }
+
+    /// Lower a conflict-derived `drop-winner` floor when an earlier compatible
+    /// declaration strictly above `schema-fence` lowers the live schema epoch.
+    /// Never lowers `drop-winner` below `schema-fence`, and never alters a
+    /// pre-fence home that has no `schema-fence` row.
+    pub(crate) async fn lower_replay_drop_schema(
+        &self,
+        schema: &str,
+        epoch: &ReplayStamp,
+    ) -> Res<bool> {
+        let Some(fence) = self.replay_schema_fence(schema).await? else {
+            return Ok(false);
+        };
+        let Some(drop_held) = self.replay_drop_winner(schema).await? else {
+            return Ok(false);
+        };
+        let target = fence.max(epoch.clone());
+        if drop_held <= target {
+            return Ok(false);
+        }
+        let bytes = serde_json::to_vec(&target).map_err(read_err)?;
+        let key = super::ReplayTarget::Schema(schema).key(super::DROP_SLOT);
+        self.stage(vec![(key, Some(bytes))])
+            .await
+            .map_err(read_err)
+            .map(|()| true)
+    }
 }

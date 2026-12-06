@@ -67,34 +67,37 @@ impl Metadata {
         self.stage(staged).await.map_err(read_err)
     }
 
-    /// Remove every replay stamp, creation, and saved-fields row for `address` in
-    /// the current write scope so an incompatible record pruned during schema
-    /// reconciliation leaves no stale stamps behind.
-    pub(crate) async fn clear_record_replay(&self, address: &str) -> Res {
+    /// First declaration stamp of `schema`'s current live epoch, stored at
+    /// `signed-replay-created:schema:<sha256(schema)>`.
+    pub(crate) async fn replay_schema_epoch(&self, schema: &str) -> Res<Option<ReplayStamp>> {
         self.require_scope().map_err(read_err)?;
-        let digest = lastdb_model::hex::sha256_hex(address);
-        let mut ops = Vec::with_capacity(7);
-        for slot in [
-            WINNER_SLOT,
-            super::FILE_SLOT,
-            super::INLINE_SLOT,
-            super::DELETE_SLOT,
-            CREATED_CTX,
-            SAVED_FIELDS_CTX,
-        ] {
-            let hides = if matches!(slot, WINNER_SLOT | CREATED_CTX) {
-                super::STAMP_HIDES_BYTES
-            } else {
-                0
-            };
-            ops.push(crate::storage::KvMutation::trim(
-                format!("{slot}record:{digest}"),
-                hides,
-            ));
-        }
-        if let Some(index_key) = super::saved::saved_fields_schema_key(address) {
-            ops.push(crate::storage::KvMutation::trim(index_key, 0));
-        }
-        self.store.batch_mutate(ops).await.map_err(read_err)
+        let key = ReplayTarget::Schema(schema).key(CREATED_CTX);
+        let row: Option<ReplayCreation> = self
+            .store
+            .get(key.as_bytes())
+            .await
+            .map_err(read_err)?
+            .map(|bytes| serde_json::from_slice(&bytes).map_err(read_err))
+            .transpose()?;
+        Ok(row.map(|creation| creation.stamp))
+    }
+
+    /// Stage or clear the first declaration stamp of `schema`'s current live epoch.
+    pub(crate) async fn stage_replay_schema_epoch(
+        &self,
+        schema: &str,
+        stamp: Option<&ReplayStamp>,
+    ) -> Res {
+        let key = ReplayTarget::Schema(schema).key(CREATED_CTX);
+        let value = stamp
+            .map(|stamp| {
+                serde_json::to_vec(&ReplayCreation {
+                    stamp: stamp.clone(),
+                    created_by: None,
+                })
+            })
+            .transpose()
+            .map_err(read_err)?;
+        self.stage(vec![(key, value)]).await.map_err(read_err)
     }
 }

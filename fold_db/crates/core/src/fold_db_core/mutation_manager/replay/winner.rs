@@ -34,6 +34,39 @@ impl MutationManager {
             .await
     }
 
+    /// First declaration stamp of `schema`'s current live epoch in the current replay scope.
+    pub async fn replay_schema_epoch(
+        &self,
+        schema: &str,
+    ) -> Result<Option<ReplayStamp>, SchemaError> {
+        self.db_ops.metadata().replay_schema_epoch(schema).await
+    }
+
+    /// Stage or clear the first declaration stamp of `schema`'s current live epoch.
+    pub async fn stage_replay_schema_epoch(
+        &self,
+        schema: &str,
+        stamp: Option<&ReplayStamp>,
+    ) -> Result<(), SchemaError> {
+        self.db_ops
+            .metadata()
+            .stage_replay_schema_epoch(schema, stamp)
+            .await
+    }
+
+    /// Lower a conflict-derived `drop-winner` floor when an earlier compatible
+    /// declaration lowers `schema`'s live epoch above `schema-fence`.
+    pub async fn lower_replay_drop_schema(
+        &self,
+        schema: &str,
+        epoch: &ReplayStamp,
+    ) -> Result<bool, SchemaError> {
+        self.db_ops
+            .metadata()
+            .lower_replay_drop_schema(schema, epoch)
+            .await
+    }
+
     /// The stamp of the newest write of the fields of the record at `key` in `schema`,
     /// or `None` when no captured or applied write has one. `key` is the primary key: the
     /// hash, and the range in a range schema. An unknown or blocked schema has none.

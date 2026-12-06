@@ -2,8 +2,8 @@
 
 use super::{require_explicit_record_keys, Schema, SchemaCore, SchemaError, SchemaState};
 use crate::db_operations::schema_store::{
-    is_compatible_schema_update, is_storage_layout_compatible, merge_replay_schemas,
-    prune_fenced_schema, replay_field_winners_for, resolve_fenced_merge, SchemaDrop,
+    is_compatible_schema_update, merge_replay_schemas, prune_fenced_schema,
+    replay_field_winners_for, resolve_fenced_merge, SchemaDrop,
 };
 use crate::db_operations::AlternateIndexReport;
 use crate::storage::disk_pack::transaction;
@@ -86,17 +86,6 @@ impl SchemaCore {
         existing.ensure_field_hashes();
         next.ensure_field_hashes();
         is_compatible_schema_update(&existing, &next)
-    }
-
-    pub fn is_storage_layout_compatible(
-        existing: &Schema,
-        next: &Schema,
-    ) -> Result<bool, SchemaError> {
-        let mut existing = existing.clone();
-        let mut next = next.clone();
-        existing.ensure_field_hashes();
-        next.ensure_field_hashes();
-        is_storage_layout_compatible(&existing, &next)
     }
 
     /// Build per-field replay provenance for a freshly installed remote schema.
