@@ -1,6 +1,11 @@
 # R2 mutation log files with peer gossip
 
-Date: 2026-12-04. Status: **concrete review draft; not implemented**.
+Date: 2026-12-04. Status: **Withdrawn** on 2026-12-06.
+
+Tom, 2026-12-06: "Let's cancel the gossip model since hole punching is hard."
+
+Node-to-node connections are gone. Sync stays on the relay: `log.streams` head listing, then `log.read`. The text below is the withdrawn draft and is not a plan.
+
 Tom chose this direction: each mutation-log file uploads to R2, then nodes
 announce its existence through gossip. ExeMem handles discovery, upload/download
 authorization and payments. **B2 remains the store for file blobs.** The protocol
