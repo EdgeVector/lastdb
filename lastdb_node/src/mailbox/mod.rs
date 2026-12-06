@@ -5,6 +5,7 @@
 //! and SHA-256, and reads `m/` and `d/` from the public host.
 
 mod http;
+pub mod invite;
 mod seal;
 mod transfer;
 
@@ -82,6 +83,10 @@ pub enum MailboxError {
     SizeExceeded,
     /// HTTP 429, including the storage quota refusal.
     RateLimited,
+    /// The invite token's end has passed.
+    Expired,
+    /// The request address holds a different object's bytes.
+    AlreadyUsed,
     /// The HTTP exchange did not complete.
     Transport,
     /// Another HTTP status.
@@ -100,6 +105,8 @@ impl fmt::Display for MailboxError {
             Self::PaymentRequired => f.write_str("mailbox upload requires a paid account"),
             Self::SizeExceeded => f.write_str("mailbox object exceeds its size cap"),
             Self::RateLimited => f.write_str("mailbox upload is rate limited"),
+            Self::Expired => f.write_str("mailbox invite has ended"),
+            Self::AlreadyUsed => f.write_str("mailbox invite was already used"),
             Self::Transport => f.write_str("mailbox transport failed"),
             Self::Status(code) => write!(f, "mailbox request failed: {code}"),
         }

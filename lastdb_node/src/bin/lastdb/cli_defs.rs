@@ -109,6 +109,9 @@ pub(super) enum Command {
     Telemetry(crate::telemetry_cmds::TelemetryCommand),
     #[command(subcommand)]
     Share(ShareCommand),
+    /// Encrypted mailbox invites. Off unless LASTDB_MAILBOX=1.
+    #[command(subcommand)]
+    Mailbox(super::mailbox_cmds::MailboxCommand),
     #[command(subcommand)]
     Db(DatabaseCommand),
     #[command(subcommand)]

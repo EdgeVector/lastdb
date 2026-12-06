@@ -98,6 +98,9 @@ not decided (`designs/one-database-type.md`, section 9).
                              `install-id`, `rejected`, `setup-pending`, `list-cache/`, `job-definition.before-adopt`. Not in a snapshot
   ops-history/
     ops-<unix_secs>.jsonl    local request history lines written once a minute. Not in a snapshot.
+  mailbox-invites/           mode-0600 invite tokens an owner is still watching, one file named by the request address, plus `<address>.grant` after the grant is signed. The token is a bearer secret until redemption. Removed when the invite ends, the request cannot be opened, or the join upload succeeds. Not in a snapshot.
+  mailbox-requests/          mode-0600 sealed invite request, written before the voucher is spent and reused on a retry of the same token. Not in a snapshot.
+  mailbox-joins/             mode-0600 sealed invite response after the joiner accepts it. Not in a snapshot.
   databases/
     registry.json            every database on this node, the default one included: id, name,
                              relay, and how this node holds the read key (derived from its seed,
