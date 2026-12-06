@@ -107,7 +107,7 @@ pub(super) async fn get_object(
     }
     let body = read_bounded_bytes(resp, max_bytes)
         .await
-        .map_err(map_read)?;
+        .map_err(|err| map_read(&err))?;
     if status == 200 {
         Ok(Some(body))
     } else {
@@ -148,11 +148,11 @@ async fn exchange(
     let status = resp.status().as_u16();
     let body = read_bounded_bytes(resp, max_bytes)
         .await
-        .map_err(map_read)?;
+        .map_err(|err| map_read(&err))?;
     Ok((status, body))
 }
 
-fn map_read(err: BackupTransportError) -> MailboxError {
+fn map_read(err: &BackupTransportError) -> MailboxError {
     match err {
         BackupTransportError::InvalidResponse(_) => MailboxError::SizeExceeded,
         BackupTransportError::Configuration(_) | BackupTransportError::Transport => {
