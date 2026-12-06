@@ -39,23 +39,27 @@ pub(super) async fn drop_schema(
         .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
         .await
         .map_err(fail)?;
-    let reconcile = if dropped {
-        None
+    let (_reconcile_guard, reconcile) = if dropped {
+        (None, None)
     } else {
         let target = planned_fenced_target(ctx, name, &stamp)
             .await
             .map_err(fail)?;
-        Some(
-            reconcile_with_recovery(
-                ctx,
-                client,
-                (stream, header.writer_seq),
-                name,
-                &stamp,
-                target.as_ref(),
-            )
-            .await?,
+        let guard = if target.is_some() {
+            Some(ctx.store.schema_manager().lock_schema_reconcile(name).await)
+        } else {
+            None
+        };
+        let outcome = reconcile_with_recovery(
+            ctx,
+            client,
+            (stream, header.writer_seq),
+            name,
+            &stamp,
+            target.as_ref(),
         )
+        .await?;
+        (guard, Some(outcome))
     };
     manager
         .write_replay_at_head(stream, next, async {

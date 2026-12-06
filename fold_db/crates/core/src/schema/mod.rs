@@ -8,7 +8,8 @@ use crate::storage::disk_pack::transaction::{self, publication};
 use crate::storage::StorageError;
 use ::schema_types::IdentityRecompute;
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
+use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock as AsyncRwLock};
 
 pub use crate::access::manifest_retention::{
     self, ManifestRetention, ManifestRetentionPlan, ManifestRetentionStatus,
@@ -41,6 +42,9 @@ pub struct SchemaCore {
     /// remote schema replay so reconcile+load cannot race a drop or replay.
     schema_writes: tokio::sync::Mutex<()>,
     drops: tokio::sync::Mutex<()>,
+    /// Per-schema reader-writer locks held exclusively while remote schema
+    /// fencing reconciles incompatible records and installs the pruned schema.
+    reconcile_locks: Mutex<HashMap<String, Weak<AsyncRwLock<()>>>>,
 }
 
 impl SchemaCore {
@@ -57,12 +61,48 @@ impl SchemaCore {
             db_ops,
             schema_writes: tokio::sync::Mutex::new(()),
             drops: tokio::sync::Mutex::new(()),
+            reconcile_locks: Mutex::new(HashMap::new()),
         })
     }
 
     /// Serialize schema declarations, seeds, drops, and remote schema replay on this store.
     pub async fn lock_schema_writes(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.schema_writes.lock().await
+    }
+
+    fn schema_reconcile_lock(&self, name: &str) -> Arc<AsyncRwLock<()>> {
+        let mut map = self
+            .reconcile_locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(lock) = map.get(name).and_then(Weak::upgrade) {
+            return lock;
+        }
+        map.retain(|_, weak| weak.strong_count() > 0);
+        let lock = Arc::new(AsyncRwLock::new(()));
+        map.insert(name.to_owned(), Arc::downgrade(&lock));
+        lock
+    }
+
+    /// Exclusively gate non-replay record writes on `name` while fenced
+    /// reconciliation recovers predecessors and installs the pruned schema.
+    pub async fn lock_schema_reconcile(&self, name: &str) -> OwnedRwLockWriteGuard<()> {
+        self.schema_reconcile_lock(name).write_owned().await
+    }
+
+    pub(crate) async fn read_schema_reconcile_guards<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<OwnedRwLockReadGuard<()>> {
+        let locks: Vec<_> = names
+            .into_iter()
+            .map(|name| self.schema_reconcile_lock(name))
+            .collect();
+        let mut guards = Vec::with_capacity(locks.len());
+        for lock in locks {
+            guards.push(lock.read_owned().await);
+        }
+        guards
     }
 
     fn snapshot(&self) -> Result<Arc<SchemaCatalog>, SchemaError> {

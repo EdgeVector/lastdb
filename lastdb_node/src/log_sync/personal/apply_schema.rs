@@ -96,6 +96,18 @@ async fn put_schema(
         let plan = plan_put(ctx, &name, &definition, &stamp, (&receipt.0, &receipt.1))
             .await
             .map_err(fail)?;
+        let _reconcile_guard = match &plan {
+            SchemaPlan::FenceLoser {
+                target: Some(_), ..
+            }
+            | SchemaPlan::ReconcileLoad { .. } => Some(
+                ctx.store
+                    .schema_manager()
+                    .lock_schema_reconcile(&name)
+                    .await,
+            ),
+            _ => None,
+        };
         let reconciled = prepare_plan_reconcile(
             ctx,
             client,
