@@ -9,17 +9,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
-use fold_db::schema::types::{Mutation, MutationType, Schema};
+use fold_db::schema::types::{Mutation, Schema};
 use mutation_log::{
     verify_entry_signature, DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind,
 };
 
-use super::super::apply::{failed, prepare, stamp_of};
+use super::super::apply::{failed, stamp_of};
 use super::super::body::{self, Change, RecordChange, RecordFile};
-use super::super::{files, member_streams, snapshot_entry, Ctx};
+use super::super::{member_streams, snapshot_entry, Ctx};
+use super::recover_select::materialize_digest;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
 use crate::log_sync::stream_reader::StreamReader;
-use crate::profile::private_fs as disk;
 
 const SPOOL_PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 
@@ -37,12 +37,12 @@ struct RecoveryScope<'a> {
     digests: &'a BTreeSet<String>,
 }
 
-struct Candidate {
-    digest: String,
-    header: EntryHeader,
-    body: DataBody,
-    record: RecordChange,
-    spooled_file: Option<PathBuf>,
+pub(super) struct Candidate {
+    pub(super) digest: String,
+    pub(super) header: EntryHeader,
+    pub(super) body: DataBody,
+    pub(super) record: RecordChange,
+    pub(super) spooled_file: Option<PathBuf>,
 }
 
 /// Reconcile stored records of `schema_name` against `floor` and optional pruned
@@ -58,7 +58,7 @@ pub(super) async fn reconcile_with_recovery(
 ) -> Result<ReconcileOutcome, String> {
     let manager = ctx.store.mutation_manager();
     let fail = |error| failed("a schema of another device could not be reconciled", &error);
-    let mut recovered = BTreeMap::new();
+    let mut deferred_recovered = BTreeMap::new();
     if let Some(target_schema) = target {
         let digests = manager
             .find_incompatible_replay_digests(schema_name, floor, target_schema)
@@ -74,16 +74,35 @@ pub(super) async fn reconcile_with_recovery(
             let mut candidates = BTreeMap::new();
             collect_from_relay(ctx, client, &scope, &mut candidates).await?;
             collect_from_spool(ctx, &scope, &mut candidates).await?;
-            recovered = materialize_candidates(ctx, client, candidates).await?;
+            let mut grouped: BTreeMap<String, Vec<(ReplayStamp, Candidate)>> = BTreeMap::new();
+            for (stamp, cand) in candidates {
+                grouped
+                    .entry(cand.digest.clone())
+                    .or_default()
+                    .push((stamp, cand));
+            }
+            for (digest, list) in grouped {
+                let entries = materialize_digest(ctx, client, list).await?;
+                if entries.is_empty() {
+                    continue;
+                }
+                if let Some(deferred) = manager
+                    .recover_live_incompatible_digest(schema_name, floor, target_schema, entries)
+                    .await
+                    .map_err(fail)?
+                {
+                    deferred_recovered.insert(digest, deferred);
+                }
+            }
         }
     }
     let deferred = manager
-        .reconcile_replay_schema_floor(schema_name, floor, target, &recovered)
+        .reconcile_replay_schema_floor(schema_name, floor, target, &deferred_recovered)
         .await
         .map_err(fail)?;
     Ok(ReconcileOutcome {
         deferred,
-        recovered,
+        recovered: deferred_recovered,
     })
 }
 
@@ -311,87 +330,4 @@ fn consider_entry(
             spooled_file,
         },
     );
-}
-
-async fn materialize_candidates(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    candidates: BTreeMap<ReplayStamp, Candidate>,
-) -> Result<RecoveredRecords, String> {
-    let mut grouped: BTreeMap<String, Vec<(ReplayStamp, Candidate)>> = BTreeMap::new();
-    for (stamp, cand) in candidates {
-        grouped
-            .entry(cand.digest.clone())
-            .or_default()
-            .push((stamp, cand));
-    }
-    let mut out: RecoveredRecords = BTreeMap::new();
-    for (digest, list) in grouped {
-        let max_delete = list
-            .iter()
-            .filter(|(_, c)| {
-                matches!(
-                    c.record.mutation.mutation_type,
-                    MutationType::Delete | MutationType::Purge
-                )
-            })
-            .map(|(stamp, _)| stamp.clone())
-            .max();
-        let mut prepared = Vec::new();
-        for (stamp, mut cand) in list {
-            if max_delete.as_ref().is_some_and(|del| &stamp < del) {
-                continue;
-            }
-            let (blob_path, remove_after) = fetch_candidate_blob(ctx, client, &cand).await?;
-            let invalid = prepare(ctx, &mut cand.record, &cand.header, blob_path.as_deref());
-            if remove_after {
-                if let Some(path) = &blob_path {
-                    let _ = disk::remove_private(path);
-                }
-            }
-            if invalid?.is_some() {
-                continue;
-            }
-            prepared.push((stamp, cand.record.mutation));
-        }
-        if !prepared.is_empty() {
-            out.insert(digest, prepared);
-        }
-    }
-    Ok(out)
-}
-
-async fn fetch_candidate_blob(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    cand: &Candidate,
-) -> Result<(Option<PathBuf>, bool), String> {
-    let RecordFile::Put(marker) = &cand.record.file else {
-        return Ok((None, false));
-    };
-    if let Some(spooled) = &cand.spooled_file {
-        return Ok((Some(spooled.clone()), false));
-    }
-    let file = cand
-        .body
-        .file
-        .as_ref()
-        .ok_or("a record sets a file that its entry does not name")?;
-    let sha256 = file.sha256.to_hex();
-    let dest = ctx
-        .host
-        .home
-        .join(disk_format::layout::LOG_SYNC_DIR)
-        .join(&ctx.database_id)
-        .join(disk_format::layout::LOG_SYNC_INCOMING_DIR)
-        .join(format!("recover-{sha256}"));
-    client
-        .blob_get(
-            &ctx.database_id,
-            &sha256,
-            marker.size_bytes + files::ENVELOPE_OVERHEAD,
-            &dest,
-        )
-        .await?;
-    Ok((Some(dest), true))
 }

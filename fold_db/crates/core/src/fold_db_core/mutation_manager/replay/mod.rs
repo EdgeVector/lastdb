@@ -3,6 +3,7 @@
 mod creator;
 mod reconcile;
 mod records;
+mod recover;
 mod saved_fields;
 mod stream;
 mod winner;
