@@ -12,6 +12,7 @@ pub mod host;
 pub mod jobs;
 pub mod lastdb_uds;
 pub mod log_sync;
+pub mod mailbox;
 pub mod offline_home;
 pub(crate) mod owner_seal;
 pub(crate) mod personal_identity;

@@ -38,6 +38,7 @@ sentry-telemetry = ["observability/sentry"]
 cloud_backup_protocol = { path = "../cloud_backup_protocol" }
 disk_format = { workspace = true }
 exemem_cloud_api = { workspace = true }
+encrypted_mailbox = { path = "../contracts/encrypted_mailbox" }
 lastdb_api = { path = "../contracts/lastdb_api" }
 mutation_log = { path = "../contracts/mutation_log" }
 reference_relay = { path = "../reference_relay" }
@@ -68,7 +69,7 @@ bip39 = "2"
 # Recipient contact / cache-key derivation (mirrors fold_db_node crypto).
 hkdf = "0.12"
 sha2 = { workspace = true }
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
 base64 = { workspace = true }
 rand = "0.8"
 uuid = { workspace = true, features = ["v4"] }
