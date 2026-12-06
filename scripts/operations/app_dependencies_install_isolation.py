@@ -103,6 +103,27 @@ def catalog_entry_isolation(op):
             "future-format app silently downgraded to older historical release")
     op.unchanged(before, "failed future-format install changed active apps")
 
+    # 1b. Transitive dependency whose current `apps` entry is quarantined must not silently
+    #     downgrade to historical `1.0.0` when the parent's range (`>=1.0.0`) would match `2.0.0`.
+    parent_app = "iso-parent"
+    parent_10 = op.release(parent_app, "1.0.0", dependencies={future_app: ">=1.0.0"})
+    op.seq += 1
+    _write_v2_catalog(
+        op.index,
+        op,
+        op.seq,
+        apps=[valid_10, parent_10, future_20],
+        releases=[valid_10, parent_10, future_10, future_20],
+    )
+    before = op.snapshot()
+    transitive_refusal = op.install(parent_app, "--accept-install", succeeds=False)
+    transitive_combined = transitive_refusal.stdout + transitive_refusal.stderr
+    require("uses a newer registry format" in transitive_combined and "lastdb upgrade" in transitive_combined,
+            f"transitive quarantined dependency did not report upgrade guidance: {transitive_combined}")
+    require(not (op.apps / future_app / "current").exists(),
+            "transitive quarantined dependency silently downgraded to older historical release")
+    op.unchanged(before, "failed transitive quarantined install changed active apps")
+
     # 2. Harmless unsigned unknown field on a validly signed v2 entry installs cleanly.
     valid_11 = {**op.release(valid_app, "1.1.0"), "display_badge": "verified"}
     op.seq += 1
@@ -200,8 +221,50 @@ def catalog_entry_isolation(op):
     require("publisher signature does not verify" in (forged_install.stdout + forged_install.stderr).lower(),
             f"forged known-field install did not fail closed: {forged_install.stderr}")
 
+    # 5. Installed app outside requested closure constraining a dependency `<2.0.0` allows
+    #    upgrading that dependency to verified historical `1.5.0` even when `2.0.0` is quarantined.
+    shared_dep = "iso-shared-dep"
+    pin_app = "iso-pin"
+    caller_app = "iso-caller"
+    dep_10 = op.release(shared_dep, "1.0.0")
+    dep_15 = op.release(shared_dep, "1.5.0")
+    dep_20 = _with_forged_sig(
+        op.release(shared_dep, "2.0.0"),
+        other_key,
+        {"publisher_proof_v2": {"alg": "future-ed448", "sig": "AAAA"}},
+    )
+    pin_10 = op.release(pin_app, "1.0.0", dependencies={shared_dep: "<2.0.0"})
+    caller_10 = op.release(caller_app, "1.0.0", dependencies={shared_dep: ">=1.5.0"})
+    op.seq += 1
+    _write_v2_catalog(
+        op.index, op, op.seq, apps=[valid_12, pin_10, dep_10], releases=[valid_12, pin_10, dep_10]
+    )
+    pin_prop = op.install(pin_app, "--accept-install", succeeds=False)
+    pin_plan = json.loads(pin_prop.stdout).get("accept_dependency_plan")
+    require(isinstance(pin_plan, str) and len(pin_plan) == 64, f"no plan for {pin_app}: {pin_prop.stdout}")
+    op.install(pin_app, "--accept-install", "--accept-dependency-plan", pin_plan)
+    op.run_app(shared_dep, "1.0.0")
+
+    op.seq += 1
+    _write_v2_catalog(
+        op.index,
+        op,
+        op.seq,
+        apps=[valid_12, pin_10, caller_10, dep_20],
+        releases=[valid_12, pin_10, caller_10, dep_10, dep_15, dep_20],
+    )
+    caller_prop = op.install(caller_app, "--accept-install", succeeds=False)
+    caller_plan = json.loads(caller_prop.stdout).get("accept_dependency_plan")
+    require(
+        isinstance(caller_plan, str) and len(caller_plan) == 64,
+        f"installed dependent constraint did not permit historical upgrade: {caller_prop.stdout} {caller_prop.stderr}",
+    )
+    op.install(caller_app, "--accept-install", "--accept-dependency-plan", caller_plan)
+    op.run_app(shared_dep, "1.5.0")
+    op.run_app(caller_app, "1.0.0")
+
     print(
         "V2 catalog isolation verified end-to-end: valid app installed/upgraded alongside future-proof app, "
         "future-format app refused without downgrade or false unlisted state, harmless unknown field accepted, "
-        "and known-field forged entry still failed closed."
+        "installed dependent constraints honored on quarantined upgrades, and known-field forged entry failed closed."
     )

@@ -70,23 +70,30 @@ fn open(selector: Option<&str>, host: &Host) -> Result<Arc<Database>, HostError>
 }
 
 /// Resolve aliases before comparing with the database of a bound app socket.
+/// On a bound socket, match only `bound_id` and that single database's name so
+/// probing unknown vs existing other database names always answers 403.
 pub(super) fn selected_id(selector: Option<&str>, host: &Host) -> Result<String, HostError> {
     let bound = active_database();
-    match selector {
-        Some(selector) => {
-            let id = id_of(selector, host)?;
-            if bound.as_deref().is_some_and(|bound| bound != id) {
+    match (bound, selector) {
+        (Some(bound_id), Some(selector)) => {
+            if !crate::profile::valid_label_64(selector) {
+                return Err(HostError::new(400, "invalid database identifier"));
+            }
+            let matches_bound = selector == bound_id.as_ref()
+                || host.owned.row_of(bound_id.as_ref()).is_some_and(|row| {
+                    row.id == bound_id.as_ref() && row.name.as_deref() == Some(selector)
+                });
+            if !matches_bound {
                 return Err(HostError::new(
                     403,
                     "this app socket is bound to another database",
                 ));
             }
-            Ok(id)
+            Ok(bound_id.as_ref().to_owned())
         }
-        None => Ok(bound
-            .as_deref()
-            .unwrap_or_else(|| host.owned.default_id())
-            .to_owned()),
+        (Some(bound_id), None) => Ok(bound_id.as_ref().to_owned()),
+        (None, Some(selector)) => id_of(selector, host),
+        (None, None) => Ok(host.owned.default_id().to_owned()),
     }
 }
 

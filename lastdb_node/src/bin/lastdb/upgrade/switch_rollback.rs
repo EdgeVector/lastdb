@@ -144,26 +144,45 @@ impl Switch<'_> {
         }
     }
 
-    /// Stop whatever the job runs now, and wait within the stop bound for it to exit.
+    /// Stop whatever the job runs now, and wait within the stop bound for the service to
+    /// unload, its process to exit, and its socket to stop answering.
     fn stop_new(&self, progress: &Progress) -> Result<(), String> {
-        let running = service::service_pid(self.label).ok().flatten();
-        if running.is_some() || service::is_loaded(self.label).unwrap_or(false) {
+        use std::os::unix::net::UnixStream;
+
+        let mut observed: Vec<u32> = Vec::new();
+        let initial_pid = service::service_pid(self.label).ok().flatten();
+        record_new_pid(&mut observed, initial_pid, progress.snap.pid);
+        let socket = self.socket();
+        let need_stop = initial_pid.is_some()
+            || service::is_loaded(self.label).unwrap_or(false)
+            || UnixStream::connect(&socket).is_ok();
+        if need_stop {
             if let Err(e) = service::stop(self.label, self.stop_wait()) {
                 note(&format!(
                     "stop during rollback: {e}; waiting for the daemon to exit"
                 ));
             }
         }
-        let Some(pid) = running.filter(|pid| *pid != progress.snap.pid) else {
-            return Ok(());
-        };
         let limit = self.stop_wait();
-        poll(limit, Duration::from_secs(1), || {
-            if procs::alive(pid) {
-                Err(format!("pid {pid} still runs"))
-            } else {
-                Ok(())
+        poll(limit, Duration::from_millis(500), || {
+            let live_pid = service::service_pid(self.label)
+                .map_err(|e| format!("cannot check service pid: {e}"))?;
+            record_new_pid(&mut observed, live_pid, progress.snap.pid);
+            if let Some(pid) = live_pid {
+                return Err(format!("service still reports pid {pid}"));
             }
+            if service::is_loaded(self.label)
+                .map_err(|e| format!("cannot check service state: {e}"))?
+            {
+                return Err(format!("service {} is still loaded", self.label));
+            }
+            if let Some(&pid) = observed.iter().find(|&&pid| procs::alive(pid)) {
+                return Err(format!("pid {pid} still runs"));
+            }
+            if UnixStream::connect(&socket).is_ok() {
+                return Err("socket still answers".into());
+            }
+            Ok(())
         })
         .map_err(|e| {
             format!(
@@ -211,5 +230,14 @@ impl Switch<'_> {
         } else {
             Err(e)
         }
+    }
+}
+
+fn record_new_pid(observed: &mut Vec<u32>, pid: Option<u32>, old_pid: u32) {
+    let Some(pid) = pid.filter(|&pid| pid != old_pid) else {
+        return;
+    };
+    if !observed.contains(&pid) {
+        observed.push(pid);
     }
 }

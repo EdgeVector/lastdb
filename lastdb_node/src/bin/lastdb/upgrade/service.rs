@@ -23,7 +23,7 @@ fn user_home() -> Result<PathBuf, String> {
         .ok_or_else(|| "HOME is required".to_string())
 }
 
-fn domain() -> String {
+pub(super) fn domain() -> String {
     format!("gui/{}", rustix::process::getuid().as_raw())
 }
 
@@ -57,7 +57,7 @@ pub(super) fn definition_path(label: &str) -> Result<PathBuf, String> {
     }
 }
 
-const LAUNCHCTL: &str = "/bin/launchctl";
+pub(super) const LAUNCHCTL: &str = "/bin/launchctl";
 pub(super) const SYSTEMCTL: &str = "/usr/bin/systemctl";
 
 pub(super) fn ctl(program: &str, args: &[&str]) -> Result<procs::Captured, String> {
@@ -255,11 +255,7 @@ pub(super) fn start(label: &str) -> Result<(), String> {
     let out = if is_mac() {
         let plist = plist_path(label)?;
         let text = plist.to_str().ok_or("plist path is not UTF-8")?;
-        let boot = ctl(LAUNCHCTL, &["bootstrap", &domain(), text])?;
-        // A job that is loaded already makes `bootstrap` fail; the kickstart still runs it.
-        if !boot.ok && !is_loaded(label)? {
-            return Err(format!("the service did not load: {}", boot.stderr.trim()));
-        }
+        super::service_jobfile::bootstrap_macos(label, text)?;
         return kickstart(label);
     } else {
         let unit = unit_name(label);

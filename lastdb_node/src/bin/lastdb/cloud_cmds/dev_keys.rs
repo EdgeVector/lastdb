@@ -74,16 +74,18 @@ fn issue_developer_key(
         return Err("developer key create returned an invalid API key or mismatched prefix".into());
     }
     if delegate_key.is_some() && parsed.delegate_key.as_deref() != delegate_key {
-        return Err(
-            "LastDB Cloud did not bind delegate_key on the developer API key; upgrade LastDB Cloud first"
-                .into(),
-        );
+        return Err(revoke_unbound_key(
+            session,
+            &prefix,
+            "LastDB Cloud did not bind delegate_key on the developer API key; upgrade LastDB Cloud first",
+        ));
     }
     if app_id.is_some() && parsed.app_id.as_deref() != app_id {
-        return Err(
-            "LastDB Cloud did not bind app_id scope on the developer API key; upgrade LastDB Cloud first"
-                .into(),
-        );
+        return Err(revoke_unbound_key(
+            session,
+            &prefix,
+            "LastDB Cloud did not bind app_id scope on the developer API key; upgrade LastDB Cloud first",
+        ));
     }
     Ok(IssuedDeveloperKey {
         raw: raw_key,
@@ -91,6 +93,18 @@ fn issue_developer_key(
         created_at,
         env: session.env,
     })
+}
+
+fn revoke_unbound_key(session: &CloudSession, prefix: &str, reason: &str) -> String {
+    if developer_key_prefix(&session.api_key).as_deref() == Some(prefix) {
+        return format!("{reason} (unbound key {prefix} matches active session key)");
+    }
+    match revoke_developer_key(session, prefix) {
+        Ok(()) => format!("{reason}; revoked the unbound key {prefix}"),
+        Err(revoke_err) => format!(
+            "{reason}; best-effort revocation of unbound key {prefix} failed ({revoke_err}); revoke it manually with 'lastdb cloud developer-key revoke {prefix}'"
+        ),
+    }
 }
 
 pub(crate) fn issue_bound_developer_key(

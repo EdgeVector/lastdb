@@ -1,11 +1,14 @@
 //! One dependency-aware path for requested installs and registry upgrades.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use std::path::Path;
 
 use app_identity_crypto::DependencyRequirements;
 use serde_json::{json, Value};
+
+#[path = "dependency_prompt.rs"]
+mod prompt;
 
 use super::{catalog_candidates, install_policy::InstallPolicy, print_pretty_json, CatalogSource};
 use crate::app_registry_index::{
@@ -269,7 +272,7 @@ pub(super) fn install_command(
     let receipts = install(home, consent, inactive, ids, source)?;
     crate::origin_app::record_first_installed(home, ids, &receipts);
     print_pretty_json(&receipts);
-    host::install_poll()
+    host::install_poll(home)
 }
 
 fn approve(
@@ -300,40 +303,13 @@ fn approve(
     }
     let polling = std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1");
     if !consent.json && !polling && io::stdin().is_terminal() && io::stderr().is_terminal() {
-        eprintln!("Proposed app changes:");
-        for p in prepared {
-            let from = p
-                .prior
-                .as_ref()
-                .map_or("not installed", |r| r.version.as_str());
-            eprintln!(
-                "  {}: {from} -> {} ({})",
-                p.row.entry.app_id, p.row.entry.app_version, p.row.entry.channel
-            );
-        }
-        if needs_install {
-            eprintln!(
-                "Install instructions: {}",
-                serde_json::to_string_pretty(document).map_err(|e| e.to_string())?
-            );
-        }
-        eprint!(
-            "{} [y/N] ",
-            if needs_dependency_plan {
-                "Install or upgrade these dependencies and apply this plan?"
-            } else {
-                "Install these apps with these instructions?"
-            }
+        return prompt::confirm(
+            document,
+            prepared,
+            roots,
+            needs_install,
+            needs_dependency_plan,
         );
-        io::stderr().flush().map_err(|e| e.to_string())?;
-        let mut answer = String::new();
-        io::stdin()
-            .read_line(&mut answer)
-            .map_err(|e| e.to_string())?;
-        if matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-            return Ok(true);
-        }
-        return Err("installation declined; nothing was changed".into());
     }
     let state = if needs_dependency_plan {
         "needs_dependency_approval"

@@ -44,7 +44,7 @@ fn setup_app(
         source,
         excluded,
     )?;
-    managed::install_poll()?;
+    managed::install_poll(home)?;
     let _lock = managed::lock(&root)?;
     let receipt = managed::receipt(&root.join("current"))?;
     if receipt.inactive {
@@ -109,6 +109,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
             }
         }
     }
+    let installed_db = result["database"]["action"].as_str() == Some("installed");
     if args.json {
         println!("{result}");
     } else if outcome.is_ok() {
@@ -119,12 +120,17 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
         if let Some(id) = &args.app {
             println!("App {id} is ready.");
         }
-        if result["database"]["action"].as_str() == Some("installed") {
+        if installed_db {
             println!("Save your 24-word recovery phrase offline: lastdb identity recovery-phrase");
         }
         print_path_hint();
     } else if is_pending_plan {
+        if installed_db {
+            eprintln!("Save your 24-word recovery phrase offline: lastdb identity recovery-phrase");
+        }
         print_pending_dependency_plan(&result["app"], explicit_data_dir.as_deref(), args);
+    } else if installed_db {
+        eprintln!("Save your 24-word recovery phrase offline: lastdb identity recovery-phrase");
     }
     outcome
 }

@@ -144,6 +144,7 @@ async fn dispatch_declare(
     caller: Option<&str>,
     user_hash: &str,
 ) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
+    let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     fold_db::schema::require_logical_layout(&d.catalog_schema.schema_type)
         .map_err(|e| HostError::new(400, e.to_string()))?;
     let conflict = |e| HostError::new(409, e);

@@ -58,6 +58,7 @@ async fn grant(
     host: &Host,
     user_hash: String,
 ) -> Result<DatabasesGrantReply, HostError> {
+    let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     allow(
         body,
         &[
@@ -115,6 +116,7 @@ async fn remove_member(
     host: &Host,
     user_hash: String,
 ) -> Result<DatabasesGrantReply, HostError> {
+    let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     allow(body, &["database", "grantee"])?;
     let selector = database_id(body, host)?;
     let grantee = grantee(body)?;

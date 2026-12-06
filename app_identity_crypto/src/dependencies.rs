@@ -67,11 +67,13 @@ impl DependencyDeclaration for Dependencies {
     }
 }
 
-/// Return whether `value` is a strict SemVer 2.0.0 release version accepted by npm ranges.
+/// Return whether `value` is a strict SemVer 2.0.0 release version accepted by npm ranges,
+/// rejecting `+build` metadata so release versions remain unambiguous.
 #[must_use]
 pub fn valid_app_version(value: &str) -> bool {
     !value.is_empty()
         && value.as_bytes()[0].is_ascii_digit()
+        && !value.contains('+')
         && node_semver::Version::parse(value).is_ok()
 }
 

@@ -1,0 +1,103 @@
+//! Interactive TTY approval prompt for app installs and dependency plans.
+
+use std::collections::BTreeSet;
+use std::io::{self, Write};
+
+use serde_json::Value;
+
+use crate::app_registry_index::dependency_transaction as transaction;
+
+pub(super) fn confirm(
+    document: &Value,
+    prepared: &[transaction::Prepared],
+    roots: &BTreeSet<String>,
+    needs_install: bool,
+    needs_dependency_plan: bool,
+) -> Result<bool, String> {
+    eprintln!("Proposed app changes:");
+    for p in prepared {
+        let role = if roots.contains(&p.row.entry.app_id) {
+            ""
+        } else {
+            " (dependency)"
+        };
+        let from = p
+            .prior
+            .as_ref()
+            .map_or("not installed", |r| r.version.as_str());
+        eprintln!(
+            "  {}{role}: {from} -> {} ({}, sha {})",
+            p.row.entry.app_id, p.row.entry.app_version, p.row.entry.channel, p.row.entry.sha
+        );
+        eprintln!("    publisher: {}", p.row.entry.publisher_key);
+        print_access(p.row.entry.access.as_ref())?;
+        print_install_steps(&p.instructions);
+    }
+    if needs_install || needs_dependency_plan {
+        eprintln!(
+            "Install instructions: {}",
+            serde_json::to_string_pretty(document).map_err(|e| e.to_string())?
+        );
+    }
+    eprint!(
+        "{} [y/N] ",
+        if needs_dependency_plan {
+            "Install or upgrade these dependencies and apply this plan?"
+        } else {
+            "Install these apps with these instructions?"
+        }
+    );
+    io::stderr().flush().map_err(|e| e.to_string())?;
+    let mut answer = String::new();
+    io::stdin()
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    if matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        return Ok(true);
+    }
+    Err("installation declined; nothing was changed".into())
+}
+
+fn print_access(access: Option<&app_identity_crypto::Access>) -> Result<(), String> {
+    if let Some(access) = access {
+        let encoded = serde_json::to_string(access).map_err(|e| e.to_string())?;
+        eprintln!("    access: {encoded}");
+    } else {
+        eprintln!("    access: unrestricted (none declared)");
+    }
+    Ok(())
+}
+
+fn print_install_steps(install: &Value) {
+    for phase in ["prepare", "post_install", "probe"] {
+        let Some(steps) = install.get(phase).and_then(Value::as_array) else {
+            continue;
+        };
+        for step in steps {
+            let Some(argv) = step.get("argv").and_then(Value::as_array) else {
+                continue;
+            };
+            let cmd = argv
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !cmd.is_empty() {
+                eprintln!("    {phase}: {cmd}");
+            }
+        }
+    }
+    if let Some(links) = install.get("links").and_then(Value::as_array) {
+        let shown: Vec<String> = links
+            .iter()
+            .filter_map(|link| {
+                let command = link.get("command").and_then(Value::as_str)?;
+                let source = link.get("source").and_then(Value::as_str)?;
+                Some(format!("{command} -> {source}"))
+            })
+            .collect();
+        if !shown.is_empty() {
+            eprintln!("    links: {}", shown.join(", "));
+        }
+    }
+}

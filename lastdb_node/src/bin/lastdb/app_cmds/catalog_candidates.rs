@@ -96,7 +96,12 @@ pub(super) fn resolve(
             continue;
         }
         match result {
-            Ok(selected) => return Ok(selected),
+            Ok(selected) => {
+                if let Some(app) = scope.compat.incompatible_selected(&selected, installed)? {
+                    return Err(super::incompatible_app_error(&app));
+                }
+                return Ok(selected);
+            }
             Err(error) => {
                 if req.flexible_roots && !allow_root_fallback {
                     allow_root_fallback = true;

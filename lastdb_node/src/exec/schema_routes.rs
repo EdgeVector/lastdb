@@ -157,6 +157,7 @@ pub(in crate::exec) async fn drop_schema(
                 "pass exactly one of schema or owner_app",
             ));
         }
+        let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
         let records = host.records()?;
         let mgr = records.schema_manager();
         let _write_guard = mgr.lock_schema_writes().await;

@@ -90,8 +90,10 @@ async fn download(url: &str, dest: &Path, expect_bytes: u64) -> Result<String, S
     }
     file.sync_all()
         .map_err(|e| refused(format!("cannot write archive file: {e}")))?;
-    if total != expect_bytes {
-        return Err(refused("the archive is smaller than the list says"));
+    if total < expect_bytes {
+        return Err(StageError::Transient(format!(
+            "download ended early: received {total} of {expect_bytes} bytes"
+        )));
     }
     Ok(fold_db::hex::hex_lower(hasher.finalize()))
 }
