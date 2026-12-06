@@ -315,7 +315,10 @@ def late_loser_preserves_evolved_records(merge, a, b, c):
         nu = f"{NU}{idx}"
         merge.relay.stop()
         system_seed(a.node, definition(nu, "Hash", ["id", "legacy"], description_prefix="Legacy nu "))
-        a.write([v1.create_item(nu, {"hash": "n-lose"}, {"id": "n-lose", "legacy": "old"})])
+        a.write([v1.create_item(nu, {"hash": "n-lose"}, {"id": "n-lose", "legacy": "old"}),
+                 v1.create_item(nu, {"hash": "n-compat"}, {"id": "n-compat"})])
+        a.change([{"schema": nu, "op": "replace", "key": {"hash": "n-compat"},
+                   "record": {"id": "n-compat", "legacy": "overwritten"}}])
         time.sleep(1.5)
         system_seed(b.node, definition(nu, "Hash", FIELDS, description_prefix="Personal proof "))
         b.write([v1.create_item(nu, {"hash": "n-win"}, {"id": "n-win", "note": "between-t3-and-t4"})])

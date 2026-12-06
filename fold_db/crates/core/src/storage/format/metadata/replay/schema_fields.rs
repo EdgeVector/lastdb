@@ -114,6 +114,17 @@ impl SchemaReplayFieldWinners {
         self.fields.get(field).or(schema_fallback)
     }
 
+    /// Lowest recorded field or purpose stamp strictly above `floor`.
+    #[must_use]
+    pub fn min_stamp_above(&self, floor: &ReplayStamp) -> Option<ReplayStamp> {
+        self.fields
+            .values()
+            .chain(self.purpose.iter())
+            .filter(|stamp| *stamp > floor)
+            .min()
+            .cloned()
+    }
+
     /// Return the effective stamp of `purpose_statement`, falling back to
     /// `schema_fallback` when the stored schema already carries one.
     #[must_use]

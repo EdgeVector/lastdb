@@ -19,23 +19,27 @@ use mutation_log::EntryHeader;
 use super::apply::{failed, stamp_of, ApplyOutcome};
 use super::body::SchemaChange;
 use super::Ctx;
-use drop_ops::{drop_schema, reconcile_fenced_fields, schema_receipt, zero_fence_stamp};
+use drop_ops::{
+    drop_schema, effective_epoch_floor, reconcile_fenced_fields, schema_receipt, zero_fence_stamp,
+};
 
 enum SchemaPlan {
     NoOp,
     FenceLoser {
+        floor: ReplayStamp,
         loser: ReplayStamp,
-        target: Box<Schema>,
     },
     ReconcileLoad {
         schema: Box<Schema>,
         field_winners: SchemaReplayFieldWinners,
         winner: ReplayStamp,
+        floor: ReplayStamp,
         loser: ReplayStamp,
     },
     Load {
         schema: Box<Schema>,
         field_winners: SchemaReplayFieldWinners,
+        epoch: ReplayStamp,
         preserve_fence: Option<ReplayStamp>,
     },
     ReplaceIncompatible {
@@ -112,7 +116,7 @@ async fn put_schema(
         )
         .await
         .map_err(fail)?;
-        let mut reconciled: Option<(ReplayStamp, Box<Schema>)> = None;
+        let mut reconciled_floor: Option<ReplayStamp> = None;
         match &plan {
             SchemaPlan::ReplaceIncompatible { loser } => {
                 let fence = loser.clone().unwrap_or_else(zero_fence_stamp);
@@ -123,27 +127,16 @@ async fn put_schema(
                     .await
                     .map_err(fail)?;
             }
-            SchemaPlan::FenceLoser { loser, target } => {
+            SchemaPlan::FenceLoser { floor, .. } | SchemaPlan::ReconcileLoad { floor, .. } => {
                 ctx.store
                     .mutation_manager()
-                    .reconcile_replay_schema_floor(&name, loser, Some(target))
+                    .reconcile_replay_schema_floor(&name, floor)
                     .await
                     .map_err(fail)?;
-                reconciled = Some((loser.clone(), target.clone()));
-            }
-            SchemaPlan::ReconcileLoad { schema, loser, .. } => {
-                ctx.store
-                    .mutation_manager()
-                    .reconcile_replay_schema_floor(&name, loser, Some(schema))
-                    .await
-                    .map_err(fail)?;
-                reconciled = Some((loser.clone(), schema.clone()));
+                reconciled_floor = Some(floor.clone());
             }
             SchemaPlan::NoOp | SchemaPlan::Load { .. } => {}
         }
-        let reconciled_ref = reconciled
-            .as_ref()
-            .map(|(floor, target)| (floor, target.as_ref()));
         let outcome = ctx
             .store
             .mutation_manager()
@@ -156,7 +149,7 @@ async fn put_schema(
                     definition.clone(),
                     &stamp,
                     (&replace_id, &replace_digest),
-                    reconciled_ref,
+                    reconciled_floor.as_ref(),
                 ),
             )
             .await;
@@ -218,13 +211,15 @@ async fn classify_in_scope(
     }
     if let Some(stored) = ctx.store.schema_manager().get_schema_metadata(name)? {
         let stored_fields = manager.replay_schema_field_winners(name).await?;
+        let stored_epoch = manager.replay_schema_epoch(name).await?;
         let stored_winner = held.as_ref().filter(|bound| beats_entry(bound)).cloned();
-        return plan_existing_schema(
-            &stored,
-            definition,
-            (held, stored_winner, &stored_fields),
-            stamp,
-        );
+        let meta = StoredMeta {
+            held,
+            winner: stored_winner,
+            epoch: stored_epoch,
+            fields: &stored_fields,
+        };
+        return plan_existing_schema(&stored, definition, meta, stamp);
     }
     if drop_held.as_ref().is_some_and(beats_entry) || held.as_ref().is_some_and(beats_entry) {
         return Ok(SchemaPlan::NoOp);
@@ -238,66 +233,72 @@ async fn classify_in_scope(
     Ok(SchemaPlan::Load {
         schema: Box::new(definition.clone()),
         field_winners,
+        epoch: stamp.clone(),
         preserve_fence,
     })
+}
+
+struct StoredMeta<'a> {
+    held: Option<ReplayStamp>,
+    winner: Option<ReplayStamp>,
+    epoch: Option<ReplayStamp>,
+    fields: &'a SchemaReplayFieldWinners,
 }
 
 fn plan_existing_schema(
     stored: &Schema,
     definition: &Schema,
-    (held, stored_winner, stored_fields): (
-        Option<ReplayStamp>,
-        Option<ReplayStamp>,
-        &SchemaReplayFieldWinners,
-    ),
+    meta: StoredMeta<'_>,
     stamp: &ReplayStamp,
 ) -> Result<SchemaPlan, SchemaError> {
-    let stored_wins = stored_winner.is_some();
+    let stored_wins = meta.winner.is_some();
     if let Some((merged, field_winners)) =
-        SchemaCore::merge_replay_update(stored, definition, held.as_ref(), stored_fields, stamp)?
+        SchemaCore::merge_replay_update(stored, definition, meta.held.as_ref(), meta.fields, stamp)?
     {
+        let base_epoch = meta.epoch.as_ref().or(meta.held.as_ref());
+        let epoch = base_epoch.map_or_else(|| stamp.clone(), |e| e.min(stamp).clone());
         return Ok(
-            if stored_wins && merged == *stored && field_winners == *stored_fields {
+            if stored_wins
+                && merged == *stored
+                && field_winners == *meta.fields
+                && meta.epoch.as_ref() == Some(&epoch)
+            {
                 SchemaPlan::NoOp
             } else {
                 SchemaPlan::Load {
                     schema: Box::new(merged),
                     field_winners,
+                    epoch,
                     preserve_fence: None,
                 }
             },
         );
     }
-    if let Some((merged, field_winners, loser)) =
-        SchemaCore::resolve_fenced_merge(stored, definition, held.as_ref(), stored_fields, stamp)?
-    {
-        let winner = stored_winner.unwrap_or_else(|| stamp.clone());
+    if let Some((merged, field_winners, loser)) = SchemaCore::resolve_fenced_merge(
+        stored,
+        definition,
+        meta.held.as_ref(),
+        meta.fields,
+        stamp,
+    )? {
+        let winner = meta.winner.unwrap_or_else(|| stamp.clone());
+        let floor = effective_epoch_floor(meta.epoch.as_ref(), &field_winners, &winner, &loser);
         return Ok(SchemaPlan::ReconcileLoad {
             schema: Box::new(merged),
             field_winners,
             winner,
+            floor,
             loser,
         });
     }
-    if stored_wins {
-        let target = SchemaCore::prune_fenced_update(stored, held.as_ref(), stored_fields, stamp)?
-            .map_or_else(|| stored.clone(), |(pruned, _)| pruned);
+    if let Some(winner) = meta.winner {
+        let floor = effective_epoch_floor(meta.epoch.as_ref(), meta.fields, &winner, stamp);
         return Ok(SchemaPlan::FenceLoser {
+            floor,
             loser: stamp.clone(),
-            target: Box::new(target),
         });
     }
-    if let Some(loser) = held.as_ref() {
-        if SchemaCore::is_storage_layout_compatible(stored, definition)? {
-            return Ok(SchemaPlan::ReconcileLoad {
-                schema: Box::new(definition.clone()),
-                field_winners: SchemaCore::replay_field_winners_for(definition, stamp),
-                winner: stamp.clone(),
-                loser: loser.clone(),
-            });
-        }
-    }
-    Ok(SchemaPlan::ReplaceIncompatible { loser: held })
+    Ok(SchemaPlan::ReplaceIncompatible { loser: meta.held })
 }
 
 async fn commit_put(
@@ -306,7 +307,7 @@ async fn commit_put(
     definition: Schema,
     stamp: &ReplayStamp,
     replace_receipt: (&[u8; 32], &[u8; 32]),
-    reconciled: Option<(&ReplayStamp, &Schema)>,
+    reconciled_floor: Option<&ReplayStamp>,
 ) -> Result<(), SchemaError> {
     let manager = ctx.store.mutation_manager();
     manager
@@ -319,14 +320,17 @@ async fn commit_put(
         .await?;
     match classify_in_scope(ctx, name, &definition, stamp, replaced_here).await? {
         SchemaPlan::NoOp => Ok(()),
-        SchemaPlan::FenceLoser { loser, target } => {
-            if reconciled != Some((&loser, target.as_ref())) {
+        SchemaPlan::FenceLoser { floor, loser } => {
+            if reconciled_floor != Some(&floor) {
                 return Err(SchemaError::Blocked(
-                    "schema state changed during replay; retrying floor reconciliation".into(),
+                    "schema winner changed during replay; retrying floor reconciliation".into(),
                 ));
             }
             manager.accept_replay_schema_fence(name, &loser).await?;
-            manager.accept_replay_drop_schema(name, &loser).await?;
+            manager.accept_replay_drop_schema(name, &floor).await?;
+            manager
+                .stage_replay_schema_epoch(name, Some(&floor))
+                .await?;
             reconcile_fenced_fields(ctx, name).await?;
             Ok(())
         }
@@ -334,15 +338,16 @@ async fn commit_put(
             schema,
             field_winners,
             winner,
+            floor,
             loser,
         } => {
-            if reconciled != Some((&loser, schema.as_ref())) {
+            if reconciled_floor != Some(&floor) {
                 return Err(SchemaError::Blocked(
-                    "schema state changed during replay; retrying floor reconciliation".into(),
+                    "schema winner changed during replay; retrying floor reconciliation".into(),
                 ));
             }
             manager.accept_replay_schema_fence(name, &loser).await?;
-            manager.accept_replay_drop_schema(name, &loser).await?;
+            manager.accept_replay_drop_schema(name, &floor).await?;
             ctx.store
                 .schema_manager()
                 .replace_reconciled_schema(*schema)
@@ -351,11 +356,15 @@ async fn commit_put(
             manager
                 .stage_replay_schema_field_winners(name, &field_winners)
                 .await?;
+            manager
+                .stage_replay_schema_epoch(name, Some(&floor))
+                .await?;
             Ok(())
         }
         SchemaPlan::Load {
             schema,
             field_winners,
+            epoch,
             preserve_fence,
         } => {
             ctx.store
@@ -365,6 +374,9 @@ async fn commit_put(
             manager.accept_replay_schema(name, stamp).await?;
             manager
                 .stage_replay_schema_field_winners(name, &field_winners)
+                .await?;
+            manager
+                .stage_replay_schema_epoch(name, Some(&epoch))
                 .await?;
             if let Some(fence) = preserve_fence {
                 manager.accept_replay_schema_fence(name, &fence).await?;

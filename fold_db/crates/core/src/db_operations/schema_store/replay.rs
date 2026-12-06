@@ -5,7 +5,9 @@ use crate::db_operations::record_store::RangeWalk;
 use crate::schema::types::catalog_types::SchemaState;
 use crate::schema::types::{Schema, SchemaError};
 use crate::storage::disk_pack::transaction;
-use crate::storage::format::metadata::SchemaReplayDrop;
+use crate::storage::format::metadata::{
+    ReplayStamp, ReplayTarget, SchemaReplayDrop, SchemaReplayFieldWinners,
+};
 use crate::storage::format::schemas::*;
 use lastdb_model::kind_partition::exact_prefix_bounds;
 use std::sync::Arc;
@@ -20,31 +22,6 @@ pub(crate) fn is_compatible_schema_update(
     next: &Schema,
 ) -> Result<bool, SchemaError> {
     if super::require_compatible_schema_update(existing, next).is_err() {
-        return Ok(false);
-    }
-    let prev: std::collections::HashMap<_, _> = super::schema_field_key_profiles(existing)?
-        .into_iter()
-        .collect();
-    for (key, profile) in super::schema_field_key_profiles(next)? {
-        if prev.get(&key).is_some_and(|stored| stored != &profile) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// True when `existing` and `next` share the same physical storage layout
-/// (`schema_type`, `file_required`, primary `record_keys`, and overlapping
-/// alternate-key range profiles), so incompatible replacement can reconcile
-/// records in place rather than dropping the entire schema.
-pub(crate) fn is_storage_layout_compatible(
-    existing: &Schema,
-    next: &Schema,
-) -> Result<bool, SchemaError> {
-    if existing.schema_type != next.schema_type
-        || existing.file_required != next.file_required
-        || existing.check_record_keys_update(next).is_err()
-    {
         return Ok(false);
     }
     let prev: std::collections::HashMap<_, _> = super::schema_field_key_profiles(existing)?
@@ -260,5 +237,44 @@ impl SchemaStore {
             }),
         )
         .await
+    }
+
+    pub(super) async fn stage_local_field_winners(
+        &self,
+        schema: &str,
+        definition: Option<&Schema>,
+        was_absent: bool,
+        stamp: &ReplayStamp,
+    ) -> Result<(), SchemaError> {
+        let Some(definition) = definition else {
+            self.metadata
+                .stage_replay_schema_epoch(schema, None)
+                .await?;
+            return self.metadata.clear_schema_field_winners(schema).await;
+        };
+        let next = if was_absent {
+            self.metadata
+                .stage_replay_schema_epoch(schema, Some(stamp))
+                .await?;
+            SchemaReplayFieldWinners::from_schema(definition, stamp)
+        } else {
+            let stored_winner = self
+                .metadata
+                .replay_winner(ReplayTarget::Schema(schema))
+                .await?;
+            if self.metadata.replay_schema_epoch(schema).await?.is_none() {
+                let epoch = stored_winner.as_ref().map_or(stamp, |prev| prev.min(stamp));
+                self.metadata
+                    .stage_replay_schema_epoch(schema, Some(epoch))
+                    .await?;
+            }
+            self.metadata
+                .replay_schema_field_winners(schema)
+                .await?
+                .advance_local(definition, stored_winner.as_ref(), stamp)
+        };
+        self.metadata
+            .stage_replay_schema_field_winners(schema, &next)
+            .await
     }
 }

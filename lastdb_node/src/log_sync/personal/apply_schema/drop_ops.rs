@@ -1,7 +1,9 @@
 //! Remote schema drops, fence-field reconciliation, and deterministic replay receipts.
 
-use fold_db::fold_db_core::mutation_manager::{ReplayStamp, ReplayStreamHead};
-use fold_db::schema::types::{Schema, SchemaError};
+use fold_db::fold_db_core::mutation_manager::{
+    ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
+};
+use fold_db::schema::types::SchemaError;
 use fold_db::schema::SchemaCore;
 use mutation_log::EntryHeader;
 use sha2::{Digest, Sha256};
@@ -29,12 +31,7 @@ pub(super) async fn drop_schema(
             .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
             .await?;
         if !dropped {
-            let target = manager
-                .in_replay_read_scope(fenced_target_for_drop(ctx, name, &stamp))
-                .await?;
-            manager
-                .reconcile_replay_schema_floor(name, &stamp, target.as_ref())
-                .await?;
+            manager.reconcile_replay_schema_floor(name, &stamp).await?;
         }
         manager
             .write_replay_at_head(stream, next, async {
@@ -45,6 +42,20 @@ pub(super) async fn drop_schema(
                 manager.accept_replay_drop_schema(name, &stamp).await?;
                 manager.accept_replay_schema(name, &stamp).await?;
                 reconcile_fenced_fields(ctx, name).await?;
+                if manager
+                    .replay_schema_epoch(name)
+                    .await?
+                    .is_some_and(|epoch| epoch <= stamp)
+                {
+                    let held = manager.replay_schema_winner(name).await?;
+                    let fields = manager.replay_schema_field_winners(name).await?;
+                    let next_epoch = fields
+                        .min_stamp_above(&stamp)
+                        .or_else(|| held.filter(|h| h > &stamp));
+                    manager
+                        .stage_replay_schema_epoch(name, next_epoch.as_ref())
+                        .await?;
+                }
                 Ok(())
             })
             .await
@@ -56,23 +67,6 @@ pub(super) async fn drop_schema(
             &error,
         )
     })
-}
-
-async fn fenced_target_for_drop(
-    ctx: &Ctx<'_>,
-    name: &str,
-    stamp: &ReplayStamp,
-) -> Result<Option<Schema>, SchemaError> {
-    let Some(stored) = ctx.store.schema_manager().resolve_schema(name).await? else {
-        return Ok(None);
-    };
-    let manager = ctx.store.mutation_manager();
-    let held = manager.replay_schema_winner(name).await?;
-    let stored_fields = manager.replay_schema_field_winners(name).await?;
-    Ok(
-        SchemaCore::prune_fenced_update(&stored, held.as_ref(), &stored_fields, stamp)?
-            .map_or(Some(stored), |(pruned, _)| Some(pruned)),
-    )
 }
 
 pub(super) async fn reconcile_fenced_fields(ctx: &Ctx<'_>, name: &str) -> Result<(), SchemaError> {
@@ -120,4 +114,18 @@ pub(super) fn schema_receipt(
     identity.update(header.writer_seq.to_be_bytes());
     let digest = Sha256::digest(next.hash.as_bytes());
     (identity.finalize().into(), digest.into())
+}
+
+pub(super) fn effective_epoch_floor(
+    stored_epoch: Option<&ReplayStamp>,
+    fields: &SchemaReplayFieldWinners,
+    winner: &ReplayStamp,
+    loser: &ReplayStamp,
+) -> ReplayStamp {
+    if let Some(epoch) = stored_epoch.filter(|epoch| *epoch > loser) {
+        return epoch.clone();
+    }
+    fields
+        .min_stamp_above(loser)
+        .unwrap_or_else(|| winner.clone())
 }
