@@ -30,28 +30,44 @@ pub(super) fn resolve(
     home: &Path,
     req: &ResolveRequest<'_>,
     installed: &BTreeMap<String, ManagedReceipt>,
+    revocations_out: &mut Vec<registry::SignedAppRevocation>,
 ) -> Result<Vec<Resolution>, String> {
     let mut scope = Scope::new(home, req.source)?;
+    let outcome = resolve_in_scope(&mut scope, req, installed);
+    *revocations_out = scope.revocations;
+    outcome
+}
+
+fn include_initial(scope: &mut Scope<'_>, req: &ResolveRequest<'_>) -> Result<(), String> {
     if req.root_channels.is_empty() && req.root_indexes.is_empty() {
         scope.include(req.source.index.as_deref(), &scope.channel.clone(), true)?;
-    } else {
-        let single = req.requested.len() == 1;
-        for app in req.requested {
-            let ch = req
-                .root_channels
-                .get(app)
-                .map_or(scope.channel.as_str(), String::as_str)
-                .to_owned();
-            let idx = req
-                .root_indexes
-                .get(app)
-                .map(String::as_str)
-                .or(req.source.index.as_deref());
-            if let Some(reason) = scope.include(idx, &ch, single)? {
-                scope.unavailable.insert(app.clone(), reason.to_owned());
-            }
+        return Ok(());
+    }
+    let single = req.requested.len() == 1;
+    for app in req.requested {
+        let ch = req
+            .root_channels
+            .get(app)
+            .map_or(scope.channel.as_str(), String::as_str)
+            .to_owned();
+        let idx = req
+            .root_indexes
+            .get(app)
+            .map(String::as_str)
+            .or(req.source.index.as_deref());
+        if let Some(reason) = scope.include(idx, &ch, single)? {
+            scope.unavailable.insert(app.clone(), reason.to_owned());
         }
     }
+    Ok(())
+}
+
+fn resolve_in_scope(
+    scope: &mut Scope<'_>,
+    req: &ResolveRequest<'_>,
+    installed: &BTreeMap<String, ManagedReceipt>,
+) -> Result<Vec<Resolution>, String> {
+    include_initial(scope, req)?;
     let default_channel = scope.channel.clone();
     let mut searched = BTreeSet::new();
     let mut allow_root_fallback = false;
@@ -63,10 +79,16 @@ pub(super) fn resolve(
         {
             return Err(super::incompatible_app_error(app));
         }
+        let revoked_installed: BTreeSet<String> = installed
+            .iter()
+            .filter(|(_, receipt)| registry::is_entry_revoked(&receipt.listing, &scope.revocations))
+            .map(|(app, _)| app.clone())
+            .collect();
         let opts = dependency_resolve::ResolveOptions {
             channel: &default_channel,
             root_channels: req.root_channels,
             flexible_roots: req.flexible_roots && allow_root_fallback,
+            revoked_installed: &revoked_installed,
         };
         let mut missing = BTreeSet::new();
         let result = dependency_resolve::resolve(
@@ -132,6 +154,7 @@ pub(super) struct Scope<'a> {
     channel: String,
     outbox: u32,
     pub(super) rows: Vec<Resolution>,
+    pub(super) revocations: Vec<registry::SignedAppRevocation>,
     loaded: BTreeSet<(Option<String>, String)>,
     unavailable: BTreeMap<String, String>,
     compat: verify::CompatibilityTracker,
@@ -155,6 +178,7 @@ impl<'a> Scope<'a> {
                 .to_owned(),
             outbox,
             rows: Vec::new(),
+            revocations: Vec::new(),
             loaded: BTreeSet::new(),
             unavailable: BTreeMap::new(),
             compat: verify::CompatibilityTracker::default(),
@@ -193,12 +217,25 @@ impl<'a> Scope<'a> {
             match load_catalog(self.home, Some(channel), index, self.env, None, self.fresh) {
                 Ok(catalog) => catalog,
                 Err(error) if error.starts_with(registry::NO_LIST_PREFIX) => {
-                    return Ok(Some("no eligible signed catalogue is available"))
+                    return Ok(Some("no eligible signed catalogue is available"));
                 }
                 Err(error) if required => return Err(error),
                 Err(_) => return Ok(Some("the saved catalogue could not be read or verified")),
             };
-        verify::append_candidates(&mut self.rows, &mut self.compat, catalog, self.outbox)?;
+        for rev in &catalog.list.revocations {
+            if !self.revocations.contains(rev) {
+                self.revocations.push(rev.clone());
+            }
+        }
+        verify::append_candidates(
+            &mut self.rows,
+            &mut self.compat,
+            catalog,
+            self.outbox,
+            &self.revocations,
+        )?;
+        self.rows
+            .retain(|row| !registry::is_entry_revoked(&row.entry, &self.revocations));
         Ok(None)
     }
 

@@ -8,8 +8,7 @@ use crate::auth::{
 };
 use crate::node_release::NODE_LIST_PATH_TEMPLATE;
 use crate::registry::{
-    REGISTRY_APPS_PATH, REGISTRY_APP_PATH_TEMPLATE, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE,
-    REGISTRY_HEALTH_PATH, REGISTRY_LIST_PATH_TEMPLATE, REGISTRY_PRIVATE_LIST_PATH_TEMPLATE,
+    REGISTRY_LIST_PATH_TEMPLATE, REGISTRY_PRIVATE_LIST_PATH_TEMPLATE,
     REGISTRY_PRIVATE_RELEASE_LIST_PATH_TEMPLATE,
     REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_RANK_PATH_TEMPLATE,
     REGISTRY_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
@@ -68,7 +67,7 @@ pub(super) fn paths() -> Value {
     let mut map = Map::new();
     add_auth_paths(&mut map);
     super::openapi_mailbox::add_mailbox_paths(&mut map);
-    add_registry_paths(&mut map);
+    super::openapi_registry::add_registry_paths(&mut map);
     add_signed_index_paths(&mut map);
     Value::Object(map)
 }
@@ -192,69 +191,6 @@ fn add_developer_earnings_paths(map: &mut Map<String, Value>, bearer: &Value) {
                     "403": err_response("Active paid subscription required"),
                     "409": err_response("Requested credit exceeds available cleared earnings"),
                     "422": err_response("Invalid credit amount")
-                }
-            }
-        }),
-    );
-}
-
-fn add_registry_paths(map: &mut Map<String, Value>) {
-    let bearer = json!([{ "bearerAuth": [] }]);
-    map.insert(
-        REGISTRY_APPS_PATH.to_owned(),
-        json!({
-            "post": {
-                "summary": "Publish a signed app interface release to the registry",
-                "security": bearer,
-                "requestBody": { "required": true, "content": json_content("PublishAppRequest") },
-                "responses": {
-                    "200": ok_response("App release listed", "PublishAppResponse"),
-                    "401": err_response("Rejected developer API key"),
-                    "403": err_response("Paid subscription required"),
-                    "409": err_response("Stale publisher key or conflicting listing")
-                }
-            }
-        }),
-    );
-    map.insert(
-        REGISTRY_APP_PATH_TEMPLATE.to_owned(),
-        json!({
-            "get": {
-                "summary": "Inspect owned app metadata, private list prefix, and published interfaces",
-                "security": bearer,
-                "parameters": [path_param("app_id", "Lowercase app identifier")],
-                "responses": {
-                    "200": ok_response("Owner app metadata and interfaces", "OwnerAppResponse"),
-                    "401": err_response("Rejected developer API key"),
-                    "404": err_response("App not found or not owned by caller")
-                }
-            }
-        }),
-    );
-    map.insert(
-        REGISTRY_APP_WITHDRAW_PATH_TEMPLATE.to_owned(),
-        json!({
-            "post": {
-                "summary": "Withdraw a published app release from a channel and API version",
-                "security": bearer,
-                "parameters": [path_param("app_id", "Lowercase app identifier")],
-                "requestBody": { "required": true, "content": json_content("WithdrawAppRequest") },
-                "responses": {
-                    "200": ok_response("Withdrawal confirmation", "WithdrawAppResponse"),
-                    "401": err_response("Rejected developer API key"),
-                    "404": err_response("Listing not found")
-                }
-            }
-        }),
-    );
-    super::openapi_tarball::add_tarball_path(map, &bearer);
-    map.insert(
-        REGISTRY_HEALTH_PATH.to_owned(),
-        json!({
-            "get": {
-                "summary": "Check app registry API health and active environment",
-                "responses": {
-                    "200": ok_response("Registry environment identity", "RegistryHealthResponse")
                 }
             }
         }),

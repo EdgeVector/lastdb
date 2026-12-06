@@ -14,6 +14,7 @@ mod delegation;
 mod dependencies;
 mod list;
 mod list_compat;
+mod revocation;
 mod tarball;
 
 pub use access::{
@@ -36,6 +37,12 @@ pub use list::{
     InterfaceList, ListEntry, LoadedInterfaceList, MAX_DEPENDENCIES,
 };
 pub use list_compat::IncompatibleEntry;
+pub use revocation::{
+    is_entry_revoked, matching_revocation, revocation_matches_entry, revocation_statement,
+    sign_revocation, validate_revocation_target, verify_revocation, AppRevocationStatement,
+    AppRevocationTarget, AppRevocationTargetType, SignedAppRevocation, APP_REVOCATION_KIND,
+    MAX_REVOCATION_REASON_LEN,
+};
 pub use tarball::{
     sign_tarball, tarball_key, tarball_statement, valid_sha256_hex, verify_tarball_meta,
     RegistryTarballMeta, APP_TARBALL_KIND, MAX_APP_TARBALL_BYTES,

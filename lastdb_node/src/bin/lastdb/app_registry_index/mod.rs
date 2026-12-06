@@ -16,6 +16,7 @@ pub mod launch;
 pub mod managed;
 mod managed_manifest;
 mod managed_receipt_codec;
+mod managed_recovery;
 mod managed_tarball;
 mod managed_tarball_extract;
 
@@ -45,8 +46,8 @@ mod transition;
 
 pub(crate) use crate::uds_client::running_node;
 pub use app_identity_crypto::{
-    valid_app_id, valid_source, validate_channel, IncompatibleEntry, InterfaceList, ListEntry,
-    LoadedInterfaceList,
+    is_entry_revoked, matching_revocation, valid_app_id, valid_source, validate_channel,
+    IncompatibleEntry, InterfaceList, ListEntry, LoadedInterfaceList, SignedAppRevocation,
 };
 pub use fetch_cache::{fetch_supported, fetch_supported_fresh};
 pub(crate) use place_schemas::place as place_manifest_schemas;

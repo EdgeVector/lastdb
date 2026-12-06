@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 mod advisor;
 #[path = "app_cmds/catalog_candidates.rs"]
 mod catalog_candidates;
+#[path = "app_cmds/dependency_consent.rs"]
+mod dependency_consent;
 #[path = "app_cmds/dependency_install.rs"]
 mod dependency_install;
 #[path = "app_cmds/dependency_resolve.rs"]
@@ -33,6 +35,10 @@ mod publish_links;
 mod publish_preview;
 #[path = "app_cmds/publish_tarball.rs"]
 mod publish_tarball;
+#[path = "app_cmds/revocation_enforce.rs"]
+mod revocation_enforce;
+#[path = "app_cmds/revoke.rs"]
+mod revoke;
 #[path = "app_cmds/withdraw.rs"]
 mod withdraw;
 
@@ -103,8 +109,13 @@ fn load_catalog(
         )?
     };
     let mut list = loaded.list;
-    list.apps
-        .retain(|e| e.outbox_format_version.is_none_or(|v| v == outbox));
+    let revocations = list.revocations.clone();
+    list.apps.retain(|e| {
+        e.outbox_format_version.is_none_or(|v| v == outbox)
+            && !registry::is_entry_revoked(e, &revocations)
+    });
+    list.releases
+        .retain(|e| !registry::is_entry_revoked(e, &revocations));
     Ok(Catalog {
         list,
         incompatible: loaded.incompatible,
@@ -160,6 +171,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             advisor::info(&args)
         }
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
+        AppCommand::Revoke(args) => revoke::run(&home, &args),
         AppCommand::List {
             app_id,
             catalog_entry,

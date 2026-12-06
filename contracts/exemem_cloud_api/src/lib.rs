@@ -22,6 +22,9 @@ mod openapi_mailbox;
 #[cfg(feature = "schema")]
 mod openapi_paths;
 #[cfg(feature = "schema")]
+mod openapi_registry;
+#[cfg(feature = "schema")]
 mod openapi_tarball;
 pub mod registry;
+mod registry_revocation;
 pub mod registry_tarball;

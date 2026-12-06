@@ -1,18 +1,16 @@
 //! One dependency-aware path for requested installs and registry upgrades.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, IsTerminal};
 use std::path::Path;
 
 use app_identity_crypto::DependencyRequirements;
-use serde_json::{json, Value};
 
-#[path = "dependency_prompt.rs"]
-mod prompt;
-
-use super::{catalog_candidates, install_policy::InstallPolicy, print_pretty_json, CatalogSource};
+use super::{
+    catalog_candidates, dependency_consent, install_policy::InstallPolicy, print_pretty_json,
+    CatalogSource,
+};
 use crate::app_registry_index::{
-    dependency_state, dependency_transaction as transaction, managed as host,
+    self as registry, dependency_state, dependency_transaction as transaction, managed as host,
 };
 
 #[derive(Clone, Copy)]
@@ -50,6 +48,7 @@ pub(super) fn install(
             root_indexes: &empty,
             flexible_roots: false,
         },
+        None,
     )
 }
 
@@ -60,6 +59,7 @@ pub(super) fn upgrade(
     source: &CatalogSource,
     root_channels: &BTreeMap<String, String>,
     root_indexes: &BTreeMap<String, String>,
+    revocations_out: &mut Vec<registry::SignedAppRevocation>,
 ) -> Result<Vec<host::ManagedReceipt>, String> {
     run_plan(
         home,
@@ -72,6 +72,7 @@ pub(super) fn upgrade(
             root_indexes,
             flexible_roots: true,
         },
+        Some(revocations_out),
     )
 }
 
@@ -85,7 +86,11 @@ struct PlanRequest<'a> {
     flexible_roots: bool,
 }
 
-fn run_plan(home: &Path, req: &PlanRequest<'_>) -> Result<Vec<host::ManagedReceipt>, String> {
+fn run_plan(
+    home: &Path,
+    req: &PlanRequest<'_>,
+    revocations_out: Option<&mut Vec<registry::SignedAppRevocation>>,
+) -> Result<Vec<host::ManagedReceipt>, String> {
     let policy = InstallPolicy::new(req.consent.excluded)?;
     policy.check_roots(req.ids)?;
     super::lifecycle::one_app_for_publisher(req.consent.publisher, req.ids.len())?;
@@ -100,7 +105,13 @@ fn run_plan(home: &Path, req: &PlanRequest<'_>) -> Result<Vec<host::ManagedRecei
         flexible_roots: req.flexible_roots,
         excluded: &policy.excluded,
     };
-    let selected = catalog_candidates::resolve(home, &resolve_req, &installed)?;
+    let mut revocations = Vec::new();
+    let resolve_result =
+        catalog_candidates::resolve(home, &resolve_req, &installed, &mut revocations);
+    if let Some(out) = revocations_out {
+        *out = revocations.clone();
+    }
+    let selected = resolve_result?;
     policy.check_selected(&selected)?;
     let roots: BTreeSet<_> = req.ids.iter().cloned().collect();
     let (prepared, unchanged) = prepare_selected(
@@ -119,7 +130,8 @@ fn run_plan(home: &Path, req: &PlanRequest<'_>) -> Result<Vec<host::ManagedRecei
         &approval_roots,
         &policy.excluded,
     )?;
-    let accepted = approve(&document, &hash, &prepared, &approval_roots, &req.consent)?;
+    let accepted =
+        dependency_consent::approve(&document, &hash, &prepared, &approval_roots, &req.consent)?;
     if serde_json::to_value(dependency_state::installed_quiet()?).map_err(|e| e.to_string())?
         != serde_json::to_value(&installed).map_err(|e| e.to_string())?
     {
@@ -130,6 +142,15 @@ fn run_plan(home: &Path, req: &PlanRequest<'_>) -> Result<Vec<host::ManagedRecei
     catalog_candidates::revalidate(home, req.source, &selected)?;
     policy.check_selected(&selected)?;
     let mut results = transaction::activate_all(&prepared, home, accepted)?;
+    for p in &prepared {
+        if let Some(prior) = &p.prior {
+            if prior.sha != p.row.entry.sha
+                && registry::is_entry_revoked(&prior.listing, &revocations)
+            {
+                host::record_rejected_source(&prior.app_id, &prior.sha)?;
+            }
+        }
+    }
     for receipt in unchanged {
         if roots.contains(&receipt.app_id) {
             results.push(host::install(
@@ -275,101 +296,6 @@ pub(super) fn install_command(
     host::install_poll(home)
 }
 
-fn approve(
-    document: &Value,
-    hash: &str,
-    prepared: &[transaction::Prepared],
-    roots: &BTreeSet<String>,
-    consent: &Consent<'_>,
-) -> Result<bool, String> {
-    let needs_install = prepared.iter().any(|p| p.consent_needed) && !consent.install;
-    let has_dependency_changes = prepared
-        .iter()
-        .any(|p| !roots.contains(&p.row.entry.app_id));
-    let needs_dependency_plan = has_dependency_changes && consent.dependency_plan != Some(hash);
-    if consent
-        .dependency_plan
-        .is_some_and(|accepted| accepted != hash)
-    {
-        return Err(plan_changed_error(
-            consent.report,
-            document,
-            hash,
-            has_dependency_changes,
-        ));
-    }
-    if !needs_install && !needs_dependency_plan {
-        return Ok(consent.install);
-    }
-    let polling = std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1");
-    if !consent.json && !polling && io::stdin().is_terminal() && io::stderr().is_terminal() {
-        return prompt::confirm(
-            document,
-            prepared,
-            roots,
-            needs_install,
-            needs_dependency_plan,
-        );
-    }
-    let state = if needs_dependency_plan {
-        "needs_dependency_approval"
-    } else {
-        "needs_install_consent"
-    };
-    let pending = json!({
-        "state": state,
-        "plan": document,
-        "accept_dependency_plan": needs_dependency_plan.then_some(hash),
-        "accept_install_required": needs_install,
-    });
-    let message = if needs_dependency_plan {
-        format!(
-            "review the plan and repeat with --accept-dependency-plan {hash}; --accept-install alone never approves installing or changing a dependency"
-        )
-    } else {
-        "review install instructions and repeat with --accept-install".into()
-    };
-    Err(report_pending(
-        consent.report && !polling,
-        &pending,
-        message,
-    ))
-}
-
-fn plan_changed_error(
-    report: bool,
-    document: &Value,
-    hash: &str,
-    has_dependency_changes: bool,
-) -> String {
-    let message = if has_dependency_changes {
-        format!(
-            "the accepted dependency plan does not match; nothing was changed; review the updated plan and repeat with --accept-dependency-plan {hash}"
-        )
-    } else {
-        "the accepted dependency plan does not match; nothing was changed; all required dependencies are already installed, so repeat without --accept-dependency-plan"
-            .into()
-    };
-    report_pending(
-        report,
-        &json!({
-            "state": "dependency_plan_changed",
-            "plan": document,
-            "accept_dependency_plan": has_dependency_changes.then_some(hash),
-        }),
-        message,
-    )
-}
-
-fn report_pending(report: bool, document: &Value, message: String) -> String {
-    if report {
-        print_pretty_json(document);
-        message
-    } else {
-        format!("dependency_approval:{document}")
-    }
-}
-
-pub(super) fn pending_error(error: &str) -> Option<Value> {
-    serde_json::from_str(error.strip_prefix("dependency_approval:")?).ok()
+pub(super) fn pending_error(error: &str) -> Option<serde_json::Value> {
+    dependency_consent::pending_error(error)
 }

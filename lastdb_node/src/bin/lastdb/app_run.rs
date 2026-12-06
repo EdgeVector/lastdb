@@ -88,6 +88,14 @@ fn prepare(
     database: Option<&str>,
 ) -> Result<Command, String> {
     let launch = launch::resolve(app, command)?;
+    let root = crate::app_registry_index::managed::app_root(app)?;
+    if launch.receipt.inactive
+        && crate::app_registry_index::managed::is_rejected_source(&root, &launch.receipt.sha)
+    {
+        return Err(format!(
+            "app '{app}' was deactivated after release revocation"
+        ));
+    }
     if launch.receipt.listing.access.is_none() {
         return Err(format!(
             "app '{app}' declares no LastDB access; start {command} directly"

@@ -16,6 +16,11 @@ pub(super) fn run(home: &Path, args: &WithdrawAppArgs) -> Result<(), String> {
         return Err("invalid app_id".into());
     }
     registry::validate_channel(&args.channel)?;
+    if let Some(version) = args.version.as_deref() {
+        if version.is_empty() || version.len() > 128 {
+            return Err("--version must be 1 to 128 characters".into());
+        }
+    }
     let auth = RegistryAuth {
         env: args.env.as_deref(),
         api_key: args.api_key.as_deref(),
@@ -25,6 +30,7 @@ pub(super) fn run(home: &Path, args: &WithdrawAppArgs) -> Result<(), String> {
     let request = WithdrawAppRequest {
         channel: args.channel.clone(),
         api_version: args.api_version,
+        app_version: args.version.clone(),
     };
     let reply = publish_credentials::with_registry_credential(
         home,
@@ -41,13 +47,22 @@ pub(super) fn run(home: &Path, args: &WithdrawAppArgs) -> Result<(), String> {
         return Err("registry did not confirm withdrawal".into());
     }
     if args.json {
-        super::print_pretty_json(&json!({
+        let mut out = json!({
             "app_id": args.app_id,
             "environment": target.target_env.as_str(),
             "channel": args.channel,
             "api_version": args.api_version,
             "status": reply.status,
-        }));
+        });
+        if let Some(version) = &args.version {
+            out["app_version"] = json!(version);
+        }
+        super::print_pretty_json(&out);
+    } else if let Some(version) = &args.version {
+        println!(
+            "Withdrew {} {} from {}/API {} in {}. Installed copies are unchanged.",
+            args.app_id, version, args.channel, args.api_version, target.target_env
+        );
     } else {
         println!(
             "Withdrew {} from {}/API {} in {}. Installed copies are unchanged.",

@@ -1,6 +1,89 @@
 {
   "components": {
     "schemas": {
+      "AppRevocationStatement": {
+        "additionalProperties": false,
+        "description": "Canonical RFC 8785 statement signed by an owner's root publisher key to\nrevoke a broken app release or a compromised signing key.",
+        "properties": {
+          "api_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked_at": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/AppRevocationTarget"
+          }
+        },
+        "required": [
+          "kind",
+          "app_id",
+          "channel",
+          "api_version",
+          "target",
+          "revoked_at"
+        ],
+        "type": "object"
+      },
+      "AppRevocationTarget": {
+        "additionalProperties": false,
+        "description": "Target selector inside [`AppRevocationStatement`].",
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/AppRevocationTargetType"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "value"
+        ],
+        "type": "object"
+      },
+      "AppRevocationTargetType": {
+        "description": "Target kind named inside a signed app revocation statement.",
+        "oneOf": [
+          {
+            "const": "version",
+            "description": "Revoke one published `app_version`.",
+            "type": "string"
+          },
+          {
+            "const": "sha",
+            "description": "Revoke one exact git commit `sha`.",
+            "type": "string"
+          },
+          {
+            "const": "delegate_key",
+            "description": "Revoke all releases signed by one delegated CI `delegate_key`.",
+            "type": "string"
+          },
+          {
+            "const": "publisher_key",
+            "description": "Revoke all releases signed under one compromised root `publisher_key`.",
+            "type": "string"
+          }
+        ]
+      },
       "Binary": {
         "additionalProperties": false,
         "description": "One packaged executable verified inside a release archive (`lastdb` or `lastdbd`).",
@@ -486,6 +569,12 @@
           "releases": {
             "items": {
               "$ref": "#/components/schemas/InterfaceListEntry"
+            },
+            "type": "array"
+          },
+          "revocations": {
+            "items": {
+              "$ref": "#/components/schemas/SignedAppRevocation"
             },
             "type": "array"
           },
@@ -1402,6 +1491,18 @@
         ],
         "type": "object"
       },
+      "RevokeAppResponse": {
+        "description": "2xx response body for `POST /v1/apps/{app_id}/revoke`.",
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "Rollout": {
         "additionalProperties": false,
         "description": "Staged rollout window inside [`Release`].",
@@ -1418,6 +1519,27 @@
         "required": [
           "percent",
           "started_at"
+        ],
+        "type": "object"
+      },
+      "SignedAppRevocation": {
+        "additionalProperties": false,
+        "description": "Root-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`\nand in top-level `revocations` on `list_version: 2` catalogues.",
+        "properties": {
+          "sig": {
+            "type": "string"
+          },
+          "signer_key": {
+            "type": "string"
+          },
+          "statement": {
+            "$ref": "#/components/schemas/AppRevocationStatement"
+          }
+        },
+        "required": [
+          "statement",
+          "signer_key",
+          "sig"
         ],
         "type": "object"
       },
@@ -1559,6 +1681,12 @@
           "releases": {
             "items": {
               "$ref": "#/components/schemas/VersionedInterfaceListEntry"
+            },
+            "type": "array"
+          },
+          "revocations": {
+            "items": {
+              "$ref": "#/components/schemas/SignedAppRevocation"
             },
             "type": "array"
           },
@@ -1708,6 +1836,12 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "app_version": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "channel": {
             "type": "string"
@@ -2586,6 +2720,89 @@
           }
         ],
         "summary": "Inspect owned app metadata, private list prefix, and published interfaces"
+      }
+    },
+    "/v1/apps/{app_id}/revoke": {
+      "post": {
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignedAppRevocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeAppResponse"
+                }
+              }
+            },
+            "description": "Revocation confirmation"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Root owner key required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Stale publisher key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Submit a root-signed app release or key revocation"
       }
     },
     "/v1/apps/{app_id}/tarballs": {
