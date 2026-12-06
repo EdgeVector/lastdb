@@ -29,10 +29,11 @@ modules = [
 
 [[layer]]
 name = "transport"
-doc = "Protocol versions, Unix-domain socket framing and routing, keyed local reads, and cloud backup HTTP transport."
+doc = "Protocol versions, Unix-domain socket framing and routing, keyed local reads, cloud backup HTTP transport, and the mailbox client."
 modules = [
   "cloud_backup_client",
   "lastdb_uds",
+  "mailbox",
   "version",
 ]
 

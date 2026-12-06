@@ -1,0 +1,243 @@
+//! Paid upload, voucher registration, invite upload, and public GET.
+
+use encrypted_mailbox::{split_object, ObjectAddress, ObjectKind};
+use exemem_cloud_api::mailbox::{
+    check_invite_upload, check_upload, check_voucher, upload_cap, MailboxInviteUploadRequest,
+    MailboxUploadKind, MailboxUploadRequest, MailboxUploadResponse, MailboxVoucherRequest,
+    MailboxVoucherResponse, MAILBOX_INVITE_UPLOAD_PATH, MAILBOX_UPLOAD_PATH, MAILBOX_VOUCHER_PATH,
+    PRESIGN_TTL_SECONDS,
+};
+use reqwest::Client;
+use sha2::{Digest, Sha256};
+
+use crate::cloud_backup_client::build_shared_http_client;
+use crate::profile::endpoints::{exemem_api_url_for, Environment};
+
+use super::http::{classify, field_error, get_object, https_url, post_json, put_object};
+use super::{contract_err, ensure_enabled, public_read_url, MailboxError};
+
+/// Key, checksum, and size of an object that was stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredObject {
+    /// `m/<address>` or `d/<address>`.
+    pub key: String,
+    /// Lowercase hex SHA-256 of the stored bytes.
+    pub sha256: String,
+    /// Stored byte count.
+    pub size: u64,
+}
+
+/// Paid mailbox client. Constructing it requires [`super::MAILBOX_FLAG`].
+pub struct MailboxClient {
+    env: Environment,
+    api_key: String,
+    http: Client,
+}
+
+impl std::fmt::Debug for MailboxClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MailboxClient")
+    }
+}
+
+impl MailboxClient {
+    /// Open a client for `env` using a bearer API key.
+    pub fn connect(env: Environment, api_key: &str) -> Result<Self, MailboxError> {
+        ensure_enabled()?;
+        if !acceptable_key(api_key) {
+            return Err(MailboxError::Configuration("api_key"));
+        }
+        Ok(Self {
+            env,
+            api_key: api_key.to_owned(),
+            http: http_client()?,
+        })
+    }
+
+    /// `POST /mailbox/v1/upload`, then PUT the object to the 5-minute URL.
+    pub async fn upload(&self, object: &[u8]) -> Result<StoredObject, MailboxError> {
+        ensure_enabled()?;
+        let prepared = prepare(object)?;
+        let request = MailboxUploadRequest {
+            kind: prepared.kind,
+            address: prepared.address.hex(),
+            size: prepared.size,
+            sha256: prepared.sha256.clone(),
+        };
+        check_upload(&request).map_err(field_error)?;
+        let response = presign(
+            &self.http,
+            api_endpoint(self.env, MAILBOX_UPLOAD_PATH)?,
+            Some(&self.api_key),
+            &request,
+            prepared.kind,
+        )
+        .await?;
+        store(&self.http, &prepared, response, object).await
+    }
+
+    /// `POST /mailbox/v1/voucher`. ExeMem stores the hash, not a raw voucher.
+    pub async fn register_voucher(
+        &self,
+        request: &MailboxVoucherRequest,
+        now_ms: u64,
+    ) -> Result<MailboxVoucherResponse, MailboxError> {
+        ensure_enabled()?;
+        check_voucher(request, now_ms).map_err(field_error)?;
+        let (status, body) = post_json(
+            &self.http,
+            api_endpoint(self.env, MAILBOX_VOUCHER_PATH)?,
+            Some(&self.api_key),
+            request,
+        )
+        .await?;
+        if status != 200 {
+            return Err(classify(None, status, &body));
+        }
+        serde_json::from_slice(&body).map_err(|_| MailboxError::Contract("voucher.response"))
+    }
+
+    /// GET one object from the public host. HTTP 404 is `Ok(None)`.
+    pub async fn fetch(
+        &self,
+        kind: ObjectKind,
+        address: &ObjectAddress,
+    ) -> Result<Option<Vec<u8>>, MailboxError> {
+        read_public(&self.http, self.env, kind, address).await
+    }
+}
+
+/// Invite upload. The voucher replaces the account key. The object must be a mailbox object.
+pub async fn invite_upload(
+    env: Environment,
+    voucher: &str,
+    object: &[u8],
+) -> Result<StoredObject, MailboxError> {
+    ensure_enabled()?;
+    let prepared = prepare(object)?;
+    if prepared.kind != MailboxUploadKind::Mailbox {
+        return Err(MailboxError::Contract("object.kind"));
+    }
+    let request = MailboxInviteUploadRequest {
+        voucher: voucher.to_owned(),
+        address: prepared.address.hex(),
+        size: prepared.size,
+        sha256: prepared.sha256.clone(),
+    };
+    check_invite_upload(&request).map_err(field_error)?;
+    let http = http_client()?;
+    let response = presign(
+        &http,
+        api_endpoint(env, MAILBOX_INVITE_UPLOAD_PATH)?,
+        None,
+        &request,
+        MailboxUploadKind::Mailbox,
+    )
+    .await?;
+    store(&http, &prepared, response, object).await
+}
+
+/// GET one object from the public host. HTTP 404 is `Ok(None)`.
+pub async fn fetch_public(
+    env: Environment,
+    kind: ObjectKind,
+    address: &ObjectAddress,
+) -> Result<Option<Vec<u8>>, MailboxError> {
+    ensure_enabled()?;
+    read_public(&http_client()?, env, kind, address).await
+}
+
+struct Prepared {
+    kind: MailboxUploadKind,
+    address: ObjectAddress,
+    sha256: String,
+    size: u64,
+}
+
+fn prepare(object: &[u8]) -> Result<Prepared, MailboxError> {
+    let sealed = split_object(object).map_err(contract_err)?;
+    let kind = match sealed.header.kind {
+        ObjectKind::Mailbox => MailboxUploadKind::Mailbox,
+        ObjectKind::DeliverObject => MailboxUploadKind::DeliverObject,
+    };
+    let size = u64::try_from(object.len()).map_err(|_| MailboxError::SizeExceeded)?;
+    if size == 0 || size > upload_cap(kind) {
+        return Err(MailboxError::SizeExceeded);
+    }
+    Ok(Prepared {
+        kind,
+        address: sealed.header.address,
+        sha256: app_identity_crypto::hex_lower(&Sha256::digest(object)),
+        size,
+    })
+}
+
+async fn presign(
+    http: &Client,
+    url: reqwest::Url,
+    api_key: Option<&str>,
+    body: &impl serde::Serialize,
+    kind: MailboxUploadKind,
+) -> Result<MailboxUploadResponse, MailboxError> {
+    let (status, bytes) = post_json(http, url, api_key, body).await?;
+    if status != 200 {
+        return Err(classify(Some(kind), status, &bytes));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| MailboxError::Contract("upload.response"))
+}
+
+async fn store(
+    http: &Client,
+    prepared: &Prepared,
+    response: MailboxUploadResponse,
+    object: &[u8],
+) -> Result<StoredObject, MailboxError> {
+    let expected = match prepared.kind {
+        MailboxUploadKind::Mailbox => prepared.address.mailbox_key(),
+        MailboxUploadKind::DeliverObject => prepared.address.deliver_key(),
+    };
+    if response.key != expected || response.expires_in_seconds != PRESIGN_TTL_SECONDS {
+        return Err(MailboxError::Contract("upload.response"));
+    }
+    let url = https_url(&response.url, MailboxError::Contract("upload.url"))?;
+    put_object(http, url, prepared.kind, &prepared.sha256, object).await?;
+    Ok(StoredObject {
+        key: response.key,
+        sha256: prepared.sha256.clone(),
+        size: prepared.size,
+    })
+}
+
+async fn read_public(
+    http: &Client,
+    env: Environment,
+    kind: ObjectKind,
+    address: &ObjectAddress,
+) -> Result<Option<Vec<u8>>, MailboxError> {
+    let raw = public_read_url(env, kind, address)?;
+    let url = https_url(&raw, MailboxError::Configuration("read_url"))?;
+    let upload_kind = match kind {
+        ObjectKind::Mailbox => MailboxUploadKind::Mailbox,
+        ObjectKind::DeliverObject => MailboxUploadKind::DeliverObject,
+    };
+    let max = u64::try_from(kind.max_bytes()).map_err(|_| MailboxError::SizeExceeded)?;
+    get_object(http, url, upload_kind, max).await
+}
+
+fn api_endpoint(env: Environment, path: &str) -> Result<reqwest::Url, MailboxError> {
+    let base = exemem_api_url_for(env).trim_end_matches('/');
+    https_url(
+        &format!("{base}{path}"),
+        MailboxError::Configuration("api_url"),
+    )
+}
+
+fn http_client() -> Result<Client, MailboxError> {
+    build_shared_http_client().map_err(|_| MailboxError::Transport)
+}
+
+fn acceptable_key(api_key: &str) -> bool {
+    !api_key.is_empty()
+        && api_key.len() <= 512
+        && api_key.bytes().all(|byte| byte.is_ascii_graphic())
+}

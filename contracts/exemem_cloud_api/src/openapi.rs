@@ -71,7 +71,7 @@ pub fn document() -> Value {
             "title": "Exemem Cloud API (non-relay)",
             "version": "1",
             "description": format!(
-                "{GENERATED_MARK} by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use https://mailbox.dev.lastdb.com/m/{{address}} (DEV) and https://mailbox.lastdb.com/m/{{address}} (PROD), and /d/{{address}} on the same hosts. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`."
+                "{GENERATED_MARK} by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use https://mailbox-dev.lastdb.com/m/{{address}} (DEV) and https://mailbox.lastdb.com/m/{{address}} (PROD), and /d/{{address}} on the same hosts. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`."
             )
         },
         "servers": [
