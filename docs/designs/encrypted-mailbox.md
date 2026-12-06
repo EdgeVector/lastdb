@@ -372,16 +372,22 @@ is no node key to sign a grant for until the new node exists.
 
 1. The new node installs from the signed channel, reads the token, and checks
    the owner's signature and the end time.
-2. It connects to the owner's node at the token's addresses. If the owner is
-   offline, it retries with backoff until the token ends, then stops.
+2. It connects to the owner's node at the token's addresses. The session is
+   authenticated against the owner key in the token, so a node impersonating
+   the owner cannot harvest a proof. If the owner is offline, it retries with
+   backoff until the token ends, then stops.
 3. It proves it holds `invite_secret` without sending the secret. The owner
-   sends a fresh challenge. The new node replies with
-   SHA-256(`lastdb-invite-proof-v1` ‖ 0x00 ‖ secret ‖ challenge). The owner
-   recomputes that value. The secret does not travel.
+   sends a fresh random 32-byte challenge for this connection. The new node
+   replies with SHA-256(`lastdb-invite-proof-v1` ‖ 0x00 ‖ secret ‖ challenge ‖
+   joiner_ed25519_pk ‖ owner_ed25519_pk). The owner key in the proof is the
+   key in the token. The owner recomputes that value for the joiner key on
+   this session. The secret does not travel. A proof from another connection,
+   or for another joiner key, does not match.
 4. The first node to prove the secret wins. The owner records that node's
    name and key fingerprint and rejects every later attempt for this token.
-5. The owner's node signs the ordinary grant for the new node's key, with the
-   token's role and database, ending no later than the token. Over that same
+5. The owner's node signs the ordinary grant only for the joiner key that was
+   in the proof, with the token's role and database, ending no later than the
+   token. Over that same
    session it returns the join material (the database read key) and the
    owner's per-contact mailbox secret. The new node sends the owner the secret
    for the new node's mailbox, so each can later write address cards to the

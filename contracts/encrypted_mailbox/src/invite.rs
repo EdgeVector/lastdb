@@ -1,8 +1,9 @@
 //! An owner-issued invite token. It is not a mailbox note.
 //!
 //! The owner signs the token. The new node proves it holds `invite_secret`
-//! without sending that secret, then the owner signs the grant for the key
-//! that connected. The first node to redeem a token is the only one.
+//! without sending that secret. The proof binds the owner's challenge, the
+//! joiner's key, and the owner key in the token. The owner signs the grant
+//! only for that joiner key. The first node to redeem a token is the only one.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -90,17 +91,26 @@ pub fn check_invite_end(issued_at_ms: u64, ends_at_ms: u64) -> Result<(), Contra
     Ok(())
 }
 
-/// Prove possession of `secret` for an owner-chosen challenge.
+/// Prove possession of `secret` for this connection and this joiner.
 ///
-/// The output does not contain the secret. The owner minted the secret, so it
-/// recomputes this value and compares. A later attempt uses a new challenge,
-/// and the owner accepts the first successful proof only.
+/// `challenge` is a fresh 32-byte nonce the owner chose for this connection.
+/// `joiner` is the new node's Ed25519 key. `owner` is the owner key in the
+/// invite token, which the session is authenticated against. The output does
+/// not contain the secret. The owner recomputes this value and signs the grant
+/// only for `joiner`. A proof for another challenge or another key does not match.
 #[must_use]
-pub fn invite_possession_proof(secret: &Secret, challenge: &[u8; 32]) -> [u8; 32] {
+pub fn invite_possession_proof(
+    secret: &Secret,
+    challenge: &[u8; 32],
+    joiner: NodeKey,
+    owner: NodeKey,
+) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(INVITE_PROOF_DOMAIN);
     hasher.update([0u8]);
     hasher.update(secret.as_bytes());
     hasher.update(challenge);
+    hasher.update(joiner.as_bytes());
+    hasher.update(owner.as_bytes());
     hasher.finalize().into()
 }
