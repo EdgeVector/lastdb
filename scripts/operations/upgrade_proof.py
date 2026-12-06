@@ -225,9 +225,10 @@ def prove(relay, previous, devices, out, summary):
     state = {}
 
     # 1. The previous build makes, connects and writes the home.
+    synthetic_dev_env = {"LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps({"exemem_api": "https://dev-proof.invalid"})}
     phrase = old.init()
     old.run(["--data-dir", str(old.node.home), "backup", "connect", "--existing", "--env", "dev",
-             "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY)
+             "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY, env=synthetic_dev_env)
     require((old.node.home / "cloud-credentials.json").is_file(), "the previous build saved no cloud-credentials.json")
     old.start()
     keys, gamma = write_before(old, folder, source, state)
@@ -364,6 +365,9 @@ def main():
     first = Device("restored-from-previous-snapshot", args, args.output, relay)
     second = Device("restored-after-upgrade", args, args.output, relay)
     devices = (old, upgraded, first, second)
+    synthetic_dev_json = json.dumps({"exemem_api": "https://dev-proof.invalid"})
+    for device in devices:
+        device.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = synthetic_dev_json
     summary, failure = [], None
     try:
         prove(relay, previous, devices, args.output, summary)

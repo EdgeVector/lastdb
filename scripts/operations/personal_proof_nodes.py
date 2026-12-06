@@ -146,7 +146,7 @@ class Device:
         self.database = None
 
     def cli_env(self):
-        return {k: v for k, v in os.environ.items() if not k.startswith("LASTDB")}
+        return {k: v for k, v in os.environ.items() if k in ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE") or not k.startswith("LASTDB")}
 
     def run(self, arguments, text=None, env=None):
         result = subprocess.run([str(self.cli), *arguments], input=text, capture_output=True, text=True,

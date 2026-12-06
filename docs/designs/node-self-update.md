@@ -16,7 +16,7 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
 | Part | Owner | Milestone |
 |---|---|---|
 | `node-release` KMS key and signing-only release role | `EdgeVector/lastdb-app-registry` (`scripts/bootstrap_node_release.py`) | M1, built |
-| Pinned public keys | `lastdb_node/environments.json` | M1, built |
+| Pinned public keys | `lastdb_node/environments.json` (prod), runtime DEV config | M1, built |
 | Developer ID signing and notarization of the Apple silicon archive | `scripts/release/nightly_package.py`, `scripts/release/macos_sign.py`, release workflows | M2, built |
 | `lastdbd --accepted-home-format`, `POST /api/system/prepare-stop` | `lastdb_node` daemon | M3, built |
 | List writer, rollout and withdraw workflows | `scripts/release/node_list.py`, `.github/workflows/node-*.yml` | M4, built |
@@ -30,9 +30,9 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
 <node_index>/<channel>/<target>.json.sig
 ```
 
-- `node_index` per environment, beside `registry_index` in `environments.json`:
+- `node_index` per environment:
   - prod: the app registry bucket's base URL for prod + `/v1/node` (the host of `registry_index` in `lastdb_node/environments.json`)
-  - dev: the app registry bucket's base URL for dev + `/v1/node` (the host of `registry_index` in `lastdb_node/environments.json`)
+  - dev: loaded at runtime from `LASTDB_DEV_ENVIRONMENTS_JSON`, `LASTDB_DEV_ENVIRONMENTS_FILE`, or `~/.config/lastdb/dev-environments.json`
 - `channel`: `stable` or `nightly`.
 - `target`: `aarch64-apple-darwin`, the one release target (Tom, 2026-11-29). Each list covers one
   target and validates on its own. Releases before 2026-11-29 also carried Linux archives; no
@@ -105,7 +105,7 @@ The `.sig` object is the app registry's envelope, unchanged
   registry lists. KMS produces it with `kms:Sign`, `SigningAlgorithm` `ED25519_SHA_512`,
   `MessageType` `RAW`.
 - The reader verifies the exact downloaded bytes before it parses them.
-- **Pinned keys:** `environments.json` gains `node_release_keys`, a list of one or two
+- **Pinned keys:** `environments.json` holds prod's `node_release_keys`, and runtime DEV config (`LASTDB_DEV_ENVIRONMENTS_JSON`, `LASTDB_DEV_ENVIRONMENTS_FILE`, or `~/.config/lastdb/dev-environments.json`) holds dev's `node_release_keys` — a list of one or two
   base64 public keys per environment. A list verifies if its `key_id` names one of them.
   Rotation: ship the new key as the second entry in a release, switch the signer, then
   drop the old key in a later release. `lastdb upgrade` accepts no key override and no

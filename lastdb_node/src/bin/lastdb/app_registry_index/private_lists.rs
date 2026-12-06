@@ -47,6 +47,15 @@ pub(crate) fn private_index_url(env: Environment, prefix: &str) -> String {
     )
 }
 
+fn checked_private_index_url(env: Environment, prefix: &str) -> Result<String, String> {
+    if registry_index_url_for(env).trim_end_matches('/').is_empty() {
+        return Err(format!(
+            "registry index URL for {env} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+        ));
+    }
+    Ok(private_index_url(env, prefix))
+}
+
 fn store_path() -> Result<PathBuf, String> {
     Ok(managed::apps_root()?.join(STORE_FILE))
 }
@@ -138,7 +147,7 @@ pub(super) fn resolve_locator(
         return Ok((
             env,
             format_locator(env, account),
-            private_index_url(env, prefix),
+            checked_private_index_url(env, prefix)?,
         ));
     }
     let env = Environment::try_from_str(rest).map_err(|_| SYNTAX.to_owned())?;
@@ -160,7 +169,7 @@ fn resolve_for_env(
         [(account, prefix)] => Ok((
             env,
             format_locator(env, account),
-            private_index_url(env, prefix),
+            checked_private_index_url(env, prefix)?,
         )),
         many => {
             let choices: Vec<String> = many

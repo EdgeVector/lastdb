@@ -346,8 +346,8 @@ def render(report):
     """The job summary, in Markdown: what ran, what was skipped and why, timings and bytes."""
     snap, a, c, usage, cloud = report["snapshot"], report["a_writes"], report["c_restore"], report["usage"], report["cloud"]
     lines = ["## Personal database on the deployed Exemem DEV relay", "",
-             "A fresh identity for this run (seed made offline, no account or secret). Relay origin: the DEV relay of "
-             "`lastdb_node/environments.json`.", "", "### Ran", "", "The relay cannot be stopped, so the edit-apart step cuts a device off by restarting it with an "
+             "A fresh identity for this run (seed made offline, no account or secret). Relay origin: configured Exemem DEV relay.",
+             "", "### Ran", "", "The relay cannot be stopped, so the edit-apart step cuts a device off by restarting it with an "
              "unreachable relay address.", "", "| Step | Seconds |", "|---|---|"]
     lines += [f"| {item['step']} | {item['seconds']} |" for item in report["steps"]]
     lines += ["", "### Skipped (each needs the relay process or its disk)", "", "| Step | Reason |", "|---|---|"]

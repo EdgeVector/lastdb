@@ -36,6 +36,7 @@ from app_dependencies_rank_http import (
     ACCOUNT,
     PUBLISHER_KEY,
     DevHTTPError,
+    profile,
     registry_endpoints,
     request,
     signed_object,
@@ -44,7 +45,7 @@ from app_dependencies_rank_http import (
 
 
 class Proof:
-    def __init__(self, bin_dir: Path, output: Path, api: str, index: str, rank: str, list_key: str):
+    def __init__(self, bin_dir: Path, output: Path, dev_env: dict, api: str, index: str, rank: str, list_key: str):
         self.lastdb = bin_dir / "lastdb"
         self.daemon = bin_dir / "lastdbd"
         self.output = output
@@ -67,6 +68,7 @@ class Proof:
             "LASTDB_HOME": str(self.home),
             "LASTDB_APPS_ROOT": str(self.root / "apps"),
             "LASTDB_ENV": "dev",
+            "LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps(dev_env),
             "EXEMEM_ENV": "dev",
             "LAST_STACK_APPS_OFF": "1",
             "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1",
@@ -309,6 +311,7 @@ def main():
         raise SystemExit("Unset EXEMEM_DEV_API_KEY: this proof publishes with the standing DEV node")
     os.umask(0o077)
     args.output.mkdir(parents=True, exist_ok=False)
+    dev_env = profile("dev")
     api, index, rank, list_key = registry_endpoints("dev")
     if request(api + "/v1/health").get("environment") != "dev":
         raise SystemExit("The registry target is not DEV")
@@ -316,7 +319,7 @@ def main():
     if not seed_text.strip():
         raise SystemExit("Expected the standing DEV node identity seed on standard input")
 
-    proof = Proof(args.bin_dir.resolve(strict=True), args.output, api, index, rank, list_key)
+    proof = Proof(args.bin_dir.resolve(strict=True), args.output, dev_env, api, index, rank, list_key)
     result = {"environment": "dev", "channel": "next", "complete": False, "errors": []}
     try:
         proof.build_home(seed_text)

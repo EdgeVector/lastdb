@@ -1,7 +1,7 @@
 name: Schema advisor CLI proof
 
 # Builds lastdb and runs the end-to-end advisor CLI proof against the signed
-# DEV rank file. Synthetic examples only. No primary data.
+# PROD rank file. Synthetic examples only. No primary data.
 on:
   workflow_call:
 

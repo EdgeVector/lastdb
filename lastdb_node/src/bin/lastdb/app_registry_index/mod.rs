@@ -57,10 +57,6 @@ pub const RECEIPT_FILE: &str = disk_format::layout::MANAGED_RECEIPT_FILE;
 pub const DEFAULT_CHANNEL: &str = "stable";
 pub const TRUST_KEY_ENV: &str = "LASTDB_REGISTRY_TRUST_KEY";
 pub const NO_LIST_PREFIX: &str = "the registry has no ";
-pub(super) const PROD_INDEX_BASE_URL: &str =
-    lastdb_node::profile::endpoints::registry_index_url_for(
-        lastdb_node::profile::endpoints::Environment::Prod,
-    );
 
 /// Prefix of the error for a list the registry does not have. The list bucket
 /// answers 403 for a missing object because anonymous readers cannot list it.
@@ -172,6 +168,11 @@ impl IndexLocation {
         let raw = raw
             .unwrap_or_else(|| lastdb_node::profile::endpoints::registry_index_url_for(target_env));
         let raw = raw.trim_end_matches('/');
+        if raw.is_empty() {
+            return Err(format!(
+                "registry index URL for {target_env} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+            ));
+        }
         if raw == "private" || raw.starts_with("private:") {
             let (_resolved_env, locator, base) = private_lists::resolve_locator(raw, target_env)?;
             return Ok(Self::Url {
@@ -307,7 +308,13 @@ pub fn resolve_list_trust_key(
                 .unwrap_or_else(Environment::from_env_or_prod),
             IndexLocation::Dir(_) => env_override.unwrap_or_else(Environment::from_env_or_prod),
         };
-        let k = verifying_key_from_base64(registry_list_key_for(target)).map_err(str_err)?;
+        let raw_key = registry_list_key_for(target);
+        if raw_key.is_empty() {
+            return Err(format!(
+                "registry list key for {target} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+            ));
+        }
+        let k = verifying_key_from_base64(raw_key).map_err(str_err)?;
         return Ok((k, format!("pinned:{}", key_id(&k))));
     };
     let raw = raw.trim();

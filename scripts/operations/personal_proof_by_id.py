@@ -34,12 +34,13 @@ APP = "byidproof"
 HOUR_MS = 3_600_000
 SHARED = "proofmarkerbyid"
 NOT_HELD = "the relay holds no database"
+SYNTHETIC_DEV_EXEMEM_API = "https://dev-proof.invalid"
+SYNTHETIC_DEV_ENV_JSON = json.dumps({"exemem_api": SYNTHETIC_DEV_EXEMEM_API})
 
 
 def credentials(device):
     """Saved credentials make the grant and link routes available. No cloud call is made."""
-    root = Path(__file__).resolve().parents[2] / "lastdb_node" / "environments.json"
-    body = {"api_url": json.loads(root.read_text())["environments"]["dev"]["exemem_api"],
+    body = {"api_url": SYNTHETIC_DEV_EXEMEM_API,
             "api_key": "em_" + secrets.token_hex(24)}
     with os.fdopen(os.open(device.node.home / "cloud-credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
         json.dump(body, handle)
@@ -100,6 +101,8 @@ def prove_restore_by_id(args):
     root.mkdir()
     relay = Relay(Path(args.relay_bin), root)
     a, y, r = (Device(name, args, out, relay) for name in ("device-by-id-a", "device-by-id-y", "device-by-id-r"))
+    for device in (a, y, r):
+        device.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = SYNTHETIC_DEV_ENV_JSON
     try:
         relay.start()
         phrase = a.init()

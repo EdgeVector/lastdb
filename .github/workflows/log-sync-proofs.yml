@@ -24,6 +24,10 @@ on:
         required: false
         type: string
         default: ""
+    secrets:
+      LASTDB_DEV_ENVIRONMENTS_JSON:
+        description: "Runtime DEV endpoints JSON for the scheduled daily recovery check on main"
+        required: false
 
 permissions:
   contents: read
@@ -675,7 +679,7 @@ jobs:
   daily_dev_recovery_sharing:
     name: bounded daily recovery and sharing in DEV
     needs: scope
-    if: ${{ needs.scope.outputs.deployed == 'true' }}
+    if: ${{ needs.scope.outputs.deployed == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -683,6 +687,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
       EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
+      LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -697,8 +702,16 @@ jobs:
         run: |
           set -euo pipefail
           url="${EXEMEM_RELAY_INPUT:-}"
-          if [[ -z "$url" ]]; then url="$(jq -er '.environments.dev.exemem_api' lastdb_node/environments.json)"; fi
-          echo "RELAY_URL=${url%/}" >> "$GITHUB_ENV"
+          if [[ -z "$url" ]]; then
+            if [[ -z "${LASTDB_DEV_ENVIRONMENTS_JSON:-}" ]]; then
+              echo "Missing EXEMEM_RELAY_INPUT and LASTDB_DEV_ENVIRONMENTS_JSON" >&2
+              exit 1
+            fi
+            url="$(jq -er '(.environments.dev // .).exemem_api' <<<"$LASTDB_DEV_ENVIRONMENTS_JSON")"
+          fi
+          url="${url%/}"
+          echo "::add-mask::$url"
+          echo "RELAY_URL=$url" >> "$GITHUB_ENV"
       - name: Snapshot catch-up, shared proposal and bounded cleanup
         run: |
           set -euo pipefail
@@ -714,7 +727,11 @@ jobs:
           {
             echo "## Bounded daily recovery and sharing in DEV"
             echo "Source: $GITHUB_SHA"
-            echo "Relay: ${RELAY_URL:-not chosen (the step failed before it chose a relay)}"
+            if [[ -n "${RELAY_URL:-}" ]]; then
+              echo "Relay: configured DEV relay"
+            else
+              echo "Relay: not chosen (the step failed before it chose a relay)"
+            fi
             if [[ -f "${RUNNER_TEMP}/daily-dev-recovery-sharing/summary.json" ]]; then
               echo '```json'
               cat "${RUNNER_TEMP}/daily-dev-recovery-sharing/summary.json"

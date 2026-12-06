@@ -19,8 +19,9 @@ def private_dir(path):
 
 
 def node_environment(home, relay):
+    keep_lastdb = ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE")
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith(("LASTDB_", "FOLDDB_", "EXEMEM_", "LAST_STACK_", "BRAIN_", "FKANBAN_"))}
+           if key in keep_lastdb or not key.startswith(("LASTDB_", "FOLDDB_", "EXEMEM_", "LAST_STACK_", "BRAIN_", "FKANBAN_"))}
     env.update(LASTDB_HOME=str(home), LASTDB_DEV_ACTIVE="1",
                LASTDB_APPS_ROOT=str(home.parent / "apps" / home.name))
     # With no relay address the node uses the ExeMem API its saved credentials name.

@@ -177,7 +177,7 @@ def main():
     common(verify, writer=False)
     verify.add_argument("--channel", choices=CHANNELS)
     verify.add_argument("--trust-key", action="append", default=[],
-                        help="base64 public key to trust instead of environments.json (verify only)")
+                        help="base64 public key to trust instead of the configured environment keys (verify only)")
     verify.add_argument("--index-url", help="read from this node_index instead of the environment's")
     verify.add_argument("--allow-missing", action="store_true")
     verify.add_argument("--require-version", help="fail unless this version is in each list read")

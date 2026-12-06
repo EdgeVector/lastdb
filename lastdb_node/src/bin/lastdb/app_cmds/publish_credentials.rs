@@ -156,6 +156,11 @@ pub(super) fn resolve_registry_url(
             .and_then(|u| non_empty(&u))
     });
     let url = explicit.unwrap_or_else(|| registry_api_url_for(target_env).to_owned());
+    if url.is_empty() {
+        return Err(format!(
+            "registry API URL for {target_env} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+        ));
+    }
     if !url.starts_with("https://") {
         return Err("registry URL must use HTTPS".into());
     }

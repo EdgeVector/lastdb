@@ -198,7 +198,9 @@ Listings already signed by the former CI publisher key stay valid. An owner
 can still publish over one of those listings with the owner key. That rule is
 `authorized_transition` in
 `lastdb_node/src/bin/lastdb/app_registry_index/transition.rs`, and the pinned CI
-publisher keys stay in `lastdb_node/environments.json`.
+publisher keys stay in `lastdb_node/environments.json` (prod) and runtime DEV
+config (`LASTDB_DEV_ENVIRONMENTS_JSON` or
+`~/.config/lastdb/dev-environments.json`).
 
 ### Scoped extension: app dependencies rank proof (Tom, 2026-12-01)
 
@@ -228,7 +230,7 @@ publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 - the `app_advisor` job in `.github/workflows/ci-required.yml`
 - `examples/schema-advisor/`
 
-The proof runs the CI-built CLI against the signed DEV rank file and the
+The proof runs the CI-built CLI against the signed PROD rank file and the
 bundled examples. No unit tests. No primary data.
 
 ### Scoped extension: signed snapshot round trip — RETIRED (cloud API v3)
