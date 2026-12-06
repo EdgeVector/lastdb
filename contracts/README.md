@@ -47,7 +47,10 @@ separate protocol; do not silently include new routes or fields in the relay v1 
 `encrypted_mailbox` is the wire contract for the approved mailbox design: daily addresses,
 contact links, Deliver links, sealed object headers, bundle notes, and signing checks.
 It does not open seals or speak to R2. `POST /mailbox/v1/upload` is documented on the
-Exemem cloud API next to the existing bulletin routes. Public reads are
+Exemem cloud API next to the existing bulletin routes. The upload request may also
+carry optional `content_md5` (standard base64 of the 16-byte MD5). When present, the
+server signs it as `Content-MD5`; SHA-256 stays the content address. Requests that
+omit the field stay valid. Public reads are
 `GET https://mailbox.dev.lastdb.com/m/<hex>` (DEV) and
 `GET https://mailbox.lastdb.com/m/<hex>` (PROD), and `/d/<hex>` on the same hosts.
 Those bulletin routes stay, and

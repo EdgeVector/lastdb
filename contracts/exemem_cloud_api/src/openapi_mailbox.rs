@@ -26,7 +26,7 @@ fn upload_path() -> Value {
         "post": {
             "summary": "Presign one mailbox or deliver upload",
             "description": format!(
-                "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for {PRESIGN_TTL_SECONDS} seconds and is bound to `size` and `sha256`. Mailbox objects are at most {MAX_MAILBOX_UPLOAD_BYTES} bytes and use key `m/<address>`. A deliver object is at most {MAX_DELIVER_UPLOAD_BYTES} bytes and uses key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `{RATE_LIMITED_CODE}` with field `{QUOTA_BYTES_FIELD}`. Public reads are {MAILBOX_DEV_READ_URL} and {MAILBOX_PROD_READ_URL} (DEV and PROD), and {DELIVER_DEV_READ_URL} and {DELIVER_PROD_READ_URL}."
+                "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for {PRESIGN_TTL_SECONDS} seconds and is bound to `size` and `sha256`. Optional `content_md5`, when present, is standard base64 of the 16-byte MD5; the server signs it as the Content-MD5 header so R2 rejects a mismatched body with HTTP 400 BadDigest. SHA-256 remains the content address and the end-to-end check. Mailbox objects are at most {MAX_MAILBOX_UPLOAD_BYTES} bytes and use key `m/<address>`. A deliver object is at most {MAX_DELIVER_UPLOAD_BYTES} bytes and uses key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `{RATE_LIMITED_CODE}` with field `{QUOTA_BYTES_FIELD}`. Public reads are {MAILBOX_DEV_READ_URL} and {MAILBOX_PROD_READ_URL} (DEV and PROD), and {DELIVER_DEV_READ_URL} and {DELIVER_PROD_READ_URL}."
             ),
             "x-exemem-status": "contract-only",
             "security": [{ "bearerAuth": [] }],
@@ -39,7 +39,7 @@ fn upload_path() -> Value {
                     "description": "Presigned PUT for that one key",
                     "content": { "application/json": { "schema": schema_ref("MailboxUploadResponse") } }
                 },
-                "400": error("invalid address, sha256, size, or kind"),
+                "400": error("invalid address, sha256, content_md5, size, or kind"),
                 "401": error("unauthorized credentials"),
                 "403": error(&format!("currently paid account required ({PAID_ACCOUNT_REQUIRED_CODE})")),
                 "413": error("size exceeds the kind cap (mailbox 64 KiB, deliver 10 MiB)"),

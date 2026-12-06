@@ -885,12 +885,19 @@
             "description": "64 lowercase hex characters. SHA-256 address from the mailbox contract.",
             "type": "string"
           },
+          "content_md5": {
+            "description": "Standard padded base64 of the 16-byte MD5 of the object bytes, the S3\n`Content-MD5` header value. Absent on existing clients.\n\nWhen present, the server signs this value as [`CONTENT_MD5_HEADER`] on the\npresigned PUT, so R2 rejects a mismatched body with HTTP 400 `BadDigest`.\nThe client computes the digest. This crate does not hash.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/MailboxUploadKind",
             "description": "Mailbox (`m/`) or deliver (`d/`)."
           },
           "sha256": {
-            "description": "64 lowercase hex characters. SHA-256 of the object bytes. The PUT is bound to it.",
+            "description": "64 lowercase hex characters. SHA-256 of the object bytes. The PUT is bound to it.\nSHA-256 stays the content address and the end-to-end check.",
             "type": "string"
           },
           "size": {
@@ -923,7 +930,7 @@
             "type": "string"
           },
           "url": {
-            "description": "R2 PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`.",
+            "description": "R2 PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`.\nWhen the request included `content_md5`, the URL is also signed over\n[`CONTENT_MD5_HEADER`], and the client sends that header with the same value.",
             "type": "string"
           }
         },
@@ -2738,7 +2745,7 @@
     },
     "/mailbox/v1/upload": {
       "post": {
-        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes and use key `m/<address>`. A deliver object is at most 10485760 bytes and uses key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads are https://mailbox.dev.lastdb.com/m/{address} and https://mailbox.lastdb.com/m/{address} (DEV and PROD), and https://mailbox.dev.lastdb.com/d/{address} and https://mailbox.lastdb.com/d/{address}.",
+        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Optional `content_md5`, when present, is standard base64 of the 16-byte MD5; the server signs it as the Content-MD5 header so R2 rejects a mismatched body with HTTP 400 BadDigest. SHA-256 remains the content address and the end-to-end check. Mailbox objects are at most 65536 bytes and use key `m/<address>`. A deliver object is at most 10485760 bytes and uses key `d/<address>`. A new upload to the same address overwrites the object. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads are https://mailbox.dev.lastdb.com/m/{address} and https://mailbox.lastdb.com/m/{address} (DEV and PROD), and https://mailbox.dev.lastdb.com/d/{address} and https://mailbox.lastdb.com/d/{address}.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2768,7 +2775,7 @@
                 }
               }
             },
-            "description": "invalid address, sha256, size, or kind"
+            "description": "invalid address, sha256, content_md5, size, or kind"
           },
           "401": {
             "content": {

@@ -100,7 +100,14 @@ Bundle         = { notes: [ { note_type, slot, expires_at_ms, body } ] }
 
 | Route | Request | Response | Who may call |
 | --- | --- | --- | --- |
-| `POST /mailbox/v1/upload` | `kind`, `address`, `size`, `sha256` | A presigned R2 PUT URL for that one key, valid 5 minutes, bound to the size and checksum | An authenticated account that is **currently paid**. |
+| `POST /mailbox/v1/upload` | `kind`, `address`, `size`, `sha256`, optional `content_md5` | A presigned R2 PUT URL for that one key, valid 5 minutes, bound to the size and checksum | An authenticated account that is **currently paid**. |
+
+`content_md5` is optional and absent on existing clients. It is the standard
+base64 of the 16-byte MD5, the S3 `Content-MD5` header value. When the client
+sends it, the server signs that header on the presigned PUT, so R2 rejects a
+mismatched body with HTTP 400 `BadDigest`. SHA-256 stays the content address
+and the end-to-end check. The field is a standby fallback for the case where R2
+does not enforce `x-amz-checksum-sha256`. Requests that omit it stay valid.
 
 ExeMem checks the payment, the size cap for the kind, a per-account rate limit
 and the account's cloud storage quota (below), then signs the URL. The client uploads
