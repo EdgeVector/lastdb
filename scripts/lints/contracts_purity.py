@@ -40,7 +40,6 @@ CRATE_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "disk_format": frozenset({"schemars", "serde", "serde_json"}),
     "encrypted_mailbox": frozenset({"app_identity_crypto", "base64", "mutation_log", "serde", "serde_json", "sha2", "thiserror"}),
     "exemem_cloud_api": frozenset({"schemars", "serde", "serde_json"}),
-    "gossip_protocol": frozenset({"app_identity_crypto", "base64", "mutation_log", "serde", "serde_json", "sha2", "thiserror"}),
     "lastdb_api": frozenset({"schemars", "serde", "serde_json"}),
     "mutation_log": frozenset({"app_identity_crypto", "base64", "schemars", "serde", "sha2", "thiserror"}),
     "relay_protocol": frozenset({"app_identity_crypto", "base64", "mutation_log", "schemars", "serde", "serde_json", "sha2", "url"}),

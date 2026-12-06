@@ -1,6 +1,12 @@
 # R2 gossip protocol 1.1 contract draft
 
-Status: step 1 contract work; no running implementation. The discovery backend
+Status: **Withdrawn** on 2026-12-06.
+
+Tom, 2026-12-06: "Let's cancel the gossip model since hole punching is hard."
+
+Node-to-node connections are gone. Sync stays on the relay: `log.streams` head listing, then `log.read`. The `contracts/gossip_protocol` crate is removed. The text below is the withdrawn draft and is not a wire contract.
+
+The discovery backend
 decision is DynamoDB with TTL for encrypted contact cards, while mutation files
 and recovery stay in R2 and file blobs stay in B2. Generic encrypted-board
 envelopes and their adapter remain later integration work; current contact types

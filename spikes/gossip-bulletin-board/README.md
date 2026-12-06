@@ -82,8 +82,8 @@ its DynamoDB notification dependency, or its access semantics.
 
 ## What remains before production
 
-The spike uses **wire version 0**, intentionally incompatible with
-[`gossip_protocol`](../../contracts/gossip_protocol/). It uses Node Ed25519
+The spike uses **wire version 0**. The gossip protocol contract was withdrawn
+on 2026-12-06, and sync stays on the relay. It uses Node Ed25519
 signatures and separate X25519 encryption keys. Production Rust currently seals
 to the Montgomery form of an Ed25519 identity in its owner proposal path. A port
 must choose and specify contact encryption, key binding, canonical bytes and

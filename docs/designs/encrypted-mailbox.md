@@ -29,9 +29,10 @@ Replaces: the board model of [Bulletin cloud contract v1](encrypted-bulletin-clo
 and [`contracts/exemem_cloud_api/src/bulletin.rs`](../../contracts/exemem_cloud_api/src/bulletin.rs)
 (PR 2246, contract only, not deployed); the link, Join request and mailbox of
 [Publisher-online invitations](publisher-online-invites.md); and the org-brain
-design `design-exemem-encrypted-message-relay-20261204`. Used by:
+design `design-exemem-encrypted-message-relay-20261204`.
 [R2 gossip replication](gossip-replication.md) and the
-[gossip protocol 1.1 contract](gossip-protocol-v1.md), through Addendum B.
+[gossip protocol 1.1 contract](gossip-protocol-v1.md) are withdrawn.
+Sync stays on the relay: `log.streams` head listing, then `log.read`.
 
 ## 1. Words
 
@@ -266,7 +267,7 @@ none of that. This supersedes `decision-2026-12-04-dynamodb-discovery-board`.
 | --- | --- |
 | `contracts/exemem_cloud_api` | Replace `bulletin.rs` with `mailbox.rs`: the upload route, size caps per kind, the existing `quota.bytes` error, the public read URL form. Regenerate the OpenAPI snapshot. |
 | new `contracts/encrypted_mailbox` | Address derivation, secrets, contact links and Deliver links, the object envelope, bundle and note body types, signing domains and checks. Pure Rust, no I/O. |
-| `contracts/gossip_protocol` | Remove `RegisterContact`, `DiscoverContacts`, `ContactsDiscovered`, `ContactLease`, `RegisteredContact` and `DiscoveryPage`. `ContactBody` moves to the mailbox crate as the `contact_card` body. |
+| `contracts/gossip_protocol` | Withdrawn and removed. Sync stays on the relay. Its contact types are not moved into this mailbox. |
 
 ## 8. Delivery stages
 

@@ -16,10 +16,9 @@ normative wire or disk specification.
 |---|---|---|---|---|
 | `contracts/lastdb_api/` | LastDB Unix-socket API: versions, capabilities, extensions, limits, Tier 1 App API (`/v1/*`, `/v1/x/*`), and Tier 2 Owner Socket API (`/health`, `/api/*`, `/api/databases/{database}/*`) | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` | **Tier 1 (GA):** backward-compatible, additions-only (`oasdiff breaking` + `installed_app_gate`). **Tier 2 (skew-window):** blocking `oasdiff breaking` + `API_VERSION` / `MIN_SUPPORTED_API_VERSION`. TS (`app_api_types.py`) and Rust (`app_client_types.py`) SDK bindings are checked in CI. | `lastdb-app-api-break-approved` (Tier 1), `lastdb-owner-api-break-approved` (Tier 2) |
 | `contracts/relay_protocol/` | Exemem Relay v1 HTTP routes, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules | `exemem-relay.openapi.json` | **Full (negotiated):** additions-only under `/relay/v1/` (`oasdiff breaking` + semantic `REVISION` bump, ignoring doc-only edits). | `relay-contract-break-approved` |
-| `contracts/gossip_protocol/` | Dormant v1 R2 log-file publication and peer gossip: shared wire types, signing domains, limits and pure validation. No runtime activation. | None in this contract-only stage; no OpenAPI or schema generator. | Independent version/revision namespace; add generated snapshots and its own compatibility gate before runtime activation. Existing relay contracts remain unchanged. | None defined for this dormant stage. |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `exemem-relay.openapi.json` via feature `schema` | Governed by the same relay contract gate. | `relay-contract-break-approved` |
 | `contracts/exemem_cloud_api/` | Non-relay Exemem cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, contract-only encrypted bulletin discovery (`bulletin.rs`), and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; public read URLs). Bulletin routes stay. | `exemem-cloud.openapi.json` | **Backward (deployed CLI skew):** blocking `oasdiff breaking` + tracked changelog (use expand-and-contract on Exemem before retiring fields). | `exemem-cloud-api-break-approved` |
-| `contracts/encrypted_mailbox/` | Encrypted mailbox and Deliver: address derivation, secrets, contact links and Deliver links, the object envelope, bundle and note bodies, signing domains and checks. Pure Rust, no I/O. | None for this crate. The upload route is in `exemem-cloud.openapi.json`. | Stage 1 only. Gossip discovery types and `ContactBody` stay in `gossip_protocol`. | None. |
+| `contracts/encrypted_mailbox/` | Encrypted mailbox and Deliver: address derivation, secrets, contact links and Deliver links, the object envelope, bundle and note bodies, signing domains and checks. Pure Rust, no I/O. | None for this crate. The upload route is in `exemem-cloud.openapi.json`. | Stage 1 only. | None. |
 | `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` | **Full within Format 16 (upgrade + rollback):** blocking constant/list/schema diff (`disk_format_breaking.py`, including `format`, `required_files`/`retired_prefixes`, and rollback hazards on `deny_unknown_fields`). | `disk-format-break-approved` |
 
 ## Interface Evolution Rules
@@ -29,19 +28,6 @@ normative wire or disk specification.
 3. **Break-glass workflow:** applying a `*-break-approved` label on a PR and re-running `contracts` queries PR labels live via GitHub API (no dummy commit needed); post-merge `main` pushes inherit the merged PR's labels so releases stay green.
 4. **CLI `--json` scope:** `contracts/lastdb_api/` defines the Unix-socket HTTP API contract plus three explicitly modeled CLI `--json` shapes (`CliStatusJson`, `CliOpsJson`, `CliOpsSinceJson`, with `CliOpsJson` also snapshotted via `GET /api/ops`); other CLI `--json` outputs are outside the OpenAPI snapshots unless promoted.
 
-## Dormant Gossip Protocol v1
-
-`gossip_protocol` defines the R2 log-file and peer gossip wire contract independently of
-`relay_protocol`. The contract-only stage registers no runtime route, transport, feature
-activation, OpenAPI document or generated schema snapshot. It does not replace or change
-the deployed relay protocol. Rust types and constants remain the canonical wire definition;
-the protocol document specifies behavior against those exact definitions.
-
-The crate is a workspace and default member, so the existing CI workspace build and strict
-pure-contract Clippy pass compile it. It has no `schema` feature yet. Before runtime adoption,
-add machine-readable snapshot generation and explicit compatibility enforcement for this
-separate protocol; do not silently include new routes or fields in the relay v1 contract.
-
 ## Encrypted mailbox (stage 1)
 
 `encrypted_mailbox` is the wire contract for the approved mailbox design: daily addresses,
@@ -50,9 +36,8 @@ It does not open seals or speak to R2. `POST /mailbox/v1/upload` is documented o
 Exemem cloud API next to the existing bulletin routes. Public reads are
 `GET https://mailbox.dev.lastdb.com/m/<hex>` (DEV) and
 `GET https://mailbox.lastdb.com/m/<hex>` (PROD), and `/d/<hex>` on the same hosts.
-Those bulletin routes stay, and
-`gossip_protocol` keeps `RegisterContact`, `DiscoverContacts`, `ContactsDiscovered`,
-`ContactLease`, `RegisteredContact`, `DiscoveryPage`, and `ContactBody`.
+Those bulletin routes stay. The gossip protocol crate is withdrawn. Sync stays
+on the relay: `log.streams` head listing, then `log.read`.
 
 Stage 2, the R2 bucket and upload service, belongs in `exemem-infra` after this contract
 merges. That change bumps `fold` with `git merge origin/main`.
@@ -71,8 +56,8 @@ python3 scripts/ci/sync_contracts.py --local
 
 ## Purity Rules
 
-The 8 enforced pure library crates — all 7 crates under `contracts/` (`disk_format`,
-`encrypted_mailbox`, `exemem_cloud_api`, `gossip_protocol`, `lastdb_api`, `mutation_log`,
+The 7 enforced pure library crates — all 6 crates under `contracts/` (`disk_format`,
+`encrypted_mailbox`, `exemem_cloud_api`, `lastdb_api`, `mutation_log`,
 `relay_protocol`) plus `app_identity_crypto` — are checked by `scripts/lints/contracts_purity.py`
 (invoked by `source_lints.py`) and crate-local `clippy.toml`
 (`-F clippy::disallowed_methods -F clippy::disallowed_types`). Existing contracts
@@ -86,10 +71,4 @@ also run their optional `schema` feature checks, and `relay_protocol` runs
 
 `EdgeVector/exemem-infra` consumes `relay_protocol` and `mutation_log` through its `fold/`
 submodule, using `../fold/contracts/relay_protocol` and `../fold/contracts/mutation_log`
-from `exemem_service/Cargo.toml`. Future gossip adoption adds the same shared crate with
-`gossip_protocol = { path = "../fold/contracts/gossip_protocol" }`; client and service
-code must use its types directly rather than copying wire definitions.
-
-This contract-only stage does not bump ExeMem's `fold/` pin, add the service dependency,
-register an endpoint or deploy a service. Those changes belong to the separately reviewed
-runtime implementation.
+from `exemem_service/Cargo.toml`. Sync stays on the relay. There is no gossip crate to add.
