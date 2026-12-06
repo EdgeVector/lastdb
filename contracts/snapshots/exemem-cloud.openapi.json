@@ -1613,7 +1613,7 @@
     }
   },
   "info": {
-    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use https://mailbox.dev.lastdb.com/m/{address} (DEV) and https://mailbox.lastdb.com/m/{address} (PROD), and /d/{address} on the same hosts. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`.",
+    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use https://mailbox-dev.lastdb.com/m/{address} (DEV) and https://mailbox.lastdb.com/m/{address} (PROD), and /d/{address} on the same hosts. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`.",
     "title": "Exemem Cloud API (non-relay)",
     "version": "1"
   },
@@ -2010,7 +2010,7 @@
     },
     "/d/{address}": {
       "get": {
-        "description": "https://mailbox.dev.lastdb.com/d/{address} (DEV) and https://mailbox.lastdb.com/d/{address} (PROD). Missing and empty are both 404. No account and no listing.",
+        "description": "https://mailbox-dev.lastdb.com/d/{address} (DEV) and https://mailbox.lastdb.com/d/{address} (PROD). Missing and empty are both 404. No account and no listing.",
         "parameters": [
           {
             "description": "64 lowercase hex SHA-256 address",
@@ -2042,7 +2042,7 @@
         "servers": [
           {
             "description": "DEV public object host. Reads need no account. Listing is not a route.",
-            "url": "https://mailbox.dev.lastdb.com"
+            "url": "https://mailbox-dev.lastdb.com"
           },
           {
             "description": "PROD public object host. Reads need no account. Listing is not a route.",
@@ -2055,7 +2055,7 @@
     },
     "/m/{address}": {
       "get": {
-        "description": "https://mailbox.dev.lastdb.com/m/{address} (DEV) and https://mailbox.lastdb.com/m/{address} (PROD). Missing and empty are both 404. No account and no listing.",
+        "description": "https://mailbox-dev.lastdb.com/m/{address} (DEV) and https://mailbox.lastdb.com/m/{address} (PROD). Missing and empty are both 404. No account and no listing.",
         "parameters": [
           {
             "description": "64 lowercase hex SHA-256 address",
@@ -2087,7 +2087,7 @@
         "servers": [
           {
             "description": "DEV public object host. Reads need no account. Listing is not a route.",
-            "url": "https://mailbox.dev.lastdb.com"
+            "url": "https://mailbox-dev.lastdb.com"
           },
           {
             "description": "PROD public object host. Reads need no account. Listing is not a route.",
@@ -2179,7 +2179,7 @@
     },
     "/mailbox/v1/upload": {
       "post": {
-        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already has a charge record is rejected with HTTP 409 `already_exists`, enforced by a conditional DynamoDB charge-record create and R2 `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, and while live is bound to its creating `user_hash`: same-account uploads overwrite the object and restart its lifecycle, while a cross-account overwrite is rejected with HTTP 403. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads are https://mailbox.dev.lastdb.com/m/{address} and https://mailbox.lastdb.com/m/{address} (DEV and PROD), and https://mailbox.dev.lastdb.com/d/{address} and https://mailbox.lastdb.com/d/{address}.",
+        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already has a charge record is rejected with HTTP 409 `already_exists`, enforced by a conditional DynamoDB charge-record create and R2 `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, and while live is bound to its creating `user_hash`: same-account uploads overwrite the object and restart its lifecycle, while a cross-account overwrite is rejected with HTTP 403. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads are https://mailbox-dev.lastdb.com/m/{address} and https://mailbox.lastdb.com/m/{address} (DEV and PROD), and https://mailbox-dev.lastdb.com/d/{address} and https://mailbox.lastdb.com/d/{address}.",
         "requestBody": {
           "content": {
             "application/json": {

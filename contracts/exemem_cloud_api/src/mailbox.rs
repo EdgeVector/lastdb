@@ -12,7 +12,7 @@
 //! `m/<address>`.
 //!
 //! Public reads are not this API. They are
-//! `GET https://mailbox.dev.lastdb.com/m/{address}` and
+//! `GET https://mailbox-dev.lastdb.com/m/{address}` and
 //! `GET https://mailbox.lastdb.com/m/{address}` (DEV and PROD), and `/d/{address}`
 //! on the same hosts.
 
@@ -43,15 +43,15 @@ pub const RATE_LIMITED_CODE: &str = "rate_limited";
 /// HTTP 409 error code returned when a write-once `m/<address>` already exists.
 pub const ALREADY_EXISTS_CODE: &str = "already_exists";
 /// DEV public read host.
-pub const MAILBOX_DEV_HOST: &str = "mailbox.dev.lastdb.com";
+pub const MAILBOX_DEV_HOST: &str = "mailbox-dev.lastdb.com";
 /// PROD public read host.
 pub const MAILBOX_PROD_HOST: &str = "mailbox.lastdb.com";
 /// Public GET of one mailbox object on DEV. `{address}` is 64 lowercase hex characters.
-pub const MAILBOX_DEV_READ_URL: &str = "https://mailbox.dev.lastdb.com/m/{address}";
+pub const MAILBOX_DEV_READ_URL: &str = "https://mailbox-dev.lastdb.com/m/{address}";
 /// Public GET of one mailbox object on PROD. `{address}` is 64 lowercase hex characters.
 pub const MAILBOX_PROD_READ_URL: &str = "https://mailbox.lastdb.com/m/{address}";
 /// Public GET of one deliver object on DEV. `{address}` is 64 lowercase hex characters.
-pub const DELIVER_DEV_READ_URL: &str = "https://mailbox.dev.lastdb.com/d/{address}";
+pub const DELIVER_DEV_READ_URL: &str = "https://mailbox-dev.lastdb.com/d/{address}";
 /// Public GET of one deliver object on PROD. `{address}` is 64 lowercase hex characters.
 pub const DELIVER_PROD_READ_URL: &str = "https://mailbox.lastdb.com/d/{address}";
 
