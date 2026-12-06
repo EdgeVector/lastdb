@@ -73,3 +73,8 @@ redacted_key!(
     ReadKey,
     "read_key"
 );
+redacted_key!(
+    /// One-time invite upload voucher. 32 raw bytes. ExeMem stores only its hash.
+    Voucher,
+    "voucher"
+);

@@ -1,21 +1,23 @@
 # Encrypted mailbox
 
 Date: 2026-12-05. Status: **approved for implementation by Tom on 2026-12-05**.
-On 2026-12-06 Tom fixed the addresses, capped invites at 24 hours, and made an invite the owner's install command rather than a mailbox note.
+On 2026-12-06 Tom fixed the addresses, capped invites at 24 hours, and made an
+invite the owner's install command. He then cancelled the gossip model:
+"Let's cancel the gossip model since hole punching is hard." Node-to-node
+connections are gone. Sync stays on the relay (`log.streams` head listing,
+then `log.read`). An invite is store-and-forward through this mailbox.
 
 A small messaging service on R2. A sender puts one sealed object at a fixed
 secret address; anything that knows the address fetches it with a plain
-public GET. ExeMem only hands out upload links to paid accounts. It is not in
-the read path, readers need no account, and nothing can list or guess
-addresses.
+public GET. Paid accounts upload Deliver objects and invite joins. An invite
+request uses a one-time voucher instead of an account. ExeMem is not in the
+read path, readers need no account, and nothing can list or guess addresses.
 
 The service is deliberately minimal: an address, a sealed object, a lifetime,
-one upload route and one public read. Everything that uses it is an addendum:
+the upload routes and one public read. Everything that uses it is an addendum:
 
 - [Addendum A](#addendum-a-first-contact-invitations): first contact, so a
-  database owner can invite a new node. The invite is not a mailbox note.
-- [Addendum B](#addendum-b-address-changes-for-gossip): address changes, so
-  gossip peers can find each other after an IP moves.
+  database owner can invite a new node. The invite is two sealed objects.
 - [Addendum C](#addendum-c-deliver-any-data-to-any-endpoint): Deliver, so a
   node can publish any data for any endpoint (a website, a dashboard) to read.
 - [Addendum D](#addendum-d-member-lists-not-part-of-this-design): member lists,
@@ -28,88 +30,87 @@ deployment gates.
 
 Replaces: the board model of [Bulletin cloud contract v1](encrypted-bulletin-cloud-contract-v1.md)
 and [`contracts/exemem_cloud_api/src/bulletin.rs`](../../contracts/exemem_cloud_api/src/bulletin.rs)
-(PR 2246, contract only, not deployed); the link, Join request and mailbox of
-[Publisher-online invitations](publisher-online-invites.md); and the org-brain
-design `design-exemem-encrypted-message-relay-20261204`. Used by:
+(PR 2246, contract only, not deployed); and the org-brain design
+`design-exemem-encrypted-message-relay-20261204`. Addendum A keeps the
+publisher-signed grant from
+[Publisher-online invitations](publisher-online-invites.md) and replaces that
+page's queue with two mailbox objects.
 [R2 gossip replication](gossip-replication.md) and the
-[gossip protocol 1.1 contract](gossip-protocol-v1.md), through Addendum B.
+[gossip protocol 1.1 contract](gossip-protocol-v1.md) are withdrawn. Sync stays
+on the relay.
 
 ## 1. Words
 
 | Word | Meaning |
 | --- | --- |
 | **node keys** | A node's existing Ed25519 signing key and X25519 encryption key, from its People contact. No new keys. |
-| **secret** | 32 random bytes. For a mailbox, a node makes one per contact and gives it only to that contact. For Deliver, a publisher makes one per link. |
+| **secret** | 32 random bytes. An invite secret names the request and response addresses. A Deliver secret names one link. |
 | **address** | The SHA-256 name of one object for one secret (section 2). It does not change with the day. |
 | **object** | What lives at an address: one sealed, signed envelope written by one sender. |
-| **note** | One item inside a mailbox object. The note type in this design is a contact card. An invite is not a note. |
-| **sender** | The paid ExeMem account that uploads an object. |
-| **receiver** | Whoever can open the object: the node that made the mailbox secret, or anyone holding a Deliver link. |
+| **voucher** | 32 random bytes. The paid owner registers its hash. The joiner spends it once to upload the request. |
+| **sender** | The paid ExeMem account that uploads an object, or the holder of an unused invite voucher. |
+| **receiver** | Whoever can open the object: the owner or joiner of an invite, or anyone holding a Deliver link. |
 
 ## 2. Addresses
 
 ```
-mailbox address = SHA-256("lastdb-mailbox-v3"  ‖ 0x00 ‖ receiver_ed25519_public_key  ‖ secret)
-deliver address = SHA-256("lastdb-deliver-v3"  ‖ 0x00 ‖ publisher_ed25519_public_key ‖ secret)
+mailbox address  = SHA-256("lastdb-mailbox-v3"     ‖ 0x00 ‖ receiver_ed25519_public_key  ‖ secret)
+deliver address  = SHA-256("lastdb-deliver-v3"     ‖ 0x00 ‖ publisher_ed25519_public_key ‖ secret)
+request address  = SHA-256("lastdb-invite-req-v1"  ‖ 0x00 ‖ invite_secret)
+response address = SHA-256("lastdb-invite-resp-v1" ‖ 0x00 ‖ invite_secret)
 ```
 
-Keys and secrets are 32 raw bytes each. There is no date. The two domain
-strings differ, so a mailbox address and a deliver address cannot collide.
-The object lives in one R2 bucket at `m/<hex address>` or `d/<hex address>`.
+Keys and secrets are 32 raw bytes each. There is no date. The domain strings
+differ, so these addresses cannot collide. A mailbox or invite object lives at
+`m/<hex address>`. A deliver object lives at `d/<hex address>`. The invite
+addresses use the existing `m/` prefix, so they need no new Cloudflare rule.
 
-The receiver mints the per-contact secret, 32 random bytes, and sends it to
-that one contact: during the invite handshake (Addendum A), or in a contact
-link. The address is the receiver's
-designation for that contact. It is derived from the receiver's key and is
-never the raw key, so only that sender and that receiver can tell whose
-mailbox it is.
+The `lastdb-mailbox-v3` address stays the fixed mailbox address: the receiver's
+key mixed with a secret, never the raw key. Invite request and response
+addresses are named by the invite secret alone (Addendum A). A Deliver secret
+belongs to one publisher.
 
 - **Knowing the address is the permission.** Nobody can compute an address
   without the secret, a 256-bit name cannot be guessed, and the bucket allows no
   listing. Whoever has the address may read the object. Its contents are sealed,
   so a reader without the key sees only ciphertext.
-- **One sender per address.** A mailbox secret is given to one contact, and a
-  Deliver secret belongs to one publisher, so each address has exactly one
-  writer and is exactly one object. A read is one GET, never a listing.
-- **The address is fixed for a secret.** The sender uploads again only when
-  the bundle changes, at the same key. A re-upload overwrites that key.
-- **Revoking a contact** means minting a new secret, so the address changes.
-  The receiver stops reading the old address. Deliver revocation also mints a
-  new link key, which the design already required. Nobody else is told.
+- **One sender per address.** Each address has exactly one writer and is exactly
+  one object. A read is one GET, never a listing.
+- **The address is fixed for a secret.** A Deliver sender uploads again only
+  when the object changes, at the same key. An invite object is uploaded once.
+- **Replacing a Deliver link** mints a new secret and a new link key. The old
+  address is abandoned. Removing a joined node stops renewal. The grant ends
+  at its `until_ms`, which is at most 24 hours for an invite grant. There is
+  no revocation.
 
 ## 3. Objects
 
 ```
-mailbox object = header ‖ seal(receiver_x25519, JCS(Signed<Bundle>),      associated_data = JCS(header))
-deliver object = header ‖ AES-256-GCM(link_key, JCS(Signed<DeliverBody>), associated_data = JCS(header))
-header         = { version: 1, kind: "mailbox" | "deliver", address, issued_at_ms }
-Bundle         = { notes: [ { note_type, slot, expires_at_ms, body } ] }
+request object  = header ‖ seal(owner_x25519,    JCS(Signed<InviteRequest>), associated_data = JCS(header))
+response object = header ‖ seal(joiner_x25519,   JCS(Signed<InviteJoin>),    associated_data = JCS(header))
+deliver object  = header ‖ AES-256-GCM(link_key, JCS(Signed<DeliverBody>),   associated_data = JCS(header))
+header          = { version: 1, kind: "mailbox" | "deliver", address, issued_at_ms }
 ```
 
 - `Signed<T>` uses the sender's node key; `seal` and AES-256-GCM are the
   existing primitives. No new cryptography.
-- **A mailbox object is a bundle.** One sender writes one object per receiver,
-  so it holds all of that sender's current notes to that receiver: a
-  contact card. To add, change or drop a note, the
-  sender rewrites the whole bundle; it keeps its own copy locally. A sender
-  with no live note for a receiver uploads nothing, so an idle contact costs
-  nothing.
+- An invite request and an invite join are mailbox objects (Addendum A). There
+  is no contact-card note.
 - The receiver accepts an object only if it opens, the signature verifies, the
-  signer is the contact that holds this secret (or a contact link's secret is
-  still unclaimed), and the header matches the address it was read from. It ignores notes past their
-  `expires_at_ms`, and any object whose `issued_at_ms` is older than one it
-  already accepted at that address, so a stale copy can never win.
-- The mailbox note type is `contact_card` (Addendum B). An invite is an
-  `InviteToken` (Addendum A), not a note. Deliver objects are described in
-  Addendum C.
+  proof or join binding matches, and the header matches the address it was
+  read from. An object whose `issued_at_ms` is older than one already accepted
+  at that address never wins.
+- Deliver objects are described in Addendum C.
 
 ## 4. The service
 
-### Write: one ExeMem route
+### Write: ExeMem routes
 
 | Route | Request | Response | Who may call |
 | --- | --- | --- | --- |
 | `POST /mailbox/v1/upload` | `kind`, `address`, `size`, `sha256` | A presigned R2 PUT URL for that one key, valid 5 minutes, bound to the size and checksum | An authenticated account that is **currently paid**. |
+| `POST /mailbox/v1/voucher` | `voucher_hash`, `ends_at_ms` | The stored hash and end | An authenticated account that is **currently paid**. |
+| `POST /mailbox/v1/invite-upload` | `voucher`, `address`, `size`, `sha256` | A presigned PUT for `m/<address>`, at most 64 KiB | The holder of an unused, unexpired voucher. No account. |
 
 ExeMem checks the payment, the size cap for the kind, a per-account rate limit
 and the account's cloud storage quota (below), then signs the URL. The client uploads
@@ -170,8 +171,8 @@ Edge cases:
   period for bytes that never arrived. That is conservative and small. An R2
   "object created" notice could switch the charge on exactly; it is left out at
   first.
-- **An expired note** (past its signed `expires_at_ms`) still counts until the
-  charge is released, because it still occupies R2 until then.
+- **An invite past its token end** still counts until the charge is released,
+  because the object still occupies R2 until then. Readers stop at the token end.
 
 ### Read: a public GET
 
@@ -195,12 +196,9 @@ days, `d/` after 8 days. A re-upload overwrites the same key and restarts that
 age. The charge for an upload ends at that upload's time plus the lifecycle
 for its prefix. An overwrite already replaces the previous charge.
 
-What readers go by is the signed `expires_at_ms` on each mailbox note. Every
-mailbox note is capped at 24 hours after the object's `issued_at_ms`, which is
-inside the 2-day `m/` lifecycle, so the sender does not refresh an unchanged
-bundle. The sender uploads only when the bundle changes. When nothing is live
-it uploads nothing, and lifecycle deletes the object. A missing object and an
-expired note are both empty to the reader: a 404 is an empty mailbox.
+An invite object is written once. Its readers stop at the token end, at most
+24 hours after `issued_at_ms`, which is inside the 2-day `m/` lifecycle, so
+nobody refreshes it. A 404 is empty. Lifecycle deletes the object.
 
 A deliver object names no expiry of its own. It stays until the 8-day `d/`
 lifecycle after its last upload, which is the upload that wrote the current
@@ -211,36 +209,29 @@ the link as empty.
 
 ### Reading a mailbox
 
-**There is no regular check.** A node reads a mailbox only when something tells
-it a note may be there:
-
-| Trigger | What it reads |
-| --- | --- |
-| The daemon starts, or People or VectorPlace opens | Every mailbox once, so a contact card from an existing contact shows up when the person next looks. |
-| A connection to a contact fails (Addendum B) | That contact's mailbox, for a new card: after 1, 5 and 15 minutes, then hourly, until it connects or finds a new card. |
-
-A read is one GET of that address. A Deliver viewer polls only while it is
-showing the data (Addendum C).
+A read is one GET of that address. While an invite is open, the owner's node
+reads the request address and the new node reads the response address, with
+backoff, and both stop when the token ends (Addendum A). A Deliver viewer
+polls only while it is showing the data (Addendum C). There is no
+node-to-node connection and no unclaimed-link poll.
 
 ## 5. Security and privacy
 
 | Party | Learns | Cannot |
 | --- | --- | --- |
 | ExeMem (and Cloudflare) | Which paid account asked to upload to which address, object sizes, times, and the IP addresses that read each address. Because it sees the uploading account, ExeMem can link that account to a fixed address over time. No reader accounts: reads are anonymous. | Open objects, forge an object a receiver accepts, compute any address, or list the bucket. |
-| Someone with the receiver's public key | Nothing. | Find, read or write any of its addresses. |
-| The contact holding a mailbox secret | The object it wrote there itself. | Open anything else, or find the receiver's other addresses. |
-| Someone a contact leaks a secret to | That an object exists there, and its size. | Open it. It could overwrite it with a paid account, but the receiver drops anything not signed by its contact; the real sender's next upload restores it. |
-| Someone who intercepts an invite token | The owner's signed contact, how to reach that node, the database identity, the role, and the single-use invite secret. The token is a bearer secret. | Read a mailbox, upload, or sign a grant. The first node to redeem the token gets the grant. A later attempt is rejected. The secret is not a command argument, so it is not sitting in shell history or the process list. |
-| Someone who intercepts an unclaimed contact link | The receiver's contact (name and keys) and that mailbox secret. | Read anything. With a paid account it could put its own note there, shown to the receiver by fingerprint. It cannot claim the secret unless the receiver accepts its note. |
-| A removed contact | Nothing new. | Reach the receiver: nobody reads its address any more. |
+| Someone with a node's public key | Nothing about that node's other objects. | Compute an invite or deliver address without the secret. |
+| Someone who intercepts an invite token | The owner's signed contact, the invite secret, the voucher, the database identity, the role, and the end. The token is a bearer secret. | Sign a grant, or upload more than the one request. The first upload of the voucher wins. A later upload is rejected. The secret is not a command argument, so it is not sitting in shell history or the process list. |
+| A removed member | Nothing new. | Keep using the database after `until_ms`. Removal stops renewal. The grant ends at that time, at most 24 hours for an invite grant. There is no revocation. |
 
 A fixed address lets anyone who can see bucket traffic link repeated reads
 and writes to the same contact pair over time. Daily rotation used to prevent
 that. It still never reveals the receiver's key or identity. Tom accepted this
 tradeoff.
 
-- **Spam:** only paid accounts get upload links, with per-account rate limits,
-  and only to addresses they know. Every object counts against the sender's
+- **Spam:** paid accounts get upload links, with per-account rate limits, and
+  only to addresses they know. An invite voucher pays for one 64 KiB object
+  and is then dead. Every object counts against the registering account's
   storage quota, so nobody can fill the bucket at ExeMem's expense.
 - **Read cost abuse:** every uncached GET is billed to ExeMem. The edge cache and
   the per-IP rate limit bound it.
@@ -253,11 +244,9 @@ tradeoff.
 | --- | --- |
 | Mailbox object | 64 KiB |
 | Deliver object | 10 MiB |
-| Note lifetime | at most 24 hours after `issued_at_ms` (the default). Longer is rejected. Inside the 2-day `m/` lifecycle, so an unchanged bundle is not refreshed. |
 | Edge cache | 30 s, objects and 404s |
-| Mailbox read | only on a trigger: start or app open; back-off after a failed connection. No unclaimed-link poll. |
-| Invite token | at most 24 hours after `issued_at_ms` (the default). Longer is rejected. The grant signed at redemption ends no later than the token. |
-| Unclaimed contact link | 24 hours. There is no longer setting. |
+| Invite token and voucher | at most 24 hours after issue (the default). Longer is rejected. The grant ends no later than the token. Inside the 2-day `m/` lifecycle, so an invite object is not refreshed. |
+| Invite upload | one object, at most 64 KiB, one use of the voucher |
 | Lifecycle | `m/` 2 days, `d/` 8 days, from the last upload. No refresh of an unchanged object. |
 
 Starting values, to be confirmed with CI product operations.
@@ -267,22 +256,19 @@ per GB-month, free egress; Lambda about $0.30 per million calls):
 
 | Case | GETs per month | Cost per month |
 | --- | --- | --- |
-| Member with 3 contacts, opens the app 10 times a day | 0.001 M | under $0.01 |
-| Owner with 1,000 members, opens the app 10 times a day | 0.3 M | about $0.11 |
 | Deliver viewer, open 8 hours a day, refreshing every 60 s | at most 0.014 M before the edge cache | at most $0.005 per viewer |
 
-Reads after failed connections add little: they happen only when a connection
-fails, and stop once the new card is found. Deliver to a large audience is
+An invite is two objects of at most 64 KiB. The owner and the joiner read them
+with backoff until the 24-hour end, then stop. Deliver to a large audience is
 the only cost that grows on its own; the 30-second edge cache holds it to about
 two uncached reads per minute per object at each Cloudflare location, however
 many viewers there are.
 
-Uploads happen when a bundle changes, and cost about $4.80 per million
-including the Lambda that signs them. Storage is charged to the sender's quota
-(section 4) and is small. One mailbox object is charged for 2 days from its
-upload, so an owner writing to 1,000 members holds about 1,000 objects of up
-to 64 KiB, under 64 MB, until those charges end. A Deliver link holds one
-object of up to 10 MiB, charged for 8 days from its last upload.
+Uploads cost about $4.80 per million including the Lambda that signs them.
+Storage is charged to the sender's quota (section 4). An invite's two objects
+are charged for 2 days from their uploads. A Deliver link holds one object of
+up to 10 MiB, charged for 8 days from its last upload. The invite request is
+charged to the paid account that registered the voucher.
 
 Why not DynamoDB: reads would need a Lambda and usually an API Gateway in front
 (about $1.36 per million calls), an ExeMem account for every reader, and a
@@ -293,9 +279,8 @@ none of that. This supersedes `decision-2026-12-04-dynamodb-discovery-board`.
 
 | Where | Change |
 | --- | --- |
-| `contracts/exemem_cloud_api` | Replace `bulletin.rs` with `mailbox.rs`: the upload route, size caps per kind, the existing `quota.bytes` error, the public read URL form. Regenerate the OpenAPI snapshot. |
-| new `contracts/encrypted_mailbox` | Address derivation, secrets, contact links, invite tokens, Deliver links, the object envelope, bundle and note body types, signing domains and checks. Pure Rust, no I/O. |
-| `contracts/gossip_protocol` | Remove `RegisterContact`, `DiscoverContacts`, `ContactsDiscovered`, `ContactLease`, `RegisteredContact` and `DiscoveryPage`. `ContactBody` moves to the mailbox crate as the `contact_card` body. |
+| `contracts/exemem_cloud_api` | Mailbox upload, plus `POST /mailbox/v1/voucher` (paid; stores a hash) and `POST /mailbox/v1/invite-upload` (voucher, no account, 64 KiB). Regenerate the OpenAPI snapshot. |
+| `contracts/encrypted_mailbox` | Fixed addresses, invite request and response addresses, the invite token, request, join, voucher hash, Deliver links, the object envelope, and signing checks. Pure Rust, no I/O. No contact-card note. |
 
 ## 8. Delivery stages
 
@@ -306,9 +291,9 @@ synthetic data. Tests stay retired. LastDB builds run in CI only.
 | --- | --- | --- |
 | 1. Contracts | Section 7. | CI compile, OpenAPI snapshot gate, review. |
 | 2. Service | R2 bucket, public custom domain with listing off, CORS, cache rule, per-IP rate limit, lifecycle rules; the upload Lambda with the payment check, size caps, rate limit, and the charge transaction on `storage_used_bytes`; the hourly release job. Add a "Mailbox/Deliver object" row to the storage charging rule in exemem-infra `docs/cloud-byte-service-v2.md`. Add the bucket, domain, Lambda and release job to `config/unified-failure-review.toml`. | DEV: upload and GET; overwrite; unpaid upload refused; oversized upload refused; a PUT through the link with a different size or content is refused by R2; an upload adds its size to the sender's `storage_used_bytes`; an overwrite moves the bytes between accounts; the release job subtracts them within an hour of the end time, once, even when run twice; an upload over quota is refused with `quota.bytes` and charges nothing; listing the bucket refused; unknown address gives 404; a browser page on another origin can GET; lifecycle removes an old object. |
-| 3. Client | `lastdb_node::mailbox`: secrets, addresses, bundles, seal and open, upload, one GET per address, claiming a secret, check schedule. | DEV: two synthetic nodes exchange notes both ways; an object signed by the wrong key is dropped; a removed contact's address is not read. |
+| 3. Client | `lastdb_node::mailbox`: invite token, request and response addresses, seal and open, voucher upload, one GET per address. | DEV: a request signed by the wrong key is dropped; the owner signs the grant only for the joiner key in the proof. |
 | 4. Addendum A | Invitations. | See Addendum A. |
-| 5. Addendum B | Address changes. | See Addendum B. |
+| 5. Voucher service | In exemem-infra: the voucher route, a voucher table that stores the hash, single use, and a TTL of at most 24 hours. The invite upload burns the hash and presigns one `m/` object of at most 64 KiB. | DEV: the paid owner registers a hash; the joiner uploads once; a second upload is rejected; an end later than 24 hours is rejected; ExeMem's stored item is the hash, not the voucher. |
 | 6. Addendum C | Deliver. | See Addendum C. |
 
 ## 9. Decisions
@@ -320,15 +305,16 @@ All settled on 2026-12-05:
 | `decision-2026-12-05-mailbox-on-r2` | One object per address in R2; uploads through a presigned URL for paid accounts; public GET, no listing; lifecycle expiry. Supersedes `decision-2026-12-04-dynamodb-discovery-board`. |
 | `decision-2026-12-05-per-contact-mailbox-secrets` | One secret per contact; the address is the read permission; reads are not signed; the owner is the only hub; no peer discovery. Supersedes `decision-2026-12-05-mailbox-reads-signed-by-node-key`. |
 | `decision-2026-12-05-deliver-any-data-any-endpoint` | Deliver means publishing any sealed data at a fixed address for any endpoint to read (Addendum C). Refines the Deliver row of `decision-2026-11-18-one-share-with-read-and-write-settings-deliver-share-org`. |
-| `decision-2026-12-06-fixed-mailbox-addresses` | Addresses are fixed: `lastdb-mailbox-v3` and `lastdb-deliver-v3`, no day. An invite, its grant, and an unclaimed contact link last at most 24 hours. The sender uploads only when the bundle changes. Tom accepted the fixed-address privacy tradeoff. |
-| `decision-2026-12-05-bulletin-posting-paid-exemem` | Uploading needs a currently paid account. |
+| `decision-2026-12-06-fixed-mailbox-addresses` | Addresses are fixed: `lastdb-mailbox-v3` and `lastdb-deliver-v3`, no day. Invite request and response use `lastdb-invite-req-v1` and `lastdb-invite-resp-v1`. An invite and its grant last at most 24 hours. An unchanged object is not refreshed. Tom accepted the fixed-address privacy tradeoff. |
+| `decision-2026-12-05-bulletin-posting-paid-exemem` | Uploading needs a currently paid account, except one invite request, which spends a voucher that paid account registered. |
 | `decision-2026-12-05-bulletin-sender-pays` | Only the sender pays. Reading needs no account at all. |
 | `decision-2026-12-05-mailbox-on-r2` (amended) | Mailbox and Deliver objects count toward the sender's `storage_used_bytes`, charged at signing and released by ExeMem's hourly job at the end time, through the existing storage charging rule. |
 | `decision-2026-12-05-mailboxes-belong-to-nodes` | Only nodes have mailboxes. |
 | `decision-2026-12-05-mailbox-replaces-message-relay` | This design replaces `design-exemem-encrypted-message-relay-20261204`. Do not build that relay. |
-| `decision-2026-12-05-contact-first-invitations` | An invite is the owner's command line, not a mailbox note and not a contact-first step. The command installs LastDB and the app from the official signed release channel and hands the new node an invite token. The new node proves it holds the invite secret, and the owner's node signs the grant for the key that joins (Addendum A). |
+| `decision-2026-12-05-contact-first-invitations` | An invite is the owner's command line. It installs LastDB and the app from the official signed release channel and hands the new node an invite token. The new node uploads a sealed request; the owner's node signs the grant for the joiner key in the proof (Addendum A). |
 | `decision-2026-12-04-publisher-online-invites` | The publisher's device signs the grant (Addendum A). |
-| `decision-2026-12-04-gossip-recipient-grants` | A node checks the receiver's grant before it sends anything (Addendum B). A note grants nothing. |
+| `decision-2026-12-06-store-and-forward-invites` | Node-to-node connections are gone. An invite is two mailbox objects. Sync stays on the relay (`log.streams`, then `log.read`). Supersedes `decision-2026-12-04-gossip-recipient-grants`. |
+| Removing a member (Tom, 2026-11-30) | There is no revocation. Removal stops renewal. The grant ends at its `until_ms`, at most 24 hours for an invite grant. |
 
 No open decisions remain. Implementation is approved in the stages of section 8.
 
@@ -336,10 +322,38 @@ No open decisions remain. Implementation is approved in the stages of section 8.
 
 ## Addendum A: first contact (invitations)
 
-How a database owner gets a new node into a shared database. The invite does
-not go through the mailbox. There is no contact-first step, no invitation
-note, no unclaimed-link poll, and no invite re-post. The mailbox stays for
-address changes (Addendum B) and Deliver (Addendum C).
+How a database owner gets a new node into a shared database. The invite is
+store-and-forward through ExeMem. There is no node-to-node connection and no
+session. Sync stays on the relay: `log.streams` head listing, then `log.read`.
+The mailbox carries the invite request, the invite join, and Deliver.
+
+This follows [publisher-online invitations](publisher-online-invites.md) where
+that design still fits.
+
+The same rules:
+
+- The owner's device signs an ordinary grant. There is no new grant kind.
+- Two messages: the joiner signs the request and seals it to the owner, and the
+  owner signs the join and seals it to the joiner.
+- The token carries no database read key. The read key is in the join.
+- ExeMem carries ciphertext. It does not grant access.
+- One device decides. It binds the first valid request, publishes the grant on
+  the signed log, then uploads the join. Removing the member stops renewal.
+  The grant ends at its `until_ms`, at most 24 hours for an invite grant.
+  There is no revocation (Tom, 2026-11-30). The invite secret cannot open the join.
+
+Where this differs, and why:
+
+- The link is one command line. It installs LastDB and the app from the
+  official signed release channel only, then reads the token from stdin or a
+  prompt. publisher-online assumed the apps were already installed.
+- There is no session and no per-connection nonce. The request address, and the
+  signed sealed request, take that nonce's place.
+- The transport is two fixed objects under `m/`, not a queue.
+  publisher-online let the same recipient retry. Here ExeMem accepts the
+  voucher once, so any later upload is rejected.
+- If the owner is offline, the invite expires at its end. publisher-online held
+  the request until the publisher returned. The 24-hour cap is the wait.
 
 ### The command
 
@@ -354,128 +368,80 @@ the process list.
 ### The invite token
 
 `Signed<InviteToken>`, domain `lastdb-invite-token-v1`. The owner's node key
-signs it. The body holds:
+signs it. That signed token is the owner's signed contact. The body holds:
 
 | Field | Meaning |
 | --- | --- |
-| `node_key`, `encryption_key`, `display_name` | The owner's signed contact. |
-| `direct_addresses`, `relayed_addresses` | How to reach the owner's node. At least one address. |
-| `invite_secret` | A fresh 32-byte secret, single use. |
+| `node_key` | The owner's Ed25519 key. |
+| `encryption_key` | The owner's X25519 key. The joiner seals the request to this key. |
+| `display_name` | The owner's name, shown with the key fingerprint. |
+| `invite_secret` | 32 random bytes. It names the request and response addresses. |
+| `voucher` | 32 random bytes. The one-time upload voucher. |
 | `database_id` | The database the grant will name. |
 | `role` | The role the owner will grant. |
 | `issued_at_ms`, `ends_at_ms` | The token ends at most 24 hours after it was issued. That is the default. A later end is rejected. |
 
-The token does not contain a grant, join material, or a mailbox secret. There
-is no node key to sign a grant for until the new node exists.
+The token does not contain a grant or the read key. There is no joiner key to
+sign a grant for until the request arrives.
 
-### Handshake
+### Addresses
+
+```
+request  = SHA-256("lastdb-invite-req-v1"  ‖ 0x00 ‖ invite_secret)
+response = SHA-256("lastdb-invite-resp-v1" ‖ 0x00 ‖ invite_secret)
+```
+
+Both objects live at `m/<hex>`. They use the existing 2-day `m/` lifecycle, so
+no new Cloudflare rule is needed. The domains differ from each other and from
+`lastdb-mailbox-v3` and `lastdb-deliver-v3`.
+
+### Creating the invite
+
+The owner's node has a paid account. It registers the voucher with ExeMem on
+`POST /mailbox/v1/voucher`. The body is the voucher hash from
+`voucher_hash` (`lastdb-invite-voucher-v1` ‖ 0x00 ‖ voucher) and an end time
+at most 24 hours out. ExeMem stores the hash, the single-use bit, the 64 KiB
+cap, and the end. It does not store the voucher.
+
+### Redeeming
 
 1. The new node installs from the signed channel, reads the token, and checks
    the owner's signature and the end time.
-2. It connects to the owner's node at the token's addresses. The session is
-   authenticated against the owner key in the token, so a node impersonating
-   the owner cannot harvest a proof. If the owner is offline, it retries with
-   backoff until the token ends, then stops.
-3. It proves it holds `invite_secret` without sending the secret. The owner
-   sends a fresh random 32-byte challenge for this connection. The new node
-   replies with SHA-256(`lastdb-invite-proof-v1` ‖ 0x00 ‖ secret ‖ challenge ‖
-   joiner_ed25519_pk ‖ owner_ed25519_pk). The owner key in the proof is the
-   key in the token. The owner recomputes that value for the joiner key on
-   this session. The secret does not travel. A proof from another connection,
-   or for another joiner key, does not match.
-4. The first node to prove the secret wins. The owner records that node's
-   name and key fingerprint and rejects every later attempt for this token.
-5. The owner's node signs the ordinary grant only for the joiner key that was
-   in the proof, with the token's role and database, ending no later than the
-   token. Over that same
-   session it returns the join material (the database read key) and the
-   owner's per-contact mailbox secret. The new node sends the owner the secret
-   for the new node's mailbox, so each can later write address cards to the
-   other (Addendum B).
-6. The new node attaches the database and catches up from R2. That ends the
-   invite.
+2. It builds an `InviteRequest`: its node key, its display name, and
+   `proof = SHA-256("lastdb-invite-proof-v1" ‖ 0x00 ‖ secret ‖ joiner_ed25519_pk ‖ owner_ed25519_pk ‖ request_address)`.
+   It signs that with its node key, seals it to the owner's encryption key,
+   and uploads it to the request address with
+   `POST /mailbox/v1/invite-upload`. The voucher stands in for an account.
+   The object is at most 64 KiB.
+3. ExeMem hashes the voucher, accepts that stored hash once, and rejects any
+   later upload. The first redeemer wins.
+4. The owner's node reads the request address while the invite is open. It
+   checks the joiner's signature and recomputes the proof. It signs the
+   ordinary grant for that joiner key only, through the normal signed-log
+   path, with the token's database and role, ending no later than the token.
+   It then uploads an `InviteJoin` to the response address on its paid
+   account. The join is signed by the owner and sealed to the joiner key. It
+   carries the joiner key, the database, the role, the grant entry hash, the
+   grant end, and the read key. Catch-up is the relay the app already uses.
+5. The new node reads the response address with backoff until the invite ends.
+   It verifies the owner's signature against the token, checks that the join
+   names its key, attaches the database, and catches up from R2.
+6. The owner sees the joiner's name and key fingerprint. Removing that node
+   stops renewal. The grant ends at its `until_ms`, which is at most 24 hours
+   for an invite grant. There is no revocation.
 
-An invitee has no paid account and cannot upload to the mailbox.
-
-### After the invite
-
-The owner sees who joined, by name and key fingerprint. Removing that node
-revokes the grant, by the ordinary membership removal.
+An invitee has no paid account and cannot upload anything else. If the owner
+is offline, the invite expires when the token ends. The joiner stops reading.
 
 ### Proof (stage 4)
 
 DEV: a new node with no paid account runs the owner's command, installs from
-the signed release channel, and redeems the token; the owner is offline at
-first and the new node retries until the owner answers, still inside the
-token's end; a second node presenting the same token is rejected; the owner
-sees the joiner's name and key fingerprint; removing that node revokes the
-grant; the new node attaches the database and catches up from R2; the invitee
-cannot upload to the mailbox; a token older than 24 hours is refused.
-
----
-
-## Addendum B: address changes (for gossip)
-
-How nodes that share a database keep reaching each other when an IP moves.
-Gossip (passing mutation-log and snapshot changes) is its own design; it only
-needs to know where to connect. This addendum keeps that current, and nothing
-more.
-
-![Address change sequence](encrypted-mailbox-discovery.svg)
-
-*FIG. 1 — Bob connects to Alice from the invite; when Alice moves, she puts
-her new card in Bob's mailbox and Bob dials the new address.*
-
-### Who talks to whom
-
-The owner of a database is the only hub. The owner and each member hold each
-other's mailbox secrets (exchanged on the invite handshake, Addendum A).
-**Members never hold each other's secrets and never write to each other.**
-There is no peer discovery.
-
-### The `contact_card` note
-
-Body: node key, device id, transport key hash, direct and relayed addresses.
-`slot` = device id.
-
-### Steps
-
-1. **First connection.** Bob dials Alice at the addresses in the invite token:
-   direct, then a hole punch through a relayed address, then a relay. The
-   session presents the transport key the card names, both sides sign the
-   gossip `PeerBinding`, and Alice checks Bob's current grant before sending
-   anything.
-2. **Alice moves** (new network, new IP, restart behind a different NAT).
-3. **Alice tells each member.** For each member of each database she owns, her
-   node checks the member's current grant, puts her new card in her bundle for
-   that member, and uploads it. One upload per member, however many databases
-   they share.
-4. **Each member reads it** when its connection to Alice's old address fails (or
-   at its next start or app open), verifies Alice's signature, and replaces the
-   address it holds for her, then dials the new one.
-
-The card's `expires_at_ms` is at most 24 hours after `issued_at_ms`. The
-receiver stores a card it has accepted. That local copy is what it dials
-later, so the object does not have to stay in R2 after delivery. A receiver
-that does not fetch the card before it expires does not see it. A 404 is empty.
-
-A member that moves does the same in the other direction, to the owner only.
-The owner reads a member's mailbox only when it cannot reach that member. In
-practice the member dials the owner after it moves, which tells the owner its
-new address at once.
-
-### Unpaid members
-
-Only paid accounts upload. The owner is paid (it had to be to invite), so every
-member always learns the owner's new address. An unpaid member cannot announce
-its own move; it dials the owner, and the owner learns its new address from that
-connection.
-
-### Proof (stage 5)
-
-DEV: the owner changes address and each member reaches the new one; a member
-changes address and the owner reaches it; a member never receives another
-member's card. Full sync proof belongs to the gossip implementation.
+the signed release channel, and uploads one request with the voucher; a second
+upload of that voucher is rejected; the owner is offline and the invite
+expires; the owner is online, the joiner attaches, and catch-up is
+`log.streams` then `log.read`; the owner sees the joiner's name and
+fingerprint; removing that node stops renewal and the grant ends at its
+`until_ms` (at most 24 hours); a token older than 24 hours is refused.
 
 ---
 
@@ -519,13 +485,14 @@ read; that is the point of Deliver.
 A browser does all of this with the standard Web Crypto API (SHA-256,
 AES-GCM, Ed25519). No backend is needed.
 
-### Revoking
+### Replacing a link
 
-Deliver has no per-reader revocation. The publisher makes a new secret and key,
-hands out the new link, and uploads a small signed "revoked" object at the old
-link's address, so old-link readers stop at once. That upload overwrites the
-same key. The revoked object then lasts until the 8-day lifecycle. Anyone who
-already read the data keeps what they read.
+Deliver has no per-reader grant end. The publisher makes a new secret and key,
+hands out the new link, and uploads a small signed object at the old link's
+address whose content type is `revoked`, so old-link readers stop at once.
+That upload overwrites the same key. The object then lasts until the 8-day
+lifecycle. Anyone who already read the data keeps what they read. This does
+not end a database grant. An invite grant ends only at its `until_ms`.
 
 ### Shared databases
 
@@ -539,8 +506,8 @@ snapshot and log live in R2, and the read key. A reader follows that pointer.
 DEV: a node delivers a small dashboard; a static web page on another origin
 opens the link and shows it; the publisher updates it and the page shows the
 change within about a minute; the publisher goes offline for two days and the
-page still shows the last version; after a revoke the old link shows
-"revoked" and the new link works.
+page still shows the last version; after the publisher replaces the link,
+the old link shows content type `revoked` and the new link works.
 
 ---
 

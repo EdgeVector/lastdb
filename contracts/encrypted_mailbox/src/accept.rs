@@ -1,33 +1,56 @@
-//! Acceptance checks for an opened mailbox or deliver object.
+//! Acceptance checks for an opened invite or deliver object.
 
+use crate::invite::{invite_possession_proof, InviteJoin, InviteRequest};
 use crate::object::{require_fresh, require_placed};
 use crate::{
-    ContractError, DeliverBody, Hex32, NodeKey, ObjectAddress, ObjectHeader, ObjectKind, Signed,
-    StatementBody,
+    ContractError, DeliverBody, Hex32, NodeKey, ObjectAddress, ObjectHeader, ObjectKind, Secret,
+    Signed, StatementBody,
 };
 
-/// What the receiver already knows when it opens a mailbox object.
-pub struct MailboxRead {
-    /// Address the bytes were read from.
+/// What the owner already knows when it opens an invite request.
+pub struct InviteRequestRead {
+    /// Request address derived from the invite secret.
     pub address: ObjectAddress,
-    /// Signer that holds this secret. `None` while the secret is still unclaimed.
-    pub expected_signer: Option<NodeKey>,
+    /// Owner key in the token. The proof must name this key.
+    pub owner: NodeKey,
+    /// Invite secret from the token. It is not in the request.
+    pub secret: Secret,
     /// `issued_at_ms` of the object already accepted at this address, if any.
     pub prior_issued_at_ms: Option<u64>,
-    /// Caller-supplied time. Notes at or before this time are ignored.
-    pub now_ms: u64,
 }
 
-/// A mailbox object the receiver may show.
-pub struct AcceptedMailbox {
-    /// Verified sender node key.
-    pub signer: NodeKey,
-    /// SHA-256 of the sender key.
+/// A request whose signature and proof match this invite.
+pub struct AcceptedInviteRequest {
+    /// Joiner node key. The grant is signed for this key only.
+    pub joiner: NodeKey,
+    /// SHA-256 of the joiner key.
     pub fingerprint: Hex32,
+    /// Name from the request.
+    pub display_name: String,
     /// Header issue time.
     pub issued_at_ms: u64,
-    /// Notes that are still inside their lifetime.
-    pub notes: Vec<crate::Note>,
+}
+
+/// What the joiner already knows when it opens the owner's response.
+pub struct InviteJoinRead {
+    /// Response address derived from the invite secret.
+    pub address: ObjectAddress,
+    /// Owner key in the token.
+    pub owner: NodeKey,
+    /// This node's key. The join must name it.
+    pub joiner: NodeKey,
+    /// `issued_at_ms` of the object already accepted at this address, if any.
+    pub prior_issued_at_ms: Option<u64>,
+}
+
+/// A join whose signer is the owner in the token.
+pub struct AcceptedInviteJoin {
+    /// Owner node key.
+    pub owner: NodeKey,
+    /// Header issue time.
+    pub issued_at_ms: u64,
+    /// Opened join material.
+    pub body: InviteJoin,
 }
 
 /// What a deliver reader already knows from the link.
@@ -50,35 +73,42 @@ pub struct AcceptedDeliver {
     pub body: DeliverBody,
 }
 
-/// Check an opened mailbox plaintext against the header it was sealed under.
-pub fn accept_mailbox(
+/// Check an opened invite request against the header and the token's secret.
+pub fn accept_invite_request(
     header: &ObjectHeader,
     opened: &[u8],
-    read: &MailboxRead,
-) -> Result<AcceptedMailbox, ContractError> {
-    let bundle = opened_signed::<crate::Bundle>(header, opened, ObjectKind::Mailbox, read.address)?;
+    read: &InviteRequestRead,
+) -> Result<AcceptedInviteRequest, ContractError> {
+    let request =
+        opened_signed::<InviteRequest>(header, opened, ObjectKind::Mailbox, read.address)?;
     require_fresh(header.issued_at_ms.get(), read.prior_issued_at_ms)?;
-    if read
-        .expected_signer
-        .is_some_and(|expected| expected != bundle.signer)
-    {
-        return Err(ContractError::Invalid("mailbox.signer"));
+    let proof = invite_possession_proof(&read.secret, request.signer, read.owner, &read.address);
+    if request.body.proof.as_bytes() != &proof {
+        return Err(ContractError::Invalid("invite.proof"));
     }
-    let issued = header.issued_at_ms.get();
-    let fingerprint = bundle.fingerprint();
-    let signer = bundle.signer;
-    let mut notes = Vec::new();
-    for note in bundle.body.notes {
-        note.check_window(issued)?;
-        if note.is_live(read.now_ms) {
-            notes.push(note);
-        }
+    Ok(AcceptedInviteRequest {
+        joiner: request.signer,
+        fingerprint: request.fingerprint(),
+        display_name: request.body.display_name,
+        issued_at_ms: header.issued_at_ms.get(),
+    })
+}
+
+/// Check an opened join against the header and the owner key in the token.
+pub fn accept_invite_join(
+    header: &ObjectHeader,
+    opened: &[u8],
+    read: &InviteJoinRead,
+) -> Result<AcceptedInviteJoin, ContractError> {
+    let join = opened_signed::<InviteJoin>(header, opened, ObjectKind::Mailbox, read.address)?;
+    require_fresh(header.issued_at_ms.get(), read.prior_issued_at_ms)?;
+    if join.signer != read.owner || join.body.joiner != read.joiner {
+        return Err(ContractError::Invalid("invite.join.signer"));
     }
-    Ok(AcceptedMailbox {
-        fingerprint,
-        signer,
-        issued_at_ms: issued,
-        notes,
+    Ok(AcceptedInviteJoin {
+        owner: join.signer,
+        issued_at_ms: header.issued_at_ms.get(),
+        body: join.body,
     })
 }
 

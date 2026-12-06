@@ -19,7 +19,7 @@ normative wire or disk specification.
 | `contracts/gossip_protocol/` | Dormant v1 R2 log-file publication and peer gossip: shared wire types, signing domains, limits and pure validation. No runtime activation. | None in this contract-only stage; no OpenAPI or schema generator. | Independent version/revision namespace; add generated snapshots and its own compatibility gate before runtime activation. Existing relay contracts remain unchanged. | None defined for this dormant stage. |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `exemem-relay.openapi.json` via feature `schema` | Governed by the same relay contract gate. | `relay-contract-break-approved` |
 | `contracts/exemem_cloud_api/` | Non-relay Exemem cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, contract-only encrypted bulletin discovery (`bulletin.rs`), and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; public read URLs). Bulletin routes stay. | `exemem-cloud.openapi.json` | **Backward (deployed CLI skew):** blocking `oasdiff breaking` + tracked changelog (use expand-and-contract on Exemem before retiring fields). | `exemem-cloud-api-break-approved` |
-| `contracts/encrypted_mailbox/` | Encrypted mailbox and Deliver: address derivation, secrets, contact links and Deliver links, the object envelope, bundle and note bodies, signing domains and checks. Pure Rust, no I/O. | None for this crate. The upload route is in `exemem-cloud.openapi.json`. | Stage 1 only. Gossip discovery types and `ContactBody` stay in `gossip_protocol`. | None. |
+| `contracts/encrypted_mailbox/` | Encrypted mailbox and Deliver: fixed addresses, invite request and response addresses, secrets, Deliver links, the object envelope, and signing checks. Pure Rust, no I/O. No contact-card note. | None for this crate. The upload, voucher, and invite-upload routes are in `exemem-cloud.openapi.json`. | Stage 1 only. | None. |
 | `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` | **Full within Format 16 (upgrade + rollback):** blocking constant/list/schema diff (`disk_format_breaking.py`, including `format`, `required_files`/`retired_prefixes`, and rollback hazards on `deny_unknown_fields`). | `disk-format-break-approved` |
 
 ## Interface Evolution Rules
@@ -45,8 +45,9 @@ separate protocol; do not silently include new routes or fields in the relay v1 
 ## Encrypted mailbox (stage 1)
 
 `encrypted_mailbox` is the wire contract for the approved mailbox design: fixed addresses,
-contact links, Deliver links, sealed object headers, bundle notes, and signing checks.
-It does not open seals or speak to R2. `POST /mailbox/v1/upload` is documented on the
+invite request and response addresses, Deliver links, sealed object headers, and signing checks.
+It does not open seals or speak to R2. `POST /mailbox/v1/upload`, `POST /mailbox/v1/voucher`,
+and `POST /mailbox/v1/invite-upload` are documented on the
 Exemem cloud API next to the existing bulletin routes. Public reads are
 `GET https://mailbox.dev.lastdb.com/m/<hex>` (DEV) and
 `GET https://mailbox.lastdb.com/m/<hex>` (PROD), and `/d/<hex>` on the same hosts.

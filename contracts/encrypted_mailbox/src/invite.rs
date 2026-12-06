@@ -1,49 +1,50 @@
-//! An owner-issued invite token. It is not a mailbox note.
+//! Owner-issued invite token, and the two sealed mailbox objects that redeem it.
 //!
-//! The owner signs the token. The new node proves it holds `invite_secret`
-//! without sending that secret. The proof binds the owner's challenge, the
-//! joiner's key, and the owner key in the token. The owner signs the grant
-//! only for that joiner key. The first node to redeem a token is the only one.
+//! There is no node-to-node session. The request address and the signed,
+//! sealed request take the place of a session nonce. The first upload of the
+//! request wins. The owner signs the grant only for the joiner key in that proof.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::contact::display_name_ok;
-use crate::notes::check_dial_addresses;
 use crate::signed::require_node_key;
 use crate::{
-    ContractError, DatabaseId, Hex32, Millis, NodeKey, Role, Secret, StatementBody,
-    MAX_INVITE_GRANT_MS,
+    ContractError, DatabaseId, EntryHash, Hex32, Millis, NodeKey, ObjectAddress, ReadKey, Role,
+    Secret, StatementBody, Voucher, MAX_INVITE_GRANT_MS,
 };
 
 /// Signing domain for an [`InviteToken`].
 pub const INVITE_DOMAIN: &str = "lastdb-invite-token-v1";
+/// Signing domain for an [`InviteRequest`].
+pub const INVITE_REQUEST_BODY_DOMAIN: &str = "lastdb-invite-request-v1";
+/// Signing domain for an [`InviteJoin`].
+pub const INVITE_JOIN_DOMAIN: &str = "lastdb-invite-join-v1";
 /// Domain mixed into an invite possession proof.
 pub const INVITE_PROOF_DOMAIN: &[u8] = b"lastdb-invite-proof-v1";
+/// Domain mixed into the hash ExeMem stores for a voucher.
+pub const VOUCHER_HASH_DOMAIN: &[u8] = b"lastdb-invite-voucher-v1";
 
-/// What the owner puts in the invite command.
+/// What the owner puts on stdin of the install command.
 ///
 /// The token is a bearer secret. Callers pass the signed form on stdin or a
-/// prompt, not as a process argument. Join material and the owner's mailbox
-/// secret are not in the token; the owner returns those on the handshake.
+/// prompt, not as a process argument. The read key is not in the token.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InviteToken {
     /// Owner node key. It must be the statement signer.
     pub node_key: NodeKey,
-    /// Owner X25519 encryption key.
+    /// Owner X25519 key. The joiner seals the request to this key.
     pub encryption_key: Hex32,
     /// Owner name, shown with the key fingerprint.
     pub display_name: String,
-    /// Sorted unique addresses where the owner's node accepts the handshake.
-    pub direct_addresses: Vec<String>,
-    /// Sorted unique relayed addresses for the same handshake.
-    pub relayed_addresses: Vec<String>,
-    /// Fresh single-use secret. The new node proves it holds this.
+    /// Fresh 32-byte secret. It names the request and response addresses.
     pub invite_secret: Secret,
+    /// One-time upload voucher. ExeMem stores only [`voucher_hash`].
+    pub voucher: Voucher,
     /// Database the grant will name.
     pub database_id: DatabaseId,
-    /// Role the owner will grant to the key that redeems this token.
+    /// Role the owner will grant to the joiner key in the proof.
     pub role: Role,
     /// When the owner signed the token, milliseconds since the epoch.
     pub issued_at_ms: Millis,
@@ -57,17 +58,13 @@ impl StatementBody for InviteToken {
     fn check(&self) -> Result<(), ContractError> {
         require_node_key(self.node_key)?;
         self.invite_secret.check()?;
+        self.voucher.check()?;
         if self.encryption_key == Hex32::ZERO
             || self.database_id == Hex32::ZERO
             || !display_name_ok(&self.display_name)
         {
             return Err(ContractError::Invalid("invite"));
         }
-        check_dial_addresses(
-            &self.direct_addresses,
-            &self.relayed_addresses,
-            "invite.addresses",
-        )?;
         check_invite_end(self.issued_at_ms.get(), self.ends_at_ms.get())
     }
 
@@ -77,6 +74,75 @@ impl StatementBody for InviteToken {
         } else {
             Err(ContractError::Invalid("invite.signer"))
         }
+    }
+}
+
+/// Join request. The joiner signs it and seals it to the owner's encryption key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InviteRequest {
+    /// Joiner node key. It must be the statement signer.
+    pub node_key: NodeKey,
+    /// Name shown to the owner with the key fingerprint.
+    pub display_name: String,
+    /// [`invite_possession_proof`] for this secret, joiner, owner, and request address.
+    pub proof: Hex32,
+}
+
+impl StatementBody for InviteRequest {
+    const DOMAIN: &'static str = INVITE_REQUEST_BODY_DOMAIN;
+
+    fn check(&self) -> Result<(), ContractError> {
+        require_node_key(self.node_key)?;
+        if self.proof == Hex32::ZERO || !display_name_ok(&self.display_name) {
+            return Err(ContractError::Invalid("invite.request"));
+        }
+        Ok(())
+    }
+
+    fn check_signer(&self, signer: NodeKey) -> Result<(), ContractError> {
+        if self.node_key == signer {
+            Ok(())
+        } else {
+            Err(ContractError::Invalid("invite.request.signer"))
+        }
+    }
+}
+
+/// What the owner seals to the joiner after the grant is on the signed log.
+///
+/// Catch-up is the existing relay: `log.streams` head listing, then `log.read`.
+/// This body carries the read key and the grant entry, not a peer address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InviteJoin {
+    /// Joiner key the grant names. It is the key from the request proof.
+    pub joiner: NodeKey,
+    /// Database named by the token.
+    pub database_id: DatabaseId,
+    /// Role on the ordinary grant.
+    pub role: Role,
+    /// `mutation_log` entry hash of the grant published for `joiner`.
+    pub grant_entry_hash: EntryHash,
+    /// Exclusive grant end. No later than the token's `ends_at_ms`.
+    pub grant_until_ms: Millis,
+    /// Content read key for the database.
+    pub read_key: ReadKey,
+}
+
+impl StatementBody for InviteJoin {
+    const DOMAIN: &'static str = INVITE_JOIN_DOMAIN;
+
+    fn check(&self) -> Result<(), ContractError> {
+        require_node_key(self.joiner)?;
+        self.read_key.check()?;
+        if self.database_id == Hex32::ZERO
+            || self.grant_entry_hash == Hex32::ZERO
+            || self.grant_until_ms.get() == 0
+        {
+            return Err(ContractError::Invalid("invite.join"));
+        }
+        Ok(())
     }
 }
 
@@ -91,26 +157,47 @@ pub fn check_invite_end(issued_at_ms: u64, ends_at_ms: u64) -> Result<(), Contra
     Ok(())
 }
 
-/// Prove possession of `secret` for this connection and this joiner.
+/// Whether the grant end is inside the token window, and no later than the token.
+pub fn check_grant_end(
+    token_issued_ms: u64,
+    token_end_ms: u64,
+    grant_until_ms: u64,
+) -> Result<(), ContractError> {
+    check_invite_end(token_issued_ms, token_end_ms)?;
+    if grant_until_ms <= token_issued_ms || grant_until_ms > token_end_ms {
+        return Err(ContractError::Invalid("invite.grant"));
+    }
+    Ok(())
+}
+
+/// Prove possession of `secret` for this joiner, owner, and request address.
 ///
-/// `challenge` is a fresh 32-byte nonce the owner chose for this connection.
-/// `joiner` is the new node's Ed25519 key. `owner` is the owner key in the
-/// invite token, which the session is authenticated against. The output does
-/// not contain the secret. The owner recomputes this value and signs the grant
-/// only for `joiner`. A proof for another challenge or another key does not match.
+/// The output does not contain the secret. The request address is the nonce:
+/// it is unique to this invite, and the signed request binds the joiner key.
+/// The owner signs the grant only for `joiner`.
 #[must_use]
 pub fn invite_possession_proof(
     secret: &Secret,
-    challenge: &[u8; 32],
     joiner: NodeKey,
     owner: NodeKey,
+    request_address: &ObjectAddress,
 ) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(INVITE_PROOF_DOMAIN);
     hasher.update([0u8]);
     hasher.update(secret.as_bytes());
-    hasher.update(challenge);
     hasher.update(joiner.as_bytes());
     hasher.update(owner.as_bytes());
+    hasher.update(request_address.as_bytes());
+    hasher.finalize().into()
+}
+
+/// Hash ExeMem stores for `voucher`. The raw voucher stays in the token.
+#[must_use]
+pub fn voucher_hash(voucher: &Voucher) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(VOUCHER_HASH_DOMAIN);
+    hasher.update([0u8]);
+    hasher.update(voucher.as_bytes());
     hasher.finalize().into()
 }

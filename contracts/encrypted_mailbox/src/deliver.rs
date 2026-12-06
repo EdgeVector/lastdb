@@ -12,7 +12,8 @@ use crate::{
 pub const DELIVER_LINK_VERSION: &str = "d1";
 /// Signing domain for [`DeliverBody`].
 pub const DELIVER_DOMAIN: &str = "lastdb-deliver-body-v1";
-/// `content_type` of a signed revoke object. Its data is empty.
+/// `content_type` of a replaced Deliver link. Its data is empty. The wire value is `revoked`.
+/// This is not a database grant. A grant ends at its `until_ms`.
 pub const REVOKED_CONTENT_TYPE: &str = "revoked";
 const MAX_CONTENT_TYPE_LEN: usize = 128;
 const MAX_TITLE_CHARS: usize = 120;
@@ -25,10 +26,10 @@ const MAX_TITLE_CHARS: usize = 120;
 pub struct DeliverBody {
     /// Media type, or the exact token [`REVOKED_CONTENT_TYPE`].
     pub content_type: String,
-    /// Optional short title. Absent on a revoke object.
+    /// Optional short title. Absent when `content_type` is `revoked`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Payload, base64url without padding. Empty when revoked.
+    /// Payload, base64url without padding. Empty when `content_type` is `revoked`.
     #[serde(with = "bytes_b64")]
     pub data: Vec<u8>,
 }
