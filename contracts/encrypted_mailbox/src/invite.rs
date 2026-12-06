@@ -26,10 +26,11 @@ pub const INVITE_PROOF_DOMAIN: &[u8] = b"lastdb-invite-proof-v1";
 /// Domain mixed into the hash ExeMem stores for a voucher.
 pub const VOUCHER_HASH_DOMAIN: &[u8] = b"lastdb-invite-voucher-v1";
 
-/// What the owner puts on stdin of the install command.
+/// Invite token, passed inline as an argument of the install command.
 ///
-/// The token is a bearer secret. Callers pass the signed form on stdin or a
-/// prompt, not as a process argument. The read key is not in the token.
+/// A bearer secret only until it is redeemed. The voucher is single use, and
+/// the join is sealed to the joiner, so a copy in shell history or the process
+/// list is useless after redemption. The read key is not in the token.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InviteToken {

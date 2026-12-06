@@ -260,7 +260,7 @@ no unclaimed-link poll.
 | --- | --- | --- |
 | ExeMem (and Cloudflare) | Which paid account asked to upload to which address, object sizes, times, and the IP addresses that read each address. Because it sees the uploading account, ExeMem can link that account to a fixed address over time. No reader accounts: reads are anonymous. | Open objects, forge an object a receiver accepts, compute any address, or list the bucket. |
 | Someone with a node's public key | Nothing about that node's other objects. | Compute an invite or deliver address without the secret. |
-| Someone who intercepts an invite token | The owner's signed contact, the invite secret, the voucher, the database identity, the role, and the end. The token is a bearer secret. | Sign a grant, redirect the voucher to another address, or upload more than the one request. The voucher is bound to `m/<request_address>`, `m/` is write-once, and the first upload of the voucher wins. A later upload is rejected. The secret is not a command argument, so it is not sitting in shell history or the process list. |
+| Someone who intercepts an invite token | The owner's signed contact, the invite secret, the voucher, the database identity, the role, and the end. The token is a bearer secret only until it is redeemed. | Sign a grant, redirect the voucher to another address, or upload more than the one request. The voucher is bound to `m/<request_address>`, `m/` is write-once, and the first upload of the voucher wins. A later upload is rejected. After redemption a copy in shell history or the process list is useless: the voucher is single use and the join is sealed to the joiner's key. |
 | A removed member | Nothing new. | Keep using the database after `until_ms`. Removal stops renewal. The grant ends at that time, at most 24 hours for an invite grant. There is no revocation. |
 
 A fixed address lets anyone who can see bucket traffic link repeated reads
@@ -351,6 +351,7 @@ All settled on 2026-12-05:
 | `decision-2026-12-05-mailboxes-belong-to-nodes` | Only nodes have mailboxes. |
 | `decision-2026-12-05-mailbox-replaces-message-relay` | This design replaces `design-exemem-encrypted-message-relay-20261204`. Do not build that relay. |
 | `decision-2026-12-05-contact-first-invitations` | An invite is the owner's command line. It installs LastDB and the app from the official signed release channel and hands the new node an invite token. The new node uploads a sealed request; the owner's node signs the grant for the joiner key in the proof (Addendum A). |
+| Inline invite token (Tom, 2026-12-06) | The token is an argument of that one command. It is a bearer secret only until redemption. The voucher is single use and the join is sealed to the joiner's key, so a copy in shell history or the process list is useless after that. The voucher is spent only after the signed release is verified and the sealed request is stored locally. |
 | `decision-2026-12-04-publisher-online-invites` | The publisher's device signs the grant (Addendum A). |
 | `decision-2026-12-06-store-and-forward-invites` | Node-to-node connections are gone. An invite is two mailbox objects. Sync stays on the relay (`log.streams`, then `log.read`). Supersedes `decision-2026-12-04-gossip-recipient-grants`. |
 | Removing a member (Tom, 2026-11-30) | There is no revocation. Removal stops renewal. The grant ends at its `until_ms`, at most 24 hours for an invite grant. |
@@ -383,9 +384,10 @@ The same rules:
 
 Where this differs, and why:
 
-- The link is one command line. It installs LastDB and the app from the
-  official signed release channel only, then reads the token from stdin or a
-  prompt. publisher-online assumed the apps were already installed.
+- The link is one command line, with the token inline as an argument. It
+  installs LastDB and the app from the official signed release channel only,
+  and verifies that release before it spends the voucher. publisher-online
+  assumed the apps were already installed.
 - There is no session and no per-connection nonce. The request address, and the
   signed sealed request, take that nonce's place.
 - The transport is two fixed objects under `m/`, not a queue.
@@ -396,13 +398,26 @@ Where this differs, and why:
 
 ### The command
 
-The owner makes the invite. What the owner sends is one command line. That
-command installs LastDB and the app from the official signed release channel
-only, then hands the new node an invite token.
+The owner makes the invite. What the owner sends is one command line, with the
+token inline as an argument (Tom, 2026-12-06).
 
-The token is a bearer secret. The command reads it from stdin or a prompt, so
-the secret is not a process argument. It does not land in shell history or in
-the process list.
+The command installs LastDB and the app from the official signed release
+channel and verifies that signed release first. It then generates the node
+key and builds and seals the join request. It persists that sealed request,
+or its hash, locally. It spends the voucher, by uploading the request, only
+after all of that succeeds. A failed install never burns the invite.
+
+On a retry, an upload rejected because the voucher is already used makes the
+node GET the request address. If the stored object matches its own request,
+it carries on to polling the response address. Only a stored object that does
+not match is reported as an invite already used by someone else.
+
+The token is a bearer secret only until it is redeemed. The voucher is single
+use, and the join is sealed to the joiner's key, so a token copied into shell
+history or seen in the process list is useless once it has been redeemed.
+Before redemption, the window is the 24-hour cap. The owner sees the joiner's
+name and key fingerprint and can remove that node. Removal stops renewal, and
+the grant ends at its `until_ms`. There is no revocation.
 
 ### The invite token
 
@@ -445,22 +460,31 @@ the end. It does not store the raw voucher.
 
 ### Redeeming
 
-1. The new node installs from the signed channel, reads the token, and checks
-   the owner's signature, canonical X25519 key, and the end time.
-2. It builds an `InviteRequest`: its node key, its canonical non-low-order
-   X25519 `encryption_key`, its display name, and
+1. The new node installs LastDB and the app from the signed release channel
+   and verifies that release. It reads the token from the command argument
+   and checks the owner's signature, canonical X25519 key, and the end time.
+   It does not spend the voucher during install.
+2. It generates its node keys and builds an `InviteRequest`: its node key, its
+   canonical non-low-order X25519 `encryption_key`, its display name, and
    `proof = SHA-256("lastdb-invite-proof-v1" ‖ 0x00 ‖ secret ‖ joiner_ed25519_pk ‖ joiner_x25519_pk ‖ owner_ed25519_pk ‖ request_address)`.
    It signs that bound to its `ObjectHeader`
-   (`lastdb-invite-request-v1` ‖ 0x00 ‖ `JCS(header)` ‖ 0x00 ‖ `JCS(unsigned)`),
-   seals it to the owner's encryption key (section 3), and uploads it to the
-   request address with `POST /mailbox/v1/invite-upload`. The voucher stands in
-   for an account. The object is at most 64 KiB.
-3. ExeMem hashes the voucher, verifies it is unused, unexpired, and bound to
+   (`lastdb-invite-request-v1` ‖ 0x00 ‖ `JCS(header)` ‖ 0x00 ‖ `JCS(unsigned)`)
+   and seals it to the owner's encryption key (section 3). It persists the
+   sealed request, or its hash, locally before uploading.
+3. Only after that succeeds does it spend the voucher. It uploads the request
+   to the request address with `POST /mailbox/v1/invite-upload`. The voucher
+   stands in for an account. The object is at most 64 KiB. A failed install
+   never burns the invite.
+4. ExeMem hashes the voucher, verifies it is unused, unexpired, and bound to
    `address`, atomically burns it and creates the write-once charge record for
    `m/<address>` (answering HTTP `409` `already_exists` if a charge record
    already exists), and presigns one PUT with `If-None-Match: *`. Any later
-   upload is rejected. The first redeemer wins.
-4. While the invite is open, the owner's node checks the request address once
+   upload is rejected. The first redeemer wins. On a retry, a rejection because
+   the voucher is already used makes the node GET the request address. If the
+   stored object matches its own request, it carries on to polling the
+   response address. Only a mismatch is reported as an invite already used by
+   someone else.
+5. While the invite is open, the owner's node checks the request address once
    at startup and then every 60 seconds while the node is running. It stops
    when the invite is redeemed or ends. It verifies the token window
    (`now_ms < token_ends_at_ms` and `header.issued_at_ms < token_ends_at_ms`),
@@ -475,14 +499,14 @@ the end. It does not store the raw voucher.
    carries the joiner key, the database, the role, the grant entry hash, the
    grant end, and the read key. It does not carry a per-contact mailbox secret.
    Catch-up is the relay the app already uses.
-5. The new node checks the response address starting at 5 seconds, backing off
+6. The new node checks the response address starting at 5 seconds, backing off
    to at most 60 seconds, until the invite ends. It verifies the token window
    (`now_ms < token_ends_at_ms` and `header.issued_at_ms < token_ends_at_ms`),
    verifies the owner's header-bound signature against the token, checks that
    the join names its key, matches the token's `database_id` and `role`, and
    has `grant_until_ms` in `(token_issued_at_ms, token_ends_at_ms]`, attaches
    the database, and catches up from R2.
-6. The owner sees the joiner's name and key fingerprint. Removing that node
+7. The owner sees the joiner's name and key fingerprint. Removing that node
    stops renewal. The grant ends at its `until_ms`, which is at most 24 hours
    for an invite grant. There is no revocation.
 
@@ -494,9 +518,12 @@ is offline, the invite expires when the token ends. The joiner stops reading.
 
 ### Proof (stage 4)
 
-DEV: a new node with no paid account runs the owner's command, installs from
-the signed release channel, and uploads one request with the voucher; a second
-upload of that voucher is rejected; the owner is offline and the invite
+DEV: a new node with no paid account runs the owner's command with the token
+inline; it verifies the signed release before spending the voucher; a failed
+install leaves the voucher unused; it persists its sealed request and then
+uploads once; a retry rejected because the voucher is used finds its own
+object at the request address and continues, and a different object is
+reported as already used; the owner is offline and the invite
 expires; the owner is online, the joiner attaches, and catch-up is
 `log.streams` then `log.read`; the owner sees the joiner's name and
 fingerprint; removing that node stops renewal and the grant ends at its
