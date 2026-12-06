@@ -16,9 +16,12 @@ pub(crate) const ENV_DISABLE_APP_SANDBOX: &str = "LASTDB_DISABLE_APP_SANDBOX";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct SandboxSpec<'a> {
     pub(crate) home: &'a Path,
+    pub(crate) owner_socket: &'a Path,
     pub(crate) socket: &'a Path,
     pub(crate) apps_root: &'a Path,
     pub(crate) app_data: &'a Path,
+    pub(crate) extra_sockets: &'a [PathBuf],
+    pub(crate) extra_writable_dirs: &'a [PathBuf],
     pub(crate) install_source: Option<&'a Path>,
     pub(crate) step_log: Option<&'a Path>,
 }
@@ -50,16 +53,38 @@ pub(crate) fn command(program: &OsStr, spec: &SandboxSpec<'_>) -> (Command, bool
         return (Command::new(program), false);
     }
     let socket = canonical_path(spec.socket);
+    let owner_socket = canonical_path(spec.owner_socket);
     let apps_root = canonical_path(spec.apps_root);
+    let extra_sockets: Vec<PathBuf> = spec
+        .extra_sockets
+        .iter()
+        .map(|p| canonical_path(p))
+        .filter(|p| *p != home && !p.starts_with(&home))
+        .collect();
     let mut rules = vec![
         "(version 1)".to_owned(),
         "(allow default)".to_owned(),
         format!("(deny file-read* file-write* (subpath {}))", quote(&home)),
+        format!("(allow file-read-metadata (literal {}))", quote(&home)),
         format!(
             "(deny network-outbound (remote unix-socket (subpath {})))",
             quote(&home)
         ),
     ];
+    if owner_socket != home
+        && !owner_socket.starts_with(&home)
+        && owner_socket != socket
+        && !extra_sockets.contains(&owner_socket)
+    {
+        rules.push(format!(
+            "(deny file-read* file-write* (literal {}))",
+            quote(&owner_socket)
+        ));
+        rules.push(format!(
+            "(deny network-outbound (remote unix-socket (path-literal {})))",
+            quote(&owner_socket)
+        ));
+    }
     if let Some(socket_dir) = socket.parent().filter(|&dir| {
         dir != home.as_path()
             && dir != apps_root.as_path()
@@ -89,6 +114,16 @@ pub(crate) fn command(program: &OsStr, spec: &SandboxSpec<'_>) -> (Command, bool
             quote(&socket)
         ));
     }
+    for extra in &extra_sockets {
+        rules.push(format!(
+            "(allow file-read* file-write* (literal {}))",
+            quote(extra)
+        ));
+        rules.push(format!(
+            "(allow network-outbound (remote unix-socket (path-literal {})))",
+            quote(extra)
+        ));
+    }
     rules.push(format!(
         "(deny file-write* (subpath {}))",
         quote(&apps_root)
@@ -97,6 +132,12 @@ pub(crate) fn command(program: &OsStr, spec: &SandboxSpec<'_>) -> (Command, bool
         "(allow file-write* (subpath {}))",
         quote(&app_data)
     ));
+    for dir in spec.extra_writable_dirs {
+        let dir = canonical_path(dir);
+        if dir != home && !dir.starts_with(&home) {
+            rules.push(format!("(allow file-write* (subpath {}))", quote(&dir)));
+        }
+    }
     if let Some(source) = spec.install_source {
         let source = canonical_path(source);
         rules.push(format!("(allow file-write* (subpath {}))", quote(&source)));

@@ -4,16 +4,19 @@
 //! serves only the schemas its grant allows. On macOS, launches with an
 //! external capability socket run inside a minimal deny-only Seatbelt profile.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::app_registry_index::launch;
+use crate::app_registry_index::{dependency_state, launch};
 use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
 use crate::uds_client::{self, PostOutcome};
 use crate::AppCommand;
+
+pub(crate) const ENV_BOUND_APP_SOCKETS: &str = "LASTDB_BOUND_APP_SOCKETS";
 
 pub(super) fn dispatch(
     data_dir: Option<PathBuf>,
@@ -92,32 +95,39 @@ fn prepare(
     }
     // Install registers this id, and the node echoes the id it was sent.
     let app_id = launch.receipt.app_id.clone();
-    let paths = resolve_app_paths(home, app, &app_id, database, false)?;
-    validate_app_data(&paths.data_dir)?;
-    let temp = paths.data_dir.join("tmp");
+    let ctx = resolve_sandbox_context(home, app, &app_id, database, false, None)?;
+    validate_app_data(&ctx.paths.data_dir)?;
+    let temp = ctx.paths.data_dir.join("tmp");
     std::fs::create_dir_all(&temp)
         .map_err(|error| format!("could not create {}: {error}", temp.display()))?;
     let apps_root = crate::app_registry_index::managed::apps_root()?;
+    let owner_socket = lastdb_node::lastdb_uds::socket_path(home);
     let spec = SandboxSpec {
         home,
-        socket: &paths.socket,
+        owner_socket: &owner_socket,
+        socket: &ctx.paths.socket,
         apps_root: &apps_root,
-        app_data: &paths.data_dir,
+        app_data: &ctx.paths.data_dir,
+        extra_sockets: &ctx.extra_sockets,
+        extra_writable_dirs: &ctx.extra_writable_dirs,
         install_source: None,
         step_log: None,
     };
-    let (mut child, sandboxed) = if paths.bound {
+    let (mut child, sandboxed) = if ctx.paths.bound {
         app_sandbox::command(launch.program.as_os_str(), &spec)
     } else {
         (Command::new(&launch.program), false)
     };
     child
-        .env("LASTDB_SOCKET_PATH", &paths.socket)
+        .env("LASTDB_SOCKET_PATH", &ctx.paths.socket)
         .env("LASTDB_APP", &app_id)
-        .env("LASTDB_APP_DATA", &paths.data_dir)
+        .env("LASTDB_APP_DATA", &ctx.paths.data_dir)
         .env("TMPDIR", &temp)
         .env_remove("LASTDB_SOCKET")
         .env_remove("FOLDDB_SOCKET_PATH");
+    if let Some(bound_sockets) = &ctx.bound_sockets_env {
+        child.env(ENV_BOUND_APP_SOCKETS, bound_sockets);
+    }
     if sandboxed {
         child.env(ENV_IN_APP_SANDBOX, "1");
     }
@@ -150,7 +160,14 @@ pub(crate) struct AppPaths {
     pub(crate) bound: bool,
 }
 
-#[derive(Deserialize)]
+pub(crate) struct AppSandboxContext {
+    pub(crate) paths: AppPaths,
+    pub(crate) extra_sockets: Vec<PathBuf>,
+    pub(crate) extra_writable_dirs: Vec<PathBuf>,
+    pub(crate) bound_sockets_env: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 struct BoundReply {
     socket: PathBuf,
     data_dir: PathBuf,
@@ -182,6 +199,78 @@ impl BindError {
     }
 }
 
+pub(crate) fn resolve_sandbox_context(
+    home: &Path,
+    app: &str,
+    app_id: &str,
+    database: Option<&str>,
+    allow_unregistered: bool,
+    root_source: Option<&Path>,
+) -> Result<AppSandboxContext, String> {
+    let paths = resolve_app_paths(home, app, app_id, database, allow_unregistered)?;
+    if !paths.bound || app_sandbox::active_or_disabled() {
+        return Ok(AppSandboxContext {
+            paths,
+            extra_sockets: Vec::new(),
+            extra_writable_dirs: Vec::new(),
+            bound_sockets_env: None,
+        });
+    }
+    let mut bound_map = existing_bound_map();
+    bound_map.insert(
+        app_id.to_owned(),
+        BoundReply {
+            socket: paths.socket.clone(),
+            data_dir: paths.data_dir.clone(),
+        },
+    );
+    let mut extra_sockets = Vec::new();
+    let mut extra_writable_dirs = Vec::new();
+    for dep_id in dependency_state::restricted_dependency_closure(app, root_source)? {
+        if dep_id == app_id {
+            continue;
+        }
+        match try_bind(home, &dep_id, database) {
+            Ok(dep_paths) => {
+                std::fs::create_dir_all(dep_paths.data_dir.join("tmp")).map_err(|error| {
+                    format!(
+                        "could not create {}: {error}",
+                        dep_paths.data_dir.join("tmp").display()
+                    )
+                })?;
+                bound_map.insert(
+                    dep_id,
+                    BoundReply {
+                        socket: dep_paths.socket.clone(),
+                        data_dir: dep_paths.data_dir.clone(),
+                    },
+                );
+                extra_sockets.push(dep_paths.socket);
+                extra_writable_dirs.push(dep_paths.data_dir);
+            }
+            Err(
+                BindError::Unavailable(_) | BindError::Unsupported(_) | BindError::Unregistered(_),
+            ) => {}
+            Err(BindError::Fatal(msg)) => return Err(msg),
+        }
+    }
+    let bound_sockets_env = serde_json::to_string(&bound_map)
+        .map_err(|error| format!("invalid bound app sockets map: {error}"))?;
+    Ok(AppSandboxContext {
+        paths,
+        extra_sockets,
+        extra_writable_dirs,
+        bound_sockets_env: Some(bound_sockets_env),
+    })
+}
+
+fn existing_bound_map() -> BTreeMap<String, BoundReply> {
+    let Some(raw) = std::env::var_os(ENV_BOUND_APP_SOCKETS) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_slice(raw.to_string_lossy().as_bytes()).unwrap_or_default()
+}
+
 pub(crate) fn resolve_app_paths(
     home: &Path,
     app: &str,
@@ -189,17 +278,18 @@ pub(crate) fn resolve_app_paths(
     database: Option<&str>,
     allow_unregistered: bool,
 ) -> Result<AppPaths, String> {
+    if database.is_none() && app_sandbox::active_or_disabled() {
+        if let Some(paths) = lookup_bound_env(home, app_id) {
+            return Ok(paths);
+        }
+    }
     match try_bind(home, app_id, database) {
         Ok(paths) => Ok(paths),
         Err(error) if database.is_none() && error.allows_fallback(allow_unregistered) => {
-            let data_dir = crate::app_registry_index::managed::app_root(app)?.join("data");
-            if let Some(socket) = inherited_external_socket(home, app_id) {
-                return Ok(AppPaths {
-                    socket,
-                    data_dir,
-                    bound: true,
-                });
+            if let Some(paths) = lookup_bound_env(home, app_id) {
+                return Ok(paths);
             }
+            let data_dir = crate::app_registry_index::managed::app_root(app)?.join("data");
             Ok(AppPaths {
                 socket: home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME),
                 data_dir,
@@ -208,6 +298,32 @@ pub(crate) fn resolve_app_paths(
         }
         Err(error) => Err(error.into_message()),
     }
+}
+
+fn lookup_bound_env(home: &Path, app_id: &str) -> Option<AppPaths> {
+    if let Some(entry) = existing_bound_map().remove(app_id) {
+        if app_sandbox::is_external_socket(home, &entry.socket) && entry.socket.exists() {
+            return Some(AppPaths {
+                socket: entry.socket,
+                data_dir: entry.data_dir,
+                bound: true,
+            });
+        }
+    }
+    let socket = inherited_external_socket(home, app_id)?;
+    let data_dir = std::env::var_os("LASTDB_APP_DATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            crate::app_registry_index::managed::app_root(app_id)
+                .ok()
+                .map(|root| root.join("data"))
+        })?;
+    Some(AppPaths {
+        socket,
+        data_dir,
+        bound: true,
+    })
 }
 
 fn inherited_external_socket(home: &Path, app_id: &str) -> Option<PathBuf> {

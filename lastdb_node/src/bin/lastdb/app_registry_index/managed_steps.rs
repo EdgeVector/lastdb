@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 
 use super::managed_manifest::{InstallPlan, InstallStep};
 use super::str_err;
-use crate::app_run::{self, AppPaths};
+use crate::app_run::{self, AppSandboxContext, ENV_BOUND_APP_SOCKETS};
 use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
 
-const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF LASTDB_IN_APP_SANDBOX LASTDB_DISABLE_APP_SANDBOX";
+const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF LASTDB_IN_APP_SANDBOX LASTDB_DISABLE_APP_SANDBOX LASTDB_BOUND_APP_SOCKETS";
 
 /// Step output of the background updater, one file per app, next to `current`.
 const STEP_LOG_FILE: &str = "last-steps.log";
@@ -148,18 +148,22 @@ fn command(
     log: Option<&Path>,
 ) -> Result<Command, String> {
     let paths = if restricted {
-        Some(app_paths(home, app)?)
+        Some(app_paths(home, app, source)?)
     } else {
         None
     };
     let (mut cmd, sandboxed) = match &paths {
-        Some(step_paths) if step_paths.paths.bound => {
+        Some(step_paths) if step_paths.ctx.paths.bound => {
             let apps_root = super::managed::apps_root()?;
+            let owner_socket = lastdb_node::lastdb_uds::socket_path(home);
             let spec = SandboxSpec {
                 home,
-                socket: &step_paths.paths.socket,
+                owner_socket: &owner_socket,
+                socket: &step_paths.ctx.paths.socket,
                 apps_root: &apps_root,
-                app_data: &step_paths.paths.data_dir,
+                app_data: &step_paths.ctx.paths.data_dir,
+                extra_sockets: &step_paths.ctx.extra_sockets,
+                extra_writable_dirs: &step_paths.ctx.extra_writable_dirs,
                 install_source: Some(source),
                 step_log: log,
             };
@@ -192,11 +196,14 @@ fn command(
     );
     cmd.env("LASTDB_HOME", home).env("LASTDB_DATA_DIR", home);
     if let Some(step_paths) = &paths {
-        cmd.env("LASTDB_SOCKET_PATH", &step_paths.paths.socket)
-            .env("LASTDB_APP_DATA", &step_paths.paths.data_dir)
+        cmd.env("LASTDB_SOCKET_PATH", &step_paths.ctx.paths.socket)
+            .env("LASTDB_APP_DATA", &step_paths.ctx.paths.data_dir)
             .env("TMPDIR", &step_paths.tmp)
             .env_remove("LASTDB_SOCKET")
             .env_remove("FOLDDB_SOCKET_PATH");
+        if let Some(bound_sockets) = &step_paths.ctx.bound_sockets_env {
+            cmd.env(ENV_BOUND_APP_SOCKETS, bound_sockets);
+        }
         if sandboxed {
             cmd.env(ENV_IN_APP_SANDBOX, "1");
         }
@@ -211,15 +218,15 @@ fn command(
 }
 
 struct StepPaths {
-    paths: AppPaths,
+    ctx: AppSandboxContext,
     tmp: PathBuf,
 }
 
 /// The per-app socket, data folder, and its `tmp`, created the way the launcher creates them.
-fn app_paths(home: &Path, app: &str) -> Result<StepPaths, String> {
-    let paths = app_run::resolve_app_paths(home, app, app, None, true)?;
-    let tmp = paths.data_dir.join("tmp");
+fn app_paths(home: &Path, app: &str, source: &Path) -> Result<StepPaths, String> {
+    let ctx = app_run::resolve_sandbox_context(home, app, app, None, true, Some(source))?;
+    let tmp = ctx.paths.data_dir.join("tmp");
     std::fs::create_dir_all(&tmp)
         .map_err(|error| format!("could not create {}: {error}", tmp.display()))?;
-    Ok(StepPaths { paths, tmp })
+    Ok(StepPaths { ctx, tmp })
 }
