@@ -3,7 +3,7 @@
 use fold_db::fold_db_core::mutation_manager::{
     ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
 };
-use fold_db::schema::types::SchemaError;
+use fold_db::schema::types::{Schema, SchemaError};
 use fold_db::schema::SchemaCore;
 use mutation_log::EntryHeader;
 use sha2::{Digest, Sha256};
@@ -31,7 +31,10 @@ pub(super) async fn drop_schema(
             .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
             .await?;
         if !dropped {
-            manager.reconcile_replay_schema_floor(name, &stamp).await?;
+            let target = planned_fenced_target(ctx, name, &stamp).await?;
+            manager
+                .reconcile_replay_schema_floor(name, &stamp, target.as_ref())
+                .await?;
         }
         manager
             .write_replay_at_head(stream, next, async {
@@ -71,6 +74,31 @@ pub(super) async fn drop_schema(
             &error,
         )
     })
+}
+
+async fn planned_fenced_target(
+    ctx: &Ctx<'_>,
+    name: &str,
+    stamp: &ReplayStamp,
+) -> Result<Option<Schema>, SchemaError> {
+    let schema_manager = ctx.store.schema_manager();
+    let _ = schema_manager.resolve_schema(name).await?;
+    let manager = ctx.store.mutation_manager();
+    manager
+        .in_replay_read_scope(async {
+            let Some(stored) = schema_manager.get_schema_metadata(name)? else {
+                return Ok(None);
+            };
+            let prev_fence = manager.replay_schema_fence(name).await?;
+            let fence = prev_fence.map_or_else(|| stamp.clone(), |prev| prev.max(stamp.clone()));
+            let held = manager.replay_schema_winner(name).await?;
+            let stored_fields = manager.replay_schema_field_winners(name).await?;
+            Ok(
+                SchemaCore::prune_fenced_update(&stored, held.as_ref(), &stored_fields, &fence)?
+                    .map(|(pruned, _)| pruned),
+            )
+        })
+        .await
 }
 
 pub(super) async fn reconcile_fenced_fields(ctx: &Ctx<'_>, name: &str) -> Result<(), SchemaError> {

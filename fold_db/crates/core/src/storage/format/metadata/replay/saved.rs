@@ -1,15 +1,16 @@
 //! Saved replay fields held while a `file_required` record awaits its file.
 
 use super::{
-    read_err, Metadata, ReplayStamp, ReplayTarget, Res, CREATED_CTX, SAVED_FIELDS_CTX,
-    STAMP_HIDES_BYTES, WINNER_SLOT,
+    read_err, Metadata, ReplayStamp, ReplayTarget, Res, CREATED_CTX, DELETE_SLOT, FILE_SLOT,
+    INLINE_SLOT, SAVED_FIELDS_CTX, STAMP_HIDES_BYTES, WINNER_SLOT,
 };
-use crate::schema::types::SchemaError;
+use crate::schema::types::{Schema, SchemaError};
 use crate::storage::disk_pack::PackRuntime;
 use crate::storage::format::{METADATA_NAMESPACE, SCHEMA_RELEASE_ROWS};
 use crate::storage::KvMutation;
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::record_space::{record_space_uuid, RECORD_PREFIX};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 const SAVED_FIELDS_SCHEMA_PREFIX: &str = disk_format::kv::REPLAY_FIELDS_SCHEMA_PREFIX;
@@ -57,10 +58,80 @@ fn saved_index_digests(schema_name: &str, index_keys: &[Vec<u8>]) -> Res<Vec<Str
     Ok(digests)
 }
 
+fn push_record_replay_reset(
+    ops: &mut Vec<KvMutation>,
+    digest: &str,
+    prior_delete: Option<&ReplayStamp>,
+) -> Res {
+    if let Some(delete_stamp) = prior_delete {
+        let bytes = serde_json::to_vec(delete_stamp).map_err(read_err)?;
+        for slot in [WINNER_SLOT, FILE_SLOT, INLINE_SLOT, DELETE_SLOT] {
+            ops.push(KvMutation::put(
+                format!("{slot}record:{digest}"),
+                bytes.clone(),
+            ));
+        }
+        ops.push(KvMutation::delete(format!("{CREATED_CTX}record:{digest}")));
+    } else {
+        for slot in [
+            WINNER_SLOT,
+            FILE_SLOT,
+            INLINE_SLOT,
+            DELETE_SLOT,
+            CREATED_CTX,
+        ] {
+            ops.push(KvMutation::delete(format!("{slot}record:{digest}")));
+        }
+    }
+    Ok(())
+}
+
+fn is_saved_compatible(target: &Schema, saved_val: Option<&[u8]>) -> bool {
+    let Some(bytes) = saved_val else {
+        return true;
+    };
+    serde_json::from_slice::<SavedReplayFields>(bytes)
+        .is_ok_and(|saved| Metadata::record_fields_compatible(target, &saved.fields))
+}
+
 /// Winning record payload held while a `file_required` record awaits its file.
 pub(crate) use disk_format::dto_store_replay::SavedReplayFieldsRow as SavedReplayFields;
 
 impl Metadata {
+    /// True when every field name and value in `fields` is declared in and
+    /// type-compatible with `schema`.
+    #[must_use]
+    pub(crate) fn record_fields_compatible(
+        schema: &Schema,
+        fields: &BTreeMap<String, serde_json::Value>,
+    ) -> bool {
+        fields.iter().all(|(field, value)| {
+            schema_types::DeclarativeSchemaDefinition::validate_field_name(field).is_ok()
+                && schema.fields.iter().flatten().any(|f| f == field)
+                && schema.get_field_type(field).validate(value).is_ok()
+        })
+    }
+
+    /// Clear replay metadata for a pruned incompatible record, restoring
+    /// `prior_delete` when a valid post-floor delete tombstone preceded it.
+    pub(crate) async fn reset_incompatible_record_replay(
+        &self,
+        address: &str,
+        prior_delete: Option<&ReplayStamp>,
+    ) -> Res {
+        self.require_scope().map_err(read_err)?;
+        let digest = sha256_hex(address);
+        let mut ops = Vec::with_capacity(7);
+        push_record_replay_reset(&mut ops, &digest, prior_delete)?;
+        ops.push(KvMutation::delete(format!(
+            "{SAVED_FIELDS_CTX}record:{digest}"
+        )));
+        if let Some(index_key) = saved_fields_schema_key(address) {
+            ops.push(KvMutation::delete(index_key));
+        }
+        self.store.batch_mutate(ops).await.map_err(read_err)
+    }
+
     pub(crate) async fn saved_replay_fields(
         &self,
         address: &str,
@@ -93,13 +164,14 @@ impl Metadata {
     }
 
     /// Delete a page of `signed-replay-fields:schema:<space>:<digest>` entries whose
-    /// record winner stamp is absent or at or below `floor`, preserving writes strictly
-    /// above `floor` when reconciling a raised `drop-winner` floor.
+    /// record winner stamp is absent or at or below `floor`, plus any post-floor
+    /// saved fields incompatible with `target` when pruning inherited schema fields.
     pub(crate) async fn clear_saved_replay_at_floor(
         &self,
         schema_name: &str,
         index_keys: Vec<Vec<u8>>,
         floor: &ReplayStamp,
+        target: Option<&Schema>,
     ) -> Res {
         if index_keys.is_empty() {
             return Ok(());
@@ -136,6 +208,22 @@ impl Metadata {
                 .map(|bytes| serde_json::from_slice::<ReplayStamp>(&bytes).map_err(read_err))
                 .transpose()?;
             if winner.as_ref().is_some_and(|w| w > floor) {
+                if target.is_none_or(|schema| is_saved_compatible(schema, saved_val.as_deref())) {
+                    continue;
+                }
+                ops.push(KvMutation::trim(index_key, 0));
+                if let Some(bytes) = saved_val {
+                    ops.push(KvMutation::trim(saved_key, bytes.len() as u64));
+                }
+                let prior_delete = self
+                    .store
+                    .get(format!("{DELETE_SLOT}record:{digest}").as_bytes())
+                    .await
+                    .map_err(read_err)?
+                    .map(|bytes| serde_json::from_slice::<ReplayStamp>(&bytes).map_err(read_err))
+                    .transpose()?
+                    .filter(|stamp| stamp > floor);
+                push_record_replay_reset(&mut ops, &digest, prior_delete.as_ref())?;
                 continue;
             }
             ops.push(KvMutation::trim(index_key, 0));
