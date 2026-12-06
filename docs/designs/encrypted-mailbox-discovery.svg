@@ -21,7 +21,7 @@
 <polyline points="120,184 146,184 146,202 126,202" fill="none" stroke="#000"/>
 <polygon points="120,202 128,198 128,206" fill="#000"/>
 <rect x="151" y="187" width="253.5" height="14" fill="#fff"/>
-<text x="154" y="197" font-size="11" fill="#000" text-anchor="start" font-weight="normal">1  accept invitation -&gt; Alice&apos;s card</text>
+<text x="154" y="197" font-size="11" fill="#000" text-anchor="start" font-weight="normal">1  handshake -&gt; dial Alice&apos;s node</text>
 <line x1="120" y1="236" x2="444" y2="236" stroke="#000"/>
 <polygon points="450,236 442,232 442,240" fill="#000"/>
 <rect x="118" y="234" width="4" height="4" fill="#000"/>
@@ -51,9 +51,9 @@
 <polygon points="760,466 752,462 752,470" fill="#000"/>
 <rect x="448" y="464" width="4" height="4" fill="#000"/>
 <rect x="474.9" y="450" width="260.3" height="14" fill="#fff"/>
-<text x="605.0" y="460" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">7  upload mailbox(Bob, secret, today)</text>
+<text x="605.0" y="460" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">7  upload mailbox(Bob, secret)</text>
 <rect x="458.4" y="476" width="293.2" height="13" fill="#fff"/>
-<text x="605.0" y="485" font-size="10" fill="#666" text-anchor="middle" font-weight="normal">contact_card; one per member; daily for 7 days</text>
+<text x="605.0" y="485" font-size="10" fill="#666" text-anchor="middle" font-weight="normal">contact_card; one upload when the card changes</text>
 <polygon points="458,466 462,460 470,460 474,466 470,472 462,472" fill="url(#hatch)" stroke="#000"/>
 <line x1="20" y1="510" x2="880" y2="510" stroke="#666" stroke-dasharray="1 3"/>
 <rect x="20" y="501" width="194.0" height="16" fill="#fff"/>
@@ -62,7 +62,7 @@
 <polygon points="760,548 752,544 752,552" fill="#000"/>
 <rect x="118" y="546" width="4" height="4" fill="#000"/>
 <rect x="285.9" y="532" width="308.1" height="14" fill="#fff"/>
-<text x="440.0" y="542" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">8  connection fails -&gt; GET today + yesterday</text>
+<text x="440.0" y="542" font-size="11" fill="#000" text-anchor="middle" font-weight="normal">8  connection fails -&gt; one GET</text>
 <rect x="253.1" y="558" width="373.8" height="13" fill="#fff"/>
 <text x="440.0" y="567" font-size="10" fill="#666" text-anchor="middle" font-weight="normal">no regular check; no account; the address is the permission</text>
 <line x1="760" y1="600" x2="126" y2="600" stroke="#000" stroke-dasharray="5 4"/>

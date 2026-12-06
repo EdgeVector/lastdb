@@ -55,7 +55,8 @@ pub enum MailboxUploadKind {
 pub struct MailboxUploadRequest {
     /// Mailbox (`m/`) or deliver (`d/`).
     pub kind: MailboxUploadKind,
-    /// 64 lowercase hex characters. SHA-256 address from the mailbox contract.
+    /// 64 lowercase hex characters. Fixed SHA-256 address from the mailbox
+    /// contract (`lastdb-mailbox-v3` or `lastdb-deliver-v3`). No calendar day.
     pub address: String,
     /// Exact object size, in bytes. The PUT is bound to this length.
     pub size: u64,

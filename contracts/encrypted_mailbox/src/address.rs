@@ -1,10 +1,10 @@
-//! Daily address derivation. The caller supplies the UTC day.
+//! Fixed address derivation. The address does not include a day.
 
 use sha2::{Digest, Sha256};
 
 use crate::{
-    validate_utc_day, ContractError, Hex32, NodeKey, ADDRESS_SEPARATOR, DELIVER_ADDRESS_DOMAIN,
-    DELIVER_KEY_PREFIX, MAILBOX_ADDRESS_DOMAIN, MAILBOX_KEY_PREFIX,
+    ContractError, Hex32, NodeKey, ADDRESS_SEPARATOR, DELIVER_ADDRESS_DOMAIN, DELIVER_KEY_PREFIX,
+    MAILBOX_ADDRESS_DOMAIN, MAILBOX_KEY_PREFIX,
 };
 
 /// SHA-256 address of one object, lowercase hex on the wire and in object headers.
@@ -57,41 +57,30 @@ impl std::fmt::Display for ObjectAddress {
     }
 }
 
-/// Mailbox address for one receiver, one secret, and one UTC day.
-pub fn mailbox_address(
-    receiver: &NodeKey,
-    secret: &[u8; 32],
-    utc_day: &str,
-) -> Result<ObjectAddress, ContractError> {
-    derive(MAILBOX_ADDRESS_DOMAIN, receiver.as_bytes(), secret, utc_day)
+/// Fixed mailbox address for one receiver and one per-contact secret.
+///
+/// The secret is 32 bytes. The receiver mints it and sends it to that one
+/// contact in the contact link. The address mixes the receiver's Ed25519 key
+/// and is not the raw key.
+#[must_use]
+pub fn mailbox_address(receiver: &NodeKey, secret: &[u8; 32]) -> ObjectAddress {
+    derive(MAILBOX_ADDRESS_DOMAIN, receiver.as_bytes(), secret)
 }
 
-/// Address for one publisher, one secret, and one UTC day.
-pub fn deliver_address(
-    publisher: &NodeKey,
-    secret: &[u8; 32],
-    utc_day: &str,
-) -> Result<ObjectAddress, ContractError> {
-    derive(
-        DELIVER_ADDRESS_DOMAIN,
-        publisher.as_bytes(),
-        secret,
-        utc_day,
-    )
+/// Fixed deliver address for one publisher and one secret.
+///
+/// The domain differs from the mailbox domain, so the two addresses cannot collide.
+/// The secret is 32 bytes.
+#[must_use]
+pub fn deliver_address(publisher: &NodeKey, secret: &[u8; 32]) -> ObjectAddress {
+    derive(DELIVER_ADDRESS_DOMAIN, publisher.as_bytes(), secret)
 }
 
-fn derive(
-    domain: &[u8],
-    public_key: &[u8; 32],
-    secret: &[u8; 32],
-    utc_day: &str,
-) -> Result<ObjectAddress, ContractError> {
-    validate_utc_day(utc_day)?;
+fn derive(domain: &[u8], public_key: &[u8; 32], secret: &[u8; 32]) -> ObjectAddress {
     let mut hasher = Sha256::new();
     hasher.update(domain);
     hasher.update([ADDRESS_SEPARATOR]);
     hasher.update(public_key);
     hasher.update(secret);
-    hasher.update(utc_day.as_bytes());
-    Ok(ObjectAddress::from_digest(hasher.finalize().into()))
+    ObjectAddress::from_digest(hasher.finalize().into())
 }

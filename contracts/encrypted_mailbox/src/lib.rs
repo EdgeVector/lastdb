@@ -3,11 +3,11 @@
 //! Address derivation, from the approved design:
 //!
 //! ```text
-//! mailbox = SHA-256("lastdb-mailbox-v2" ‖ 0x00 ‖ receiver_ed25519 ‖ secret ‖ "YYYY-MM-DD")
-//! deliver = SHA-256("lastdb-deliver-v1" ‖ 0x00 ‖ publisher_ed25519 ‖ secret ‖ "YYYY-MM-DD")
+//! mailbox = SHA-256("lastdb-mailbox-v3" ‖ 0x00 ‖ receiver_ed25519 ‖ secret)
+//! deliver = SHA-256("lastdb-deliver-v3" ‖ 0x00 ‖ publisher_ed25519 ‖ secret)
 //! ```
 //!
-//! Keys and secrets are 32 raw bytes. The day is the UTC date as 10 ASCII bytes.
+//! Keys and secrets are 32 raw bytes. The address does not include a day.
 //! An object is canonical header JSON immediately followed by the existing seal.
 //! The seal plaintext is canonical JSON of a [`Signed`] bundle or deliver body,
 //! and the associated data is the canonical header. This crate does not encrypt.
@@ -19,8 +19,8 @@
 mod accept;
 mod address;
 mod contact;
-mod day;
 mod deliver;
+mod invite;
 mod millis;
 mod notes;
 mod object;
@@ -32,15 +32,15 @@ pub use accept::{
 };
 pub use address::{deliver_address, mailbox_address, ObjectAddress};
 pub use contact::{encode_contact_link, parse_contact_link, NodeContact, CONTACT_LINK_PREFIX};
-pub use day::{shift_utc_day, utc_day_from_unix_ms, validate_utc_day, UTC_DAY_LEN};
 pub use deliver::{
     parse_deliver_link, DeliverBody, DeliverLink, DELIVER_LINK_VERSION, REVOKED_CONTENT_TYPE,
 };
+pub use invite::{
+    check_invite_end, invite_possession_proof, InviteToken, INVITE_DOMAIN, INVITE_PROOF_DOMAIN,
+};
 pub use millis::Millis;
 pub use mutation_log::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey, Role};
-pub use notes::{
-    Bundle, ContactCardBody, GrantReference, InvitationBody, JoinMaterial, Note, MAX_NOTES,
-};
+pub use notes::{Bundle, ContactCardBody, Note, MAX_NOTES};
 pub use object::{
     associated_data, join_object, split_object, ObjectHeader, ObjectKind, SealedObject,
 };
@@ -48,9 +48,10 @@ pub use secret::{LinkKey, ReadKey, Secret};
 pub use signed::{node_fingerprint, Signed, StatementBody, SIGNED_VERSION};
 
 /// Domain mixed into a mailbox address, without the separator byte.
-pub const MAILBOX_ADDRESS_DOMAIN: &[u8] = b"lastdb-mailbox-v2";
+pub const MAILBOX_ADDRESS_DOMAIN: &[u8] = b"lastdb-mailbox-v3";
 /// Domain mixed into a deliver address, without the separator byte.
-pub const DELIVER_ADDRESS_DOMAIN: &[u8] = b"lastdb-deliver-v1";
+/// Distinct from [`MAILBOX_ADDRESS_DOMAIN`], so the two addresses cannot collide.
+pub const DELIVER_ADDRESS_DOMAIN: &[u8] = b"lastdb-deliver-v3";
 /// Single `0x00` byte between an address domain and the public key.
 pub const ADDRESS_SEPARATOR: u8 = 0;
 /// R2 key prefix for one mailbox object.
@@ -61,10 +62,16 @@ pub const DELIVER_KEY_PREFIX: &str = "d/";
 pub const MAX_MAILBOX_OBJECT_BYTES: usize = 64 * 1024;
 /// Largest sealed deliver object, in bytes.
 pub const MAX_DELIVER_OBJECT_BYTES: usize = 10 * 1024 * 1024;
-/// Longest a note may remain live after the object's `issued_at_ms`.
+/// Longest a mailbox note may remain live after the object's `issued_at_ms`.
+/// A longer `expires_at_ms` is rejected.
 pub const MAX_NOTE_LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
-/// An unclaimed contact secret is dropped after this long.
-pub const UNCLAIMED_SECRET_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// Longest an invite token may run after its `issued_at_ms`.
+/// The default end is this long. A later `ends_at_ms` is rejected.
+/// The grant signed at redemption ends no later than the token.
+pub const MAX_INVITE_GRANT_MS: u64 = MAX_NOTE_LIFETIME_MS;
+/// An unclaimed contact link is dropped after this long.
+/// There is no longer setting. A link still unclaimed past this is expired.
+pub const UNCLAIMED_SECRET_MS: u64 = MAX_NOTE_LIFETIME_MS;
 /// Object header `version`.
 pub const OBJECT_VERSION: u16 = 1;
 /// Header `kind` for a mailbox object.
@@ -86,7 +93,7 @@ pub enum ContractError {
     Encoding,
 }
 
-/// Whether an unclaimed secret created at `created_at_ms` is past its 30 days.
+/// Whether an unclaimed secret created at `created_at_ms` is past its 24 hours.
 #[must_use]
 pub fn unclaimed_secret_expired(created_at_ms: u64, now_ms: u64) -> bool {
     now_ms.saturating_sub(created_at_ms) >= UNCLAIMED_SECRET_MS

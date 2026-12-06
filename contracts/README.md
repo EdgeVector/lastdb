@@ -44,7 +44,7 @@ separate protocol; do not silently include new routes or fields in the relay v1 
 
 ## Encrypted mailbox (stage 1)
 
-`encrypted_mailbox` is the wire contract for the approved mailbox design: daily addresses,
+`encrypted_mailbox` is the wire contract for the approved mailbox design: fixed addresses,
 contact links, Deliver links, sealed object headers, bundle notes, and signing checks.
 It does not open seals or speak to R2. `POST /mailbox/v1/upload` is documented on the
 Exemem cloud API next to the existing bulletin routes. Public reads are
