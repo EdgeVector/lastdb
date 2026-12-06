@@ -111,7 +111,9 @@ class Host:
         self.owned_cleanup.bind(self.root, self.home)
         try:
             self.home.mkdir()
-            self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LASTDB", "FOLD", "EXEMEM"))}
+            keep_lastdb = ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE")
+            self.env = {k: v for k, v in os.environ.items()
+                        if k in keep_lastdb or not k.startswith(("LASTDB", "FOLD", "EXEMEM"))}
             # Registry reads also write a signed-list cache. Keep that real
             # client state inside the owned root, separate from the optional
             # poll job's HOME-based state directory.

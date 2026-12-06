@@ -206,7 +206,7 @@ caveats, current gates/approvals, and gotchas, ask the brain
 - `concepts-fold-build-test-ci-safety` — fmt gate, non-test lints (incl. byte-slice ban), workspace path-dep model, downstream submodule pointer policy.
 - `concepts-fold-dev-run-and-app-isolation` — dev-node flags, app-isolation opt-out, socket-only-default vs `--with-tcp`, keyless dev, log volume knobs, Lambda/CDK.
 - `concepts-fold-error-handling-idioms` — `From<SourceError>` + bare `?`; error types; coding standards.
-- `concepts-fold-endpoint-registry` — `lastdb_node/environments.json` single source of truth (`lastdb_node::profile` via `lastdb_node/build.rs`), no-hardcoded-urls lint.
+- `concepts-fold-endpoint-registry` — `lastdb_node/environments.json` for prod (`lastdb_node::profile` via `lastdb_node/build.rs`) plus runtime DEV config (`LASTDB_DEV_ENVIRONMENTS_JSON`, `LASTDB_DEV_ENVIRONMENTS_FILE`, or `~/.config/lastdb/dev-environments.json`), no-hardcoded-urls lint.
 - `concepts-fold-trust-boundary-loopback` — loopback owner-context invariant + target trust model + door-2 release gate.
 - `concepts-fold-db-node-internals` — fold_db core architecture, storage, schema system, feature flags, AI provider config.
 - `concepts-fold-schema-service` — historical note; Schema Service HTTP is removed (advice vocabulary remains for schema-advisor).

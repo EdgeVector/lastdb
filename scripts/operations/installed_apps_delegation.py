@@ -249,6 +249,8 @@ def _check_cli_publish_guardrails(home, keys, app, scratch):
         "LASTDB_PUBLISH_KEY",
         "EXEMEM_DEV_API_KEY",
         "LASTDB_ENV",
+        "LASTDB_DEV_ENVIRONMENTS_JSON",
+        "LASTDB_DEV_ENVIRONMENTS_FILE",
         "LASTDB_HOME",
         "LASTDB_SOCKET_PATH",
         "EXEMEM_ENV",
@@ -271,11 +273,12 @@ def _check_cli_publish_guardrails(home, keys, app, scratch):
         )
         return proc.returncode, (proc.stderr + "\n" + proc.stdout).strip()
 
+    synthetic_dev_registry = json.dumps({"registry_api": "https://dev-registry.invalid"})
     cases = (
         ("bad-prefix", ["--publish-key", "not-a-valid-key"], {}, None, "lastdb_pub_v1_"),
         ("forged-token", ["--publish-key", "-"], {}, forged_token + "\n", "delegation is invalid"),
         ("env-mismatch", ["--env", "prod"], {"LASTDB_PUBLISH_KEY": token}, None, "belongs to dev"),
-        ("wrong-app-scope", [], {"LASTDB_PUBLISH_KEY": token}, None, f"scoped to app '{other_app}'"),
+        ("wrong-app-scope", [], {"LASTDB_PUBLISH_KEY": token, "LASTDB_DEV_ENVIRONMENTS_JSON": synthetic_dev_registry}, None, f"scoped to app '{other_app}'"),
         ("conflict-api-key", [], {"LASTDB_PUBLISH_KEY": token, "EXEMEM_DEV_API_KEY": "em_" + ("1" * 48)}, None, "cannot combine"),
     )
     for label, extra_args, extra_env, stdin_text, needle in cases:

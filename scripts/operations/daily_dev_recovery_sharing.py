@@ -199,7 +199,10 @@ def main():
     except Exception as error:  # noqa: BLE001 missing/truncated measurement is a proof failure
         cleanup_failure = cleanup_failure or error
         print(f"relay HTTP metric verification failed: {error}", file=sys.stderr)
-    result = {"source_revision": args.revision, "relay": args.relay_url.rstrip("/"), **outcomes}
+    relay_label = args.relay_url.rstrip("/")
+    if not relay_label.startswith(("http://127.0.0.1", "http://[::1]")):
+        relay_label = "configured DEV relay"
+    result = {"source_revision": args.revision, "relay": relay_label, **outcomes}
     (args.output / "summary.json").write_text(json.dumps(result, indent=2))
     if failure is not None or cleanup_failure is not None:
         raise SystemExit(1)

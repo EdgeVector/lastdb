@@ -215,8 +215,9 @@ class Node:
         return result.get("data", result), elapsed, json.loads(cost) if cost else None
 
     def daemon_env(self, home=None):
+        keep_lastdb = ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE")
         environment = {k: v for k, v in os.environ.items()
-                       if not k.startswith(("LASTDB", "FOLD", "SENTRY", "OBS_", "OTEL_"))}
+                       if k in keep_lastdb or not k.startswith(("LASTDB", "FOLD", "SENTRY", "OBS_", "OTEL_"))}
         environment.update(LASTDB_ISOLATED_COPY="1", LASTDB_SUPPRESS_RECOVERY_PHRASE="1",
                            LASTDB_HOME=str(self.home if home is None else home),
                            RUST_MIN_STACK="16777216", **self.environment)

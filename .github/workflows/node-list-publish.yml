@@ -40,6 +40,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: node-release-dev
+    env:
+      LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
     concurrency:
       group: node-list-dev
       cancel-in-progress: false
@@ -110,6 +112,7 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
           RUN_NAME: ${{ github.event.workflow_run.name }}
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
         run: |
           set -euo pipefail
           if [[ "$TAG" == v* || "$RUN_NAME" == 'Stable Homebrew release' ]]; then channel=stable; else channel=nightly; fi
@@ -144,6 +147,7 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
           CHANNEL: ${{ needs.plan.outputs.channel }}
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
         run: python3 scripts/release/node_updater_proof.py run --channel "$CHANNEL" --target "${{ matrix.target }}" --tag "$TAG"
 
   publish-prod:

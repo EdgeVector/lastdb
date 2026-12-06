@@ -7,7 +7,7 @@ use disk_format::dto_home::StoredRegistryListFile as StoredList;
 
 use super::{
     str_err, validate_channel, IndexLocation, InterfaceList, LoadedInterfaceList, ABSENT,
-    NO_LIST_PREFIX, PROD_INDEX_BASE_URL,
+    NO_LIST_PREFIX,
 };
 
 fn cache_file(
@@ -23,8 +23,12 @@ fn cache_file(
     let mut root = state
         .ok_or("HOME or XDG_STATE_HOME is required for the registry cache")?
         .join(disk_format::layout::APP_REGISTRY_CACHE_DIR);
+    let prod_index = lastdb_node::profile::endpoints::registry_index_url_for(
+        lastdb_node::profile::endpoints::Environment::Prod,
+    )
+    .trim_end_matches('/');
     let trust_id = app_identity_crypto::key_id(trust);
-    let pinned_prod = matches!(location, IndexLocation::Url { base, .. } if base == PROD_INDEX_BASE_URL)
+    let pinned_prod = matches!(location, IndexLocation::Url { base, .. } if base == prod_index)
         && app_identity_crypto::verifying_key_from_base64(
             lastdb_node::profile::endpoints::registry_list_key_for(
                 lastdb_node::profile::endpoints::Environment::Prod,

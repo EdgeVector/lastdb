@@ -72,7 +72,14 @@ impl RegistryClient {
         let path = rank_document_path(&self.channel);
         let url = format!("{}/{}", self.rank_base()?, path);
         let (bytes, signature) = self.fetch_signed(&url)?;
-        let trust = verifying_key_from_base64(registry_list_key_for(self.environment))
+        let raw_key = registry_list_key_for(self.environment);
+        if raw_key.is_empty() {
+            return Err(format!(
+                "registry list key for {} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)",
+                self.environment
+            ));
+        }
+        let trust = verifying_key_from_base64(raw_key)
             .map_err(|error| format!("pinned registry list key is invalid: {error}"))?;
         RankDocument::load(&bytes, &signature, &trust, &self.channel, 1).map_err(|error| {
             format!(
@@ -151,6 +158,12 @@ impl RegistryClient {
 
     fn rank_base(&self) -> Result<String, String> {
         let index = registry_index_url_for(self.environment).trim_end_matches('/');
+        if index.is_empty() {
+            return Err(format!(
+                "registry index URL for {} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)",
+                self.environment
+            ));
+        }
         let Some(root) = index.strip_suffix("/v1/lists") else {
             return Err(format!(
                 "registry index URL is not a /v1/lists endpoint: {index}"
@@ -160,13 +173,23 @@ impl RegistryClient {
     }
 
     fn load_list(&self) -> Result<InterfaceList, String> {
-        let url = format!(
-            "{}/{}/api/1.json",
-            registry_index_url_for(self.environment).trim_end_matches('/'),
-            self.channel
-        );
+        let index = registry_index_url_for(self.environment).trim_end_matches('/');
+        if index.is_empty() {
+            return Err(format!(
+                "registry index URL for {} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)",
+                self.environment
+            ));
+        }
+        let url = format!("{index}/{}/api/1.json", self.channel);
         let (bytes, signature) = self.fetch_signed(&url)?;
-        let trust = verifying_key_from_base64(registry_list_key_for(self.environment))
+        let raw_key = registry_list_key_for(self.environment);
+        if raw_key.is_empty() {
+            return Err(format!(
+                "registry list key for {} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)",
+                self.environment
+            ));
+        }
+        let trust = verifying_key_from_base64(raw_key)
             .map_err(|error| format!("pinned registry list key is invalid: {error}"))?;
         app_identity_crypto::load_interface_list(&bytes, &signature, &trust, &self.channel, 1)
             .map_err(|error| {

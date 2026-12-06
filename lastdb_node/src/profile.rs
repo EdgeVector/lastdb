@@ -3,6 +3,8 @@
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
+mod dev_endpoints;
+
 pub const IDENTITY_KEY_FILE: &str = disk_format::layout::IDENTITY_KEY_FILE;
 
 pub fn user_hash_from_pubkey(pubkey_b64: &str) -> Result<String, String> {
@@ -160,35 +162,41 @@ pub mod endpoints {
     static HOME_ENV: OnceLock<Environment> = OnceLock::new();
 
     #[must_use]
-    pub const fn registry_index_url_for(env: Environment) -> &'static str {
+    pub fn registry_index_url_for(env: Environment) -> &'static str {
         match env {
-            Environment::Dev => gen::DEV_REGISTRY_INDEX,
+            Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.registry_index),
             Environment::Prod => gen::PROD_REGISTRY_INDEX,
         }
     }
 
     #[must_use]
-    pub const fn node_index_url_for(env: Environment) -> &'static str {
-        [gen::DEV_NODE_INDEX, gen::PROD_NODE_INDEX][env as usize]
-    }
-
-    #[must_use]
-    pub const fn node_release_keys_for(env: Environment) -> &'static [&'static str] {
-        [gen::DEV_NODE_RELEASE_KEYS, gen::PROD_NODE_RELEASE_KEYS][env as usize]
-    }
-
-    #[must_use]
-    pub const fn registry_api_url_for(env: Environment) -> &'static str {
+    pub fn node_index_url_for(env: Environment) -> &'static str {
         match env {
-            Environment::Dev => gen::DEV_REGISTRY_API,
+            Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.node_index),
+            Environment::Prod => gen::PROD_NODE_INDEX,
+        }
+    }
+
+    #[must_use]
+    pub fn node_release_keys_for(env: Environment) -> &'static [&'static str] {
+        match env {
+            Environment::Dev => super::dev_endpoints::get().map_or(&[], |d| d.node_release_keys),
+            Environment::Prod => gen::PROD_NODE_RELEASE_KEYS,
+        }
+    }
+
+    #[must_use]
+    pub fn registry_api_url_for(env: Environment) -> &'static str {
+        match env {
+            Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.registry_api),
             Environment::Prod => gen::PROD_REGISTRY_API,
         }
     }
 
     #[must_use]
-    pub const fn registry_list_key_for(env: Environment) -> &'static str {
+    pub fn registry_list_key_for(env: Environment) -> &'static str {
         match env {
-            Environment::Dev => gen::DEV_REGISTRY_LIST_KEY,
+            Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.registry_list_key),
             Environment::Prod => gen::PROD_REGISTRY_LIST_KEY,
         }
     }
@@ -197,20 +205,33 @@ pub mod endpoints {
         *HOME_ENV.get_or_init(|| env) == env
     }
 
+    fn matches_base(configured: &str, url: &str) -> bool {
+        let base = configured.trim_end_matches('/');
+        !base.is_empty() && base == url
+    }
+
     #[must_use]
     pub(crate) fn environment_for_exemem_api_url(api_url: &str) -> Option<Environment> {
         let url = api_url.trim().trim_end_matches('/');
-        [Environment::Dev, Environment::Prod]
-            .into_iter()
-            .find(|e| exemem_api_url_for(*e).trim_end_matches('/') == url)
+        (!url.is_empty())
+            .then(|| {
+                [Environment::Dev, Environment::Prod]
+                    .into_iter()
+                    .find(|e| matches_base(exemem_api_url_for(*e), url))
+            })
+            .flatten()
     }
 
     #[must_use]
     pub fn environment_for_registry_api_url(api_url: &str) -> Option<Environment> {
         let url = api_url.trim().trim_end_matches('/');
-        [Environment::Dev, Environment::Prod]
-            .into_iter()
-            .find(|e| registry_api_url_for(*e).trim_end_matches('/') == url)
+        (!url.is_empty())
+            .then(|| {
+                [Environment::Dev, Environment::Prod]
+                    .into_iter()
+                    .find(|e| matches_base(registry_api_url_for(*e), url))
+            })
+            .flatten()
     }
 
     #[must_use]
@@ -218,6 +239,9 @@ pub mod endpoints {
         let url = index_url.trim().trim_end_matches('/');
         for env in [Environment::Dev, Environment::Prod] {
             let base = registry_index_url_for(env).trim_end_matches('/');
+            if base.is_empty() {
+                continue;
+            }
             let Some(prefix) = url
                 .strip_prefix(base)
                 .and_then(|s| s.strip_prefix("/private/"))
@@ -238,9 +262,12 @@ pub mod endpoints {
     #[must_use]
     pub fn environment_for_registry_index_url(index_url: &str) -> Option<Environment> {
         let url = index_url.trim().trim_end_matches('/');
+        if url.is_empty() {
+            return None;
+        }
         [Environment::Dev, Environment::Prod]
             .into_iter()
-            .find(|e| registry_index_url_for(*e).trim_end_matches('/') == url)
+            .find(|e| matches_base(registry_index_url_for(*e), url))
             .or_else(|| private_list_prefix_for(url).map(|(env, _)| env))
     }
 
@@ -322,9 +349,10 @@ pub mod endpoints {
         }
     }
 
-    pub const fn exemem_api_url_for(env: Environment) -> &'static str {
+    #[must_use]
+    pub fn exemem_api_url_for(env: Environment) -> &'static str {
         match env {
-            Environment::Dev => gen::DEV_EXEMEM_API,
+            Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.exemem_api),
             Environment::Prod => gen::PROD_EXEMEM_API,
         }
     }

@@ -27,6 +27,8 @@ jobs:
     with:
       run_deployed_relay: true
       exemem_relay_url: ${{ inputs.exemem_relay_url || '' }}
+    secrets:
+      LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
 
   notify:
     name: Notify on failure

@@ -205,10 +205,13 @@ def cloud_first_start(args, previous, work):
     old.node.version_marker = previous["version"]
     new = Device("new-owner", args, args.output, relay)
     third = Device("third-from-phrase", args, args.output, relay)
+    synthetic_dev_env = {"LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps({"exemem_api": "https://dev-proof.invalid"})}
+    for device in (old, new, third):
+        device.node.environment.update(synthetic_dev_env)
     try:
         phrase = old.init()
         old.run(["--data-dir", str(old.node.home), "backup", "connect", "--existing", "--env", "dev",
-                 "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY)
+                 "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY, env=synthetic_dev_env)
         old.start()
         media = work / "cloud-media"
         media.mkdir(mode=0o700)
@@ -236,7 +239,7 @@ def cloud_first_start(args, previous, work):
         print(f"C2. copied {copied['records_copied']} records to a new home with the same identity, "
               f"database {new.database[:12]}, no relay", flush=True)
         new.run(["--data-dir", str(new.node.home), "backup", "connect", "--existing", "--env", "dev",
-                 "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY)
+                 "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY, env=synthetic_dev_env)
         started = time.monotonic()
         new.point_at(relay.url)
         print(f"C3. the new build started on the new home with the relay and the same account "

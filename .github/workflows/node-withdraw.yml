@@ -61,6 +61,7 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ inputs.version }}
           REASON: ${{ inputs.reason }}
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ matrix.env == 'dev' && secrets.LASTDB_DEV_ENVIRONMENTS_JSON || '' }}
         run: >-
           python3 scripts/release/node_list.py withdraw --env "$ENV_NAME"
           --channel "$CHANNEL" --version "$VERSION" --reason "$REASON"

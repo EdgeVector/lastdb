@@ -43,7 +43,9 @@ LATE_LISTINGS, LATE_SECONDS = 8, 2.0
 
 def cli(device, *arguments):
     """Run `lastdb` against the running daemon of `device`. Returns the JSON it printed."""
-    env = {name: value for name, value in os.environ.items() if not name.startswith("LASTDB")}
+    keep_lastdb = ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE")
+    env = {name: value for name, value in os.environ.items()
+           if name in keep_lastdb or not name.startswith("LASTDB")}
     env.update(LASTDB_SOCKET_PATH=str(device.node.socket), LASTDB_HOME=str(device.node.home))
     result = subprocess.run([str(device.cli), *arguments], capture_output=True, text=True,
                             timeout=600, check=False, env=env)

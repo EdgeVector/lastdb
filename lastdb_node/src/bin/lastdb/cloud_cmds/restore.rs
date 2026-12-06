@@ -41,17 +41,25 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
     let json = args.json;
     let parent = destination.parent().ok_or("missing recovery parent")?;
     FreshHome::preflight_empty(&destination)?;
-    let relay_url = relay_override
-        .or_else(|| {
-            env_override.map(|env| exemem_api_url_for(env).trim_end_matches('/').to_owned())
-        })
-        .or_else(lastdb_node::log_sync::explicit_relay_url)
-        .or_else(|| home.and_then(lastdb_node::log_sync::relay_base_url))
-        .unwrap_or_else(|| {
-            exemem_api_url_for(Environment::Prod)
-                .trim_end_matches('/')
-                .to_owned()
-        });
+    let relay_url = if let Some(url) = relay_override {
+        url
+    } else if let Some(env) = env_override {
+        let url = exemem_api_url_for(env).trim_end_matches('/');
+        if url.is_empty() {
+            return Err(format!(
+                "Exemem API URL for {env} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+            ));
+        }
+        url.to_owned()
+    } else {
+        lastdb_node::log_sync::explicit_relay_url()
+            .or_else(|| home.and_then(lastdb_node::log_sync::relay_base_url))
+            .unwrap_or_else(|| {
+                exemem_api_url_for(Environment::Prod)
+                    .trim_end_matches('/')
+                    .to_owned()
+            })
+    };
     let plan = SignedRestorePlan {
         phrase: &phrase,
         relay_url: &relay_url,

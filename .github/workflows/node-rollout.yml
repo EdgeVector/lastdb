@@ -43,6 +43,7 @@ jobs:
         id: pending
         env:
           ENV_NAME: ${{ matrix.env }}
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ matrix.env == 'dev' && secrets.LASTDB_DEV_ENVIRONMENTS_JSON || '' }}
         run: |
           set -euo pipefail
           pending="$(python3 scripts/release/node_rollout_pending.py --env "$ENV_NAME")"
@@ -56,6 +57,7 @@ jobs:
         if: steps.pending.outputs.pending == 'true'
         env:
           ENV_NAME: ${{ matrix.env }}
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ matrix.env == 'dev' && secrets.LASTDB_DEV_ENVIRONMENTS_JSON || '' }}
         run: python3 scripts/release/node_list.py advance --env "$ENV_NAME"
 
   notify:

@@ -10,6 +10,7 @@ on:
       - .github/workflows/app-install-smoke.yml
       - lastdb_node/environments.json
       - lastdb_node/src/profile.rs
+      - lastdb_node/src/profile/**
       - lastdb_node/src/bin/lastdb/app_cmds.rs
       - lastdb_node/src/bin/lastdb/app_cmds/**
       - lastdb_node/src/bin/lastdb/app_registry_index/**

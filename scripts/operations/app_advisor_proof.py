@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end CLI proof for the in-process Schema Advisor.
 
-Builds nothing. Expects `lastdb` on PATH or `--bin`. Fetches the signed DEV
+Builds nothing. Expects `lastdb` on PATH or `--bin`. Fetches the signed PROD
 rank through the CLI, reviews/plans/recommends the bundled issue examples,
 scaffolds `lastdb app new`, and refuses an unverifiable rank channel.
 """
@@ -47,7 +47,7 @@ def main() -> int:
 
     summary: dict[str, object] = {"bin": str(bin_path)}
 
-    rank = run(bin_path, ["app", "rank", "--env", "dev", "--channel", "stable", "--json"])
+    rank = run(bin_path, ["app", "rank", "--env", "prod", "--channel", "stable", "--json"])
     rank_doc = json.loads(rank.stdout)
     if rank_doc.get("rank_version") != 1 or rank_doc.get("channel") != "stable":
         raise SystemExit(f"unexpected rank document: {rank_doc!r}")
@@ -58,7 +58,7 @@ def main() -> int:
 
     review = run(
         bin_path,
-        ["app", "review", str(issue), "--json", "--env", "dev", "--channel", "stable"],
+        ["app", "review", str(issue), "--json", "--env", "prod", "--channel", "stable"],
     )
     findings = json.loads(review.stdout)
     if not isinstance(findings, list) or not findings or not findings[0].get("findings"):
@@ -77,7 +77,7 @@ def main() -> int:
             "project_id",
             "issue_created_at",
             "--env",
-            "dev",
+            "prod",
         ],
     )
     plan_doc = json.loads(plan.stdout)
@@ -101,7 +101,7 @@ def main() -> int:
             "--queries",
             str(queries),
             "--env",
-            "dev",
+            "prod",
         ],
     )
     rec = json.loads(recommend.stdout)
@@ -111,7 +111,7 @@ def main() -> int:
 
     bad = run(
         bin_path,
-        ["app", "rank", "--env", "dev", "--channel", "not-a-channel"],
+        ["app", "rank", "--env", "prod", "--channel", "not-a-channel"],
         check=False,
     )
     if bad.returncode == 0:
@@ -130,13 +130,13 @@ def main() -> int:
 
 
 def check_next_rank(bin_path: Path, summary: dict[str, object]) -> None:
-    # Stable may be empty. Exercise the deployed row grammar on DEV next too.
-    next_rank = json.loads(run(bin_path, ["app", "rank", "--env", "dev", "--channel", "next", "--json"]).stdout)
+    # Exercise the deployed row grammar on PROD next too.
+    next_rank = json.loads(run(bin_path, ["app", "rank", "--env", "prod", "--channel", "next", "--json"]).stdout)
     if next_rank.get("rank_version") != 1 or next_rank.get("channel") != "next":
-        raise SystemExit("DEV next rank does not identify the requested interface")
+        raise SystemExit("PROD next rank does not identify the requested interface")
     rows = [*next_rank.get("apps", []), *next_rank.get("schemas", [])]
     if not rows:
-        raise SystemExit("DEV next has no signed rank rows for the native reader to consume")
+        raise SystemExit("PROD next has no signed rank rows for the native reader to consume")
     if any(type(row.get("links", {}).get("indexer")) is not int for row in rows):
         raise SystemExit("Native rank output omitted the indexer link counter")
     summary["next_rank_apps"] = len(next_rank.get("apps") or [])
@@ -182,7 +182,7 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
         note_path.write_text(json.dumps(note))
         note_plan = run(
             bin_path,
-            ["app", "plan", str(note_path), "--id", "note_id", "--env", "dev"],
+            ["app", "plan", str(note_path), "--id", "note_id", "--env", "prod"],
         )
         note_doc = json.loads(note_plan.stdout)
         declared_types = note_doc.get("declaration", {}).get("field_types") or {}

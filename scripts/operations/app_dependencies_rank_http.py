@@ -1,7 +1,8 @@
 """HTTP helpers for the app-dependencies rank ops proof.
 
-Reads DEV registry endpoints and the pinned list key from
-`lastdb_node/environments.json` so source lints stay clean.
+Reads DEV registry endpoints and the pinned list key from runtime config
+(`LASTDB_DEV_ENVIRONMENTS_JSON`, `LASTDB_DEV_ENVIRONMENTS_FILE`,
+`~/.config/lastdb/dev-environments.json`) or `lastdb_node/environments.json`.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import urllib.error
@@ -31,7 +33,52 @@ class DevHTTPError(RuntimeError):
         super().__init__(f"DEV HTTP {code}")
 
 
+def _unwrap_dev_profile(doc):
+    if isinstance(doc, dict) and "environments" in doc:
+        envs = doc.get("environments")
+        if not isinstance(envs, dict) or not isinstance(envs.get("dev"), dict):
+            raise RuntimeError("DEV endpoints config has no environments.dev object")
+        return envs["dev"]
+    if not isinstance(doc, dict):
+        raise RuntimeError("DEV endpoints config must be a JSON object")
+    return doc
+
+
+def _dev_config_path():
+    override = os.environ.get("LASTDB_DEV_ENVIRONMENTS_FILE")
+    if override is not None:
+        return Path(override).expanduser() if override.strip() else None
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg) if xdg else (Path.home() / ".config")
+    return base / "lastdb" / "dev-environments.json"
+
+
+def _dev_profile():
+    raw_env = os.environ.get("LASTDB_DEV_ENVIRONMENTS_JSON")
+    if raw_env is not None:
+        if not raw_env.strip():
+            raise RuntimeError("LASTDB_DEV_ENVIRONMENTS_JSON is empty")
+        try:
+            return _unwrap_dev_profile(json.loads(raw_env))
+        except ValueError as error:
+            raise RuntimeError("LASTDB_DEV_ENVIRONMENTS_JSON is not valid JSON") from error
+    path = _dev_config_path()
+    if path is not None and path.is_file():
+        try:
+            return _unwrap_dev_profile(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError) as error:
+            raise RuntimeError(f"failed to read DEV endpoints file {path}") from error
+    fallback = json.loads(PROFILE.read_text())["environments"].get("dev")
+    if isinstance(fallback, dict):
+        return fallback
+    raise RuntimeError(
+        "DEV endpoints are not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+    )
+
+
 def profile(env: str = "dev"):
+    if env == "dev":
+        return _dev_profile()
     return json.loads(PROFILE.read_text())["environments"][env]
 
 

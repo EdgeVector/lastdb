@@ -33,7 +33,7 @@ pub fn load_verified_cloud_credentials(
         return Ok(None);
     };
     let env = endpoints::environment_for_exemem_api_url(&creds.api_url)
-        .ok_or("saved cloud credentials do not match a compiled LastDB Cloud environment")?;
+        .ok_or("saved cloud credentials do not match a configured LastDB Cloud environment")?;
     let expected_account_id = load_home_account_id(home)?;
     if let Some(conn) = &creds.connection {
         if conn.environment != env.as_str() {
@@ -153,9 +153,14 @@ pub async fn register_native_device(
         signature: sig,
         device_id: device_id.to_owned(),
     };
+    let base = exemem_api_url_for(environment);
+    if base.is_empty() {
+        return Err(format!(
+            "Exemem API URL for {environment} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+        ));
+    }
     let url = https(&format!(
-        "{}{}",
-        exemem_api_url_for(environment),
+        "{base}{}",
         exemem_cloud_api::auth::CLI_REGISTER_PATH
     ))
     .map_err(|_| "Invalid LastDB Cloud API URL for register".to_owned())?;
