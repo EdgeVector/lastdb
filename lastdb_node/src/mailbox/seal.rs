@@ -6,6 +6,8 @@
 //! is the same AES-256-GCM envelope under the link key. Associated data is
 //! the canonical object header.
 
+use std::ops::Deref;
+
 use encrypted_mailbox::{
     associated_data, join_object, mailbox_seal_hkdf_info, require_x25519_key, split_object, Hex32,
     LinkKey, ObjectAddress, ObjectHeader, ObjectKind, MAILBOX_SEAL_HKDF_SALT,
@@ -38,13 +40,13 @@ pub fn seal_mailbox(
     }
     let shared_bytes = Zeroizing::new(shared.to_bytes());
     let key = mailbox_aes_key(
-        &shared_bytes,
+        shared_bytes.deref(),
         ephemeral_public.to_bytes(),
         recipient,
         header.address,
     )?;
     let envelope =
-        fold_db::crypto::envelope::encrypt_envelope_with_aad(key.as_ref(), &aad, plaintext)
+        fold_db::crypto::envelope::encrypt_envelope_with_aad(key.deref(), &aad, plaintext)
             .map_err(|_| MailboxError::Seal)?;
     let mut trailer = Vec::with_capacity(X25519_PUBLIC_KEY_BYTES + envelope.len());
     trailer.extend_from_slice(ephemeral_public.as_bytes());
@@ -66,10 +68,15 @@ pub fn open_mailbox(object: &[u8], recipient_secret: &[u8; 32]) -> Result<Vec<u8
     }
     let shared_bytes = Zeroizing::new(shared.to_bytes());
     let recipient = Hex32::from_bytes(PublicKey::from(&secret).to_bytes());
-    let key = mailbox_aes_key(&shared_bytes, ephemeral, recipient, sealed.header.address)?;
+    let key = mailbox_aes_key(
+        shared_bytes.deref(),
+        ephemeral,
+        recipient,
+        sealed.header.address,
+    )?;
     let aad = associated_data(&sealed.header).map_err(contract_err)?;
     let envelope = &sealed.ciphertext[X25519_PUBLIC_KEY_BYTES..];
-    fold_db::crypto::envelope::decrypt_envelope_with_aad(key.as_ref(), &aad, envelope)
+    fold_db::crypto::envelope::decrypt_envelope_with_aad(key.deref(), &aad, envelope)
         .map_err(|_| MailboxError::Seal)
 }
 
