@@ -1,6 +1,9 @@
 # Canonical contract definitions, generated snapshots, CI/lint gates, enforcement workflows, and SDK bindings.
 /.github/CODEOWNERS @shiba4life @iceh6
 /.github/workflows/ci-required.yml @shiba4life @iceh6
+/.github/workflows/app-contract.yml @shiba4life @iceh6
+/scripts/operations/app_contract_cases.py @shiba4life @iceh6
+/scripts/operations/app_contract_conformance.py @shiba4life @iceh6
 /.github/workflows/log-sync-proofs.yml @shiba4life @iceh6
 /.github/workflows/stable-release.yml @shiba4life @iceh6
 /.github/workflows/sdk-release.yml @shiba4life @iceh6

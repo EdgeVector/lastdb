@@ -9,6 +9,7 @@ on:
       - '.github/workflows/nightly-release.yml'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
+      - 'scripts/operations/app_contract_*.py'
       - 'scripts/release/gh_include.py'
       - 'scripts/release/entitlements.plist'
       - 'scripts/release/macos_sign.py'
@@ -202,6 +203,16 @@ jobs:
             --manifest "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.manifest.json" \
             --version "$NIGHTLY_VERSION" --source "$SOURCE_SHA" --output "$RUNNER_TEMP/nightly-evidence/probe"
           cp "$RUNNER_TEMP/nightly-evidence/probe/probe.json" "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.proof.json"
+      # Every behavior the app contract promises to an installed app, on the packaged bytes.
+      - name: The packaged programs keep the app contract
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/operations/app_contract_conformance.py \
+            --bundle "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.tar.gz" \
+            --manifest "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.manifest.json" \
+            --version "$NIGHTLY_VERSION" --source "$SOURCE_SHA" --output "$RUNNER_TEMP/nightly-evidence/app-contract"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         id: upload
         with:

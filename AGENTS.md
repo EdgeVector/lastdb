@@ -216,6 +216,49 @@ publisher keys stay in `lastdb_node/environments.json` (prod) and runtime DEV
 config (`LASTDB_DEV_ENVIRONMENTS_JSON` or
 `~/.config/lastdb/dev-environments.json`).
 
+### Scoped extension: app contract conformance (Tom, 2026-12-07)
+
+Tom decided on 2026-12-07: "I don't want to have these kind of like circular
+build dependencies. Essentially, LastDB should have certain contract that it
+abides by, and then it shouldn't care about the apps, and the apps should make
+sure that they're compatible with LastDB." He approved the design the same day
+(brain record `design-lastdb-app-contract-conformance`).
+
+The app contract is the only thing LastDB and an app share. It has two parts:
+
+- The shape of the app API: `contracts/snapshots/lastdb-app-api.openapi.json`,
+  gated by the `contracts` job.
+- The behaviors an installed app may rely on: `APP_BEHAVIORS` in
+  `contracts/lastdb_api/src/behaviors.rs`, copied into
+  `contracts/snapshots/lastdb-api-surface.json` as `app_behaviors`.
+
+This authorizes the conformance check: `.github/workflows/app-contract.yml`
+(job `app_contract` of `ci-required`, on every PR and main push with no path
+filter), `scripts/operations/app_contract_conformance.py` and
+`scripts/operations/app_contract_cases.py`. It runs every behavior on one real
+node with a sample app that those scripts define, after a start, a clean
+restart and a crash. The nightly release and the stable smoke test run the
+same script on the packaged bundle. The upgrade proof runs it on the build
+that refuses reads through an alternate key and requires it to fail there.
+
+Rules:
+
+- LastDB CI does not install, run or check out an app, and this repository
+  holds no list of apps. An app proves itself on a released LastDB in its own
+  repository.
+- Every behavior has exactly one case of the same id, and the check fails on
+  a behavior without a case and on a case without a behavior.
+- Within one app API version a behavior is only added or made sharper. A case
+  does not change what it expects. A change that breaks a behavior needs a new
+  `APP_API_VERSION`, and a behavior is removed only together with a higher
+  `MIN_SUPPORTED_APP_API_VERSION`.
+- When an app breaks on a build that passed this check, the fix on the LastDB
+  side is always the same two steps: add the missing behavior to
+  `APP_BEHAVIORS` (or make an existing one sharper), and add its case. Do not
+  add the app, or a copy of its code, to LastDB CI.
+- `lastdb upgrade` keeps its check of the installed apps and its rollback.
+  That is product behavior on the user's machine, not a build dependency.
+
 ### Scoped extension: Schema Advisor in the lastdb CLI (Tom, 2026-12-02)
 
 Tom decided Schema Advisor is built into the lastdb CLI rather than shipped as

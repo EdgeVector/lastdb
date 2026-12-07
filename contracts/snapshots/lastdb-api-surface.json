@@ -56,5 +56,52 @@
     "/api/schemas",
     "/api/system/auto-identity",
     "/api/version"
+  ],
+  "app_behaviors": [
+    {
+      "id": "write-read",
+      "since": 1,
+      "promise": "A write that is acknowledged is returned by a read of its primary key."
+    },
+    {
+      "id": "range",
+      "since": 1,
+      "promise": "A read under one hash returns its records in range order, within the given bounds."
+    },
+    {
+      "id": "alternate-key",
+      "since": 1,
+      "promise": "A read through a field marked as an alternate key returns exactly the records that carry that value."
+    },
+    {
+      "id": "batch",
+      "since": 1,
+      "promise": "One request with several reads or writes answers each one; a batch of writes is all or nothing."
+    },
+    {
+      "id": "keys-listing",
+      "since": 1,
+      "promise": "The paged listing of a schema's primary keys returns every key once."
+    },
+    {
+      "id": "grant",
+      "since": 1,
+      "promise": "An app reads and writes only the schemas of its grant; anything else is refused with the stated error."
+    },
+    {
+      "id": "declare",
+      "since": 1,
+      "promise": "Declaring a compatible schema again keeps existing records readable."
+    },
+    {
+      "id": "errors",
+      "since": 1,
+      "promise": "Each refusal has the documented status and error shape."
+    },
+    {
+      "id": "restart",
+      "since": 1,
+      "promise": "All of the above hold after a clean stop and start and after a crash."
+    }
   ]
 }

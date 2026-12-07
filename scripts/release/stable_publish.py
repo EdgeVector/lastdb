@@ -113,7 +113,7 @@ def smoke(folder, plan):
     test, not a timed window, gates the release)."""
     result = document(folder / "smoke.json")
     checks = ("bundle", "signature", "health", "keyed_read", "range_read", "update",
-              "clean_restart", "crash_recovery", "clean_stop")
+              "clean_restart", "crash_recovery", "app_contract", "clean_stop")
     if (not plan["publish"] or result.get("schema") != "lastdb.stable.smoke.v1"
             or result.get("source") != plan["source"] or result.get("version") != plan["version"]
             or result.get("run_url") != plan["run_url"] or result.get("target") != TARGET

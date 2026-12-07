@@ -7,6 +7,7 @@
 
 pub mod access;
 pub mod app_bind;
+pub mod behaviors;
 pub mod changes;
 pub mod databases_reply;
 pub mod databases_req;
@@ -30,6 +31,7 @@ pub use access::{
     ManifestSchemaSide,
 };
 pub use app_bind::{AppBindExtensionReply, AppBindExtensionRequest};
+pub use behaviors::{AppBehavior, APP_BEHAVIORS};
 pub use changes::{ChangeEntry, ChangesReply, ChangesRequest};
 pub use databases_reply::{
     DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesDeclareReply,
