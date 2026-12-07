@@ -8,7 +8,7 @@ description = "Presigned blob transfers with the object store: the one uploader 
 
 [dependencies]
 futures = { workspace = true }
-rand = "0.8"
+rand = "0.10"
 relay_protocol = { path = "../contracts/relay_protocol", features = ["presigned"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "stream"] }
 sha2 = { workspace = true }
