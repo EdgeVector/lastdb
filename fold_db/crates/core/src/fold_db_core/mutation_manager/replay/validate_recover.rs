@@ -115,7 +115,7 @@ impl MutationManager {
         stored.created_by = Some(author.clone());
         stored.updated_by = Some(author);
         stored
-            .encode()
+            .encode_uncapped()
             .is_ok_and(|bytes| bytes.len() <= MAX_REPLAY_RECORD_BYTES)
     }
 
