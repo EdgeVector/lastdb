@@ -30,6 +30,9 @@ on:
       candidate_workers:
         type: string
         default: "0"
+    outputs:
+      baseline_compiled:
+        value: ${{ jobs.build.outputs.baseline_compiled }}
 
 permissions:
   contents: read
@@ -47,6 +50,8 @@ jobs:
   measure:
     name: ${{ matrix.lane }}
     needs: build
+    # A broken baseline cannot compare; the candidate already built in the build job.
+    if: needs.build.outputs.baseline_compiled != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.lane == 'speed' && 350 || (matrix.lane == 'growth' || matrix.lane == 'capture') && 130 || 90 }}
     strategy:
@@ -329,7 +334,8 @@ jobs:
     # The same captured-write measurement on a Mac, where an acknowledgement waits for an ordered
     # write (F_BARRIERFSYNC). Advisory: it does not decide benchmark-complete.
     name: capture (macOS, advisory)
-    if: ${{ !inputs.resource_only }}
+    needs: build
+    if: ${{ !inputs.resource_only && needs.build.outputs.baseline_compiled != 'false' }}
     runs-on: macos-15
     continue-on-error: true
     timeout-minutes: 180
