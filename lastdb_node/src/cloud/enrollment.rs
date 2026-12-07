@@ -1,7 +1,7 @@
 //! Home identity key loading, recovery-phrase derivation, environment pinning, and device enrollment.
 use super::{load_saved_credentials, SavedConnection};
 use crate::cloud_backup_client::{build_shared_http_client, https, read_bounded_bytes};
-use crate::profile::endpoints::{self, exemem_api_url_for, Environment};
+use crate::profile::endpoints::{self, cloud_api_url_for, Environment};
 use crate::profile::user_hash_from_pubkey;
 use app_identity_crypto::SigningKey;
 use cloud_backup_protocol::AccountId;
@@ -32,7 +32,7 @@ pub fn load_verified_cloud_credentials(
     let Some(creds) = load_saved_credentials(home)? else {
         return Ok(None);
     };
-    let env = endpoints::environment_for_exemem_api_url(&creds.api_url)
+    let env = endpoints::environment_for_cloud_api_url(&creds.api_url)
         .ok_or("saved cloud credentials do not match a configured LastDB Cloud environment")?;
     let expected_account_id = load_home_account_id(home)?;
     if let Some(conn) = &creds.connection {
@@ -49,7 +49,7 @@ pub fn load_verified_cloud_credentials(
     }
     Ok(Some(VerifiedHomeCredentials {
         env,
-        api_url: exemem_api_url_for(env),
+        api_url: cloud_api_url_for(env),
         api_key: creds.api_key,
         connection: creds.connection,
         expected_account_id,
@@ -145,13 +145,13 @@ pub async fn register_native_device(
     let sig = fold_db::security::KeyUtils::signature_to_base64(
         &keypair.sign(format!("{pub_hex}:{ts}").as_bytes()),
     );
-    let body = exemem_cloud_api::auth::CliRegisterRequest {
+    let body = lastdb_cloud_api::auth::CliRegisterRequest {
         public_key: pub_hex,
         timestamp: ts,
         signature: sig,
         device_id: device_id.to_owned(),
     };
-    let base = exemem_api_url_for(environment);
+    let base = cloud_api_url_for(environment);
     if base.is_empty() {
         return Err(endpoints::dev_setting_not_configured(
             environment,
@@ -160,7 +160,7 @@ pub async fn register_native_device(
     }
     let url = https(&format!(
         "{base}{}",
-        exemem_cloud_api::auth::CLI_REGISTER_PATH
+        lastdb_cloud_api::auth::CLI_REGISTER_PATH
     ))
     .map_err(|_| "Invalid LastDB Cloud API URL for register".to_owned())?;
     let expected = user_hash_from_pubkey(&keypair.public_key_base64())
@@ -182,10 +182,10 @@ pub async fn register_native_device(
             resp.status().as_u16()
         ));
     }
-    let bytes = read_bounded_bytes(resp, exemem_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64)
+    let bytes = read_bounded_bytes(resp, lastdb_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64)
         .await
         .map_err(|_| "cannot read native registration response")?;
-    let parsed: exemem_cloud_api::auth::CliRegisterResponse =
+    let parsed: lastdb_cloud_api::auth::CliRegisterResponse =
         serde_json::from_slice(&bytes).map_err(|_| "Register response was not valid JSON")?;
     if !parsed.ok {
         return Err("Register request was rejected".into());

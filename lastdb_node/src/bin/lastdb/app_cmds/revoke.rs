@@ -7,7 +7,7 @@ use app_identity_crypto::{
     sign_revocation, AppRevocationTarget, AppRevocationTargetType, SignedAppRevocation,
     MAX_REVOCATION_REASON_LEN,
 };
-use exemem_cloud_api::registry::{RevokeAppResponse, REGISTRY_APP_REVOKE_PATH_TEMPLATE};
+use lastdb_cloud_api::registry::{RevokeAppResponse, REGISTRY_APP_REVOKE_PATH_TEMPLATE};
 use lastdb_node::cloud_backup_client::build_shared_http_client;
 use serde_json::json;
 use std::path::Path;

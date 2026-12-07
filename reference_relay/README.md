@@ -20,7 +20,7 @@ In-repo, single-process, local-filesystem relay harness implementing `relay_prot
 - Horizontal scaling or distributed coordination
 - Fleet garbage collection
 
-All hosted, multi-tenant, billing, and durable cloud-storage capabilities belong exclusively in the private `EdgeVector/exemem-infra` repository.
+All hosted, multi-tenant, billing, and durable cloud-storage capabilities belong exclusively in the private `EdgeVector/lastdb-infra` repository.
 
 ## Mechanical enforcement
 

@@ -92,7 +92,7 @@ fn client(host: &Host) -> Result<MailboxClient, HostError> {
 }
 
 async fn register(body: &Map<String, Value>, host: &Host) -> Result<Value, HostError> {
-    let request = exemem_cloud_api::mailbox::MailboxVoucherRequest {
+    let request = lastdb_cloud_api::mailbox::MailboxVoucherRequest {
         voucher_hash: text(body, "voucher_hash")?.into(),
         address: text(body, "address")?.into(),
         ends_at_ms: body

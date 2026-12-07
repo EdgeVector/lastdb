@@ -52,6 +52,10 @@ from personal_proof_steps import gamma_view  # noqa: E402
 from record_runs import require  # noqa: E402
 import upgrade_cross_format  # noqa: E402
 
+# The previous build reads the cloud API URL under its older key name, the build under test
+# under `cloud_api`. Send both until the previous build is one that reads `cloud_api`.
+SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid", "exemem_api": "https://dev-proof.invalid"}
+
 REPOSITORY = "EdgeVector/lastdb"
 TARGET = "aarch64-apple-darwin"
 ASSET = f"lastdb-{TARGET}.tar.gz"
@@ -225,7 +229,7 @@ def prove(relay, previous, devices, out, summary):
     state = {}
 
     # 1. The previous build makes, connects and writes the home.
-    synthetic_dev_env = {"LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps({"exemem_api": "https://dev-proof.invalid"})}
+    synthetic_dev_env = {"LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps(SYNTHETIC_DEV_ENDPOINTS)}
     phrase = old.init()
     old.run(["--data-dir", str(old.node.home), "backup", "connect", "--existing", "--env", "dev",
              "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY, env=synthetic_dev_env)
@@ -365,7 +369,7 @@ def main():
     first = Device("restored-from-previous-snapshot", args, args.output, relay)
     second = Device("restored-after-upgrade", args, args.output, relay)
     devices = (old, upgraded, first, second)
-    synthetic_dev_json = json.dumps({"exemem_api": "https://dev-proof.invalid"})
+    synthetic_dev_json = json.dumps(SYNTHETIC_DEV_ENDPOINTS)
     for device in devices:
         device.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = synthetic_dev_json
     summary, failure = [], None

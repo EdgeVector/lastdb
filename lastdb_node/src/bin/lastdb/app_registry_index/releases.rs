@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use exemem_cloud_api::registry::{SignedInterfaceListEnvelope, MAX_SIGNED_INDEX_OBJECT_BYTES};
+use lastdb_cloud_api::registry::{SignedInterfaceListEnvelope, MAX_SIGNED_INDEX_OBJECT_BYTES};
 
 use super::{fetch_url_capped, registry_http_client, validate_channel, IndexLocation, ABSENT};
 

@@ -31,6 +31,10 @@ import upgrade_proof  # noqa: E402
 import v1_records as v1  # noqa: E402
 from stable_place import expand_manifest_schema  # noqa: E402
 
+# The previous build reads the cloud API URL under its older key name, the build under test
+# under `cloud_api`. Send both until the previous build is one that reads `cloud_api`.
+SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid", "exemem_api": "https://dev-proof.invalid"}
+
 TAG = "nightly-20261201-b2d0bf971"
 SMALL, PER_SMALL, BIG = 106, 130, 6200
 WORDS = "alpha record note design decision papercut sync relay snapshot key schema owner device cloud".split()
@@ -103,10 +107,9 @@ def main():
     print(f"source build {previous['version']} at {previous['source_git_oid']}", flush=True)
     for name in ("source", "target"):
         (args.output / name).mkdir(parents=True)
-    env = {"EXEMEM_API_URL": "http://127.0.0.1:9"}
-    source = Node(previous["daemon"], previous["version"], args.output / "source", environment=env)
+    source = Node(previous["daemon"], previous["version"], args.output / "source")
     source.version_marker = previous["version"]
-    target = Node(Path(args.daemon), args.revision, args.output / "target", environment=env)
+    target = Node(Path(args.daemon), args.revision, args.output / "target")
     files = work / "files"
     files.mkdir(mode=0o700)
     media = work / "media"
@@ -205,7 +208,7 @@ def cloud_first_start(args, previous, work):
     old.node.version_marker = previous["version"]
     new = Device("new-owner", args, args.output, relay)
     third = Device("third-from-phrase", args, args.output, relay)
-    synthetic_dev_env = {"LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps({"exemem_api": "https://dev-proof.invalid"})}
+    synthetic_dev_env = {"LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps(SYNTHETIC_DEV_ENDPOINTS)}
     for device in (old, new, third):
         device.node.environment.update(synthetic_dev_env)
     try:

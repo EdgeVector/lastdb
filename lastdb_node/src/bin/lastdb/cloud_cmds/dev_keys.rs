@@ -39,7 +39,7 @@ fn issue_developer_key(
     delegate_key: Option<&str>,
     app_id: Option<&str>,
 ) -> Result<IssuedDeveloperKey, String> {
-    let payload = serde_json::to_value(exemem_cloud_api::auth::DeveloperKeyCreateRequest {
+    let payload = serde_json::to_value(lastdb_cloud_api::auth::DeveloperKeyCreateRequest {
         delegate_key: delegate_key.map(str::to_owned),
         app_id: app_id.map(str::to_owned),
     })
@@ -49,20 +49,20 @@ fn issue_developer_key(
         exchange_json(
             session,
             Method::POST,
-            exemem_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
+            lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
             Some(&payload),
         ),
     )?;
     if status == 403
         && body.get("code").and_then(Value::as_str)
-            == Some(exemem_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
+            == Some(lastdb_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
     {
         return Err(
             "active paid cloud subscription required for developer API keys — run 'lastdb cloud payment checkout' first".into(),
         );
     }
     ensure_ok(status, &body, "developer key create")?;
-    let parsed: exemem_cloud_api::auth::DeveloperKeyCreateResponse =
+    let parsed: lastdb_cloud_api::auth::DeveloperKeyCreateResponse =
         serde_json::from_value(body)
             .map_err(|_| "developer key create response had unexpected shape")?;
     let raw_key = Zeroizing::new(clean_str(&parsed.key, "key", "developer key create")?);
@@ -118,7 +118,7 @@ pub(crate) fn issue_bound_developer_key(
 
 pub(crate) fn list_developer_keys_for_home(
     home: &Path,
-) -> Result<(Environment, Vec<exemem_cloud_api::auth::DeveloperKeyRow>), String> {
+) -> Result<(Environment, Vec<lastdb_cloud_api::auth::DeveloperKeyRow>), String> {
     let session = load_cloud_session(home)?;
     let keys = fetch_developer_key_rows(&session)?;
     Ok((session.env, keys))
@@ -215,18 +215,18 @@ fn dev_key_create(
 
 fn fetch_developer_key_rows(
     session: &CloudSession,
-) -> Result<Vec<exemem_cloud_api::auth::DeveloperKeyRow>, String> {
+) -> Result<Vec<lastdb_cloud_api::auth::DeveloperKeyRow>, String> {
     let (status, body) = crate::block_on(
         "developer key list",
         exchange_json(
             session,
             Method::GET,
-            exemem_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
+            lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
             None,
         ),
     )?;
     ensure_ok(status, &body, "developer key list")?;
-    let parsed: exemem_cloud_api::auth::DeveloperKeyListResponse = serde_json::from_value(body)
+    let parsed: lastdb_cloud_api::auth::DeveloperKeyListResponse = serde_json::from_value(body)
         .map_err(|_| "developer key list response had unexpected shape")?;
     let mut keys = Vec::with_capacity(parsed.keys.len());
     for row in parsed.keys {
@@ -244,7 +244,7 @@ fn fetch_developer_key_rows(
             .as_deref()
             .map(|a| clean_str(a, "app_id", "developer key list"))
             .transpose()?;
-        keys.push(exemem_cloud_api::auth::DeveloperKeyRow {
+        keys.push(lastdb_cloud_api::auth::DeveloperKeyRow {
             prefix,
             created_at: row.created_at,
             last_used_at: row.last_used_at,
@@ -331,7 +331,7 @@ fn dev_key_revoke(
 }
 
 fn revoke_developer_key(session: &CloudSession, prefix: &str) -> Result<(), String> {
-    let payload = serde_json::to_value(exemem_cloud_api::auth::DeveloperKeyRevokeRequest {
+    let payload = serde_json::to_value(lastdb_cloud_api::auth::DeveloperKeyRevokeRequest {
         prefix: prefix.to_owned(),
     })
     .map_err(|_| "cannot encode revoke request")?;
@@ -340,7 +340,7 @@ fn revoke_developer_key(session: &CloudSession, prefix: &str) -> Result<(), Stri
         exchange_json(
             session,
             Method::DELETE,
-            exemem_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
+            lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
             Some(&payload),
         ),
     )?;

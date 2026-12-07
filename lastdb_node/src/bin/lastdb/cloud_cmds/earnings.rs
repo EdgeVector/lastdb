@@ -18,12 +18,12 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
         exchange_json(
             &session,
             Method::GET,
-            exemem_cloud_api::auth::DEVELOPER_EARNINGS_PATH,
+            lastdb_cloud_api::auth::DEVELOPER_EARNINGS_PATH,
             None,
         ),
     )?;
     ensure_ok(status, &body, "developer earnings")?;
-    let parsed: exemem_cloud_api::auth::DeveloperEarningsResponse = serde_json::from_value(body)
+    let parsed: lastdb_cloud_api::auth::DeveloperEarningsResponse = serde_json::from_value(body)
         .map_err(|_| "developer earnings response had unexpected shape")?;
     if json {
         print_pretty_json(&json!({
@@ -84,19 +84,19 @@ pub(crate) fn developer_bill_credit(
 ) -> Result<(), String> {
     let session = load_cloud_session(home)?;
     let payload =
-        serde_json::to_value(exemem_cloud_api::auth::DeveloperBillCreditRequest { amount_cents })
+        serde_json::to_value(lastdb_cloud_api::auth::DeveloperBillCreditRequest { amount_cents })
             .map_err(|_| "cannot encode billing credit request")?;
     let (status, body) = crate::block_on(
         "developer bill credit",
         exchange_json(
             &session,
             Method::POST,
-            exemem_cloud_api::auth::DEVELOPER_EARNINGS_CREDIT_PATH,
+            lastdb_cloud_api::auth::DEVELOPER_EARNINGS_CREDIT_PATH,
             Some(&payload),
         ),
     )?;
     ensure_ok(status, &body, "developer bill credit")?;
-    let parsed: exemem_cloud_api::auth::DeveloperBillCreditResponse = serde_json::from_value(body)
+    let parsed: lastdb_cloud_api::auth::DeveloperBillCreditResponse = serde_json::from_value(body)
         .map_err(|_| "developer bill credit response had unexpected shape")?;
     let credit_id = clean_str(&parsed.credit_id, "credit_id", "developer bill credit")?;
     if json {

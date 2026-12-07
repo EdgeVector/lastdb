@@ -68,7 +68,7 @@ pub(crate) const SIGNATURE_LEN: usize = ed25519_dalek::SIGNATURE_LENGTH;
 pub const LIST_CHANNELS: [&str; 2] = ["stable", "next"];
 
 /// The largest list (or list signature) a reader accepts, in bytes.
-pub const MAX_LIST_BYTES: usize = exemem_cloud_api::registry::MAX_INDEX_OBJECT_BYTES;
+pub const MAX_LIST_BYTES: usize = lastdb_cloud_api::registry::MAX_INDEX_OBJECT_BYTES;
 
 /// Failure parsing a base64-encoded Ed25519 public key into a [`VerifyingKey`].
 #[derive(Debug, Error, PartialEq, Eq)]

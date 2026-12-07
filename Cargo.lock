@@ -133,8 +133,8 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
- "exemem_cloud_api",
  "json-canon",
+ "lastdb_cloud_api",
  "node-semver",
  "serde_json",
  "sha2",
@@ -692,15 +692,6 @@ checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "exemem_cloud_api"
-version = "0.1.0"
-dependencies = [
- "schemars",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1384,6 +1375,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lastdb_cloud_api"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lastdb_model"
 version = "0.1.0"
 dependencies = [
@@ -1409,11 +1409,11 @@ dependencies = [
  "cloud_backup_protocol",
  "disk_format",
  "encrypted_mailbox",
- "exemem_cloud_api",
  "fold_db",
  "futures",
  "hkdf",
  "lastdb_api",
+ "lastdb_cloud_api",
  "libc",
  "mutation_log",
  "observability",
@@ -2256,7 +2256,7 @@ name = "schema_service_core"
 version = "0.1.0"
 dependencies = [
  "app_identity_crypto",
- "exemem_cloud_api",
+ "lastdb_cloud_api",
  "schema_types",
  "serde",
  "serde_json",

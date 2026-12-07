@@ -9,8 +9,8 @@
 //! - [`registry`]: App registry publish/inspect/withdraw/health and signed list/rank documents.
 //! - [`node_release`]: Signed node release list (`v1/node/{channel}/{target}.json`).
 //!
-//! The `exemem-cloud-openapi` binary (feature `schema`) emits
-//! `contracts/snapshots/exemem-cloud.openapi.json`.
+//! The `lastdb-cloud-openapi` binary (feature `schema`) emits
+//! `contracts/snapshots/lastdb-cloud.openapi.json`.
 
 pub mod auth;
 pub mod mailbox;

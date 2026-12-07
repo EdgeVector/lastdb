@@ -86,9 +86,8 @@ pub(super) fn publisher_signing_key(
 }
 
 /// Environment variables that carry a developer API key, in the order they
-/// are read. `LASTDB_CLOUD_API_KEY` is the documented name. `EXEMEM_DEV_API_KEY`
-/// is the older name and stays accepted so existing publishers keep working.
-const API_KEY_ENV_VARS: [&str; 2] = ["LASTDB_CLOUD_API_KEY", "EXEMEM_DEV_API_KEY"];
+/// are read.
+const API_KEY_ENV_VARS: [&str; 1] = ["LASTDB_CLOUD_API_KEY"];
 
 /// The first non-empty developer API key in the environment, with the name of
 /// the variable that held it.
@@ -232,13 +231,13 @@ pub(super) async fn post_publish(
     key_source: &str,
     payload: &Value,
 ) -> Result<Value, String> {
-    let req: exemem_cloud_api::registry::PublishAppRequest =
+    let req: lastdb_cloud_api::registry::PublishAppRequest =
         serde_json::from_value(payload.clone())
             .map_err(|e| format!("publish payload does not match contract: {e}"))?;
     let endpoint = reqwest::Url::parse(&format!(
         "{}{}",
         url.trim_end_matches('/'),
-        exemem_cloud_api::registry::REGISTRY_APPS_PATH
+        lastdb_cloud_api::registry::REGISTRY_APPS_PATH
     ))
     .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
@@ -261,7 +260,7 @@ pub(super) async fn post_publish(
         Some((url, api_key, payload)),
     )
     .await?;
-    let _: exemem_cloud_api::registry::PublishAppResponse = serde_json::from_value(body.clone())
+    let _: lastdb_cloud_api::registry::PublishAppResponse = serde_json::from_value(body.clone())
         .map_err(|e| format!("registry publish response did not match contract: {e}"))?;
     Ok(body)
 }
@@ -271,14 +270,14 @@ pub(super) async fn get_owned_app(
     api_key: &str,
     key_source: &str,
     app_id: &str,
-) -> Result<exemem_cloud_api::registry::OwnerAppResponse, String> {
+) -> Result<lastdb_cloud_api::registry::OwnerAppResponse, String> {
     if !crate::app_registry_index::valid_app_id(app_id) {
         return Err("invalid app_id".into());
     }
     let endpoint = reqwest::Url::parse(&format!(
         "{}{}/{app_id}",
         url.trim_end_matches('/'),
-        exemem_cloud_api::registry::REGISTRY_APPS_PATH
+        lastdb_cloud_api::registry::REGISTRY_APPS_PATH
     ))
     .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
@@ -311,7 +310,7 @@ pub(super) async fn read_registry_json(
     let status = resp.status();
     let bytes = lastdb_node::cloud_backup_client::read_bounded_bytes(
         resp,
-        exemem_cloud_api::registry::MAX_REGISTRY_JSON_BYTES as u64,
+        lastdb_cloud_api::registry::MAX_REGISTRY_JSON_BYTES as u64,
     )
     .await
     .map_err(|e| format!("failed to read registry response: {e}"))?;
@@ -329,7 +328,7 @@ pub(super) async fn read_registry_json(
 
 fn stale_publisher_key_response(code: u16, bytes: &[u8]) -> bool {
     code == 409
-        && serde_json::from_slice::<exemem_cloud_api::auth::CloudApiError>(bytes)
+        && serde_json::from_slice::<lastdb_cloud_api::auth::CloudApiError>(bytes)
             .ok()
             .is_some_and(|body| {
                 body.error.as_deref() == Some("Use the current publisher key")
@@ -362,11 +361,11 @@ fn valid_publisher_key(key: &str) -> bool {
 }
 
 fn format_registry_error(action: &str, code: u16, bytes: &[u8], key_source: &str) -> String {
-    let parsed = serde_json::from_slice::<exemem_cloud_api::auth::CloudApiError>(bytes).ok();
+    let parsed = serde_json::from_slice::<lastdb_cloud_api::auth::CloudApiError>(bytes).ok();
     let is_payment = lastdb_node::cloud::is_payment_subscription_error(code, bytes)
         || (code == 403
             && parsed.as_ref().is_some_and(|v| {
-                v.code.as_deref() == Some(exemem_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
+                v.code.as_deref() == Some(lastdb_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
                     || v.field.as_deref() == Some("payment.subscription")
             }));
     if is_payment {

@@ -158,7 +158,7 @@ fn register_voucher(
     issued: &IssuedInvite,
     now: u64,
 ) -> Result<(), String> {
-    let request = exemem_cloud_api::mailbox::MailboxVoucherRequest {
+    let request = lastdb_cloud_api::mailbox::MailboxVoucherRequest {
         voucher_hash: issued.voucher_hash_hex.clone(),
         address: issued.request.hex(),
         ends_at_ms: issued.ends_at_ms,

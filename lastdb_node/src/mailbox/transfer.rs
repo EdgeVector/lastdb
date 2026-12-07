@@ -1,7 +1,7 @@
 //! Paid upload, voucher registration, invite upload, and public GET.
 
 use encrypted_mailbox::{split_object, ObjectAddress, ObjectKind};
-use exemem_cloud_api::mailbox::{
+use lastdb_cloud_api::mailbox::{
     check_invite_upload, check_upload, check_voucher, upload_cap, MailboxInviteUploadRequest,
     MailboxUploadKind, MailboxUploadRequest, MailboxUploadResponse, MailboxVoucherRequest,
     MailboxVoucherResponse, MAILBOX_INVITE_UPLOAD_PATH, MAILBOX_UPLOAD_PATH, MAILBOX_VOUCHER_PATH,
@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::cloud_backup_client::build_shared_http_client;
-use crate::profile::endpoints::{exemem_api_url_for, Environment};
+use crate::profile::endpoints::{cloud_api_url_for, Environment};
 
 use super::http::{classify_api, field_error, get_object, https_url, post_json, put_object};
 use super::{contract_err, public_read_url, MailboxError};
@@ -314,7 +314,7 @@ async fn read_public(
 }
 
 fn api_endpoint(env: Environment, path: &str) -> Result<reqwest::Url, MailboxError> {
-    let base = exemem_api_url_for(env).trim_end_matches('/');
+    let base = cloud_api_url_for(env).trim_end_matches('/');
     if base.is_empty() {
         return Err(super::empty_endpoint(env, "api_url"));
     }

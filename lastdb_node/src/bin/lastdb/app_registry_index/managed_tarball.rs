@@ -20,7 +20,7 @@ pub(super) const TARBALL_MANIFEST_FILE: &str = ".lastdb-tarball-manifest.json";
 /// Marker that `.git` is the LastDB detached-HEAD stub, not a cloned repository.
 const TARBALL_HEAD_STUB: &str = "lastdb-tarball-head";
 const MAX_TAR_STREAM_BYTES: usize =
-    exemem_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES + 4 * 1024 * 1024;
+    lastdb_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES + 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct TarballManifest {

@@ -88,7 +88,7 @@ See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting) for details.
 ├── app_identity_crypto/        # Ed25519 + JCS + signed registry-list helpers
 ├── cloud_backup_protocol/      # canonical native cloud backup wire contract
 ├── contracts/                  # canonical wire & on-disk contracts + OpenAPI/manifest snapshots
-│   └── {disk_format,encrypted_mailbox,exemem_cloud_api,lastdb_api,mutation_log,relay_protocol,snapshots}
+│   └── {disk_format,encrypted_mailbox,lastdb_cloud_api,lastdb_api,mutation_log,relay_protocol,snapshots}
 ├── docs/                       # app API contract, home format, developer guide, and designs
 ├── examples/                   # schema-advisor example inputs
 ├── fold_db/                    # core LastDB engine, pure model, and observability
@@ -236,8 +236,7 @@ the LastDB Cloud service:
 
 Two options replace those defaults, in either environment. `--key-file <path>`
 (or `--key-file -` for standard input) signs with the key in that file. A
-developer API key in `--api-key`, in `LASTDB_CLOUD_API_KEY` (the older name
-`EXEMEM_DEV_API_KEY` still works) or saved with
+developer API key in `--api-key`, in `LASTDB_CLOUD_API_KEY` or saved with
 `lastdb cloud developer-key create --save` is sent in place of a temporary one.
 
 To publish directly from CI without placing your node's `identity.key` or

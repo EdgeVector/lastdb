@@ -230,7 +230,7 @@ async fn fetch_url(client: &reqwest::Client, url: &str, shown: &str) -> Result<V
         client,
         url,
         shown,
-        exemem_cloud_api::registry::MAX_INDEX_OBJECT_BYTES as u64,
+        lastdb_cloud_api::registry::MAX_INDEX_OBJECT_BYTES as u64,
     )
     .await
 }

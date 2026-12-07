@@ -7,7 +7,7 @@
       "registry_list_key": "3xySKyIR6nD2GjBXq15Jp6UtkasK2+OAhCUEvBd60sw=",
       "node_index": "https://lastdb-app-registry-prod-152335099025.s3.us-east-1.amazonaws.com/v1/node",
       "node_release_keys": ["A6jEd/3SMNHhHSFFhDmSR9l9b1sKag9/Xqf7VMbacQE="],
-      "exemem_api": "https://jdsx4ixk2i.execute-api.us-east-1.amazonaws.com",
+      "cloud_api": "https://jdsx4ixk2i.execute-api.us-east-1.amazonaws.com",
       "mailbox_origin": "https://mailbox.lastdb.com"
     }
   }

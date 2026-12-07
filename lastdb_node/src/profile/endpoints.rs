@@ -63,13 +63,13 @@ fn matches_base(configured: &str, url: &str) -> bool {
 }
 
 #[must_use]
-pub(crate) fn environment_for_exemem_api_url(api_url: &str) -> Option<Environment> {
+pub(crate) fn environment_for_cloud_api_url(api_url: &str) -> Option<Environment> {
     let url = api_url.trim().trim_end_matches('/');
     (!url.is_empty())
         .then(|| {
             [Environment::Prod, Environment::Dev]
                 .into_iter()
-                .find(|e| matches_base(exemem_api_url_for(*e), url))
+                .find(|e| matches_base(cloud_api_url_for(*e), url))
         })
         .flatten()
 }
@@ -128,9 +128,9 @@ impl Environment {
     pub fn explicit_from_env() -> Option<Self> {
         *EXPLICIT_ENV.get_or_init(|| {
             let non_empty = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-            let Some(raw) = non_empty("LASTDB_ENV").or_else(|| non_empty("EXEMEM_ENV")) else {
+            let Some(raw) = non_empty("LASTDB_ENV").or_else(|| non_empty("LASTDB_CLOUD_ENV")) else {
                 tracing::info!(
-                    "LASTDB_ENV/EXEMEM_ENV not set; using pinned home env or build default ({})",
+                    "LASTDB_ENV/LASTDB_CLOUD_ENV not set; using pinned home env or build default ({})",
                     Self::build_default()
                 );
                 return None;
@@ -139,7 +139,7 @@ impl Environment {
                 Some(env)
             } else {
                 tracing::error!(
-                    "LASTDB_ENV/EXEMEM_ENV has an unrecognized value; ignoring override"
+                    "LASTDB_ENV/LASTDB_CLOUD_ENV has an unrecognized value; ignoring override"
                 );
                 None
             }
@@ -147,7 +147,7 @@ impl Environment {
     }
 
     /// Release-list environment for `lastdb upgrade` and `lastdb service`. Reads only
-    /// `LASTDB_ENV` (never generic `ENVIRONMENT`, `EXEMEM_ENV`, or the home cloud env)
+    /// `LASTDB_ENV` (never generic `ENVIRONMENT`, `LASTDB_CLOUD_ENV`, or the home cloud env)
     /// and fails closed on any unrecognized value instead of falling back to `dev`.
     pub fn for_upgrade() -> Result<Self, String> {
         let Some(raw) = std::env::var("LASTDB_ENV")
@@ -202,10 +202,10 @@ impl std::fmt::Display for Environment {
 }
 
 #[must_use]
-pub fn exemem_api_url_for(env: Environment) -> &'static str {
+pub fn cloud_api_url_for(env: Environment) -> &'static str {
     match env {
-        Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.exemem_api),
-        Environment::Prod => gen::PROD_EXEMEM_API,
+        Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.cloud_api),
+        Environment::Prod => gen::PROD_CLOUD_API,
     }
 }
 

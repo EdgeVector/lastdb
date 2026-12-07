@@ -3,7 +3,7 @@
 //!
 //! The node's relay client, the reference relay and the LastDB Cloud relay (through its `fold/`
 //! submodule) all send and parse only these types, so a route or field that is not here cannot be
-//! sent or answered. `contracts/snapshots/exemem-relay.openapi.json` is generated from them
+//! sent or answered. `contracts/snapshots/lastdb-cloud-relay.openapi.json` is generated from them
 //! (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`), and CI refuses a
 //! committed file that differs and any breaking change under `/relay/v1/`. The behavior behind the
 //! shapes (what a relay stores, trims, drops and charges) is in `docs/designs/relay-protocol.md`.

@@ -272,7 +272,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     (args.output / "node").mkdir(parents=True)
-    node = Node(Path(args.daemon), args.revision, args.output / "node", environment={"EXEMEM_API_URL": "http://127.0.0.1:9"})
+    node = Node(Path(args.daemon), args.revision, args.output / "node")
     cli = Path(args.cli)
     try:
         node.start()

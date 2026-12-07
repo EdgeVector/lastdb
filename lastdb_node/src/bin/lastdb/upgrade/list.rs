@@ -2,13 +2,13 @@
 //! list when any rule fails. The signature is checked on the exact downloaded bytes
 //! before they are parsed.
 
-pub(super) use exemem_cloud_api::node_release::{NodeList, Release};
+pub(super) use lastdb_cloud_api::node_release::{NodeList, Release};
 
 const ARCHIVE_PREFIXES: [&str; 2] = [
     "https://github.com/EdgeVector/lastdb/releases/download/",
     "https://github.com/EdgeVector/homebrew-lastdb/releases/download/",
 ];
-const TARGETS: [&str; 3] = exemem_cloud_api::node_release::NODE_TARGETS;
+const TARGETS: [&str; 3] = lastdb_cloud_api::node_release::NODE_TARGETS;
 
 /// The target of this machine, as the list paths name it.
 pub(super) fn host_target() -> Result<&'static str, String> {
@@ -83,8 +83,8 @@ fn validate_list_inner(
     env_name: &str,
     check_expiry: bool,
 ) -> Result<(), String> {
-    if list.list_version != exemem_cloud_api::node_release::NODE_LIST_VERSION
-        || list.kind != exemem_cloud_api::node_release::NODE_LIST_KIND
+    if list.list_version != lastdb_cloud_api::node_release::NODE_LIST_VERSION
+        || list.kind != lastdb_cloud_api::node_release::NODE_LIST_KIND
     {
         return Err("the list is not a LastDB node list version 1".into());
     }

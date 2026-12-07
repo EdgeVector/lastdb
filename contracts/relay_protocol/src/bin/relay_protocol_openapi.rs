@@ -1,5 +1,5 @@
 //! Print the relay protocol's OpenAPI document, which
-//! `contracts/snapshots/exemem-relay.openapi.json` holds. CI runs this and refuses a committed
+//! `contracts/snapshots/lastdb-cloud-relay.openapi.json` holds. CI runs this and refuses a committed
 //! file that differs.
 
 fn main() {

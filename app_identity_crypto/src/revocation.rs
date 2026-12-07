@@ -7,7 +7,7 @@ use crate::{
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-pub use exemem_cloud_api::registry::{
+pub use lastdb_cloud_api::registry::{
     AppRevocationStatement, AppRevocationTarget, AppRevocationTargetType, SignedAppRevocation,
     APP_REVOCATION_KIND,
 };

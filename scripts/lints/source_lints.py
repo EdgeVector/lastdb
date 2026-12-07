@@ -365,7 +365,7 @@ def _check_reference_relay_ceiling(repo: Path) -> bool:
     if hits or dep_errs:
         print(
             "reference_relay is capped to single-process local dev/CI proofs; "
-            "cloud, storage, and multi-tenant backends belong in private EdgeVector/exemem-infra.",
+            "cloud, storage, and multi-tenant backends belong in private EdgeVector/lastdb-infra.",
             file=sys.stderr,
         )
         return False

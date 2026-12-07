@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use encrypted_mailbox::ObjectAddress;
-use exemem_cloud_api::mailbox::{MailboxUploadResponse, PRESIGN_TTL_SECONDS};
+use lastdb_cloud_api::mailbox::{MailboxUploadResponse, PRESIGN_TTL_SECONDS};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize as _, Zeroizing};
 

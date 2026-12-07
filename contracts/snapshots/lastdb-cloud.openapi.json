@@ -1995,7 +1995,7 @@
     }
   },
   "info": {
-    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration.",
+    "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration.",
     "title": "LastDB Cloud API (non-relay)",
     "version": "1"
   },
@@ -2427,13 +2427,13 @@
             "url": "https://{mailbox_host}",
             "variables": {
               "mailbox_host": {
-                "default": "mailbox.exemem.example"
+                "default": "mailbox.lastdb-cloud.example"
               }
             }
           }
         ],
         "summary": "Public GET of one deliver object",
-        "x-exemem-status": "contract-only"
+        "x-lastdb-cloud-status": "contract-only"
       }
     },
     "/m/{address}": {
@@ -2473,13 +2473,13 @@
             "url": "https://{mailbox_host}",
             "variables": {
               "mailbox_host": {
-                "default": "mailbox.exemem.example"
+                "default": "mailbox.lastdb-cloud.example"
               }
             }
           }
         ],
         "summary": "Public GET of one mailbox object",
-        "x-exemem-status": "contract-only"
+        "x-lastdb-cloud-status": "contract-only"
       }
     },
     "/mailbox/v1/invite-upload": {
@@ -2558,7 +2558,7 @@
           }
         },
         "summary": "Presign one invite request upload",
-        "x-exemem-status": "contract-only"
+        "x-lastdb-cloud-status": "contract-only"
       }
     },
     "/mailbox/v1/upload": {
@@ -2652,7 +2652,7 @@
           }
         ],
         "summary": "Presign one mailbox or deliver upload",
-        "x-exemem-status": "contract-only"
+        "x-lastdb-cloud-status": "contract-only"
       }
     },
     "/mailbox/v1/voucher": {
@@ -2726,7 +2726,7 @@
           }
         ],
         "summary": "Register one invite upload voucher",
-        "x-exemem-status": "contract-only"
+        "x-lastdb-cloud-status": "contract-only"
       }
     },
     "/v1/apps": {
@@ -3833,11 +3833,11 @@
   },
   "servers": [
     {
-      "description": "LastDB Cloud account, payments, and developer API-key origin (environments.json: exemem_api)",
-      "url": "https://{exemem_api_host}",
+      "description": "LastDB Cloud account, payments, and developer API-key origin (environments.json: cloud_api)",
+      "url": "https://{cloud_api_host}",
       "variables": {
-        "exemem_api_host": {
-          "default": "api.exemem.example"
+        "cloud_api_host": {
+          "default": "api.lastdb-cloud.example"
         }
       }
     },
@@ -3846,7 +3846,7 @@
       "url": "https://{registry_api_host}",
       "variables": {
         "registry_api_host": {
-          "default": "registry-api.exemem.example"
+          "default": "registry-api.lastdb-cloud.example"
         }
       }
     },
@@ -3855,7 +3855,7 @@
       "url": "https://{index_host}",
       "variables": {
         "index_host": {
-          "default": "index.exemem.example"
+          "default": "index.lastdb-cloud.example"
         }
       }
     }

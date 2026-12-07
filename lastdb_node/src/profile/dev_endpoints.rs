@@ -26,7 +26,7 @@ const REASON_NOT_OBJECT: &str = "not_an_object";
 const REASON_FIELD_TYPES: &str = "invalid_field_types";
 
 pub(super) struct DevEndpoints {
-    pub(super) exemem_api: &'static str,
+    pub(super) cloud_api: &'static str,
     pub(super) registry_index: &'static str,
     pub(super) registry_api: &'static str,
     pub(super) registry_list_key: &'static str,
@@ -38,7 +38,7 @@ pub(super) struct DevEndpoints {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct RawDevEndpoints {
-    exemem_api: Option<String>,
+    cloud_api: Option<String>,
     registry_index: Option<String>,
     registry_api: Option<String>,
     registry_list_key: Option<String>,
@@ -218,7 +218,7 @@ fn matches_prod_url(candidate: &str) -> bool {
     }
     let lower = norm.to_ascii_lowercase();
     for prod in [
-        gen::PROD_EXEMEM_API,
+        gen::PROD_CLOUD_API,
         gen::PROD_REGISTRY_INDEX,
         gen::PROD_REGISTRY_API,
         gen::PROD_NODE_INDEX,
@@ -287,7 +287,7 @@ fn validate_dev_url(field: &str, value: Option<&str>) -> Result<(), String> {
 
 fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> Result<(), String> {
     for (field, url) in [
-        ("exemem_api", parsed.exemem_api.as_deref()),
+        ("cloud_api", parsed.cloud_api.as_deref()),
         ("registry_index", parsed.registry_index.as_deref()),
         ("registry_api", parsed.registry_api.as_deref()),
         ("node_index", parsed.node_index.as_deref()),
@@ -368,7 +368,7 @@ fn parse_dev_endpoints(raw: &str) -> ParsedDev {
         return ParsedDev::Rejected(reason);
     }
     ParsedDev::Ready(DevEndpoints {
-        exemem_api: leak_non_empty(parsed.exemem_api.as_deref()),
+        cloud_api: leak_non_empty(parsed.cloud_api.as_deref()),
         registry_index: leak_non_empty(parsed.registry_index.as_deref()),
         registry_api: leak_non_empty(parsed.registry_api.as_deref()),
         registry_list_key: leak_non_empty(parsed.registry_list_key.as_deref()),

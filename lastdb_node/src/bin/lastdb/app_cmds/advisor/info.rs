@@ -3,7 +3,7 @@
 use super::registry::{resolve_environment, RegistryClient};
 use crate::cli_defs::AppInfoArgs;
 use app_identity_crypto::ListEntry;
-use exemem_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
+use lastdb_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
 use schema_service_core::ranking::RankedApp;
 use serde_json::{json, Value};
 

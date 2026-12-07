@@ -113,7 +113,7 @@ fn write_arm(arm: &mut String, release: &SignedInstall) -> std::fmt::Result {
 
 fn check_release(release: &SignedInstall) -> Result<(), String> {
     let target = release.target.as_str();
-    if !exemem_cloud_api::node_release::NODE_TARGETS.contains(&target) {
+    if !lastdb_cloud_api::node_release::NODE_TARGETS.contains(&target) {
         return Err(format!(
             "release target {target} is not on the signed channel"
         ));

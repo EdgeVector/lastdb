@@ -6,7 +6,7 @@ use crate::{
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-pub use exemem_cloud_api::registry::{
+pub use lastdb_cloud_api::registry::{
     RegistryTarballMeta, APP_TARBALL_KIND, MAX_APP_TARBALL_BYTES,
 };
 use serde_json::{json, Map, Value};

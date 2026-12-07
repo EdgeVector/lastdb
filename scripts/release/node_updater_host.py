@@ -113,7 +113,7 @@ class Host:
             self.home.mkdir()
             keep_lastdb = ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE")
             self.env = {k: v for k, v in os.environ.items()
-                        if k in keep_lastdb or not k.startswith(("LASTDB", "FOLD", "EXEMEM"))}
+                        if k in keep_lastdb or not k.startswith(("LASTDB", "FOLD"))}
             # Registry reads also write a signed-list cache. Keep that real
             # client state inside the owned root, separate from the optional
             # poll job's HOME-based state directory.

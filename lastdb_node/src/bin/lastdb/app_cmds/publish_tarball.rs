@@ -45,13 +45,13 @@ async fn post_tarball(
     api_key: &str,
     key_source: &str,
     app_id: &str,
-    req: &exemem_cloud_api::registry::UploadTarballRequest,
+    req: &lastdb_cloud_api::registry::UploadTarballRequest,
 ) -> Result<TarballUploadOutcome, String> {
     if !crate::app_registry_index::valid_app_id(app_id) {
         return Err("invalid app_id".into());
     }
     let path =
-        exemem_cloud_api::registry::REGISTRY_APP_TARBALLS_PATH_TEMPLATE.replace("{app_id}", app_id);
+        lastdb_cloud_api::registry::REGISTRY_APP_TARBALLS_PATH_TEMPLATE.replace("{app_id}", app_id);
     let endpoint = reqwest::Url::parse(&format!("{}{path}", url.trim_end_matches('/')))
         .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
@@ -81,7 +81,7 @@ async fn post_tarball(
         Some((url, api_key, &app_ctx)),
     )
     .await?;
-    let _: exemem_cloud_api::registry::UploadTarballResponse = serde_json::from_value(body)
+    let _: lastdb_cloud_api::registry::UploadTarballResponse = serde_json::from_value(body)
         .map_err(|e| format!("registry tarball response did not match contract: {e}"))?;
     Ok(TarballUploadOutcome::Uploaded)
 }
@@ -101,7 +101,7 @@ fn create_source_tarball(manifest: &Path, sha: &str) -> Result<Option<(Vec<u8>, 
     if !out.status.success() {
         return Err("git archive --format=tar.gz failed".into());
     }
-    if out.stdout.len() > exemem_cloud_api::registry::MAX_APP_TARBALL_BYTES {
+    if out.stdout.len() > lastdb_cloud_api::registry::MAX_APP_TARBALL_BYTES {
         eprintln!(
             "note: source archive ({} bytes) exceeds 5 MiB registry mirror limit; skipping tarball upload",
             out.stdout.len()
@@ -147,7 +147,7 @@ pub(super) fn upload_source_tarball(
     };
     let size = bytes.len() as u64;
     let publisher_sig = sign_tarball(signer.signing_key, app_id, sha, &tarball_sha256, size)?;
-    let req = exemem_cloud_api::registry::UploadTarballRequest {
+    let req = lastdb_cloud_api::registry::UploadTarballRequest {
         sha: sha.to_owned(),
         tarball_b64: BASE64.encode(&bytes),
         tarball_sha256,

@@ -30,7 +30,7 @@ from openapi_extra_checks import diff_unreferenced_schemas
 
 CRATE_SNAPSHOTS = (
     (
-        "exemem-relay.openapi.json",
+        "lastdb-cloud-relay.openapi.json",
         "LastDB Cloud Relay API",
         "cargo run -p relay_protocol --features schema --bin relay-protocol-openapi",
     ),
@@ -50,15 +50,15 @@ CRATE_SNAPSHOTS = (
         "cargo run -p disk_format --features schema --bin disk-format-manifest",
     ),
     (
-        "exemem-cloud.openapi.json",
+        "lastdb-cloud.openapi.json",
         "LastDB Cloud API",
-        "cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi",
+        "cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi",
     ),
 )
 SURFACE_SNAPSHOT = "lastdb-api-surface.json"
 EXPECTED_SNAPSHOT_FILES = frozenset(name for name, _, _ in CRATE_SNAPSHOTS) | {SURFACE_SNAPSHOT}
-CLOUD_CONTRACT = "contracts/snapshots/exemem-cloud.openapi.json"
-CLOUD_GENERATED_MARK = "Generated from the exemem_cloud_api crate"
+CLOUD_CONTRACT = "contracts/snapshots/lastdb-cloud.openapi.json"
+CLOUD_GENERATED_MARK = "Generated from the lastdb_cloud_api crate"
 
 
 def check_orphan_snapshots() -> bool:
@@ -110,29 +110,29 @@ def check_cloud_contract(
     base: str, has_base: bool, head_file: Path, oasdiff: str, approved: bool, details_file: Path
 ) -> tuple[bool, str]:
     if not head_file.is_file():
-        print(f"::error::exemem cloud API contract: missing generated file {head_file}")
+        print(f"::error::LastDB Cloud API contract: missing generated file {head_file}")
         return False, "missing file"
     doc = json.loads(head_file.read_text(encoding="utf-8"))
     desc = str((doc.get("info") or {}).get("description", ""))
     paths, schemas = doc.get("paths") or {}, ((doc.get("components") or {}).get("schemas")) or {}
     errors: list[str] = []
     if CLOUD_GENERATED_MARK not in desc:
-        errors.append("exemem-cloud.openapi.json info.description missing crate marker")
+        errors.append("lastdb-cloud.openapi.json info.description missing crate marker")
     if len(paths) < 17:
-        errors.append(f"exemem-cloud.openapi.json defines only {len(paths)} paths (expected >= 17)")
+        errors.append(f"lastdb-cloud.openapi.json defines only {len(paths)} paths (expected >= 17)")
     if len(schemas) < 20:
-        errors.append(f"exemem-cloud.openapi.json defines only {len(schemas)} schemas (expected >= 20)")
+        errors.append(f"lastdb-cloud.openapi.json defines only {len(schemas)} schemas (expected >= 20)")
     if errors:
         for err in errors:
-            print(f"::error::exemem cloud API contract: {err}")
+            print(f"::error::LastDB Cloud API contract: {err}")
         return False, "sanity check failed"
 
-    print(f"exemem cloud API contract: valid ({len(paths)} paths, {len(schemas)} schemas)")
+    print(f"LastDB Cloud API contract: valid ({len(paths)} paths, {len(schemas)} schemas)")
     if not has_base:
         return True, "no base"
     base_text = git_show_base(base, CLOUD_CONTRACT)
     if base_text is None or CLOUD_GENERATED_MARK not in base_text:
-        print("exemem cloud API contract: first generated baseline (no prior generated snapshot)")
+        print("LastDB Cloud API contract: first generated baseline (no prior generated snapshot)")
         return True, "first baseline"
 
     with tempfile.TemporaryDirectory() as scratch:
@@ -144,26 +144,26 @@ def check_cloud_contract(
         print(report)
     if not tool_ok or not cl_ok:
         err = report if not tool_ok else cl_report
-        print(f"::error::exemem cloud API contract: {err}")
+        print(f"::error::LastDB Cloud API contract: {err}")
         return False, "oasdiff error"
     extra_breaking, _ = diff_unreferenced_schemas(json.loads(base_text), doc, rollback_safe=False)
     for item in extra_breaking:
         print(f"error [contract-extra]: {item}")
     if cl_report:
-        print("exemem cloud API contract changelog:")
+        print("LastDB Cloud API contract changelog:")
         print(cl_report)
         with details_file.open("a", encoding="utf-8") as out:
             out.write(f"\n### LastDB Cloud API Changes\n\n```text\n{cl_report}\n```\n")
     if not flagged and not extra_breaking:
-        print("exemem cloud API contract: no breaking changes")
+        print("LastDB Cloud API contract: no breaking changes")
         return True, "changed (compatible)" if cl_report else "unchanged"
     if approved:
-        print("exemem cloud API contract: breaking change approved by label exemem-cloud-api-break-approved")
-        return True, "approved (exemem-cloud-api-break-approved)"
+        print("LastDB Cloud API contract: breaking change approved by label lastdb-cloud-api-break-approved")
+        return True, "approved (lastdb-cloud-api-break-approved)"
     print(
         "::error::The LastDB Cloud API contract changed in a way that breaks deployed CLIs. "
         "Prefer expand-and-contract on LastDB Cloud first; an intentional break requires label "
-        "`exemem-cloud-api-break-approved`."
+        "`lastdb-cloud-api-break-approved`."
     )
     return False, "breaking change"
 
@@ -215,7 +215,7 @@ def _resolve_labels(args: argparse.Namespace) -> set[str]:
     if args.disk_format_break_approved:
         fallback.add("disk-format-break-approved")
     if args.cloud_break_approved:
-        fallback.add("exemem-cloud-api-break-approved")
+        fallback.add("lastdb-cloud-api-break-approved")
     return fetch_live_labels(
         repo=os.environ.get("GITHUB_REPOSITORY", ""),
         event_name=os.environ.get("GITHUB_EVENT_NAME", ""),
@@ -239,7 +239,7 @@ def _run_gates(
     relay_cmd = [
         sys.executable, "scripts/ci/relay_contract_breaking.py",
         "--base", args.base,
-        "--head-file", str(args.generated_dir / "exemem-relay.openapi.json"),
+        "--head-file", str(args.generated_dir / "lastdb-cloud-relay.openapi.json"),
         "--oasdiff", args.oasdiff,
     ]
     if "relay-contract-break-approved" in labels:
@@ -278,8 +278,8 @@ def _run_gates(
 
     print("\n=== LastDB Cloud API contract ===", flush=True)
     cloud_ok, cloud_note = check_cloud_contract(
-        args.base, has_base, args.generated_dir / "exemem-cloud.openapi.json",
-        args.oasdiff, "exemem-cloud-api-break-approved" in labels, details_file,
+        args.base, has_base, args.generated_dir / "lastdb-cloud.openapi.json",
+        args.oasdiff, "lastdb-cloud-api-break-approved" in labels, details_file,
     )
 
     surface_cmd = [sys.executable, "scripts/lints/api_surface.py", "--check"]
@@ -295,11 +295,11 @@ def _run_gates(
     sdk_ok = all(sdk_checks)
 
     gate_states = {
-        "exemem-relay.openapi.json": "pass" if relay_ok else "FAIL",
+        "lastdb-cloud-relay.openapi.json": "pass" if relay_ok else "FAIL",
         "lastdb-app-api.openapi.json": "pass" if lastdb_states["app_ok"] else "FAIL",
         "lastdb-owner-api.openapi.json": "pass" if lastdb_states["owner_ok"] else "FAIL",
         "disk-format.manifest.json": "pass" if disk_ok else "FAIL",
-        "exemem-cloud.openapi.json": f"pass ({cloud_note})" if cloud_ok else f"FAIL ({cloud_note})",
+        "lastdb-cloud.openapi.json": f"pass ({cloud_note})" if cloud_ok else f"FAIL ({cloud_note})",
     }
     rows = [
         (

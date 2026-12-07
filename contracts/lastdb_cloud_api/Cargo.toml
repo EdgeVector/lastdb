@@ -1,6 +1,6 @@
 [package]
 autotests = false
-name = "exemem_cloud_api"
+name = "lastdb_cloud_api"
 version = "0.1.0"
 edition.workspace = true
 publish = false
@@ -12,8 +12,8 @@ doctest = false
 bench = false
 
 [[bin]]
-name = "exemem-cloud-openapi"
-path = "src/bin/exemem_cloud_openapi.rs"
+name = "lastdb-cloud-openapi"
+path = "src/bin/lastdb_cloud_openapi.rs"
 required-features = ["schema"]
 test = false
 bench = false

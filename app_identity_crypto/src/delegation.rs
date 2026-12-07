@@ -6,7 +6,7 @@ use crate::{
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-pub use exemem_cloud_api::registry::{PublisherDelegation, PUBLISHER_DELEGATION_KIND};
+pub use lastdb_cloud_api::registry::{PublisherDelegation, PUBLISHER_DELEGATION_KIND};
 use serde_json::{json, Value};
 
 /// Build the canonical JSON statement signed by the root publisher key to delegate

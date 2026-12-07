@@ -11,7 +11,7 @@ use lastdb_node::cloud::{
 };
 use lastdb_node::host::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 use lastdb_node::offline_home::Directory;
-use lastdb_node::profile::endpoints::{exemem_api_url_for, Environment};
+use lastdb_node::profile::endpoints::{cloud_api_url_for, Environment};
 use rand::RngCore;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
@@ -108,7 +108,7 @@ fn initialize(
 }
 
 pub(super) fn canonical_backup_endpoint(env: Environment) -> Result<String, String> {
-    let url = exemem_api_url_for(env);
+    let url = cloud_api_url_for(env);
     if url.is_empty() {
         return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
             env,
@@ -130,7 +130,7 @@ pub(super) fn encode_connected_credentials(
     } else {
         fresh_connection_home_id()?
     };
-    let mut creds = SavedCredentials::new(exemem_api_url_for(env), api_key);
+    let mut creds = SavedCredentials::new(cloud_api_url_for(env), api_key);
     creds.connection = Some(SavedConnection {
         account_id: account_id.clone(),
         source_home,
@@ -257,7 +257,7 @@ fn connect_existing(
     if expected.as_ref().is_some_and(|id| id != &account_id) {
         return Err("expected account identity does not match this home".into());
     }
-    let (api_url, endpoint) = (exemem_api_url_for(env), canonical_backup_endpoint(env)?);
+    let (api_url, endpoint) = (cloud_api_url_for(env), canonical_backup_endpoint(env)?);
     let prev = dir
         .read(CLOUD_CREDENTIALS_FILE)
         .map_err(|e| e.to_string())?;
@@ -316,7 +316,7 @@ fn attach_prod_payment_guidance(
     let status = api_key.and_then(|api_key| {
         let session = super::account::CloudSession {
             env,
-            api_url: exemem_api_url_for(env),
+            api_url: cloud_api_url_for(env),
             api_key,
             expected_account_id: Some(account_id.as_str().to_owned()),
         };
@@ -325,7 +325,7 @@ fn attach_prod_payment_guidance(
             super::account::exchange_json(
                 &session,
                 reqwest::Method::GET,
-                exemem_cloud_api::auth::PAYMENTS_STATUS_PATH,
+                lastdb_cloud_api::auth::PAYMENTS_STATUS_PATH,
                 None,
             ),
         )
@@ -333,7 +333,7 @@ fn attach_prod_payment_guidance(
         if !(200..300).contains(&code) {
             return None;
         }
-        let parsed: exemem_cloud_api::auth::PaymentStatusResponse =
+        let parsed: lastdb_cloud_api::auth::PaymentStatusResponse =
             serde_json::from_value(body).ok()?;
         if !parsed.ok {
             return None;
@@ -341,7 +341,7 @@ fn attach_prod_payment_guidance(
         Some((parsed.status.trim().to_owned(), parsed.configured))
     });
     let (sub_status, payment_required) = status.map_or((None, true), |(sub, configured)| {
-        let active = !configured || sub == exemem_cloud_api::auth::PAYMENT_ACTIVE_STATUS;
+        let active = !configured || sub == lastdb_cloud_api::auth::PAYMENT_ACTIVE_STATUS;
         (Some(sub), !active)
     });
     if let Some(obj) = output.as_object_mut() {

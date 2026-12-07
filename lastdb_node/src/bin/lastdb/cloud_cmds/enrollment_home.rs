@@ -7,7 +7,7 @@ use lastdb_node::offline_home::{
     read_private_file, require_absolute, require_mode_0700_directory, require_owned_directory,
     same_inode, DIR_FLAGS,
 };
-use lastdb_node::profile::endpoints::{exemem_api_url_for, Environment};
+use lastdb_node::profile::endpoints::{cloud_api_url_for, Environment};
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 use std::ffi::OsString;
 use std::fs::File;
@@ -129,7 +129,7 @@ impl PreparedHome {
         let bytes = Zeroizing::new(read_private_file(&self.directory, name, 65_536)?);
         let creds = SavedCredentials::parse(&bytes)
             .map_err(|_| "invalid saved native credentials; registration may have committed")?;
-        if creds.api_url != exemem_api_url_for(env) || creds.api_key.is_empty() {
+        if creds.api_url != cloud_api_url_for(env) || creds.api_key.is_empty() {
             return Err(
                 "saved native credentials do not match the selected cloud environment".into(),
             );

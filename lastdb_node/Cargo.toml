@@ -37,7 +37,7 @@ sentry-telemetry = ["observability/sentry"]
 [dependencies]
 cloud_backup_protocol = { path = "../cloud_backup_protocol" }
 disk_format = { workspace = true }
-exemem_cloud_api = { workspace = true }
+lastdb_cloud_api = { workspace = true }
 encrypted_mailbox = { path = "../contracts/encrypted_mailbox" }
 lastdb_api = { path = "../contracts/lastdb_api" }
 mutation_log = { path = "../contracts/mutation_log" }

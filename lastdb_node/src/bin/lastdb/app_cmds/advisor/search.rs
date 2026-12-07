@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use app_identity_crypto::ListEntry;
-use exemem_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
+use lastdb_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
 use serde::Serialize;
 use serde_json::{json, Value};
 

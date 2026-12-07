@@ -2,7 +2,7 @@
 
 Status: archived design note (2026-11-19). Not the live contract; the live relay
 wire contract is defined in `contracts/relay_protocol` and generated to
-`contracts/snapshots/exemem-relay.openapi.json` (behavior in `docs/designs/relay-protocol.md`).
+`contracts/snapshots/lastdb-cloud-relay.openapi.json` (behavior in `docs/designs/relay-protocol.md`).
 
 Tom (2026-11-19): action-based interface. Node Ed25519 key is identity.
 Every change carries a **writer signature**. Cloud/relay stays blind to
@@ -385,7 +385,7 @@ seconds), `Nonce`, `Signature`, `X-LastDB-Relay-Protocol: 1`.
 signed.
 
 Signed lines: `POST\n<path>\n<protocol>\n<node_key>\n<database_id>\n
-<body_sha256 hex>\n<issued_at>\n<nonce>`. `contracts/snapshots/exemem-relay.openapi.json`
+<body_sha256 hex>\n<issued_at>\n<nonce>`. `contracts/snapshots/lastdb-cloud-relay.openapi.json`
 is authoritative.
 
 Skew ±60s; nonces ≥2× skew. Request signatures authorize HTTP only.
@@ -407,7 +407,7 @@ Publisher pays. Lapsed: reads work; push/grant/create →
 3. **426** `upgrade_required` + `minimum_version` (not on account).
 4. **Superseded by 43.** Grants are publisher-signed chain entries.
 5. No protocol header on **account**.
-6. Live OpenAPI generated from `contracts/relay_protocol/` into `contracts/snapshots/exemem-relay.openapi.json`.
+6. Live OpenAPI generated from `contracts/relay_protocol/` into `contracts/snapshots/lastdb-cloud-relay.openapi.json`.
 7. **Superseded by 45.** snapshot_proof maintenance **removed**.
 8. Actions: `fetch` / `push` / `manage` / `account`.
 9. **Superseded by 42.** Stream signed on the entry; no server `landed`.

@@ -5,10 +5,10 @@ use crate::{
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-pub use exemem_cloud_api::registry::{
+pub use lastdb_cloud_api::registry::{
     AppKeyRotationStatement, SignedAppKeyRotation, APP_KEY_ROTATION_KIND,
 };
-use exemem_cloud_api::registry::{
+use lastdb_cloud_api::registry::{
     AppRevocationTargetType, RotateAppKeyRequest, SignedAppRevocation,
 };
 use serde_json::{json, Value};

@@ -15,8 +15,11 @@ from pathlib import Path
 from protocol_pin.wire import norm_code
 
 DEPLOYED_SOURCE_REF = "prod-relay-source"
-DEPLOYED_REF_API = f"https://api.github.com/repos/EdgeVector/exemem-infra/git/ref/heads/{DEPLOYED_SOURCE_REF}"
-EXEMEM_API = "https://api.github.com/repos/EdgeVector/exemem-infra"
+DEPLOYED_REF_API = f"https://api.github.com/repos/EdgeVector/lastdb-infra/git/ref/heads/{DEPLOYED_SOURCE_REF}"
+INFRA_API = "https://api.github.com/repos/EdgeVector/lastdb-infra"
+# Rust service sources sit under one `<name>_service/` directory of that repository.
+# The directory name is not pinned here, so a rename there does not break this read.
+SERVICE_DIR = re.compile(r"/[a-z_]+_service/")
 HEX40_RE = re.compile(r"[0-9a-f]{40}")
 FORK_MAINTAINER_HINT = (
     "Changes to cloud_backup_protocol/ from a fork PR require a maintainer "
@@ -147,7 +150,7 @@ def _http_status(error: urllib.error.HTTPError) -> str:
 
 
 def remote_service_sources(source_sha: str) -> list[str]:
-    tarball_api = f"{EXEMEM_API}/tarball/{source_sha}"
+    tarball_api = f"{INFRA_API}/tarball/{source_sha}"
     attempts: list[str] = []
     for name, token in _gh_tokens():
         try:
@@ -155,7 +158,7 @@ def remote_service_sources(source_sha: str) -> list[str]:
                 sources = [
                     norm_code(f.read().decode("utf-8"))
                     for m in tar.getmembers()
-                    if m.isfile() and "/exemem_service/" in m.name and m.name.endswith(".rs") and (f := tar.extractfile(m)) is not None
+                    if m.isfile() and SERVICE_DIR.search(m.name) and m.name.endswith(".rs") and (f := tar.extractfile(m)) is not None
                 ]
             if sources:
                 _credential_status("storage service source", name, "read succeeded")
@@ -199,14 +202,14 @@ def deployed_source_sha() -> str:
             return sha
         attempts.append(_credential_status("deployed source ref", name, "response was not the expected branch commit"))
     raise SystemExit(
-        f"Could not resolve EdgeVector/exemem-infra {DEPLOYED_SOURCE_REF}. Credential attempts: {'; '.join(attempts)}. "
+        f"Could not resolve EdgeVector/lastdb-infra {DEPLOYED_SOURCE_REF}. Credential attempts: {'; '.join(attempts)}. "
         "PROTOCOL_PIN_READ_TOKEN or GH_PAT must have contents-read access to this private repository. "
         "This check fails closed until a verified PROD source ref can be read."
     )
 
 
 def pin_sha(source_sha: str) -> str:
-    pin_api = f"{EXEMEM_API}/contents/fold?ref={source_sha}"
+    pin_api = f"{INFRA_API}/contents/fold?ref={source_sha}"
     attempts: list[str] = []
     for name, token in _gh_tokens():
         try:
@@ -224,7 +227,7 @@ def pin_sha(source_sha: str) -> str:
             return sha
         attempts.append(_credential_status("deployed fold gitlink", name, "response was not a submodule with a valid commit SHA"))
     raise SystemExit(
-        f"Could not read EdgeVector/exemem-infra {DEPLOYED_SOURCE_REF}@{source_sha}'s fold gitlink. "
+        f"Could not read EdgeVector/lastdb-infra {DEPLOYED_SOURCE_REF}@{source_sha}'s fold gitlink. "
         f"Credential attempts: {'; '.join(attempts)}. "
         "PROTOCOL_PIN_READ_TOKEN or GH_PAT must have contents-read access to this private repository. "
         "This check fails closed until the deployed source revision can be read."
