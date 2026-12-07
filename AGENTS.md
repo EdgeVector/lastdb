@@ -198,11 +198,13 @@ and `listed-apps` are removed. Do not add them back. The smoke test (job
 `smoke`, `scripts/release/stable_plan.py smoke`) still has to pass before a
 Homebrew promotion.
 
-One install remains until its rewrite merges: the upgrade proof
+LastDB CI installs no registry apps. The upgrade proof
 (`.github/workflows/upgrade-proof.yml`, `scripts/operations/upgrade_apps_proof.py`)
-installs Brain to prove that `lastdb upgrade` rolls back from a build that
-breaks an installed app. Tom chose a sample app inside this repository as its
-replacement.
+still proves that `lastdb upgrade` rolls back from a build that breaks an
+installed app. It installs a sample app of this repository
+(`scripts/operations/upgrade_proof_sample_app.py`) with `lastdb app install`
+from a signed local registry: a folder signed by keys made for the run. It
+reads no registry and no app repository.
 
 Listings already signed by the former CI publisher key stay valid. An owner
 can still publish over one of those listings with the owner key. That rule is
