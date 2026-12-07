@@ -19,7 +19,7 @@ members = [
     # workspace crate. Published on crates.io.
     "lastdb_app_client",
 
-    # Canonical native cloud backup wire contract; no runtime activation.
+    # Canonical cloud backup wire primitives shared with LastDB Cloud.
     "cloud_backup_protocol",
     # Canonical contracts under contracts/ (no I/O).
     # The LastDB Disk Format contract: versions, binary layouts, crypto domains, layout, snapshot whitelist, and KV prefixes. No I/O.

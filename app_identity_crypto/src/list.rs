@@ -8,8 +8,8 @@ use crate::{
     revocation::inspect_v2_revocations,
     rotation::{parse_raw_list_doc, signer_authorized_for_publisher, RawListDoc},
     tarball::decode_v2_tarballs,
-    verify, verify_signed_bytes, IndexSignature, VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES,
-    SIGNATURE_LEN,
+    verify, verify_detached_index_signature_with_key, verify_index_envelope_with_key, VerifyingKey,
+    LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 pub use exemem_cloud_api::registry::{
@@ -18,8 +18,6 @@ pub use exemem_cloud_api::registry::{
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 const MAX_LIST_APPS: usize = 500;
-/// Largest detached list signature envelope accepted before JSON parsing.
-const MAX_SIGNATURE_BYTES: usize = 4096;
 /// Largest dependency declaration accepted by a publisher or reader.
 pub const MAX_DEPENDENCIES: usize = 256;
 
@@ -92,25 +90,15 @@ pub fn load_interface_list_detailed(
     channel: &str,
     api_version: u32,
 ) -> Result<LoadedInterfaceList, String> {
-    if signature_bytes.len() > MAX_SIGNATURE_BYTES {
-        return Err("registry list signature exceeds 4 KiB".into());
-    }
-    let signature: IndexSignature =
-        serde_json::from_slice(signature_bytes).map_err(|e| e.to_string())?;
-    load_interface_list_with_signature(bytes, &signature, trust, channel, api_version)
+    verify_detached_index_signature_with_key(bytes, signature_bytes, trust, MAX_LIST_BYTES)?;
+    parse_and_validate_list(bytes, channel, api_version)
 }
 
-fn load_interface_list_with_signature(
+fn parse_and_validate_list(
     bytes: &[u8],
-    signature: &IndexSignature,
-    trust: &VerifyingKey,
     channel: &str,
     api_version: u32,
 ) -> Result<LoadedInterfaceList, String> {
-    if bytes.len() > MAX_LIST_BYTES {
-        return Err("registry list exceeds 2 MiB".into());
-    }
-    verify_signed_bytes(trust, bytes, signature)?;
     let raw = parse_raw_list_doc(bytes)?;
     validate_and_decode_list(raw, channel, api_version)
 }
@@ -123,9 +111,8 @@ pub fn load_interface_list_bundle(
     channel: &str,
     api_version: u32,
 ) -> Result<InterfaceList, String> {
-    let (bytes, signature) = crate::decode_signed_bundle(envelope_bytes)?;
-    load_interface_list_with_signature(&bytes, &signature, trust, channel, api_version)
-        .map(|loaded| loaded.list)
+    let bytes = verify_index_envelope_with_key(envelope_bytes, trust, MAX_LIST_BYTES)?;
+    parse_and_validate_list(&bytes, channel, api_version).map(|loaded| loaded.list)
 }
 
 /// Authenticate exact list bytes, then validate every publisher statement and dependency.

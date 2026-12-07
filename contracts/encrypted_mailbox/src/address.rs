@@ -36,13 +36,13 @@ impl ObjectAddress {
         self.0.to_hex()
     }
 
-    /// R2 key `m/<hex>`.
+    /// Object key `m/<hex>`.
     #[must_use]
     pub fn mailbox_key(self) -> String {
         format!("{MAILBOX_KEY_PREFIX}{}", self.hex())
     }
 
-    /// R2 key `d/<hex>`.
+    /// Object key `d/<hex>`.
     #[must_use]
     pub fn deliver_key(self) -> String {
         format!("{DELIVER_KEY_PREFIX}{}", self.hex())

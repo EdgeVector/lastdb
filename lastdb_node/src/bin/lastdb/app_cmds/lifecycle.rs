@@ -1,12 +1,15 @@
 //! Installed app status inspection and fleet/per-app upgrade operations.
 
 use super::{dependency_install, parse_catalog_env, print_pretty_json, CatalogSource};
+#[path = "upgrade_output.rs"]
+mod upgrade_output;
 use crate::app_registry_index::{self as registry, managed as host};
 use app_identity_crypto::DependencyRequirements;
 use lastdb_node::profile::endpoints::Environment;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
+pub(super) use upgrade_output::UpgradeOutcome;
 
 fn installed_app_ids() -> Result<Vec<String>, String> {
     let root = host::apps_root()?;
@@ -151,7 +154,7 @@ pub(super) fn upgrade_group(
     polling: bool,
     src: &CatalogSource,
     group: &[UpgradeTarget],
-) -> Result<(Vec<serde_json::Value>, bool), String> {
+) -> Result<(Vec<UpgradeOutcome>, bool), String> {
     let ids: Vec<String> = group.iter().map(|t| t.app.clone()).collect();
     let root_channels: BTreeMap<String, String> = group
         .iter()
@@ -204,7 +207,7 @@ fn record_upgraded_group(
     group: &[UpgradeTarget],
     receipts: &[host::ManagedReceipt],
     trust: &super::revocation_enforce::TrustLinks,
-) -> Result<(Vec<serde_json::Value>, bool), String> {
+) -> Result<(Vec<UpgradeOutcome>, bool), String> {
     let now = chrono::Utc::now().to_rfc3339();
     let mut rows = Vec::new();
     for target in group {
@@ -239,11 +242,12 @@ fn record_upgraded_group(
             );
         }
         if !polling || changed {
-            let mut row = json!({"app": target.app, "state": "current", "receipt": receipt, "receipts": receipts});
-            if let Some(rev) = matched_rev.filter(|_| changed) {
-                row["revocation"] = json!(rev);
-            }
-            rows.push(row);
+            rows.push(UpgradeOutcome::Current {
+                app: target.app.clone(),
+                changed,
+                receipt: receipt.cloned(),
+                revocation: matched_rev.filter(|_| changed).cloned(),
+            });
         }
     }
     Ok((rows, false))
@@ -284,11 +288,11 @@ pub(super) fn upgrade_apps(
         ids.to_vec()
     };
     let polling = std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1");
-    if polling && (consent.publisher.is_some() || consent.dependency_plan.is_some()) {
-        return Err("the registry poll never accepts a changed publisher key".into());
-    }
     if polling {
         host::trim_poll_logs();
+    }
+    if polling && (consent.publisher.is_some() || consent.dependency_plan.is_some()) {
+        return Err("the registry poll never accepts a changed publisher key".into());
     }
     one_app_for_publisher(consent.publisher, names.len())?;
     let (mut results, mut failed) = (Vec::new(), false);
@@ -299,7 +303,11 @@ pub(super) fn upgrade_apps(
             Ok(None) => {}
             Err(error) => {
                 failed = true;
-                results.push(json!({"app": app, "state": "red", "error": error}));
+                results.push(UpgradeOutcome::ErrorState {
+                    app: app.clone(),
+                    state: "red",
+                    error,
+                });
             }
         }
     }
@@ -317,35 +325,20 @@ pub(super) fn upgrade_apps(
                 results.extend(rows);
                 failed |= group_failed;
             }
-            // An installed app whose registry no longer lists it (for example an app
-            // that was turned off) has nothing to upgrade to. The updater reports it and
-            // keeps the installed version, instead of failing every pass.
-            Err(error) if polling && group.len() == 1 && unlisted(&error) => {
-                results.push(json!({"app": group[0].app, "state": "unlisted", "error": error}));
-            }
             Err(error) => {
-                failed = true;
-                if let Some(mut pending) = dependency_install::pending_error(&error) {
-                    pending["app"] = json!(group[0].app);
-                    if group.len() > 1 {
-                        pending["apps"] = json!(group.iter().map(|t| &t.app).collect::<Vec<_>>());
-                    }
-                    results.push(pending);
-                    continue;
-                }
-                let blocked = error.contains("--accept-dependency-plan")
-                    || error.contains("--accept-install")
-                    || error.contains(super::INCOMPATIBLE_APP_NEEDLE);
-                let state = if blocked { "blocked" } else { "red" };
-                for target in group {
-                    results.push(json!({"app": target.app, "state": state, "error": error}));
-                }
+                let apps: Vec<&str> = group.iter().map(|t| t.app.as_str()).collect();
+                let is_unlisted = unlisted(&error);
+                failed |= upgrade_output::push_group_error(
+                    &mut results,
+                    &apps,
+                    polling,
+                    is_unlisted,
+                    error,
+                );
             }
         }
     }
-    if !polling || !results.is_empty() {
-        print_pretty_json(&results);
-    }
+    upgrade_output::emit(&results, consent.json, polling);
     (!failed)
         .then_some(())
         .ok_or_else(|| "one or more app upgrades failed; prior versions retained".into())

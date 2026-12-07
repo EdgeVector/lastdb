@@ -76,15 +76,33 @@ impl FieldMaps {
 pub fn expand_manifest_schema(entry: &mut Value) -> Result<(), String> {
     let label = schema_label(entry);
     crate::record_keys::refuse_named_keys(entry).map_err(|e| format!("schema '{label}': {e}"))?;
-    let Some(expanded) = prepare(entry, &label)? else {
+    let expanded = prepare(entry, &label)?;
+    let Some(object) = entry.as_object_mut() else {
         return Ok(());
     };
-    let Some(object) = entry.as_object_mut() else {
-        return Err(format!("schema '{label}' is not an object"));
-    };
-    object.insert("fields".to_owned(), Value::Array(expanded.names));
-    expanded.maps.write_into(object);
+    infer_schema_type(object);
+    if let Some(expanded) = expanded {
+        object.insert("fields".to_owned(), Value::Array(expanded.names));
+        expanded.maps.write_into(object);
+    }
     Ok(())
+}
+
+fn infer_schema_type(object: &mut Map<String, Value>) {
+    if object.get("schema_type").is_some_and(|v| !v.is_null()) {
+        return;
+    }
+    let kind = object
+        .get("record_keys")
+        .and_then(|keys| keys.get("primary"))
+        .and_then(|primary| primary.get("kind"))
+        .and_then(Value::as_str);
+    let inferred = match kind {
+        Some("hash_range") => "HashRange",
+        Some("single") => "Single",
+        _ => "Hash",
+    };
+    object.insert("schema_type".to_owned(), Value::String(inferred.to_owned()));
 }
 
 fn prepare(entry: &Value, label: &str) -> Result<Option<Expanded>, String> {
