@@ -13,7 +13,7 @@ use schema_service_core::advice::CatalogSchema;
 use schema_service_core::ranking::{rank_bundle_path, rank_document_path, RankDocument};
 use schema_types::{expand_manifest_schema, DeclarativeSchemaDefinition};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -235,35 +235,43 @@ impl RegistryClient {
     /// Fetch and verify `{channel}/api/1/releases.signed.json`, falling back to
     /// `{channel}/api/1.json` + `.sig` only when the atomic v2 bundle is absent.
     pub(crate) fn load_list(&self) -> Result<InterfaceList, String> {
-        let trust = self.trust_key()?;
-        let base = self.index_base()?;
+        self.load_list_with_descriptions().map(|(list, _)| list)
+    }
+
+    /// Fetch and verify the channel list along with per-app `description` metadata.
+    pub(crate) fn load_list_with_descriptions(
+        &self,
+    ) -> Result<(InterfaceList, BTreeMap<String, String>), String> {
+        let (trust, base) = (self.trust_key()?, self.index_base()?);
         let bundle_url = format!("{base}/{}/api/1/releases.signed.json", self.channel);
-        let list = match self.fetch_outcome(&bundle_url, MAX_SIGNED_INDEX_OBJECT_BYTES as u64)? {
-            FetchOutcome::Bytes(envelope_bytes) => app_identity_crypto::load_interface_list_bundle(
-                &envelope_bytes,
-                &trust,
-                &self.channel,
-                1,
-            ),
-            FetchOutcome::Absent(_) => {
-                let url = format!("{base}/{}/api/1.json", self.channel);
-                let (bytes, signature) = self.fetch_signed(&url)?;
-                app_identity_crypto::load_interface_list(
-                    &bytes,
-                    &signature,
-                    &trust,
-                    &self.channel,
-                    1,
-                )
-            }
-        }
-        .map_err(|error| {
-            format!(
-                "registry list for {}/{} could not be verified: {error}",
-                self.environment.as_str(),
-                self.channel
-            )
-        })?;
+        let (list, raw_bytes) =
+            match self.fetch_outcome(&bundle_url, MAX_SIGNED_INDEX_OBJECT_BYTES as u64)? {
+                FetchOutcome::Bytes(envelope_bytes) => {
+                    let list = app_identity_crypto::load_interface_list_bundle(
+                        &envelope_bytes,
+                        &trust,
+                        &self.channel,
+                        1,
+                    )
+                    .map_err(|e| self.list_verify_error(&e))?;
+                    let (bytes, _) = app_identity_crypto::decode_signed_bundle(&envelope_bytes)
+                        .map_err(|e| self.list_verify_error(&e))?;
+                    (list, bytes)
+                }
+                FetchOutcome::Absent(_) => {
+                    let url = format!("{base}/{}/api/1.json", self.channel);
+                    let (bytes, signature) = self.fetch_signed(&url)?;
+                    let list = app_identity_crypto::load_interface_list(
+                        &bytes,
+                        &signature,
+                        &trust,
+                        &self.channel,
+                        1,
+                    )
+                    .map_err(|e| self.list_verify_error(&e))?;
+                    (list, bytes)
+                }
+            };
         if let Some(env) = list
             .environment
             .as_deref()
@@ -275,7 +283,15 @@ impl RegistryClient {
                 self.channel
             ));
         }
-        Ok(list)
+        Ok((list, super::search::extract_descriptions(&raw_bytes)))
+    }
+
+    fn list_verify_error(&self, error: &str) -> String {
+        format!(
+            "registry list for {}/{} could not be verified: {error}",
+            self.environment.as_str(),
+            self.channel
+        )
     }
 
     fn fetch_signed(&self, url: &str) -> Result<(Vec<u8>, Vec<u8>), String> {

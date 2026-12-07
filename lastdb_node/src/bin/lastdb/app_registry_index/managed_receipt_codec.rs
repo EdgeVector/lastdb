@@ -248,6 +248,7 @@ pub(super) struct StageOptions<'a> {
     pub accept_install: bool,
     pub inactive: bool,
     pub expected_consent_hash: Option<&'a str>,
+    pub allow_local_checkout: bool,
 }
 
 /// The `receipt.index` value that staging `resolution` will persist, without disk I/O.

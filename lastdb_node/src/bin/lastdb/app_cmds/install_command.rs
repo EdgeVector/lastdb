@@ -9,6 +9,7 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
     match action {
         AppCommand::Install {
             app_ids,
+            from_checkout,
             source,
             exclude_app,
             accept_install,
@@ -18,6 +19,16 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
             json,
             ..
         } => {
+            if let Some(dir) = from_checkout {
+                pin_app_env(home, None)?;
+                return super::checkout_install::install(
+                    home,
+                    &dir,
+                    accept_install,
+                    inactive,
+                    json,
+                );
+            }
             pin_app_env(home, source.env.as_deref())?;
             let accept = (
                 accept_install,

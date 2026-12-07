@@ -1,0 +1,204 @@
+//! Public registry catalog search (`lastdb app search`).
+
+use std::collections::BTreeMap;
+
+use app_identity_crypto::ListEntry;
+use exemem_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use super::registry::{parse_environment, RegistryClient};
+use crate::cli_defs::AppSearchArgs;
+
+#[derive(Serialize)]
+struct SearchAppRow<'a> {
+    app_id: &'a str,
+    version: &'a str,
+    score: u64,
+    description: Option<&'a str>,
+    publisher_account: &'a str,
+    schemas_read: Vec<&'a str>,
+    schemas_write: Vec<&'a str>,
+    dependencies: Dependencies,
+}
+
+/// Search or browse listed public apps on the selected registry channel.
+pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
+    let env = parse_environment(&args.registry.env)?;
+    let client = RegistryClient::new(env, &args.registry.channel)?;
+    let (list, descriptions) = client.load_list_with_descriptions()?;
+    let rank_scores = load_rank_scores(&client);
+    let query = args
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty());
+    let needle = query.map(str::to_ascii_lowercase);
+    let mut rows: Vec<SearchAppRow<'_>> = list
+        .apps
+        .iter()
+        .filter_map(|entry| {
+            if entry.status != "listed" {
+                return None;
+            }
+            let desc = descriptions.get(&entry.app_id).map(String::as_str);
+            if !needle
+                .as_deref()
+                .is_none_or(|q| matches_query(entry, desc, q))
+            {
+                return None;
+            }
+            let score = rank_scores.get(&entry.app_id).copied().unwrap_or(0);
+            Some(SearchAppRow {
+                app_id: &entry.app_id,
+                version: &entry.app_version,
+                score,
+                description: desc,
+                publisher_account: &entry.publisher_account,
+                schemas_read: schema_names(entry.access.as_ref().map(|a| &a.read)),
+                schemas_write: schema_names(entry.access.as_ref().map(|a| &a.write)),
+                dependencies: entry
+                    .dependencies
+                    .clone()
+                    .unwrap_or_else(|| Dependencies::Ranges(BTreeMap::new())),
+            })
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        right
+            .score
+            .cmp(&left.score)
+            .then_with(|| left.app_id.cmp(right.app_id))
+    });
+    if args.json {
+        crate::print_pretty_json(&json!({
+            "channel": args.registry.channel,
+            "environment": args.registry.env,
+            "query": query,
+            "apps": rows,
+        }));
+    } else {
+        print_human(&rows, &args.registry.env, &args.registry.channel, query);
+    }
+    Ok(())
+}
+
+pub(super) fn extract_descriptions(bytes: &[u8]) -> BTreeMap<String, String> {
+    let Ok(doc) =
+        serde_json::from_slice::<exemem_cloud_api::registry::RegistryListDoc<Value>>(bytes)
+    else {
+        return BTreeMap::new();
+    };
+    let mut descriptions = BTreeMap::new();
+    for entry in doc.apps {
+        if let (Some(app_id), Some(desc)) = (
+            entry.get("app_id").and_then(Value::as_str),
+            entry.get("description").and_then(Value::as_str),
+        ) {
+            descriptions.insert(app_id.to_owned(), desc.to_owned());
+        }
+    }
+    descriptions
+}
+
+fn load_rank_scores(client: &RegistryClient) -> BTreeMap<String, u64> {
+    match client.load_rank() {
+        Ok(doc) => doc
+            .apps
+            .into_iter()
+            .map(|app| (app.app_id, app.score))
+            .collect(),
+        Err(error) => {
+            eprintln!("note: signed registry rank unavailable ({error})");
+            BTreeMap::new()
+        }
+    }
+}
+
+fn contains_ci(haystack: &str, needle: &str) -> bool {
+    haystack.to_ascii_lowercase().contains(needle)
+}
+
+fn schema_set_matches(set: &InterfaceSchemaSet, needle: &str) -> bool {
+    match set {
+        InterfaceSchemaSet::All(star) => contains_ci(star, needle),
+        InterfaceSchemaSet::Named(map) => map.keys().any(|name| contains_ci(name, needle)),
+    }
+}
+
+fn matches_query(entry: &ListEntry, description: Option<&str>, needle: &str) -> bool {
+    if contains_ci(&entry.app_id, needle)
+        || contains_ci(&entry.publisher_account, needle)
+        || description.is_some_and(|desc| contains_ci(desc, needle))
+    {
+        return true;
+    }
+    let Some(access) = &entry.access else {
+        return false;
+    };
+    schema_set_matches(&access.read, needle)
+        || schema_set_matches(&access.write, needle)
+        || access.extensions.iter().any(|ext| contains_ci(ext, needle))
+}
+
+fn schema_names(set: Option<&InterfaceSchemaSet>) -> Vec<&str> {
+    match set {
+        None => Vec::new(),
+        Some(InterfaceSchemaSet::All(star)) => vec![star.as_str()],
+        Some(InterfaceSchemaSet::Named(map)) => map.keys().map(String::as_str).collect(),
+    }
+}
+
+fn clean_summary(text: Option<&str>) -> String {
+    let Some(raw) = text else {
+        return "-".to_owned();
+    };
+    let joined = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.is_empty() {
+        "-".to_owned()
+    } else {
+        joined
+    }
+}
+
+fn print_human(rows: &[SearchAppRow<'_>], env: &str, channel: &str, query: Option<&str>) {
+    if rows.is_empty() {
+        if let Some(q) = query {
+            println!("No public apps matching '{q}' on {env}/{channel}.");
+        } else {
+            println!("No public apps listed on {env}/{channel}.");
+        }
+        return;
+    }
+    let id_width = rows
+        .iter()
+        .map(|row| row.app_id.len())
+        .max()
+        .unwrap_or(3)
+        .max("APP".len());
+    let ver_width = rows
+        .iter()
+        .map(|row| row.version.len())
+        .max()
+        .unwrap_or(7)
+        .max("VERSION".len());
+    let score_width = rows
+        .iter()
+        .map(|row| row.score.to_string().len())
+        .max()
+        .unwrap_or(5)
+        .max("SCORE".len());
+    println!(
+        "{:<id_width$}  {:<ver_width$}  {:>score_width$}  DESCRIPTION",
+        "APP", "VERSION", "SCORE"
+    );
+    for row in rows {
+        println!(
+            "{:<id_width$}  {:<ver_width$}  {:>score_width$}  {}",
+            row.app_id,
+            row.version,
+            row.score,
+            clean_summary(row.description)
+        );
+    }
+}

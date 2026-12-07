@@ -13,6 +13,7 @@ mod fetch_cache;
 mod install_poll;
 pub mod key_reads;
 pub mod launch;
+pub mod local_checkout;
 pub mod managed;
 mod managed_manifest;
 mod managed_receipt_codec;
@@ -51,6 +52,7 @@ pub use app_identity_crypto::{
     SignedAppRevocation,
 };
 pub use fetch_cache::{fetch_supported, fetch_supported_fresh};
+pub(crate) use managed_manifest::read_manifest as read_checkout_manifest;
 pub(crate) use place_schemas::place as place_manifest_schemas;
 pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;

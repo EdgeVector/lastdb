@@ -122,6 +122,7 @@ pub fn install(
         accept_install,
         inactive,
         expected_consent_hash: None,
+        allow_local_checkout: false,
     };
     let res = stage_version(resolution, &stage, home, prior.as_ref(), opts).and_then(|new| {
         fs::create_dir_all(root.join(disk_format::layout::MANAGED_VERSIONS_DIR))
@@ -152,7 +153,10 @@ pub(super) fn stage_version(
     opts: StageOptions<'_>,
 ) -> Result<ManagedReceipt, String> {
     let entry = &resolution.entry;
-    if !resolution.trust.starts_with("pinned:") {
+    let local_allowed = opts.allow_local_checkout
+        && resolution.trust == "local-checkout"
+        && resolution.index.starts_with("file://");
+    if !resolution.trust.starts_with("pinned:") && !local_allowed {
         return Err("managed activation requires the pinned registry key".into());
     }
     // A publisher cannot take an app out of its restriction with a later version.

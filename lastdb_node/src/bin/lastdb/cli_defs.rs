@@ -3,11 +3,14 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
+#[path = "cli_defs/advisor.rs"]
+mod advisor;
 #[path = "cli_defs/app.rs"]
 mod app;
 #[path = "cli_defs/cloud.rs"]
 mod cloud;
 
+pub(crate) use advisor::*;
 pub(crate) use app::*;
 pub(super) use cloud::*;
 

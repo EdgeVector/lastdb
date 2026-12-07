@@ -145,7 +145,26 @@ fn installed_by_app(
     if inside_app(&target, root) {
         return Ok(true);
     }
-    Ok(owned.contains(command) && target == bin.join("lastdb"))
+    Ok(
+        (owned.contains(command) || !super::reserved::is_reserved_command(command))
+            && points_to_lastdb_launcher(path, &target, bin),
+    )
+}
+
+fn points_to_lastdb_launcher(path: &Path, target: &Path, bin: &Path) -> bool {
+    let launcher = bin.join("lastdb");
+    if target == launcher || (target.is_relative() && bin.join(target) == launcher) {
+        return true;
+    }
+    let Ok(canon_path) = fs::canonicalize(path) else {
+        return false;
+    };
+    if fs::canonicalize(&launcher).is_ok_and(|canon_launcher| canon_path == canon_launcher) {
+        return true;
+    }
+    std::env::current_exe()
+        .and_then(fs::canonicalize)
+        .is_ok_and(|canon_exe| canon_path == canon_exe)
 }
 
 pub(super) fn inside_app(target: &Path, root: &Path) -> bool {

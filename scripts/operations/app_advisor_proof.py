@@ -55,6 +55,7 @@ def main() -> int:
     summary["rank_schemas"] = len(rank_doc.get("schemas") or [])
 
     check_next_rank(bin_path, summary)
+    check_search(bin_path, summary)
 
     review = run(
         bin_path,
@@ -127,6 +128,26 @@ def main() -> int:
         args.output.write_text(text + "\n")
     print("app advisor proof ok", flush=True)
     return 0
+
+
+def check_search(bin_path: Path, summary: dict[str, object]) -> None:
+    browse = json.loads(
+        run(bin_path, ["app", "search", "--env", "prod", "--channel", "stable", "--json"]).stdout
+    )
+    apps = browse.get("apps")
+    if browse.get("channel") != "stable" or browse.get("environment") != "prod" or not isinstance(apps, list) or not apps:
+        raise SystemExit(f"unexpected app search output: {browse!r}")
+    first = apps[0]
+    for key in ("app_id", "version", "score", "publisher_account", "schemas_read", "schemas_write", "dependencies"):
+        if key not in first:
+            raise SystemExit(f"app search entry missing {key!r}: {first!r}")
+    target_id = first["app_id"]
+    filtered = json.loads(
+        run(bin_path, ["app", "search", target_id, "--env", "prod", "--channel", "stable", "--json"]).stdout
+    )
+    if filtered.get("query") != target_id or not any(row.get("app_id") == target_id for row in filtered.get("apps") or []):
+        raise SystemExit(f"app search query {target_id!r} missed target app: {filtered!r}")
+    summary["search_apps"] = len(apps)
 
 
 def check_next_rank(bin_path: Path, summary: dict[str, object]) -> None:

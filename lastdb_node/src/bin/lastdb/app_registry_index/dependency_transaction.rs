@@ -255,6 +255,7 @@ fn activate_one(p: &Prepared, home: &Path, accept_install: bool) -> Result<Manag
             accept_install,
             inactive: p.inactive,
             expected_consent_hash: Some(&p.consent_hash),
+            allow_local_checkout: false,
         },
     )?;
     fs::create_dir_all(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)?;
