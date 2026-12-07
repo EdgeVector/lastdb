@@ -3,13 +3,16 @@
 import argparse
 import base64
 from datetime import datetime, timezone
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -18,12 +21,44 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 GUIDE = Path(__file__).resolve().parents[2] / "docs/develop-app.md"
 APP = "notes-demo"
 ORIGIN = "https://github.com/example/notes-demo.git"
+NOGIT_ORIGIN = "https://github.com/example/notes-demo-tarball-only.git"
 TITLE = "My first note: Hello LastDB"
 
+SANDBOX_PROBE_PY = """\
+import os, socket, sys
+from pathlib import Path
+owner_home, apps_root, os_home = map(Path, sys.argv[1:4])
+if sys.platform == "darwin":
+    for secret in (owner_home / "recovery-phrase.txt", apps_root / "other-app/data/secret.txt", apps_root / "private-lists.json"):
+        try:
+            secret.read_text()
+            raise SystemExit(f"sandbox allowed reading {secret}")
+        except PermissionError:
+            pass
+    for sock_name in ("folddb.sock", "apps.sock"):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.connect(str(owner_home / sock_name))
+            raise SystemExit(f"sandbox allowed connecting to {sock_name}")
+        except PermissionError:
+            pass
+        finally:
+            sock.close()
+    for persist_dir in (os_home / ".config/lastdb", os_home / "Library/LaunchAgents", os_home / ".local/bin"):
+        try:
+            (persist_dir / "sandbox-escape").write_text("x")
+            raise SystemExit(f"sandbox allowed writing {persist_dir}")
+        except PermissionError:
+            pass
+(Path(os.environ["LASTDB_APP_DATA"]) / "sandbox-ok.txt").write_text("ok")
+print("SANDBOX_OK")
+"""
 
-def run(directory, *argv, expected=0):
-    result = subprocess.run(argv, cwd=directory, text=True, stdout=subprocess.PIPE, timeout=360)
-    if result.returncode != expected:
+
+def run(directory, *argv, expected=0, capture_err=False):
+    stderr = subprocess.STDOUT if capture_err else None
+    result = subprocess.run(argv, cwd=directory, text=True, stdout=subprocess.PIPE, stderr=stderr, timeout=360)
+    if (expected is not None and result.returncode != expected) or (expected is None and result.returncode == 0):
         raise RuntimeError(f"{argv} exited {result.returncode}: {result.stdout}")
     return result.stdout.strip()
 
@@ -53,10 +88,8 @@ def edit_schema(source):
     path.write_text(json.dumps(manifest, indent=2) + "\n")
     path = source / "app.ts"
     app = path.read_text()
-    app, writes = re.subn(r"(?ms)^  const write = await db\.write\(\[.*?^  \]\);$",
-                          lambda _: indent(write), app)
-    app, reads = re.subn(r"(?ms)^  if \(note === undefined.*?^  console\.log\(note\.record\.note_text\);$",
-                         lambda _: indent(read), app)
+    app, writes = re.subn(r"(?ms)^  const write = await db\.write\(\[.*?^  \]\);$", lambda _: indent(write), app)
+    app, reads = re.subn(r"(?ms)^  if \(note === undefined.*?^  console\.log\(note\.record\.note_text\);$", lambda _: indent(read), app)
     require(writes == reads == 1, "the documented schema edit no longer applies to the starter")
     path.write_text(app)
 
@@ -65,12 +98,12 @@ def indent(snippet):
     return "\n".join("  " + line for line in snippet.rstrip().splitlines())
 
 
-def commit(source):
-    run(source, "git", "init", "-q")
-    run(source, "git", "remote", "add", "origin", ORIGIN)
+def commit(source, message="Follow the LastDB developer guide"):
+    if not (source / ".git").exists():
+        run(source, "git", "init", "-q")
+        run(source, "git", "remote", "add", "origin", ORIGIN)
     run(source, "git", "add", ".")
-    run(source, "git", "-c", "user.name=LastDB CI", "-c", "user.email=lastdb-ci@example.invalid",
-        "commit", "-qm", "Follow the LastDB developer guide")
+    run(source, "git", "-c", "user.name=LastDB CI", "-c", "user.email=lastdb-ci@example.invalid", "commit", "-qm", message)
     return run(source, "git", "rev-parse", "HEAD")
 
 
@@ -79,32 +112,102 @@ def encode(value):
 
 
 def json_bytes(value):
-    # This generated starter statement has only ASCII keys and scalar strings,
-    # integers, objects and arrays, so compact sorted JSON matches its JCS bytes.
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
 
-def local_catalog(directory, listing, catalog):
+def sign_entry(listing, publisher, source_override=None, sha_override=None, version_override=None):
     entry = {key: value for key, value in listing.items() if key != "description"}
-    publisher = Ed25519PrivateKey.generate()
+    for key, val in (("source", source_override), ("sha", sha_override), ("app_version", version_override)):
+        if val:
+            entry[key] = val
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     entry.update(publisher_sig=encode(publisher.sign(json_bytes(entry))),
                  publisher_key=encode(publisher.public_key().public_bytes_raw()),
                  publisher_account="local-quickstart-proof", status="listed", published_at=now)
-    api = entry["api_version"]
-    payload = json_bytes({"list_version": 2, "channel": "next", "api_version": api,
-                          "generated_at": now, "seq": 1, "apps": [entry], "releases": [entry]})
+    return entry
+
+
+def write_catalog(directory, catalog, api, seq, apps, releases, tarballs=None, revocations=None):
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    doc = {"list_version": 2, "channel": "next", "api_version": api, "generated_at": now,
+           "seq": seq, "apps": apps, "releases": releases}
+    if tarballs:
+        doc["tarballs"] = tarballs
+    if revocations:
+        doc["revocations"] = revocations
+    payload = json_bytes(doc)
     digest = hashlib.sha256(payload).hexdigest()
     public = catalog.public_key().public_bytes_raw()
     target = directory / "next" / "api" / str(api) / "releases.json"
-    target.parent.mkdir(parents=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(payload)
-    signature = {
-        "alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
-        "payload_sha256": digest, "sig": encode(catalog.sign(digest.encode("ascii"))),
-    }
-    target.with_suffix(".json.sig").write_bytes(json_bytes(signature))
-    target.with_suffix(".signed.json").write_bytes(json_bytes({"payload": encode(payload), "signature": signature}))
+    sig = {"alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
+           "payload_sha256": digest, "sig": encode(catalog.sign(digest.encode("ascii")))}
+    target.with_suffix(".json.sig").write_bytes(json_bytes(sig))
+    target.with_suffix(".signed.json").write_bytes(json_bytes({"payload": encode(payload), "signature": sig}))
+
+
+def sign_tarball_meta(publisher, sha, gz_bytes):
+    digest = hashlib.sha256(gz_bytes).hexdigest()
+    stmt = {"kind": "lastdb:app-tarball:v1", "app_id": APP, "sha": sha, "tarball_sha256": digest, "size": len(gz_bytes)}
+    return {f"{APP}@{sha}": {"sha256": digest, "size": len(gz_bytes),
+                             "publisher_key": encode(publisher.public_key().public_bytes_raw()),
+                             "publisher_sig": encode(publisher.sign(json_bytes(stmt)))}}
+
+
+def sign_revocation_entry(signer, api, target_type, target_value):
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stmt = {"kind": "lastdb:app-revocation:v1", "app_id": APP, "channel": "next", "api_version": api,
+            "target": {"type": target_type, "value": target_value}, "reason": "quickstart revocation proof", "revoked_at": now}
+    return {"statement": stmt, "signer_key": encode(signer.public_key().public_bytes_raw()),
+            "sig": encode(signer.sign(json_bytes(stmt)))}
+
+
+def build_checkout_tar_gz(source):
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            for rel in sorted(run(source, "git", "ls-files").splitlines()):
+                full = source / rel
+                data = full.read_bytes()
+                info = tarfile.TarInfo(name=rel)
+                info.size, info.mode = len(data), (0o755 if os.access(full, os.X_OK) else 0o644)
+                tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def build_chained_symlink_tar_gz(manifest_bytes):
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            m = tarfile.TarInfo(name="lastdb-app.json")
+            m.size, m.mode = len(manifest_bytes), 0o644
+            tar.addfile(m, io.BytesIO(manifest_bytes))
+            for link_path, link_target in (("a/b/c/s1", "../../.."), ("s2", "a/b/c/s1/../../outside")):
+                s = tarfile.TarInfo(name=link_path)
+                s.type, s.linkname = tarfile.SYMTYPE, link_target
+                tar.addfile(s)
+    return buf.getvalue()
+
+
+def prepare_tarball_release(source):
+    manifest_path = source / "lastdb-app.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["version"] = "0.1.1"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    (source / "sandbox_probe.py").write_text(SANDBOX_PROBE_PY)
+    launcher = source / "bin" / APP
+    launcher.write_text(
+        "#!/bin/sh\nset -eu\ncd \"$(dirname \"$0\")/..\"\n"
+        "if [ \"${1:-}\" = \"sandbox-probe\" ]; then shift; exec python3 ./sandbox_probe.py \"$@\"; fi\n"
+        "exec bun ./app.ts \"$@\"\n"
+    )
+    launcher.chmod(0o755)
+    rev2, key = commit(source, "Release 0.1.1 with sandbox probe"), f"url.{source.as_uri()}.insteadOf"
+    run(source, "git", "config", "--global", "--unset", key)
+    try: listing2 = preview(source, rev2)
+    finally: run(source, "git", "config", "--global", key, ORIGIN)
+    return rev2, listing2, build_checkout_tar_gz(source)
 
 
 def preview(source, rev):
@@ -124,10 +227,97 @@ def preview(source, rev):
     return report["listing"]
 
 
-def install_and_open(source, rev, index):
+def exercise_security_controls(source, prefix, exec_node, index, catalog, publisher, entry1, owner_home, apps_root):
+    api = entry1["api_version"]
+    os_home = Path(os.environ["HOME"])
+    for d in (os_home / ".config/lastdb", os_home / "Library/LaunchAgents", os_home / ".local/bin"):
+        d.mkdir(parents=True, exist_ok=True)
+    (owner_home / "recovery-phrase.txt").write_text("synthetic-ci-phrase\n")
+    (apps_root / "other-app/data").mkdir(parents=True, exist_ok=True)
+    (apps_root / "other-app/data/secret.txt").write_text("sibling-secret\n")
+    (apps_root / "private-lists.json").write_text("{}\n")
+
+    rev2, listing2, gz2 = prepare_tarball_release(source)
+    entry2_git = sign_entry(listing2, publisher)
+    tar_meta2 = sign_tarball_meta(publisher, rev2, gz2)
+    tar_dir = index / "tarballs" / APP
+    tar_dir.mkdir(parents=True, exist_ok=True)
+    tar_file = tar_dir / f"{rev2}.tar.gz"
+
+    # Missing signed tarball must fail closed (never silently fall back to git clone).
+    write_catalog(index, catalog, api, 2, [entry2_git], [entry1, entry2_git], tarballs=tar_meta2)
+    missing_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
+                      "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    require("missing" in missing_err.lower(), f"missing signed tarball did not fail closed: {missing_err}")
+
+    # Tampered tarball bytes must fail SHA-256 verification.
+    tampered = bytearray(gz2)
+    tampered[-1] ^= 0xFF
+    tar_file.write_bytes(bytes(tampered))
+    sha_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
+                  "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    require("sha-256 mismatch" in sha_err.lower(), f"tampered tarball did not fail closed: {sha_err}")
+
+    # Chained-symlink escape archive must fail closed even when validly signed.
+    sym_sha = "b" * 40
+    sym_gz = build_chained_symlink_tar_gz((source / "lastdb-app.json").read_bytes())
+    (tar_dir / f"{sym_sha}.tar.gz").write_bytes(sym_gz)
+    entry_sym = sign_entry(listing2, publisher, source_override=NOGIT_ORIGIN, sha_override=sym_sha, version_override="0.1.2")
+    write_catalog(index, catalog, api, 3, [entry_sym], [entry1, entry_sym],
+                  tarballs=sign_tarball_meta(publisher, sym_sha, sym_gz))
+    sym_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
+                  "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    require("escapes archive root" in sym_err, f"chained-symlink tarball was not rejected: {sym_err}")
+
+    # Valid signed tarball install with unreachable git origin + macOS Seatbelt boundary probe.
+    tar_file.write_bytes(gz2)
+    entry2_nogit = sign_entry(listing2, publisher, source_override=NOGIT_ORIGIN)
+    write_catalog(index, catalog, api, 4, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2)
+    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
+        "--index", str(index), "--accept-install", "--json")
+    status2 = json.loads(run(source, *exec_node, "status", APP, "--check", "--json"))
+    require(status2[0]["installed_release"] == rev2, "tarball upgrade did not activate rev2")
+    require(run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB") == TITLE, "tarball roundtrip failed")
+    probe_args = ["run", APP, APP, "sandbox-probe", str(owner_home), str(apps_root), str(os_home)]
+    require(run(source, *exec_node, *probe_args) == "SANDBOX_OK", "sandbox probe failed")
+    spoofed = run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_IN_APP_SANDBOX=1",
+                  "lastdb", "app", *probe_args)
+    require(spoofed == "SANDBOX_OK", "LASTDB_IN_APP_SANDBOX=1 bypassed Seatbelt")
+
+    # Cross-publisher forged revocation must NOT match or deactivate notes-demo.
+    other_pub = Ed25519PrivateKey.generate()
+    write_catalog(index, catalog, api, 5, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2,
+                  revocations=[sign_revocation_entry(other_pub, api, "version", "0.1.1")])
+    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
+        "--index", str(index), "--accept-install", "--json")
+    require(run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB") == TITLE,
+            "cross-publisher revocation deactivated app")
+
+    # Legitimate publisher revocation deactivates app, blocks launch, and persists across seq updates.
+    pub_b64 = encode(publisher.public_key().public_bytes_raw())
+    real_rev = sign_revocation_entry(publisher, api, "publisher_key", pub_b64)
+    write_catalog(index, catalog, api, 6, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2,
+                  revocations=[real_rev])
+    deact = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
+                           "--index", str(index), "--accept-install", "--json"))
+    require(deact[0]["state"] == "deactivated" and deact[0]["receipt"]["inactive"] is True,
+            f"revoked app was not deactivated: {deact}")
+    run_err = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello", expected=None, capture_err=True)
+    require("deactivated" in run_err, f"deactivated app was allowed to run: {run_err}")
+
+    # Subsequent catalog seq omitting revocations still enforces retained revocation from cache.
+    write_catalog(index, catalog, api, 7, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2)
+    retained_err = run(source, *exec_node, "list", APP, "--env", "prod", "--channel", "next",
+                       "--index", str(index), "--json", expected=None, capture_err=True)
+    require(f"no app '{APP}'" in retained_err, f"omitted revocation resurrected revoked app: {retained_err}")
+
+
+def install_and_open(source, rev, index, catalog, publisher, entry1):
     prefix = ["lastdb", "dev", "--session", "registry-proof"]
-    run(source, *prefix, "up")
+    state = json.loads(run(source, *prefix, "up", "--json"))
     try:
+        owner_home = Path(state["nodes"][0]["home"])
+        apps_root = owner_home.parent / "apps" / owner_home.name
         exec_node = [*prefix, "exec", "owner", "--", "lastdb", "app"]
         run(source, *exec_node, "install", APP, "--env", "prod", "--channel", "next",
             "--index", str(index), "--accept-install", "--json")
@@ -135,6 +325,7 @@ def install_and_open(source, rev, index):
         require(status[0]["installed_release"] == rev, "the installed commit differs from the dry run")
         reopened = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB")
         require(reopened == TITLE, "the registry launcher did not read the evolved schema")
+        exercise_security_controls(source, prefix, exec_node, index, catalog, publisher, entry1, owner_home, apps_root)
     finally:
         run(source, *prefix, "down", "--delete")
 
@@ -151,13 +342,13 @@ def proof(directory, catalog):
         rev = commit(source)
         listing = preview(source, rev)
         index = directory / "index"
-        local_catalog(index, listing, catalog)
-        # Map only the generated app's declared HTTPS origin to its local Git
-        # checkout. The installer still clones, verifies the SHA and runs the plan.
+        publisher = Ed25519PrivateKey.generate()
+        entry1 = sign_entry(listing, publisher)
+        write_catalog(index, catalog, entry1["api_version"], 1, [entry1], [entry1])
         run(directory, "git", "config", "--global", f"url.{source.as_uri()}.insteadOf", ORIGIN)
-        install_and_open(source, rev, index)
+        install_and_open(source, rev, index, catalog, publisher, entry1)
         print(f"Quickstart created, edited, checked, previewed and installed {APP} at {rev}.")
-        print("The signed local registry install ran the app and read back its title and text.")
+        print("Verified Seatbelt sandbox, signed tarball & chained-symlink rejection, and revocation retention.")
     finally:
         if source.is_dir():
             run(source, "lastdb", "dev", "down", "--delete")
@@ -193,7 +384,6 @@ def main():
         return
     cli = args.cli.resolve(strict=True)
     catalog = Ed25519PrivateKey.from_private_bytes(args.catalog_key.read_bytes())
-    # The session app and owner sockets must fit macOS's Unix socket path limit.
     with tempfile.TemporaryDirectory(prefix="ldb-", dir="/tmp") as temporary:
         directory = Path(temporary).resolve()
         home = directory / "h"

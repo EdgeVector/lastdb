@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 #[derive(Args, Debug, Clone)]
 pub(crate) struct AdvisorRegistryArgs {
-    /// Registry environment that hosts the signed rank file.
-    #[arg(long, value_parser = ["dev", "prod"], default_value = "prod")]
-    pub env: String,
+    /// Registry environment that hosts the signed rank file (`dev` or `prod`).
+    #[arg(long, value_parser = ["dev", "prod"])]
+    pub env: Option<String>,
     /// Registry channel for the signed rank file (`stable` or `next`).
     #[arg(long, default_value = "stable")]
     pub channel: String,

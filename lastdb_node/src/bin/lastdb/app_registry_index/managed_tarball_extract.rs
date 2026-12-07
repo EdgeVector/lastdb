@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::managed_tarball_symlinks::{validate_symlink_target_syntax, verify_archive_symlinks};
 use super::str_err;
 
 pub(super) const MAX_TAR_MEMBERS: usize = 4096;
@@ -41,6 +42,12 @@ struct PaxOverrides {
     size: Option<u64>,
 }
 
+impl PaxOverrides {
+    fn has_pending(&self) -> bool {
+        self.path.is_some() || self.linkpath.is_some() || self.size.is_some()
+    }
+}
+
 struct UnpackState {
     member_count: usize,
     total_uncompressed: usize,
@@ -71,15 +78,30 @@ pub(super) fn unpack_tar_stream(
         verify_tar_checksum(header)?;
         let typeflag = header[156];
         let header_size = parse_tar_size(&header[124..136])?;
-        let data_size = pax.size.take().unwrap_or(header_size);
+        let raw_size = match typeflag {
+            b'0' | b'\0' => pax.size.take().unwrap_or(header_size),
+            b'2' | b'5' => {
+                if pax.size.take().is_some_and(|s| s != 0) {
+                    return Err(
+                        "tarball directory or symlink cannot carry a non-zero PAX size".into(),
+                    );
+                }
+                header_size
+            }
+            _ => header_size,
+        };
+        let data_size = usize::try_from(raw_size).map_err(|_| "tarball member size overflow")?;
         let data_end = offset
-            .checked_add(data_size as usize)
+            .checked_add(data_size)
             .ok_or("tarball member size overflow")?;
         if data_end > stream.len() {
             return Err("tarball archive is truncated".into());
         }
         let payload = &stream[offset..data_end];
-        let padded = (data_size as usize).div_ceil(TAR_BLOCK) * TAR_BLOCK;
+        let padded = data_size
+            .div_ceil(TAR_BLOCK)
+            .checked_mul(TAR_BLOCK)
+            .ok_or("tarball block offset overflow")?;
         offset = offset
             .checked_add(padded)
             .ok_or("tarball block offset overflow")?;
@@ -87,28 +109,32 @@ pub(super) fn unpack_tar_stream(
             return Err("tarball archive padding is truncated".into());
         }
         match typeflag {
-            b'g' => continue,
-            b'x' => {
-                parse_pax_records(payload, &mut pax)?;
-                continue;
+            b'g' => {
+                let mut global_pax = PaxOverrides::default();
+                parse_pax_records(payload, &mut global_pax)?;
+                if global_pax.has_pending() {
+                    return Err(
+                        "tarball PAX global path/linkpath/size overrides are forbidden".into(),
+                    );
+                }
             }
-            b'L' => {
-                pax.path = Some(trim_nul_utf8(payload)?.to_owned());
-                continue;
-            }
-            b'K' => {
-                pax.linkpath = Some(trim_nul_utf8(payload)?.to_owned());
-                continue;
-            }
+            b'x' => parse_pax_records(payload, &mut pax)?,
+            b'L' => pax.path = Some(trim_nul_utf8(payload)?.to_owned()),
+            b'K' => pax.linkpath = Some(trim_nul_utf8(payload)?.to_owned()),
             b'0' | b'\0' | b'2' | b'5' => {
                 unpack_tar_member(checkout, header, typeflag, payload, &mut pax, &mut state)?;
             }
             _ => return Err("tarball contains an unsupported member type".into()),
         }
     }
+    if pax.has_pending() {
+        return Err("tarball ends with an unconsumed PAX/GNU extended header".into());
+    }
     if !state.has_manifest {
         return Err("tarball must contain a regular lastdb-app.json at archive root".into());
     }
+    let canon_checkout = fs::canonicalize(checkout).map_err(str_err)?;
+    verify_archive_symlinks(&state.entries, Some(&canon_checkout))?;
     Ok(state.entries)
 }
 
@@ -127,6 +153,9 @@ fn unpack_tar_member(
     let raw_name = pax.path.take().map_or_else(|| ustar_path(header), Ok)?;
     let norm_opt = normalize_tar_path(&raw_name, typeflag == b'5')?;
     let pax_link = pax.linkpath.take();
+    if typeflag != b'2' && pax_link.is_some() {
+        return Err("tarball non-symlink member cannot carry a PAX linkpath".into());
+    }
     let Some(rel_path) = norm_opt else {
         return Ok(());
     };
@@ -145,7 +174,7 @@ fn unpack_tar_member(
     if typeflag == b'2' {
         let link_target =
             pax_link.map_or_else(|| trim_nul_utf8(&header[157..257]).map(str::to_owned), Ok)?;
-        validate_symlink_target(&rel_path, &link_target)?;
+        validate_symlink_target_syntax(&rel_path, &link_target)?;
         let dest = prepare_entry_dest(checkout, &rel_path)?;
         #[cfg(unix)]
         std::os::unix::fs::symlink(&link_target, &dest).map_err(str_err)?;
@@ -305,31 +334,6 @@ fn normalize_tar_path(raw: &str, is_dir: bool) -> Result<Option<String>, String>
         return Err(format!("tarball contains a forbidden path '{raw}'"));
     }
     Ok(Some(parts.join("/")))
-}
-
-pub(super) fn validate_symlink_target(rel_path: &str, target: &str) -> Result<(), String> {
-    if target.is_empty() || target.contains('\0') || target.starts_with('/') {
-        return Err(format!(
-            "tarball symlink '{rel_path}' has an invalid target"
-        ));
-    }
-    let parent_depth = Path::new(rel_path)
-        .parent()
-        .map_or(0usize, |p| p.components().count());
-    let mut depth = isize::try_from(parent_depth).unwrap_or(isize::MAX);
-    for seg in target.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                depth -= 1;
-                if depth < 0 {
-                    return Err(format!("tarball symlink '{rel_path}' escapes archive root"));
-                }
-            }
-            _ => depth += 1,
-        }
-    }
-    Ok(())
 }
 
 fn ensure_real_dir(root: &Path, rel: &str) -> Result<(), String> {

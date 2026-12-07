@@ -148,7 +148,7 @@ pub mod private_fs {
 pub mod endpoints {
     use std::sync::OnceLock;
 
-    mod gen {
+    pub(super) mod gen {
         include!(concat!(env!("OUT_DIR"), "/environments_generated.rs"));
     }
 
@@ -215,7 +215,7 @@ pub mod endpoints {
         let url = api_url.trim().trim_end_matches('/');
         (!url.is_empty())
             .then(|| {
-                [Environment::Dev, Environment::Prod]
+                [Environment::Prod, Environment::Dev]
                     .into_iter()
                     .find(|e| matches_base(exemem_api_url_for(*e), url))
             })
@@ -227,7 +227,7 @@ pub mod endpoints {
         let url = api_url.trim().trim_end_matches('/');
         (!url.is_empty())
             .then(|| {
-                [Environment::Dev, Environment::Prod]
+                [Environment::Prod, Environment::Dev]
                     .into_iter()
                     .find(|e| matches_base(registry_api_url_for(*e), url))
             })
@@ -237,7 +237,7 @@ pub mod endpoints {
     #[must_use]
     pub fn private_list_prefix_for(index_url: &str) -> Option<(Environment, &str)> {
         let url = index_url.trim().trim_end_matches('/');
-        for env in [Environment::Dev, Environment::Prod] {
+        for env in [Environment::Prod, Environment::Dev] {
             let base = registry_index_url_for(env).trim_end_matches('/');
             if base.is_empty() {
                 continue;
@@ -265,7 +265,7 @@ pub mod endpoints {
         if url.is_empty() {
             return None;
         }
-        [Environment::Dev, Environment::Prod]
+        [Environment::Prod, Environment::Dev]
             .into_iter()
             .find(|e| matches_base(registry_index_url_for(*e), url))
             .or_else(|| private_list_prefix_for(url).map(|(env, _)| env))

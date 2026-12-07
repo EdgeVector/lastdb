@@ -3,8 +3,11 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use serde::Deserialize;
 
+use super::endpoints::gen;
 use super::{paths, private_fs};
 
 const DEV_CONFIG_ENV_JSON: &str = "LASTDB_DEV_ENVIRONMENTS_JSON";
@@ -55,7 +58,7 @@ fn load_raw() -> Option<String> {
         }
     }
     let path = resolve_config_path()?;
-    match private_fs::read_file_limited(&path, MAX_DEV_CONFIG_BYTES, false) {
+    match private_fs::read_file_limited(&path, MAX_DEV_CONFIG_BYTES, true) {
         Ok(Some(bytes)) => {
             let Ok(text) = String::from_utf8(bytes) else {
                 tracing::warn!(
@@ -69,7 +72,7 @@ fn load_raw() -> Option<String> {
         Ok(None) => None,
         Err(error) => {
             tracing::warn!(
-                "failed to read DEV endpoints file {}: {error}",
+                "failed to read DEV endpoints file {} (must be a private mode-0600 file): {error}",
                 path.display()
             );
             None
@@ -99,6 +102,104 @@ fn resolve_config_path() -> Option<PathBuf> {
                 .map(|home| PathBuf::from(home).join(".config"))
         })?;
     Some(base.join("lastdb").join("dev-environments.json"))
+}
+
+fn matches_prod_url(candidate: &str) -> bool {
+    let norm = candidate.trim().trim_end_matches('/');
+    if norm.is_empty() {
+        return false;
+    }
+    let lower = norm.to_ascii_lowercase();
+    for prod in [
+        gen::PROD_EXEMEM_API,
+        gen::PROD_REGISTRY_INDEX,
+        gen::PROD_REGISTRY_API,
+        gen::PROD_NODE_INDEX,
+    ] {
+        let prod_norm = prod.trim().trim_end_matches('/');
+        if prod_norm.is_empty() {
+            continue;
+        }
+        let prod_lower = prod_norm.to_ascii_lowercase();
+        if lower == prod_lower
+            || lower
+                .strip_prefix(&prod_lower)
+                .is_some_and(|rest| rest.starts_with('/'))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn same_key(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    match (BASE64.decode(left), BASE64.decode(right)) {
+        (Ok(a), Ok(b)) => !a.is_empty() && a == b,
+        _ => false,
+    }
+}
+
+fn matches_prod_key(candidate: &str) -> bool {
+    let key = candidate.trim();
+    if key.is_empty() {
+        return false;
+    }
+    same_key(key, gen::PROD_REGISTRY_LIST_KEY.trim())
+        || gen::PROD_NODE_RELEASE_KEYS
+            .iter()
+            .any(|prod| same_key(key, prod.trim()))
+}
+
+fn validate_dev_url(field: &str, value: Option<&str>) -> Result<(), ()> {
+    let Some(trimmed) = value.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let Some(after_scheme) = trimmed.strip_prefix("https://") else {
+        tracing::warn!("runtime DEV endpoint '{field}' must use https://; rejecting DEV config");
+        return Err(());
+    };
+    if after_scheme.is_empty() || after_scheme.starts_with('/') {
+        tracing::warn!("runtime DEV endpoint '{field}' is missing a host; rejecting DEV config");
+        return Err(());
+    }
+    if matches_prod_url(trimmed) {
+        tracing::warn!(
+            "runtime DEV endpoint '{field}' collides with a compiled-in PROD URL; rejecting DEV config"
+        );
+        return Err(());
+    }
+    Ok(())
+}
+
+fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> bool {
+    for (field, url) in [
+        ("exemem_api", parsed.exemem_api.as_deref()),
+        ("registry_index", parsed.registry_index.as_deref()),
+        ("registry_api", parsed.registry_api.as_deref()),
+        ("node_index", parsed.node_index.as_deref()),
+    ] {
+        if validate_dev_url(field, url).is_err() {
+            return false;
+        }
+    }
+    if parsed
+        .registry_list_key
+        .as_deref()
+        .is_some_and(matches_prod_key)
+        || parsed
+            .node_release_keys
+            .iter()
+            .any(|key| matches_prod_key(key))
+    {
+        tracing::warn!(
+            "runtime DEV configuration reuses a compiled-in PROD public key; rejecting DEV config"
+        );
+        return false;
+    }
+    true
 }
 
 fn leak_non_empty(value: Option<&str>) -> &'static str {
@@ -143,6 +244,9 @@ fn parse_dev_endpoints(raw: &str) -> Option<DevEndpoints> {
         tracing::warn!("runtime DEV environments configuration has invalid field types");
         return None;
     };
+    if !validate_parsed_dev_endpoints(&parsed) {
+        return None;
+    }
     Some(DevEndpoints {
         exemem_api: leak_non_empty(parsed.exemem_api.as_deref()),
         registry_index: leak_non_empty(parsed.registry_index.as_deref()),

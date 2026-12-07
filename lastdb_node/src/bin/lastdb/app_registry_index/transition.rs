@@ -39,3 +39,72 @@ pub(crate) fn check_publisher(
         new = e.publisher_key
     ))
 }
+
+pub(crate) fn revocation_matches_with_rotations(
+    revocation: &super::SignedAppRevocation,
+    entry: &super::ListEntry,
+    rotations: &[super::SignedAppKeyRotation],
+    all_revocations: &[super::SignedAppRevocation],
+) -> bool {
+    if app_identity_crypto::revocation_matches_entry(revocation, entry) {
+        return true;
+    }
+    if rotations.is_empty() {
+        return false;
+    }
+    let stmt = &revocation.statement;
+    if stmt.app_id != entry.app_id
+        || stmt.channel != entry.channel
+        || stmt.api_version != entry.api_version
+    {
+        return false;
+    }
+    use app_identity_crypto::AppRevocationTargetType;
+    let target_matches = match stmt.target.target_type {
+        AppRevocationTargetType::Version => entry.app_version == stmt.target.value,
+        AppRevocationTargetType::Sha => entry.sha == stmt.target.value,
+        AppRevocationTargetType::DelegateKey => entry
+            .publisher_delegation
+            .as_ref()
+            .is_some_and(|d| d.delegate_key == stmt.target.value),
+        AppRevocationTargetType::PublisherKey => entry.publisher_key == stmt.target.value,
+    };
+    if !target_matches {
+        return false;
+    }
+    let filtered: Vec<super::SignedAppRevocation> = all_revocations
+        .iter()
+        .filter(|r| {
+            !(r.statement.app_id == entry.app_id
+                && r.statement.target.target_type == AppRevocationTargetType::PublisherKey
+                && r.statement.target.value == entry.publisher_key
+                && r.signer_key != entry.publisher_key)
+        })
+        .cloned()
+        .collect();
+    app_identity_crypto::has_unrevoked_rotation_path(
+        &entry.app_id,
+        &entry.publisher_key,
+        &revocation.signer_key,
+        rotations,
+        &filtered,
+    )
+}
+
+pub(crate) fn matching_revocation_with_rotations<'a>(
+    entry: &super::ListEntry,
+    revocations: &'a [super::SignedAppRevocation],
+    rotations: &[super::SignedAppKeyRotation],
+) -> Option<&'a super::SignedAppRevocation> {
+    revocations
+        .iter()
+        .find(|rev| revocation_matches_with_rotations(rev, entry, rotations, revocations))
+}
+
+pub(crate) fn is_entry_revoked_with_rotations(
+    entry: &super::ListEntry,
+    revocations: &[super::SignedAppRevocation],
+    rotations: &[super::SignedAppKeyRotation],
+) -> bool {
+    matching_revocation_with_rotations(entry, revocations, rotations).is_some()
+}

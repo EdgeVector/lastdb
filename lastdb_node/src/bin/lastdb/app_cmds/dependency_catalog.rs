@@ -57,12 +57,52 @@ fn same_source(left: &Resolution, right: &Resolution) -> bool {
         }
 }
 
+pub(super) fn ingest_catalog(scope: &mut Scope<'_>, catalog: Catalog) -> Result<(), String> {
+    for rev in &catalog.list.revocations {
+        if !scope.revocations.contains(rev) {
+            scope.revocations.push(rev.clone());
+        }
+    }
+    for rot in &catalog.list.key_rotations {
+        if !scope.key_rotations.contains(rot) {
+            scope.key_rotations.push(rot.clone());
+        }
+    }
+    append_candidates(
+        &mut scope.rows,
+        &mut scope.compat,
+        catalog,
+        scope.outbox,
+        (&scope.revocations, &scope.key_rotations),
+    )?;
+    let (revs, rots) = (&scope.revocations, &scope.key_rotations);
+    scope
+        .rows
+        .retain(|row| !registry::is_entry_revoked_with_rotations(&row.entry, revs, rots));
+    for row in &mut scope.rows {
+        for rev in &scope.revocations {
+            if rev.statement.app_id == row.entry.app_id && !row.revocations.contains(rev) {
+                row.revocations.push(rev.clone());
+            }
+        }
+        for rot in &scope.key_rotations {
+            if rot.app_id == row.entry.app_id && !row.key_rotations.contains(rot) {
+                row.key_rotations.push(rot.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn append_candidates(
     rows: &mut Vec<Resolution>,
     compat: &mut CompatibilityTracker,
     catalog: Catalog,
     outbox: u32,
-    scope_revocations: &[registry::SignedAppRevocation],
+    (scope_revocations, scope_rotations): (
+        &[registry::SignedAppRevocation],
+        &[registry::SignedAppKeyRotation],
+    ),
 ) -> Result<(), String> {
     compat.record(&catalog);
     let Catalog {
@@ -76,8 +116,8 @@ pub(super) fn append_candidates(
     let list_rotations = list.key_rotations;
     let tarballs = list.tarballs;
     for entry in list.apps.into_iter().chain(list.releases) {
-        if registry::is_entry_revoked(&entry, &list_revocations)
-            || registry::is_entry_revoked(&entry, scope_revocations)
+        if registry::is_entry_revoked_with_rotations(&entry, &list_revocations, &list_rotations)
+            || registry::is_entry_revoked_with_rotations(&entry, scope_revocations, scope_rotations)
         {
             continue;
         }
@@ -225,7 +265,16 @@ pub(super) fn retain_installed(
             scope.revocations.push(rev.clone());
         }
     }
-    if registry::is_entry_revoked(&receipt.listing, &scope.revocations) {
+    for rot in &catalog.list.key_rotations {
+        if !scope.key_rotations.contains(rot) {
+            scope.key_rotations.push(rot.clone());
+        }
+    }
+    if registry::is_entry_revoked_with_rotations(
+        &receipt.listing,
+        &scope.revocations,
+        &scope.key_rotations,
+    ) {
         return Ok(Some("the installed dependency matches a signed revocation"));
     }
     catalog.list.apps.retain(|entry| entry == &receipt.listing);
@@ -247,12 +296,13 @@ pub(super) fn retain_installed(
         ));
     }
     let revocations = scope.revocations.clone();
+    let rotations = scope.key_rotations.clone();
     append_candidates(
         &mut scope.rows,
         &mut scope.compat,
         catalog,
         scope.outbox,
-        &revocations,
+        (&revocations, &rotations),
     )?;
     Ok(None)
 }

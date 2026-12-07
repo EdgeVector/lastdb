@@ -63,11 +63,9 @@ COMMANDS = {
         step("cutover list through Brain", ["sm", "cutover", "list"]),
     ],
     "people": [
-        step("check", ["people", "--data-dir", "{home}", "check"]),
         step("person list", ["people", "--data-dir", "{home}", "person", "list"]),
     ],
     "reconciler": [step("status", ["reconciler", "status", "--owner"])],
-    "remote": [step("init", ["ra", "init"]), step("list", ["ra", "list"])],
     "lastcorp": [step("agents", ["lastcorp", "agents"])],
 }
 

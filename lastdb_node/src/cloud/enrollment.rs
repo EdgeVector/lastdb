@@ -113,19 +113,17 @@ pub fn account_from_phrase(phrase: &str) -> Result<AccountId, String> {
     AccountId::try_from(hash).map_err(|_| "invalid recovery account".into())
 }
 
-/// Pin the process environment from the home's saved LastDB Cloud credentials.
+/// Pin the process environment from the home's verified LastDB Cloud credentials.
 pub fn pin_environment_from_home(home: &Path) {
-    let creds = match load_saved_credentials(home) {
+    let verified = match load_verified_cloud_credentials(home) {
         Ok(Some(c)) => c,
         Ok(None) => return,
         Err(error) => {
-            tracing::warn!(target: "lastdb_node::cloud", %error, "saved cloud credentials failed the private owner-file check; the process environment does not follow the home");
+            tracing::warn!(target: "lastdb_node::cloud", %error, "saved cloud credentials failed verification; the process environment does not follow the home");
             return;
         }
     };
-    let Some(cloud_env) = endpoints::environment_for_exemem_api_url(&creds.api_url) else {
-        return;
-    };
+    let cloud_env = verified.env;
     endpoints::set_home_environment(cloud_env);
     tracing::info!(target: "lastdb_node::cloud", %cloud_env, "process environment follows the home cloud environment");
 }

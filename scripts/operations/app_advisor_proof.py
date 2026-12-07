@@ -148,6 +148,27 @@ def check_search(bin_path: Path, summary: dict[str, object]) -> None:
     if filtered.get("query") != target_id or not any(row.get("app_id") == target_id for row in filtered.get("apps") or []):
         raise SystemExit(f"app search query {target_id!r} missed target app: {filtered!r}")
     summary["search_apps"] = len(apps)
+    check_info(bin_path, target_id, summary)
+
+
+def check_info(bin_path: Path, target_id: str, summary: dict[str, object]) -> None:
+    info_doc = json.loads(
+        run(bin_path, ["app", "info", target_id, "--env", "prod", "--channel", "stable", "--json"]).stdout
+    )
+    if info_doc.get("app_id") != target_id or info_doc.get("environment") != "prod" or info_doc.get("channel") != "stable":
+        raise SystemExit(f"unexpected app info JSON output: {info_doc!r}")
+    human = run(bin_path, ["app", "info", target_id, "--env", "prod", "--channel", "stable"]).stdout
+    for header in ("App:", "Version:", "Publisher:"):
+        if header not in human:
+            raise SystemExit(f"app info human output missing {header!r}: {human!r}")
+    unlisted = run(
+        bin_path,
+        ["app", "info", "advisor-unlisted-nonexistent-app", "--env", "prod", "--channel", "stable"],
+        check=False,
+    )
+    if unlisted.returncode == 0 or "is not listed" not in unlisted.stderr:
+        raise SystemExit(f"app info accepted an unlisted app: {unlisted.stdout!r} {unlisted.stderr!r}")
+    summary["info_ok"] = True
 
 
 def check_next_rank(bin_path: Path, summary: dict[str, object]) -> None:

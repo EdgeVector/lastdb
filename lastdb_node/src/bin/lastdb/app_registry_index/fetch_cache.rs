@@ -137,21 +137,15 @@ fn write_cached_list(
         .map_err(str_err)
 }
 
-async fn fetch_list(
+fn verify_downloaded_list(
     location: &IndexLocation,
     channel: &str,
     api: u32,
     trust: &VerifyingKey,
     releases: bool,
-    fresh: bool,
-) -> Result<LoadedInterfaceList, String> {
-    validate_channel(channel)?;
-    let fetched = if releases {
-        location.fetch_releases(channel, api).await
-    } else {
-        location.fetch_interface(channel, api).await
-    };
-    let download = match fetched {
+    fetched: Result<(Vec<u8>, Vec<u8>), String>,
+) -> Download {
+    match fetched {
         Ok((bytes, signature)) => {
             match app_identity_crypto::load_interface_list_detailed(
                 &bytes, &signature, trust, channel, api,
@@ -180,19 +174,39 @@ async fn fetch_list(
             }
         }
         Err(err) => Download::Transport(err),
+    }
+}
+
+async fn fetch_list(
+    location: &IndexLocation,
+    channel: &str,
+    api: u32,
+    trust: &VerifyingKey,
+    releases: bool,
+    fresh: bool,
+) -> Result<LoadedInterfaceList, String> {
+    validate_channel(channel)?;
+    let fetched = if releases {
+        location.fetch_releases(channel, api).await
+    } else {
+        location.fetch_interface(channel, api).await
     };
+    let download = verify_downloaded_list(location, channel, api, trust, releases, fetched);
     let path = cache_file(location, channel, api, trust, releases)?;
     let parent = path.parent().ok_or("registry cache parent missing")?;
     std::fs::create_dir_all(parent).map_err(str_err)?;
     let mut opts = std::fs::OpenOptions::new();
     opts.create(true).truncate(false).read(true).write(true);
-    let lock = opts.open(path.with_extension("lock")).map_err(str_err)?;
+    let lock = opts
+        .open(parent.join(format!("{api}.lock")))
+        .map_err(str_err)?;
     lock.lock().map_err(str_err)?;
     let cached = read_cached_list(&path, trust, channel, api)?;
     match download {
         Download::Verified(boxed) => {
-            let (val, loaded) = *boxed;
-            if let Some((sha, old)) = cached {
+            let (val, mut loaded) = *boxed;
+            let mut prior_revs = Vec::new();
+            if let Some((sha, mut old)) = cached {
                 if loaded.list.seq < old.list.seq {
                     return Err(format!(
                         "registry list rollback rejected: seq {} is below verified seq {}",
@@ -206,9 +220,24 @@ async fn fetch_list(
                             loaded.list.seq
                         ));
                     }
+                    super::retained_revocations::merge_and_persist(
+                        parent,
+                        channel,
+                        api,
+                        &[],
+                        &mut old.list.revocations,
+                    )?;
                     return Ok(old);
                 }
+                prior_revs = old.list.revocations;
             }
+            super::retained_revocations::merge_and_persist(
+                parent,
+                channel,
+                api,
+                &prior_revs,
+                &mut loaded.list.revocations,
+            )?;
             write_cached_list(&path, parent, &val)?;
             Ok(loaded)
         }
@@ -225,10 +254,16 @@ async fn fetch_list(
                     err
                 });
             }
-            let Some((_, old)) = cached else {
+            let Some((_, mut old)) = cached else {
                 return Err(err);
             };
             check_list_constraints(location, &old.list)?;
+            super::retained_revocations::merge_into_cached(
+                parent,
+                channel,
+                api,
+                &mut old.list.revocations,
+            )?;
             eprintln!(
                 "note: registry unreachable; using verified cached seq {}: {err}",
                 old.list.seq
@@ -281,7 +316,7 @@ async fn fetch_supported_with_freshness(
             Err(e) if e.starts_with(ABSENT) => continue,
             Err(e) => return Err(e),
         };
-        newest = newer_generated_at(newest, &loaded.list.generated_at);
+        newest = super::retained_revocations::newer_generated_at(newest, &loaded.list.generated_at);
         if let Some(top) = merged.as_mut() {
             for entry in loaded.list.apps {
                 let shadowed = top.list.apps.iter().any(|e| e.app_id == entry.app_id)
@@ -345,31 +380,9 @@ async fn fetch_supported_with_freshness(
         }
     }
     if let Some(generated_at) = newest.as_deref() {
-        note_stale_list(generated_at);
+        super::retained_revocations::note_stale_list(generated_at);
     }
     merged.ok_or_else(|| {
         format!("{NO_LIST_PREFIX}{channel} list for lastdb app API {min_api} to {api}")
     })
-}
-
-fn newer_generated_at(current: Option<String>, candidate: &str) -> Option<String> {
-    let Ok(at) = chrono::DateTime::parse_from_rfc3339(candidate) else {
-        return current;
-    };
-    let keep = current
-        .as_deref()
-        .is_some_and(|prev| chrono::DateTime::parse_from_rfc3339(prev).is_ok_and(|old| old >= at));
-    if keep {
-        current
-    } else {
-        Some(candidate.to_owned())
-    }
-}
-
-fn note_stale_list(generated_at: &str) {
-    let stale = chrono::DateTime::parse_from_rfc3339(generated_at)
-        .is_ok_and(|stamp| chrono::Utc::now().signed_duration_since(stamp).num_days() >= 7);
-    if stale {
-        eprintln!("note: registry list was generated at {generated_at} (at least 7 days ago)");
-    }
 }

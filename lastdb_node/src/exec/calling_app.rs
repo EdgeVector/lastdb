@@ -162,6 +162,12 @@ pub(in crate::exec) fn serve(
     host: &Host,
     binding: Option<&AppBinding>,
 ) -> UdsResponse {
+    let routed = uds_router::route(req);
+    if matches!(routed, ControlRoute::Version)
+        && binding.is_some_and(|b| b.has_active_grant(&host.app_grants))
+    {
+        return uds_router::version_response();
+    }
     let Some(grant) = req
         .header(HEADER)
         .and_then(|app_id| host.app_grants.get(app_id))
@@ -173,7 +179,7 @@ pub(in crate::exec) fn serve(
         | DataRoute::V1Write
         | DataRoute::V1Changes
         | DataRoute::V1Databases),
-    ) = uds_router::route(req)
+    ) = routed
     else {
         return app_api::refuse(404, "the app socket serves only the app API");
     };

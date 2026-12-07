@@ -11,9 +11,9 @@ use super::managed_manifest::InstallPlan;
 use super::managed_receipt_codec::StageOptions;
 use super::managed_tarball;
 use super::managed_tarball_extract::{
-    validate_symlink_target, EntryKind, TarballManifestEntry, MAX_TAR_MEMBERS,
-    MAX_TAR_UNCOMPRESSED_BYTES,
+    EntryKind, TarballManifestEntry, MAX_TAR_MEMBERS, MAX_TAR_UNCOMPRESSED_BYTES,
 };
+use super::managed_tarball_symlinks::{validate_symlink_target_syntax, verify_archive_symlinks};
 use super::{str_err, Resolution};
 
 const SKIP_DIRS_ANYWHERE: &[&str] = &[".git", "node_modules"];
@@ -240,6 +240,8 @@ fn scan_checkout(checkout_dir: &Path) -> Result<Vec<TarballManifestEntry>, Strin
     if !state.has_manifest {
         return Err("checkout must contain a regular lastdb-app.json at root".into());
     }
+    let canon = fs::canonicalize(checkout_dir).map_err(str_err)?;
+    verify_archive_symlinks(&state.entries, Some(&canon))?;
     Ok(state.entries)
 }
 
@@ -260,6 +262,8 @@ fn stage_checkout_tree(
     if !state.has_manifest {
         return Err("checkout must contain a regular lastdb-app.json at root".into());
     }
+    let canon = fs::canonicalize(&dest).map_err(str_err)?;
+    verify_archive_symlinks(&state.entries, Some(&canon))?;
     let serialized = serde_json::to_vec(&state.entries).map_err(str_err)?;
     let actual_tree_sha256 = fold_db::hex::sha256_hex(&serialized);
     if actual_tree_sha256 != expected_tree_sha256 {
@@ -323,7 +327,7 @@ fn record_entry(
         let target_str = target
             .to_str()
             .ok_or("checkout symlink target is not UTF-8")?;
-        validate_symlink_target(rel, target_str)?;
+        validate_symlink_target_syntax(rel, target_str)?;
         if let Some(dest) = dest_root {
             #[cfg(unix)]
             std::os::unix::fs::symlink(target_str, dest.join(rel)).map_err(str_err)?;
