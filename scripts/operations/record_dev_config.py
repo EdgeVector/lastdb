@@ -16,10 +16,10 @@ def exercise(node, cli):
     prod = json.loads((Path(__file__).resolve().parents[2] / "lastdb_node" / "environments.json").read_text())["environments"]["prod"]
     home = node.root / "dev-config-home"
     env = {key: value for key, value in os.environ.items() if not key.startswith("LASTDB")}
-    made = subprocess.run([str(cli), "backup", "init", "--into", str(home),
+    made = subprocess.run([str(cli), "admin", "backup", "init", "--into", str(home),
         "--recovery-phrase-out", str(home / "recovery-phrase.txt"), "--env", "dev", "--json"],
         env=env, capture_output=True, text=True, timeout=30, check=False)
-    require(made.returncode == 0, "could not prepare synthetic configuration home")
+    require(made.returncode == 0, "could not prepare synthetic configuration home: " + made.stderr[-500:])
     base = {"exemem_api": "https://runtime-dev-config.invalid",
         "registry_list_key": prod["registry_list_key"]}
     cases = [
