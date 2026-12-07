@@ -7,9 +7,8 @@ pub(crate) use super::registry_schemas::{prepare_definition, RegistrySnapshot};
 use crate::app_registry_index::{self as registry, ABSENT};
 use app_identity_crypto::{
     github_repo, verifying_key_from_base64, InterfaceList, VerifyingKey, LIST_CHANNELS,
-    MAX_LIST_BYTES,
+    MAX_LIST_BYTES, MAX_SIGNATURE_ENVELOPE_BYTES, MAX_SIGNED_INDEX_BYTES,
 };
-use exemem_cloud_api::registry::MAX_SIGNED_INDEX_OBJECT_BYTES;
 use lastdb_node::profile::endpoints::{registry_index_url_for, registry_list_key_for, Environment};
 use schema_service_core::ranking::{rank_bundle_path, rank_document_path, RankDocument};
 use serde_json::Value;
@@ -44,7 +43,7 @@ impl RegistryClient {
         let trust = self.trust_key()?;
         let base = self.rank_base()?;
         let bundle_url = format!("{base}/{}", rank_bundle_path(&self.channel));
-        let loaded = match self.fetch_outcome(&bundle_url, MAX_SIGNED_INDEX_OBJECT_BYTES as u64)? {
+        let loaded = match self.fetch_outcome(&bundle_url, MAX_SIGNED_INDEX_BYTES as u64)? {
             FetchOutcome::Bytes(envelope_bytes) => {
                 RankDocument::load_bundle(&envelope_bytes, &trust, &self.channel, 1)
             }
@@ -179,18 +178,15 @@ impl RegistryClient {
         let (trust, base) = (self.trust_key()?, self.index_base()?);
         let bundle_url = format!("{base}/{}/api/1/releases.signed.json", self.channel);
         let (mut list, raw_bytes) =
-            match self.fetch_outcome(&bundle_url, MAX_SIGNED_INDEX_OBJECT_BYTES as u64)? {
+            match self.fetch_outcome(&bundle_url, MAX_SIGNED_INDEX_BYTES as u64)? {
                 FetchOutcome::Bytes(envelope_bytes) => {
-                    let list = app_identity_crypto::load_interface_list_bundle(
+                    app_identity_crypto::load_interface_list_bundle_with_bytes(
                         &envelope_bytes,
                         &trust,
                         &self.channel,
                         1,
                     )
-                    .map_err(|e| self.list_verify_error(&e))?;
-                    let (bytes, _) = app_identity_crypto::decode_signed_bundle(&envelope_bytes)
-                        .map_err(|e| self.list_verify_error(&e))?;
-                    (list, bytes)
+                    .map_err(|e| self.list_verify_error(&e))?
                 }
                 FetchOutcome::Absent(_) => {
                     let url = format!("{base}/{}/api/1.json", self.channel);
@@ -238,7 +234,8 @@ impl RegistryClient {
 
     fn fetch_signed(&self, url: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
         let bytes = self.fetch_bytes(url, MAX_LIST_BYTES as u64)?;
-        let signature = self.fetch_bytes(&format!("{url}.sig"), MAX_LIST_BYTES as u64)?;
+        let signature =
+            self.fetch_bytes(&format!("{url}.sig"), MAX_SIGNATURE_ENVELOPE_BYTES as u64)?;
         Ok((bytes, signature))
     }
 

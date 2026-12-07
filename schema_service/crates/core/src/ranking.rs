@@ -6,7 +6,8 @@
 //! exposes per-schema score, link counts, and using apps for advice.
 
 use app_identity_crypto::{
-    verify_signed_bytes, IndexSignature, VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES,
+    verify_detached_index_signature_with_key, verify_index_envelope_with_key, VerifyingKey,
+    LIST_CHANNELS, MAX_LIST_BYTES,
 };
 use exemem_cloud_api::registry::{RankDocumentDto, RANK_DOCUMENT_VERSION};
 use serde::{Deserialize, Serialize};
@@ -46,12 +47,8 @@ impl RankDocument {
         channel: &str,
         api_version: u32,
     ) -> Result<Self, String> {
-        if bytes.len() > MAX_LIST_BYTES || signature_bytes.len() > MAX_LIST_BYTES {
-            return Err("registry rank document exceeds 2 MiB".into());
-        }
-        let signature: IndexSignature =
-            serde_json::from_slice(signature_bytes).map_err(|e| e.to_string())?;
-        Self::load_with_signature(bytes, &signature, trust, channel, api_version)
+        verify_detached_index_signature_with_key(bytes, signature_bytes, trust, MAX_LIST_BYTES)?;
+        Self::parse_verified(bytes, channel, api_version)
     }
 
     /// Decode an atomic `{ payload, signature }` signed rank bundle, verify it
@@ -62,21 +59,11 @@ impl RankDocument {
         channel: &str,
         api_version: u32,
     ) -> Result<Self, String> {
-        let (bytes, signature) = app_identity_crypto::decode_signed_bundle(envelope_bytes)?;
-        Self::load_with_signature(&bytes, &signature, trust, channel, api_version)
+        let bytes = verify_index_envelope_with_key(envelope_bytes, trust, MAX_LIST_BYTES)?;
+        Self::parse_verified(&bytes, channel, api_version)
     }
 
-    fn load_with_signature(
-        bytes: &[u8],
-        signature: &IndexSignature,
-        trust: &VerifyingKey,
-        channel: &str,
-        api_version: u32,
-    ) -> Result<Self, String> {
-        if bytes.len() > MAX_LIST_BYTES {
-            return Err("registry rank document exceeds 2 MiB".into());
-        }
-        verify_signed_bytes(trust, bytes, signature)?;
+    fn parse_verified(bytes: &[u8], channel: &str, api_version: u32) -> Result<Self, String> {
         let wire: RankDocumentDto =
             serde_json::from_slice(bytes).map_err(|e| format!("invalid registry rank: {e}"))?;
         let by_schema = wire

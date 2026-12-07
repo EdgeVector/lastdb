@@ -18,7 +18,10 @@ from __future__ import annotations
 
 import re
 import sys
-import tomllib
+from python_guard import require_python_311
+
+require_python_311(__file__)
+import tomllib  # noqa: E402
 from pathlib import Path
 
 CONTRACTS_PURITY_RE = re.compile(

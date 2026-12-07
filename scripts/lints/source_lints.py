@@ -14,7 +14,10 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
+from python_guard import require_python_311
+
+require_python_311(__file__)
+import tomllib  # noqa: E402
 from pathlib import Path
 
 EGRESS_RE = re.compile(r"reqwest::(?:Client|ClientBuilder)::(?:new|default|builder)\(\)")

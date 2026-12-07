@@ -111,8 +111,22 @@ pub fn load_interface_list_bundle(
     channel: &str,
     api_version: u32,
 ) -> Result<InterfaceList, String> {
+    load_interface_list_bundle_with_bytes(envelope_bytes, trust, channel, api_version)
+        .map(|(list, _)| list)
+}
+
+/// Authenticate an atomic `{ payload, signature }` signed interface list bundle,
+/// validate every publisher statement and dependency, and return both the
+/// decoded list and the verified raw JSON payload bytes.
+pub fn load_interface_list_bundle_with_bytes(
+    envelope_bytes: &[u8],
+    trust: &VerifyingKey,
+    channel: &str,
+    api_version: u32,
+) -> Result<(InterfaceList, Vec<u8>), String> {
     let bytes = verify_index_envelope_with_key(envelope_bytes, trust, MAX_LIST_BYTES)?;
-    parse_and_validate_list(&bytes, channel, api_version).map(|loaded| loaded.list)
+    let list = parse_and_validate_list(&bytes, channel, api_version)?.list;
+    Ok((list, bytes))
 }
 
 /// Authenticate exact list bytes, then validate every publisher statement and dependency.

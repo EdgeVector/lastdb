@@ -13,8 +13,8 @@ This document explains behaviors, invariants, and examples for what `lastdbd` se
 today.
 
 The app API is the interface for apps installed through the app registry. It
-has two core routes (`/v1/read` and `/v1/write`) plus the `changes`,
-`databases`, `app_bind`, and `mailbox` extensions. Each core route
+has two core routes (`/v1/read` and `/v1/write`) plus the `app_bind`,
+`changes`, `databases`, and `mailbox` extensions. Each core route
 takes a list; one item is a list of one. The owner socket also serves databases,
 sharing, status, the schema catalog, and admin. Record reads and writes go
 through these routes.
@@ -174,6 +174,24 @@ by name, so a new feature does not raise a version.
   An installer reads that list.
 - An extension is frozen once an app in the registry names it. A change that
   would break those apps is a new name beside the old one.
+
+### app_bind
+
+An authorized app binds a per-app capability socket (`/tmp/lastdb-app-<uuid>/<N>`)
+for an already-registered target app (`app`), optionally scoped to a `database`
+and placed under `launcher_dir` (`lastdb-launched-<32hex>` inside `/tmp`).
+
+```
+POST /v1/x/app_bind
+{ "app": "notes", "database": "work" }
+
+200
+{ "socket": "/tmp/lastdb-app-…/1", "data_dir": "<apps root>/notes/databases/<id>/data" }
+```
+
+- Requires the `app_bind` extension on the calling app's grant (otherwise `403 permission_denied`).
+- `database` is optional; omit it for an unbound socket using the target app's default data directory.
+- `launcher_dir` is optional; when set it must name an existing private directory owned by the calling user under `/tmp`.
 
 ### changes
 
