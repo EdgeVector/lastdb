@@ -286,6 +286,8 @@ jobs:
   # No cloud credentials. Try the default token, PROTOCOL_PIN_READ_TOKEN and
   # GH_PAT independently; one stale credential must not suppress another.
   # A missing pin fails closed and reports safe per-credential access statuses.
+  # External fork pull requests lack private-repo secrets: allow them only
+  # when cloud_backup_protocol is unchanged from the PR base commit.
   protocol_pin:
     name: cloud protocol vs deployed storage
     runs-on: ubuntu-24.04
@@ -302,6 +304,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PROTOCOL_PIN_READ_TOKEN: ${{ secrets.PROTOCOL_PIN_READ_TOKEN }}
           GH_PAT: ${{ secrets.GH_PAT }}
+          IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/lints/lint-cloud-protocol-pin.py
 
   # Canonical contracts: regenerate all machine-readable snapshots from `contracts/*`,
