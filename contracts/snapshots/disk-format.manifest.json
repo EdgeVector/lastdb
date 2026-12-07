@@ -402,6 +402,7 @@
       "log_sync_dir": "log-sync",
       "log_sync_wake_file": "wake",
       "logs_dir": "logs",
+      "mailbox_disabled": "mailbox-disabled",
       "mailbox_grant_suffix": ".grant",
       "mailbox_invites_dir": "mailbox-invites",
       "mailbox_joins_dir": "mailbox-joins",

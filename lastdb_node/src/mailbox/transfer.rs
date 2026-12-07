@@ -28,7 +28,7 @@ pub struct StoredObject {
     pub size: u64,
 }
 
-/// Paid mailbox client. Constructing it requires [`super::MAILBOX_FLAG`].
+/// Paid mailbox client. Constructing it requires mailbox to be on.
 pub struct MailboxClient {
     env: Environment,
     api_key: Zeroizing<String>,

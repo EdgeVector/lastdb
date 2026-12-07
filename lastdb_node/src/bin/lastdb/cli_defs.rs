@@ -112,7 +112,10 @@ pub(super) enum Command {
     Telemetry(crate::telemetry_cmds::TelemetryCommand),
     #[command(subcommand)]
     Share(ShareCommand),
-    /// Encrypted mailbox invites. Off unless LASTDB_MAILBOX=1.
+    /// Encrypted mailbox invites. On by default.
+    ///
+    /// Disable with LASTDB_MAILBOX=0, false, or off, or with a regular
+    /// file named mailbox-disabled in the home. The variable overrides the file.
     #[command(subcommand)]
     Mailbox(super::mailbox_cmds::MailboxCommand),
     #[command(subcommand)]

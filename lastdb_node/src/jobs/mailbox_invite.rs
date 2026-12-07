@@ -1,8 +1,9 @@
-//! Owner invite poll. It runs only when `LASTDB_MAILBOX=1`.
+//! Owner invite poll. It runs when mailbox is on for the home.
 //!
 //! Every 60 seconds it reads an open request, signs one grant on the signed
 //! log, and uploads the join. The grant ends at the token end. There is no
-//! revocation. Consent-code invites do not reach this task.
+//! revocation. Consent-code invites do not reach this task. A home with no
+//! cloud credentials leaves the poll idle and does not fail daemon start.
 
 use std::future::Future;
 use std::path::Path;
@@ -39,12 +40,27 @@ pub struct OwnerAnswerContext<'a> {
     pub now_ms: u64,
 }
 
-/// The owner poll when the mailbox flag is on. Otherwise no task.
+/// The owner poll when mailbox is on for this home. Otherwise no task.
+///
+/// Missing mailbox directories are created here, including on a home that
+/// predates mailbox. Creation does not read cloud credentials. A failure to
+/// create them leaves polling off and does not stop the daemon.
 pub fn background(
     host: Arc<Host>,
     shutdown: Arc<AtomicBool>,
 ) -> Option<(&'static str, JoinHandle<()>)> {
-    crate::mailbox::enabled().then(|| ("mailbox invite", spawn(host, shutdown)))
+    if !crate::mailbox::enabled_for_home(&host.home) {
+        return None;
+    }
+    if let Err(error) = crate::mailbox::invite::prepare_home_dirs(&host.home) {
+        tracing::warn!(
+            target: "lastdbd::mailbox",
+            %error,
+            "mailbox directories were not created; invite polling stays off"
+        );
+        return None;
+    }
+    Some(("mailbox invite", spawn(host, shutdown)))
 }
 
 /// Strictly parse any explicit `LASTDB_ENV` / `EXEMEM_ENV` override, failing closed on typos.
@@ -94,16 +110,26 @@ pub fn joiner_environment(home: &Path) -> Result<Environment, String> {
 
 /// Load verified cloud credentials for `home` and cross-check any explicit environment override.
 pub fn load_owner_credentials(home: &Path) -> Result<VerifiedHomeCredentials, MailboxError> {
+    owner_credentials(home)?.ok_or(MailboxError::Configuration("credentials"))
+}
+
+/// Verified credentials, or `None` when this home has no cloud account.
+///
+/// A missing account is not a configuration failure. A saved account that does
+/// not verify still is.
+fn owner_credentials(home: &Path) -> Result<Option<VerifiedHomeCredentials>, MailboxError> {
     let explicit = verify_explicit_env().map_err(|_| MailboxError::Configuration("environment"))?;
-    let creds = load_verified_cloud_credentials(home)
+    let Some(creds) = load_verified_cloud_credentials(home)
         .map_err(|_| MailboxError::Configuration("credentials"))?
-        .ok_or(MailboxError::Configuration("credentials"))?;
+    else {
+        return Ok(None);
+    };
     if let Some(expected) = explicit.or_else(Environment::explicit_from_env) {
         if creds.env != expected {
             return Err(MailboxError::Configuration("environment"));
         }
     }
-    Ok(creds)
+    Ok(Some(creds))
 }
 
 /// Verify that `database_id` exists and is owned (`ReadKey::Derived`) in `home`.
@@ -213,6 +239,9 @@ fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> JoinHandle<()> {
 }
 
 async fn pass(host: &Host) {
+    if !crate::mailbox::enabled_for_home(&host.home) {
+        return;
+    }
     let open = match invite::list_open(&host.home) {
         Ok(open) => open,
         Err(error) => {
@@ -240,7 +269,9 @@ async fn one(host: &Host, invite: &OpenInvite) -> Result<(), MailboxError> {
     if now == 0 || now >= invite.token.body.ends_at_ms.get() {
         return invite::finish_owner(&host.home, &invite.address);
     }
-    let creds = load_owner_credentials(&host.home)?;
+    let Some(creds) = owner_credentials(&host.home)? else {
+        return Ok(());
+    };
     let Some(seed) = crate::offline_home::read_home_identity_seed(&host.home)
         .map_err(|_| MailboxError::Configuration("identity"))?
     else {

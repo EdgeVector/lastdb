@@ -1,4 +1,4 @@
-//! Mailbox client. Off unless [`MAILBOX_FLAG`] is `1`.
+//! Mailbox client. On unless [`MAILBOX_FLAG`] or the home marker turns it off.
 //!
 //! Consent-code invites do not call this module. It seals a mailbox object to
 //! the receiver, asks ExeMem for a 5-minute upload URL, PUTs the signed size
@@ -10,6 +10,8 @@ mod seal;
 mod transfer;
 
 use std::fmt;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use seal::{open_deliver, open_mailbox, seal_deliver, seal_mailbox};
 pub use transfer::{
@@ -24,14 +26,88 @@ use exemem_cloud_api::mailbox::{
 
 use crate::profile::endpoints::Environment;
 
-/// Process environment that turns the client on. Any other value, including
-/// unset, leaves every operation refused.
+/// Process environment that overrides the per-home mailbox setting.
+///
+/// `0`, `false`, `off`, and `no` force mailbox off. `1`, `true`, `on`, and
+/// `yes` force it on. Any other non-empty value forces it off. Unset or blank
+/// leaves the home marker, which defaults to on.
 pub const MAILBOX_FLAG: &str = "LASTDB_MAILBOX";
 
-/// Whether [`MAILBOX_FLAG`] is exactly `1`.
+/// Whether this process allows mailbox operations.
+///
+/// On unless [`MAILBOX_FLAG`] forces mailbox off. The per-home marker is
+/// applied by [`enabled_for_home`].
 #[must_use]
 pub fn enabled() -> bool {
-    matches!(std::env::var(MAILBOX_FLAG).as_deref(), Ok("1"))
+    !matches!(flag(), Flag::Off)
+}
+
+/// Whether mailbox is on for `home`. [`MAILBOX_FLAG`] overrides the home file.
+///
+/// When the variable is unset or blank, a regular
+/// [`disk_format::layout::MAILBOX_DISABLED_FILE`] turns mailbox off. A missing
+/// file, or a path that is not a regular file, leaves mailbox on.
+#[must_use]
+pub fn enabled_for_home(home: &Path) -> bool {
+    match flag() {
+        Flag::Off => false,
+        Flag::On => true,
+        Flag::Default => !home_opted_out(home),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flag {
+    Default,
+    On,
+    Off,
+}
+
+fn flag() -> Flag {
+    let Ok(raw) = std::env::var(MAILBOX_FLAG) else {
+        return Flag::Default;
+    };
+    let word = raw.trim();
+    if word.is_empty() {
+        return Flag::Default;
+    }
+    if off_word(word) {
+        return Flag::Off;
+    }
+    if on_word(word) {
+        return Flag::On;
+    }
+    warn_unrecognized();
+    Flag::Off
+}
+
+fn off_word(word: &str) -> bool {
+    word.eq_ignore_ascii_case("0")
+        || word.eq_ignore_ascii_case("false")
+        || word.eq_ignore_ascii_case("off")
+        || word.eq_ignore_ascii_case("no")
+}
+
+fn on_word(word: &str) -> bool {
+    word.eq_ignore_ascii_case("1")
+        || word.eq_ignore_ascii_case("true")
+        || word.eq_ignore_ascii_case("on")
+        || word.eq_ignore_ascii_case("yes")
+}
+
+fn home_opted_out(home: &Path) -> bool {
+    let path = home.join(disk_format::layout::MAILBOX_DISABLED_FILE);
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+fn warn_unrecognized() {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            target: "lastdb_node::mailbox",
+            "LASTDB_MAILBOX is set to an unrecognized value; mailbox stays off"
+        );
+    }
 }
 
 /// Public GET URL for one object. The host follows `env`.
@@ -68,7 +144,7 @@ pub(super) fn contract_err(err: ContractError) -> MailboxError {
 /// Refusal from the mailbox client. Display text does not include keys or tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailboxError {
-    /// [`MAILBOX_FLAG`] is not `1`.
+    /// Mailbox is off for this process or home.
     Disabled,
     /// A caller-supplied setting is unusable.
     Configuration(&'static str),

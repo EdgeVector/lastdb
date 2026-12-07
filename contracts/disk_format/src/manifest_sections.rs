@@ -102,6 +102,7 @@ fn home_entries_section() -> Value {
         "logs_dir": layout::LOGS_DIR,
         "programs_dir": layout::PROGRAMS_DIR,
         "upgrade_dir": layout::UPGRADE_DIR,
+        "mailbox_disabled": layout::MAILBOX_DISABLED_FILE,
         "mailbox_invites_dir": layout::MAILBOX_INVITES_DIR,
         "mailbox_requests_dir": layout::MAILBOX_REQUESTS_DIR,
         "mailbox_joins_dir": layout::MAILBOX_JOINS_DIR,

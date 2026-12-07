@@ -176,6 +176,19 @@ fn parse_grant(bytes: &[u8]) -> Result<Option<(String, u64)>, MailboxError> {
     Ok(Some((hash.to_owned(), until)))
 }
 
+/// Create the mailbox directories when a home does not have them yet.
+///
+/// Homes created before mailbox, and homes whose directories were removed,
+/// get `mailbox-invites`, `mailbox-requests`, and `mailbox-joins` at mode
+/// `0o700`. A directory that already exists is kept. One whose mode includes
+/// group or other bits is tightened to `0o700`. Calling this again is a no-op
+/// when the directories are already private. It does not read cloud state.
+pub fn prepare_home_dirs(home: &Path) -> Result<(), MailboxError> {
+    ensure_private_dir(&home.join(OWNER_DIR))?;
+    ensure_private_dir(&home.join(REQUEST_DIR))?;
+    ensure_private_dir(&home.join(RESPONSE_DIR))
+}
+
 fn ensure_private_dir(dir: &Path) -> Result<(), MailboxError> {
     match fs::symlink_metadata(dir) {
         Ok(meta) => {

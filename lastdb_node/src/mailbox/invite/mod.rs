@@ -1,4 +1,4 @@
-//! Invite create and redeem. Off unless [`super::MAILBOX_FLAG`] is `1`.
+//! Invite create and redeem. On unless mailbox is turned off.
 //!
 //! Consent-code invites do not call this module. The grant ends at the token's
 //! `ends_at_ms`. Nothing here revokes a grant.
@@ -20,7 +20,8 @@ pub use pending_upload::{
 pub use poll::{joiner_wait_secs, OWNER_POLL_SECS};
 pub use request::{default_joiner_name, retry_decision, seal_request, RetryDecision};
 pub use store::{
-    finish_owner, list_open, load_grant, load_owner_join, load_request, load_response, save_grant,
-    save_owner, save_owner_join, save_request, save_response, OpenInvite,
+    finish_owner, list_open, load_grant, load_owner_join, load_request, load_response,
+    prepare_home_dirs, save_grant, save_owner, save_owner_join, save_request, save_response,
+    OpenInvite,
 };
 pub use token::{issue, parse_token, IssueInvite, IssuedInvite, REDEEM_COMMAND};

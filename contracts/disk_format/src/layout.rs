@@ -128,6 +128,9 @@ pub const MAILBOX_INVITES_DIR: &str = "mailbox-invites";
 pub const MAILBOX_REQUESTS_DIR: &str = "mailbox-requests";
 /// Saved encrypted-mailbox sealed invite join responses directory (`<home>/mailbox-joins`).
 pub const MAILBOX_JOINS_DIR: &str = "mailbox-joins";
+/// Opt-out marker (`<home>/mailbox-disabled`). A regular file turns mailbox off.
+/// Missing means on. Not part of a snapshot.
+pub const MAILBOX_DISABLED_FILE: &str = "mailbox-disabled";
 /// Suffix for recorded grant sidecars inside [`MAILBOX_INVITES_DIR`] (`<address>.grant`).
 pub const MAILBOX_GRANT_SUFFIX: &str = ".grant";
 
