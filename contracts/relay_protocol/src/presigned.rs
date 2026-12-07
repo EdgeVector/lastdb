@@ -176,19 +176,35 @@ fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
         return Some(v4);
     }
     let segs = ip.segments();
-    // NAT64 well-known 64:ff9b::/96, local-use NAT64 64:ff9b:1::/48,
-    // and IPv4-translated ::ffff:0:0/96 embed IPv4 in segments 6..8.
-    if segs[0..6] == [0x0064, 0xff9b, 0, 0, 0, 0]
-        || segs[0..3] == [0x0064, 0xff9b, 0x0001]
-        || segs[0..6] == [0, 0, 0, 0, 0xffff, 0]
-    {
+    // NAT64 well-known 64:ff9b::/96 and IPv4-translated ::ffff:0:0/96 embed IPv4 in segments 6..8.
+    if segs[0..6] == [0x0064, 0xff9b, 0, 0, 0, 0] || segs[0..6] == [0, 0, 0, 0, 0xffff, 0] {
         return Some(ipv4_from_segments(segs[6], segs[7]));
+    }
+    // RFC 8215 local-use NAT64 64:ff9b:1::/48 may use RFC 6052 /48, /56, /64, or /96 prefixes.
+    if segs[0..3] == [0x0064, 0xff9b, 0x0001] {
+        return Some(local_nat64_ipv4(ip));
     }
     // RFC 3056 6to4 2002::/16 embeds IPv4 in segments 1..3.
     if segs[0] == 0x2002 {
         return Some(ipv4_from_segments(segs[1], segs[2]));
     }
     None
+}
+
+fn local_nat64_ipv4(ip: Ipv6Addr) -> Ipv4Addr {
+    let segs = ip.segments();
+    let bytes = ip.octets();
+    // RFC 6052 §2.2 sets octet 8 (`u`) and trailing suffix octets past the embedded IPv4 to zero.
+    if segs[3..6] == [0, 0, 0] || bytes[13..16] != [0, 0, 0] || bytes[8] != 0 {
+        return Ipv4Addr::new(bytes[12], bytes[13], bytes[14], bytes[15]);
+    }
+    if bytes[12] != 0 {
+        return Ipv4Addr::new(bytes[9], bytes[10], bytes[11], bytes[12]);
+    }
+    if bytes[11] != 0 {
+        return Ipv4Addr::new(bytes[7], bytes[9], bytes[10], bytes[11]);
+    }
+    Ipv4Addr::new(bytes[6], bytes[7], bytes[9], bytes[10])
 }
 
 fn ipv4_from_segments(hi: u16, lo: u16) -> Ipv4Addr {
