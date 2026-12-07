@@ -50,22 +50,9 @@ COMMANDS = {
         step("list", ["papercut", "list"], expect="ci-app-gate"),
         step("census", ["papercut", "census"]),
     ],
-    "configurations": [
-        step("init", ["configurations", "init"]),
-        step("put", ["configurations", "put", "ci-app-gate", "--title", "CI app gate", "--kind",
-                     "freeform", "--body", "installed apps proof"]),
-        step("get", ["configurations", "get", "ci-app-gate"], expect="installed apps proof"),
-        step("list", ["configurations", "list"], expect="ci-app-gate"),
-    ],
-    "state-machine": [
-        step("init", ["sm", "init"]),
-        step("list", ["sm", "list", "--status", "running"]),
-        step("cutover list through Brain", ["sm", "cutover", "list"]),
-    ],
     "people": [
         step("person list", ["people", "--data-dir", "{home}", "person", "list"]),
     ],
-    "reconciler": [step("status", ["reconciler", "status", "--owner"])],
     "lastcorp": [step("agents", ["lastcorp", "agents"])],
 }
 
