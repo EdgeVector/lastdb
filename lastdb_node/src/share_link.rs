@@ -33,6 +33,9 @@ pub(crate) struct OpenedLink {
 
 impl OpenedLink {
     pub(crate) fn relay_url(&self) -> String {
+        if let Some(explicit) = crate::cloud::explicit_relay_url() {
+            return explicit;
+        }
         let env = match self.environment {
             ShareEnvironment::Dev => crate::profile::endpoints::Environment::Dev,
             ShareEnvironment::Prod => crate::profile::endpoints::Environment::Prod,

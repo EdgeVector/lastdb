@@ -2649,6 +2649,7 @@
   "x-lastdb-launcher-environment": {
     "LASTDB_APP": "The app id from the installed receipt. The app sends it as the X-LastDB-App header. POST /api/apps/register echoes the app id it was sent, and install sends this id.",
     "LASTDB_APP_DATA": "The app data directory, <apps root>/<app>/data. It stays in place across an upgrade and a launch. The grant records this path at install.",
+    "LASTDB_HOME": "Selected node home directory. Location only; app permissions still use the capability socket.",
     "LASTDB_SOCKET_PATH": "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/apps/bind, falling back to <home>/apps.sock when the daemon is down or does not serve /api/apps/bind.",
     "TMPDIR": "Temporary directory the launcher creates at LASTDB_APP_DATA/tmp."
   },

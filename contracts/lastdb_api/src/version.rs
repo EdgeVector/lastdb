@@ -53,6 +53,7 @@ pub const EXTENSIONS_JSON: &str = r#"["app_bind","changes","databases","mailbox"
 
 /// Environment variables set by the LastDB app launcher (`x-lastdb-launcher-environment`).
 pub const LAUNCHER_ENVIRONMENT: &[(&str, &str)] = &[
+    ("LASTDB_HOME", "Selected node home directory. Location only; app permissions still use the capability socket."),
     (
         "LASTDB_SOCKET_PATH",
         "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/apps/bind, falling back to <home>/apps.sock when the daemon is down or does not serve /api/apps/bind.",

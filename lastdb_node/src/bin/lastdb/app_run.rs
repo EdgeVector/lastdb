@@ -138,6 +138,7 @@ fn prepare(
     };
     child
         .env("LASTDB_SOCKET_PATH", &advertised_socket)
+        .env("LASTDB_HOME", home)
         .env("LASTDB_APP", &app_id)
         .env("LASTDB_APP_DATA", &ctx.paths.data_dir)
         .env("TMPDIR", &temp)
