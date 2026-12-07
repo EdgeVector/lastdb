@@ -115,9 +115,9 @@ fn delegation_allows_quarantine(val: &Value) -> bool {
 fn tarball_semantic_unknown_fields(meta_obj: &Map<String, Value>) -> Vec<String> {
     let mut unknown = Vec::new();
     for (key, val) in meta_obj {
-        if !KNOWN_TARBALL_FIELDS.contains(&key.as_str())
-            && !(!key.contains('.') && key.starts_with("display_") && val.is_string())
-        {
+        let allowed = KNOWN_TARBALL_FIELDS.contains(&key.as_str())
+            || (!key.contains('.') && key.starts_with("display_") && val.is_string());
+        if !allowed {
             unknown.push(key.clone());
         }
     }

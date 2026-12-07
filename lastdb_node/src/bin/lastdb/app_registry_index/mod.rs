@@ -49,9 +49,8 @@ mod transition;
 
 pub(crate) use crate::uds_client::running_node;
 pub use app_identity_crypto::{
-    is_entry_revoked, matching_revocation, valid_app_id, valid_source, validate_channel,
-    IncompatibleEntry, InterfaceList, ListEntry, LoadedInterfaceList, SignedAppKeyRotation,
-    SignedAppRevocation,
+    valid_app_id, valid_source, validate_channel, IncompatibleEntry, InterfaceList, ListEntry,
+    LoadedInterfaceList, SignedAppKeyRotation, SignedAppRevocation,
 };
 pub use fetch_cache::{fetch_supported, fetch_supported_fresh};
 pub(crate) use managed_manifest::read_manifest as read_checkout_manifest;

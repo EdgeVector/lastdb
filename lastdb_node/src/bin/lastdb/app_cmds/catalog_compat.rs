@@ -8,7 +8,7 @@ use lastdb_node::profile::endpoints::Environment;
 use super::{Catalog, ManagedReceipt, Resolution};
 
 #[derive(Default)]
-pub(in super::super) struct CompatibilityTracker {
+pub(in super::super::super) struct CompatibilityTracker {
     verified_current: BTreeSet<(String, String)>,
     verified_versions: BTreeSet<(String, String, String)>,
     incompatible_current: BTreeSet<(String, String)>,
@@ -17,7 +17,7 @@ pub(in super::super) struct CompatibilityTracker {
 }
 
 impl CompatibilityTracker {
-    pub(in super::super) fn record(&mut self, catalog: &Catalog) {
+    pub(in super::super::super) fn record(&mut self, catalog: &Catalog) {
         let channel = &catalog.list.channel;
         for entry in &catalog.list.apps {
             self.verified_current
@@ -51,7 +51,7 @@ impl CompatibilityTracker {
         }
     }
 
-    pub(in super::super) fn record_incompatible_app(&mut self, app_id: &str, channel: &str) {
+    pub(in super::super::super) fn record_incompatible_app(&mut self, app_id: &str, channel: &str) {
         self.incompatible_any.insert(app_id.to_owned());
         self.incompatible_current
             .insert((app_id.to_owned(), channel.to_owned()));
@@ -64,7 +64,7 @@ impl CompatibilityTracker {
         }
     }
 
-    pub(in super::super) fn incompatible_requested<'a>(
+    pub(in super::super::super) fn incompatible_requested<'a>(
         &self,
         requested: &'a [String],
         root_channels: &BTreeMap<String, String>,
@@ -86,7 +86,7 @@ impl CompatibilityTracker {
     /// (including transitive dependencies) when a quarantined current/newer entry
     /// in the same channel would satisfy all requirements of the effective
     /// installed-plus-selected dependency graph.
-    pub(in super::super) fn incompatible_selected(
+    pub(in super::super::super) fn incompatible_selected(
         &self,
         selected: &[Resolution],
         installed: &BTreeMap<String, ManagedReceipt>,
@@ -168,7 +168,7 @@ impl CompatibilityTracker {
     }
 }
 
-pub(in super::super) fn explain(
+pub(in super::super::super) fn explain(
     unavailable: &BTreeMap<String, String>,
     compat: &CompatibilityTracker,
     missing: &BTreeSet<String>,

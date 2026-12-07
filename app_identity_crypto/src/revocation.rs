@@ -321,7 +321,7 @@ fn verify_future_revocation(
             target_type,
             value: val_str.to_owned(),
         })?;
-    } else if !t_val.is_string() && !t_val.as_object().is_some_and(|m| !m.is_empty()) {
+    } else if !t_val.is_string() && t_val.as_object().is_none_or(serde_json::Map::is_empty) {
         return Err(invalid());
     }
     let has_future_delta = kind != APP_REVOCATION_KIND
