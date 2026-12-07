@@ -5,6 +5,7 @@ Runs only inside the existing isolated CI product operation. No cloud requests.
 
 import base64
 import json
+from pathlib import Path
 
 from harness import send_unix_request
 from record_runs import require
@@ -17,7 +18,7 @@ def exercise(node):
             "app": app, "access": {"read": [], "write": [],
                 "extensions": [] if app == apps[2] else ["mailbox"]},
         })
-    socket = node.home / "apps.sock"
+    socket = Path(node.socket).with_name("apps.sock")
 
     def call(app, body):
         status, raw, *_ = send_unix_request(socket, "POST", "/v1/x/mailbox", body,

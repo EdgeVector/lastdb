@@ -13,8 +13,8 @@ This document explains behaviors, invariants, and examples for what `lastdbd` se
 today.
 
 The app API is the interface for apps installed through the app registry. It
-has two core routes (`/v1/read` and `/v1/write`) plus the `changes` and
-`databases` extensions (`/v1/x/changes` and `/v1/x/databases`). Each core route
+has two core routes (`/v1/read` and `/v1/write`) plus the `changes`,
+`databases`, `app_bind`, and `mailbox` extensions. Each core route
 takes a list; one item is a list of one. The owner socket also serves databases,
 sharing, status, the schema catalog, and admin. Record reads and writes go
 through these routes.
@@ -40,7 +40,8 @@ With `--db work`, the launcher calls `POST /api/apps/bind` with
 `{"app":"brain","database":"work"}` and gets `{"socket":"…","data_dir":"…"}`.
 LastDB binds the capability socket to the registered app and the database's ID.
 The launcher supplies the socket and its persistent database-specific data
-directory through `LASTDB_SOCKET_PATH` and `LASTDB_APP_DATA`.
+directory through `LASTDB_SOCKET_PATH` and `LASTDB_APP_DATA`. `LASTDB_HOME`
+names the selected node home for managed child launches; it grants no owner access.
 
 On a database-bound socket, a missing or null database means the bound database
 and an explicit selector must resolve to that same ID. The app's schema and
@@ -1105,6 +1106,9 @@ opaque application messages; invitation policy belongs to People.
   (`mailbox` or `deliver`) and `address`. Voucher uploads and fetch may specify
   `environment` (`prod` or configured `dev`); arbitrary endpoint URLs are refused.
   Fetch returns base64 `object` or null. Upload returns `key`, `sha256`, `size`.
+  Retrying the exact sealed object succeeds when the immutable address already
+  holds those bytes. A different object conflicts; temporarily unavailable
+  public confirmation remains retryable.
 
 All successful replies include `ok: true`. Refusals use the normal app API error
 shape. App-scoped signing cannot sign ordinary grants or database control entries.
@@ -1113,3 +1117,6 @@ The `databases` grant action accepts `Idempotency-Key`. Repeating the same key
 and exact grant parameters returns its original acknowledgement, including its
 original end and signed-entry identity. Changing parameters returns conflict.
 The retry identity is scoped to the app and database and commits with the grant.
+This acknowledgement confirms the local durable signed-log entry and wakes
+publication. A receiver becomes ready only after it verifies and materializes
+the published log; an app must wait for that state before reporting a join complete.

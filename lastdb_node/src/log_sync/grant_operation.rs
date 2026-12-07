@@ -94,6 +94,7 @@ pub(crate) async fn grant(
                 "Idempotency-Key was used with different grant parameters",
             ));
         }
+        super::wake::wake_retry_database(&id);
         return Ok(stored.reply);
     }
     let now = chain_grant::now_ms();

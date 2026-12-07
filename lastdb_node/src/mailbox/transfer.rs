@@ -205,7 +205,11 @@ async fn confirm_upload(
         MailboxUploadKind::DeliverObject => ObjectKind::DeliverObject,
     };
     let existing = read_public(&http_client()?, env, kind, &prepared.address).await?;
-    if existing.as_deref() != Some(object) {
+    let Some(existing) = existing else {
+        // Public CDN negative caches can briefly outlive a successful immutable PUT.
+        return Err(MailboxError::Transport);
+    };
+    if existing.as_slice() != object {
         return Err(MailboxError::WriteOnce);
     }
     Ok(StoredObject {
@@ -276,7 +280,10 @@ async fn store(
         MailboxUploadKind::Mailbox => prepared.address.mailbox_key(),
         MailboxUploadKind::DeliverObject => prepared.address.deliver_key(),
     };
-    if response.key != expected || response.expires_in_seconds != PRESIGN_TTL_SECONDS {
+    if response.key != expected
+        || response.expires_in_seconds == 0
+        || response.expires_in_seconds > PRESIGN_TTL_SECONDS
+    {
         return Err(MailboxError::Contract("upload.response"));
     }
     relay_protocol::presigned::validate_presigned_url("", &response.url)
