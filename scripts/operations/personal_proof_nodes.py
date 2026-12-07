@@ -1,8 +1,7 @@
 """Real nodes, the reference relay and record helpers for the personal database proof.
 
-`Relay` runs the reference relay on a fixed port so it can stop and come back at one address, and
-reads its request log. `Device` is one real `lastdbd` process with a home of its own, and reads the
-spool of accepted writes, the confirmed upload position and the peak memory of its daemon.
+`Relay` runs the reference relay on a fixed port so it can stop and come back at one address.
+`Device` is one real `lastdbd` with its own home, and reads the spool, upload position and peak memory.
 """
 import json
 import os
@@ -35,19 +34,23 @@ FILE_MARK, NAME_MARK = "FILEMARK-9f3c2a71d4", "NAMEMARK-5be10c88a2"
 # A sealed blob is the file inside an AES-GCM envelope: version byte, nonce and tag.
 ENVELOPE_OVERHEAD = 29
 MEBIBYTE = 1024 * 1024
-# The peak resident memory may grow by this much between a quarter of the entries and all of
-# them, and may never pass the absolute bound. Memory that grew with the entries would not fit.
+# Growth from a quarter of the entries to all of them, and the absolute resident-memory cap.
 MEMORY_GROWTH_BYTES = 256 * MEBIBYTE
 MEMORY_BOUND_BYTES = 1536 * MEBIBYTE
 BATCH = 200
 
 
 def wait(what, probe, seconds=WAIT_SECONDS):
-    """Poll probe() until it returns a truthy value. Name `what` and the last value on timeout."""
+    """Poll until probe() is truthy. A schema blocked by an in-progress drop is not ready yet."""
     deadline, last = time.monotonic() + seconds, None
     while time.monotonic() < deadline:
-        last = probe()
-        if last:
+        try:
+            last = probe()
+        except RuntimeError as error:
+            if "is blocked and cannot be queried" not in str(error):
+                raise
+            last = error
+        if last and not isinstance(last, RuntimeError):
             return last
         time.sleep(1)
     raise RuntimeError(f"timed out after {seconds}s waiting for {what}; last value {last!r}")
@@ -245,8 +248,7 @@ class Device:
         return {"writer_seq": report["uploaded_writer_seq"]}
 
     def spool_bytes(self):
-        """Bytes the spool holds: the entries still to send with their sealed files, twice, for the
-        callers that read (total, pending). The spool has no other files."""
+        """Bytes still to send, returned twice as (total, pending). The spool has no other files."""
         report = self.spool_state()
         held = 0 if report is None else report["retained_bytes"]
         return held, held
@@ -392,9 +394,7 @@ def prove_hidden(relay, state, signed):
         sealed += data.count(b'"namespace":"sealed"')
         for kind in kinds:
             kinds[kind] += data.count(f'"kind":"{kind}"'.encode())
-    # The search must have read real entries, or it proves nothing.
     require(sealed > 0, "the relay holds no sealed entry: the search read nothing")
-    # Every write is one data entry, schema changes included. Only the birth has another kind.
     require(kinds["birth"] == 1 and kinds["data"] >= signed and kinds["schema"] == 0 and kinds["bundle"] == 0,
-            f"the relay holds an unexpected set of entries: {kinds!r}")
+            f"every write is one data entry and only the birth has another kind: {kinds!r}")
     return {"relay_files": len(files), "entries": kinds, "sealed_entries": sealed}
