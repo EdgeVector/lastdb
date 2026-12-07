@@ -18,7 +18,7 @@
 //!     and marks added by other declarations that are absent from the incoming Declaration.
 
 use fold_db::schema::schema_superset::{
-    active_key, check_immutable_core, copy_field_metadata, field_set, non_empty,
+    active_key, copy_field_metadata, field_set, incompatible_declaration_diffs, non_empty,
     strip_inactive_field_keys, BREAKING_CHANGE,
 };
 use fold_db::schema::types::{FieldValueType, Schema};
@@ -72,7 +72,13 @@ pub(super) fn reconcile(
         fresh.ensure_field_hashes();
         return Ok(MergeOutcome::New(Box::new(fresh)));
     };
-    check_immutable_core(&installed, incoming).map_err(|e| HostError::new(409, e))?;
+    let diffs = incompatible_declaration_diffs(&installed, incoming);
+    if !diffs.is_empty() {
+        return Err(HostError::new(
+            409,
+            format!("{BREAKING_CHANGE}: {}", diffs.join("; ")),
+        ));
+    }
     let mut merged = installed.clone();
     merge_fields(&mut merged, &installed, incoming, scope)?;
     merge_field_keys(&mut merged, &installed, incoming, scope)?;
@@ -124,8 +130,14 @@ fn find_installed(
         if entry.state == SchemaState::Blocked {
             return Err(HostError::new(409, BLOCKED_SCHEMA));
         }
-        if found.is_some() {
-            return Err(HostError::new(409, BREAKING_CHANGE));
+        if let Some(prev) = &found {
+            return Err(HostError::new(
+                409,
+                format!(
+                    "{BREAKING_CHANGE}: declaration for '{local_id}' matches multiple installed schemas ('{}' and '{}')",
+                    prev.name, schema.name
+                ),
+            ));
         }
         found = Some(entry.schema);
     }
@@ -173,7 +185,10 @@ fn merge_overlapping_field(
     let retyped = *st == FieldValueType::Any && *pt != FieldValueType::Any;
     if st != pt {
         if !retyped {
-            return Err(HostError::new(409, BREAKING_CHANGE));
+            return Err(HostError::new(
+                409,
+                format!("{BREAKING_CHANGE}: field '{field}' changed type from {st} to {pt}"),
+            ));
         }
         if let CallerScope::CrossNamespace { caller, namespace } = scope {
             return Err(HostError::new(
@@ -184,8 +199,15 @@ fn merge_overlapping_field(
     }
     let sd = non_empty(installed.field_descriptions.get(field));
     let pd = non_empty(incoming.field_descriptions.get(field));
-    if sd.is_some() && pd.is_some() && sd != pd {
-        return Err(HostError::new(409, BREAKING_CHANGE));
+    if let (Some(old_desc), Some(new_desc)) = (sd, pd) {
+        if old_desc != new_desc {
+            return Err(HostError::new(
+                409,
+                format!(
+                    "{BREAKING_CHANGE}: field '{field}' description changed from {old_desc:?} to {new_desc:?} (field descriptions are part of the immutable schema identity)"
+                ),
+            ));
+        }
     }
     let mut hash_stale = false;
     if retyped {

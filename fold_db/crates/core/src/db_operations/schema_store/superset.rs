@@ -68,6 +68,95 @@ pub fn check_immutable_core(installed: &Schema, incoming: &Schema) -> Result<(),
     Ok(())
 }
 
+fn opt_label(value: Option<&String>) -> &str {
+    value.map_or("<none>", String::as_str)
+}
+
+fn primary_key_label(schema: &Schema) -> String {
+    match &schema.record_keys {
+        Some(keys) => match &keys.primary.range_type {
+            Some(rt) => format!("{:?}({rt})", keys.primary.kind),
+            None => format!("{:?}", keys.primary.kind),
+        },
+        None => "<none>".to_owned(),
+    }
+}
+
+/// Describe every immutable-core difference between `installed` and `incoming`.
+#[must_use]
+pub fn immutable_core_diffs(installed: &Schema, incoming: &Schema) -> Vec<String> {
+    let mut diffs = Vec::new();
+    if installed.owner_app_id != incoming.owner_app_id {
+        diffs.push(format!(
+            "owner_app_id changed from '{}' to '{}'",
+            opt_label(installed.owner_app_id.as_ref()),
+            opt_label(incoming.owner_app_id.as_ref())
+        ));
+    }
+    if installed.descriptive_name != incoming.descriptive_name {
+        diffs.push(format!(
+            "descriptive_name changed from '{}' to '{}'",
+            opt_label(installed.descriptive_name.as_ref()),
+            opt_label(incoming.descriptive_name.as_ref())
+        ));
+    }
+    if installed.schema_type != incoming.schema_type {
+        diffs.push(format!(
+            "schema_type changed from {:?} to {:?}",
+            installed.schema_type, incoming.schema_type
+        ));
+    }
+    if installed.file_required != incoming.file_required {
+        diffs.push(format!(
+            "file_required changed from {} to {} ({FILE_REQUIRED_IMMUTABLE})",
+            installed.file_required, incoming.file_required
+        ));
+    }
+    if installed.check_record_keys_update(incoming).is_err() {
+        diffs.push(format!(
+            "record_keys.primary changed from {} to {} (primary key declarations are immutable)",
+            primary_key_label(installed),
+            primary_key_label(incoming)
+        ));
+    }
+    diffs
+}
+
+/// Describe every incompatible overlapping-field change between `installed` and `incoming`
+/// (`field_type` other than `Any` narrowing, and conflicting non-empty `field_descriptions`).
+#[must_use]
+pub fn overlapping_field_diffs(installed: &Schema, incoming: &Schema) -> Vec<String> {
+    let sf = field_set(installed);
+    let pf = field_set(incoming);
+    let mut diffs = Vec::new();
+    for &field in sf.intersection(&pf) {
+        let st = installed.get_field_type(field);
+        let pt = incoming.get_field_type(field);
+        let retyped = *st == FieldValueType::Any && *pt != FieldValueType::Any;
+        if st != pt && !retyped {
+            diffs.push(format!("field '{field}' changed type from {st} to {pt}"));
+        }
+        let sd = non_empty(installed.field_descriptions.get(field));
+        let pd = non_empty(incoming.field_descriptions.get(field));
+        if let (Some(old_desc), Some(new_desc)) = (sd, pd) {
+            if old_desc != new_desc {
+                diffs.push(format!(
+                    "field '{field}' description changed from {old_desc:?} to {new_desc:?} (field descriptions are part of the immutable schema identity)"
+                ));
+            }
+        }
+    }
+    diffs
+}
+
+/// All immutable-core and overlapping-field incompatibilities between `installed` and `incoming`.
+#[must_use]
+pub fn incompatible_declaration_diffs(installed: &Schema, incoming: &Schema) -> Vec<String> {
+    let mut diffs = immutable_core_diffs(installed, incoming);
+    diffs.extend(overlapping_field_diffs(installed, incoming));
+    diffs
+}
+
 /// Copy optional per-field metadata maps from `incoming` into `merged` where missing.
 pub fn copy_field_metadata(merged: &mut Schema, incoming: &Schema, field: &str) {
     copy_missing(&mut merged.field_versions, &incoming.field_versions, field);

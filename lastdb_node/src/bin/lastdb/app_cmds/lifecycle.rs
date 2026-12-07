@@ -370,7 +370,9 @@ pub(super) fn status_apps(home: &Path, app_id: Option<&str>, check: bool) -> Res
                 };
                 let act = std::fs::read_link(root.join("current")).ok();
                 let pri = std::fs::read_link(root.join("previous")).ok();
-                rows.push(json!({"app": app, "state": state, "installed_release": r.sha, "active_release": act, "prior_release": pri, "probe": probe, "receipt": r}));
+                let mut redacted_receipt = r.clone();
+                redacted_receipt.index = registry::private_lists::redact_locator(&r.index);
+                rows.push(json!({"app": app, "state": state, "installed_release": r.sha, "active_release": act, "prior_release": pri, "probe": probe, "receipt": redacted_receipt}));
             }
             Err(error) => {
                 failed = true;

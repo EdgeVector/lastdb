@@ -215,3 +215,32 @@ pub(crate) fn saved_locators_for_env(
     }
     Ok(locators)
 }
+
+/// Redact secret private-registry tokens in status/log output without modifying on-disk receipts.
+#[must_use]
+pub(crate) fn redact_locator(raw: &str) -> String {
+    let trimmed = raw.trim();
+    for scheme in ["lastdb-private://", "lastsecrets://"] {
+        if trimmed.starts_with(scheme) {
+            return format!("{scheme}[redacted]");
+        }
+    }
+    let is_http = trimmed.starts_with("https://") || trimmed.starts_with("http://");
+    let Some(pos) = raw.find("/private/") else {
+        return raw.to_owned();
+    };
+    let after = &raw[pos + "/private/".len()..];
+    let seg_len = after.find(['/', '?', '#']).unwrap_or(after.len());
+    let segment = &after[..seg_len];
+    if segment.is_empty() || segment == "[redacted]" {
+        return raw.to_owned();
+    }
+    if !is_http && !valid_private_prefix(segment) {
+        return raw.to_owned();
+    }
+    let mut out = String::with_capacity(raw.len());
+    out.push_str(&raw[..pos + "/private/".len()]);
+    out.push_str("[redacted]");
+    out.push_str(&after[seg_len..]);
+    out
+}

@@ -10,7 +10,7 @@ use super::managed_manifest::{self, InstallPlan};
 use super::managed_receipt_codec as receipt_codec;
 pub(crate) use super::managed_receipt_codec::expected_receipt_index;
 pub(super) use super::managed_receipt_codec::StageOptions;
-use super::managed_steps::{print_install_consent, steps};
+use super::managed_steps::{print_install_consent, steps, steps_quiet};
 use super::{str_err, ListEntry, Resolution, RECEIPT_FILE};
 
 #[derive(Debug, Clone)]
@@ -248,7 +248,7 @@ pub fn verify(
     super::managed_tarball::verify_source(&src, &current.sha)?;
     if let Some(home) = active_home.filter(|_| !current.inactive) {
         let restricted = current.listing.access.is_some();
-        steps(&src, home, &current.app_id, &plan.probe, restricted)?;
+        steps_quiet(&src, home, &current.app_id, &plan.probe, restricted)?;
     }
     Ok(())
 }

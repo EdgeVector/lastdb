@@ -347,8 +347,12 @@ fn list_keys(home: &Path, json: bool) -> Result<(), String> {
 }
 
 fn revoke_key(home: &Path, raw_prefix: &str, json: bool) -> Result<(), String> {
+    let normalized = crate::cloud_cmds::normalize_developer_key_prefix(
+        raw_prefix,
+        "lastdb app publish-key list",
+    )?;
     let (env, prefix, removed_saved_key) =
-        crate::cloud_cmds::revoke_developer_key_for_home(home, raw_prefix)?;
+        crate::cloud_cmds::revoke_developer_key_for_home(home, &normalized)?;
     if json {
         print_pretty_json(&json!({
             "ok": true,

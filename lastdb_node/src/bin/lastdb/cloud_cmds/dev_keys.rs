@@ -124,12 +124,30 @@ pub(crate) fn list_developer_keys_for_home(
     Ok((session.env, keys))
 }
 
+pub(crate) fn normalize_developer_key_prefix(
+    raw_prefix: &str,
+    list_cmd: &str,
+) -> Result<String, String> {
+    let trimmed = raw_prefix.trim();
+    let hex = trimmed
+        .strip_prefix("em_")
+        .map(|rest| rest.strip_suffix("...").unwrap_or(rest))
+        .filter(|hex| hex.len() == 10 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| {
+            format!(
+                "invalid developer key prefix — expected 'em_<10 hex>' or 'em_<10 hex>...' from '{list_cmd}'"
+            )
+        })?;
+    Ok(format!("em_{hex}..."))
+}
+
 pub(crate) fn revoke_developer_key_for_home(
     home: &Path,
     raw_prefix: &str,
 ) -> Result<(Environment, String, bool), String> {
+    let prefix = normalize_developer_key_prefix(raw_prefix, "lastdb app publish-key list")?;
     let session = load_cloud_session(home)?;
-    let (prefix, removed_saved) = revoke_developer_key_checked(home, &session, raw_prefix)?;
+    let removed_saved = revoke_normalized_developer_key(home, &session, &prefix)?;
     Ok((session.env, prefix, removed_saved))
 }
 
@@ -272,17 +290,11 @@ fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn revoke_developer_key_checked(
+fn revoke_normalized_developer_key(
     home: &Path,
     session: &CloudSession,
-    raw_prefix: &str,
-) -> Result<(String, bool), String> {
-    let prefix = raw_prefix.trim();
-    if !is_valid_key_prefix(prefix) {
-        return Err(
-            "invalid developer key prefix — expected 'em_<10 hex>...' from 'lastdb cloud developer-key list'".into(),
-        );
-    }
+    prefix: &str,
+) -> Result<bool, String> {
     if developer_key_prefix(&session.api_key).as_deref() == Some(prefix) {
         return Err("refusing to revoke this home's active cloud backup credential".into());
     }
@@ -294,7 +306,7 @@ fn revoke_developer_key_checked(
             false
         }
     };
-    Ok((prefix.to_owned(), removed_saved_key))
+    Ok(removed_saved_key)
 }
 
 fn dev_key_revoke(
@@ -303,7 +315,8 @@ fn dev_key_revoke(
     raw_prefix: &str,
     json: bool,
 ) -> Result<(), String> {
-    let (prefix, removed_saved_key) = revoke_developer_key_checked(home, session, raw_prefix)?;
+    let prefix = normalize_developer_key_prefix(raw_prefix, "lastdb cloud developer-key list")?;
+    let removed_saved_key = revoke_normalized_developer_key(home, session, &prefix)?;
     if json {
         print_pretty_json(&json!({
             "ok": true, "prefix": prefix, "revoked": true,

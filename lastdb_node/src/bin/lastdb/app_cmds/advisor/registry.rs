@@ -340,7 +340,10 @@ fn ranked_app_ids(rank: &RankDocument) -> BTreeSet<&str> {
     apps
 }
 
-fn prepare_definition(app_id: &str, entry: &Value) -> Result<DeclarativeSchemaDefinition, String> {
+pub(super) fn prepare_definition(
+    app_id: &str,
+    entry: &Value,
+) -> Result<DeclarativeSchemaDefinition, String> {
     let mut raw = entry.clone();
     if let Some(object) = raw.as_object_mut() {
         object.remove("retention");

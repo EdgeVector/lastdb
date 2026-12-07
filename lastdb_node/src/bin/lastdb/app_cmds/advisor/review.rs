@@ -1,14 +1,21 @@
 //! Review, plan, recommend, and rank entry points for `lastdb app`.
 
-use super::registry::{parse_environment, RegistryClient, RegistrySnapshot};
+use super::registry::{parse_environment, prepare_definition, RegistryClient, RegistrySnapshot};
 use crate::cli_defs::{
     AdvisorRegistryArgs, AppPlanArgs, AppRankArgs, AppRecommendArgs, AppReviewArgs,
 };
-use schema_service_core::{advice::SchemaAdviceRequest, ranking::RankDocument, SchemaServiceState};
-use schema_types::expand_manifest_schema;
+use fold_db::schema::schema_superset::incompatible_declaration_diffs;
+use schema_service_core::{
+    advice::{AdviceEvidence, AdviceFinding, AdviceKind, SchemaAdviceRequest},
+    ranking::RankDocument,
+    SchemaServiceState,
+};
+use schema_types::{expand_manifest_schema, DeclarativeSchemaDefinition};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read};
 use std::path::Path;
+use std::time::Duration;
 
 fn read_input(input: &str) -> Result<Value, String> {
     let bytes = if input == "-" {
@@ -51,9 +58,93 @@ fn load_optional_snapshot(
     }
 }
 
+fn dev_node_definitions() -> BTreeMap<String, DeclarativeSchemaDefinition> {
+    if std::env::var("LASTDB_DEV_ACTIVE").as_deref() != Ok("1") {
+        return BTreeMap::new();
+    }
+    let Ok((_, sock)) = crate::uds_client::resolve_client_home_and_socket(None) else {
+        return BTreeMap::new();
+    };
+    let Ok(raw) = crate::uds_client::get_path(
+        &sock,
+        "/api/schemas?include_definitions=true",
+        Duration::from_secs(5),
+    ) else {
+        return BTreeMap::new();
+    };
+    let Ok(parsed) = crate::uds_client::parse_json_response(&raw, "GET /api/schemas") else {
+        return BTreeMap::new();
+    };
+    let Some(rows) = parsed
+        .get("data")
+        .unwrap_or(&parsed)
+        .get("schemas")
+        .and_then(Value::as_array)
+    else {
+        return BTreeMap::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let def = row.get("definition")?.clone();
+            let parsed_def: DeclarativeSchemaDefinition = serde_json::from_value(def).ok()?;
+            Some((parsed_def.name.clone(), parsed_def))
+        })
+        .collect()
+}
+
+fn diff_field_name(diff: &str) -> Option<String> {
+    let after = diff.strip_prefix("field '")?;
+    let end = after.find('\'')?;
+    Some(after[..end].to_owned())
+}
+
+fn add_immutable_diff_findings(
+    findings: &mut Vec<AdviceFinding>,
+    snapshot: Option<&RegistrySnapshot>,
+    dev_schemas: &BTreeMap<String, DeclarativeSchemaDefinition>,
+    app_id: Option<&str>,
+    schema: &Value,
+) {
+    let Some(app_id) = app_id else {
+        return;
+    };
+    let Ok(draft_def) = prepare_definition(app_id, schema) else {
+        return;
+    };
+    let mut seen_diffs = HashSet::new();
+    let mut sources: Vec<(&str, &DeclarativeSchemaDefinition)> = Vec::new();
+    if let Some(existing) = dev_schemas.get(&draft_def.name) {
+        sources.push(("installed dev node", existing));
+    }
+    if let Some(snapshot) = snapshot {
+        for row in snapshot.catalog() {
+            if row.app_id == app_id && row.definition.name == draft_def.name {
+                sources.push(("published registry", row.definition));
+            }
+        }
+    }
+    for (source_label, existing) in sources {
+        for diff in incompatible_declaration_diffs(existing, &draft_def) {
+            if !seen_diffs.insert(diff.clone()) {
+                continue;
+            }
+            findings.push(AdviceFinding {
+                kind: AdviceKind::SameNameDifferentMeaning,
+                field: diff_field_name(&diff),
+                message: format!(
+                    "Incompatible change against {source_label} schema '{}': {diff}; declare a new schema name or keep the existing definition.",
+                    draft_def.name
+                ),
+                evidence: AdviceEvidence::default(),
+            });
+        }
+    }
+}
+
 fn advise_schema(
     state: &SchemaServiceState,
     snapshot: Option<&RegistrySnapshot>,
+    dev_schemas: &BTreeMap<String, DeclarativeSchemaDefinition>,
     app_id: Option<&str>,
     schema: &Value,
 ) -> Result<Value, String> {
@@ -68,13 +159,15 @@ fn advise_schema(
         let catalog = snapshot.catalog();
         advice.add_catalog_examples(&request, catalog, Some(&canonical));
     }
+    add_immutable_diff_findings(&mut advice.findings, snapshot, dev_schemas, app_id, schema);
     serde_json::to_value(advice.findings).map_err(|error| error.to_string())
 }
 
 fn findings_for_draft(draft: &Value, registry: &AdvisorRegistryArgs) -> Result<Value, String> {
     let state = SchemaServiceState::from_builtin()?;
     let snapshot = load_optional_snapshot(registry)?;
-    advise_schema(&state, snapshot.as_ref(), None, draft)
+    let dev_schemas = BTreeMap::new();
+    advise_schema(&state, snapshot.as_ref(), &dev_schemas, None, draft)
 }
 
 fn review_document(
@@ -94,6 +187,7 @@ fn review_document(
     };
     let state = SchemaServiceState::from_builtin()?;
     let snapshot = load_optional_snapshot(registry)?;
+    let dev_schemas = dev_node_definitions();
     let app_id = doc.get("app_id").and_then(Value::as_str);
     let mut reports = Vec::new();
     for schema in schemas {
@@ -101,7 +195,7 @@ fn review_document(
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or("Draft");
-        let findings = advise_schema(&state, snapshot.as_ref(), app_id, schema)?;
+        let findings = advise_schema(&state, snapshot.as_ref(), &dev_schemas, app_id, schema)?;
         if machine_readable {
             reports.push(json!({ "schema": name, "findings": findings }));
         } else {
@@ -246,13 +340,14 @@ fn review_messages(
         Ok(snapshot) => (Some(snapshot), Vec::new()),
         Err(error) => (None, vec![format!("schema catalog unavailable: {error}")]),
     };
+    let dev_schemas = dev_node_definitions();
     let app_id = doc.get("app_id").and_then(Value::as_str);
     for schema in schemas {
         let name = schema
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or("Draft");
-        let findings = advise_schema(&state, snapshot.as_ref(), app_id, schema)?;
+        let findings = advise_schema(&state, snapshot.as_ref(), &dev_schemas, app_id, schema)?;
         for message in findings
             .as_array()
             .into_iter()
