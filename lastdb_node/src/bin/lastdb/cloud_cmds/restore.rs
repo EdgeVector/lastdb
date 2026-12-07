@@ -46,8 +46,9 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
     } else if let Some(env) = env_override {
         let url = exemem_api_url_for(env).trim_end_matches('/');
         if url.is_empty() {
-            return Err(format!(
-                "Exemem API URL for {env} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+            return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
+                env,
+                "Exemem API URL",
             ));
         }
         url.to_owned()
