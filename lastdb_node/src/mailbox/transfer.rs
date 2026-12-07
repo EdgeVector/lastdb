@@ -28,7 +28,7 @@ pub struct StoredObject {
     pub size: u64,
 }
 
-/// Paid mailbox client. Constructing it requires mailbox to be on.
+/// Paid mailbox client. App-facing callers enforce the `mailbox` permission.
 pub struct MailboxClient {
     env: Environment,
     api_key: Zeroizing<String>,
@@ -91,8 +91,11 @@ impl MailboxClient {
 
     /// `POST /mailbox/v1/upload`, then PUT the object to the 5-minute URL.
     pub async fn upload(&self, object: &[u8]) -> Result<StoredObject, MailboxError> {
-        let response = self.presign_upload(object).await?;
-        self.put_presigned(object, &response).await
+        let result = match self.presign_upload(object).await {
+            Ok(response) => self.put_presigned(object, &response).await,
+            Err(error) => Err(error),
+        };
+        confirm_upload(self.env, object, result).await
     }
 
     /// `POST /mailbox/v1/voucher`. ExeMem stores the hash, not a raw voucher.
@@ -180,8 +183,39 @@ pub async fn invite_upload(
     voucher: &str,
     object: &[u8],
 ) -> Result<StoredObject, MailboxError> {
-    let response = presign_invite_upload(env, voucher, object).await?;
-    complete_presigned_upload(object, &response).await
+    let result = match presign_invite_upload(env, voucher, object).await {
+        Ok(response) => complete_presigned_upload(object, &response).await,
+        Err(error) => Err(error),
+    };
+    confirm_upload(env, object, result).await
+}
+
+/// A lost PUT reply is recoverable only when the immutable address holds exactly these bytes.
+async fn confirm_upload(
+    env: Environment,
+    object: &[u8],
+    result: Result<StoredObject, MailboxError>,
+) -> Result<StoredObject, MailboxError> {
+    if result != Err(MailboxError::WriteOnce) {
+        return result;
+    }
+    let prepared = prepare(object)?;
+    let kind = match prepared.kind {
+        MailboxUploadKind::Mailbox => ObjectKind::Mailbox,
+        MailboxUploadKind::DeliverObject => ObjectKind::DeliverObject,
+    };
+    let existing = read_public(&http_client()?, env, kind, &prepared.address).await?;
+    if existing.as_deref() != Some(object) {
+        return Err(MailboxError::WriteOnce);
+    }
+    Ok(StoredObject {
+        key: match kind {
+            ObjectKind::Mailbox => prepared.address.mailbox_key(),
+            ObjectKind::DeliverObject => prepared.address.deliver_key(),
+        },
+        sha256: prepared.sha256,
+        size: prepared.size,
+    })
 }
 
 /// GET one object from the public host. HTTP 404 is `Ok(None)`.

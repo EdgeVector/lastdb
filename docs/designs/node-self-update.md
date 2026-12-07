@@ -32,7 +32,7 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
 
 - `node_index` per environment:
   - prod: the app registry bucket's base URL for prod + `/v1/node` (the host of `registry_index` in `lastdb_node/environments.json`)
-  - dev: loaded at runtime from `LASTDB_DEV_ENVIRONMENTS_JSON`, `LASTDB_DEV_ENVIRONMENTS_FILE`, or `~/.config/lastdb/dev-environments.json`
+  - dev: loaded at runtime from `LASTDB_DEV_ENVIRONMENTS_JSON`, `LASTDB_DEV_ENVIRONMENTS_FILE`, or `~/.config/lastdb/dev-environments.json`. DEV URLs and node release keys must differ from PROD. A deployment that deliberately shares the PROD registry list signing key must explicitly set `registry_list_key_shared_with_prod: true`; this exception applies only to that exact registry key, never a node release key or URL.
 - `channel`: `stable` or `nightly`.
 - `target`: `aarch64-apple-darwin`, the one release target (Tom, 2026-11-29). Each list covers one
   target and validates on its own. Releases before 2026-11-29 also carried Linux archives; no

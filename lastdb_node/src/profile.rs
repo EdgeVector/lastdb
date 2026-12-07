@@ -146,6 +146,7 @@ pub mod private_fs {
 }
 
 pub mod endpoints {
+    pub use super::dev_endpoints::rejection as dev_configuration_error;
     use std::sync::OnceLock;
 
     pub(super) mod gen {
@@ -160,11 +161,6 @@ pub mod endpoints {
 
     static EXPLICIT_ENV: OnceLock<Option<Environment>> = OnceLock::new();
     static HOME_ENV: OnceLock<Environment> = OnceLock::new();
-
-    #[must_use]
-    pub fn dev_configuration_error() -> Option<&'static str> {
-        super::dev_endpoints::rejection()
-    }
 
     #[must_use]
     pub fn registry_index_url_for(env: Environment) -> &'static str {

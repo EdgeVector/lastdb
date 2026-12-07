@@ -244,7 +244,8 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
         }
         let one = Seen::before(host, database);
         let id = one.database.id.as_str();
-        let route = host.owned.row_of(id).and_then(|row| row.relay);
+        let route = crate::cloud::explicit_relay_url()
+            .or_else(|| host.owned.row_of(id).and_then(|row| row.relay));
         if route.is_none() && crate::cloud::relay_base_url(&host.home).is_none() {
             continue;
         }

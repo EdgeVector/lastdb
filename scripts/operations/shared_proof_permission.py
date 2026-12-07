@@ -14,6 +14,7 @@ and prints them side by side.
 import base64
 import json
 import time
+import uuid
 
 from record_runs import definition, require
 from shared_proof_admin import call
@@ -149,3 +150,19 @@ def prove_permission(pub, reader, default):
               f"grant {row['grant']}, link {row['link']}, snapshot {row['snapshot']}, "
               f"schema declaration (declare_schema) {row['declare_schema']}", flush=True)
     return rows
+
+
+def prove_grant_operation(pub, reader):
+    """An ordinary grant's retry identity binds one recipient and survives a publisher restart."""
+    headers = {"Idempotency-Key": str(uuid.uuid4())}
+    grant = {"action": "grant", "database": pub.db, "grantee": reader.key, "role": "read",
+        "until_ms": int(time.time() * 1000) + GRANT_MS, "period_ms": GRANT_MS + 60000}
+    first = pub.act(headers=headers, **grant)
+    require(pub.act(headers=headers, **grant) == first, "grant retry changed its acknowledgement")
+    pub.act(expect=409, headers=headers, **{**grant, "grantee": pub.key})
+    pub.node.stop()
+    pub.start()
+    require(pub.act(headers=headers, **grant) == first, "grant retry changed after publisher restart")
+    pub.act(expect=409, headers=headers, **{**grant, "role": "submit"})
+    print("Grant retry: exact acknowledgement survives restart; changed recipient or role conflicts", flush=True)
+    return {"same_ack": True, "restart_same_ack": True, "changed_parameters": 409}

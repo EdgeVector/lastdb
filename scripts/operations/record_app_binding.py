@@ -20,6 +20,7 @@ WRAPPER_SCRIPT = """#!/usr/bin/env python3
 import os, re, socket, subprocess, sys
 from pathlib import Path
 home, cli, db_name = sys.argv[1:4]
+assert os.environ.get("LASTDB_HOME") == home, "wrapper lost selected node home"
 sock = os.environ.get("LASTDB_LAUNCHER_SOCKET_PATH", "")
 ldir = os.environ.get("LASTDB_LAUNCHER_DIR", "")
 assert sock and Path(sock).is_socket(), f"missing launcher socket: {sock!r}"
@@ -69,6 +70,7 @@ def post(sock_path, route, payload):
     return resp.status, json.loads(resp.read())
 
 home, expected_ldir = sys.argv[1:3]
+assert os.environ.get("LASTDB_HOME") == home, "target lost selected node home"
 assert "LASTDB_LAUNCHER_SOCKET_PATH" not in os.environ, "target inherited LASTDB_LAUNCHER_SOCKET_PATH"
 assert "LASTDB_LAUNCHER_DIR" not in os.environ, "target inherited LASTDB_LAUNCHER_DIR"
 assert os.environ.get("LASTDB_APP") == "targetrun"

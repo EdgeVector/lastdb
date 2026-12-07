@@ -219,9 +219,9 @@ def changes(node, database=None):
 def extension_names(node):
     """GET /api/version lists the app API extensions this node serves."""
     extensions = node.call("/api/version")[0]["extensions"]
-    require(extensions == ["app_bind", "changes", "databases"],
-            "GET /api/version did not report extensions [app_bind, changes, databases]: " + repr(extensions))
-    print("App API extensions: GET /api/version reports [app_bind, changes, databases]", flush=True)
+    expected = ["app_bind", "changes", "databases", "mailbox"]
+    require(extensions == expected, "GET /api/version did not report extensions " + repr(expected) + ": " + repr(extensions))
+    print("App API extensions: GET /api/version reports " + repr(expected), flush=True)
 
 
 def app_socket(node):

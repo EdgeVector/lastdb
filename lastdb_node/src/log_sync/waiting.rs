@@ -208,10 +208,8 @@ async fn finish_non_snapshot_join(
 }
 
 fn client_of(host: &Host, database_id: &str) -> Result<RelayClient, String> {
-    let base = host
-        .owned
-        .row_of(database_id)
-        .and_then(|row| row.relay)
+    let base = crate::cloud::explicit_relay_url()
+        .or_else(|| host.owned.row_of(database_id).and_then(|row| row.relay))
         .or_else(|| super::relay_base_url(&host.home))
         .ok_or("cloud sync is not connected")?;
     RelayClient::for_host(host, &base)
