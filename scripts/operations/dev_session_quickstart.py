@@ -1,22 +1,10 @@
 """Run the documented starter through a signed local registry install in CI."""
 
-import argparse
-import base64
+import argparse, base64, gzip, hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile
 from datetime import datetime, timezone
-import gzip
-import hashlib
-import io
-import json
-import os
 from pathlib import Path
-import re
-import subprocess
-import sys
-import tarfile
-import tempfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
 
 GUIDE = Path(__file__).resolve().parents[2] / "docs/develop-app.md"
 APP = "notes-demo"
@@ -25,31 +13,35 @@ NOGIT_ORIGIN = "https://github.com/example/notes-demo-tarball-only.git"
 TITLE = "My first note: Hello LastDB"
 
 SANDBOX_PROBE_PY = """\
-import os, socket, sys
+import http.client, json, os, socket, sys
 from pathlib import Path
+if sys.argv[1] == "af-unix-probe":
+    sock_path = os.path.join(os.environ["LASTDB_HOME"], "folddb.sock")
+    assert len(sock_path.encode()) <= 103, f"probe socket path too long: {sock_path!r}"
+    class UdsConn(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.connect(sock_path)
+    conn = UdsConn("localhost")
+    conn.request("POST", "/v1/read", json.dumps({"reads": [{"schema": "Note", "key": {"hash": "probe"}}]}),
+                 {"Content-Type": "application/json", "X-LastDB-App": os.environ["LASTDB_APP"]})
+    resp = conn.getresponse()
+    assert resp.status == 200, f"probe /v1/read failed: {resp.status} {resp.read()}"
+    raise SystemExit(0)
 owner_home, apps_root, os_home = map(Path, sys.argv[1:4])
+def deny(fn, msg):
+    try: fn()
+    except PermissionError: return
+    raise SystemExit(msg)
 if sys.platform == "darwin":
-    for secret in (owner_home / "recovery-phrase.txt", apps_root / "other-app/data/secret.txt", apps_root / "private-lists.json"):
-        try:
-            secret.read_text()
-            raise SystemExit(f"sandbox allowed reading {secret}")
-        except PermissionError:
-            pass
+    for s in (owner_home / "recovery-phrase.txt", apps_root / "other-app/data/secret.txt", apps_root / "private-lists.json"):
+        deny(s.read_text, f"sandbox allowed reading {s}")
     for sock_name in ("folddb.sock", "apps.sock"):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            sock.connect(str(owner_home / sock_name))
-            raise SystemExit(f"sandbox allowed connecting to {sock_name}")
-        except PermissionError:
-            pass
-        finally:
-            sock.close()
-    for persist_dir in (os_home / ".config/lastdb", os_home / "Library/LaunchAgents", os_home / ".local/bin"):
-        try:
-            (persist_dir / "sandbox-escape").write_text("x")
-            raise SystemExit(f"sandbox allowed writing {persist_dir}")
-        except PermissionError:
-            pass
+        try: deny(lambda: sock.connect(str(owner_home / sock_name)), f"sandbox allowed connecting to {sock_name}")
+        finally: sock.close()
+    for pdir in (os_home / ".config/lastdb", os_home / "Library/LaunchAgents", os_home / ".local/bin"):
+        deny(lambda: (pdir / "sandbox-escape").write_text("x"), f"sandbox allowed writing {pdir}")
 (Path(os.environ["LASTDB_APP_DATA"]) / "sandbox-ok.txt").write_text("ok")
 print("SANDBOX_OK")
 """
@@ -107,12 +99,8 @@ def commit(source, message="Follow the LastDB developer guide"):
     return run(source, "git", "rev-parse", "HEAD")
 
 
-def encode(value):
-    return base64.b64encode(value).decode("ascii")
-
-
-def json_bytes(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+def encode(value): return base64.b64encode(value).decode("ascii")
+def json_bytes(value): return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
 
 def sign_entry(listing, publisher, source_override=None, sha_override=None, version_override=None):
@@ -194,13 +182,16 @@ def prepare_tarball_release(source):
     manifest_path = source / "lastdb-app.json"
     manifest = json.loads(manifest_path.read_text())
     manifest["version"] = "0.1.1"
+    manifest.setdefault("install", {}).setdefault("probe", []).append(
+        {"argv": [f"./bin/{APP}", "af-unix-probe"], "timeout_s": 10}
+    )
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     (source / "sandbox_probe.py").write_text(SANDBOX_PROBE_PY)
     launcher = source / "bin" / APP
     launcher.write_text(
         "#!/bin/sh\nset -eu\ncd \"$(dirname \"$0\")/..\"\n"
-        "if [ \"${1:-}\" = \"sandbox-probe\" ]; then shift; exec python3 ./sandbox_probe.py \"$@\"; fi\n"
-        "exec bun ./app.ts \"$@\"\n"
+        "if [ \"${1:-}\" = \"sandbox-probe\" ] || [ \"${1:-}\" = \"af-unix-probe\" ]; then "
+        "exec python3 ./sandbox_probe.py \"$@\"; fi\nexec bun ./app.ts \"$@\"\n"
     )
     launcher.chmod(0o755)
     rev2, key = commit(source, "Release 0.1.1 with sandbox probe"), f"url.{source.as_uri()}.insteadOf"
@@ -227,105 +218,101 @@ def preview(source, rev):
     return report["listing"]
 
 
-def exercise_security_controls(source, prefix, exec_node, index, catalog, publisher, entry1, owner_home, apps_root):
-    api = entry1["api_version"]
-    os_home = Path(os.environ["HOME"])
+def verify_nested_probe_home(source, directory, prefix, index, exec_node):
+    nested_apps = directory / ("nested-" + "a" * 50) / ("apps-" + "b" * 50)
+    nested_apps.mkdir(parents=True, mode=0o700)
+    old_probe_sock = nested_apps / APP / "data/tmp/probe-home/folddb.sock"
+    require(len(str(old_probe_sock).encode()) > 105, f"nested probe path not >105 bytes: {old_probe_sock}")
+    before = set(Path("/tmp").glob("lastdb-probe-*"))
+    res = json.loads(run(
+        source, *prefix, "exec", "owner", "--", "/usr/bin/env", f"LASTDB_APPS_ROOT={nested_apps}",
+        "lastdb", "app", "install", APP, "--env", "prod", "--channel", "next",
+        "--index", str(index), "--accept-install", "--json",
+    ))
+    require(res[0]["receipt"]["app_id"] == APP and (nested_apps / APP / "current").is_symlink(),
+            f"nested LASTDB_APPS_ROOT install failed: {res}")
+    leftover = set(Path("/tmp").glob("lastdb-probe-*")) - before
+    require(not leftover, f"leftover /tmp/lastdb-probe-* dirs: {leftover}")
+    run(source, *exec_node, "install", APP, "--env", "prod", "--channel", "next",
+        "--index", str(index), "--accept-install", "--json")
+
+
+def exercise_security_controls(source, directory, prefix, exec_node, index, catalog, publisher, entry1, owner_home, apps_root):
+    api, os_home = entry1["api_version"], Path(os.environ["HOME"])
     for d in (os_home / ".config/lastdb", os_home / "Library/LaunchAgents", os_home / ".local/bin"):
         d.mkdir(parents=True, exist_ok=True)
     (owner_home / "recovery-phrase.txt").write_text("synthetic-ci-phrase\n")
     (apps_root / "other-app/data").mkdir(parents=True, exist_ok=True)
     (apps_root / "other-app/data/secret.txt").write_text("sibling-secret\n")
     (apps_root / "private-lists.json").write_text("{}\n")
-
     rev2, listing2, gz2 = prepare_tarball_release(source)
-    entry2_git = sign_entry(listing2, publisher)
-    tar_meta2 = sign_tarball_meta(publisher, rev2, gz2)
+    entry2_git, tar_meta2 = sign_entry(listing2, publisher), sign_tarball_meta(publisher, rev2, gz2)
     tar_dir = index / "tarballs" / APP
     tar_dir.mkdir(parents=True, exist_ok=True)
     tar_file = tar_dir / f"{rev2}.tar.gz"
+    up_args = ("upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json")
 
-    # Missing signed tarball must fail closed (never silently fall back to git clone).
+    # Missing signed tarball, tampered tarball bytes, and chained-symlink escape must all fail closed.
     write_catalog(index, catalog, api, 2, [entry2_git], [entry1, entry2_git], tarballs=tar_meta2)
-    missing_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-                      "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    missing_err = run(source, *exec_node, *up_args, expected=None, capture_err=True)
     require("missing" in missing_err.lower(), f"missing signed tarball did not fail closed: {missing_err}")
-
-    # Tampered tarball bytes must fail SHA-256 verification.
     tampered = bytearray(gz2)
     tampered[-1] ^= 0xFF
     tar_file.write_bytes(bytes(tampered))
-    sha_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-                  "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    sha_err = run(source, *exec_node, *up_args, expected=None, capture_err=True)
     require("sha-256 mismatch" in sha_err.lower(), f"tampered tarball did not fail closed: {sha_err}")
-
-    # Chained-symlink escape archive must fail closed even when validly signed.
-    sym_sha = "b" * 40
-    sym_gz = build_chained_symlink_tar_gz((source / "lastdb-app.json").read_bytes())
+    sym_sha, sym_gz = "b" * 40, build_chained_symlink_tar_gz((source / "lastdb-app.json").read_bytes())
     (tar_dir / f"{sym_sha}.tar.gz").write_bytes(sym_gz)
     entry_sym = sign_entry(listing2, publisher, source_override=NOGIT_ORIGIN, sha_override=sym_sha, version_override="0.1.2")
-    write_catalog(index, catalog, api, 3, [entry_sym], [entry1, entry_sym],
-                  tarballs=sign_tarball_meta(publisher, sym_sha, sym_gz))
-    sym_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-                  "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    write_catalog(index, catalog, api, 3, [entry_sym], [entry1, entry_sym], tarballs=sign_tarball_meta(publisher, sym_sha, sym_gz))
+    sym_err = run(source, *exec_node, *up_args, expected=None, capture_err=True)
     require("escapes archive root" in sym_err, f"chained-symlink tarball was not rejected: {sym_err}")
 
-    # Valid signed tarball install with unreachable git origin + macOS Seatbelt boundary probe.
+    # Valid signed tarball install with unreachable git origin + macOS Seatbelt and nested probe_home checks.
     tar_file.write_bytes(gz2)
     entry2_nogit = sign_entry(listing2, publisher, source_override=NOGIT_ORIGIN)
     write_catalog(index, catalog, api, 4, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2)
-    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-        "--index", str(index), "--accept-install", "--json")
+    run(source, *exec_node, *up_args)
     status2 = json.loads(run(source, *exec_node, "status", APP, "--check", "--json"))
     require(status2[0]["installed_release"] == rev2, "tarball upgrade did not activate rev2")
     require(run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB") == TITLE, "tarball roundtrip failed")
     probe_args = ["run", APP, APP, "sandbox-probe", str(owner_home), str(apps_root), str(os_home)]
     require(run(source, *exec_node, *probe_args) == "SANDBOX_OK", "sandbox probe failed")
-    spoofed = run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_IN_APP_SANDBOX=1",
-                  "lastdb", "app", *probe_args)
+    spoofed = run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_IN_APP_SANDBOX=1", "lastdb", "app", *probe_args)
     require(spoofed == "SANDBOX_OK", "LASTDB_IN_APP_SANDBOX=1 bypassed Seatbelt")
+    verify_nested_probe_home(source, directory, prefix, index, exec_node)
 
-    # Cross-publisher forged revocation must NOT match or deactivate notes-demo.
+    # Cross-publisher forged revocation must NOT deactivate; legitimate revocation deactivates & persists.
     other_pub = Ed25519PrivateKey.generate()
     write_catalog(index, catalog, api, 5, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2,
                   revocations=[sign_revocation_entry(other_pub, api, "version", "0.1.1")])
-    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-        "--index", str(index), "--accept-install", "--json")
-    require(run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB") == TITLE,
-            "cross-publisher revocation deactivated app")
-
-    # Legitimate publisher revocation deactivates app, blocks launch, and persists across seq updates.
-    pub_b64 = encode(publisher.public_key().public_bytes_raw())
-    real_rev = sign_revocation_entry(publisher, api, "publisher_key", pub_b64)
-    write_catalog(index, catalog, api, 6, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2,
-                  revocations=[real_rev])
-    deact = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-                           "--index", str(index), "--accept-install", "--json"))
-    require(deact[0]["state"] == "deactivated" and deact[0]["receipt"]["inactive"] is True,
-            f"revoked app was not deactivated: {deact}")
+    run(source, *exec_node, *up_args)
+    require(run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB") == TITLE, "cross-publisher revocation deactivated app")
+    real_rev = sign_revocation_entry(publisher, api, "publisher_key", encode(publisher.public_key().public_bytes_raw()))
+    write_catalog(index, catalog, api, 6, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2, revocations=[real_rev])
+    deact = json.loads(run(source, *exec_node, *up_args))
+    require(deact[0]["state"] == "deactivated" and deact[0]["receipt"]["inactive"] is True, f"revoked app was not deactivated: {deact}")
     run_err = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello", expected=None, capture_err=True)
     require("deactivated" in run_err, f"deactivated app was allowed to run: {run_err}")
-
-    # Subsequent catalog seq omitting revocations still enforces retained revocation from cache.
     write_catalog(index, catalog, api, 7, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2)
     retained_err = run(source, *exec_node, "list", APP, "--env", "prod", "--channel", "next",
                        "--index", str(index), "--json", expected=None, capture_err=True)
     require(f"no app '{APP}'" in retained_err, f"omitted revocation resurrected revoked app: {retained_err}")
 
 
-def install_and_open(source, rev, index, catalog, publisher, entry1):
+def install_and_open(source, directory, rev, index, catalog, publisher, entry1):
     prefix = ["lastdb", "dev", "--session", "registry-proof"]
     state = json.loads(run(source, *prefix, "up", "--json"))
     try:
         owner_home = Path(state["nodes"][0]["home"])
         apps_root = owner_home.parent / "apps" / owner_home.name
         exec_node = [*prefix, "exec", "owner", "--", "lastdb", "app"]
-        run(source, *exec_node, "install", APP, "--env", "prod", "--channel", "next",
-            "--index", str(index), "--accept-install", "--json")
+        run(source, *exec_node, "install", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json")
         status = json.loads(run(source, *exec_node, "status", APP, "--check", "--json"))
         require(status[0]["installed_release"] == rev, "the installed commit differs from the dry run")
         reopened = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB")
         require(reopened == TITLE, "the registry launcher did not read the evolved schema")
-        exercise_security_controls(source, prefix, exec_node, index, catalog, publisher, entry1, owner_home, apps_root)
+        exercise_security_controls(source, directory, prefix, exec_node, index, catalog, publisher, entry1, owner_home, apps_root)
     finally:
         run(source, *prefix, "down", "--delete")
 
@@ -340,15 +327,13 @@ def proof(directory, catalog):
         require(shell(source, commands).endswith(TITLE), "the edited starter did not read its title")
         require(json.loads(run(source, "lastdb", "dev", "check", "--json"))["ok"], "dev check failed")
         rev = commit(source)
-        listing = preview(source, rev)
-        index = directory / "index"
-        publisher = Ed25519PrivateKey.generate()
+        listing, index, publisher = preview(source, rev), directory / "index", Ed25519PrivateKey.generate()
         entry1 = sign_entry(listing, publisher)
         write_catalog(index, catalog, entry1["api_version"], 1, [entry1], [entry1])
         run(directory, "git", "config", "--global", f"url.{source.as_uri()}.insteadOf", ORIGIN)
-        install_and_open(source, rev, index, catalog, publisher, entry1)
+        install_and_open(source, directory, rev, index, catalog, publisher, entry1)
         print(f"Quickstart created, edited, checked, previewed and installed {APP} at {rev}.")
-        print("Verified Seatbelt sandbox, signed tarball & chained-symlink rejection, and revocation retention.")
+        print("Verified Seatbelt sandbox, nested probe_home, signed tarball & chained-symlink rejection, and revocation retention.")
     finally:
         if source.is_dir():
             run(source, "lastdb", "dev", "down", "--delete")
