@@ -203,8 +203,11 @@ def prepare_tarball_release(source):
         "exec bun ./app.ts \"$@\"\n"
     )
     launcher.chmod(0o755)
-    rev2 = commit(source, "Release 0.1.1 with sandbox probe")
-    return rev2, preview(source, rev2), build_checkout_tar_gz(source)
+    rev2, key = commit(source, "Release 0.1.1 with sandbox probe"), f"url.{source.as_uri()}.insteadOf"
+    run(source, "git", "config", "--global", "--unset", key)
+    try: listing2 = preview(source, rev2)
+    finally: run(source, "git", "config", "--global", key, ORIGIN)
+    return rev2, listing2, build_checkout_tar_gz(source)
 
 
 def preview(source, rev):

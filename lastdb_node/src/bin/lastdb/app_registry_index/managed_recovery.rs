@@ -7,7 +7,7 @@ use std::path::Path;
 use super::managed::{activate, app_root, lock, receipt, ManagedReceipt};
 use super::managed_manifest::InstallPlan;
 use super::managed_receipt_codec as receipt_codec;
-use super::managed_steps::{steps, steps_quiet, StepPhase};
+use super::managed_steps::{steps, StepPhase};
 use super::{str_err, RECEIPT_FILE};
 
 pub(crate) fn is_rejected_source(root: &Path, sha: &str) -> bool {
@@ -92,21 +92,6 @@ fn deactivate_active_app(
     if let Ok(plan) = InstallPlan::load(&source, app) {
         let commands: BTreeSet<String> = plan.links.into_iter().map(|l| l.command).collect();
         super::remove::files::unlink_commands(app, root, &commands)?;
-        if !plan.uninstall.is_empty() {
-            let restricted = cur.listing.access.is_some();
-            if let Err(err) = steps_quiet(
-                &source,
-                home,
-                app,
-                &plan.uninstall,
-                restricted,
-                StepPhase::Uninstall,
-            ) {
-                eprintln!(
-                    "warning: uninstall hook for deactivated app '{app}' failed ({err}); continuing deactivation"
-                );
-            }
-        }
     }
     fs::write(
         root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE),

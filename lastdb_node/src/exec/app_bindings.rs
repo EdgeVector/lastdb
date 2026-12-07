@@ -4,21 +4,19 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use fold_db::access::AccessContext;
 use lastdb_api::{AppBindReply, AppBindRequest};
 
 use super::{app_api, app_data, reply, UdsServer};
-use crate::host::app_grants::AppGrant;
+use crate::host::app_grants::{AppGrant, AppGrants};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::lastdb_uds::UdsSocket;
 
 const MAX_BINDINGS: usize = 256;
-
-static ACTIVE_STATES: Mutex<Vec<Weak<Mutex<State>>>> = Mutex::new(Vec::new());
 
 pub(super) struct AppBinding {
     app: String,
@@ -28,6 +26,12 @@ pub(super) struct AppBinding {
 }
 
 impl AppBinding {
+    pub(super) fn has_active_grant(&self, grants: &AppGrants) -> bool {
+        grants
+            .get(&self.app)
+            .is_some_and(|grant| self.grant(&grant).is_ok())
+    }
+
     pub(super) fn grant(&self, grant: &AppGrant) -> Result<AppGrant, reply::HostError> {
         if grant.app != self.app || grant.data_dir.as_ref() != Some(&self.base_data) {
             return Err(reply::HostError::new(
@@ -44,12 +48,11 @@ impl AppBinding {
 pub(super) struct AppBindings {
     server: UdsServer,
     stop: Arc<AtomicBool>,
-    state: Arc<Mutex<State>>,
+    state: Mutex<State>,
 }
 
 #[derive(Default)]
 struct State {
-    home: Option<PathBuf>,
     directory: Option<PathBuf>,
     next_id: u64,
     listeners: BTreeMap<(String, Option<Arc<str>>, PathBuf), Listener>,
@@ -81,30 +84,29 @@ fn stop_and_join_listeners(listeners: Vec<Listener>) {
     }
 }
 
-pub(super) fn evict_app(home: &Path, app: &str) {
-    let states: Vec<Arc<Mutex<State>>> = {
-        let mut registry = ACTIVE_STATES.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut live = Vec::with_capacity(registry.len());
-        registry.retain(|weak| {
-            if let Some(strong) = weak.upgrade() {
-                live.push(strong);
-                true
-            } else {
-                false
-            }
-        });
-        live
-    };
-    for state_mutex in states {
+impl AppBindings {
+    pub(super) fn new(server: UdsServer, stop: Arc<AtomicBool>) -> Self {
+        Self {
+            server,
+            stop,
+            state: Mutex::new(State::default()),
+        }
+    }
+
+    fn reap_stale_before_bind(&self, grants: &AppGrants, app: &str, base: &Path) {
         let evicted = {
-            let mut state = state_mutex.lock().unwrap_or_else(PoisonError::into_inner);
-            if state.home.as_deref() != Some(home) {
-                continue;
-            }
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let at_capacity = state.listeners.len() >= MAX_BINDINGS;
             let keys: Vec<_> = state
                 .listeners
                 .keys()
-                .filter(|(bound_app, _, _)| bound_app == app)
+                .filter(|(bound_app, _, entry_base)| {
+                    (bound_app == app && entry_base.as_path() != base)
+                        || (at_capacity
+                            && grants.get(bound_app).is_none_or(|g| {
+                                g.data_dir.as_deref() != Some(entry_base.as_path())
+                            }))
+                })
                 .cloned()
                 .collect();
             let mut removed = Vec::with_capacity(keys.len());
@@ -116,22 +118,8 @@ pub(super) fn evict_app(home: &Path, app: &str) {
             }
             removed
         };
-        stop_and_join_listeners(evicted);
-    }
-}
-
-impl AppBindings {
-    pub(super) fn new(server: UdsServer, stop: Arc<AtomicBool>) -> Self {
-        let state = Arc::new(Mutex::new(State::default()));
-        {
-            let mut registry = ACTIVE_STATES.lock().unwrap_or_else(PoisonError::into_inner);
-            registry.retain(|weak| weak.strong_count() > 0);
-            registry.push(Arc::downgrade(&state));
-        }
-        Self {
-            server,
-            stop,
-            state,
+        if !evicted.is_empty() {
+            stop_and_join_listeners(evicted);
         }
     }
 
@@ -163,13 +151,14 @@ impl AppBindings {
                     }
                     None => (None, base.to_owned()),
                 };
+                self.reap_stale_before_bind(&host.app_grants, &bind.app, base);
                 let binding = Arc::new(AppBinding {
                     app: bind.app,
                     database,
                     base_data: base.to_owned(),
                     data,
                 });
-                self.start(&host.home, binding)
+                self.start(binding)
             })();
         match result {
             Ok((socket, data_dir)) => reply::json_ok(&AppBindReply { socket, data_dir }),
@@ -177,17 +166,10 @@ impl AppBindings {
         }
     }
 
-    fn start(
-        &self,
-        home: &Path,
-        binding: Arc<AppBinding>,
-    ) -> Result<(String, String), reply::HostError> {
+    fn start(&self, binding: Arc<AppBinding>) -> Result<(String, String), reply::HostError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if self.stop.load(Ordering::Acquire) {
             return Err(reply::HostError::new(503, "the app socket is stopping"));
-        }
-        if state.home.is_none() {
-            state.home = Some(home.to_path_buf());
         }
         let key = (
             binding.app.clone(),

@@ -141,7 +141,6 @@ pub(in crate::exec) fn unregister_route(
             .app_grants
             .unregister(&body.app)
             .map_err(|error| register_error(&error))?;
-        super::app_bindings::evict_app(&host.home, &body.app);
         Ok(AppUnregisterReply {
             ok: true,
             user_hash: ctx.user_id.clone(),
@@ -164,7 +163,9 @@ pub(in crate::exec) fn serve(
     binding: Option<&AppBinding>,
 ) -> UdsResponse {
     let routed = uds_router::route(req);
-    if binding.is_some() && matches!(routed, ControlRoute::Version) {
+    if matches!(routed, ControlRoute::Version)
+        && binding.is_some_and(|b| b.has_active_grant(&host.app_grants))
+    {
         return uds_router::version_response();
     }
     let Some(grant) = req
