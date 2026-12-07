@@ -12,7 +12,7 @@ use app_identity_crypto::SigningKey;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use encrypted_mailbox::{
-    invite_request_address, invite_response_address, AcceptedInviteJoin, InviteToken, NodeKey,
+    invite_request_address, invite_response_address, AcceptedInviteJoin, InviteToken,
     ObjectAddress, Signed,
 };
 use lastdb_node::jobs::mailbox_invite;
@@ -60,16 +60,25 @@ pub(crate) fn redeem_invite(
     let seed = crate::mailbox_cmds::identity_seed(home)?;
     let key = SigningKey::from_bytes(&seed);
     let req_addr = request_address(&token);
-    if invite::preflight_join_target(home, &seed, &token)? == JoinPreflight::AlreadyAttached {
-        let _ = invite::finish_request(home, &req_addr);
-        let until_ms = if now < token.body.ends_at_ms.get() {
-            load_saved_join(home, &key, &token, now)?
-                .map_or(token.body.ends_at_ms.get(), |j| j.body.grant_until_ms.get())
-        } else {
-            token.body.ends_at_ms.get()
-        };
-        print_joined_until(&token, until_ms, token.signer);
-        return Ok(());
+    let preflight = invite::preflight_join_target(home, &seed, &token)?;
+    if let JoinPreflight::RegisteredGiven { key_hex } = &preflight {
+        let check_ms = now
+            .min(token.body.ends_at_ms.get().saturating_sub(1))
+            .max(1);
+        if let Some(opened) = load_saved_join(home, &key, &token, check_ms)? {
+            let opened_key = Zeroizing::new(app_identity_crypto::hex_lower(
+                opened.body.read_key.as_bytes(),
+            ));
+            if opened_key.as_str() == key_hex.as_str() {
+                let _ = invite::finish_request(home, &req_addr);
+                print_joined(&token, &opened);
+                return Ok(());
+            }
+            return Err(format!(
+                "database {} is already registered with a different read key",
+                token.body.database_id.to_hex()
+            ));
+        }
     }
     let saved_join = if now < token.body.ends_at_ms.get() {
         load_saved_join(home, &key, &token, now)?
@@ -163,16 +172,12 @@ fn attach_joined(
 }
 
 fn print_joined(token: &Signed<InviteToken>, opened: &AcceptedInviteJoin) {
-    print_joined_until(token, opened.body.grant_until_ms.get(), opened.owner);
-}
-
-fn print_joined_until(token: &Signed<InviteToken>, until_ms: u64, owner: NodeKey) {
     println!(
         "joined {} as {} until {}; owner {}",
         token.body.database_id.to_hex(),
         token.body.role.wire(),
-        until_ms,
-        owner
+        opened.body.grant_until_ms.get(),
+        opened.owner
     );
 }
 

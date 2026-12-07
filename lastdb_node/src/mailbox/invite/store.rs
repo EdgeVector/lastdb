@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 use crate::profile::private_fs;
 
 use super::super::MailboxError;
-use super::pending_upload::{owner_upload_path, request_presigned_path, request_upload_path};
+use super::pending_upload::{owner_upload_path, request_upload_path};
 use super::token::IssuedInvite;
 
 pub(super) const OWNER_DIR: &str = "mailbox-invites";
@@ -143,10 +143,9 @@ pub fn finish_owner(home: &Path, address: &ObjectAddress) -> Result<(), MailboxE
     remove_store_file(&owner_path(home, address))
 }
 
-/// Remove a joiner's staged request, presigned upload URL, and presign marker.
+/// Remove a joiner's staged request and presigned upload sidecar.
 pub fn finish_request(home: &Path, address: &ObjectAddress) -> Result<(), MailboxError> {
     let _ = remove_store_file(&request_upload_path(home, address));
-    let _ = remove_store_file(&request_presigned_path(home, address));
     remove_store_file(&request_path(home, address))
 }
 

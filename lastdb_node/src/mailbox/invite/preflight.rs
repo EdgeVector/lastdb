@@ -6,6 +6,7 @@ use app_identity_crypto::SigningKey;
 use disk_format::dto_home::{DatabaseRegistryFile, RegistryReadKeyFile};
 use encrypted_mailbox::{InviteToken, Signed};
 use serde::Deserialize;
+use zeroize::Zeroizing;
 
 use crate::profile::private_fs;
 
@@ -19,12 +20,19 @@ struct FormatHeader {
 }
 
 /// Outcome of checking `<home>/databases/registry.json` before spending a voucher.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JoinPreflight {
     /// The database is not yet registered on this home; safe to proceed.
-    Proceed,
-    /// The database is already registered on this home under the invite's owner.
-    AlreadyAttached,
+    NotRegistered,
+    /// The database is already registered on this home under the invite's owner with `key_hex`.
+    ///
+    /// A repeat run of an already-completed invite token short-circuits without touching the
+    /// network, while a fresh invite token for the same database/owner proceeds to obtain the
+    /// new grant (renewing expired access or upgrading the role).
+    RegisteredGiven {
+        /// Lowercase 64-hex content read key recorded in `registry.json`.
+        key_hex: Zeroizing<String>,
+    },
 }
 
 /// Inspect `<home>/databases/registry.json` (read-only if present) and node identity
@@ -57,8 +65,10 @@ pub fn preflight_join_target(
                 RegistryReadKeyFile::Derived => {
                     Err(format!("database {db_hex} is already owned by this node"))
                 }
-                RegistryReadKeyFile::Given { owner, .. } if owner == &owner_hex => {
-                    Ok(JoinPreflight::AlreadyAttached)
+                RegistryReadKeyFile::Given { key, owner, .. } if owner == &owner_hex => {
+                    Ok(JoinPreflight::RegisteredGiven {
+                        key_hex: Zeroizing::new(key.clone()),
+                    })
                 }
                 RegistryReadKeyFile::Given { owner, .. } => Err(format!(
                     "database {db_hex} is already registered under another owner ({owner})"
@@ -73,5 +83,5 @@ pub fn preflight_join_target(
                 .into(),
         );
     }
-    Ok(JoinPreflight::Proceed)
+    Ok(JoinPreflight::NotRegistered)
 }

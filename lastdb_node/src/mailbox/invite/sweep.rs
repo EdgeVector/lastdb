@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use encrypted_mailbox::{split_object, ObjectAddress, MAX_INVITE_GRANT_MS};
 
-use super::pending_upload::{mark_request_presigned, sweep_upload_file};
+use super::pending_upload::{sweep_owner_upload_file, sweep_request_upload_file};
 use super::store::{
     finish_request, read_store_file, remove_store_file, OWNER_DIR, REQUEST_DIR, RESPONSE_DIR,
 };
@@ -33,7 +33,7 @@ fn sweep_owner_uploads(home: &Path, now_ms: u64) {
         if ObjectAddress::parse(stem).is_err() || !is_regular_file(&dir.join(stem)) {
             let _ = remove_store_file(&path);
         } else {
-            sweep_upload_file(&path, now_ms);
+            sweep_owner_upload_file(&path, now_ms);
         }
     }
 }
@@ -58,29 +58,12 @@ fn sweep_requests(home: &Path, now_ms: u64) {
         let Some(name) = file_name_str(path) else {
             continue;
         };
-        if let Some(stem) = name.strip_suffix(".upload") {
-            sweep_request_upload(home, &dir, path, stem, now_ms);
-        } else if let Some(stem) = name.strip_suffix(".presigned") {
-            if ObjectAddress::parse(stem).is_err() || !is_regular_file(&dir.join(stem)) {
-                let _ = remove_store_file(path);
-            }
-        }
+        let Some(stem) = name.strip_suffix(".upload") else {
+            continue;
+        };
+        let req_exists = ObjectAddress::parse(stem).is_ok() && is_regular_file(&dir.join(stem));
+        sweep_request_upload_file(path, req_exists, now_ms);
     }
-}
-
-fn sweep_request_upload(home: &Path, dir: &Path, path: &Path, stem: &str, now_ms: u64) {
-    let Ok(address) = ObjectAddress::parse(stem) else {
-        let _ = remove_store_file(path);
-        return;
-    };
-    if !is_regular_file(&dir.join(stem)) {
-        let _ = remove_store_file(path);
-        return;
-    }
-    if !is_regular_file(&dir.join(format!("{stem}.presigned"))) {
-        let _ = mark_request_presigned(home, &address, now_ms);
-    }
-    sweep_upload_file(path, now_ms);
 }
 
 fn sweep_responses(home: &Path, now_ms: u64) {

@@ -16,8 +16,8 @@ use super::super::{
 };
 use super::join::{open_join, seal_join, JoinMaterial};
 use super::pending_upload::{
-    clear_owner_upload, clear_request_upload, has_request_presigned, load_owner_upload,
-    load_request_upload, mark_request_presigned, save_owner_upload, save_request_upload,
+    clear_owner_upload, has_request_presigned, load_owner_upload, load_request_upload,
+    retire_request_upload_url, save_owner_upload, save_request_upload,
 };
 use super::poll::joiner_wait_secs;
 use super::request::retry_decision;
@@ -145,15 +145,12 @@ pub async fn spend_request(
     let address = invite_request_address(token.body.invite_secret.as_bytes());
     let check_now_ms = wall_clock_ms()?;
     let mut was_presigned = has_request_presigned(home, &address);
-    if was_presigned {
-        let _ = mark_request_presigned(home, &address, check_now_ms);
-    }
     if let Some(cached) = load_request_upload(home, &address, check_now_ms)? {
         was_presigned = true;
         match complete_presigned_upload(object, &cached).await {
-            Ok(_) => return clear_request_upload(home, &address),
+            Ok(_) => return retire_request_upload_url(home, &address),
             Err(MailboxError::WriteOnce) => {
-                let _ = clear_request_upload(home, &address);
+                let _ = retire_request_upload_url(home, &address);
                 return verify_remote_request(
                     home,
                     env,
@@ -165,7 +162,7 @@ pub async fn spend_request(
                 .await;
             }
             Err(MailboxError::Status(403)) => {
-                let _ = clear_request_upload(home, &address);
+                let _ = retire_request_upload_url(home, &address);
             }
             Err(err) => return Err(err),
         }
@@ -179,9 +176,9 @@ pub async fn spend_request(
         Ok(presigned) => {
             save_request_upload(home, &address, presign_now_ms, &presigned)?;
             match complete_presigned_upload(object, &presigned).await {
-                Ok(_) => clear_request_upload(home, &address),
+                Ok(_) => retire_request_upload_url(home, &address),
                 Err(MailboxError::WriteOnce) => {
-                    let _ = clear_request_upload(home, &address);
+                    let _ = retire_request_upload_url(home, &address);
                     verify_remote_request(home, env, &address, true, false, MailboxError::WriteOnce)
                         .await
                 }
@@ -227,7 +224,7 @@ async fn verify_remote_request(
     };
     match retry_decision(&stored, &remote) {
         Ok(_) => {
-            let _ = clear_request_upload(home, address);
+            let _ = retire_request_upload_url(home, address);
             Ok(())
         }
         Err(err) => {

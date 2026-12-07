@@ -16,12 +16,15 @@ const PRESIGN_REUSE_MARGIN_MS: u64 = 30_000;
 #[derive(Serialize, Deserialize)]
 struct PendingUploadFile {
     expires_at_ms: u64,
-    response: MailboxUploadResponse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    response: Option<MailboxUploadResponse>,
 }
 
 impl Drop for PendingUploadFile {
     fn drop(&mut self) {
-        self.response.url.zeroize();
+        if let Some(resp) = &mut self.response {
+            resp.url.zeroize();
+        }
     }
 }
 
@@ -41,7 +44,7 @@ pub fn load_owner_upload(
     address: &ObjectAddress,
     now_ms: u64,
 ) -> Result<Option<MailboxUploadResponse>, MailboxError> {
-    load_pending_upload(&owner_upload_path(home, address), now_ms)
+    load_pending_upload(&owner_upload_path(home, address), now_ms, false)
 }
 
 /// Remove a persisted presigned upload for the owner's join response.
@@ -56,7 +59,6 @@ pub fn save_request_upload(
     now_ms: u64,
     response: &MailboxUploadResponse,
 ) -> Result<(), MailboxError> {
-    mark_request_presigned(home, address, now_ms)?;
     save_pending_upload(&request_upload_path(home, address), now_ms, response)
 }
 
@@ -66,7 +68,7 @@ pub fn load_request_upload(
     address: &ObjectAddress,
     now_ms: u64,
 ) -> Result<Option<MailboxUploadResponse>, MailboxError> {
-    load_pending_upload(&request_upload_path(home, address), now_ms)
+    load_pending_upload(&request_upload_path(home, address), now_ms, true)
 }
 
 /// Remove a persisted presigned upload for the joiner's request.
@@ -74,37 +76,65 @@ pub fn clear_request_upload(home: &Path, address: &ObjectAddress) -> Result<(), 
     remove_store_file(&request_upload_path(home, address))
 }
 
-pub(super) fn mark_request_presigned(
+/// Scrub the sensitive presigned URL from a joiner's `.upload` state while retaining
+/// proof that `presign_invite_upload` succeeded on this home until the request finishes.
+pub(super) fn retire_request_upload_url(
     home: &Path,
     address: &ObjectAddress,
-    now_ms: u64,
 ) -> Result<(), MailboxError> {
-    let text = format!("{now_ms}\n");
-    write_store_file(&request_presigned_path(home, address), text.as_bytes())
+    let req_file = home.join(REQUEST_DIR).join(address.hex());
+    let upload_file = request_upload_path(home, address);
+    if !std::fs::symlink_metadata(req_file).is_ok_and(|meta| meta.is_file()) {
+        return remove_store_file(&upload_file);
+    }
+    write_scrubbed_upload(&upload_file)
 }
 
+/// True when `presign_invite_upload` previously succeeded for `address` on `home`.
 pub(super) fn has_request_presigned(home: &Path, address: &ObjectAddress) -> bool {
-    std::fs::symlink_metadata(request_presigned_path(home, address))
-        .is_ok_and(|meta| meta.is_file())
-        || std::fs::symlink_metadata(request_upload_path(home, address))
-            .is_ok_and(|meta| meta.is_file())
+    let Ok(Some(bytes)) = read_store_file(&request_upload_path(home, address)) else {
+        return false;
+    };
+    let bytes = Zeroizing::new(bytes);
+    serde_json::from_slice::<PendingUploadFile>(&bytes).is_ok()
 }
 
-pub(super) fn sweep_upload_file(path: &Path, now_ms: u64) -> bool {
+pub(super) fn sweep_owner_upload_file(path: &Path, now_ms: u64) {
     let bytes = match read_store_file(path) {
         Ok(Some(bytes)) => Zeroizing::new(bytes),
-        Ok(None) => return false,
+        Ok(None) => return,
         Err(_) => {
             let _ = remove_store_file(path);
-            return true;
+            return;
         }
     };
-    let expired = !serde_json::from_slice::<PendingUploadFile>(&bytes)
-        .is_ok_and(|record| now_ms < record.expires_at_ms);
-    if expired {
+    let keep = serde_json::from_slice::<PendingUploadFile>(&bytes)
+        .is_ok_and(|record| record.response.is_some() && now_ms < record.expires_at_ms);
+    if !keep {
         let _ = remove_store_file(path);
     }
-    expired
+}
+
+pub(super) fn sweep_request_upload_file(path: &Path, request_exists: bool, now_ms: u64) {
+    if !request_exists {
+        let _ = remove_store_file(path);
+        return;
+    }
+    let bytes = match read_store_file(path) {
+        Ok(Some(bytes)) => Zeroizing::new(bytes),
+        Ok(None) => return,
+        Err(_) => {
+            let _ = remove_store_file(path);
+            return;
+        }
+    };
+    let Ok(record) = serde_json::from_slice::<PendingUploadFile>(&bytes) else {
+        let _ = remove_store_file(path);
+        return;
+    };
+    if record.response.is_some() && now_ms >= record.expires_at_ms {
+        let _ = write_scrubbed_upload(path);
+    }
 }
 
 pub(super) fn owner_upload_path(home: &Path, address: &ObjectAddress) -> PathBuf {
@@ -117,11 +147,6 @@ pub(super) fn request_upload_path(home: &Path, address: &ObjectAddress) -> PathB
         .join(format!("{}.upload", address.hex()))
 }
 
-pub(super) fn request_presigned_path(home: &Path, address: &ObjectAddress) -> PathBuf {
-    home.join(REQUEST_DIR)
-        .join(format!("{}.presigned", address.hex()))
-}
-
 fn save_pending_upload(
     path: &Path,
     now_ms: u64,
@@ -132,7 +157,7 @@ fn save_pending_upload(
         .saturating_sub(PRESIGN_REUSE_MARGIN_MS);
     let record = PendingUploadFile {
         expires_at_ms: now_ms.saturating_add(window_ms),
-        response: response.clone(),
+        response: Some(response.clone()),
     };
     let bytes = Zeroizing::new(
         serde_json::to_vec(&record).map_err(|_| MailboxError::Contract("upload.response"))?,
@@ -140,9 +165,20 @@ fn save_pending_upload(
     write_store_file(path, &bytes)
 }
 
+fn write_scrubbed_upload(path: &Path) -> Result<(), MailboxError> {
+    let record = PendingUploadFile {
+        expires_at_ms: 0,
+        response: None,
+    };
+    let bytes =
+        serde_json::to_vec(&record).map_err(|_| MailboxError::Contract("upload.response"))?;
+    write_store_file(path, &bytes)
+}
+
 fn load_pending_upload(
     path: &Path,
     now_ms: u64,
+    retain_scrubbed: bool,
 ) -> Result<Option<MailboxUploadResponse>, MailboxError> {
     let Some(bytes) = read_store_file(path)?.map(Zeroizing::new) else {
         return Ok(None);
@@ -151,14 +187,25 @@ fn load_pending_upload(
         let _ = remove_store_file(path);
         return Ok(None);
     };
+    let Some(mut response) = record.response.take() else {
+        if !retain_scrubbed {
+            let _ = remove_store_file(path);
+        }
+        return Ok(None);
+    };
     if now_ms == 0 || now_ms >= record.expires_at_ms {
-        let _ = remove_store_file(path);
+        response.url.zeroize();
+        if retain_scrubbed {
+            let _ = write_scrubbed_upload(path);
+        } else {
+            let _ = remove_store_file(path);
+        }
         return Ok(None);
     }
     let out = MailboxUploadResponse {
-        url: std::mem::take(&mut record.response.url),
-        expires_in_seconds: record.response.expires_in_seconds,
-        key: std::mem::take(&mut record.response.key),
+        url: std::mem::take(&mut response.url),
+        expires_in_seconds: response.expires_in_seconds,
+        key: std::mem::take(&mut response.key),
     };
     Ok(Some(out))
 }
