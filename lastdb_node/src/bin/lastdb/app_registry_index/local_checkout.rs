@@ -36,6 +36,7 @@ pub(crate) fn checkout_identity(checkout_dir: &Path) -> Result<(String, String, 
 }
 
 /// Options for staging and activating a local checkout install.
+#[derive(Clone, Copy)]
 pub(crate) struct CheckoutInstallOpts {
     pub(crate) accept_install: bool,
     pub(crate) inactive: bool,
