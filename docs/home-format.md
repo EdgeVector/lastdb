@@ -74,6 +74,13 @@ not decided (`designs/one-database-type.md`, section 9).
 
 ## The layout
 
+When mailbox is on, daemon start creates `mailbox-invites/`, `mailbox-requests/`,
+and `mailbox-joins/` if they are missing, mode 0700. The same creation runs
+before a mailbox command. It is idempotent: an existing private directory is
+left as it is, and a directory with group or other permission bits is tightened
+to 0700. It does not read cloud credentials, so a home that is offline or has
+no cloud account still starts. Mailbox polling then stays idle.
+
 `[S]` marks what a snapshot carries.
 
 ```text
@@ -101,6 +108,7 @@ not decided (`designs/one-database-type.md`, section 9).
   mailbox-invites/           mode-0600 invite tokens an owner is still watching, one file named by the request address, plus `<address>.grant` after the grant is signed. The token is a bearer secret until redemption. Removed when the invite ends, the request cannot be opened, or the join upload succeeds. Not in a snapshot.
   mailbox-requests/          mode-0600 sealed invite request, written before the voucher is spent and reused on a retry of the same token. Not in a snapshot.
   mailbox-joins/             mode-0600 sealed invite response after the joiner accepts it. Not in a snapshot.
+  mailbox-disabled           optional mode-0600 marker. A regular file turns mailbox off for this home. Absence leaves mailbox on. `LASTDB_MAILBOX` overrides it: `0`, `false`, `off`, and `no` force off; `1`, `true`, `on`, and `yes` force on; any other non-empty value forces off. A symlink is not the marker. Not in a snapshot.
   databases/
     registry.json            every database on this node, the default one included: id, name,
                              relay, and how this node holds the read key (derived from its seed,

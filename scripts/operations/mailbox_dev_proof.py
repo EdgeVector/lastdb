@@ -5,8 +5,8 @@ Reads `mailbox_origin` from `LASTDB_DEV_ENVIRONMENTS_JSON`,
 `LASTDB_DEV_ENVIRONMENTS_FILE`, or `~/.config/lastdb/dev-environments.json`.
 Prints BLOCKED and exits 0 when `mailbox_origin` is unconfigured or does not
 answer (DNS, TCP, or TLS). Once reachable, requires HTTP 200 or 404 with no
-redirects (exiting 1 otherwise). This probe does not upload and does not turn
-on LASTDB_MAILBOX.
+redirects (exiting 1 otherwise). This probe does not upload and does not
+start a mailbox client. Setting LASTDB_MAILBOX is unnecessary; `1` is harmless.
 """
 
 from __future__ import annotations

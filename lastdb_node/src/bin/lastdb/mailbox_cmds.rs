@@ -1,4 +1,4 @@
-//! `lastdb mailbox invite`. Off unless `LASTDB_MAILBOX=1`.
+//! `lastdb mailbox invite`. On unless mailbox is turned off.
 //!
 //! The consent-code share commands are a different path and are not called here.
 
@@ -95,6 +95,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, command: MailboxCommand) -> Result<
     // disk failure. Connect and share contact resolve the path first.
     let home = std::fs::canonicalize(&resolved_home)
         .map_err(|_| "mailbox home must be an existing directory".to_owned())?;
+    mailbox::prepare_home(&home).map_err(|error| error.to_string())?;
     let socket = if has_data_dir {
         lastdb_node::lastdb_uds::socket_path(&home)
     } else {
@@ -176,12 +177,12 @@ fn register_voucher(
 fn warn_daemon_poll(socket: &Path) {
     if crate::probe_health(socket).is_err() {
         eprintln!(
-            "warning: lastdbd is not reachable at {}; start it with LASTDB_MAILBOX=1 (or run 'LASTDB_MAILBOX=1 lastdb mailbox invite poll') so this invite can be answered",
+            "warning: lastdbd is not reachable at {}; start it, or run 'lastdb mailbox invite poll', so this invite can be answered",
             socket.display()
         );
     } else {
         eprintln!(
-            "note: lastdbd answers open invites when started with LASTDB_MAILBOX=1 (otherwise run 'LASTDB_MAILBOX=1 lastdb mailbox invite poll')"
+            "note: lastdbd answers open invites while it is running (otherwise run 'lastdb mailbox invite poll')"
         );
     }
 }
