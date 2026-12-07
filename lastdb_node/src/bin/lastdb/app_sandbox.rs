@@ -14,6 +14,13 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "app_sandbox_paths.rs"]
+mod paths;
+
+use paths::canonical_path;
+#[cfg(target_os = "macos")]
+use paths::{quote, regex_escape_path};
+
 pub(crate) const ENV_IN_APP_SANDBOX: &str = "LASTDB_IN_APP_SANDBOX";
 pub(crate) const ENV_DISABLE_APP_SANDBOX: &str = "LASTDB_DISABLE_APP_SANDBOX";
 
@@ -26,6 +33,8 @@ pub(crate) struct SandboxSpec<'a> {
     pub(crate) app_data: &'a Path,
     pub(crate) extra_sockets: &'a [PathBuf],
     pub(crate) extra_writable_dirs: &'a [PathBuf],
+    pub(crate) launcher_socket_dir: Option<&'a Path>,
+    pub(crate) allow_app_bind_children: bool,
     pub(crate) install_source: Option<&'a Path>,
     pub(crate) step_log: Option<&'a Path>,
 }
@@ -191,6 +200,13 @@ fn append_socket_rules(
         "(deny network-outbound (remote unix-socket (regex #\"^(/private)?/tmp/lastdb-app-\")))"
             .to_owned(),
     );
+    rules.push(
+        "(deny file-read* file-write* (regex #\"^(/private)?/tmp/lastdb-launched-\"))".to_owned(),
+    );
+    rules.push(
+        "(deny network-outbound (remote unix-socket (regex #\"^(/private)?/tmp/lastdb-launched-\")))"
+            .to_owned(),
+    );
     if let Some(socket) = socket {
         if let Some(socket_dir) = socket.parent().filter(|&dir| {
             dir != home
@@ -213,14 +229,7 @@ fn append_socket_rules(
                 quote(socket_dir)
             ));
         }
-        rules.push(format!(
-            "(allow file-read* file-write* (literal {}))",
-            quote(socket)
-        ));
-        rules.push(format!(
-            "(allow network-outbound (remote unix-socket (path-literal {})))",
-            quote(socket)
-        ));
+        allow_socket_literal(rules, socket);
     }
     for extra in spec.extra_sockets {
         let extra = canonical_path(extra);
@@ -236,15 +245,34 @@ fn append_socket_rules(
                 quote(extra_dir)
             ));
         }
-        rules.push(format!(
-            "(allow file-read* file-write* (literal {}))",
-            quote(&extra)
-        ));
-        rules.push(format!(
-            "(allow network-outbound (remote unix-socket (path-literal {})))",
-            quote(&extra)
-        ));
+        allow_socket_literal(rules, &extra);
     }
+    if let Some(launcher_dir) = spec.launcher_socket_dir {
+        let launcher_dir = canonical_path(launcher_dir);
+        if is_external_socket(home, &launcher_dir) {
+            rules.push(format!(
+                "(allow file-read-metadata (literal {}))",
+                quote(&launcher_dir)
+            ));
+            rules.push(format!(
+                "(allow file-read* file-write* (subpath {}))",
+                quote(&launcher_dir)
+            ));
+            rules.push(format!(
+                "(allow network-outbound (remote unix-socket (subpath {})))",
+                quote(&launcher_dir)
+            ));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn allow_socket_literal(rules: &mut Vec<String>, socket: &Path) {
+    let q = quote(socket);
+    rules.push(format!("(allow file-read* file-write* (literal {q}))"));
+    rules.push(format!(
+        "(allow network-outbound (remote unix-socket (path-literal {q})))"
+    ));
 }
 
 #[cfg(target_os = "macos")]
@@ -266,9 +294,15 @@ fn append_apps_rules(
         ));
     }
     let escaped_root = regex_escape_path(apps_root);
-    rules.push(format!(
-        "(deny file-read* (regex #\"^{escaped_root}/[^/]+/data(/|$)\"))"
-    ));
+    if spec.allow_app_bind_children {
+        rules.push(format!(
+            "(allow file-read* file-write* (regex #\"^{escaped_root}/[^/]+/data(/|$)\"))"
+        ));
+    } else {
+        rules.push(format!(
+            "(deny file-read* (regex #\"^{escaped_root}/[^/]+/data(/|$)\"))"
+        ));
+    }
     rules.push(format!(
         "(allow file-read* file-write* (subpath {}))",
         quote(app_data)
@@ -320,60 +354,4 @@ fn caller_is_sandboxed() -> bool {
 #[cfg(not(target_os = "macos"))]
 const fn caller_is_sandboxed() -> bool {
     false
-}
-
-fn canonical_path(path: &Path) -> PathBuf {
-    if let Ok(real) = std::fs::canonicalize(path) {
-        return real;
-    }
-    let mut missing = Vec::new();
-    let mut cur = path;
-    while let Some(parent) = cur.parent() {
-        if let Some(name) = cur.file_name() {
-            missing.push(name);
-        }
-        if let Ok(mut real) = std::fs::canonicalize(parent) {
-            for comp in missing.into_iter().rev() {
-                real.push(comp);
-            }
-            return real;
-        }
-        cur = parent;
-    }
-    path.to_path_buf()
-}
-
-#[cfg(target_os = "macos")]
-fn quote(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-#[cfg(target_os = "macos")]
-fn regex_escape_path(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let mut out = String::with_capacity(text.len() + 8);
-    for ch in text.chars() {
-        if matches!(
-            ch,
-            '\\' | '.'
-                | '+'
-                | '*'
-                | '?'
-                | '('
-                | ')'
-                | '['
-                | ']'
-                | '{'
-                | '}'
-                | '^'
-                | '$'
-                | '|'
-                | '"'
-        ) {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
 }

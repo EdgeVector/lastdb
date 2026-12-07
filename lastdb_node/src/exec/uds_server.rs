@@ -3,7 +3,7 @@
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Instant;
 
 use fold_db::access::AccessContext;
@@ -46,6 +46,7 @@ pub struct UdsServer {
     apps: bool,
     binding: Option<Arc<AppBinding>>,
     app_bindings: Option<Arc<AppBindings>>,
+    shared_app_bindings: Arc<OnceLock<Weak<AppBindings>>>,
 }
 
 impl UdsServer {
@@ -60,18 +61,22 @@ impl UdsServer {
     #[must_use]
     pub fn for_apps(&self) -> Self {
         let pool = UdsWorkerPool::fixed(APP_SOCKET_WORKERS, APP_SOCKET_QUEUE);
-        Self::with_limits(
+        let mut app_server = Self::with_limits(
             Arc::clone(&self.host),
             self.handle.clone(),
             pool,
             APP_MAX_BODY_LEN,
             true,
-        )
+        );
+        app_server.shared_app_bindings = Arc::clone(&self.shared_app_bindings);
+        app_server
     }
 
     #[must_use]
     pub fn with_app_bindings(mut self, app_server: &Self, stop: Arc<AtomicBool>) -> Self {
-        self.app_bindings = Some(Arc::new(AppBindings::new(app_server.clone(), stop)));
+        let bindings = Arc::new(AppBindings::new(app_server.clone(), stop));
+        let _ = self.shared_app_bindings.set(Arc::downgrade(&bindings));
+        self.app_bindings = Some(bindings);
         self
     }
 
@@ -120,6 +125,7 @@ impl UdsServer {
             apps,
             binding: None,
             app_bindings: None,
+            shared_app_bindings: Arc::new(OnceLock::new()),
         }
     }
 
@@ -198,12 +204,14 @@ impl UdsServer {
         };
         let call = ops::call_of(&req.target);
         if self.apps {
+            let shared = self.shared_app_bindings.get().and_then(Weak::upgrade);
             let response = calling_app::serve(
                 &self.handle,
                 &req,
                 &ctx,
                 &self.host,
                 self.binding.as_deref(),
+                shared.as_deref(),
             );
             return self.finish(&mut stream, &req, call, &response, started);
         }
@@ -240,6 +248,10 @@ impl UdsServer {
             ControlRoute::Version => uds_router::version_response(),
             ControlRoute::AppBind => match &self.app_bindings {
                 Some(bindings) => bindings.bind_route(&req, &ctx, &self.host),
+                None => app_api::refuse(503, "app database bindings are unavailable"),
+            },
+            ControlRoute::Data(DataRoute::V1AppBind) => match &self.app_bindings {
+                Some(bindings) => bindings.app_bind_route(&req, &self.host, None),
                 None => app_api::refuse(503, "app database bindings are unavailable"),
             },
             ControlRoute::Database => block_on_route(

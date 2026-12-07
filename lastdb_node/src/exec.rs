@@ -37,6 +37,7 @@ mod admin_routes;
 mod alternate_index_route;
 mod app_api;
 mod app_bindings;
+mod app_bindings_ext;
 mod app_data;
 mod backup_routes;
 mod calling_app;
@@ -88,7 +89,11 @@ async fn with_data_route_timeout_budget<F: Future<Output = UdsResponse>>(
     let budget = data_route_budget(route);
     let is_v1 = matches!(
         route,
-        DataRoute::V1Read | DataRoute::V1Write | DataRoute::V1Changes | DataRoute::V1Databases
+        DataRoute::V1Read
+            | DataRoute::V1Write
+            | DataRoute::V1AppBind
+            | DataRoute::V1Changes
+            | DataRoute::V1Databases
     );
     if !is_v1 {
         return with_handler_timeout_budget(ctx, budget, fut).await;
@@ -250,6 +255,9 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
             }
             DataRoute::V1Read => heap_route!(app_api::read_route, req, ctx, host),
             DataRoute::V1Write => heap_route!(app_api::write_route, req, ctx, host),
+            DataRoute::V1AppBind => {
+                return app_api::refuse(503, "app database bindings are unavailable");
+            }
             DataRoute::V1Changes => heap_route!(app_api::changes_route, req, ctx, host),
             DataRoute::V1Databases => heap_route!(app_api::databases_route, req, ctx, host),
             DataRoute::AppRegister => return calling_app::register_route(req, ctx, host),

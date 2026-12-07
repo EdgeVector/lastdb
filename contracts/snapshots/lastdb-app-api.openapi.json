@@ -30,6 +30,47 @@
         ],
         "type": "string"
       },
+      "AppBindExtensionReply": {
+        "additionalProperties": false,
+        "description": "`POST /v1/x/app_bind` reply body.",
+        "properties": {
+          "data_dir": {
+            "description": "Absolute path to the target app's data directory (scoped to `database` if set).",
+            "type": "string"
+          },
+          "socket": {
+            "description": "Absolute path to the bound capability Unix socket for the target app.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "socket",
+          "data_dir"
+        ],
+        "type": "object"
+      },
+      "AppBindExtensionRequest": {
+        "additionalProperties": false,
+        "description": "`POST /v1/x/app_bind` request body.\n\nRequires the `\"app_bind\"` extension on the calling app's grant. Binds a per-app capability\nsocket for an already-registered target app (`app`), optionally scoped to `database`.",
+        "properties": {
+          "app": {
+            "description": "Registered target app id to bind a socket for.",
+            "type": "string"
+          },
+          "database": {
+            "description": "Optional database id or alias to scope the target app socket to.",
+            "type": "string"
+          },
+          "launcher_dir": {
+            "description": "Optional launcher session directory name (`lastdb-launched-<32hex>`) under `/tmp`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "type": "object"
+      },
       "ChangeEntry": {
         "additionalProperties": false,
         "description": "One changed record key in commit order.",
@@ -2267,6 +2308,75 @@
           }
         ],
         "summary": "Apply conditional mutations, or propose one. The call is the same for every database: the node does what the grants of the database let its key do. A key that may write directly commits the list, all or nothing (200, applied). A key that may only propose signs a proposal of one mutation (202, pending), and a node that may decide it publishes it or does not. A key that may do neither is refused (403). An Idempotency-Key header, a lowercase hyphenated UUID, names the proposal; without it the node makes the id."
+      }
+    },
+    "/v1/x/app_bind": {
+      "post": {
+        "operationId": "app_bind",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppBindExtensionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBindExtensionReply"
+                }
+              }
+            },
+            "description": "The bound socket path and scoped app data directory."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {},
+          {
+            "app": []
+          }
+        ],
+        "summary": "Bind a capability socket for an already-registered app. Requires the app_bind extension. This extension has no version."
       }
     },
     "/v1/x/changes": {

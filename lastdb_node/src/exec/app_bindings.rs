@@ -1,6 +1,6 @@
 //! Lazily bind app sockets to a database on the existing app worker pool.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +18,8 @@ use crate::lastdb_uds::UdsSocket;
 
 const MAX_BINDINGS: usize = 256;
 
+type ListenerKey = (String, Option<Arc<str>>, PathBuf, Option<String>);
+
 pub(super) struct AppBinding {
     app: String,
     pub(super) database: Option<Arc<str>>,
@@ -26,6 +28,24 @@ pub(super) struct AppBinding {
 }
 
 impl AppBinding {
+    pub(super) fn new(
+        app: String,
+        database: Option<Arc<str>>,
+        base_data: PathBuf,
+        data: PathBuf,
+    ) -> Self {
+        Self {
+            app,
+            database,
+            base_data,
+            data,
+        }
+    }
+
+    pub(super) fn app_id(&self) -> &str {
+        &self.app
+    }
+
     pub(super) fn has_active_grant(&self, grants: &AppGrants) -> bool {
         grants
             .get(&self.app)
@@ -54,11 +74,13 @@ pub(super) struct AppBindings {
 #[derive(Default)]
 struct State {
     directory: Option<PathBuf>,
+    launcher_dirs: BTreeSet<PathBuf>,
     next_id: u64,
-    listeners: BTreeMap<(String, Option<Arc<str>>, PathBuf), Listener>,
+    listeners: BTreeMap<ListenerKey, Listener>,
 }
 
 struct Listener {
+    id: u64,
     socket: PathBuf,
     data: PathBuf,
     stop: Arc<AtomicBool>,
@@ -70,6 +92,9 @@ impl Drop for State {
         let listeners: Vec<Listener> = std::mem::take(&mut self.listeners).into_values().collect();
         stop_and_join_listeners(listeners);
         if let Some(directory) = self.directory.take() {
+            let _ = std::fs::remove_dir(directory);
+        }
+        for directory in std::mem::take(&mut self.launcher_dirs) {
             let _ = std::fs::remove_dir(directory);
         }
     }
@@ -93,14 +118,14 @@ impl AppBindings {
         }
     }
 
-    fn reap_stale_before_bind(&self, grants: &AppGrants, app: &str, base: &Path) {
+    pub(super) fn reap_stale_before_bind(&self, grants: &AppGrants, app: &str, base: &Path) {
         let evicted = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let at_capacity = state.listeners.len() >= MAX_BINDINGS;
             let keys: Vec<_> = state
                 .listeners
                 .keys()
-                .filter(|(bound_app, _, entry_base)| {
+                .filter(|(bound_app, _, entry_base, _)| {
                     (bound_app == app && entry_base.as_path() != base)
                         || (at_capacity
                             && grants.get(bound_app).is_none_or(|g| {
@@ -116,11 +141,34 @@ impl AppBindings {
                     removed.push(listener);
                 }
             }
+            if state.listeners.len() >= MAX_BINDINGS {
+                if let Some(oldest_key) = state
+                    .listeners
+                    .iter()
+                    .filter(|(k, _)| k.3.is_some())
+                    .min_by_key(|(_, listener)| listener.id)
+                    .map(|(k, _)| k.clone())
+                {
+                    if let Some(listener) = state.listeners.remove(&oldest_key) {
+                        listener.stop.store(true, Ordering::Release);
+                        removed.push(listener);
+                    }
+                }
+            }
             removed
         };
         if !evicted.is_empty() {
             stop_and_join_listeners(evicted);
         }
+    }
+
+    pub(super) fn app_bind_route(
+        &self,
+        req: &UdsRequest,
+        host: &Host,
+        calling_grant: Option<&AppGrant>,
+    ) -> UdsResponse {
+        super::app_bindings_ext::serve_app_bind(self, req, host, calling_grant)
     }
 
     pub(super) fn bind_route(
@@ -158,7 +206,7 @@ impl AppBindings {
                     base_data: base.to_owned(),
                     data,
                 });
-                self.start(binding)
+                self.start_in(binding, None)
             })();
         match result {
             Ok((socket, data_dir)) => reply::json_ok(&AppBindReply { socket, data_dir }),
@@ -166,7 +214,11 @@ impl AppBindings {
         }
     }
 
-    fn start(&self, binding: Arc<AppBinding>) -> Result<(String, String), reply::HostError> {
+    pub(super) fn start_in(
+        &self,
+        binding: Arc<AppBinding>,
+        launcher_dir: Option<&str>,
+    ) -> Result<(String, String), reply::HostError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if self.stop.load(Ordering::Acquire) {
             return Err(reply::HostError::new(503, "the app socket is stopping"));
@@ -175,6 +227,7 @@ impl AppBindings {
             binding.app.clone(),
             binding.database.clone(),
             binding.base_data.clone(),
+            launcher_dir.map(str::to_owned),
         );
         if let Some(listener) = state.listeners.get(&key) {
             return paths(&listener.socket, &listener.data);
@@ -187,7 +240,7 @@ impl AppBindings {
         }
         let id = state.next_id;
         state.next_id += 1;
-        let path = state.socket_path(id)?;
+        let path = state.socket_path(id, launcher_dir)?;
         let data = binding.data.clone();
         let socket = UdsSocket::bind_at(path.clone()).map_err(|error| {
             reply::HostError::internal(format!("could not bind app socket: {error}"))
@@ -209,6 +262,7 @@ impl AppBindings {
         state.listeners.insert(
             key,
             Listener {
+                id,
                 socket: path,
                 data,
                 stop: listener_stop,
@@ -220,17 +274,24 @@ impl AppBindings {
 
     pub(super) fn stop(&self) {
         self.stop.store(true, Ordering::Release);
-        let (listeners, directory) = {
+        let (listeners, directory, launcher_dirs) = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let listeners: Vec<Listener> =
                 std::mem::take(&mut state.listeners).into_values().collect();
             for listener in &listeners {
                 listener.stop.store(true, Ordering::Release);
             }
-            (listeners, state.directory.take())
+            (
+                listeners,
+                state.directory.take(),
+                std::mem::take(&mut state.launcher_dirs),
+            )
         };
         stop_and_join_listeners(listeners);
         if let Some(directory) = directory {
+            let _ = std::fs::remove_dir(directory);
+        }
+        for directory in launcher_dirs {
             let _ = std::fs::remove_dir(directory);
         }
     }
@@ -243,7 +304,16 @@ impl Drop for AppBindings {
 }
 
 impl State {
-    fn socket_path(&mut self, id: u64) -> Result<PathBuf, reply::HostError> {
+    fn socket_path(
+        &mut self,
+        id: u64,
+        launcher_dir: Option<&str>,
+    ) -> Result<PathBuf, reply::HostError> {
+        if let Some(name) = launcher_dir {
+            let directory = super::app_bindings_ext::ensure_launcher_dir(name)?;
+            self.launcher_dirs.insert(directory.clone());
+            return Ok(directory.join(id.to_string()));
+        }
         if self.directory.is_none() {
             // This socket directory is private and short enough for macOS's sockaddr_un.
             let directory =

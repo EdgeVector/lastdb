@@ -12,6 +12,7 @@ pub const CALLS: &[(&str, &str)] = &[
     // sdk-calls:begin
     ("read", "Client::read"),
     ("write", "Client::write"),
+    ("app_bind", "Client::app_bind"),
     ("changes", "Client::changes"),
     ("databases.list", "Client::list_databases"),
     ("databases.create", "Client::create_database"),
