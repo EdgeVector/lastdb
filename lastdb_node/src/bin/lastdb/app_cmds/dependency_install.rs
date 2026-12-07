@@ -254,11 +254,15 @@ fn prepare_selected(
                 &host::app_root(&prior.app_id)?.join("current/source"),
                 &row.entry,
             )?;
-            host::verify(
-                &host::app_root(&prior.app_id)?,
-                (!prior.inactive).then_some(home),
-                prior,
-            )?;
+            // Root apps in `unchanged` are reconciled once via `host::install` in
+            // `run_plan` (after restoring any lost grant), avoiding duplicate probe runs.
+            if !is_root {
+                host::verify(
+                    &host::app_root(&prior.app_id)?,
+                    (!prior.inactive).then_some(home),
+                    prior,
+                )?;
+            }
             unchanged.push(prior.clone());
             continue;
         }
