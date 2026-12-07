@@ -63,7 +63,7 @@ assert res.returncode == 0, f"sandbox share contact failed: {res.stdout}\\n{res.
 reply = json.loads(res.stdout)
 assert reply.get("contact") == contact_out and reply.get("recipient_public_key") == expected_pubkey, reply
 verify = subprocess.run(
-    [cli, "--data-dir", home, "share", "verify-contact", "--contact", contact_out, "--recipient-key", expected_pubkey],
+    [cli, "--data-dir", home, "share", "verify-contact", "--recipient-key", expected_pubkey, contact_out],
     capture_output=True, text=True, check=False,
 )
 assert verify.returncode == 0, f"share verify-contact failed: {verify.stdout}\\n{verify.stderr}"
