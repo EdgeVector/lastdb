@@ -37,7 +37,7 @@ cloud API. `m/<address>` is write-once (HTTP 409
 `already_exists`, enforced by conditional DynamoDB create and R2 `If-None-Match: *`); live
 `d/<address>` objects are bound to their creating `user_hash` (HTTP 403 on cross-account
 overwrite); vouchers are bound exclusively to their registered `m/<address>`. Public reads are
-`GET https://mailbox-dev.lastdb.com/m/<hex>` (DEV) and
+`GET https://mailbox.dev.lastdb.com/m/<hex>` (DEV) and
 `GET https://mailbox.lastdb.com/m/<hex>` (PROD), and `/d/<hex>` on the same hosts.
 Sync stays on the relay: `log.streams` head listing, then `log.read`.
 
