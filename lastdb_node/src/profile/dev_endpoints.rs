@@ -1,6 +1,9 @@
 //! Runtime loader for `Environment::Dev` endpoints and pinned release keys.
+//!
+//! A discarded config keeps a field-and-rule reason and none of the supplied values.
 
-use std::path::PathBuf;
+use std::env::VarError;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -13,6 +16,14 @@ use super::{paths, private_fs};
 const DEV_CONFIG_ENV_JSON: &str = "LASTDB_DEV_ENVIRONMENTS_JSON";
 const DEV_CONFIG_ENV_FILE: &str = "LASTDB_DEV_ENVIRONMENTS_FILE";
 const MAX_DEV_CONFIG_BYTES: usize = 64 * 1024;
+
+const REASON_JSON_UTF8: &str = "LASTDB_DEV_ENVIRONMENTS_JSON invalid_utf8";
+const REASON_FILE_UTF8: &str = "dev_endpoints_file invalid_utf8";
+const REASON_FILE_PRIVATE: &str = "dev_endpoints_file unreadable_or_not_mode_0600";
+const REASON_FILE_UNRESOLVED: &str = "LASTDB_DEV_ENVIRONMENTS_FILE unresolved";
+const REASON_INVALID_JSON: &str = "invalid_json";
+const REASON_NOT_OBJECT: &str = "not_an_object";
+const REASON_FIELD_TYPES: &str = "invalid_field_types";
 
 pub(super) struct DevEndpoints {
     pub(super) exemem_api: &'static str,
@@ -37,71 +48,109 @@ struct RawDevEndpoints {
     node_release_keys: Vec<String>,
 }
 
-static DEV_ENDPOINTS: OnceLock<Option<DevEndpoints>> = OnceLock::new();
-static REJECTION: OnceLock<&'static str> = OnceLock::new();
-
-#[must_use]
-pub fn rejection() -> Option<&'static str> {
-    let _ = get();
-    REJECTION.get().copied()
+struct DevState {
+    endpoints: Option<DevEndpoints>,
+    rejection: Option<String>,
 }
+
+enum ConfigSource {
+    Absent,
+    Rejected(String),
+    Text(String),
+}
+
+enum LocatedFile {
+    Absent,
+    Rejected(String),
+    Path(PathBuf),
+}
+
+enum ParsedDev {
+    Ready(DevEndpoints),
+    Absent,
+    Rejected(String),
+}
+
+static DEV_STATE: OnceLock<DevState> = OnceLock::new();
 
 pub(super) fn get() -> Option<&'static DevEndpoints> {
-    DEV_ENDPOINTS.get_or_init(load).as_ref()
+    DEV_STATE.get_or_init(load).endpoints.as_ref()
 }
 
-fn load() -> Option<DevEndpoints> {
-    let raw = load_raw()?;
-    parse_dev_endpoints(&raw)
+pub(super) fn rejection() -> Option<&'static str> {
+    DEV_STATE.get_or_init(load).rejection.as_deref()
 }
 
-fn load_raw() -> Option<String> {
-    match std::env::var(DEV_CONFIG_ENV_JSON) {
+pub(super) fn attach_dev_rejection(selected: bool, message: &str, reason: Option<&str>) -> String {
+    match (selected, reason) {
+        (true, Some(reason)) => format!("{message}; runtime DEV config was rejected: {reason}"),
+        _ => message.to_owned(),
+    }
+}
+
+fn load() -> DevState {
+    match load_raw() {
+        ConfigSource::Absent => DevState {
+            endpoints: None,
+            rejection: None,
+        },
+        ConfigSource::Rejected(reason) => DevState {
+            endpoints: None,
+            rejection: Some(reason),
+        },
+        ConfigSource::Text(raw) => state_from_parsed(parse_dev_endpoints(&raw)),
+    }
+}
+
+fn state_from_parsed(parsed: ParsedDev) -> DevState {
+    match parsed {
+        ParsedDev::Ready(endpoints) => DevState {
+            endpoints: Some(endpoints),
+            rejection: None,
+        },
+        ParsedDev::Absent => DevState {
+            endpoints: None,
+            rejection: None,
+        },
+        ParsedDev::Rejected(reason) => DevState {
+            endpoints: None,
+            rejection: Some(reason),
+        },
+    }
+}
+
+fn load_raw() -> ConfigSource {
+    if let Some(source) = source_from_json_var(std::env::var(DEV_CONFIG_ENV_JSON)) {
+        return source;
+    }
+    match locate_config_file() {
+        LocatedFile::Absent => ConfigSource::Absent,
+        LocatedFile::Rejected(reason) => ConfigSource::Rejected(reason),
+        LocatedFile::Path(path) => read_config_file(&path),
+    }
+}
+
+fn source_from_json_var(result: Result<String, VarError>) -> Option<ConfigSource> {
+    match result {
         Ok(raw) => {
             let trimmed = raw.trim();
-            return (!trimmed.is_empty()).then(|| trimmed.to_owned());
+            Some(if trimmed.is_empty() {
+                ConfigSource::Absent
+            } else {
+                ConfigSource::Text(trimmed.to_owned())
+            })
         }
-        Err(std::env::VarError::NotPresent) => {}
-        Err(std::env::VarError::NotUnicode(_)) => {
+        Err(VarError::NotPresent) => None,
+        Err(VarError::NotUnicode(_)) => {
             tracing::warn!("{DEV_CONFIG_ENV_JSON} is not valid UTF-8; ignoring runtime DEV config");
-            return None;
-        }
-    }
-    let path = resolve_config_path()?;
-    match private_fs::read_file_limited(&path, MAX_DEV_CONFIG_BYTES, true) {
-        Ok(Some(bytes)) => {
-            let Ok(text) = String::from_utf8(bytes) else {
-                tracing::warn!(
-                    "DEV endpoints file {} is not valid UTF-8; ignoring",
-                    path.display()
-                );
-                return None;
-            };
-            (!text.trim().is_empty()).then_some(text)
-        }
-        Ok(None) => None,
-        Err(error) => {
-            tracing::warn!(
-                "failed to read DEV endpoints file {} (must be a private mode-0600 file): {error}",
-                path.display()
-            );
-            None
+            Some(ConfigSource::Rejected(REASON_JSON_UTF8.to_owned()))
         }
     }
 }
 
-fn resolve_config_path() -> Option<PathBuf> {
+fn locate_config_file() -> LocatedFile {
     if let Some(raw) = std::env::var_os(DEV_CONFIG_ENV_FILE) {
-        if raw.is_empty() {
-            return None;
-        }
-        return match paths::expand_tilde_path(&raw) {
-            Ok(path) => Some(path),
-            Err(error) => {
-                tracing::warn!("{DEV_CONFIG_ENV_FILE} could not be resolved: {error}");
-                None
-            }
-        };
+        return locate_explicit_file(&raw);
     }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
@@ -110,8 +159,56 @@ fn resolve_config_path() -> Option<PathBuf> {
             std::env::var_os("HOME")
                 .filter(|value| !value.is_empty())
                 .map(|home| PathBuf::from(home).join(".config"))
-        })?;
-    Some(base.join("lastdb").join("dev-environments.json"))
+        });
+    match base {
+        Some(base) => LocatedFile::Path(base.join("lastdb").join("dev-environments.json")),
+        None => LocatedFile::Absent,
+    }
+}
+
+fn locate_explicit_file(raw: &std::ffi::OsStr) -> LocatedFile {
+    if raw.is_empty() {
+        return LocatedFile::Absent;
+    }
+    match paths::expand_tilde_path(raw) {
+        Ok(path) => LocatedFile::Path(path),
+        Err(error) => LocatedFile::Rejected(unresolved_file_reason(&error)),
+    }
+}
+
+fn unresolved_file_reason(error: &str) -> String {
+    tracing::warn!("{DEV_CONFIG_ENV_FILE} could not be resolved: {error}");
+    REASON_FILE_UNRESOLVED.to_owned()
+}
+
+fn read_config_file(path: &Path) -> ConfigSource {
+    match private_fs::read_file_limited(path, MAX_DEV_CONFIG_BYTES, true) {
+        Ok(Some(bytes)) => source_from_file_bytes(path, &bytes),
+        Ok(None) => ConfigSource::Absent,
+        Err(error) => {
+            tracing::warn!(
+                "failed to read DEV endpoints file {} (must be a private mode-0600 file): {error}",
+                path.display()
+            );
+            ConfigSource::Rejected(REASON_FILE_PRIVATE.to_owned())
+        }
+    }
+}
+
+fn source_from_file_bytes(path: &Path, bytes: &[u8]) -> ConfigSource {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        tracing::warn!(
+            "DEV endpoints file {} is not valid UTF-8; ignoring",
+            path.display()
+        );
+        return ConfigSource::Rejected(REASON_FILE_UTF8.to_owned());
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        ConfigSource::Absent
+    } else {
+        ConfigSource::Text(text.to_owned())
+    }
 }
 
 fn matches_prod_url(candidate: &str) -> bool {
@@ -167,29 +264,28 @@ fn matches_prod_node_key(candidate: &str) -> bool {
         .any(|prod| same_key(candidate.trim(), prod.trim()))
 }
 
-fn validate_dev_url(field: &str, value: Option<&str>) -> Result<(), ()> {
+fn validate_dev_url(field: &str, value: Option<&str>) -> Result<(), String> {
     let Some(trimmed) = value.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(());
     };
     let Some(after_scheme) = trimmed.strip_prefix("https://") else {
         tracing::warn!("runtime DEV endpoint '{field}' must use https://; rejecting DEV config");
-        return Err(());
+        return Err(format!("{field} not_https"));
     };
     if after_scheme.is_empty() || after_scheme.starts_with('/') {
         tracing::warn!("runtime DEV endpoint '{field}' is missing a host; rejecting DEV config");
-        return Err(());
+        return Err(format!("{field} missing_host"));
     }
     if matches_prod_url(trimmed) {
-        let _ = REJECTION.set("runtime DEV configuration collides with a compiled PROD endpoint");
         tracing::warn!(
             "runtime DEV endpoint '{field}' collides with a compiled-in PROD URL; rejecting DEV config"
         );
-        return Err(());
+        return Err(format!("{field} equals_prod_url"));
     }
     Ok(())
 }
 
-fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> bool {
+fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> Result<(), String> {
     for (field, url) in [
         ("exemem_api", parsed.exemem_api.as_deref()),
         ("registry_index", parsed.registry_index.as_deref()),
@@ -197,9 +293,7 @@ fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> bool {
         ("node_index", parsed.node_index.as_deref()),
         ("mailbox_origin", parsed.mailbox_origin.as_deref()),
     ] {
-        if validate_dev_url(field, url).is_err() {
-            return false;
-        }
+        validate_dev_url(field, url)?;
     }
     if parsed.registry_list_key.as_deref().is_some_and(|key| {
         matches_prod_key(key)
@@ -207,24 +301,22 @@ fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> bool {
                 && same_key(key.trim(), gen::PROD_REGISTRY_LIST_KEY.trim())
                 && !matches_prod_node_key(key))
     }) {
-        let _=REJECTION.set("runtime DEV configuration rejected: registry_list_key reuses a compiled PROD public key");
-        tracing::warn!(
-            "runtime DEV registry_list_key reuses a compiled PROD public key; rejecting DEV config"
-        );
-        return false;
-    }
-    if parsed
-        .node_release_keys
-        .iter()
-        .any(|key| matches_prod_key(key))
-    {
-        let _=REJECTION.set("runtime DEV configuration rejected: node_release_keys reuses a compiled PROD public key");
         tracing::warn!(
             "runtime DEV configuration reuses a compiled-in PROD public key; rejecting DEV config"
         );
-        return false;
+        return Err("registry_list_key equals_prod_key".to_owned());
     }
-    true
+    if let Some(index) = parsed
+        .node_release_keys
+        .iter()
+        .position(|key| matches_prod_key(key))
+    {
+        tracing::warn!(
+            "runtime DEV configuration reuses a compiled-in PROD public key; rejecting DEV config"
+        );
+        return Err(format!("node_release_keys[{index}] equals_prod_key"));
+    }
+    Ok(())
 }
 
 fn leak_non_empty(value: Option<&str>) -> &'static str {
@@ -249,32 +341,33 @@ fn leak_release_keys(values: &[String]) -> &'static [&'static str] {
     }
 }
 
-fn parse_dev_endpoints(raw: &str) -> Option<DevEndpoints> {
+fn parse_dev_endpoints(raw: &str) -> ParsedDev {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
-        let _ = REJECTION.set("runtime DEV environments configuration is not valid JSON");
         tracing::warn!("runtime DEV environments configuration is not valid JSON");
-        return None;
+        return ParsedDev::Rejected(REASON_INVALID_JSON.to_owned());
     };
     let entry = if let Some(envs) = value.get("environments") {
-        envs.get("dev")?.clone()
+        let Some(dev) = envs.get("dev") else {
+            return ParsedDev::Absent;
+        };
+        dev.clone()
     } else if value.is_object() {
         value
     } else {
         tracing::warn!("runtime DEV environments configuration must be a JSON object");
-        return None;
+        return ParsedDev::Rejected(REASON_NOT_OBJECT.to_owned());
     };
     if entry.is_null() {
-        return None;
+        return ParsedDev::Absent;
     }
     let Ok(parsed) = serde_json::from_value::<RawDevEndpoints>(entry) else {
-        let _ = REJECTION.set("runtime DEV environments configuration has invalid field types");
         tracing::warn!("runtime DEV environments configuration has invalid field types");
-        return None;
+        return ParsedDev::Rejected(REASON_FIELD_TYPES.to_owned());
     };
-    if !validate_parsed_dev_endpoints(&parsed) {
-        return None;
+    if let Err(reason) = validate_parsed_dev_endpoints(&parsed) {
+        return ParsedDev::Rejected(reason);
     }
-    Some(DevEndpoints {
+    ParsedDev::Ready(DevEndpoints {
         exemem_api: leak_non_empty(parsed.exemem_api.as_deref()),
         registry_index: leak_non_empty(parsed.registry_index.as_deref()),
         registry_api: leak_non_empty(parsed.registry_api.as_deref()),

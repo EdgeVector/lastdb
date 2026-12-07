@@ -23,13 +23,13 @@ def exercise(node, cli):
     base = {"exemem_api": "https://runtime-dev-config.invalid",
         "registry_list_key": prod["registry_list_key"]}
     cases = [
-        (base, "registry_list_key reuses", False),
+        (base, "registry_list_key equals_prod_key", False),
         ({**base, "registry_list_key_shared_with_prod": True,
-            "node_release_keys": [prod["node_release_keys"][0]]}, "node_release_keys reuses", False),
+            "node_release_keys": [prod["node_release_keys"][0]]}, "node_release_keys[0] equals_prod_key", False),
         ({**base, "registry_list_key_shared_with_prod": True,
-            "registry_list_key": prod["node_release_keys"][0]}, "registry_list_key reuses", False),
+            "registry_list_key": prod["node_release_keys"][0]}, "registry_list_key equals_prod_key", False),
         ({**base, "registry_list_key_shared_with_prod": True,
-            "exemem_api": prod["exemem_api"]}, "collides with a compiled PROD endpoint", False),
+            "exemem_api": prod["exemem_api"]}, "exemem_api equals_prod_url", False),
         ({**base, "registry_list_key_shared_with_prod": True}, "", True),
     ]
     for config, reason, allowed in cases:

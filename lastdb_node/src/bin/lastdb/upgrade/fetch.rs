@@ -30,7 +30,13 @@ pub(super) fn pinned_keys(env: Environment) -> Result<Vec<VerifyingKey>, String>
         .collect();
     let keys = keys?;
     if keys.is_empty() || keys.len() > 2 {
-        return Err("this build pins no node release key".into());
+        let message = "this build pins no node release key";
+        let message = if keys.is_empty() {
+            lastdb_node::profile::endpoints::note_rejected_dev_config(env, message)
+        } else {
+            message.to_owned()
+        };
+        return Err(message);
     }
     Ok(keys)
 }
@@ -195,9 +201,13 @@ pub(super) fn load_channel_list(
     let keys = pinned_keys(env).map_err(ListError::Refused)?;
     let base = node_index_url_for(env).trim_end_matches('/').to_owned();
     if !base.starts_with("https://") {
-        return Err(ListError::Refused(
-            "the release list URL must use HTTPS".into(),
-        ));
+        let message = "the release list URL must use HTTPS";
+        let message = if base.is_empty() {
+            lastdb_node::profile::endpoints::note_rejected_dev_config(env, message)
+        } else {
+            message.to_owned()
+        };
+        return Err(ListError::Refused(message));
     }
     let mut mismatch = String::new();
     for attempt in 0..2 {

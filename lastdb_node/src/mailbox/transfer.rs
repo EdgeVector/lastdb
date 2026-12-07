@@ -315,6 +315,9 @@ async fn read_public(
 
 fn api_endpoint(env: Environment, path: &str) -> Result<reqwest::Url, MailboxError> {
     let base = exemem_api_url_for(env).trim_end_matches('/');
+    if base.is_empty() {
+        return Err(super::empty_endpoint(env, "api_url"));
+    }
     https_url(
         &format!("{base}{path}"),
         MailboxError::Configuration("api_url"),
