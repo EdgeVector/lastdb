@@ -66,8 +66,32 @@ pub(super) fn steps(
     } else {
         None
     };
+    run_steps(source, home, app, list, restricted, log.as_deref())
+}
+
+/// Run steps while always capturing stdout/stderr into `<app_root>/last-steps.log`
+/// so status/health checks never pollute caller stdout or stderr.
+pub(super) fn steps_quiet(
+    source: &Path,
+    home: &Path,
+    app: &str,
+    list: &[InstallStep],
+    restricted: bool,
+) -> Result<(), String> {
+    let log = step_log(app)?;
+    run_steps(source, home, app, list, restricted, Some(&log))
+}
+
+fn run_steps(
+    source: &Path,
+    home: &Path,
+    app: &str,
+    list: &[InstallStep],
+    restricted: bool,
+    log: Option<&Path>,
+) -> Result<(), String> {
     for step in list {
-        run(source, home, app, step, restricted, log.as_deref())?;
+        run(source, home, app, step, restricted, log)?;
     }
     Ok(())
 }
