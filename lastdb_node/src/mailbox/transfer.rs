@@ -1,4 +1,4 @@
-//! Paid upload, voucher registration, invite upload, and public GET.
+//! Paid upload, voucher registration, voucher upload, and public GET.
 
 use encrypted_mailbox::{split_object, ObjectAddress, ObjectKind};
 use lastdb_cloud_api::mailbox::{
@@ -128,8 +128,8 @@ impl MailboxClient {
     }
 }
 
-/// Request the 5-minute presigned PUT URL for an invite upload, spending the single-use voucher.
-pub async fn presign_invite_upload(
+/// Request the 5-minute presigned PUT URL for an voucher upload, spending the single-use voucher.
+pub async fn presign_voucher_upload(
     env: Environment,
     voucher: &str,
     object: &[u8],
@@ -177,13 +177,13 @@ pub async fn complete_presigned_upload(
     store(&transfer, &prepared, response, object).await
 }
 
-/// Invite upload. The voucher replaces the account key. The object must be a mailbox object.
-pub async fn invite_upload(
+/// Voucher upload. The voucher replaces the account key. The object must be a mailbox object.
+pub async fn voucher_upload(
     env: Environment,
     voucher: &str,
     object: &[u8],
 ) -> Result<StoredObject, MailboxError> {
-    let result = match presign_invite_upload(env, voucher, object).await {
+    let result = match presign_voucher_upload(env, voucher, object).await {
         Ok(response) => complete_presigned_upload(object, &response).await,
         Err(error) => Err(error),
     };

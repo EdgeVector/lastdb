@@ -22,10 +22,6 @@ mod cloud_cmds;
 mod dev;
 #[path = "lastdb/identity_cmds.rs"]
 mod identity_cmds;
-#[path = "lastdb/mailbox_cmds.rs"]
-mod mailbox_cmds;
-#[path = "lastdb/mailbox_invite_cmd.rs"]
-mod mailbox_invite_cmd;
 #[path = "lastdb/mutate_cmds.rs"]
 mod mutate_cmds;
 #[path = "lastdb/ops_cmds.rs"]
@@ -187,7 +183,6 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Identity(c) => identity_cmds::run(cli.data_dir, &c),
         Command::Telemetry(c) => telemetry_cmds::run(cli.data_dir, &c),
         Command::Share(a) => share_cmds::run(cli.data_dir, a),
-        Command::Mailbox(command) => mailbox_cmds::run(cli.data_dir, command),
         Command::Db(DatabaseCommand::List { json }) => list_databases(cli.data_dir, json),
         Command::Db(DatabaseCommand::Create { name, json }) => {
             create_database(cli.data_dir, &name, json)

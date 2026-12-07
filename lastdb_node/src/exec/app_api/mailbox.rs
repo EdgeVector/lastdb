@@ -111,7 +111,7 @@ async fn upload(body: &Map<String, Value>, host: &Host) -> Result<Value, HostErr
     let object = decode(body, "object")?;
     let stored = match body.get("voucher") {
         Some(v) => {
-            crate::mailbox::invite_upload(
+            crate::mailbox::voucher_upload(
                 request_environment(body, host)?,
                 v.as_str().ok_or_else(|| bad("invalid voucher"))?,
                 &object,
@@ -126,7 +126,7 @@ async fn upload(body: &Map<String, Value>, host: &Host) -> Result<Value, HostErr
 
 pub(super) fn refuse(error: MailboxError) -> HostError {
     let status = match error {
-        MailboxError::AlreadyUsed | MailboxError::WriteOnce => 409,
+        MailboxError::WriteOnce => 409,
         MailboxError::PaymentRequired | MailboxError::CrossAccount => 403,
         MailboxError::SizeExceeded => 413,
         MailboxError::Transport | MailboxError::RateLimited => 503,

@@ -57,4 +57,16 @@ def exercise(node):
     finally:
         marker.unlink()
     granted({"action": "identity"})
+    for name in ("mailbox-invites", "mailbox-requests", "mailbox-joins"):
+        directory = node.home / name
+        require(not directory.exists(), "native startup created retired invitation state")
+        directory.mkdir(mode=0o700)
+        (directory / "retained").write_bytes(b"retained legacy state")
     print("Mailbox: app permission, scoped signatures, opaque seal/open and cross-app isolation passed", flush=True)
+
+
+def check_legacy_retained(node):
+    for name in ("mailbox-invites", "mailbox-requests", "mailbox-joins"):
+        require((node.home / name / "retained").read_bytes() == b"retained legacy state",
+                "native restart changed retired invitation state")
+    print("Mailbox: native startup creates no invitation state and preserves existing directories across restart", flush=True)
