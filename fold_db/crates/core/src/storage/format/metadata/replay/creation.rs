@@ -6,8 +6,6 @@ use super::{
 };
 use crate::schema::types::SchemaError;
 use crate::storage::format::metadata::Metadata;
-use crate::storage::range_walk::RangeWalk;
-use crate::storage::StorageError;
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::kind_partition::exact_prefix_bounds;
 use std::collections::BTreeSet;
@@ -195,23 +193,27 @@ impl Metadata {
 
     async fn scan_schema_decl_rows(&self, schema: &str) -> Res<Vec<(String, ReplayStamp)>> {
         self.require_scope().map_err(read_err)?;
-        let (start, end) = exact_prefix_bounds(&schema_decl_prefix(schema));
-        let mut walk = RangeWalk::new(start.as_bytes(), end.as_bytes(), SCHEMA_DECL_PAGE_ROWS);
+        let (mut start, end) = exact_prefix_bounds(&schema_decl_prefix(schema));
         let mut out = Vec::new();
-        while let Some((s, e, asked)) = walk.request() {
-            let scan = match self.store.scan_range_yielding(&s, &e, asked, 1).await {
-                Ok(scan) => scan,
-                Err(StorageError::ReadResourceLimit { .. }) if walk.read_too_big() => continue,
-                Err(error) => return Err(read_err(error)),
-            };
-            let count = scan.rows.len();
-            for (k, v) in scan.rows {
+        loop {
+            let rows = self
+                .store
+                .scan_range_paged(start.as_bytes(), end.as_bytes(), SCHEMA_DECL_PAGE_ROWS)
+                .await
+                .map_err(read_err)?;
+            let has_more = rows.len() == SCHEMA_DECL_PAGE_ROWS;
+            let mut last_key = None;
+            for (k, v) in rows {
                 let key = String::from_utf8(k)
                     .map_err(|err| SchemaError::InvalidData(err.to_string()))?;
                 let row: ReplayCreation = serde_json::from_slice(&v).map_err(read_err)?;
+                last_key = Some(key.clone());
                 out.push((key, row.stamp));
             }
-            walk.finish_yield(count, scan.resume.as_deref());
+            let Some(cursor) = last_key.filter(|_| has_more) else {
+                break;
+            };
+            start = format!("{cursor}\0");
         }
         Ok(out)
     }

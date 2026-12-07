@@ -233,16 +233,16 @@ impl MutationManager {
             };
             let before = self.replay_preimage(&address).await?;
             if let Some(live) = before.as_deref().filter(|record| record.is_live()) {
-                let subslot_dirty = match metadata
+                let subslot_dirty = if let Some(w) = metadata
                     .replay_winner(ReplayTarget::Record(&address))
                     .await?
+                    .filter(|w| w > floor)
                 {
-                    Some(w) if &w > floor => {
-                        metadata
-                            .has_older_post_floor_subslot(digest, floor, &w)
-                            .await?
-                    }
-                    _ => false,
+                    metadata
+                        .has_older_post_floor_subslot(digest, floor, &w)
+                        .await?
+                } else {
+                    false
                 };
                 if !Self::is_live_record_compatible(&target, live) || subslot_dirty {
                     self.prune_incompatible_record(&target, &address, key, floor)

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fold_db::fold_db_core::mutation_manager::ReplayStamp;
+use fold_db::fold_db_core::mutation_manager::{LoweredWindowData, ReplayStamp, SnapshotReplayData};
 use fold_db::schema::types::{KeyValue, Mutation, Schema};
 use mutation_log::{EntryHeader, SealOpener, SignedEntry, StreamKind};
 
@@ -74,7 +74,7 @@ pub(super) async fn reconcile_with_recovery(
                 ceiling: None,
                 digests: Some(&digest_set),
             };
-            let materialized = collect_materialized(ctx, client, &scope, &known_keys).await?;
+            let (materialized, _) = collect_materialized(ctx, client, &scope, &known_keys).await?;
             for (digest, entries) in materialized {
                 if entries.is_empty() {
                     continue;
@@ -99,8 +99,8 @@ pub(super) async fn reconcile_with_recovery(
     })
 }
 
-/// Collect and materialize compatible records of `target` in `(new_drop, old_drop]`
-/// when an out-of-order compatible schema declaration lowers `drop-winner`.
+/// Collect and materialize compatible records and snapshot tombstones of `target` in
+/// `(new_drop, old_drop]` when an out-of-order compatible schema declaration lowers `drop-winner`.
 pub(super) async fn collect_window_recovery(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -108,7 +108,13 @@ pub(super) async fn collect_window_recovery(
     target: &Schema,
     new_drop: &ReplayStamp,
     old_drop: &ReplayStamp,
-) -> Result<RecoveredRecords, String> {
+) -> Result<LoweredWindowData, String> {
+    let scan = ctx
+        .store
+        .mutation_manager()
+        .scan_lowered_window_state(&target.name, old_drop)
+        .await
+        .map_err(|error| failed("a schema lowered window could not be scanned", &error))?;
     let scope = RecoveryScope {
         applying,
         target,
@@ -116,7 +122,14 @@ pub(super) async fn collect_window_recovery(
         ceiling: Some(old_drop),
         digests: None,
     };
-    collect_materialized(ctx, client, &scope, &BTreeMap::new()).await
+    let (records, snapshot_tombstones) =
+        collect_materialized(ctx, client, &scope, &scan.live_keys).await?;
+    Ok(LoweredWindowData {
+        records,
+        snapshot_tombstones,
+        synthetic_tombstones: scan.synthetic_tombstones,
+        live_synthetic_subslots: scan.live_synthetic_subslots,
+    })
 }
 
 async fn collect_materialized(
@@ -124,18 +137,25 @@ async fn collect_materialized(
     client: &RelayClient,
     scope: &RecoveryScope<'_>,
     known_keys: &BTreeMap<String, KeyValue>,
-) -> Result<RecoveredRecords, String> {
+) -> Result<(RecoveredRecords, BTreeMap<String, ReplayStamp>), String> {
     let listed = member_streams::list(ctx, client).await?;
     let mut candidates = BTreeMap::new();
     collect_from_relay(ctx, client, scope, &listed.streams, &mut candidates).await?;
     collect_from_spool(ctx, scope, &mut candidates).await?;
+    let mut all_known_keys = known_keys.clone();
+    for cand in candidates.values() {
+        all_known_keys
+            .entry(cand.digest.clone())
+            .or_insert_with(|| cand.record.mutation.key_value.clone());
+    }
     let snap_query = SnapshotQuery {
         bounds: (scope.floor, scope.ceiling),
         target: scope.target,
         filter_digests: scope.digests,
-        known_keys,
+        known_keys: &all_known_keys,
     };
-    let mut snap_entries = collect_from_snapshot(ctx, client, &listed.streams, &snap_query).await?;
+    let mut snap_data: SnapshotReplayData =
+        collect_from_snapshot(ctx, client, &listed.streams, &snap_query).await?;
     let mut grouped: BTreeMap<String, Vec<(ReplayStamp, Candidate)>> = BTreeMap::new();
     for (stamp, cand) in candidates {
         grouped
@@ -143,21 +163,22 @@ async fn collect_materialized(
             .or_default()
             .push((stamp, cand));
     }
-    let mut all_digests: BTreeSet<String> = snap_entries.keys().cloned().collect();
+    let mut all_digests: BTreeSet<String> = snap_data.entries.keys().cloned().collect();
     all_digests.extend(grouped.keys().cloned());
     let mut out = BTreeMap::new();
     for digest in all_digests {
-        let stream_entries = match grouped.remove(&digest) {
-            Some(list) => materialize_digest(ctx, client, list).await?,
-            None => Vec::new(),
+        let stream_entries = if let Some(list) = grouped.remove(&digest) {
+            materialize_digest(ctx, client, list).await?
+        } else {
+            Vec::new()
         };
-        let from_snap = snap_entries.remove(&digest).unwrap_or_default();
+        let from_snap = snap_data.entries.remove(&digest).unwrap_or_default();
         let combined = combine_with_snapshot(from_snap, stream_entries);
         if !combined.is_empty() {
             out.insert(digest, combined);
         }
     }
-    Ok(out)
+    Ok((out, snap_data.tombstones))
 }
 
 async fn collect_from_relay(

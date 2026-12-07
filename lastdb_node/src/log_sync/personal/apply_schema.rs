@@ -15,7 +15,7 @@ mod recover_select;
 mod recover_snapshot;
 mod recover_stream;
 
-use fold_db::fold_db_core::mutation_manager::{ReplayStamp, ReplayStreamHead};
+use fold_db::fold_db_core::mutation_manager::{LoweredWindowData, ReplayStamp, ReplayStreamHead};
 use fold_db::schema::types::{Schema, SchemaError};
 use fold_db::schema::SchemaCore;
 use mutation_log::EntryHeader;
@@ -27,9 +27,7 @@ use crate::log_sync::relay::RelayClient;
 use commit::commit_put;
 use drop_ops::{drop_schema, schema_receipt, zero_fence_stamp};
 use plan::{plan_put, SchemaPlan};
-use recover::{
-    collect_window_recovery, reconcile_with_recovery, ReconcileOutcome, RecoveredRecords,
-};
+use recover::{collect_window_recovery, reconcile_with_recovery, ReconcileOutcome};
 
 #[inline(never)]
 pub(super) fn remote_schema<'a>(
@@ -70,7 +68,7 @@ async fn remote_schema_inner(
 
 struct PreparedReconcile {
     floor_plan: Option<(ReplayStamp, Option<Schema>, ReconcileOutcome)>,
-    window_plan: Option<(ReplayStamp, ReplayStamp, Schema, RecoveredRecords)>,
+    window_plan: Option<(ReplayStamp, ReplayStamp, Schema, LoweredWindowData)>,
 }
 
 async fn put_schema(
@@ -105,9 +103,7 @@ async fn put_schema(
             .await
             .map_err(fail)?;
         let _reconcile_guard = match &plan {
-            SchemaPlan::FenceLoser {
-                target: Some(_), ..
-            }
+            SchemaPlan::FenceLoser { .. }
             | SchemaPlan::ReconcileLoad { .. }
             | SchemaPlan::Load {
                 lowered_window: Some(_),
@@ -231,7 +227,7 @@ async fn prepare_window_plan(
     applying: (&str, u64),
     schema: &Schema,
     bounds: Option<&(ReplayStamp, ReplayStamp)>,
-) -> Result<Option<(ReplayStamp, ReplayStamp, Schema, RecoveredRecords)>, String> {
+) -> Result<Option<(ReplayStamp, ReplayStamp, Schema, LoweredWindowData)>, String> {
     let Some((new_drop, old_drop)) = bounds else {
         return Ok(None);
     };

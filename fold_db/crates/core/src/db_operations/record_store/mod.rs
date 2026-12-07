@@ -6,10 +6,10 @@ mod key_work;
 mod reads;
 mod walk;
 
-pub(crate) use crate::storage::range_walk::RangeWalk;
 pub use alternates::AlternateIndexReport;
 pub use key_fills::{KeyFillState, KeyFills};
 pub(crate) use reads::KeyedRecord;
+pub(crate) use walk::RangeWalk;
 
 use crate::error::FoldDbError;
 use crate::schema::types::{

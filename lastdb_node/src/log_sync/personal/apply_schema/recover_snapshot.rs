@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use fold_db::fold_db_core::factory::{create_fold_db_with_options, FoldDbOptions};
-use fold_db::fold_db_core::mutation_manager::ReplayStamp;
+use fold_db::fold_db_core::mutation_manager::{ReplayStamp, SnapshotReplayData};
 use fold_db::schema::types::{KeyValue, Schema};
 use fold_db::storage::config::DatabaseConfig;
 use zeroize::Zeroizing;
@@ -14,7 +14,6 @@ use super::super::snapshot_entry::SnapshotStream;
 use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::install_database_snapshot;
 use super::super::Ctx;
-use super::recover::RecoveredRecords;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 const TEMP_SNAP_PREFIX: &str = "recover-snap-";
@@ -27,20 +26,20 @@ pub(super) struct SnapshotQuery<'a> {
 }
 
 /// Download and open the relay's verified snapshot in a disposable staging directory
-/// when a snapshot exists on `streams`, extracting compatible records in `query.bounds`
-/// before shutting down and removing the temporary directory.
+/// when a snapshot exists on `streams`, extracting compatible records and tombstones in
+/// `query.bounds` before shutting down and removing the temporary directory.
 pub(super) async fn collect_from_snapshot(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     streams: &[RelayStream],
     query: &SnapshotQuery<'_>,
-) -> Result<RecoveredRecords, String> {
+) -> Result<SnapshotReplayData, String> {
     let snap_stream = SnapshotStream::from_ctx(ctx);
     let has_snapshot = streams
         .iter()
         .any(|s| s.is(snap_stream.node_hex, snap_stream.device_hex) && s.head_seq > 0);
     if !has_snapshot {
-        return Ok(BTreeMap::new());
+        return Ok(SnapshotReplayData::default());
     }
     let incoming_dir = ctx
         .host
@@ -66,12 +65,12 @@ async fn read_temp_snapshot(
     snap_stream: &SnapshotStream<'_>,
     temp_data: &Path,
     query: &SnapshotQuery<'_>,
-) -> Result<RecoveredRecords, String> {
+) -> Result<SnapshotReplayData, String> {
     if install_database_snapshot(temp_data, snap_stream, client, streams)
         .await?
         .is_none()
     {
-        return Ok(BTreeMap::new());
+        return Ok(SnapshotReplayData::default());
     }
     let database = ctx
         .host

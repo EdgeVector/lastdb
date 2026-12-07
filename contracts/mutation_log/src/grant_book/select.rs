@@ -88,17 +88,19 @@ const NEAR_EXPIRY_HEADROOM_MS: u64 = 30_000;
 /// Rank an active grant for signing at or above `min_order_ms` under a
 /// `max_order_ms` ceiling. Returns `None` when the grant is already closed at
 /// `effective_order` (`effective_order >= until_ms` or `>= LAMPORT_LIMIT`):
-/// - tier 6: fits `max_order_ms`, covers `max_order_ms` (`until_ms > max_order_ms`),
-///   and needs no clock bump (`lamport < min_order_ms`);
-/// - tier 5: fits `max_order_ms` and covers `max_order_ms` (with a small future
-///   bump within skew allowance);
-/// - tier 4: fits `max_order_ms`, has `>= 30s` headroom above `min_order_ms`,
-///   and needs no clock bump;
-/// - tier 3: fits `max_order_ms` and has `>= 30s` headroom above `min_order_ms`
-///   (preferring a valid slightly-ahead renewal over a `< 30s` near-expiry grant);
-/// - tier 2: fits `max_order_ms` without bumping (`< 30s` remaining);
-/// - tier 1: fits `max_order_ms` with a future-stamped renewal (`< 30s` remaining);
-/// - tier 0: valid order window above `max_order_ms`.
+/// - tier 6: fits `effective_ceiling`, covers `effective_ceiling`
+///   (`until_ms > min(max_order_ms, LAMPORT_LIMIT - 1)`), and needs no clock
+///   bump (`lamport < min_order_ms`);
+/// - tier 5: fits `effective_ceiling` and covers `effective_ceiling` (with a
+///   small future bump within skew allowance);
+/// - tier 4: fits `effective_ceiling`, has `>= 30s` headroom above
+///   `effective_order`, and needs no clock bump;
+/// - tier 3: fits `effective_ceiling` and has `>= 30s` headroom above
+///   `effective_order` (preferring a valid slightly-ahead renewal over a `< 30s`
+///   near-expiry grant);
+/// - tier 2: fits `effective_ceiling` without bumping (`< 30s` remaining);
+/// - tier 1: fits `effective_ceiling` with a future-stamped renewal (`< 30s` remaining);
+/// - tier 0: valid order window above `effective_ceiling`.
 ///
 /// Ties within a tier prefer the furthest `until_ms`, then owner order.
 fn grant_rank(
@@ -112,11 +114,12 @@ fn grant_rank(
     if !fits_window {
         return None;
     }
-    let fits_ceiling = effective_order <= max_order_ms;
+    let effective_ceiling = max_order_ms.min(crate::LAMPORT_LIMIT - 1);
+    let fits_ceiling = effective_order <= effective_ceiling;
     let no_bump = grant.position.lamport < min_order_ms;
-    let covers_ceiling = max_order_ms < crate::LAMPORT_LIMIT && grant.body.until_ms > max_order_ms;
+    let covers_ceiling = grant.body.until_ms > effective_ceiling;
     let ample_headroom =
-        grant.body.until_ms.saturating_sub(min_order_ms) >= NEAR_EXPIRY_HEADROOM_MS;
+        grant.body.until_ms.saturating_sub(effective_order) >= NEAR_EXPIRY_HEADROOM_MS;
     let tier = if fits_ceiling && covers_ceiling && no_bump {
         6
     } else if fits_ceiling && covers_ceiling {

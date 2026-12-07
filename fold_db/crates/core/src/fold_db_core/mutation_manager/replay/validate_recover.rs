@@ -1,10 +1,10 @@
-//! Pre-validation of recovered replay record candidates and lowered drop-window recovery.
+//! Pre-validation of recovered replay record candidates.
 
 use super::super::replace::{replacement_metadata, validate_fields};
 use super::MutationManager;
 use crate::schema::types::{cas::CasExpectation, Mutation, MutationType, Schema};
 use crate::schema::SchemaError;
-use crate::storage::format::metadata::{ReplayStamp, ReplayTarget};
+use crate::storage::format::metadata::ReplayStamp;
 use disk_format::versions::REPLAY_RECORD_HEADROOM_BYTES;
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::portable_mutation::{Position, Stamp, StreamId};
@@ -12,7 +12,6 @@ use lastdb_model::record_replacement::{RecordReplacement, RecordTarget};
 use lastdb_model::record_value::{
     encode_inline_file, inline_file_bytes, FileMarker, InlineWrite, StoredRecord, MAX_RECORD_BYTES,
 };
-use std::collections::BTreeMap;
 use std::str::FromStr;
 
 const MAX_REPLAY_RECORD_BYTES: usize = MAX_RECORD_BYTES + REPLAY_RECORD_HEADROOM_BYTES;
@@ -101,7 +100,7 @@ impl MutationManager {
             return false;
         };
         let stamp = Stamp {
-            authored_at_ms: u64::MAX / 1_000_000,
+            authored_at_ms: u64::MAX,
             position: Position {
                 source_stream,
                 sequence: u64::MAX,
@@ -152,56 +151,6 @@ impl MutationManager {
             }
             Err(error) => Err(error),
         }
-    }
-
-    /// Recover skipped or floor-deleted records in `(new_drop, old_drop]` inside the active
-    /// replay transaction when an out-of-order compatible schema declaration lowers `drop-winner`.
-    pub async fn apply_lowered_window_recovery(
-        &self,
-        schema_name: &str,
-        new_drop: &ReplayStamp,
-        old_drop: &ReplayStamp,
-        recovered: &BTreeMap<String, Vec<(ReplayStamp, Mutation)>>,
-    ) -> Result<(), SchemaError> {
-        if recovered.is_empty() {
-            return Ok(());
-        }
-        let Some(target) = self.resolve_replay_schema(schema_name).await? else {
-            return Ok(());
-        };
-        let metadata = self.db_ops.metadata();
-        for entries in recovered.values() {
-            if entries.is_empty() {
-                continue;
-            }
-            let key = entries[0].1.key_value.clone();
-            let Ok(address) = self.replay_record_address(&target, &key) else {
-                continue;
-            };
-            let winner = metadata
-                .replay_winner(ReplayTarget::Record(&address))
-                .await?;
-            match winner {
-                Some(ref w) if w <= old_drop => {
-                    self.prune_incompatible_record(&target, &address, key, new_drop)
-                        .await?;
-                }
-                Some(_) => {
-                    metadata
-                        .clear_subslots_at_or_below(&address, old_drop)
-                        .await?;
-                }
-                None => {}
-            }
-            for (rec_stamp, mutation) in entries {
-                let Some(rec_addr) = self.replay_compatible_address(&target, mutation) else {
-                    continue;
-                };
-                self.merge_recovered_record(&target, &rec_addr, mutation.clone(), rec_stamp)
-                    .await?;
-            }
-        }
-        Ok(())
     }
 }
 

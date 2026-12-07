@@ -183,12 +183,12 @@ pub(in crate::log_sync) async fn has_undecided_mine(store: &FoldDB) -> Result<bo
     let instance_id = runtime.instance_id();
     let acked = runtime.accepted_status().acked;
     let state_key = (runtime.published_frontier(), acked);
-    if let Some(&(_, pending)) = undecided_mine_cache()
+    let cached_hit = undecided_mine_cache()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&instance_id)
-        .filter(|(cached, _)| *cached == state_key)
-    {
+        .and_then(|&(cached, pending)| (cached == state_key).then_some(pending));
+    if let Some(pending) = cached_hit {
         return Ok(pending);
     }
     let pending = scan_undecided_mine(store, acked).await?;

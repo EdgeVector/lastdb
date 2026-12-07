@@ -312,6 +312,10 @@ pub(super) async fn reconcile_saved_replay_floor(
         end.as_bytes(),
         page_rows,
     );
+    let has_recovered: std::collections::BTreeSet<String> = recovered
+        .iter()
+        .filter_map(|(d, list)| (!list.is_empty()).then(|| d.clone()))
+        .collect();
     let mut deferred = Vec::new();
     while !walk.done() {
         let rows = records.walk_store_step(&store, &mut walk).await?;
@@ -319,11 +323,6 @@ pub(super) async fn reconcile_saved_replay_floor(
             continue;
         }
         let keys = rows.into_iter().map(|(k, _)| k).collect();
-        let has_recovered: std::collections::BTreeSet<String> = recovered
-            .iter()
-            .filter(|(_, list)| !list.is_empty())
-            .map(|(d, _)| d.clone())
-            .collect();
         let page_deferred = runtime
             .replay_accepted(crate::storage::disk_pack::transaction::scope(
                 std::sync::Arc::clone(&runtime),

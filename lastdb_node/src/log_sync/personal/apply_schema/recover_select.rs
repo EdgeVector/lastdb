@@ -31,9 +31,10 @@ pub(super) async fn materialize_digest(
     let del_idx = list
         .iter()
         .rposition(|(_, cand)| is_delete(&cand.record.mutation));
-    let mut tail = match del_idx {
-        Some(idx) => list.split_off(idx),
-        None => list,
+    let mut tail = if let Some(idx) = del_idx {
+        list.split_off(idx)
+    } else {
+        list
     };
     let start = usize::from(del_idx.is_some());
     if start == tail.len() {
@@ -109,8 +110,7 @@ pub(super) fn combine_with_snapshot(
     let max_del = by_stamp
         .iter()
         .rev()
-        .find(|(_, m)| is_delete(m))
-        .map(|(s, _)| s.clone());
+        .find_map(|(s, m)| is_delete(m).then(|| s.clone()));
     let mut out = Vec::new();
     if let Some(ref del_stamp) = max_del {
         if let Some(del_mut) = by_stamp.remove(del_stamp) {

@@ -2,16 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use fold_db::fold_db_core::mutation_manager::{ReplayStamp, SchemaReplayFieldWinners};
+use fold_db::fold_db_core::mutation_manager::{
+    LoweredWindowData, ReplayStamp, SchemaReplayFieldWinners,
+};
 use fold_db::schema::types::{Schema, SchemaError};
 
 use super::super::Ctx;
 use super::drop_ops::reconcile_fenced_fields;
 use super::plan::{classify_in_scope, SchemaPlan};
-use super::recover::RecoveredRecords;
 use super::PreparedReconcile;
 
-type WindowMatch<'a> = Option<(&'a ReplayStamp, &'a ReplayStamp, &'a RecoveredRecords)>;
+type WindowMatch<'a> = Option<(&'a ReplayStamp, &'a ReplayStamp, &'a LoweredWindowData)>;
 
 pub(super) async fn commit_put(
     ctx: &Ctx<'_>,

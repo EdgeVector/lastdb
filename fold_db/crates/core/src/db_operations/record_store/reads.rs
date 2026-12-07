@@ -15,6 +15,8 @@ use lastdb_model::record_value::StoredRecord;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+pub(super) const MIN_ROWS: usize = 16;
+
 pub(crate) type KeyedRecord = (KeyValue, Arc<StoredRecord>);
 
 impl RecordStore {
@@ -245,7 +247,6 @@ impl RecordStore {
     }
 
     pub async fn schema_may_hold_records(&self, schema: &Schema) -> Result<bool, SchemaError> {
-        use crate::storage::range_walk::MIN_ROWS;
         self.record_read_scope(async {
             let prefix = format!("{RECORD_PREFIX}{}:", record_space_uuid(&schema.name));
             let end = FilterUtils::create_prefix_end(&prefix)?;

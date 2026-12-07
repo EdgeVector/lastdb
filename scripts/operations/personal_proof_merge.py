@@ -3,9 +3,24 @@
 A record has three parts that a write can set on its own: the fields, the file and the inline
 file. A write that names no file keeps the file of the record. The newest write to each part
 wins, on every device, whichever device syncs first:
+
 - the fields are those of the write with the newest edit time;
 - the file is the one of the newest write that set or cleared a file, or of the newest delete;
 - a create or a replace that names no file does not change the file.
+
+The cases, each with the relay stopped while the devices write:
+
+a. A sets a file, B sets another file later, A edits the text last. Every device holds A's text
+   and B's file, with A syncing first and with B syncing first.
+b. A file arrives at a device that holds a later text edit it has not sent yet. A sets a file, B
+   sets another file later, C edits the text after both. C syncs, then A. A edits the text again
+   and stops before it sends. B syncs, then A. Every device holds A's last text and B's file.
+c. Two devices create the same record, the earlier one with a file. Every device holds the text of
+   the later create and the file of the earlier one, with either device syncing first.
+d. A deletes a record that has a file, and B edits its text later. Every device holds B's text and
+   no file: the delete is the newest write to the file.
+e. A sets a new file, B clears the file (`"file": null`) later, and A edits the text last. Every
+   device holds A's text and no file, with A syncing first and with B syncing first.
 """
 import hashlib
 import os
@@ -19,6 +34,7 @@ import v1_records as v1
 
 ZETA, THETA, IOTA, KAPPA, LAMBDA = "proofmarkerzeta", "proofmarkertheta", "proofmarkeriota", "proofmarkerkappa", "proofmarkerlambda"
 MU, NU, XI, PI, RHO = "proofmarkermu", "proofmarkernu", "proofmarkerxi", "proofmarkerpi", "proofmarkerrho"
+# Long enough for a turn that would change a settled record to run.
 SETTLE_SECONDS, _KEEP = 8, object()
 
 
@@ -67,7 +83,7 @@ def schema_row(device, name):
 
 
 class Merge:
-    """The devices, their read folders and the files of the step."""
+    """The devices, their read folders and the two files of the step."""
 
     def __init__(self, relay, devices, out):
         self.relay, self.devices = relay, devices
@@ -193,13 +209,15 @@ def clear_under_a_later_edit(merge, a, b):
 def schema_conflicts_do_not_stall(merge, a, b, c):
     """f. Incompatible and additive schema conflicts with attachments advance every stream and apply later edits."""
     for idx, (uploads_first, other) in enumerate(((a, b), (b, a))):
-        theta, iota, kappa = f"{THETA}{idx}", f"{IOTA}{idx}", f"{KAPPA}{idx}"
-        lam, mu = f"{LAMBDA}{idx}", f"{MU}{idx}"
+        theta, iota, kappa, lam, mu = f"{THETA}{idx}", f"{IOTA}{idx}", f"{KAPPA}{idx}", f"{LAMBDA}{idx}", f"{MU}{idx}"
         after_a, after_b = f"after-conflict-a-{idx}", f"after-conflict-b-{idx}"
         merge.relay.stop()
+        # Earlier offline device defines incompatible schema `theta` (conflicting `id` description + `legacy`)
+        # + attachment `lose`, v1 schema `iota`, v1 schema `kappa` with a pre-conflict record, concurrent
+        # additive superset schema `lam` with disjoint field + `alternate_key` on `a_tag`, and incompatible
+        # T1 schema `mu` (testing C(T3)->A(T1)->B(T2) and A(T1)->C(T3)->B(T2) convergence).
         system_seed(a.node, definition(theta, "Hash", ["id", "legacy"], description_prefix="Legacy proof "))
-        a.write([v1.create_item(theta, {"hash": "t-lose"}, {"id": "t-lose", "legacy": "old-shape"},
-                                file=merge.files["lose"])])
+        a.write([v1.create_item(theta, {"hash": "t-lose"}, {"id": "t-lose", "legacy": "old-shape"}, file=merge.files["lose"])])
         system_seed(a.node, definition(iota, "Hash", FIELDS, description_prefix="Personal proof "))
         a.write([v1.create_item(iota, {"hash": "i-v1"}, {"id": "i-v1", "note": "from-a"})])
         system_seed(a.node, definition(kappa, "Hash", FIELDS, description_prefix="Personal proof "))
@@ -209,19 +227,23 @@ def schema_conflicts_do_not_stall(merge, a, b, c):
                                        field_keys={"a_tag": {"alternate_key": True}, "x": {"alternate_key": True}}))
         a.write([v1.create_item(lam, {"hash": "s-a"}, {"id": "s-a", "note": "from-a", "a_tag": "alpha", "x": "xa"})])
         time.sleep(1.5)
+        # Later offline device defines incompatible winning schema `theta` + attachment `two`,
+        # compatible additive v2 schema `iota`, an incompatible intermediate schema `kappa`,
+        # compatible T2 schema `mu` adding `b_only`, and concurrent compatible `lam`.
         system_seed(b.node, definition(theta, "Hash", FIELDS, description_prefix="Personal proof "))
-        b.write([v1.create_item(theta, {"hash": "t-win"}, {"id": "t-win", "note": "new-shape"},
-                                file=merge.files["two"])])
+        b.write([v1.create_item(theta, {"hash": "t-win"}, {"id": "t-win", "note": "new-shape"}, file=merge.files["two"])])
         system_seed(b.node, definition(iota, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
         b.write([v1.create_item(iota, {"hash": "i-v2"}, {"id": "i-v2", "note": "from-b", "extra": "kept"})])
-        system_seed(b.node, definition(kappa, "Hash", ["id", "note", "alt_only"],
-                                       description_prefix="Incompatible proof "))
+        system_seed(b.node, definition(kappa, "Hash", ["id", "note", "alt_only"], description_prefix="Incompatible proof "))
         system_seed(b.node, definition(mu, "Hash", ["id", "note", "b_only"], description_prefix="Personal proof "))
         b.write([v1.create_item(mu, {"hash": "m-b"}, {"id": "m-b", "note": "from-b", "b_only": "kept"})])
         system_seed(b.node, definition(lam, "Hash", ["id", "note", "b_tag", "x"], description_prefix="Personal proof ",
                                        field_keys={"b_tag": {"sorted": "ascending"}}))
         b.write([v1.create_item(lam, {"hash": "s-b"}, {"id": "s-b", "note": "from-b", "b_tag": "beta", "x": "xb"})])
         time.sleep(1.5)
+        # Device A upgrades `kappa` additively after B's incompatible schema, writes `k-late`, and writes
+        # offline against its losing `theta` plus unrelated ZETA edits. Device C (newest stamp T3) declares
+        # `mu` (compatible with B, incompatible with A) and `lam` with disjoint `c_tag`.
         system_seed(a.node, definition(kappa, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
         a.write([v1.create_item(kappa, {"hash": "k-late"}, {"id": "k-late", "note": "kept", "extra": "v2"})])
         a.write([v1.create_item(theta, {"hash": "t-late-lose"}, {"id": "t-late-lose", "legacy": "stale"})])
@@ -239,8 +261,7 @@ def schema_conflicts_do_not_stall(merge, a, b, c):
         merge.settled(f"f-after-a-{idx}", after_a, "unrelated-after-a", "one")
         merge.settled(f"f-after-b-{idx}", after_b, "unrelated-after-b", "two")
         expected_theta = {"t-win": {"id": "t-win", "note": "new-shape"}}
-        expected_iota = {"i-v1": {"id": "i-v1", "note": "from-a"},
-                         "i-v2": {"id": "i-v2", "note": "from-b", "extra": "kept"}}
+        expected_iota = {"i-v1": {"id": "i-v1", "note": "from-a"}, "i-v2": {"id": "i-v2", "note": "from-b", "extra": "kept"}}
         expected_kappa = {"k-late": {"id": "k-late", "note": "kept", "extra": "v2"}}
         expected_lam = {"s-a": {"id": "s-a", "note": "from-a", "a_tag": "alpha", "x": "xa"},
                         "s-b": {"id": "s-b", "note": "from-b", "b_tag": "beta", "x": "xb"},
@@ -250,25 +271,20 @@ def schema_conflicts_do_not_stall(merge, a, b, c):
         wait(f"every device to converge on {theta}, {iota}, {kappa}, {lam}, and {mu}",
              lambda th=theta, io=iota, ka=kappa, lm=lam, mu_s=mu, et=expected_theta, ei=expected_iota, ek=expected_kappa,
              el=expected_lam, elk=expected_lam_keys, em=expected_mu: all(
-                 dev.has_schema(th) and dev.records(th) == et
-                 and dev.has_schema(io) and dev.records(io) == ei
-                 and dev.has_schema(ka) and dev.records(ka) == ek
-                 and dev.has_schema(lm) and dev.records(lm) == el
-                 and (row := schema_row(dev, lm)) is not None
+                 dev.has_schema(th) and dev.records(th) == et and dev.has_schema(io) and dev.records(io) == ei
+                 and dev.has_schema(ka) and dev.records(ka) == ek and dev.has_schema(lm) and dev.records(lm) == el
+                 and (row := schema_row(dev, lm)) is not None and row.get("field_keys") == elk
                  and sorted(row.get("fields") or []) == ["a_tag", "b_tag", "c_tag", "id", "note", "x"]
-                 and row.get("field_keys") == elk
-                 and (mu_row := schema_row(dev, mu_s)) is not None
+                 and (mu_row := schema_row(dev, mu_s)) is not None and dev.records(mu_s) == em
                  and sorted(mu_row.get("fields") or []) == ["b_only", "id", "note"]
-                 and dev.records(mu_s) == em
                  and dev.sync_status().get("databases", {}).get(dev.database, {}).get("download", {}).get("last_error") is None
                  for dev in (a, b, c)))
 
 
 def _converged(devs, name, expected):
-    return all(
-        dev.synced_up() and dev.has_schema(name) and dev.records(name) == expected
-        and dev.sync_status().get("databases", {}).get(dev.database, {}).get("download", {}).get("last_error") is None
-        for dev in devs)
+    return all(dev.synced_up() and dev.has_schema(name) and dev.records(name) == expected
+               and dev.sync_status().get("databases", {}).get(dev.database, {}).get("download", {}).get("last_error") is None
+               for dev in devs)
 
 
 def late_loser_preserves_evolved_records(merge, a, b, c):
@@ -279,8 +295,7 @@ def late_loser_preserves_evolved_records(merge, a, b, c):
         system_seed(a.node, definition(nu, "Hash", ["id", "legacy"], description_prefix="Legacy nu "))
         a.write([v1.create_item(nu, {"hash": "n-lose"}, {"id": "n-lose", "legacy": "old"}),
                  v1.create_item(nu, {"hash": "n-compat"}, {"id": "n-compat"})])
-        a.change([{"schema": nu, "op": "replace", "key": {"hash": "n-compat"},
-                   "record": {"id": "n-compat", "legacy": "overwritten"}}])
+        a.change([{"schema": nu, "op": "replace", "key": {"hash": "n-compat"}, "record": {"id": "n-compat", "legacy": "overwritten"}}])
         system_seed(a.node, definition(om, "Hash", ["id", "legacy"], description_prefix="Legacy om "))
         time.sleep(1.5)
         system_seed(b.node, definition(nu, "Hash", FIELDS, description_prefix="Personal proof "))
@@ -294,22 +309,18 @@ def late_loser_preserves_evolved_records(merge, a, b, c):
         merge.relay.start()
         first_key = "n-lose" if uploads_first is a else "n-after"
         wait(f"{uploads_first.name} to upload and C to apply {nu}/{first_key}",
-             lambda n=nu, o=om, k=first_key, af=(uploads_first is a): uploads_first.synced_up()
-             and c.has_schema(n) and k in c.records(n)
-             and (not af or "legacy" in ((schema_row(c, o) or {}).get("fields") or [])))
+             lambda n=nu, o=om, k=first_key, af=(uploads_first is a): uploads_first.synced_up() and c.has_schema(n)
+             and k in c.records(n) and (not af or "legacy" in ((schema_row(c, o) or {}).get("fields") or [])))
         om_writes = [v1.create_item(om, {"hash": "o-good"}, {"id": "o-good", "note": "kept"}),
                      v1.create_item(om, {"hash": "o-over"}, {"id": "o-over", "note": "compat-predecessor"})]
         if uploads_first is a:
             om_writes.append(v1.create_item(om, {"hash": "o-bad"}, {"id": "o-bad", "legacy": "pruned", "note": "c"}))
         c.write(om_writes)
         if uploads_first is a:
-            c.change([{"schema": om, "op": "replace", "key": {"hash": "o-over"},
-                       "record": {"id": "o-over", "legacy": "pruned-overwrite", "note": "incompat"}}])
+            c.change([{"schema": om, "op": "replace", "key": {"hash": "o-over"}, "record": {"id": "o-over", "legacy": "pruned-overwrite", "note": "incompat"}}])
         other.start()
-        exp_nu = {"n-win": {"id": "n-win", "note": "between-t3-and-t4"},
-                  "n-after": {"id": "n-after", "note": "after-t4", "extra": "v2"}}
-        exp_om = {"o-good": {"id": "o-good", "note": "kept"},
-                  "o-over": {"id": "o-over", "note": "compat-predecessor"}}
+        exp_nu = {"n-win": {"id": "n-win", "note": "between-t3-and-t4"}, "n-after": {"id": "n-after", "note": "after-t4", "extra": "v2"}}
+        exp_om = {"o-good": {"id": "o-good", "note": "kept"}, "o-over": {"id": "o-over", "note": "compat-predecessor"}}
         wait(f"every device to converge on {nu} and {om}", lambda n=nu, o=om, en=exp_nu, eo=exp_om: (
             _converged((a, b, c), n, en) and _converged((a, b, c), o, eo)
             and all(sorted((schema_row(d, o) or {}).get("fields") or []) == FIELDS for d in (a, b, c))))
@@ -340,23 +351,19 @@ def out_of_order_drop_reconciles_records(merge, a, b, c):
 
 def epoch_declarations_and_lowered_floor_converge(merge, a, b, c):
     """i. Intermediate schema declarations and out-of-order lowered conflict floors preserve records."""
-    for idx, held_back in enumerate((c, a)):
-        pi = f"{PI}{idx}"
-        merge.relay.stop()
+    seed = lambda dev, name, flds: system_seed(dev.node, definition(name, "Hash", flds, description_prefix="Personal proof "))
+    for idx, (held_back, pair) in enumerate(((c, (a, b)), (a, (b, c)))):
+        pi, _ = f"{PI}{idx}", merge.relay.stop()
         e1 = definition(pi, "Hash", ["id", "legacy"], description_prefix="Personal proof ")
         e1["field_descriptions"]["legacy"] = "Legacy pi "
         system_seed(a.node, e1)
         a.write([v1.create_item(pi, {"hash": "p-e1"}, {"id": "p-e1", "legacy": "fenced"})])
-        time.sleep(1.5)
-        system_seed(b.node, definition(pi, "Hash", FIELDS, description_prefix="Personal proof "))
-        b.write([v1.create_item(pi, {"hash": "p-mid"}, {"id": "p-mid", "note": "between-e2-e3"})])
-        time.sleep(1.5)
-        system_seed(b.node, definition(pi, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
-        time.sleep(1.5)
-        system_seed(c.node, definition(pi, "Hash", ["id", "note", "extra", "legacy"], description_prefix="Personal proof "))
+        for step in (lambda p=pi: (seed(b, p, FIELDS), b.write([v1.create_item(p, {"hash": "p-mid"}, {"id": "p-mid", "note": "between-e2-e3"})])),
+                     lambda p=pi: seed(b, p, ["id", "note", "extra"]), lambda p=pi: seed(c, p, ["id", "note", "extra", "legacy"])):
+            time.sleep(1.5)
+            step()
         held_back.stop()
         merge.relay.start()
-        pair = (a, b) if held_back is c else (b, c)
         wait(f"{pi} pre-merge", lambda p=pi, ds=pair: all(d.synced_up() and "p-mid" in d.records(p) for d in ds))
         held_back.start()
         wait(f"converge {pi}", lambda p=pi: _converged((a, b, c), p, {"p-mid": {"id": "p-mid", "note": "between-e2-e3"}}))
@@ -365,12 +372,10 @@ def epoch_declarations_and_lowered_floor_converge(merge, a, b, c):
     r1["field_descriptions"]["note"] = "Legacy rho "
     system_seed(a.node, r1)
     a.write([v1.create_item(RHO, {"hash": "r-pre"}, {"id": "r-pre"})])
-    time.sleep(1.5)
-    system_seed(b.node, definition(RHO, "Hash", ["id", "extra"], description_prefix="Personal proof "))
-    time.sleep(1.5)
-    a.write([v1.create_item(RHO, {"hash": "r-win"}, {"id": "r-win"})])
-    time.sleep(1.5)
-    system_seed(c.node, definition(RHO, "Hash", ["id", "note", "extra"], description_prefix="Personal proof "))
+    for step in (lambda: seed(b, RHO, ["id", "extra"]), lambda: a.write([v1.create_item(RHO, {"hash": "r-win"}, {"id": "r-win"})]),
+                 lambda: seed(c, RHO, ["id", "note", "extra"])):
+        time.sleep(1.5)
+        step()
     b.stop()
     merge.relay.start()
     wait("A and C temporary E4 floor", lambda: a.synced_up() and c.synced_up() and c.has_schema(RHO) and not c.records(RHO) and not a.records(RHO))
@@ -390,7 +395,6 @@ def prove_merge(relay, a, b, c, out):
     wait("A, B and C to upload", lambda: a.synced_up() and b.synced_up() and c.synced_up())
     print("22. A record and its file written on two and three devices at once ended the same on every "
           "device: the newest text, the file of the newest attachment write, and schema conflicts converged", flush=True)
-    return {"cases": ["file under a later edit", "file while an edit waits", "two creates",
-                      "delete under a later edit", "clear under a later edit", "schema conflicts do not stall",
-                      "late loser preserves evolved records", "out-of-order drop reconciles records",
-                      "epoch declarations and lowered floor converge"]}
+    return {"cases": ["file under a later edit", "file while an edit waits", "two creates", "delete under a later edit",
+                      "clear under a later edit", "schema conflicts do not stall", "late loser preserves evolved records",
+                      "out-of-order drop reconciles records", "epoch declarations and lowered floor converge"]}

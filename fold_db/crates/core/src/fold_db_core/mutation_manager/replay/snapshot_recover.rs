@@ -15,6 +15,13 @@ use std::sync::Arc;
 
 type SnapshotEntries = BTreeMap<String, Vec<(ReplayStamp, Mutation)>>;
 
+/// Compatible post-floor records and unlisted delete tombstones extracted from a snapshot store.
+#[derive(Clone, Debug, Default)]
+pub struct SnapshotReplayData {
+    pub entries: SnapshotEntries,
+    pub tombstones: BTreeMap<String, ReplayStamp>,
+}
+
 struct SnapshotRecordMeta {
     winner: Option<ReplayStamp>,
     file: Option<ReplayStamp>,
@@ -31,8 +38,8 @@ struct SnapshotScanCtx<'a> {
 }
 
 impl MutationManager {
-    /// Read compatible replay entries in `(floor, ceiling]` from this read-only snapshot store,
-    /// re-sealing any owned `disk-cas` attachment blobs for `target_manager`.
+    /// Read compatible replay entries and tombstones in `(floor, ceiling]` from this read-only
+    /// snapshot store, re-sealing any owned `disk-cas` attachment blobs for `target_manager`.
     pub async fn extract_snapshot_replay_entries(
         &self,
         schema_name: &str,
@@ -41,7 +48,7 @@ impl MutationManager {
         filter_digests: Option<&BTreeSet<String>>,
         known_keys: &BTreeMap<String, KeyValue>,
         target_manager: &Self,
-    ) -> Result<SnapshotEntries, SchemaError> {
+    ) -> Result<SnapshotReplayData, SchemaError> {
         let runtime = self.db_ops.native_runtime();
         let snap_drop = transaction::scope(
             Arc::clone(&runtime),
@@ -54,16 +61,25 @@ impl MutationManager {
             target,
             target_manager,
         };
-        let mut out: SnapshotEntries = BTreeMap::new();
+        let mut out = SnapshotReplayData::default();
         let mut handled_known = BTreeSet::new();
         self.extract_known_snapshot_rows(
             &ctx,
             filter_digests,
             known_keys,
-            &mut out,
+            &mut out.entries,
             &mut handled_known,
         )
         .await?;
+        out.tombstones = self
+            .collect_unlisted_snapshot_tombstones(
+                schema_name,
+                ctx.bounds,
+                ctx.snap_drop,
+                filter_digests,
+                &handled_known,
+            )
+            .await?;
         let Some(snap_schema) = transaction::scope(
             Arc::clone(&runtime),
             self.resolve_replay_schema(schema_name),
@@ -107,7 +123,7 @@ impl MutationManager {
                     )
                     .await?;
                 if !entries.is_empty() {
-                    out.entry(digest).or_default().extend(entries);
+                    out.entries.entry(digest).or_default().extend(entries);
                 }
             }
             if !has_more {
