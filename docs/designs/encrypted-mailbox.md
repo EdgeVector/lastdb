@@ -60,7 +60,7 @@ The service retains its deployed transport paths: `/mailbox/v1/upload`,
 `/mailbox/v1/voucher`, and the legacy-named `/mailbox/v1/invite-upload` alias for
 opaque voucher uploads. That path name and the voucher hash domain remain stable;
 neither gives LastDB Cloud knowledge of an invitation. The canonical transport fields
-and bounds are in [exemem_cloud_api](../../contracts/exemem_cloud_api/src/mailbox.rs).
+and bounds are in [lastdb_cloud_api](../../contracts/lastdb_cloud_api/src/mailbox.rs).
 
 A public GET by secret object address needs no account. There is no public object
 listing. A write-once upload retry succeeds only when the complete fetched object
@@ -70,6 +70,8 @@ successful PUT. No cloud service receives a decryption key.
 
 DEV endpoints load at runtime from the protected DEV profile. Apps select a known
 environment; they cannot provide arbitrary mailbox hosts through this API.
+The profile accepts the earlier `exemem_api` spelling of `cloud_api`. When both
+names are supplied their values must match; neither supplies an endpoint default.
 
 ## Database authority stays in LastDB
 

@@ -13,6 +13,8 @@ use serde::Deserialize;
 use super::endpoints::gen;
 use super::{paths, private_fs};
 
+mod aliases;
+
 const DEV_CONFIG_ENV_JSON: &str = "LASTDB_DEV_ENVIRONMENTS_JSON";
 const DEV_CONFIG_ENV_FILE: &str = "LASTDB_DEV_ENVIRONMENTS_FILE";
 const MAX_DEV_CONFIG_BYTES: usize = 64 * 1024;
@@ -38,6 +40,7 @@ pub(super) struct DevEndpoints {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct RawDevEndpoints {
+    #[serde(alias = "exemem_api")]
     cloud_api: Option<String>,
     registry_index: Option<String>,
     registry_api: Option<String>,
@@ -346,7 +349,7 @@ fn parse_dev_endpoints(raw: &str) -> ParsedDev {
         tracing::warn!("runtime DEV environments configuration is not valid JSON");
         return ParsedDev::Rejected(REASON_INVALID_JSON.to_owned());
     };
-    let entry = if let Some(envs) = value.get("environments") {
+    let mut entry = if let Some(envs) = value.get("environments") {
         let Some(dev) = envs.get("dev") else {
             return ParsedDev::Absent;
         };
@@ -359,6 +362,9 @@ fn parse_dev_endpoints(raw: &str) -> ParsedDev {
     };
     if entry.is_null() {
         return ParsedDev::Absent;
+    }
+    if let Err(reason) = aliases::normalize(&mut entry) {
+        return ParsedDev::Rejected(reason.into());
     }
     let Ok(parsed) = serde_json::from_value::<RawDevEndpoints>(entry) else {
         tracing::warn!("runtime DEV environments configuration has invalid field types");
