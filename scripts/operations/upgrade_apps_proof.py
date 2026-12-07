@@ -8,14 +8,18 @@ Three builds of the commit under test, made by the CI job:
          an alternate key, as the build of the 2026-11-30 incident did
   good   the same source under another version
 
-Each home is a fresh synthetic one under /tmp of a CI runner. Brain is installed from the PROD
-registry with `lastdb app install`, and its manifest marks fields as alternate keys.
+Each home is a fresh synthetic one under /tmp of a CI runner. The installed app is a sample app
+of this repository, written by `publish_sample_app` below: one schema with one field marked as
+an alternate key, a shell launcher and a probe. The real `lastdb app install` installs it from a
+signed local registry: a folder that holds the listing `lastdb app publish --dry-run` builds,
+signed by keys made for the run. No registry app is installed and no registry is read
+(Tom, 2026-12-07: LastDB CI installs no apps).
 
   refuse   edit the checked-out source so the next build is the bad one
   run      0. upgrade a home written by the pinned Homebrew release and read its known record
            1. a home that the bad build serves (a plain process): `lastdb app status --check`
               is red and names the app, a schema, a key and the refusal
-           2. a home whose service runs base, with Brain installed: the status is current
+           2. a home whose service runs base, with the sample app installed: the status is current
            3. `lastdb upgrade --pair bad`: exit 3, step `apps`, the reason names the app and the
               key, base runs again, the version is rejected, `--status` shows it
            4. `lastdb upgrade --pair good`: exit 0, the good build runs, the app is current
@@ -34,7 +38,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import installed_apps_generic as generic  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
+from dev_session_quickstart import encode, sign_entry, write_catalog  # noqa: E402
 from node_updater_host import (Fail, Host, call, read_record, require, running_build,  # noqa: E402
                                say, seed_and_write)
 from upgrade_format_proof import prove_format_guard  # noqa: E402
@@ -45,7 +50,13 @@ from node_updater_proof import prove_refusal, sha256, step_install  # noqa: E402
 # Keep the writer fixed even after it ages out of the signed release lists.
 HOME_WRITER = "0.23.63"
 HOME_WRITER_SHA256 = "3d716cd02ae23785ae318427b7ae44721cfdfd92ff31e4b47a0a40bcc8232132"
-APP = "brain"
+APP = "upgrade-proof-app"
+APP_VERSION = "0.1.0"
+# The listing must name a public GitHub source. Nothing reads this address: a git rule of the
+# run sends it to the checkout that `publish_sample_app` commits.
+ORIGIN = f"https://github.com/lastdb-ci/{APP}.git"
+APP_SCHEMA = "Item"
+APP_KEY = "tag"
 READ_SOURCE = Path("lastdb_node/src/exec/app_api/read.rs")
 ANCHOR = "    let owner_dir = file_dir(host, &item)?;\n"
 REFUSAL = "alternate key is not declared"
@@ -92,31 +103,114 @@ def wait_current(host, base, seconds=60):
         time.sleep(2)
 
 
-def reserve_app_links(host, folder):
+def sample_manifest():
+    """One schema with one field marked as an alternate key, a launcher and a probe. No dependency."""
+    schema, launcher = f"{APP}/{APP_SCHEMA}", f"bin/{APP}"
+    return {
+        "app_id": APP,
+        "version": APP_VERSION,
+        "source": ORIGIN,
+        "audience": "public",
+        "dependencies": {},
+        "access": {"read": [schema], "write": [schema], "extensions": []},
+        "schemas": [{
+            "name": APP_SCHEMA,
+            "purpose_statement": "An item of the sample app that the LastDB upgrade proof installs.",
+            "schema_type": "Hash",
+            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+            "fields": {
+                "item_id": {"type": "String", "description": "Stable opaque identifier of this item."},
+                APP_KEY: {"type": "String", "description": "Label that finds the items that carry it.",
+                          "alternate_key": True},
+            },
+        }],
+        "install": {
+            "links": [{"source": launcher, "command": APP}],
+            "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_s": 10}],
+        },
+    }
+
+
+def git(host, directory, *args):
+    done = subprocess.run(["git", "-C", str(directory), *args], env=host.env, capture_output=True, text=True,
+                          timeout=120, check=False)
+    require(done.returncode == 0, f"git {args[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
+    return done.stdout.strip()
+
+
+def publish_sample_app(host, folder):
+    """Commit the sample app and sign its listing into a local registry folder of this home.
+
+    The listing is the one the build in `folder` makes with `lastdb app publish --dry-run`, so
+    its access, API version and build come from the product. A publisher key and a registry key
+    made here sign it. `host.env` gives the CLI the public half of the registry key as the DEV
+    registry key at run time, so the install checks the signed list against a pinned key and the
+    builds under test are not rebuilt with a CI key. Returns the registry folder.
+    """
+    source = host.root / "source" / APP
+    launcher = source / "bin" / APP
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text(f"#!/bin/sh\necho '{APP} {APP_VERSION}'\n")
+    launcher.chmod(0o755)
+    (source / "lastdb-app.json").write_text(json.dumps(sample_manifest(), indent=2) + "\n")
+    # Git of this home reads one configuration file that the run owns, inside the owned root.
+    host.env.update(GIT_CONFIG_GLOBAL=str(host.root / "gitconfig"), GIT_CONFIG_NOSYSTEM="1",
+                    GIT_TERMINAL_PROMPT="0")
+    git(host, source, "init", "-q")
+    git(host, source, "remote", "add", "origin", ORIGIN)
+    git(host, source, "add", ".")
+    git(host, source, "-c", "user.name=LastDB CI", "-c", "user.email=lastdb-ci@example.invalid",
+        "commit", "-qm", f"Release {APP_VERSION}")
+    revision = git(host, source, "rev-parse", "HEAD")
+    done = host.lastdb(folder, "app", "publish", "--manifest", str(source / "lastdb-app.json"),
+                       "--channel", "next", "--dry-run", "--json")
+    require(done.returncode == 0, f"lastdb app publish --dry-run exited {done.returncode}")
+    report = json.loads(done.stdout)
+    listing = report.get("listing", {})
+    require(report.get("ok") is True and listing.get("app_id") == APP and listing.get("sha") == revision
+            and listing.get("source") == ORIGIN and listing.get("app_version") == APP_VERSION
+            and listing.get("dependencies") == {} and listing.get("access", {}).get("read"),
+            f"the dry run did not list the sample app at its commit: {done.stdout[:300]}")
+    # The dry run needs the public origin. The install reads the same address from this checkout.
+    git(host, source, "config", "--global", f"url.{source.as_uri()}.insteadOf", ORIGIN)
+    registry, publisher = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    entry = sign_entry(listing, publisher)
+    index = host.root / "index"
+    write_catalog(index, registry, entry["api_version"], 1, [entry], [entry])
+    host.env["LASTDB_DEV_ENVIRONMENTS_JSON"] = json.dumps(
+        {"registry_list_key": encode(registry.public_key().public_bytes_raw())})
+    return index
+
+
+def install_command(index, *flags):
+    return ("app", "install", APP, "--env", "dev", "--channel", "next", "--index", str(index), *flags, "--json")
+
+
+def reserve_app_links(host, folder, index):
     """Reserve commands from the real native consent plan before app activation."""
-    done = host.lastdb(folder, "app", "install", APP, "--env", "prod", "--channel", "next", "--json",
-                       timeout=600)
+    done = host.lastdb(folder, *install_command(index), timeout=600)
+    require(done.returncode != 0, "the sample app install did not stop for consent")
     pending = json.loads(done.stdout)
-    require(done.returncode != 0 and pending.get("state") == "needs_install_consent",
-            "the native Brain install did not stop for consent")
+    require(pending.get("state") == "needs_install_consent",
+            f"the sample app install did not stop for consent: {done.stdout[:300]}")
     plan = pending.get("plan", {})
     changes, selected = plan.get("changes"), plan.get("selected")
     require(isinstance(changes, list) and len(changes) == 1 and isinstance(changes[0], dict)
             and isinstance(selected, list) and len(selected) == 1 and isinstance(selected[0], dict),
-            "the native install plan is not a single Brain installation")
+            "the native install plan is not a single sample app installation")
     change, entry = changes[0], selected[0].get("listing", {})
     source, revision = entry.get("source"), entry.get("sha")
-    require(entry.get("app_id") == APP and source == "https://github.com/EdgeVector/brain.git"
+    require(entry.get("app_id") == APP and source == ORIGIN
             and isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{40}", revision)
             and isinstance(entry.get("app_version"), str) and entry["app_version"]
             and change.get("app") == APP and change.get("sha") == revision
             and change.get("to") == entry["app_version"] and change.get("from") is None
             and change.get("listing") == entry,
-            "the signed Brain source identity is unsupported")
-    require(entry.get("dependencies", {}) == {}, "Brain now needs dependency command ownership planning")
+            "the install plan does not name the signed sample app listing")
+    require(entry.get("dependencies", {}) == {}, "the sample app listing names a dependency")
     links = change.get("install", {}).get("links")
     require(isinstance(links, list) and links and all(isinstance(link, dict)
-            and isinstance(link.get("command"), str) for link in links), "Brain command links are malformed")
+            and isinstance(link.get("command"), str) for link in links), "the sample app command links are malformed")
     plan_hash = plan.get("plan_hash")
     require(isinstance(plan_hash, str) and re.fullmatch(r"[0-9a-f]{64}", plan_hash),
             "the native install plan has no valid consent hash")
@@ -125,18 +219,26 @@ def reserve_app_links(host, folder):
 
 
 def install_app(host, folder):
-    """Brain from the registry. Returns the count of alternate keys its manifest declares."""
-    entry, links, plan_hash = reserve_app_links(host, folder)
-    done = host.lastdb(folder, "app", "install", APP, "--env", "prod", "--channel", "next", "--accept-install",
-                       "--accept-dependency-plan", plan_hash, "--json", timeout=600)
+    """The sample app from the signed local registry. Returns the count of fields its manifest marks as keys."""
+    index = publish_sample_app(host, folder)
+    entry, links, plan_hash = reserve_app_links(host, folder, index)
+    done = host.lastdb(folder, *install_command(index, "--accept-install", "--accept-dependency-plan", plan_hash),
+                       timeout=600)
     require(done.returncode == 0, f"lastdb app install {APP} exited {done.returncode}")
     current = host.apps / APP / "current"
-    require(current.resolve(strict=True).name.startswith(entry["sha"] + "-"), "installed Brain source differs from its plan")
+    require(current.resolve(strict=True).name.startswith(entry["sha"] + "-"),
+            "the installed sample app source differs from its plan")
+    receipt = json.loads((current / "lastdb-app-install.json").read_text())
+    require(str(receipt.get("trust", "")).startswith("pinned:"),
+            f"the install receipt records trust {receipt.get('trust')!r}, not a pinned registry key")
     manifest = json.loads((current / "source/lastdb-app.json").read_text())
     require(manifest.get("app_id") == APP and manifest.get("version") == entry["app_version"]
             and manifest.get("source") == entry["source"] and manifest.get("install", {}).get("links") == links,
-            "installed Brain source or command links differ from the reserved plan")
-    keys = sum(len(generic.marked_keys(entry)) for entry in manifest["schemas"])
+            "the installed sample app source or command links differ from the reserved plan")
+    # The fields `lastdb upgrade` reads through: each one that the manifest marks as an
+    # alternate key or as sorted.
+    keys = sum(1 for schema in manifest["schemas"] for mark in schema["fields"].values()
+               if mark.get("alternate_key") not in (None, False) or mark.get("sorted"))
     require(keys > 0, f"the {APP} manifest marks no field as an alternate key")
     return keys
 
@@ -169,7 +271,8 @@ def step_red(bad, results):
             keys = install_app(host, bad)
             state = app_state(host, bad)
             problem = str(state.get("probe"))
-            require(state["state"] == "red" and f"{APP}/" in problem and " through " in problem and REFUSAL in problem,
+            require(state["state"] == "red" and f"{APP}/{APP_SCHEMA} through {APP_KEY}" in problem
+                    and REFUSAL in problem,
                     f"on the refusing build the status is {state['state']}: {problem}")
     except BaseException:
         try:
@@ -195,7 +298,7 @@ def step_red(bad, results):
 
 
 def step_current(host, base, results):
-    say("2. install the build under test as a service and Brain; lastdb app status --check is current")
+    say("2. install the build under test as a service and the sample app; lastdb app status --check is current")
     done = host.lastdb(base, "setup", "--non-interactive", "--json")
     first = json.loads(done.stdout)
     require(done.returncode == 0 and first["ready"] and first["database"]["action"] == "installed",
@@ -223,7 +326,8 @@ def step_bad(host, base, bad, note, results):
     last = host.history()[-1]
     require(last["result"] == "rolled-back" and last["step"] == "apps" and last["to"] == version,
             f"history says {last!r}")
-    require(APP in last["detail"] and REFUSAL in last["detail"], f"the reason does not name the app and the refusal: {last['detail']}")
+    require(f"{APP}/{APP_SCHEMA} through {APP_KEY}" in last["detail"] and REFUSAL in last["detail"],
+            f"the reason does not name the app, the key and the refusal: {last['detail']}")
     require(host.link("current") == good_link, f"current is {host.link('current')}, not {good_link}")
     require(running_build(host.sock) == version_of(host, base), "the old build does not run after the rollback")
     require(version in host.rejected(), f"{version} is not in upgrade/rejected: {host.rejected()}")
