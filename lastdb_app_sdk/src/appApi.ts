@@ -55,7 +55,7 @@ function appHeaders(
   ctx: ClientContext,
   extra?: Record<string, string>,
 ): Record<string, string> | undefined {
-  const envApp = process.env.LASTDB_APP?.trim() ?? '';
+  const envApp = process.env.LASTDB_APP?.trim() || process.env.LASTDB_APP_ID?.trim() || '';
   const app = ctx.hasExplicitAppHeader
     ? ''
     : envApp || (ctx.isAppSocket ? ctx.appId.trim() : '');

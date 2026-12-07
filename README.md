@@ -258,13 +258,25 @@ on the public list, without storing raw private URLs in install receipts. Run
 `lastdb app show <app>` (or `--save` to omit the raw URL) to inspect an owned app
 and its list location.
 
-To stop offering an owned app on one interface, run
-`lastdb app withdraw <app> --env prod --channel next --api-version 1`.
+To stop offering an owned app on one interface—or yank a single version—run
+`lastdb app withdraw <app> --env prod --channel next --api-version 1 [--version <ver>]`.
 The connected account authenticates the request using the same temporary
-credential flow as publication. Withdrawal removes every eligible version on
-that exact channel/API interface from both signed list formats. It does not
-uninstall existing copies or delete app data. An explicit later publication
-starts a new eligibility epoch.
+credential flow as publication. Without `--version`, withdrawal removes every
+eligible version on that exact channel/API interface from both signed list
+formats; with `--version <ver>`, only that version is yanked. Withdrawal does
+not uninstall existing copies or delete app data, and a later publication starts
+a new eligibility epoch.
+
+For a compromised release or signing key, submit a root-signed revocation with
+`lastdb app revoke <app> --channel next (--version <ver> | --sha <sha> | --delegate-key <pubkey> | --publisher-key <pubkey>) [--reason <text>]`.
+Signed revocations travel in the v2 `releases.signed.json` catalogue: on the
+next `upgrade` or background registry poll, an active installed copy matching a
+revocation automatically rolls back to a safe retained `previous` release or
+deactivates the app if none is safe. To rotate an owned app's root publisher key
+without breaking unattended upgrades, sign a continuity handoff with
+`lastdb app rotate-key <app> --new-key <pubkey>`; clients verify an unrevoked
+rotation chain from the receipt's key to the new listing's key without needing
+`--accept-publisher`.
 
 Every manifest declares `dependencies` as an object mapping app ids to npm
 version ranges, for example `{"people":"^1.0.15"}`, or `{}` when there are none.
@@ -286,21 +298,26 @@ installing or changing a dependency. Pass `--exclude-app <app>` (repeatable) to
 refuse an app anywhere in the selected dependency closure. Declining leaves the
 app set unchanged. Other installed apps' requirements are checked before an
 upgrade, rollback or removal. Implicit downgrades and channel or publisher
-changes are refused.
+changes are refused. Before publishing, `lastdb app install --from-checkout <dir>`
+installs an unlisted local checkout directory through the same managed pipeline.
 
 Versioned publications use the signed `<channel>/api/<n>/releases.signed.json` catalogue
 with grammar version 2, under the existing public or private index. It includes
-current eligible release history. Versioned app releases bind an app version to
-one source commit and publisher. The old grammar-version-1 latest list retains
-legacy publications only, so older clients cannot ignore a new release's ranges.
-Dependency resolution requires a current signed catalogue, not cached history.
-The payload and signature arrive in one object, so a concurrent publication
-cannot mix the payload of one catalogue with the signature of another.
+current eligible release history, signed key-rotation links, signed revocations,
+and publisher-signed registry source tarball metadata (`tarballs/<app>/<sha>.tar.gz`),
+which `install` and `upgrade` verify and unpack before falling back to `git clone`.
+Versioned app releases bind an app version to one source commit and publisher.
+The old grammar-version-1 latest list retains legacy publications only, so older
+clients cannot ignore a new release's ranges. Dependency resolution requires a
+current signed catalogue, not cached history. The payload and signature arrive in
+one object, so a concurrent publication cannot mix the payload of one catalogue
+with the signature of another.
 
-Scaffold a new app with `lastdb app new <id>`. Design schemas with
-`lastdb app review` (and `plan` / `recommend` / `rank`): the CLI runs the
-advisor in-process, fetches and verifies the signed registry rank file for
-`--env`, and orders similar schemas by rank (falling back to offline built-in
+Browse and inspect public registry apps with `lastdb app search [query]` and
+`lastdb app info <id>`. Scaffold a new app with `lastdb app new <id>`. Design
+schemas with `lastdb app review` (and `plan` / `recommend` / `rank`): the CLI
+runs the advisor in-process, fetches and verifies the signed registry rank file
+for `--env`, and orders similar schemas by rank (falling back to offline built-in
 vocabulary advice for `review`/`plan`/`recommend` when offline or before a rank
 file is published; `rank` always requires a verified rank file). `lastdb app
 publish` and `--prepare` print the same advice as warnings plus the listing

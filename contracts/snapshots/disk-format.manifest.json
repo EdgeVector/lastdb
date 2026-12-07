@@ -365,7 +365,8 @@
       "managed_rejected_source_file": "rejected-source",
       "managed_versions_dir": "versions",
       "private_lists_file": "private-lists.json",
-      "private_lists_lock_file": "private-lists.lock"
+      "private_lists_lock_file": "private-lists.lock",
+      "tarball_manifest_file": ".lastdb-tarball-manifest.json"
     },
     "database_data_entries": {
       "accepted_files_dir": "accepted-files",
@@ -400,6 +401,10 @@
       "log_sync_dir": "log-sync",
       "log_sync_wake_file": "wake",
       "logs_dir": "logs",
+      "mailbox_grant_suffix": ".grant",
+      "mailbox_invites_dir": "mailbox-invites",
+      "mailbox_joins_dir": "mailbox-joins",
+      "mailbox_requests_dir": "mailbox-requests",
       "metadata_never_index": ".metadata_never_index",
       "native_backup_device_id": ".native_backup_device_id",
       "native_backup_lock": ".native_backup_enrollment.lock",
@@ -2963,7 +2968,7 @@
     },
     "ReplayCreationRow": {
       "additionalProperties": false,
-      "description": "First write of a record's current live epoch stored under `metadata/signed-replay-created:record:<hash>`.",
+      "description": "First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)\nor first declaration stamp of a schema's current live epoch\n(`metadata/signed-replay-created:schema:<hash>`, with `created_by` omitted).",
       "properties": {
         "created_by": {
           "type": [
@@ -3989,6 +3994,70 @@
       },
       "required": [
         "applied_through"
+      ],
+      "type": "object"
+    },
+    "TarballEntryKindFile": {
+      "description": "Entry kind recorded inside [`TarballManifestEntryFile`].",
+      "enum": [
+        "file",
+        "dir",
+        "symlink"
+      ],
+      "type": "string"
+    },
+    "TarballManifestEntryFile": {
+      "description": "One unpacked file, directory, or symlink entry inside [`TarballManifestFile`].",
+      "properties": {
+        "executable": {
+          "default": false,
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/schemas/TarballEntryKindFile"
+        },
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "TarballManifestFile": {
+      "description": "Unpacked source tarball or local-checkout integrity receipt at\n`<apps_root>/<app_id>/versions/<sha>-<ts>/.lastdb-tarball-manifest.json`.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/schemas/TarballManifestEntryFile"
+          },
+          "type": "array"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "tarball_sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha",
+        "tarball_sha256",
+        "entries"
       ],
       "type": "object"
     },

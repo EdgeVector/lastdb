@@ -239,3 +239,37 @@ pub struct OriginAppFile {
     pub app_id: String,
     pub recorded_at: u64,
 }
+
+/// Entry kind recorded inside [`TarballManifestEntryFile`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TarballEntryKindFile {
+    File,
+    Dir,
+    Symlink,
+}
+
+/// One unpacked file, directory, or symlink entry inside [`TarballManifestFile`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct TarballManifestEntryFile {
+    pub path: String,
+    pub kind: TarballEntryKindFile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub executable: bool,
+}
+
+/// Unpacked source tarball or local-checkout integrity receipt at
+/// `<apps_root>/<app_id>/versions/<sha>-<ts>/.lastdb-tarball-manifest.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct TarballManifestFile {
+    pub sha: String,
+    pub tarball_sha256: String,
+    pub entries: Vec<TarballManifestEntryFile>,
+}

@@ -27,6 +27,7 @@ pub(super) fn layout_section() -> Value {
             "dependency_transaction_file": layout::DEPENDENCY_TRANSACTION_FILE,
             "dependency_install_lock_file": layout::DEPENDENCY_INSTALL_LOCK_FILE,
             "managed_receipt_file": layout::MANAGED_RECEIPT_FILE,
+            "tarball_manifest_file": layout::TARBALL_MANIFEST_FILE,
             "managed_install_lock_file": layout::MANAGED_INSTALL_LOCK_FILE,
             "managed_rejected_source_file": layout::MANAGED_REJECTED_SOURCE_FILE,
             "managed_last_checked_file": layout::MANAGED_LAST_CHECKED_FILE,
@@ -100,7 +101,11 @@ fn home_entries_section() -> Value {
         "ops_history_file_suffix": layout::OPS_HISTORY_FILE_SUFFIX,
         "logs_dir": layout::LOGS_DIR,
         "programs_dir": layout::PROGRAMS_DIR,
-        "upgrade_dir": layout::UPGRADE_DIR
+        "upgrade_dir": layout::UPGRADE_DIR,
+        "mailbox_invites_dir": layout::MAILBOX_INVITES_DIR,
+        "mailbox_requests_dir": layout::MAILBOX_REQUESTS_DIR,
+        "mailbox_joins_dir": layout::MAILBOX_JOINS_DIR,
+        "mailbox_grant_suffix": layout::MAILBOX_GRANT_SUFFIX
     })
 }
 

@@ -222,7 +222,7 @@ seed on stdin when a proof of the publish/rank path is needed.
 ### Scoped extension: Schema Advisor in the lastdb CLI (Tom, 2026-12-02)
 
 Tom decided Schema Advisor is built into the lastdb CLI rather than shipped as
-a separate registry app. This authorizes `lastdb app review|plan|recommend|rank|new`,
+a separate registry app. This authorizes `lastdb app review|plan|recommend|rank|info|search|new`,
 publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 
 - `scripts/operations/app_advisor_proof.py`

@@ -63,3 +63,17 @@ updates:
       npm:
         patterns:
           - "*"
+    # @typescript-eslint v8 peerDependencies currently cap TypeScript <6.1.0
+    # and ESLint <10.0.0; bumping past those floors in the catch-all npm group
+    # fails `npm install` with ERESOLVE. Remove once @typescript-eslint
+    # widens its peer ranges.
+    ignore:
+      - dependency-name: typescript
+        versions:
+          - ">= 6.1.0"
+      - dependency-name: eslint
+        versions:
+          - ">= 10.0.0"
+      - dependency-name: "@eslint/js"
+        versions:
+          - ">= 10.0.0"
