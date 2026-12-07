@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::app_bind::{is_app_socket_path, AppBind, AppBindReply};
+use crate::app_bind::{AppBind, AppBindReply};
 use crate::changes::{Changes, ChangesReply};
 use crate::contract::APP_API_READS_PER_REQUEST;
-use crate::discover;
+use crate::discover::{self, is_app_socket_path};
 use crate::error::{ApiError, Error, Result};
 use crate::http::{self, Request, Response};
 use crate::schemas::LoadedSchema;
@@ -103,8 +103,9 @@ impl Client {
         &self.socket
     }
 
-    /// `GET /api/version`, an owner-socket call. The app socket does not serve it: the launcher
-    /// already refuses to start an app on a node that is too old.
+    /// `GET /api/version`, served on `folddb.sock` and bound per-app capability sockets
+    /// (`/tmp/lastdb-app-<uuid>/<N>`), though not shared `apps.sock` (where the launcher
+    /// already refuses to start an app on a node that is too old).
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply with no `api_version`.

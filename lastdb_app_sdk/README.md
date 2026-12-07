@@ -9,9 +9,12 @@ The TypeScript types are generated from that contract.
 
 On the app socket, `listSchemas()`, `getSchema()`, and `resolveSchema()` route
 through `POST /v1/x/databases` (`action: 'schemas'`, which works under schema
-read grants without the `databases` extension), and `getWriteStatus()` routes
-through `POST /v1/x/databases` (`action: 'write_status'`). The owner socket also
-serves `version`, `autoIdentity`, and the `/api/*` catalog routes.
+read grants without the `databases` extension), and `listDatabases()`,
+`createDatabase()`, and `getWriteStatus()` route through `POST /v1/x/databases`
+(`action: 'list'`, `'create'`, and `'write_status'`). `GET /api/version` (`version`,
+`requireApiVersion`) is served on `folddb.sock` and bound per-app capability sockets
+(`/tmp/lastdb-app-<uuid>/<N>`), though not shared `apps.sock`. The owner socket also
+serves `autoIdentity` and the `/api/*` catalog routes.
 `LASTDB_SDK_API_VERSION` and `LASTDB_MIN_SUPPORTED_API_VERSION`
 are generated from the node source.
 
@@ -166,12 +169,14 @@ with the status of its command.
 
 ## Named databases
 
-`listDatabases` reads `GET /api/databases`: every database of the node, one row
+`listDatabases` reads `GET /api/databases` on the owner socket and `POST /v1/x/databases`
+(`action: 'list'`) on an app socket: every database of the node, one row
 each. A row says what this node's key may do there (`may`: `read`, `write`,
 `propose`, `attach_files`, `grant`, `snapshot`, `cleanup`), the role the birth
 and the grants give it (`role`), and whether a call that names no database
 reaches it (`default`). It names no kind of database. `createDatabase` calls
-`POST /api/databases`. Every database is made the same way. `databaseId` joins a database
+`POST /api/databases` on the owner socket and `POST /v1/x/databases` (`action: 'create'`)
+on an app socket. Every database is made the same way. `databaseId` joins a database
 that another device of the same owner created; its writes answer 503
 `birth_pending` until the birth arrives from the relay. A node keeps no sharing spec, so
 there is no `bindDatabaseSpec`, and a row has no `sharingMode` or `spec`. `select` returns a new
@@ -246,14 +251,17 @@ if (answer.status === 'pending') {
 
 ## Owner and convenience operations
 
-- `version()`, `requireApiVersion(required)` — `GET /api/version` (owner socket).
+- `version()`, `requireApiVersion(required)` — `GET /api/version` (served on `folddb.sock`
+  and bound per-app capability sockets `/tmp/lastdb-app-<uuid>/<N>`, though not shared `apps.sock`).
 - `autoIdentity()` — `GET /api/system/auto-identity` (owner socket).
 - `listSchemas()`, `getSchema(schemaName)`, `resolveSchema(descriptor)` —
   schema catalog (`GET /api/schemas` / `GET /api/schema/<name>` on the owner socket;
   `POST /v1/x/databases` `action: 'schemas'` on the app socket, where schema read
   grants suffice without the `databases` extension).
 - `listDatabases()`, `createDatabase(req, options?)` (optional `{ idempotencyKey }`),
-  `select(id)` — named databases (`listDatabases` and `createDatabase` use the owner socket).
+  `select(id)` — named databases (`GET /api/databases` / `POST /api/databases` on the owner
+  socket; `POST /v1/x/databases` `action: 'list'` / `'create'` on an app socket granted the
+  `databases` extension).
 - `getWriteStatus(mutationId)` — what became of a write that answered `pending`.
   Calls `POST /v1/x/databases` (`action: 'write_status'`), so it works on both the
   owner socket and an app socket granted the `databases` extension.
@@ -264,12 +272,13 @@ An app started by the LastDB launcher runs on the app socket. The launcher sets
 `LASTDB_SOCKET_PATH` to that socket and `LASTDB_APP` to the app id. On an app
 socket (`apps.sock` or a database-bound app socket), `read`, `write`, `changes`,
 and `databases` (along with the convenience wrappers `listSchemas()`, `getSchema()`,
-`resolveSchema()`, and `getWriteStatus()`) send `LASTDB_APP` (or the client's
-`appId` when `LASTDB_APP` is unset) as `X-LastDB-App` unless `defaultHeaders`
-provides an explicit `X-LastDB-App` header. On the owner socket (`folddb.sock`),
-`X-LastDB-App` is omitted unless `LASTDB_APP` or `defaultHeaders['X-LastDB-App']`
-is explicitly set, keeping owner calls unattributed for cross-namespace
-`declare_schema`. The app socket serves only `/v1/*` calls.
+`resolveSchema()`, `listDatabases()`, `createDatabase()`, and `getWriteStatus()`) send
+`LASTDB_APP` (or the client's `appId` when `LASTDB_APP` is unset) as `X-LastDB-App`
+unless `defaultHeaders` provides an explicit `X-LastDB-App` header. On the owner socket
+(`folddb.sock`), `X-LastDB-App` is omitted unless `LASTDB_APP` or
+`defaultHeaders['X-LastDB-App']` is explicitly set, keeping owner calls unattributed for
+cross-namespace `declare_schema`. Shared `apps.sock` serves only `/v1/*` calls; bound
+per-app capability sockets (`/tmp/lastdb-app-<uuid>/<N>`) also answer `GET /api/version`.
 
 Pass `database` on a read, a mutation, or `changes` to name a database. These
 methods do not copy the database chosen by `select`. An omitted `database`

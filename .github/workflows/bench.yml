@@ -78,7 +78,7 @@ jobs:
           case "$REQUIRED:$BENCHMARK_RESULT" in
             true:success)
               if [ "${BASELINE_COMPILED:-true}" = false ]; then
-                echo "baseline does not compile; comparison skipped"
+                echo "Baseline does not compile; relative comparison skipped, and candidate 1.5x disk limit, absolute response-time limits, and verified uploads passed."
               else
                 echo "Complete benchmark, verified uploads, 1.5x disk limit, and absolute response-time limits passed. Relative speed stays advisory."
               fi

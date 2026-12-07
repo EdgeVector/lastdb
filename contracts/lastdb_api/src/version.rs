@@ -56,11 +56,11 @@ pub const LAUNCHER_ENVIRONMENT: &[(&str, &str)] = &[
     ("LASTDB_HOME", "Selected node home directory. Location only; app permissions still use the capability socket."),
     (
         "LASTDB_SOCKET_PATH",
-        "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/apps/bind, falling back to <home>/apps.sock when the daemon is down or does not serve /api/apps/bind.",
+        "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock inside macOS sandbox-exec when the daemon is down (falling back to <home>/apps.sock only when unsandboxed).",
     ),
     (
         "LASTDB_APP",
-        "The app id from the installed receipt. The app sends it as the X-LastDB-App header. POST /api/apps/register echoes the app id it was sent, and install sends this id.",
+        "The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/apps/register echoes the app id it was sent, and install sends this id.",
     ),
     (
         "LASTDB_APP_DATA",

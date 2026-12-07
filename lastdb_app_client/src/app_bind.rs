@@ -44,18 +44,3 @@ pub struct AppBindReply {
     pub socket: String,
     pub data_dir: String,
 }
-
-pub(crate) fn is_app_socket_path(socket: &std::path::Path) -> bool {
-    let Some(name) = socket.file_name().and_then(std::ffi::OsStr::to_str) else {
-        return false;
-    };
-    if name == "apps.sock" {
-        return true;
-    }
-    let parent_is_bound = socket
-        .parent()
-        .and_then(std::path::Path::file_name)
-        .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|dir| dir.starts_with("lastdb-app-") || dir.starts_with("lastdb-launched-"));
-    parent_is_bound && !name.is_empty() && name.as_bytes().iter().all(u8::is_ascii_digit)
-}

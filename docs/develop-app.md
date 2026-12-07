@@ -106,6 +106,16 @@ manifest probe against an isolated node before publishing. See the
 types. Both speak the [same app API](app-api.md). To exercise sharing, see
 the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
 
+### Install a local checkout before publishing
+
+To exercise the full managed installer pipeline (staging, `prepare`, schema
+placement, sandboxed `probe`, command links, and `trust: "local-checkout"`
+receipt) on a dev or local node before pushing a release:
+
+```sh
+lastdb dev exec owner -- lastdb app install --from-checkout . --accept-install
+```
+
 ## Publish a release
 
 1. Commit the manifest, code, executable launcher and lockfile. Push the
@@ -164,6 +174,23 @@ the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
    ```sh
    lastdb app publish --manifest lastdb-app.json --env prod --channel stable
    ```
+
+### Key rotation, withdrawal, and revocation
+
+- **Rotate a root publisher key (`lastdb app rotate-key`):** run
+  `lastdb app rotate-key <app> --new-key <pubkey>` from the current owner home
+  before publishing with the new key. The signed continuity link travels in the
+  v2 catalogue so existing installations verify an unrevoked chain and upgrade
+  unattended without `--accept-publisher`.
+- **Withdraw a release (`lastdb app withdraw`):** run
+  `lastdb app withdraw <app> --env prod --channel <channel> --api-version 1 [--version <ver>]`
+  to yank one version (or every eligible version when `--version` is omitted)
+  from new selections while leaving already-installed copies and data intact.
+- **Revoke a compromised release or key (`lastdb app revoke`):** run
+  `lastdb app revoke <app> --channel <channel> (--version <ver> | --sha <sha> | --delegate-key <pubkey> | --publisher-key <pubkey>) [--reason <text>]`
+  to publish a signed revocation statement; polling or upgrading nodes roll
+  back to an unrevoked retained version or deactivate the app until a clean
+  release is installed.
 
 `lastdb dev up --env dev` provisions fresh accounts for testing relay behavior
 against LastDB Cloud DEV. Public publisher credentials and registry channels are

@@ -258,7 +258,8 @@ def configuration():
     if (os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
         raise ValueError("Program transfer requires a GitHub-hosted Actions runner")
-    revisions = {label: os.environ[f"{label.upper()}_SHA"] for label in ("baseline", "candidate")}
+    labels = ("candidate",) if os.environ.get("CANDIDATE_ONLY") == "true" else ("baseline", "candidate")
+    revisions = {label: os.environ[f"{label.upper()}_SHA"] for label in labels}
     fingerprint = os.environ["BUILD_CONTEXT"]
     if (any(not re.fullmatch(r"[0-9a-f]{40}", revision) for revision in revisions.values())
             or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)):

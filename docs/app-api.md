@@ -24,9 +24,11 @@ through these routes.
 An installed app keeps using its standard Unix-socket interface. On an ordinary
 launch, the launcher asks `POST /api/apps/bind` on `folddb.sock` with
 `{"app":"brain"}` for a per-app capability socket outside the home
-(`/tmp/lastdb-app-<uuid>/<N>`), falling back to `<home>/apps.sock` only when the
-daemon is down or does not serve `/api/apps/bind`. To bind the launch to a
-particular database, pass its name or stable ID with `--db`:
+(`/tmp/lastdb-app-<uuid>/<N>`). On macOS, launches always run inside
+`sandbox-exec` (which denies `<home>`), advertising
+`<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` when `lastdbd` is down and
+falling back to `<home>/apps.sock` only when unsandboxed. To bind the launch to
+a particular database, pass its name or stable ID with `--db`:
 
 ```sh
 lastdb --db work app prepare brain
@@ -384,7 +386,7 @@ goes into the listing, under the publisher signature:
   not show it for consent, and a listing that changes it does not ask the
   owner again. The owner still approves the install steps.
 - Install refuses a listing that names an extension this build does not have.
-- An app that is not published declares nothing.
+- Every managed app (whether installed from the registry, `lastdb app install --from-checkout`, or `lastdb dev install`) must declare `"access"`.
 
 Install places each schema named in `read` or `write` at the signed definition
 from the app's own `lastdb-app.json` at the signed commit. The installer
@@ -400,7 +402,7 @@ The installer reads the node's schemas once. A name already at the definition
 being placed stays, and its retention stays. For a name in the access block,
 only the matching manifest entry is used, and it keeps its retention. A
 schema the access block does not name is not placed, unless a side is `"*"`
-and the manifest lists it. A listing with no access block installs as before.
+and the manifest lists it. A listing or manifest without an `"access"` declaration is refused.
 If the manifest does not supply the signed definition, install fails and the
 previous version stays active.
 
@@ -531,7 +533,7 @@ capability sockets outside the home (`POST /api/apps/bind`).
 | Socket | File | Serves |
 |---|---|---|
 | Owner socket | `folddb.sock` | The app API, plus databases, sharing, status, request counts, the schema catalog, backup, and admin |
-| Per-app capability socket | `/tmp/lastdb-app-<uuid>/<N>` | Only `/v1/read`, `/v1/write` and `/v1/x/<name>`, pre-bound to one registered app grant (and optional `--db` database) |
+| Per-app capability socket | `/tmp/lastdb-app-<uuid>/<N>` | `/v1/read`, `/v1/write`, `/v1/x/<name>`, and `GET /api/version`, pre-bound to one registered app grant (and optional `--db` database) |
 | Shared app socket (fallback) | `apps.sock` | Only `/v1/read`, `/v1/write` and `/v1/x/<name>`, to a registered app identified by `X-LastDB-App` |
 
 - The owner registers one app: `POST /api/apps/register` on the owner socket
@@ -973,7 +975,7 @@ POST /api/databases/{id}/write/status
 
 ## The launcher
 
-An installed app that declares LastDB access is started by the launcher, not
+Every managed app declares LastDB `"access"` and is started by the launcher, not
 directly.
 
 - The installer points each of the app's command links at the `lastdb` command.
@@ -984,14 +986,22 @@ directly.
   restricted dependency sockets in `LASTDB_BOUND_APP_SOCKETS`) and starts the
   app's program with `LASTDB_SOCKET_PATH` set to that socket and `LASTDB_APP`
   set to the app id in the installed receipt. When `--db` is not passed and the
-  node is down or does not serve `POST /api/apps/bind`, the launcher falls back
-  to `<home>/apps.sock` so the program still starts whether the node is up or
-  down. `POST /api/apps/register` answers with that same id: the node returns
-  the `app` it was sent, and install sends the receipt's app id. Install steps
-  do not receive `LASTDB_APP`; they receive `LASTDB_APP_ID`,
-  `LASTDB_APP_SOURCE_DIR`, and `LASTDB_APP_SHA` (the listed commit, and both
-  `@lastdb/app-sdk` and `lastdb_app_client` fall back to `LASTDB_APP_ID` for
-  `X-LastDB-App` when `LASTDB_APP` is unset). A registry tarball or
+  node is down or does not serve `POST /api/apps/bind`, a macOS `sandbox-exec`
+  launch sets `LASTDB_SOCKET_PATH` to
+  `<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` (falling back to
+  `<home>/apps.sock` only when unsandboxed) so the program still starts inside
+  the sandbox without granting access to `<home>`. `POST /api/apps/register`
+  answers with that same id: the node returns the `app` it was sent, and install
+  sends the receipt's app id. All lifecycle steps receive `LASTDB_APP_ID`,
+  `LASTDB_APP_SOURCE_DIR`, and `LASTDB_APP_SHA` (the listed commit); registered
+  lifecycle steps (`probe`, `post_install`) also receive `LASTDB_APP` and the
+  bound external capability socket (with `LASTDB_SOCKET_PATH` unset inside macOS
+  `sandbox-exec` when `lastdbd` is down, and `<LASTDB_APP_DATA>/tmp/probe-home/folddb.sock`
+  symlinked to the bound socket when bound), while `prepare` and `uninstall`
+  receive no LastDB socket. Background registry polling and quiet status or
+  revocation step runs capture step stdout and stderr into
+  `<apps root>/<app>/last-steps.log` (cleared before a pass that finds it over
+  1 MiB, reporting trailing lines on failure). A registry tarball or
   `--from-checkout` install has no git history; LastDB plants a detached-HEAD
   stub so `git rev-parse HEAD` still returns that commit.
 - On activation, and on rollback, the installer registers that version's
@@ -1068,18 +1078,24 @@ directly.
   inside the source tree and is not treated as a service step.
 - The declaration exists to record which app uses which schema (Tom,
   2026-11-17). The node serves an app only the schemas it declared, so the
-  record stays true. On macOS, when an app launch or restricted install step
-  uses an external per-app capability socket (`/tmp/lastdb-app-<uuid>/<N>`) and
-  the process is not already inside a Seatbelt profile (`sandbox_check`, or
-  `LASTDB_DISABLE_APP_SANDBOX=1`), `lastdb` wraps the child in
-  `/usr/bin/sandbox-exec` with a minimal deny-only `(allow default)` Seatbelt
-  profile (`LASTDB_IN_APP_SANDBOX=1`). Compilers, runtimes, network access,
-  `/tmp`, and user workspace files work normally; only writes to `<home>`,
-  reads of sensitive `<home>` state (`identity.key`, `app-grants.json`,
-  `databases`, `data`, `cloud`, `upgrade`, `spool`), `<home>/apps.sock`, other
-  apps' bound sockets, and writes under `<apps_root>` outside the app's own
-  writable directories are denied. On other platforms, or when falling back to
-  `<home>/apps.sock` or already running inside an outer Seatbelt profile, no
+  record stays true. On macOS, unless the process already runs inside an outer
+  Seatbelt profile (`sandbox_check`) or `LASTDB_DISABLE_APP_SANDBOX=1` is set,
+  `lastdb` always wraps launches and lifecycle steps (`prepare`, `probe`,
+  `post_install`, `uninstall`) in `/usr/bin/sandbox-exec` with a minimal
+  deny-only `(allow default)` Seatbelt profile (`LASTDB_IN_APP_SANDBOX=1`), even
+  when `lastdbd` is down. Compilers, runtimes, network access, `/tmp`, and user
+  workspace files work normally; all `<home>` (and `~/.lastdb`) file reads,
+  writes, and Unix-socket connections are denied (except `<home>` directory
+  metadata and `<home>/current` -> `<home>/programs/...` so the `lastdb` CLI
+  binary can execute), along with other apps' `/tmp/lastdb-app-*` and
+  `/tmp/lastdb-launched-*` sockets, `<apps root>/private-lists.json` (and
+  `private-lists.lock`), sibling `<apps root>/<other>/data` folders (unless the
+  app declares `app_bind`), writes under `<apps root>` outside approved writable
+  directories (`<app_data>`, staging `source` during `prepare`, `last-steps.log`),
+  and writes to user persistence locations (`~/Library/LaunchAgents`,
+  `~/Library/Application Support`, `~/.local/bin`,
+  `$XDG_STATE_HOME/lastdb-app-registry`, `~/.config/lastdb`). On other platforms,
+  or when already running inside an outer Seatbelt profile, no outer
   `sandbox-exec` wrapper is applied.
 - The launcher creates the app's own data folder, `<apps root>/<app>/data`,
   and its `tmp` directory. It names that folder in `LASTDB_APP_DATA`. `TMPDIR`
@@ -1087,15 +1103,13 @@ directly.
   installer registers the app. The node stores its canonical path. The folder
   sits beside the version directories, so an upgrade or a later launch does
   not move it. An app keeps its config and state there by convention.
-- An app that ran restricted stays restricted. Install refuses a later version
-  whose listing declares no LastDB access.
-- An app that declares no LastDB access is linked and started as before.
+- Every managed app requires an `"access"` declaration; install and launch refuse
+  a manifest or listing without one.
 - A command name belongs to one installed app. Install refuses a name that
   another installed app lists, and refuses to replace a path in `~/.local/bin`
   that this app did not install. A command name is a plain file name of at most
   64 bytes. When two restricted apps list one name, the launcher starts neither.
-- A program the owner starts by hand is not restricted. Only apps from the
-  registry are.
+- A program the owner starts by hand is not restricted. Only managed apps are.
 
 ## Not built yet
 

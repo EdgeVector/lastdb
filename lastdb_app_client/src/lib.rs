@@ -40,8 +40,9 @@
 //!
 //! # Node status and request counts
 //!
-//! [`node_status`] and [`node_ops`] run `lastdb status --json` and `lastdb ops --json` and return
-//! the JSON. An app does not call a route of the owner socket, and does not look for that socket.
+//! [`node_status`] and [`node_ops`] run `lastdb status --json` and `lastdb ops --json` against
+//! `<home>` and return the JSON. Spawning them requires owner context outside the macOS Seatbelt
+//! app sandbox (which denies `<home>` and its owner socket to sandboxed apps).
 //!
 //! # The node's schemas
 //!

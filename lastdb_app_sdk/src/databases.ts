@@ -1,8 +1,10 @@
 /**
- * Canonical API routes, database-scope path builders, and owner-socket database
- * catalog and creation.
+ * Canonical API routes, database-scope path builders, and database catalog
+ * and creation across owner and app sockets.
  */
 
+import { executeAppDatabases } from './appApi.js';
+import type { DatabasesCreateRequest } from './appApi.generated.js';
 import { RequestRejectedError, UnexpectedResponseError } from './errors.js';
 import { isObject, sendJsonObject } from './responseParsers.js';
 import type { Transport } from './transport.js';
@@ -173,6 +175,40 @@ export async function createNodeDatabase(
     headers ? { body: buildCreateBody(request), headers } : { body: buildCreateBody(request) },
   );
   return parseListedDatabase(body['database']);
+}
+
+/** List databases via `POST /v1/x/databases` (`action: 'list'`) on app sockets, or `GET /api/databases` on owner sockets. */
+export async function executeListDatabases(ctx: ClientContext): Promise<ListedDatabase[]> {
+  if (ctx.isAppSocket) {
+    const body = await executeAppDatabases(ctx, { action: 'list' });
+    if (!Array.isArray(body['databases'])) {
+      throw new UnexpectedResponseError('database list returned no databases array', 200, body);
+    }
+    return body['databases'].map(parseListedDatabase);
+  }
+  return listNodeDatabases(ctx.transport, ctx.appId);
+}
+
+/** Create a database via `POST /v1/x/databases` (`action: 'create'`) on app sockets, or `POST /api/databases` on owner sockets. */
+export async function executeCreateDatabase(
+  ctx: ClientContext,
+  request: CreateDatabaseRequest,
+  options?: { idempotencyKey?: string },
+): Promise<ListedDatabase> {
+  if (ctx.isAppSocket) {
+    const validated = buildCreateBody(request);
+    const appReq: DatabasesCreateRequest =
+      validated.databaseId !== undefined
+        ? { action: 'create', name: validated.name, databaseId: validated.databaseId }
+        : { action: 'create', name: validated.name };
+    const body = await executeAppDatabases(
+      ctx,
+      appReq,
+      options?.idempotencyKey !== undefined ? { idempotencyKey: options.idempotencyKey } : undefined,
+    );
+    return parseListedDatabase(body['database']);
+  }
+  return createNodeDatabase(ctx.transport, request, ctx.appId, options);
 }
 
 function buildCreateBody(request: CreateDatabaseRequest): CreateDatabaseRequest {

@@ -160,7 +160,8 @@ function uniqueMatch(matches: readonly LoadedSchema[], requested: string): Loade
   throw new RequestRejectedError(
     'conflict',
     `descriptive_name '${requested}' is ambiguous; pin the schema by canonical name`,
-    { status: 409 },
+    null,
+    409,
   );
 }
 
