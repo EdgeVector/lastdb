@@ -144,7 +144,7 @@ def exercise(node, cli, work_id, install_local_app):
     })
     node.call("/api/apps/register", {
         "app": TARGET_PREPARE_APP, "data": str(t_data),
-        "access": {"read": ["*"], "write": ["*"], "extensions": []},
+        "access": {"read": "*", "write": "*", "extensions": []},
     })
 
     owner_contact = node.root / "owner.contact"
