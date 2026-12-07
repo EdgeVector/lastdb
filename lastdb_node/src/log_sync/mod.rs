@@ -31,6 +31,7 @@ pub(crate) mod chain_grant;
 pub(crate) mod chain_read;
 mod chain_renewal;
 pub(crate) mod grant_operation;
+pub(crate) mod publication;
 mod device {
     pub(super) use crate::device_identity::device_id;
 }

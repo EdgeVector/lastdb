@@ -134,6 +134,6 @@ def prove_table(pub, pub2, member, reader, wait, relay):
     reads = prove_reads(pub, member, reader, wait, default_id(pub))
     admin = prove_admin(pub, member, wait, default_id(pub))
     permission = prove_permission(pub, reader, default_id(pub))
-    grant_operation = prove_grant_operation(pub, reader)
+    grant_operation = prove_grant_operation(pub, reader, wait)
     return {"many_received": many, "unavailable": unavailable, "status": status, "reads": reads,
             "admin": admin, "permission": permission, "grant_operation": grant_operation}

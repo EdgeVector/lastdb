@@ -18,13 +18,14 @@ use crate::log_sync::chain_error::ChainError;
 use crate::log_sync::chain_grant;
 use crate::log_sync::chain_read::{self, View};
 
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 7] = [
     "grant",
     "remove_member",
     "grants",
     "heads",
     "relays",
     "bootstrap_relay",
+    "publication_status",
 ];
 
 /// The longest grant period: 366 days.
@@ -55,6 +56,24 @@ pub(super) async fn run(
         "remove_member" => Ok(ok(&Box::pin(remove_member(body, host, user_hash)).await?)),
         "grants" => Ok(ok(&read(body, host, View::Grants, user_hash).await?)),
         "heads" => Ok(ok(&read(body, host, View::Heads, user_hash).await?)),
+        "publication_status" => {
+            allow(body, &["database", "entry_hash", "writer_seq"])?;
+            let selector = database_id(body, host)?;
+            let seq = body
+                .get("writer_seq")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| bad("writer_seq must be positive"))?;
+            let reply = crate::log_sync::publication::status(
+                host,
+                &selector,
+                required_string(body, "entry_hash")?,
+                seq,
+                user_hash,
+            )
+            .await
+            .map_err(|error| refuse(&error))?;
+            Ok(ok(&reply))
+        }
         "relays" => Ok(ok(&read(body, host, View::Relays, user_hash).await?)),
         _ => Ok(ok(&read(body, host, View::BootstrapRelay, user_hash).await?)),
     }

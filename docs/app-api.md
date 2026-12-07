@@ -1120,3 +1120,9 @@ The retry identity is scoped to the app and database and commits with the grant.
 This acknowledgement confirms the local durable signed-log entry and wakes
 publication. A receiver becomes ready only after it verifies and materializes
 the published log; an app must wait for that state before reporting a join complete.
+The `publication_status` action takes `database`, `entry_hash`, and `writer_seq`
+from the grant acknowledgement and returns `entryHash`, `writerSeq`, and
+`status: "pending" | "published"`. It point-reads that exact grant's durable
+metadata, verifies this node/device/sequence, and checks the identity-bound
+durable relay upload checkpoint. It makes no cloud request. Unknown hashes,
+another device's grant, and mismatched sequences are refused with 404.

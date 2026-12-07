@@ -28,5 +28,6 @@ pub const CALLS: &[(&str, &str)] = &[
     ("databases.bootstrap_relay", "Client::bootstrap_relay"),
     ("databases.share_link", "Client::share_link"),
     ("databases.write_status", "Client::write_status"),
+    ("databases.publication_status", "Client::databases"),
     // sdk-calls:end
 ];

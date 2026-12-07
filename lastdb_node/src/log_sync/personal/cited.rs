@@ -44,7 +44,7 @@ mod codec;
 mod read;
 pub(super) use read::mine_rows;
 pub(in crate::log_sync) use read::{
-    birth, decided, grant_book, has_undecided_mine, heads, inbox, mine, relays,
+    birth, decided, grant_book, has_undecided_mine, heads, inbox, mine, named_grant, relays,
 };
 
 /// The row of the signed birth.

@@ -741,6 +741,65 @@
         ],
         "type": "object"
       },
+      "DatabasesPublicationReply": {
+        "additionalProperties": true,
+        "description": "An exact local grant is pending or published. Published means the relay acknowledged this device's stream through that entry, and that acknowledgement is durable locally.",
+        "properties": {
+          "databaseId": {
+            "type": "string"
+          },
+          "entryHash": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "user_hash": {
+            "type": "string"
+          },
+          "writerSeq": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "databaseId",
+          "entryHash",
+          "writerSeq",
+          "status"
+        ],
+        "type": "object"
+      },
+      "DatabasesPublicationStatusRequest": {
+        "additionalProperties": false,
+        "description": "Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused.",
+        "properties": {
+          "action": {
+            "const": "publication_status"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          },
+          "entry_hash": {
+            "type": "string"
+          },
+          "writer_seq": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "entry_hash",
+          "writer_seq"
+        ],
+        "type": "object"
+      },
       "DatabasesPublish": {
         "additionalProperties": false,
         "description": "How many proposals of this member the relay has not acknowledged, and the last relay append attempt. pending is null until a path in this process reads the replica. Owned databases omit this object.",
@@ -904,6 +963,9 @@
           },
           {
             "$ref": "#/components/schemas/DatabasesStatusReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesPublicationReply"
           }
         ]
       },
@@ -948,6 +1010,9 @@
           },
           {
             "$ref": "#/components/schemas/DatabasesWriteStatusRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesPublicationStatusRequest"
           }
         ]
       },
@@ -2495,7 +2560,7 @@
         "operationId": "databases",
         "parameters": [
           {
-            "description": "Optional client label reported by GET /api/ops.",
+            "description": "Optional retry key (1 to 128 visible ASCII bytes): create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,

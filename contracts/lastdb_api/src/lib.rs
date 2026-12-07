@@ -34,16 +34,16 @@ pub use changes::{ChangeEntry, ChangesReply, ChangesRequest};
 pub use databases_reply::{
     DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesDeclareReply,
     DatabasesGrantMember, DatabasesGrantReply, DatabasesGrantsReply, DatabasesHead,
-    DatabasesHeadsReply, DatabasesListItem, DatabasesListReply, DatabasesMay, DatabasesPublish,
-    DatabasesPublishAttempt, DatabasesRelaysReply, DatabasesReply, DatabasesSchemasReply,
-    DatabasesShareLinkReply, DatabasesStatusReply,
+    DatabasesHeadsReply, DatabasesListItem, DatabasesListReply, DatabasesMay,
+    DatabasesPublicationReply, DatabasesPublish, DatabasesPublishAttempt, DatabasesRelaysReply,
+    DatabasesReply, DatabasesSchemasReply, DatabasesShareLinkReply, DatabasesStatusReply,
 };
 pub use databases_req::{
     DatabasesAcceptLinkRequest, DatabasesBootstrapRelayRequest, DatabasesCreateRequest,
     DatabasesDeclareRequest, DatabasesGrantRequest, DatabasesGrantsRequest, DatabasesHeadsRequest,
-    DatabasesListRequest, DatabasesRelaysRequest, DatabasesRemoveMemberRequest, DatabasesRequest,
-    DatabasesRetention, DatabasesSchema, DatabasesSchemasRequest, DatabasesShareLinkRequest,
-    DatabasesWriteStatusRequest,
+    DatabasesListRequest, DatabasesPublicationStatusRequest, DatabasesRelaysRequest,
+    DatabasesRemoveMemberRequest, DatabasesRequest, DatabasesRetention, DatabasesSchema,
+    DatabasesSchemasRequest, DatabasesShareLinkRequest, DatabasesWriteStatusRequest,
 };
 pub use error::{normalize_status, Error, ErrorCode, ErrorEnvelope, ErrorReason};
 pub use mailbox::{MailboxReply, MailboxRequest};

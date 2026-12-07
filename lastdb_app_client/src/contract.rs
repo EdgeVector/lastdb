@@ -314,6 +314,15 @@ pub struct DatabasesWriteStatusRequest {
     pub mutation_id: String,
 }
 
+/// `DatabasesPublicationStatusRequest` from `contracts/snapshots/lastdb-app-api.openapi.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabasesPublicationStatusRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    pub entry_hash: String,
+    pub writer_seq: u64,
+}
+
 /// Tagged `POST /v1/x/databases` request union.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action")]
@@ -344,6 +353,8 @@ pub enum DatabasesRequest {
     ShareLink(DatabasesShareLinkRequest),
     #[serde(rename = "write_status")]
     WriteStatus(DatabasesWriteStatusRequest),
+    #[serde(rename = "publication_status")]
+    PublicationStatus(DatabasesPublicationStatusRequest),
 }
 
 /// `DatabasesListReply` from `contracts/snapshots/lastdb-app-api.openapi.json`.
@@ -503,6 +514,22 @@ pub struct DatabasesStatusReply {
     pub mutation_id: String,
     pub ok: bool,
     pub status: String,
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `DatabasesPublicationReply` from `contracts/snapshots/lastdb-app-api.openapi.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DatabasesPublicationReply {
+    #[serde(rename = "databaseId")]
+    pub database_id: String,
+    #[serde(rename = "entryHash")]
+    pub entry_hash: String,
+    pub ok: bool,
+    pub status: String,
+    pub user_hash: String,
+    #[serde(rename = "writerSeq")]
+    pub writer_seq: u64,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }

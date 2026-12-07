@@ -43,7 +43,7 @@ pub(in crate::log_sync) struct SyncDatabase {
 /// The upload position of a spool is bound to this identity. The relay is named
 /// by a fixed word, not by its address, so moving to another relay keeps the
 /// position: the stream is the same on every relay.
-fn upload_identity(
+pub(in crate::log_sync) fn upload_identity(
     database_id: &str,
     node_hex: &str,
     device_hex: &str,

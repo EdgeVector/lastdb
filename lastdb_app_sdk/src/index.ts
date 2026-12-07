@@ -34,6 +34,8 @@ export type {
   DatabasesGrantMember,
   DatabasesGrantReply,
   DatabasesGrantRequest,
+  DatabasesPublicationStatusRequest,
+  DatabasesPublicationReply,
   DatabasesGrantsReply,
   DatabasesGrantsRequest,
   DatabasesHead,
