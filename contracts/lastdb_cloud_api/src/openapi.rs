@@ -1,4 +1,4 @@
-//! OpenAPI 3.1.0 generator for `contracts/snapshots/exemem-cloud.openapi.json`.
+//! OpenAPI 3.1.0 generator for `contracts/snapshots/lastdb-cloud.openapi.json`.
 
 use schemars::JsonSchema;
 use serde_json::{json, Value};
@@ -6,12 +6,12 @@ use serde_json::{json, Value};
 use crate::{auth, mailbox, node_release, openapi_paths, registry};
 
 /// Marker in `info.description` identifying crate-generated LastDB Cloud snapshots.
-pub const GENERATED_MARK: &str = "Generated from the exemem_cloud_api crate";
+pub const GENERATED_MARK: &str = "Generated from the lastdb_cloud_api crate";
 
 /// Root container referencing all LastDB Cloud API wire DTOs for single-pass schema emission.
 #[derive(JsonSchema)]
 #[allow(dead_code)]
-struct ExememCloudContract {
+struct LastdbCloudContract {
     empty_req: auth::EmptyRequest,
     payment_checkout_req: auth::PaymentCheckoutRequest,
     cli_register_req: auth::CliRegisterRequest,
@@ -53,13 +53,13 @@ struct ExememCloudContract {
     node_list: node_release::NodeList,
 }
 
-/// Build the complete OpenAPI 3.1.0 document for `contracts/snapshots/exemem-cloud.openapi.json`.
+/// Build the complete OpenAPI 3.1.0 document for `contracts/snapshots/lastdb-cloud.openapi.json`.
 ///
 /// # Panics
 /// Never in practice: all schemas serialize to plain JSON values.
 #[must_use]
 pub fn document() -> Value {
-    let root = serde_json::to_value(schemars::schema_for!(ExememCloudContract))
+    let root = serde_json::to_value(schemars::schema_for!(LastdbCloudContract))
         .expect("LastDB Cloud JSON schemas serialize");
     let mut defs = root
         .get("$defs")
@@ -75,24 +75,24 @@ pub fn document() -> Value {
             "title": "LastDB Cloud API (non-relay)",
             "version": "1",
             "description": format!(
-                "{GENERATED_MARK} by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{{address}}` and `GET /d/{{address}}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration."
+                "{GENERATED_MARK} by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{{address}}` and `GET /d/{{address}}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration."
             )
         },
         "servers": [
             {
-                "url": "https://{exemem_api_host}",
-                "description": "LastDB Cloud account, payments, and developer API-key origin (environments.json: exemem_api)",
-                "variables": { "exemem_api_host": { "default": "api.exemem.example" } }
+                "url": "https://{cloud_api_host}",
+                "description": "LastDB Cloud account, payments, and developer API-key origin (environments.json: cloud_api)",
+                "variables": { "cloud_api_host": { "default": "api.lastdb-cloud.example" } }
             },
             {
                 "url": "https://{registry_api_host}",
                 "description": "App registry write/owner API origin (environments.json: registry_api)",
-                "variables": { "registry_api_host": { "default": "registry-api.exemem.example" } }
+                "variables": { "registry_api_host": { "default": "registry-api.lastdb-cloud.example" } }
             },
             {
                 "url": "https://{index_host}",
                 "description": "Signed static app list, rank, and node release index origin (environments.json: registry_index / node_index)",
-                "variables": { "index_host": { "default": "index.exemem.example" } }
+                "variables": { "index_host": { "default": "index.lastdb-cloud.example" } }
             }
         ],
         "paths": openapi_paths::paths(),

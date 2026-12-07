@@ -6,14 +6,14 @@ use std::time::Duration;
 
 use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
 use base64::Engine as _;
-use exemem_cloud_api::registry::IndexSignatureEnvelope as Envelope;
+use lastdb_cloud_api::registry::IndexSignatureEnvelope as Envelope;
 use lastdb_node::profile::endpoints::{node_index_url_for, node_release_keys_for, Environment};
 
 use super::list::{host_target, NodeList};
 use super::state::Paths;
 
 /// A reader takes at most 256 KiB per object.
-const MAX_OBJECT_BYTES: u64 = exemem_cloud_api::node_release::MAX_NODE_LIST_BYTES;
+const MAX_OBJECT_BYTES: u64 = lastdb_cloud_api::node_release::MAX_NODE_LIST_BYTES;
 
 /// How a verification can fail. A mismatch of the two objects is the writer's gap
 /// between uploading `.json` and `.sig`, so the reader retries once.

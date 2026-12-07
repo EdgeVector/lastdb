@@ -12,7 +12,7 @@ use crate::{
     LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-pub use exemem_cloud_api::registry::{
+pub use lastdb_cloud_api::registry::{
     VersionedInterfaceListDoc as InterfaceList, VersionedInterfaceListEntry as ListEntry,
 };
 use serde_json::{json, Value};
@@ -148,8 +148,8 @@ fn validate_and_decode_list(
 ) -> Result<LoadedInterfaceList, String> {
     if !matches!(
         raw.list_version,
-        exemem_cloud_api::registry::INTERFACE_LIST_VERSION
-            | exemem_cloud_api::registry::INTERFACE_RELEASE_LIST_VERSION
+        lastdb_cloud_api::registry::INTERFACE_LIST_VERSION
+            | lastdb_cloud_api::registry::INTERFACE_RELEASE_LIST_VERSION
     ) || raw.channel != channel
         || raw.api_version != api_version
         || api_version == 0

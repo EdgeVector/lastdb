@@ -1,4 +1,4 @@
-//! OpenAPI path table for `contracts/snapshots/exemem-cloud.openapi.json`.
+//! OpenAPI path table for `contracts/snapshots/lastdb-cloud.openapi.json`.
 
 use serde_json::{json, Map, Value};
 

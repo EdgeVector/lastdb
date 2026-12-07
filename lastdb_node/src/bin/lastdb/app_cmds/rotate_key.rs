@@ -6,7 +6,7 @@ use crate::cli_defs::RotateKeyArgs;
 use app_identity_crypto::{sign_key_rotation, verifying_key_from_base64};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use exemem_cloud_api::registry::{
+use lastdb_cloud_api::registry::{
     RotateAppKeyRequest, RotateAppKeyResponse, REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE,
 };
 use lastdb_node::cloud_backup_client::build_shared_http_client;

@@ -53,9 +53,8 @@ class OwnedNode:
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C",
             "HOME": str(self.root / "os-home"), "TMPDIR": str(self.root / "tmp"),
             "LASTDB_HOME": str(self.home), "LASTDB_ISOLATED_COPY": "1",
-            "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1", "ENVIRONMENT": "dev", "EXEMEM_ENV": "dev",
+            "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1", "ENVIRONMENT": "dev", "LASTDB_CLOUD_ENV": "dev",
             "RUST_MIN_STACK": "16777216",
-            "EXEMEM_API_URL": "http://127.0.0.1:9",
         }
 
     def call(self, path, body=None):

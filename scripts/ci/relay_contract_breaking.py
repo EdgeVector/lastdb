@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refuse a breaking change to the relay contract.
 
-contracts/snapshots/exemem-relay.openapi.json is generated from the relay_protocol crate (the
+contracts/snapshots/lastdb-cloud-relay.openapi.json is generated from the relay_protocol crate (the
 `contracts` job checks that first via `scripts/ci/check_contracts.py`). This compares the base
 commit's file with the generated one using a pinned oasdiff (fail-closed on tool/parse errors)
 and fails on any change it rates WARN or ERR: within protocol 1 a change may only add. The label
@@ -24,7 +24,7 @@ from pathlib import Path
 from contracts_lib import ensure_base_commit, git_show_base, run_oasdiff_breaking, strip_doc_keys
 from openapi_extra_checks import diff_relay_extensions, diff_unreferenced_schemas
 
-CONTRACT = "contracts/snapshots/exemem-relay.openapi.json"
+CONTRACT = "contracts/snapshots/lastdb-cloud-relay.openapi.json"
 GENERATED_MARK = "Generated from the relay_protocol crate"
 
 

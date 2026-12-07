@@ -22,11 +22,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SNAP_DIR = ROOT / "contracts" / "snapshots"
 
 CRATE_GENERATORS = (
-    ("exemem-relay.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "relay_protocol", "--features", "schema", "--bin", "relay-protocol-openapi"]),
+    ("lastdb-cloud-relay.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "relay_protocol", "--features", "schema", "--bin", "relay-protocol-openapi"]),
     ("lastdb-app-api.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_api", "--features", "schema", "--bin", "lastdb-api-openapi"]),
     ("lastdb-owner-api.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_api", "--features", "schema", "--bin", "lastdb-api-openapi", "--", "--owner"]),
     ("disk-format.manifest.json", ["cargo", "run", "--locked", "--quiet", "-p", "disk_format", "--features", "schema", "--bin", "disk-format-manifest"]),
-    ("exemem-cloud.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "exemem_cloud_api", "--features", "schema", "--bin", "exemem-cloud-openapi"]),
+    ("lastdb-cloud.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_cloud_api", "--features", "schema", "--bin", "lastdb-cloud-openapi"]),
 )
 
 PYTHON_WRITERS = (

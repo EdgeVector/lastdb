@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 const TAR_BLOCK: usize = 512;
 const MAX_TAR_STREAM_BYTES: usize =
-    exemem_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES + 4 * 1024 * 1024;
+    lastdb_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES + 4 * 1024 * 1024;
 
 pub(super) fn extract_manifest(
     gz_bytes: &[u8],

@@ -8,7 +8,7 @@ use fold_db::security::Ed25519KeyPair;
 use lastdb_node::cloud::{register_native_device, SavedCredentials, CLOUD_CREDENTIALS_FILE};
 use lastdb_node::host::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 use lastdb_node::offline_home::DirInode;
-use lastdb_node::profile::endpoints::{exemem_api_url_for, Environment};
+use lastdb_node::profile::endpoints::{cloud_api_url_for, Environment};
 use rustix::fs;
 use std::fs::File;
 use std::io::Read;
@@ -44,7 +44,7 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
     let relay_url = if let Some(url) = relay_override {
         url
     } else if let Some(env) = env_override {
-        let url = exemem_api_url_for(env).trim_end_matches('/');
+        let url = cloud_api_url_for(env).trim_end_matches('/');
         if url.is_empty() {
             return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
                 env,
@@ -56,7 +56,7 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
         lastdb_node::log_sync::explicit_relay_url()
             .or_else(|| home.and_then(lastdb_node::log_sync::relay_base_url))
             .unwrap_or_else(|| {
-                exemem_api_url_for(Environment::Prod)
+                cloud_api_url_for(Environment::Prod)
                     .trim_end_matches('/')
                     .to_owned()
             })
@@ -279,7 +279,7 @@ fn register_into(
     if user_hash != expected {
         return Err(1);
     }
-    let bytes = SavedCredentials::new(exemem_api_url_for(env), api_key)
+    let bytes = SavedCredentials::new(cloud_api_url_for(env), api_key)
         .to_json()
         .map_err(|_| 2usize)?;
     target

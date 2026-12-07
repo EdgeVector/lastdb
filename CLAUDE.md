@@ -56,7 +56,7 @@ workflow enables live DEV checks on accepted main.
 local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add
 multi-tenant auth, billing/eligibility, durable cloud object-store backends
 (S3/R2), horizontal scaling, or fleet GC to `reference_relay`—those belong
-exclusively in private `EdgeVector/exemem-infra`. `scripts/lints/source_lints.py`
+exclusively in private `EdgeVector/lastdb-infra`. `scripts/lints/source_lints.py`
 (`_check_reference_relay_ceiling`) enforces its `Cargo.toml` dependency
 allowlist (`REFERENCE_RELAY_ALLOWED_DEPS`) and scans `reference_relay/src/` for
 cloud/AWS markers.
@@ -222,5 +222,5 @@ same PR as a change to the home. `docs/designs/` keeps designs for work in progr
 removed page with `git show 13a2cf188:<path>`.
 
 Unshipped protocol drafts, spikes, and pre-activation cloud designs stay in Brain or private
-`EdgeVector/exemem-infra`. Wire contracts and design docs enter public `EdgeVector/lastdb`
+`EdgeVector/lastdb-infra`. Wire contracts and design docs enter public `EdgeVector/lastdb`
 only when approved for `lastdb_node` implementation.

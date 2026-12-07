@@ -12,7 +12,7 @@ use super::str_err;
 
 pub(super) const MAX_TAR_MEMBERS: usize = 4096;
 pub(super) const MAX_TAR_UNCOMPRESSED_BYTES: usize =
-    exemem_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES;
+    lastdb_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES;
 const TAR_BLOCK: usize = 512;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

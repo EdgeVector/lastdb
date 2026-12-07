@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-pub use exemem_cloud_api::registry::Dependencies;
-use exemem_cloud_api::registry::VersionedInterfaceListEntry;
+pub use lastdb_cloud_api::registry::Dependencies;
+use lastdb_cloud_api::registry::VersionedInterfaceListEntry;
 
 /// Validate a dependency declaration without adding policy to its wire DTO.
 pub trait DependencyDeclaration {

@@ -7,7 +7,7 @@ publish = false
 description = "Shared Ed25519, JCS (RFC 8785), signed registry-list, and schema push statement helpers for app_identity."
 
 [dependencies]
-exemem_cloud_api = { workspace = true }
+lastdb_cloud_api = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 sha2 = { workspace = true }

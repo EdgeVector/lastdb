@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use exemem_cloud_api::node_release::Binary;
+use lastdb_cloud_api::node_release::Binary;
 use lastdb_node::profile::endpoints::Environment;
 
 use super::fetch::{self, ListError};
@@ -48,7 +48,7 @@ pub(crate) fn signed_stable_releases(
 ) -> Result<Vec<SignedInstall>, String> {
     let paths = Paths::new(home);
     let mut found = Vec::new();
-    for target in exemem_cloud_api::node_release::NODE_TARGETS {
+    for target in lastdb_cloud_api::node_release::NODE_TARGETS {
         match fetch::load_channel_list(&paths, env, CHANNEL, target) {
             Ok(list) => push_active(&mut found, target, list.releases)?,
             Err(ListError::Unreachable(_)) if target != REQUIRED_TARGET => {

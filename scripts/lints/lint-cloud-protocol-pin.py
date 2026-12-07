@@ -27,7 +27,7 @@ from protocol_pin.github_source import (  # noqa: E402
 from protocol_pin.wire import Field, Schema, TypeDef, Usage  # noqa: E402
 
 FIX = (
-    "Land and deploy the exemem-infra pin bump first, or gate the client "
+    "Land and deploy the lastdb-infra pin bump first, or gate the client "
     "so it does not send the incompatible field, variant, or shape."
 )
 

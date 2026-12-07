@@ -20,7 +20,7 @@ def exercise(node, cli):
         "--recovery-phrase-out", str(home / "recovery-phrase.txt"), "--env", "dev", "--json"],
         env=env, capture_output=True, text=True, timeout=30, check=False)
     require(made.returncode == 0, "could not prepare synthetic configuration home: " + made.stderr[-500:])
-    base = {"exemem_api": "https://runtime-dev-config.invalid",
+    base = {"cloud_api": "https://runtime-dev-config.invalid",
         "registry_list_key": prod["registry_list_key"]}
     cases = [
         (base, "registry_list_key equals_prod_key", False),
@@ -29,7 +29,7 @@ def exercise(node, cli):
         ({**base, "registry_list_key_shared_with_prod": True,
             "registry_list_key": prod["node_release_keys"][0]}, "registry_list_key equals_prod_key", False),
         ({**base, "registry_list_key_shared_with_prod": True,
-            "exemem_api": prod["exemem_api"]}, "exemem_api equals_prod_url", False),
+            "cloud_api": prod["cloud_api"]}, "cloud_api equals_prod_url", False),
         ({**base, "registry_list_key_shared_with_prod": True}, "", True),
     ]
     for config, reason, allowed in cases:

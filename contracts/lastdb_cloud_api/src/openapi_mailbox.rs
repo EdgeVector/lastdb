@@ -24,7 +24,7 @@ fn upload_path() -> Value {
             "description": format!(
                 "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for {PRESIGN_TTL_SECONDS} seconds and is bound to `size` and `sha256`. Mailbox objects are at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already exists is rejected atomically with HTTP 409 `{ALREADY_EXISTS_CODE}`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most {MAX_DELIVER_UPLOAD_BYTES} bytes, uses key `d/<address>`, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention window, while a cross-account overwrite is rejected with HTTP 403. Over quota answers HTTP 429 `{RATE_LIMITED_CODE}` with field `{QUOTA_BYTES_FIELD}`. Public reads use GET /m/{{address}} and GET /d/{{address}} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config)."
             ),
-            "x-exemem-status": "contract-only",
+            "x-lastdb-cloud-status": "contract-only",
             "security": [{ "bearerAuth": [] }],
             "requestBody": {
                 "required": true,
@@ -53,7 +53,7 @@ fn voucher_path() -> Value {
             "description": format!(
                 "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). LastDB Cloud stores the hash and bound address, not the raw voucher. The end is at most {MAX_VOUCHER_LIFETIME_MS} milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only."
             ),
-            "x-exemem-status": "contract-only",
+            "x-lastdb-cloud-status": "contract-only",
             "security": [{ "bearerAuth": [] }],
             "requestBody": {
                 "required": true,
@@ -80,7 +80,7 @@ fn invite_upload_path() -> Value {
             "description": format!(
                 "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, bound to `size` and `sha256`, valid for {PRESIGN_TTL_SECONDS} seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` answers HTTP 409 `{ALREADY_EXISTS_CODE}`."
             ),
-            "x-exemem-status": "contract-only",
+            "x-lastdb-cloud-status": "contract-only",
             "requestBody": {
                 "required": true,
                 "content": { "application/json": { "schema": schema_ref("MailboxInviteUploadRequest") } }
@@ -107,12 +107,12 @@ fn public_read(kind: &str, prefix: &str) -> Value {
                 {
                     "url": "https://{mailbox_host}",
                     "description": "Public mailbox object origin (environments.json: mailbox_origin). Reads need no account. Listing is not a route.",
-                    "variables": { "mailbox_host": { "default": "mailbox.exemem.example" } }
+                    "variables": { "mailbox_host": { "default": "mailbox.lastdb-cloud.example" } }
                 }
             ],
             "summary": format!("Public GET of one {kind} object"),
             "description": format!("https://{{mailbox_host}}/{prefix}/{{address}} (environments.json: mailbox_origin). Missing and empty are both 404. No account and no listing."),
-            "x-exemem-status": "contract-only",
+            "x-lastdb-cloud-status": "contract-only",
             "parameters": [{
                 "name": "address",
                 "in": "path",

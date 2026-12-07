@@ -34,13 +34,13 @@ APP = "byidproof"
 HOUR_MS = 3_600_000
 SHARED = "proofmarkerbyid"
 NOT_HELD = "the relay holds no database"
-SYNTHETIC_DEV_EXEMEM_API = "https://dev-proof.invalid"
-SYNTHETIC_DEV_ENV_JSON = json.dumps({"exemem_api": SYNTHETIC_DEV_EXEMEM_API})
+SYNTHETIC_DEV_CLOUD_API = "https://dev-proof.invalid"
+SYNTHETIC_DEV_ENV_JSON = json.dumps({"cloud_api": SYNTHETIC_DEV_CLOUD_API})
 
 
 def credentials(device):
     """Saved credentials make the grant and link routes available. No cloud call is made."""
-    body = {"api_url": SYNTHETIC_DEV_EXEMEM_API,
+    body = {"api_url": SYNTHETIC_DEV_CLOUD_API,
             "api_key": "em_" + secrets.token_hex(24)}
     with os.fdopen(os.open(device.node.home / "cloud-credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
         json.dump(body, handle)

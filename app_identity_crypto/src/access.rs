@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-pub use exemem_cloud_api::registry::{InterfaceAccess as Access, InterfaceSchemaSet as SchemaSet};
+pub use lastdb_cloud_api::registry::{InterfaceAccess as Access, InterfaceSchemaSet as SchemaSet};
 
 /// The app API extensions this build can grant to a listed app.
 pub const KNOWN_EXTENSIONS: &[&str] = &["app_bind", "changes", "databases"];

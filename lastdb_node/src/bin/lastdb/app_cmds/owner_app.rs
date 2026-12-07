@@ -92,7 +92,7 @@ fn build_summary(
     app_id: &str,
     target_env: Environment,
     reg_env: Option<Environment>,
-    owned: &exemem_cloud_api::registry::OwnerAppResponse,
+    owned: &lastdb_cloud_api::registry::OwnerAppResponse,
     save_only: bool,
 ) -> Result<Value, String> {
     let meta = &owned.metadata;
@@ -145,7 +145,7 @@ fn build_summary(
     Ok(out)
 }
 
-fn clean_interfaces(rows: &[exemem_cloud_api::registry::OwnerAppInterface]) -> Vec<Value> {
+fn clean_interfaces(rows: &[lastdb_cloud_api::registry::OwnerAppInterface]) -> Vec<Value> {
     let mut sorted = rows.to_vec();
     sorted.sort_by(|a, b| {
         a.channel

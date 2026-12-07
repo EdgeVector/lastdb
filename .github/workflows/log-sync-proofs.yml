@@ -19,7 +19,7 @@ on:
         description: "Enable the single bounded DEV recovery and sharing journey on the daily workflow"
         type: boolean
         default: false
-      exemem_relay_url:
+      cloud_relay_url:
         description: "Optional DEV relay origin for the bounded daily journey (no credentials)"
         required: false
         type: string
@@ -686,7 +686,7 @@ jobs:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
-      EXEMEM_RELAY_INPUT: ${{ inputs.exemem_relay_url || vars.EXEMEM_RELAY_URL }}
+      CLOUD_RELAY_INPUT: ${{ inputs.cloud_relay_url || vars.CLOUD_RELAY_URL }}
       LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -701,13 +701,13 @@ jobs:
       - name: Choose the deployed DEV relay
         run: |
           set -euo pipefail
-          url="${EXEMEM_RELAY_INPUT:-}"
+          url="${CLOUD_RELAY_INPUT:-}"
           if [[ -z "$url" ]]; then
             if [[ -z "${LASTDB_DEV_ENVIRONMENTS_JSON:-}" ]]; then
-              echo "Missing EXEMEM_RELAY_INPUT and LASTDB_DEV_ENVIRONMENTS_JSON" >&2
+              echo "Missing CLOUD_RELAY_INPUT and LASTDB_DEV_ENVIRONMENTS_JSON" >&2
               exit 1
             fi
-            url="$(jq -er '(.environments.dev // .).exemem_api' <<<"$LASTDB_DEV_ENVIRONMENTS_JSON")"
+            url="$(jq -er '(.environments.dev // .).cloud_api' <<<"$LASTDB_DEV_ENVIRONMENTS_JSON")"
           fi
           url="${url%/}"
           echo "::add-mask::$url"

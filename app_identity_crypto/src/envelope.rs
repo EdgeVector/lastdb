@@ -8,14 +8,14 @@ use crate::{key_id, sha256_hex, verify, verifying_key_from_base64, MAX_LIST_BYTE
 
 /// Detached KMS Ed25519 signature envelope authenticating signed index, rank,
 /// and node release objects.
-pub use exemem_cloud_api::registry::IndexSignatureEnvelope;
+pub use lastdb_cloud_api::registry::IndexSignatureEnvelope;
 
 /// Atomic `{ payload, signature }` KMS-signed index envelope (`releases.signed.json`,
 /// `rank.signed.json`).
-pub use exemem_cloud_api::registry::SignedInterfaceListEnvelope as SignedIndexEnvelope;
+pub use lastdb_cloud_api::registry::SignedInterfaceListEnvelope as SignedIndexEnvelope;
 
 /// Largest atomic `{ payload, signature }` signed index envelope accepted, in bytes (3 MiB).
-pub const MAX_SIGNED_INDEX_BYTES: usize = exemem_cloud_api::registry::MAX_SIGNED_INDEX_OBJECT_BYTES;
+pub const MAX_SIGNED_INDEX_BYTES: usize = lastdb_cloud_api::registry::MAX_SIGNED_INDEX_OBJECT_BYTES;
 
 /// Largest detached index signature envelope accepted before JSON parsing, in bytes (4 KiB).
 pub const MAX_SIGNATURE_ENVELOPE_BYTES: usize = 4096;

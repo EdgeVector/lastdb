@@ -9,11 +9,11 @@ use app_identity_crypto::{
     verify_detached_index_signature_with_key, verify_index_envelope_with_key, VerifyingKey,
     LIST_CHANNELS, MAX_LIST_BYTES,
 };
-use exemem_cloud_api::registry::{RankDocumentDto, RANK_DOCUMENT_VERSION};
+use lastdb_cloud_api::registry::{RankDocumentDto, RANK_DOCUMENT_VERSION};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub use exemem_cloud_api::registry::{
+pub use lastdb_cloud_api::registry::{
     RankLinksDto as RankLinks, RankedAppDto as RankedApp, RankedSchemaDto as RankedSchema,
 };
 

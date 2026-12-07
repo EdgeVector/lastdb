@@ -40,7 +40,7 @@ impl OpenedLink {
             ShareEnvironment::Dev => crate::profile::endpoints::Environment::Dev,
             ShareEnvironment::Prod => crate::profile::endpoints::Environment::Prod,
         };
-        crate::profile::endpoints::exemem_api_url_for(env).to_owned()
+        crate::profile::endpoints::cloud_api_url_for(env).to_owned()
     }
     pub(crate) fn database_id(&self) -> &str {
         self.database_id.as_str()

@@ -23,7 +23,6 @@ const CODE_PREFIXES: &[&str] = &[
     "schema_service",
     "storage_service",
     "auth_service",
-    "exemem",
     "mutation_log",
     "relay_protocol",
     "cloud_backup",

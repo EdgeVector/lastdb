@@ -29,15 +29,15 @@ service. Each stage ships through its own PR, with the normal checks and
 deployment gates.
 
 Replaces: the board model of `encrypted-bulletin-cloud-contract-v1.md` and
-`contracts/exemem_cloud_api/src/bulletin.rs` (PR 2246, contract only, not
-deployed; withdrawn and archived in private `EdgeVector/exemem-infra`), and the
+`contracts/lastdb_cloud_api/src/bulletin.rs` (PR 2246, contract only, not
+deployed; withdrawn and archived in private `EdgeVector/lastdb-infra`), and the
 org-brain design `design-exemem-encrypted-message-relay-20261204`. Addendum A
 keeps the publisher-signed grant from
 [Publisher-online invitations](publisher-online-invites.md) and replaces that
 page's queue with two mailbox objects.
 The withdrawn gossip replication design (`gossip-replication.md`) and
 gossip protocol 1.1 contract (`gossip-protocol-v1.md`) are archived in private
-`EdgeVector/exemem-infra`. Sync stays on the relay.
+`EdgeVector/lastdb-infra`. Sync stays on the relay.
 
 ## 1. Words
 
@@ -245,7 +245,7 @@ of up to 10 MiB for 8 days from its last upload.
 
 | Where | Change |
 | --- | --- |
-| `contracts/exemem_cloud_api` | Mailbox upload (write-once `m/<address>` with HTTP 409 `already_exists`, owner-bound live `d/<address>` with HTTP 403 on cross-account overwrite), plus `POST /mailbox/v1/voucher` (paid; stores a hash bound to `m/<address>`) and `POST /mailbox/v1/invite-upload` (voucher, no account, 64 KiB, HTTP 409/429). Regenerate the OpenAPI snapshot. |
+| `contracts/lastdb_cloud_api` | Mailbox upload (write-once `m/<address>` with HTTP 409 `already_exists`, owner-bound live `d/<address>` with HTTP 403 on cross-account overwrite), plus `POST /mailbox/v1/voucher` (paid; stores a hash bound to `m/<address>`) and `POST /mailbox/v1/invite-upload` (voucher, no account, 64 KiB, HTTP 409/429). Regenerate the OpenAPI snapshot. |
 | `contracts/encrypted_mailbox` | Fixed addresses, invite request and response addresses, the invite token, request (with joiner X25519 `encryption_key`), join, voucher hash, Deliver links, the object envelope and exact seal framing/HKDF constants, canonical X25519 validation, and header-bound signing checks. Pure Rust, no I/O. No contact-card note. |
 
 ## 8. Delivery stages

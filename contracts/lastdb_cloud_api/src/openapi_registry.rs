@@ -1,4 +1,4 @@
-//! App registry write/inspect/withdraw/revoke paths for `exemem-cloud.openapi.json`.
+//! App registry write/inspect/withdraw/revoke paths for `lastdb-cloud.openapi.json`.
 
 use serde_json::{json, Map, Value};
 

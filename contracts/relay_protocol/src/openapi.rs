@@ -1,5 +1,5 @@
 //! The OpenAPI document of the protocol, built from the types (feature `schema`). It is what
-//! `contracts/snapshots/exemem-relay.openapi.json` holds; nothing else writes that file.
+//! `contracts/snapshots/lastdb-cloud-relay.openapi.json` holds; nothing else writes that file.
 
 use schemars::JsonSchema;
 use serde_json::{json, Map, Value};

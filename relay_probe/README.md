@@ -14,7 +14,7 @@ Its blobs move through `relay_transfer`, the one uploader and the one downloader
 the tries and the replaced connections it reports are those of the product. The only transfers of the
 probe's own are the wrong uploads that the store must refuse and one ranged GET (see `Range` below).
 
-It is the executable behind `LASTDB_RELAY_PROBE_BIN` in `EdgeVector/exemem-infra`
+It is the executable behind `LASTDB_RELAY_PROBE_BIN` in `EdgeVector/lastdb-infra`
 (`scripts/deploy/prove_dev_relay.py`) and behind the jobs `relay_probe` and `blob_stream` of
 `.github/workflows/log-sync-proofs.yml`. It needs no secrets: every run makes fresh keys and databases.
 

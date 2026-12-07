@@ -65,7 +65,6 @@ def main():
         Path(args.daemon),
         args.revision,
         args.output / "node",
-        environment={"EXEMEM_API_URL": "http://127.0.0.1:9"},
     )
     try:
         node.start()

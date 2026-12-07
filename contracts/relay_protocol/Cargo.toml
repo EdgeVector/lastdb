@@ -31,7 +31,7 @@ test = false
 doctest = false
 bench = false
 
-# Writes contracts/snapshots/exemem-relay.openapi.json from the types. CI runs it and refuses a
+# Writes contracts/snapshots/lastdb-cloud-relay.openapi.json from the types. CI runs it and refuses a
 # committed file that differs.
 [[bin]]
 name = "relay-protocol-openapi"

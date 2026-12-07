@@ -157,14 +157,14 @@ jobs:
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
           cargo clippy --locked -p schema_service_core -p app_identity_crypto -p mutation_log
-          -p disk_format -p encrypted_mailbox -p exemem_cloud_api -p lastdb_api -p relay_protocol --lib
+          -p disk_format -p encrypted_mailbox -p lastdb_cloud_api -p lastdb_api -p relay_protocol --lib
           -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (canonical contracts with optional features)
         run: |
-          cargo clippy --locked -p disk_format -p exemem_cloud_api -p lastdb_api \
+          cargo clippy --locked -p disk_format -p lastdb_cloud_api -p lastdb_api \
             -p mutation_log -p relay_protocol --features schema --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
-          cargo clippy --locked -p disk_format -p exemem_cloud_api -p lastdb_api \
+          cargo clippy --locked -p disk_format -p lastdb_cloud_api -p lastdb_api \
             -p relay_protocol --features schema --bins \
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
           cargo clippy --locked -p relay_protocol --features presigned --lib \
@@ -315,15 +315,15 @@ jobs:
           out="$RUNNER_TEMP/contracts"
           mkdir -p "$out"
           cargo run --locked --quiet -p relay_protocol --features schema \
-            --bin relay-protocol-openapi >"$out/exemem-relay.openapi.json"
+            --bin relay-protocol-openapi >"$out/lastdb-cloud-relay.openapi.json"
           cargo run --locked --quiet -p lastdb_api --features schema \
             --bin lastdb-api-openapi >"$out/lastdb-app-api.openapi.json"
           cargo run --locked --quiet -p lastdb_api --features schema \
             --bin lastdb-api-openapi -- --owner >"$out/lastdb-owner-api.openapi.json"
           cargo run --locked --quiet -p disk_format --features schema \
             --bin disk-format-manifest >"$out/disk-format.manifest.json"
-          cargo run --locked --quiet -p exemem_cloud_api --features schema \
-            --bin exemem-cloud-openapi >"$out/exemem-cloud.openapi.json"
+          cargo run --locked --quiet -p lastdb_cloud_api --features schema \
+            --bin lastdb-cloud-openapi >"$out/lastdb-cloud.openapi.json"
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -352,7 +352,7 @@ jobs:
           APP_API_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-app-api-break-approved') }}
           OWNER_API_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-owner-api-break-approved') }}
           DISK_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'disk-format-break-approved') }}
-          CLOUD_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'exemem-cloud-api-break-approved') }}
+          CLOUD_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-cloud-api-break-approved') }}
         run: |
           base="$BASE_SHA"
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && git rev-parse --verify -q HEAD^2 >/dev/null 2>&1; then

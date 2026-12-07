@@ -213,9 +213,8 @@ def main():
     args = parser.parse_args()
     for name in ("node", "twin"):
         (args.output / name).mkdir(parents=True)
-    environment = {"EXEMEM_API_URL": "http://127.0.0.1:9"}
-    node = Node(Path(args.daemon), args.revision, args.output / "node", environment=environment)
-    twin = Node(Path(args.daemon), args.revision, args.output / "twin", environment=environment)
+    node = Node(Path(args.daemon), args.revision, args.output / "node")
+    twin = Node(Path(args.daemon), args.revision, args.output / "twin")
     try:
         node.start()
         refused_count = refusals(node)

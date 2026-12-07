@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use exemem_cloud_api::auth::{CloudApiError, PAID_ACCOUNT_REQUIRED_CODE};
-use exemem_cloud_api::mailbox::{
+use lastdb_cloud_api::auth::{CloudApiError, PAID_ACCOUNT_REQUIRED_CODE};
+use lastdb_cloud_api::mailbox::{
     MailboxUploadKind, CROSS_ACCOUNT_CODE, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE,
     SIZE_EXCEEDED_FIELD,
 };

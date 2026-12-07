@@ -325,7 +325,7 @@ def prove_deployed(relay, devices, out, entry_audit):
     report["cloud"] = step("the cloud does not grow beyond the local store", cloud_rounds, relay, a, [b, c, d], phrase, out)
     reconciled = step("reconcile the relay with the accounts", reconcile_deployed, relay, a, [a, b, c, d], entry_audit)
     report["reconcile"] = reconciled
-    # What the LastDB Cloud audit reads (exemem-infra): the database, who publishes it, the account the relay bills,
+    # What the LastDB Cloud audit reads (lastdb-infra): the database, who publishes it, the account the relay bills,
     # the streams as the nodes hold them, and what the nodes say they put there.
     report["database_id"] = reconciled["database_id"]
     report["publisher_node_key"] = reconciled["publisher_node_key"]

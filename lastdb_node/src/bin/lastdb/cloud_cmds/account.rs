@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-const MAX_JSON_BYTES: u64 = exemem_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64;
+const MAX_JSON_BYTES: u64 = lastdb_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64;
 
 pub(super) struct CloudSession {
     pub(super) env: Environment,
@@ -78,12 +78,12 @@ fn run_payment(
             json,
         } => payment_checkout(home, session, origin_app.as_deref(), *no_origin_app, *json),
         CloudPaymentCommand::Portal { json } => {
-            let empty = serde_json::to_value(exemem_cloud_api::auth::EmptyRequest {})
+            let empty = serde_json::to_value(lastdb_cloud_api::auth::EmptyRequest {})
                 .map_err(|_| "cannot encode empty request")?;
             payment_hosted_url(
                 session,
                 &HostedUrlSpec {
-                    path: exemem_cloud_api::auth::PAYMENTS_PORTAL_PATH,
+                    path: lastdb_cloud_api::auth::PAYMENTS_PORTAL_PATH,
                     payload: &empty,
                     expected_host: "billing.stripe.com",
                     label: "payment portal",
@@ -146,14 +146,14 @@ fn payment_checkout(
             eprintln!("Origin app: {id} ($1/month LastDB Cloud share for 24 paid months)");
         }
     }
-    let payload = serde_json::to_value(exemem_cloud_api::auth::PaymentCheckoutRequest {
+    let payload = serde_json::to_value(lastdb_cloud_api::auth::PaymentCheckoutRequest {
         origin_app: origin_app.clone(),
     })
     .map_err(|_| "cannot encode payment checkout request")?;
     payment_hosted_url(
         session,
         &HostedUrlSpec {
-            path: exemem_cloud_api::auth::PAYMENTS_CHECKOUT_PATH,
+            path: lastdb_cloud_api::auth::PAYMENTS_CHECKOUT_PATH,
             payload: &payload,
             expected_host: "checkout.stripe.com",
             label: "payment checkout",
@@ -174,12 +174,12 @@ fn payment_status(
         exchange_json(
             session,
             Method::GET,
-            exemem_cloud_api::auth::PAYMENTS_STATUS_PATH,
+            lastdb_cloud_api::auth::PAYMENTS_STATUS_PATH,
             None,
         ),
     )?;
     ensure_ok(status, &body, "payment status")?;
-    let parsed: exemem_cloud_api::auth::PaymentStatusResponse =
+    let parsed: lastdb_cloud_api::auth::PaymentStatusResponse =
         serde_json::from_value(body).map_err(|_| "payment status response had unexpected shape")?;
     let user_hash = clean_str(&parsed.user_hash, "user_hash", "payment status")?;
     AccountId::try_from(user_hash.clone())
@@ -196,7 +196,7 @@ fn payment_status(
     let can_checkout = parsed.can_checkout;
     let can_manage = parsed.can_manage;
     let review_required = parsed.review_required;
-    if !configured || sub_status == exemem_cloud_api::auth::PAYMENT_ACTIVE_STATUS {
+    if !configured || sub_status == lastdb_cloud_api::auth::PAYMENT_ACTIVE_STATUS {
         lastdb_node::log_sync::request_wake(home);
         super::setup::poke_running_daemon(data_dir_explicit, home);
     }
@@ -228,7 +228,7 @@ fn payment_hosted_url(
         exchange_json(session, Method::POST, spec.path, Some(spec.payload)),
     )?;
     ensure_ok(status, &body, spec.label)?;
-    let parsed: exemem_cloud_api::auth::PaymentHostedUrlResponse = serde_json::from_value(body)
+    let parsed: lastdb_cloud_api::auth::PaymentHostedUrlResponse = serde_json::from_value(body)
         .map_err(|_| format!("{} response missing valid 'url'", spec.label))?;
     let url = clean_str(&parsed.url, "url", spec.label)?;
     validate_stripe_url(&url, spec.expected_host)?;

@@ -63,9 +63,9 @@ pub fn background(
     Some(("mailbox invite", spawn(host, shutdown)))
 }
 
-/// Strictly parse any explicit `LASTDB_ENV` / `EXEMEM_ENV` override, failing closed on typos.
+/// Strictly parse any explicit `LASTDB_ENV` / `LASTDB_CLOUD_ENV` override, failing closed on typos.
 pub fn verify_explicit_env() -> Result<Option<Environment>, String> {
-    for var in ["LASTDB_ENV", "EXEMEM_ENV"] {
+    for var in ["LASTDB_ENV", "LASTDB_CLOUD_ENV"] {
         let Ok(raw) = std::env::var(var) else {
             continue;
         };
@@ -88,13 +88,15 @@ pub fn owner_credentials_checked(home: &Path) -> Result<VerifiedHomeCredentials,
         .ok_or_else(|| "a paid cloud account is required to register an invite".to_owned())?;
     if let Some(expected) = explicit.or_else(Environment::explicit_from_env) {
         if creds.env != expected {
-            return Err("saved cloud environment does not match LASTDB_ENV/EXEMEM_ENV".into());
+            return Err(
+                "saved cloud environment does not match LASTDB_ENV/LASTDB_CLOUD_ENV".into(),
+            );
         }
     }
     Ok(creds)
 }
 
-/// Resolve the target environment for `redeem` from `LASTDB_ENV`/`EXEMEM_ENV` or saved credentials.
+/// Resolve the target environment for `redeem` from `LASTDB_ENV`/`LASTDB_CLOUD_ENV` or saved credentials.
 pub fn joiner_environment(home: &Path) -> Result<Environment, String> {
     if let Some(explicit) = verify_explicit_env()? {
         return Ok(explicit);

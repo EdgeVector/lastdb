@@ -15,7 +15,7 @@ The replacement is a review draft, not implemented behavior.
 
 > **Non-normative behavioral guide.** The canonical wire contract lives in code under
 > `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.7`).
-> `contracts/snapshots/exemem-relay.openapi.json` is generated from those crates
+> `contracts/snapshots/lastdb-cloud-relay.openapi.json` is generated from those crates
 > (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`) and is never
 > edited by hand. If this prose ever disagrees with the crates or generated OpenAPI snapshot,
 > the code wins. See "Contract rule" below.
@@ -802,7 +802,7 @@ made required, a changed type or a removed route is a breaking change and needs 
   revision DEV serves.
 - An addition that every relay in use already serves needs no `Feature`: the relay adds first,
   as before.
-- `ci-required` job `contracts` regenerates `contracts/snapshots/exemem-relay.openapi.json`
+- `ci-required` job `contracts` regenerates `contracts/snapshots/lastdb-cloud-relay.openapi.json`
   and fails when the committed file differs, fails when the contract changed but its revision did
   not rise, then runs a pinned `oasdiff breaking` against the base commit's file and fails on any
   WARN or ERR. The label `relay-contract-break-approved` lets a reviewed break through (removing

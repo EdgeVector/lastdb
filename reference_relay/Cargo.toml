@@ -30,7 +30,7 @@ path = "src/bin/entry_audit.rs"
 # local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add
 # multi-tenant auth, billing/eligibility, durable cloud object-store backends
 # (S3/R2), horizontal scaling, or fleet GC here; those belong exclusively in
-# private `EdgeVector/exemem-infra`. `scripts/lints/source_lints.py` enforces
+# private `EdgeVector/lastdb-infra`. `scripts/lints/source_lints.py` enforces
 # this dependency allowlist (with no dev- or build-dependencies) and scans
 # `src/` for cloud/AWS markers.
 [dependencies]

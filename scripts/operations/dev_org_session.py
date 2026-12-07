@@ -95,7 +95,7 @@ def exercise_dev(cli):
         status = facts("up", "--env", "dev")
         directory = Path(status["directory"])
         node = status["nodes"][0]
-        if status["relay"]["kind"] != "exemem-dev" or not status["relay"]["url"] or not node["account"] or not node["ready"]:
+        if status["relay"]["kind"] != "cloud-dev" or not status["relay"]["url"] or not node["account"] or not node["ready"]:
             raise RuntimeError(f"the node is not enrolled on LastDB Cloud DEV: {status['relay']} {node}")
         database = node["database"]
         participant_env = {"LASTDB_DEV_DATABASE_ID": database, "LASTDB_SOCKET_PATH": node["socket"]}

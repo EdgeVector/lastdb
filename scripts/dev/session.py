@@ -21,7 +21,7 @@ def private_dir(path):
 def node_environment(home, relay):
     keep_lastdb = ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE")
     env = {key: value for key, value in os.environ.items()
-           if key in keep_lastdb or not key.startswith(("LASTDB_", "FOLDDB_", "EXEMEM_", "LAST_STACK_", "BRAIN_", "FKANBAN_"))}
+           if key in keep_lastdb or not key.startswith(("LASTDB_", "FOLDDB_", "LAST_STACK_", "BRAIN_", "FKANBAN_"))}
     env.update(LASTDB_HOME=str(home), LASTDB_DEV_ACTIVE="1",
                LASTDB_APPS_ROOT=str(home.parent / "apps" / home.name))
     # With no relay address the node uses the LastDB Cloud API its saved credentials name.
@@ -224,7 +224,7 @@ class Session:
     def relay_report(self, rows=()):
         if self.state.get("env"):
             urls = [row["relay_url"] for row in rows if row["relay_url"]]
-            return {"kind": "exemem-dev", "url": urls[0] if urls else None,
+            return {"kind": "cloud-dev", "url": urls[0] if urls else None,
                     "running": bool(rows) and all(row["account"] for row in rows)}
         port = self.state.get("port")
         return {"kind": "local", "url": f"http://127.0.0.1:{port}" if port else None,

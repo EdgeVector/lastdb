@@ -8,7 +8,7 @@ pub use enrollment::{
 };
 
 use crate::offline_home::read_private_named;
-use crate::profile::endpoints::{environment_for_exemem_api_url, Environment};
+use crate::profile::endpoints::{environment_for_cloud_api_url, Environment};
 use cloud_backup_protocol::v2::limits::CONTROL_JSON_MAX_BYTES;
 use cloud_backup_protocol::{AccountId, Id, ProtocolError};
 use disk_format::dto_home::{SavedCloudConnectionFile, SavedCloudCredentialsFile};
@@ -158,7 +158,7 @@ impl SavedCredentials {
 
     #[must_use]
     pub(crate) fn environment(&self) -> Option<Environment> {
-        environment_for_exemem_api_url(&self.api_url).or_else(|| {
+        environment_for_cloud_api_url(&self.api_url).or_else(|| {
             self.connection
                 .as_ref()
                 .and_then(|c| match c.environment.as_str() {

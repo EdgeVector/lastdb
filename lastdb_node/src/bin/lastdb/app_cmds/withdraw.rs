@@ -3,7 +3,7 @@
 use super::publish_credentials::{self, RegistryAuth};
 use crate::app_registry_index as registry;
 use crate::cli_defs::WithdrawAppArgs;
-use exemem_cloud_api::registry::{
+use lastdb_cloud_api::registry::{
     WithdrawAppRequest, WithdrawAppResponse, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE,
 };
 use lastdb_node::cloud_backup_client::build_shared_http_client;
