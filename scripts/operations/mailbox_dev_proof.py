@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Probe the DEV mailbox public host.
 
-Prints BLOCKED and exits 0 when mailbox-dev.lastdb.com does not answer
+Prints BLOCKED and exits 0 when mailbox.dev.lastdb.com does not answer
 (DNS, TCP, or TLS). An HTTP status means the name is attached. This probe
 does not upload and does not turn on LASTDB_MAILBOX.
 """
@@ -14,7 +14,7 @@ import ssl
 import sys
 from urllib.parse import urlparse
 
-HOST = "mailbox-dev.lastdb.com"
+HOST = "mailbox.dev.lastdb.com"
 PATH = "/m/" + ("11" * 32)
 TIMEOUT_SECONDS = 10
 
