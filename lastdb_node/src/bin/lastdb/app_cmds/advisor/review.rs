@@ -4,7 +4,7 @@ use super::registry::{parse_environment, prepare_definition, RegistryClient, Reg
 use crate::cli_defs::{
     AdvisorRegistryArgs, AppPlanArgs, AppRankArgs, AppRecommendArgs, AppReviewArgs,
 };
-use fold_db::schema::schema_superset::incompatible_declaration_diffs;
+use fold_db::schema::{schema_superset::incompatible_declaration_diffs, Schema};
 use schema_service_core::{
     advice::{AdviceEvidence, AdviceFinding, AdviceKind, SchemaAdviceRequest},
     ranking::RankDocument,
@@ -111,20 +111,22 @@ fn add_immutable_diff_findings(
     let Ok(draft_def) = prepare_definition(app_id, schema) else {
         return;
     };
+    let draft_schema = Schema::from(draft_def);
     let mut seen_diffs = HashSet::new();
     let mut sources: Vec<(&str, &DeclarativeSchemaDefinition)> = Vec::new();
-    if let Some(existing) = dev_schemas.get(&draft_def.name) {
+    if let Some(existing) = dev_schemas.get(&draft_schema.name) {
         sources.push(("installed dev node", existing));
     }
     if let Some(snapshot) = snapshot {
         for row in snapshot.catalog() {
-            if row.app_id == app_id && row.definition.name == draft_def.name {
+            if row.app_id == app_id && row.definition.name == draft_schema.name {
                 sources.push(("published registry", row.definition));
             }
         }
     }
     for (source_label, existing) in sources {
-        for diff in incompatible_declaration_diffs(existing, &draft_def) {
+        let existing_schema = Schema::from(existing.clone());
+        for diff in incompatible_declaration_diffs(&existing_schema, &draft_schema) {
             if !seen_diffs.insert(diff.clone()) {
                 continue;
             }
@@ -133,7 +135,7 @@ fn add_immutable_diff_findings(
                 field: diff_field_name(&diff),
                 message: format!(
                     "Incompatible change against {source_label} schema '{}': {diff}; declare a new schema name or keep the existing definition.",
-                    draft_def.name
+                    draft_schema.name
                 ),
                 evidence: AdviceEvidence::default(),
             });
