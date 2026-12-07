@@ -258,7 +258,7 @@ synthetic data. Tests stay retired. LastDB builds run in CI only.
 | 1. Contracts | Section 7. | CI compile, OpenAPI snapshot gate, review. |
 | 2. Service | Hosted mailbox upload and public read service in LastDB Cloud (presigned PUT uploads, write-once `m/` with `already_exists`, owner-bound `d/` with HTTP 403 on cross-account overwrite, quota accounting with HTTP 429 `quota.bytes`, CORS, edge cache, and retention expiry). | DEV: upload and GET; same-account `d/` overwrite adjusts quota by the size delta; cross-account `d/` overwrite refused with HTTP 403; duplicate `m/` upload refused with HTTP 409 `already_exists`; unpaid and oversized uploads refused; mismatched size/content rejected; quota release on expiry; listing refused; unknown address gives 404; cross-origin browser GET works. |
 | 3. Client | `lastdb_node::mailbox`, off unless `LASTDB_MAILBOX=1`. Consent-code invites do not call it. Seal to the receiver, request the 5-minute upload URL, PUT the signed size and SHA-256, register a voucher, and GET `m/` and `d/` from the configured public origin. HTTP 409 on `m/` is write-once. HTTP 403 on another account's live `d/` is a typed error. | DEV: `scripts/operations/mailbox_dev_proof.py` prints BLOCKED and exits 0 when the DEV `mailbox_origin` is not configured or not attached. A request signed by the wrong key is dropped; the owner signs the grant only for the joiner key in the proof. |
-| 4. Addendum A | `lastdb mailbox invite`, off unless `LASTDB_MAILBOX=1`. Create prints one redeem command. Redeem verifies the signed release, stores the sealed request, then spends the voucher. A retry that finds its own object continues. The running owner polls every 60 seconds, signs the grant on the signed log, and uploads the join. The joiner polls from 5 seconds up to 60. The grant ends at `until_ms`. Consent-code invites do not call this path. | DEV proof verifies the end-to-end invite flow once voucher routes are deployed. |
+| 4. Addendum A | `lastdb mailbox invite`, off unless `LASTDB_MAILBOX=1`. Create prints one install-and-redeem command. On DEV it starts with `LASTDB_ENV=dev`. The token is the last argument. The command installs LastDB from the signed stable channel, verifies that install, then redeems. Redeem verifies the signed release, stores the sealed request, then spends the voucher. A retry that finds its own object continues. The running owner polls every 60 seconds, signs the grant on the signed log, and uploads the join. The joiner polls from 5 seconds up to 60. The grant ends at `until_ms`. Consent-code invites do not call this path. | DEV proof verifies the end-to-end invite flow once voucher routes are deployed. |
 | 5. Voucher service | Hosted voucher registration and single-use `invite-upload` service (hash bound to `m/<address>`, 24-hour TTL, atomic burn + write-once `m/` 64 KiB presign). | DEV: paid owner registers a hash bound to `m/<address>`; wrong-address invite upload refused with HTTP 403; joiner uploads once; second upload rejected (403/409); end later than 24 hours rejected. |
 | 6. Addendum C | Deliver. | See Addendum C. |
 
@@ -325,14 +325,31 @@ Where this differs, and why:
 
 ### The command
 
-The owner makes the invite. What the owner sends is one command line, with the
-token inline as an argument (Tom, 2026-12-06).
+The owner makes the invite. What the owner sends is one command, with the
+token inline as its last argument (Tom, 2026-12-06). On DEV the command starts
+with `LASTDB_ENV=dev`.
 
-The command installs LastDB and the app from the official signed release
-channel and verifies that signed release first. It then generates the node
-key and builds and seals the join request. It persists that sealed request,
-or its hash, locally. It spends the voucher, by uploading the request, only
-after all of that succeeds. A failed install never burns the invite.
+```
+LASTDB_ENV=dev sh -c "$(cat <<'LASTDB_INVITE'
+…install from the signed stable list, then redeem…
+LASTDB_INVITE
+)" invite <base64url-token>
+```
+
+PROD omits the `LASTDB_ENV=dev ` prefix. The shell installs the newest active
+stable release for this machine. The owner's node reads that entry from the
+signed node list and embeds its archive URL and hashes. The shell accepts only
+an `EdgeVector/lastdb` or `EdgeVector/homebrew-lastdb` archive URL, checks the
+archive and binary hashes, and on Apple silicon checks the Developer ID
+signature and notarization before it runs a downloaded binary. It uses an
+existing install only when those binaries match the signed release. It runs
+`lastdb service install` when `current/` is absent, and `lastdb setup` when
+`identity.key` is absent. `LASTDB_MAILBOX=1` is set only on the redeem
+invocation, not in the service definition. Redeem calls
+`require_verified_release`, stores the sealed request, and only then spends
+the voucher. A failed install or verify leaves the voucher unused.
+`lastdb mailbox invite redeem <token>` remains the direct command for a node
+that already has LastDB. App install is a later piece.
 
 On a retry, an upload rejected because the voucher is already used makes the
 node GET the request address. If the stored object matches its own request,

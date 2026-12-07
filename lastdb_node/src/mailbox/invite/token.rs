@@ -27,6 +27,8 @@ const INVITE_END_SKEW_BUFFER_MS: u64 = 60_000;
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct IssuedInvite {
     /// One shell command. The token is its last argument.
+    /// `issue` fills the direct redeem command. The CLI replaces it with the
+    /// signed-channel install command before printing.
     pub command: String,
     /// `m/` address of the request.
     #[zeroize(skip)]

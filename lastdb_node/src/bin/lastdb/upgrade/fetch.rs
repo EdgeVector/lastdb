@@ -182,6 +182,16 @@ pub(super) fn load_list(
     channel: &str,
 ) -> Result<NodeList, ListError> {
     let target = host_target().map_err(ListError::Refused)?;
+    load_channel_list(paths, env, channel, target)
+}
+
+/// Fetch, verify and cache the list of `channel` for one release target.
+pub(super) fn load_channel_list(
+    paths: &Paths,
+    env: Environment,
+    channel: &str,
+    target: &str,
+) -> Result<NodeList, ListError> {
     let keys = pinned_keys(env).map_err(ListError::Refused)?;
     let base = node_index_url_for(env).trim_end_matches('/').to_owned();
     if !base.starts_with("https://") {
