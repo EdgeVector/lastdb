@@ -266,6 +266,8 @@ export interface DatabasesGrantReply {
   /** Integer. Minimum 1. */
   renew_until_ms?: number;
   role: 'read' | 'submit' | 'write';
+  /** Present only on publication_status: pending or published, from the durable relay acknowledgement of this exact grant. */
+  status?: string;
   /** Integer. Minimum 1. */
   until_ms: number;
   user_hash: string;
@@ -443,18 +445,6 @@ export interface DatabasesMay {
   write: boolean;
 }
 
-/** An exact local grant is pending or published. Published means the relay acknowledged this device's stream through that entry, and that acknowledgement is durable locally. */
-export interface DatabasesPublicationReply {
-  databaseId: string;
-  entryHash: string;
-  ok: boolean;
-  status: string;
-  user_hash: string;
-  /** Integer. Minimum 0. */
-  writerSeq: number;
-  [key: string]: unknown;
-}
-
 /** Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused. */
 export interface DatabasesPublicationStatusRequest {
   action: 'publication_status';
@@ -550,7 +540,7 @@ export interface DatabasesRemoveMemberRequest {
 }
 
 /** Success JSON for an action. */
-export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | DatabasesSchemasReply | DatabasesDeclareReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesShareLinkReply | DatabasesStatusReply | DatabasesPublicationReply;
+export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | DatabasesSchemasReply | DatabasesDeclareReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesShareLinkReply | DatabasesStatusReply;
 
 /** One action. A field from another action is invalid_request. */
 export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesWriteStatusRequest | DatabasesPublicationStatusRequest;
@@ -742,7 +732,7 @@ export interface KeyInput {
 
 /** The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. * is allowed at every app API version. Unknown keys are rejected. */
 export interface ListingAccess {
-  /** Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Unknown names fail install. This build grants changes and databases. Maximum items 256. */
+  /** Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Install grants only names this node advertises in GET /api/version. Maximum items 256. */
   extensions: string[];
   /** Schemas the app reads, or * for every schema. */
   read: ListingSchemaSide;
@@ -765,7 +755,7 @@ export interface MailboxRequest {
 
 /** The access block a developer writes in the app manifest. Publish reads read, write, and extensions and ignores any other key. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here. */
 export interface ManifestAccess {
-  /** Extension names the app calls. The list is not limited to changes and databases. Install refuses a name this build cannot grant. This build grants changes and databases. * is not a value here. */
+  /** Extension names the app calls. Install grants only names this node advertises in GET /api/version. * is not a value here. */
   extensions: ManifestNameList;
   /** Schemas the app reads. * means every schema and names none. */
   read: ManifestSchemaSide;

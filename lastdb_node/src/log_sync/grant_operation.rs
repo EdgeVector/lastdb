@@ -42,6 +42,7 @@ impl Marker {
             until_ms: body.until_ms,
             period_ms: body.until_ms.saturating_sub(head.authored_at_ms),
             renew_until_ms: body.renew_until_ms,
+            status: None,
         };
         let value = serde_json::to_vec(&Stored {
             request_hash: self.request_hash.clone(),

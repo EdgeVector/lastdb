@@ -189,6 +189,7 @@ async fn author_with_marker(
         until_ms: body.until_ms,
         period_ms: body.until_ms.saturating_sub(authored_at_ms),
         renew_until_ms: body.renew_until_ms,
+        status: None,
     })
 }
 

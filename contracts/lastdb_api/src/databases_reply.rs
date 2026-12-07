@@ -211,6 +211,10 @@ pub struct DatabasesGrantReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub renew_until_ms: Option<u64>,
+    /// Present only on publication_status: pending or published, from the durable relay acknowledgement of this exact grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,22 +336,6 @@ pub struct DatabasesStatusReply {
     pub status: String,
 }
 
-/// An exact local grant is pending or published. Published means the relay acknowledged this device's stream through that entry, and that acknowledgement is durable locally.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
-pub struct DatabasesPublicationReply {
-    pub ok: bool,
-    pub user_hash: String,
-    #[serde(rename = "databaseId")]
-    pub database_id: String,
-    #[serde(rename = "entryHash")]
-    pub entry_hash: String,
-    #[serde(rename = "writerSeq")]
-    pub writer_seq: u64,
-    pub status: String,
-}
-
 /// Success JSON for an action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -364,5 +352,4 @@ pub enum DatabasesReply {
     BootstrapRelay(DatabasesBootstrapRelayReply),
     ShareLink(DatabasesShareLinkReply),
     Status(DatabasesStatusReply),
-    Publication(DatabasesPublicationReply),
 }

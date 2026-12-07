@@ -34,9 +34,9 @@ pub use changes::{ChangeEntry, ChangesReply, ChangesRequest};
 pub use databases_reply::{
     DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesDeclareReply,
     DatabasesGrantMember, DatabasesGrantReply, DatabasesGrantsReply, DatabasesHead,
-    DatabasesHeadsReply, DatabasesListItem, DatabasesListReply, DatabasesMay,
-    DatabasesPublicationReply, DatabasesPublish, DatabasesPublishAttempt, DatabasesRelaysReply,
-    DatabasesReply, DatabasesSchemasReply, DatabasesShareLinkReply, DatabasesStatusReply,
+    DatabasesHeadsReply, DatabasesListItem, DatabasesListReply, DatabasesMay, DatabasesPublish,
+    DatabasesPublishAttempt, DatabasesRelaysReply, DatabasesReply, DatabasesSchemasReply,
+    DatabasesShareLinkReply, DatabasesStatusReply,
 };
 pub use databases_req::{
     DatabasesAcceptLinkRequest, DatabasesBootstrapRelayRequest, DatabasesCreateRequest,

@@ -1,6 +1,6 @@
 //! Exact publication state of a grant this device authored, from durable local acknowledgements.
 
-use lastdb_api::DatabasesPublicationReply;
+use lastdb_api::DatabasesGrantReply;
 use mutation_log::EntryHash;
 
 use super::{chain_author, chain_error::ChainError, chain_read, personal};
@@ -12,7 +12,7 @@ pub(crate) async fn status(
     entry_hash: &str,
     writer_seq: u64,
     user_hash: String,
-) -> Result<DatabasesPublicationReply, ChainError> {
+) -> Result<DatabasesGrantReply, ChainError> {
     let hash = EntryHash::from_hex(entry_hash)
         .map_err(|_| ChainError::Invalid("entry_hash must be a 64-hex entry hash"))?;
     if writer_seq == 0 {
@@ -49,12 +49,17 @@ pub(crate) async fn status(
     if !published {
         super::wake::wake_retry_database(&id);
     }
-    Ok(DatabasesPublicationReply {
+    let authored_at = grant.authored_at_ms.ok_or(ChainError::Unconfirmed)?;
+    Ok(DatabasesGrantReply {
         ok: true,
         user_hash,
         database_id: id,
         entry_hash: hash.to_hex(),
         writer_seq,
-        status: if published { "published" } else { "pending" }.into(),
+        role: chain_read::api_role(grant.body.role),
+        until_ms: grant.body.until_ms,
+        period_ms: grant.body.until_ms.saturating_sub(authored_at),
+        renew_until_ms: grant.body.renew_until_ms,
+        status: Some(if published { "published" } else { "pending" }.into()),
     })
 }

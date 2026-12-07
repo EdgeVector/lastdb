@@ -408,6 +408,10 @@
             ],
             "type": "string"
           },
+          "status": {
+            "description": "Present only on publication_status: pending or published, from the durable relay acknowledgement of this exact grant.",
+            "type": "string"
+          },
           "until_ms": {
             "minimum": 1,
             "type": "integer"
@@ -741,40 +745,6 @@
         ],
         "type": "object"
       },
-      "DatabasesPublicationReply": {
-        "additionalProperties": true,
-        "description": "An exact local grant is pending or published. Published means the relay acknowledged this device's stream through that entry, and that acknowledgement is durable locally.",
-        "properties": {
-          "databaseId": {
-            "type": "string"
-          },
-          "entryHash": {
-            "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "status": {
-            "type": "string"
-          },
-          "user_hash": {
-            "type": "string"
-          },
-          "writerSeq": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "ok",
-          "user_hash",
-          "databaseId",
-          "entryHash",
-          "writerSeq",
-          "status"
-        ],
-        "type": "object"
-      },
       "DatabasesPublicationStatusRequest": {
         "additionalProperties": false,
         "description": "Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused.",
@@ -963,9 +933,6 @@
           },
           {
             "$ref": "#/components/schemas/DatabasesStatusReply"
-          },
-          {
-            "$ref": "#/components/schemas/DatabasesPublicationReply"
           }
         ]
       },
@@ -1428,7 +1395,7 @@
         "description": "The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. * is allowed at every app API version. Unknown keys are rejected.",
         "properties": {
           "extensions": {
-            "description": "Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Unknown names fail install. This build grants changes and databases.",
+            "description": "Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Install grants only names this node advertises in GET /api/version.",
             "items": {
               "type": "string"
             },
@@ -1501,7 +1468,7 @@
         "properties": {
           "extensions": {
             "$ref": "#/components/schemas/ManifestNameList",
-            "description": "Extension names the app calls. The list is not limited to changes and databases. Install refuses a name this build cannot grant. This build grants changes and databases. * is not a value here."
+            "description": "Extension names the app calls. Install grants only names this node advertises in GET /api/version. * is not a value here."
           },
           "read": {
             "$ref": "#/components/schemas/ManifestSchemaSide",

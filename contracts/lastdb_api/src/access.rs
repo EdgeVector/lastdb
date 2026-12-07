@@ -85,7 +85,7 @@ pub struct ManifestAccess {
     pub read: ManifestSchemaSide,
     /// Schemas the app writes. * means every schema and names none. It does not grant read.
     pub write: ManifestSchemaSide,
-    /// Extension names the app calls. The list is not limited to changes and databases. Install refuses a name this build cannot grant. This build grants changes and databases. * is not a value here.
+    /// Extension names the app calls. Install grants only names this node advertises in GET /api/version. * is not a value here.
     pub extensions: ManifestNameList,
 }
 
@@ -131,7 +131,7 @@ pub struct ListingAccess {
     pub read: ListingSchemaSide,
     /// Schemas the app writes, or * for every schema.
     pub write: ListingSchemaSide,
-    /// Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Unknown names fail install. This build grants changes and databases.
+    /// Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Install grants only names this node advertises in GET /api/version.
     #[cfg_attr(feature = "schema", schemars(extend("maxItems" = 256)))]
     pub extensions: Vec<String>,
 }
