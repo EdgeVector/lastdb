@@ -168,6 +168,8 @@ fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
         || (segs[0] == 0x2001 && segs[1] == 0x0db8)
         // RFC 6666 discard-only (100::/64).
         || segs[0..4] == [0x0100, 0, 0, 0]
+        // RFC 8215 local-use NAT64 64:ff9b:1::/48 across RFC 6052 /48, /56, /64, and /96 prefixes.
+        || (segs[0..3] == [0x0064, 0xff9b, 0x0001] && is_forbidden_local_nat64(ip))
         || embedded_ipv4(ip).is_some_and(is_forbidden_ipv4)
 }
 
@@ -180,10 +182,6 @@ fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     if segs[0..6] == [0x0064, 0xff9b, 0, 0, 0, 0] || segs[0..6] == [0, 0, 0, 0, 0xffff, 0] {
         return Some(ipv4_from_segments(segs[6], segs[7]));
     }
-    // RFC 8215 local-use NAT64 64:ff9b:1::/48 may use RFC 6052 /48, /56, /64, or /96 prefixes.
-    if segs[0..3] == [0x0064, 0xff9b, 0x0001] {
-        return Some(local_nat64_ipv4(ip));
-    }
     // RFC 3056 6to4 2002::/16 embeds IPv4 in segments 1..3.
     if segs[0] == 0x2002 {
         return Some(ipv4_from_segments(segs[1], segs[2]));
@@ -191,20 +189,36 @@ fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     None
 }
 
-fn local_nat64_ipv4(ip: Ipv6Addr) -> Ipv4Addr {
-    let segs = ip.segments();
-    let bytes = ip.octets();
-    // RFC 6052 §2.2 sets octet 8 (`u`) and trailing suffix octets past the embedded IPv4 to zero.
-    if segs[3..6] == [0, 0, 0] || bytes[13..16] != [0, 0, 0] || bytes[8] != 0 {
-        return Ipv4Addr::new(bytes[12], bytes[13], bytes[14], bytes[15]);
+/// Conservatively reject a `64:ff9b:1::/48` address if no RFC 6052 §2.2 prefix length applies or
+/// if any candidate `/48`, `/56`, `/64`, or `/96` decoding represents a forbidden IPv4 destination.
+fn is_forbidden_local_nat64(ip: Ipv6Addr) -> bool {
+    let b = ip.octets();
+    let mut matched = false;
+    if (b[8] == 0 && b[11..16] == [0; 5]) || b[6] != 0 {
+        matched = true;
+        if is_forbidden_ipv4(Ipv4Addr::new(b[6], b[7], b[9], b[10])) {
+            return true;
+        }
     }
-    if bytes[12] != 0 {
-        return Ipv4Addr::new(bytes[9], bytes[10], bytes[11], bytes[12]);
+    if (b[8] == 0 && b[12..16] == [0; 4]) || b[7] != 0 {
+        matched = true;
+        if is_forbidden_ipv4(Ipv4Addr::new(b[7], b[9], b[10], b[11])) {
+            return true;
+        }
     }
-    if bytes[11] != 0 {
-        return Ipv4Addr::new(bytes[7], bytes[9], bytes[10], bytes[11]);
+    if (b[8] == 0 && b[13..16] == [0; 3]) || b[9] != 0 {
+        matched = true;
+        if is_forbidden_ipv4(Ipv4Addr::new(b[9], b[10], b[11], b[12])) {
+            return true;
+        }
     }
-    Ipv4Addr::new(bytes[6], bytes[7], bytes[9], bytes[10])
+    if b[12..16] != [0; 4] {
+        matched = true;
+        if is_forbidden_ipv4(Ipv4Addr::new(b[12], b[13], b[14], b[15])) {
+            return true;
+        }
+    }
+    !matched
 }
 
 fn ipv4_from_segments(hi: u16, lo: u16) -> Ipv4Addr {
