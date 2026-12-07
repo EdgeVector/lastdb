@@ -350,9 +350,13 @@ fn verify_future_revocation(
 #[must_use]
 pub fn revocation_matches_entry(revocation: &SignedAppRevocation, entry: &ListEntry) -> bool {
     let stmt = &revocation.statement;
+    let key_wide = matches!(
+        stmt.target.target_type,
+        AppRevocationTargetType::DelegateKey | AppRevocationTargetType::PublisherKey
+    );
     if stmt.app_id != entry.app_id
         || stmt.channel != entry.channel
-        || stmt.api_version != entry.api_version
+        || (!key_wide && stmt.api_version != entry.api_version)
         || revocation.signer_key != entry.publisher_key
     {
         return false;

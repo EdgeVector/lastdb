@@ -25,37 +25,40 @@ pub fn resolve(app: &str, command: &str) -> Result<Launch, String> {
     let link = plan
         .links
         .iter()
-        .find(|link| link.command == command)
+        .find(|link| link.command.eq_ignore_ascii_case(command))
         .ok_or_else(|| format!("app '{app}' has no command '{command}'"))?;
     let program = std::fs::canonicalize(source.join(&link.source)).map_err(str_err)?;
     Ok(Launch { receipt, program })
 }
 
-/// The app that owns the command name `command` and declares LastDB access.
-/// An app that declares none is started directly and is not listed here.
-/// Two restricted apps listing one name is ambiguous: nothing is started.
+/// The installed app that owns the command name `command` (matched case-insensitively
+/// for macOS APFS). Two installed apps listing one name is ambiguous: nothing is started.
 pub fn restricted_owner(command: &str) -> Option<String> {
-    let entries = std::fs::read_dir(managed::apps_root().ok()?).ok()?;
+    let apps = managed::apps_root().ok()?;
+    let candidates: Vec<String> = match std::fs::read_dir(&apps) {
+        Ok(entries) => entries
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect(),
+        Err(_) => env_candidate_apps(),
+    };
     let mut owner = None;
-    for entry in entries.flatten() {
-        let Some(app) = entry.file_name().into_string().ok() else {
-            continue;
-        };
+    for app in candidates {
         if !valid_app_id(&app) {
             continue;
         }
-        let current = entry.path().join("current");
-        // Only an app that declares access is run restricted.
-        let Ok(receipt) = managed::receipt(&current) else {
-            continue;
-        };
-        if receipt.listing.access.is_none() {
+        let current = apps.join(&app).join("current");
+        if managed::receipt(&current).is_err() {
             continue;
         }
         let Ok(plan) = InstallPlan::load(&current.join("source"), &app) else {
             continue;
         };
-        if !plan.links.iter().any(|link| link.command == command) {
+        if !plan
+            .links
+            .iter()
+            .any(|link| link.command.eq_ignore_ascii_case(command))
+        {
             continue;
         }
         if owner.is_some() {
@@ -64,4 +67,24 @@ pub fn restricted_owner(command: &str) -> Option<String> {
         owner = Some(app);
     }
     owner
+}
+
+fn env_candidate_apps() -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for key in ["LASTDB_APP", "LASTDB_APP_ID"] {
+        if let Ok(val) = std::env::var(key) {
+            if !val.is_empty() {
+                names.insert(val);
+            }
+        }
+    }
+    if let Some(raw) = std::env::var_os(crate::app_run::ENV_BOUND_APP_SOCKETS) {
+        if let Ok(map) = serde_json::from_slice::<
+            std::collections::BTreeMap<String, serde_json::Value>,
+        >(raw.to_string_lossy().as_bytes())
+        {
+            names.extend(map.into_keys());
+        }
+    }
+    names.into_iter().collect()
 }

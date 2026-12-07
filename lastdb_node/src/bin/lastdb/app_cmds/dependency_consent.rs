@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::io::{self, IsTerminal};
 
+use app_identity_crypto::DependencyRequirements as _;
 use serde_json::{json, Value};
 
 #[path = "dependency_prompt.rs"]
@@ -12,6 +13,24 @@ use super::dependency_install::Consent;
 use super::print_pretty_json;
 use crate::app_registry_index::dependency_transaction as transaction;
 
+fn adds_new_dependency(prepared: &transaction::Prepared) -> Result<bool, String> {
+    let Some(prior) = &prepared.prior else {
+        return Ok(false);
+    };
+    let prior_deps = prior
+        .listing
+        .dependency_requirements()
+        .map_err(|e| e.to_string())?;
+    let next_deps = prepared
+        .row
+        .entry
+        .dependency_requirements()
+        .map_err(|e| e.to_string())?;
+    Ok(next_deps
+        .keys()
+        .any(|dep_id| !prior_deps.contains_key(dep_id)))
+}
+
 pub(super) fn approve(
     document: &Value,
     hash: &str,
@@ -20,9 +39,17 @@ pub(super) fn approve(
     consent: &Consent<'_>,
 ) -> Result<bool, String> {
     let needs_install = prepared.iter().any(|p| p.consent_needed) && !consent.install;
+    let mut has_added_dependencies = false;
+    for item in prepared {
+        if adds_new_dependency(item)? {
+            has_added_dependencies = true;
+            break;
+        }
+    }
     let has_dependency_changes = prepared
         .iter()
-        .any(|p| !roots.contains(&p.row.entry.app_id));
+        .any(|p| !roots.contains(&p.row.entry.app_id))
+        || has_added_dependencies;
     let needs_dependency_plan = has_dependency_changes && consent.dependency_plan != Some(hash);
     if consent
         .dependency_plan

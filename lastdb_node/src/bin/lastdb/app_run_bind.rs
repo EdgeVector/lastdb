@@ -64,9 +64,19 @@ pub(super) fn existing_bound_map() -> BTreeMap<String, BoundReply> {
 pub(super) fn lookup_bound_env(home: &Path, app_id: &str) -> Option<AppPaths> {
     if let Some(entry) = existing_bound_map().remove(app_id) {
         if app_sandbox::is_external_socket(home, &entry.socket) && entry.socket.exists() {
+            let same_app = std::env::var("LASTDB_APP").as_deref() == Ok(app_id)
+                || std::env::var("LASTDB_APP_ID").as_deref() == Ok(app_id);
+            let data_dir = if !same_app && app_sandbox::caller_is_sandboxed() {
+                std::env::var_os("TMPDIR")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .map_or_else(|| entry.data_dir, |tmp| tmp.join("bound-deps").join(app_id))
+            } else {
+                entry.data_dir
+            };
             return Some(AppPaths {
                 socket: entry.socket,
-                data_dir: entry.data_dir,
+                data_dir,
                 bound: true,
             });
         }

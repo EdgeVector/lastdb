@@ -118,7 +118,7 @@ pub(super) fn upload_root(
     cred: (&str, &str),
     payload: &Value,
     signing_key: &SigningKey,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let publisher_key = BASE64.encode(signing_key.verifying_key().as_bytes());
     let signer = TarballSigner {
         publisher_key: &publisher_key,
@@ -135,7 +135,7 @@ pub(super) fn upload_source_tarball(
     key_source: &str,
     payload: &Value,
     signer: &TarballSigner<'_>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let app_id = payload["app_id"]
         .as_str()
         .ok_or("publish payload missing app_id")?;
@@ -143,7 +143,7 @@ pub(super) fn upload_source_tarball(
         .as_str()
         .ok_or("publish payload missing sha")?;
     let Some((bytes, tarball_sha256)) = create_source_tarball(manifest, sha)? else {
-        return Ok(());
+        return Ok(false);
     };
     let size = bytes.len() as u64;
     let publisher_sig = sign_tarball(signer.signing_key, app_id, sha, &tarball_sha256, size)?;
@@ -168,6 +168,7 @@ pub(super) fn upload_source_tarball(
         eprintln!(
             "note: registry does not support source tarball upload yet (HTTP 404); proceeding with git-only listing"
         );
+        return Ok(false);
     }
-    Ok(())
+    Ok(true)
 }

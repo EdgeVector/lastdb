@@ -106,7 +106,9 @@ p_res = subprocess.run(
     capture_output=True, text=True, check=False,
 )
 assert p_res.returncode != 0, f"ungranted app prepare succeeded: {p_res.stdout}"
-assert "did not declare the extension databases" in p_res.stderr, p_res.stderr
+assert "did not declare the extension databases" in p_res.stderr or (
+    sys.platform == "darwin" and "not installed" in p_res.stderr
+), p_res.stderr
 """
 
 

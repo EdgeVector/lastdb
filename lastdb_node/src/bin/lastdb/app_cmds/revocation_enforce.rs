@@ -63,34 +63,47 @@ pub(super) fn handle_revoked_group_error(
             rotations,
         )?);
     }
-    let mut failed = false;
-    if !clean_targets.is_empty() {
-        match upgrade_group(home, consent, polling, src, &clean_targets) {
-            Ok((clean_rows, clean_failed)) => {
-                rows.extend(clean_rows);
-                failed |= clean_failed;
-            }
-            Err(clean_err) if polling && clean_targets.len() == 1 && unlisted(&clean_err) => {
-                rows.push(UpgradeOutcome::ErrorState {
-                    app: clean_targets[0].app.clone(),
-                    state: "unlisted",
-                    error: clean_err,
-                });
-            }
-            Err(clean_err) => {
-                failed = true;
-                for target in &clean_targets {
-                    rows.push(UpgradeOutcome::ErrorState {
-                        app: target.app.clone(),
-                        state: "red",
-                        error: clean_err.clone(),
-                    });
-                }
-            }
-        }
-    }
+    let failed = retry_clean_targets(home, consent, polling, src, &clean_targets, &mut rows)?;
     enforce_unsatisfied_dependents(home, revocations, rotations, &mut rows)?;
     Ok((rows, failed))
+}
+
+fn retry_clean_targets(
+    home: &Path,
+    consent: dependency_install::Consent<'_>,
+    polling: bool,
+    src: &CatalogSource,
+    clean_targets: &[UpgradeTarget],
+    rows: &mut Vec<UpgradeOutcome>,
+) -> Result<bool, String> {
+    if clean_targets.is_empty() {
+        return Ok(false);
+    }
+    match upgrade_group(home, consent, polling, src, clean_targets) {
+        Ok((clean_rows, clean_failed)) => {
+            rows.extend(clean_rows);
+            Ok(clean_failed)
+        }
+        Err(clean_err) if polling && clean_targets.len() == 1 && unlisted(&clean_err) => {
+            rows.push(UpgradeOutcome::ErrorState {
+                app: clean_targets[0].app.clone(),
+                state: "unlisted",
+                error: registry::private_lists::redact_locator(&clean_err),
+            });
+            Ok(false)
+        }
+        Err(clean_err) => {
+            let redacted = registry::private_lists::redact_locator(&clean_err);
+            for target in clean_targets {
+                rows.push(UpgradeOutcome::ErrorState {
+                    app: target.app.clone(),
+                    state: "red",
+                    error: redacted.clone(),
+                });
+            }
+            Ok(true)
+        }
+    }
 }
 
 fn clone_target(target: &UpgradeTarget) -> UpgradeTarget {

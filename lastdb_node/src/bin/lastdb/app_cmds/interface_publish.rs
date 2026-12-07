@@ -148,87 +148,9 @@ fn held_schema_notes(
     })
 }
 
-enum ManifestSide {
-    All,
-    Names(Vec<String>),
-}
-
-/// Turn the manifest's access block into the listing's: each schema name gains
-/// the definition ID of the manifest's own declaration of it, the id the node
-/// reports once it stores that schema. `"*"` is allowed at every app API
-/// version and stays `"*"`.
-pub(super) fn declared_access(listed: &[ListedSchema], decl: &Value) -> Result<Value, String> {
-    let read = manifest_side(decl, "read")?;
-    let write = manifest_side(decl, "write")?;
-    let extensions = manifest_list(decl, "extensions")?;
-    let access = json!({
-        "read": side_value(&read, listed)?,
-        "write": side_value(&write, listed)?,
-        "extensions": extensions,
-    });
-    let parsed: app_identity_crypto::Access =
-        serde_json::from_value(access.clone()).map_err(|e| format!("manifest `access`: {e}"))?;
-    app_identity_crypto::access_well_formed(&parsed)
-        .then_some(access)
-        .ok_or_else(|| "manifest `access` has an invalid schema name or extension name".into())
-}
-
-fn manifest_side(decl: &Value, key: &str) -> Result<ManifestSide, String> {
-    let Some(value) = decl.get(key) else {
-        return Err(format!(
-            "manifest `access.{key}` must be a list of schema names or \"*\""
-        ));
-    };
-    if value.as_str() == Some(app_identity_crypto::ALL_SCHEMAS) {
-        return Ok(ManifestSide::All);
-    }
-    let Some(items) = value.as_array() else {
-        return Err(format!(
-            "manifest `access.{key}` must be a list of schema names or \"*\""
-        ));
-    };
-    let names = items
-        .iter()
-        .map(|item| {
-            item.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("manifest `access.{key}` entries must be strings"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(ManifestSide::Names(names))
-}
-
-fn manifest_list(decl: &Value, key: &str) -> Result<Vec<String>, String> {
-    decl.get(key)
-        .and_then(Value::as_array)
-        .ok_or_else(|| format!("manifest `access.{key}` must be a list"))?
-        .iter()
-        .map(|item| {
-            item.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("manifest `access.{key}` entries must be strings"))
-        })
-        .collect()
-}
-
-fn side_value(side: &ManifestSide, listed: &[ListedSchema]) -> Result<Value, String> {
-    let ManifestSide::Names(names) = side else {
-        return Ok(json!(app_identity_crypto::ALL_SCHEMAS));
-    };
-    names
-        .iter()
-        .map(|name| {
-            listed
-                .iter()
-                .find(|l| l.name == *name)
-                .map(|l| (name.clone(), json!(l.definition_id)))
-                .ok_or_else(|| {
-                    format!("access names schema '{name}', but the manifest does not declare it")
-                })
-        })
-        .collect::<Result<serde_json::Map<String, Value>, String>>()
-        .map(Value::Object)
-}
+#[path = "publish_access.rs"]
+mod publish_access;
+pub(super) use publish_access::{declared_access, verify_public_source_reachable};
 
 pub(super) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
@@ -285,13 +207,12 @@ pub(super) fn build_publish_payload(
         .as_deref()
         .unwrap_or(registry::DEFAULT_CHANNEL);
     registry::validate_channel(channel)?;
+    let decl = m.get("access").ok_or("manifest requires access")?;
     let mut payload = json!({
         "app_id": app_id, "app_version": ver, "source": source, "sha": sha,
-        "channel": channel, "api_version": api_version, "lastdb_build": build
+        "channel": channel, "api_version": api_version, "lastdb_build": build,
+        "access": declared_access(&listed, decl)?
     });
-    if let Some(decl) = m.get("access") {
-        payload["access"] = declared_access(&listed, decl)?;
-    }
     if m.get("outbox_format_version").is_some() {
         payload["outbox_format_version"] = json!(outbox);
     }
@@ -365,13 +286,14 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
         let pub_b64 = BASE64.encode(key.verifying_key().as_bytes());
         publish_tarball::sign_publish_payload(&mut payload, &pub_b64, &key)?;
         publish_credentials::with_registry_credential(home, &auth, &target, |api_key, source| {
-            publish_tarball::upload_root(
+            let tarball_uploaded = publish_tarball::upload_root(
                 &input.manifest,
                 &target,
                 (api_key, source),
                 &payload,
                 &key,
             )?;
+            verify_public_source_reachable(&payload, tarball_uploaded)?;
             let mut resp = crate::block_on(
                 "app publish",
                 publish_credentials::post_publish(&target.url, api_key, source, &payload),

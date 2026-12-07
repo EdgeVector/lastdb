@@ -25,6 +25,8 @@ mod install_policy;
 mod interface_publish;
 #[path = "app_cmds/lifecycle.rs"]
 mod lifecycle;
+#[path = "app_cmds/list_command.rs"]
+mod list_command;
 #[path = "app_cmds/owner_app.rs"]
 mod owner_app;
 #[path = "app_cmds/publish_credentials.rs"]
@@ -188,7 +190,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             json,
         } => {
             pin_app_env(&home, source.env.as_deref())?;
-            list_apps(&home, app_id.as_deref(), catalog_entry, json, &source)
+            list_command::list_apps(&home, app_id.as_deref(), catalog_entry, json, &source)
         }
         AppCommand::Install { .. } | AppCommand::Upgrade { .. } => {
             install_command::run(&home, action)
@@ -231,140 +233,6 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         },
         AppCommand::New(args) => advisor::new_app(args),
     }
-}
-
-fn find_catalog_for_app(
-    home: &Path,
-    app_id: &str,
-    src: &CatalogSource,
-    env_override: Option<Environment>,
-) -> Result<Catalog, String> {
-    let explicit = registry::IndexLocation::has_explicit_source(src.index.as_deref());
-    let primary = load_catalog(
-        home,
-        src.channel.as_deref(),
-        src.index.as_deref(),
-        env_override,
-        src.trust_key.as_deref(),
-        false,
-    );
-    if explicit {
-        return primary;
-    }
-    let mut range_hint = None;
-    let mut incompatible_found = false;
-    match primary {
-        Ok(cat) => {
-            if cat.list.apps.iter().any(|e| e.app_id == app_id) {
-                return Ok(cat);
-            }
-            incompatible_found |= cat.has_incompatible_app(app_id);
-            range_hint = Some(cat.range);
-        }
-        Err(e) if e.starts_with(registry::NO_LIST_PREFIX) => {}
-        Err(e) => return Err(e),
-    }
-    for loc in saved_private_locators(home, env_override)? {
-        match load_catalog(
-            home,
-            src.channel.as_deref(),
-            Some(&loc),
-            env_override,
-            src.trust_key.as_deref(),
-            false,
-        ) {
-            Ok(cat) if cat.list.apps.iter().any(|e| e.app_id == app_id) => return Ok(cat),
-            Ok(cat) => {
-                incompatible_found |= cat.has_incompatible_app(app_id);
-                range_hint = Some(cat.range);
-            }
-            Err(e) if e.starts_with(registry::NO_LIST_PREFIX) => {}
-            Err(e) => return Err(e),
-        }
-    }
-    if incompatible_found {
-        return Err(incompatible_app_error(app_id));
-    }
-    let range = if let Some(r) = range_hint {
-        r
-    } else {
-        let (_, _, api, _, min_api) = registry::running_node(home)?;
-        (min_api, api)
-    };
-    Err(missing_app_error(app_id, range, false))
-}
-
-fn list_apps(
-    home: &Path,
-    app_id: Option<&str>,
-    catalog_entry: bool,
-    json: bool,
-    src: &CatalogSource,
-) -> Result<(), String> {
-    let env_override = parse_catalog_env(src.env.as_deref())?;
-    let Some(app_id) = app_id else {
-        let Catalog {
-            list,
-            incompatible,
-            range: (min_api, api),
-            ..
-        } = load_catalog(
-            home,
-            src.channel.as_deref(),
-            src.index.as_deref(),
-            env_override,
-            src.trust_key.as_deref(),
-            false,
-        )?;
-        if json {
-            print_pretty_json(&list);
-        } else {
-            println!(
-                "# {} app API {min_api} to {api} · newest list app API {} sequence {} · generated {}",
-                list.channel, list.api_version, list.seq, list.generated_at
-            );
-            for e in &list.apps {
-                println!("{}\t{}\t{}", e.app_id, e.app_version, e.sha);
-            }
-            let skipped: Vec<&str> = incompatible
-                .iter()
-                .filter_map(|inc| inc.in_apps.then_some(inc.app_id.as_str()))
-                .collect();
-            if !skipped.is_empty() {
-                eprintln!(
-                    "note: skipped {} app(s) requiring a newer LastDB version (run 'lastdb upgrade'): {}",
-                    skipped.len(),
-                    skipped.join(", ")
-                );
-            }
-        }
-        return Ok(());
-    };
-    let explicit = registry::IndexLocation::has_explicit_source(src.index.as_deref());
-    let cat = find_catalog_for_app(home, app_id, src, env_override)?;
-    let e = cat
-        .list
-        .apps
-        .iter()
-        .find(|e| e.app_id == app_id)
-        .ok_or_else(|| {
-            if cat.has_incompatible_app(app_id) {
-                incompatible_app_error(app_id)
-            } else {
-                missing_app_error(app_id, cat.range, explicit)
-            }
-        })?;
-    let (nb, ns) = &cat.node;
-    let index = cat.location.describe_interface(&e.channel, e.api_version);
-    if catalog_entry || json {
-        print_pretty_json(e);
-    } else {
-        println!(
-            "{} {} @ {} proved with lastdb {nb} ({ns}) at {}\n  source: {}\n  index: {index} (trust: {})",
-            e.app_id, e.app_version, e.sha, e.published_at, e.source, cat.trust
-        );
-    }
-    Ok(())
 }
 
 /// Setup uses the same resolver and never accepts a dependency plan implicitly.

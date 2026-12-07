@@ -11,7 +11,7 @@ use base64::Engine as _;
 use serde::Deserialize;
 
 use super::endpoints::gen;
-use super::{paths, private_fs};
+use super::{paths, private_fs, url_norm};
 
 mod aliases;
 
@@ -20,6 +20,7 @@ const DEV_CONFIG_ENV_FILE: &str = "LASTDB_DEV_ENVIRONMENTS_FILE";
 const MAX_DEV_CONFIG_BYTES: usize = 64 * 1024;
 
 const REASON_JSON_UTF8: &str = "LASTDB_DEV_ENVIRONMENTS_JSON invalid_utf8";
+const REASON_JSON_LIMIT: &str = "LASTDB_DEV_ENVIRONMENTS_JSON exceeds_size_limit";
 const REASON_FILE_UTF8: &str = "dev_endpoints_file invalid_utf8";
 const REASON_FILE_PRIVATE: &str = "dev_endpoints_file unreadable_or_not_mode_0600";
 const REASON_FILE_UNRESOLVED: &str = "LASTDB_DEV_ENVIRONMENTS_FILE unresolved";
@@ -136,6 +137,12 @@ fn load_raw() -> ConfigSource {
 fn source_from_json_var(result: Result<String, VarError>) -> Option<ConfigSource> {
     match result {
         Ok(raw) => {
+            if raw.len() > MAX_DEV_CONFIG_BYTES {
+                tracing::warn!(
+                    "{DEV_CONFIG_ENV_JSON} exceeds {MAX_DEV_CONFIG_BYTES} byte limit; ignoring runtime DEV config"
+                );
+                return Some(ConfigSource::Rejected(REASON_JSON_LIMIT.to_owned()));
+            }
             let trimmed = raw.trim();
             Some(if trimmed.is_empty() {
                 ConfigSource::Absent
@@ -215,32 +222,16 @@ fn source_from_file_bytes(path: &Path, bytes: &[u8]) -> ConfigSource {
 }
 
 fn matches_prod_url(candidate: &str) -> bool {
-    let norm = candidate.trim().trim_end_matches('/');
-    if norm.is_empty() {
-        return false;
-    }
-    let lower = norm.to_ascii_lowercase();
-    for prod in [
-        gen::PROD_CLOUD_API,
-        gen::PROD_REGISTRY_INDEX,
-        gen::PROD_REGISTRY_API,
-        gen::PROD_NODE_INDEX,
-        gen::PROD_MAILBOX_ORIGIN,
-    ] {
-        let prod_norm = prod.trim().trim_end_matches('/');
-        if prod_norm.is_empty() {
-            continue;
-        }
-        let prod_lower = prod_norm.to_ascii_lowercase();
-        if lower == prod_lower
-            || lower
-                .strip_prefix(&prod_lower)
-                .is_some_and(|rest| rest.starts_with('/'))
-        {
-            return true;
-        }
-    }
-    false
+    url_norm::collides_with_prod_urls(
+        candidate,
+        &[
+            gen::PROD_CLOUD_API,
+            gen::PROD_REGISTRY_INDEX,
+            gen::PROD_REGISTRY_API,
+            gen::PROD_NODE_INDEX,
+            gen::PROD_MAILBOX_ORIGIN,
+        ],
+    )
 }
 
 fn same_key(left: &str, right: &str) -> bool {
@@ -271,15 +262,14 @@ fn validate_dev_url(field: &str, value: Option<&str>) -> Result<(), String> {
     let Some(trimmed) = value.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(());
     };
-    let Some(after_scheme) = trimmed.strip_prefix("https://") else {
-        tracing::warn!("runtime DEV endpoint '{field}' must use https://; rejecting DEV config");
-        return Err(format!("{field} not_https"));
+    let normalized = match url_norm::validate_https_dev_url(trimmed) {
+        Ok(norm) => norm,
+        Err(rule) => {
+            tracing::warn!("runtime DEV endpoint '{field}' failed URL validation ({rule}); rejecting DEV config");
+            return Err(format!("{field} {rule}"));
+        }
     };
-    if after_scheme.is_empty() || after_scheme.starts_with('/') {
-        tracing::warn!("runtime DEV endpoint '{field}' is missing a host; rejecting DEV config");
-        return Err(format!("{field} missing_host"));
-    }
-    if matches_prod_url(trimmed) {
+    if matches_prod_url(&normalized) {
         tracing::warn!(
             "runtime DEV endpoint '{field}' collides with a compiled-in PROD URL; rejecting DEV config"
         );
@@ -329,6 +319,13 @@ fn leak_non_empty(value: Option<&str>) -> &'static str {
         .map_or("", |s| Box::leak(s.to_owned().into_boxed_str()))
 }
 
+fn leak_normalized_url(value: Option<&str>) -> &'static str {
+    value
+        .and_then(url_norm::normalize_http_url)
+        .filter(|s| !s.is_empty())
+        .map_or("", |s| Box::leak(s.into_boxed_str()))
+}
+
 fn leak_release_keys(values: &[String]) -> &'static [&'static str] {
     let leaked: Vec<&'static str> = values
         .iter()
@@ -374,12 +371,12 @@ fn parse_dev_endpoints(raw: &str) -> ParsedDev {
         return ParsedDev::Rejected(reason);
     }
     ParsedDev::Ready(DevEndpoints {
-        cloud_api: leak_non_empty(parsed.cloud_api.as_deref()),
-        registry_index: leak_non_empty(parsed.registry_index.as_deref()),
-        registry_api: leak_non_empty(parsed.registry_api.as_deref()),
+        cloud_api: leak_normalized_url(parsed.cloud_api.as_deref()),
+        registry_index: leak_normalized_url(parsed.registry_index.as_deref()),
+        registry_api: leak_normalized_url(parsed.registry_api.as_deref()),
         registry_list_key: leak_non_empty(parsed.registry_list_key.as_deref()),
-        node_index: leak_non_empty(parsed.node_index.as_deref()),
-        mailbox_origin: leak_non_empty(parsed.mailbox_origin.as_deref()),
+        node_index: leak_normalized_url(parsed.node_index.as_deref()),
+        mailbox_origin: leak_normalized_url(parsed.mailbox_origin.as_deref()),
         node_release_keys: leak_release_keys(&parsed.node_release_keys),
     })
 }

@@ -84,6 +84,7 @@ pub(super) fn delete_tree(root: &Path, data: &str) -> Result<(), String> {
     remove_named(root, ".new-", false)?;
     remove_file_if_present(&root.join("rejected-source"))?;
     remove_file_if_present(&root.join("last-checked"))?;
+    remove_file_if_present(&root.join("last-steps.log"))?;
     remove_named(root, "stage-", true)?;
     let keep = current_target(root)?;
     remove_version_children(root, keep.as_deref())?;
@@ -212,7 +213,7 @@ fn remove_named(root: &Path, mark: &str, stage: bool) -> Result<(), String> {
 }
 
 pub(super) fn refuse_odd_files(root: &Path) -> Result<(), String> {
-    for name in ["rejected-source", "last-checked"] {
+    for name in ["rejected-source", "last-checked", "last-steps.log"] {
         refuse_directory(&root.join(name))?;
     }
     let Ok(entries) = fs::read_dir(root) else {

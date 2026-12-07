@@ -115,7 +115,7 @@ impl InstallPlan {
                 .command
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
-            if !ok_chars || !commands.insert(&l.command) {
+            if !ok_chars || !commands.insert(l.command.to_ascii_lowercase()) {
                 return Err("invalid or duplicate install command".into());
             }
         }

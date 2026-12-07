@@ -4,6 +4,7 @@ use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
 mod dev_endpoints;
+mod url_norm;
 
 pub const IDENTITY_KEY_FILE: &str = disk_format::layout::IDENTITY_KEY_FILE;
 
@@ -40,7 +41,7 @@ pub mod private_fs {
     pub(crate) use flush::{touch_marker, Flush};
     use std::fs::{self, OpenOptions};
     use std::io::{self, Read, Write};
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::path::Path;
 
     pub fn read_file_limited(
@@ -48,24 +49,36 @@ pub mod private_fs {
         limit: usize,
         require_private_mode: bool,
     ) -> io::Result<Option<Vec<u8>>> {
-        let metadata = match fs::symlink_metadata(path) {
-            Ok(metadata) => metadata,
+        let file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+        {
+            Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(libc::ELOOP | libc::EISDIR | libc::EMLINK)
+                ) =>
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "private file must be a bounded regular file",
+                ));
+            }
             Err(error) => return Err(error),
         };
-        if !metadata.is_file()
-            || (require_private_mode && metadata.permissions().mode() & 0o077 != 0)
-            || metadata.len() > limit as u64
-        {
+        let opened = file.metadata()?;
+        let euid = unsafe { libc::geteuid() };
+        let bad_private = require_private_mode
+            && (opened.uid() != euid || opened.mode() & 0o077 != 0 || opened.nlink() != 1);
+        if !opened.is_file() || bad_private || opened.len() > limit as u64 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "private file must be a bounded regular file",
             ));
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
         let mut bytes = Vec::new();
         file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
         if bytes.len() > limit {

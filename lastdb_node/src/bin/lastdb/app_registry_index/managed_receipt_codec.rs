@@ -237,10 +237,32 @@ pub(super) fn from_disk(file: ManagedAppReceiptFile) -> ManagedReceipt {
     }
 }
 
+impl ManagedReceipt {
+    #[must_use]
+    pub(crate) fn redacted(&self) -> Self {
+        let mut out = self.clone();
+        out.index = super::private_lists::redact_locator(&out.index);
+        out
+    }
+}
+
 impl serde::Serialize for ManagedReceipt {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        to_disk(self).serialize(serializer)
+        to_disk(&self.redacted()).serialize(serializer)
     }
+}
+
+pub(crate) fn same_installed_state(
+    left: &std::collections::BTreeMap<String, ManagedReceipt>,
+    right: &std::collections::BTreeMap<String, ManagedReceipt>,
+) -> Result<bool, String> {
+    let left_wire: std::collections::BTreeMap<&String, ManagedAppReceiptFile> =
+        left.iter().map(|(k, v)| (k, to_disk(v))).collect();
+    let right_wire: std::collections::BTreeMap<&String, ManagedAppReceiptFile> =
+        right.iter().map(|(k, v)| (k, to_disk(v))).collect();
+    let lv = serde_json::to_value(left_wire).map_err(|e| e.to_string())?;
+    let rv = serde_json::to_value(right_wire).map_err(|e| e.to_string())?;
+    Ok(lv == rv)
 }
 
 #[derive(Clone, Copy)]

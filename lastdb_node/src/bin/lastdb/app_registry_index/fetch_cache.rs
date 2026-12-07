@@ -202,10 +202,28 @@ async fn fetch_list(
         .map_err(str_err)?;
     lock.lock().map_err(str_err)?;
     let cached = read_cached_list(&path, trust, channel, api)?;
+    apply_download(
+        location,
+        (parent, &path),
+        (channel, api),
+        (releases, fresh),
+        download,
+        cached,
+    )
+}
+
+fn apply_download(
+    location: &IndexLocation,
+    (parent, path): (&std::path::Path, &std::path::Path),
+    (channel, api): (&str, u32),
+    (releases, fresh): (bool, bool),
+    download: Download,
+    cached: Option<(String, LoadedInterfaceList)>,
+) -> Result<LoadedInterfaceList, String> {
     match download {
         Download::Verified(boxed) => {
             let (val, mut loaded) = *boxed;
-            let mut prior_revs = Vec::new();
+            let (mut prior_revs, mut prior_rots) = (Vec::new(), Vec::new());
             if let Some((sha, mut old)) = cached {
                 if loaded.list.seq < old.list.seq {
                     return Err(format!(
@@ -227,9 +245,16 @@ async fn fetch_list(
                         &[],
                         &mut old.list.revocations,
                     )?;
+                    super::retained_revocations::merge_and_persist_rotations(
+                        parent,
+                        api,
+                        &[],
+                        &mut old.list.key_rotations,
+                    )?;
                     return Ok(old);
                 }
                 prior_revs = old.list.revocations;
+                prior_rots = old.list.key_rotations;
             }
             super::retained_revocations::merge_and_persist(
                 parent,
@@ -238,7 +263,13 @@ async fn fetch_list(
                 &prior_revs,
                 &mut loaded.list.revocations,
             )?;
-            write_cached_list(&path, parent, &val)?;
+            super::retained_revocations::merge_and_persist_rotations(
+                parent,
+                api,
+                &prior_rots,
+                &mut loaded.list.key_rotations,
+            )?;
+            write_cached_list(path, parent, &val)?;
             Ok(loaded)
         }
         Download::Rejected(err) => Err(format!("registry list verification failed: {err}")),
@@ -263,6 +294,11 @@ async fn fetch_list(
                 channel,
                 api,
                 &mut old.list.revocations,
+            )?;
+            super::retained_revocations::merge_rotations_into_cached(
+                parent,
+                api,
+                &mut old.list.key_rotations,
             )?;
             eprintln!(
                 "note: registry unreachable; using verified cached seq {}: {err}",
@@ -318,63 +354,7 @@ async fn fetch_supported_with_freshness(
         };
         newest = super::retained_revocations::newer_generated_at(newest, &loaded.list.generated_at);
         if let Some(top) = merged.as_mut() {
-            for entry in loaded.list.apps {
-                let shadowed = top.list.apps.iter().any(|e| e.app_id == entry.app_id)
-                    || top
-                        .incompatible
-                        .iter()
-                        .any(|inc| inc.in_apps && inc.app_id == entry.app_id);
-                if !shadowed {
-                    top.list.apps.push(entry);
-                }
-            }
-            for entry in loaded.list.releases {
-                let shadowed =
-                    top.list.releases.iter().any(|old| {
-                        old.app_id == entry.app_id && old.app_version == entry.app_version
-                    }) || top.incompatible.iter().any(|inc| {
-                        inc.app_id == entry.app_id
-                            && (inc.app_version.as_deref() == Some(entry.app_version.as_str())
-                                || (inc.in_apps && inc.app_version.is_none()))
-                    });
-                if !shadowed {
-                    top.list.releases.push(entry);
-                }
-            }
-            for inc in loaded.incompatible {
-                let shadowed = if inc.in_apps {
-                    top.list.apps.iter().any(|e| e.app_id == inc.app_id)
-                        || top
-                            .incompatible
-                            .iter()
-                            .any(|old| old.in_apps && old.app_id == inc.app_id)
-                } else {
-                    top.list.releases.iter().any(|old| {
-                        old.app_id == inc.app_id
-                            && inc.app_version.as_deref() == Some(old.app_version.as_str())
-                    }) || top
-                        .incompatible
-                        .iter()
-                        .any(|old| old.app_id == inc.app_id && old.app_version == inc.app_version)
-                };
-                if !shadowed {
-                    top.incompatible.push(inc);
-                }
-            }
-            for (key, meta) in loaded.list.tarballs {
-                top.list.tarballs.entry(key).or_insert(meta);
-            }
-            for rev in loaded.list.revocations {
-                if !top.list.revocations.contains(&rev) {
-                    top.list.revocations.push(rev);
-                }
-            }
-            for rot in loaded.list.key_rotations {
-                if !top.list.key_rotations.contains(&rot) {
-                    top.list.key_rotations.push(rot);
-                }
-            }
-            top.list.list_version = top.list.list_version.max(loaded.list.list_version);
+            super::retained_revocations::merge_lower_api_level(top, loaded);
         } else {
             merged = Some(loaded);
         }

@@ -19,9 +19,13 @@ pub fn revalidate(
     source: &CatalogSource,
     selected: &[Resolution],
 ) -> Result<(), String> {
+    let installed = registry::dependency_state::installed_quiet()?;
     let mut scope = Scope::new(home, source)?;
     scope.fresh = true;
     for row in selected {
+        if is_unchanged_local_checkout(row, &installed) {
+            continue;
+        }
         let suffix = format!("/{}/api/{}.json", row.entry.channel, row.entry.api_version);
         let index = row
             .raw_base
@@ -38,14 +42,29 @@ pub fn revalidate(
         }
     }
     if selected.iter().any(|row| {
-        !scope
-            .rows
-            .iter()
-            .any(|fresh| fresh.entry == row.entry && same_source(fresh, row))
+        !is_unchanged_local_checkout(row, &installed)
+            && !scope
+                .rows
+                .iter()
+                .any(|fresh| fresh.entry == row.entry && same_source(fresh, row))
     }) {
         return Err("registry release eligibility changed after approval; resolve and approve the new plan; nothing was changed".into());
     }
     Ok(())
+}
+
+fn is_unchanged_local_checkout(
+    row: &Resolution,
+    installed: &std::collections::BTreeMap<String, ManagedReceipt>,
+) -> bool {
+    row.trust == "local-checkout"
+        && installed.get(&row.entry.app_id).is_some_and(|prior| {
+            prior.trust == "local-checkout"
+                && prior.sha == row.entry.sha
+                && prior.version == row.entry.app_version
+                && prior.index == row.index
+                && prior.listing == row.entry
+        })
 }
 
 fn same_source(left: &Resolution, right: &Resolution) -> bool {
@@ -118,35 +137,11 @@ pub(super) fn append_candidates(
     for entry in list.apps.into_iter().chain(list.releases) {
         if registry::is_entry_revoked_with_rotations(&entry, &list_revocations, &list_rotations)
             || registry::is_entry_revoked_with_rotations(&entry, scope_revocations, scope_rotations)
+            || entry.outbox_format_version.is_some_and(|v| v != outbox)
         {
             continue;
         }
-        if entry
-            .outbox_format_version
-            .is_some_and(|version| version != outbox)
-        {
-            continue;
-        }
-        let versioned = entry
-            .dependencies
-            .as_ref()
-            .is_some_and(app_identity_crypto::Dependencies::is_versioned);
-        let conflicts = rows.iter().any(|old| {
-            if old.entry.app_id != entry.app_id || old.entry.app_version != entry.app_version {
-                return false;
-            }
-            let either_versioned = versioned
-                || old
-                    .entry
-                    .dependencies
-                    .as_ref()
-                    .is_some_and(app_identity_crypto::Dependencies::is_versioned);
-            either_versioned
-                && (old.entry.source != entry.source
-                    || old.entry.sha != entry.sha
-                    || old.entry.publisher_key != entry.publisher_key)
-        });
-        if conflicts {
+        if conflicts_with_existing_release(rows, &entry) {
             return Err(format!(
                 "registry disagrees on immutable release {} {}",
                 entry.app_id, entry.app_version
@@ -189,6 +184,28 @@ pub(super) fn append_candidates(
         });
     }
     Ok(())
+}
+
+fn conflicts_with_existing_release(rows: &[Resolution], entry: &registry::ListEntry) -> bool {
+    let versioned = entry
+        .dependencies
+        .as_ref()
+        .is_some_and(app_identity_crypto::Dependencies::is_versioned);
+    rows.iter().any(|old| {
+        if old.entry.app_id != entry.app_id || old.entry.app_version != entry.app_version {
+            return false;
+        }
+        let either_versioned = versioned
+            || old
+                .entry
+                .dependencies
+                .as_ref()
+                .is_some_and(app_identity_crypto::Dependencies::is_versioned);
+        either_versioned
+            && (old.entry.source != entry.source
+                || old.entry.sha != entry.sha
+                || old.entry.publisher_key != entry.publisher_key)
+    })
 }
 
 fn collect_entry_trust_links(

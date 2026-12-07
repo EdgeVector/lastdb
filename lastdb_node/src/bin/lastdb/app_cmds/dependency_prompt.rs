@@ -63,7 +63,7 @@ fn print_access(access: Option<&app_identity_crypto::Access>) -> Result<(), Stri
         let encoded = serde_json::to_string(access).map_err(|e| e.to_string())?;
         eprintln!("    access: {encoded}");
     } else {
-        eprintln!("    access: unrestricted (none declared)");
+        eprintln!("    access: missing (invalid)");
     }
     Ok(())
 }
