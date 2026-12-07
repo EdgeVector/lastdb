@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 mod advisor;
 #[path = "app_cmds/catalog_candidates.rs"]
 mod catalog_candidates;
+#[path = "app_cmds/checkout_install.rs"]
+mod checkout_install;
 #[path = "app_cmds/dependency_consent.rs"]
 mod dependency_consent;
 #[path = "app_cmds/dependency_install.rs"]
@@ -169,6 +171,10 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         AppCommand::Info(args) => {
             pin_app_env(&home, Some(&args.registry.env))?;
             advisor::info(&args)
+        }
+        AppCommand::Search(args) => {
+            pin_app_env(&home, Some(&args.registry.env))?;
+            advisor::search(&args)
         }
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
         AppCommand::Revoke(args) => revoke::run(&home, &args),

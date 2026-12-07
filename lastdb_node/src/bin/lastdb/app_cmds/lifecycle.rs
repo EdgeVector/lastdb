@@ -36,6 +36,14 @@ pub(super) struct UpgradeTarget {
     pub stamp: PathBuf,
 }
 
+fn verify_and_skip(root: &Path, home: &Path) -> Result<Option<UpgradeTarget>, String> {
+    let _set_lock = registry::dependency_state::lock()?;
+    registry::dependency_transaction::recover(home)?;
+    let _lock = host::lock(root)?;
+    host::verify_or_restore(root, home, &host::receipt(&root.join("current"))?)?;
+    Ok(None)
+}
+
 fn prepare_target(
     home: &Path,
     consent: dependency_install::Consent<'_>,
@@ -45,6 +53,9 @@ fn prepare_target(
 ) -> Result<Option<UpgradeTarget>, String> {
     let root = host::app_root(app)?;
     let cur = host::receipt(&root.join("current"))?;
+    if polling && cur.trust == "local-checkout" {
+        return verify_and_skip(&root, home);
+    }
     let env_override = parse_catalog_env(src.env.as_deref())?;
     let target_env = env_override.unwrap_or_else(Environment::from_env_or_prod);
     let migrated = if src.index.is_none() && cur.index.trim().starts_with("lastsecrets://") {
@@ -73,11 +84,7 @@ fn prepare_target(
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|d| d.as_secs() < 3600)
     {
-        let _set_lock = registry::dependency_state::lock()?;
-        registry::dependency_transaction::recover(home)?;
-        let _lock = host::lock(&root)?;
-        host::verify_or_restore(&root, home, &host::receipt(&root.join("current"))?)?;
-        return Ok(None);
+        return verify_and_skip(&root, home);
     }
     let default_public =
         lastdb_node::profile::endpoints::registry_index_url_for(target_env).trim_end_matches('/');

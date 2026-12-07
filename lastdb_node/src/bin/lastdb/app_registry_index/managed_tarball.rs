@@ -12,15 +12,36 @@ use serde::{Deserialize, Serialize};
 use super::managed_tarball_extract::{unpack_tar_stream, EntryKind, TarballManifestEntry};
 use super::{str_err, ListEntry, Resolution};
 
-const TARBALL_MANIFEST_FILE: &str = ".lastdb-tarball-manifest.json";
+pub(super) const TARBALL_MANIFEST_FILE: &str = ".lastdb-tarball-manifest.json";
 const MAX_TAR_STREAM_BYTES: usize =
     exemem_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES + 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct TarballManifest {
-    sha: String,
-    tarball_sha256: String,
+pub(super) struct TarballManifest {
+    pub(super) sha: String,
+    pub(super) tarball_sha256: String,
+    pub(super) entries: Vec<TarballManifestEntry>,
+}
+
+pub(super) fn write_manifest(
+    stage: &Path,
+    sha: &str,
+    tarball_sha256: &str,
     entries: Vec<TarballManifestEntry>,
+) -> Result<(), String> {
+    let manifest = TarballManifest {
+        sha: sha.to_owned(),
+        tarball_sha256: tarball_sha256.to_owned(),
+        entries,
+    };
+    let encoded = serde_json::to_vec(&manifest).map_err(str_err)?;
+    fs::write(stage.join(TARBALL_MANIFEST_FILE), encoded).map_err(str_err)
+}
+
+pub(super) fn read_tarball_sha256(version_dir: &Path) -> Option<String> {
+    let raw = fs::read(version_dir.join(TARBALL_MANIFEST_FILE)).ok()?;
+    let manifest: TarballManifest = serde_json::from_slice(&raw).ok()?;
+    Some(manifest.tarball_sha256)
 }
 
 struct TempArchive(PathBuf);
@@ -75,13 +96,7 @@ fn fetch_and_unpack(checkout: &Path, resolution: &Resolution) -> Result<bool, St
     let parent = checkout
         .parent()
         .ok_or("tarball staging parent is missing")?;
-    let manifest = TarballManifest {
-        sha: entry.sha.clone(),
-        tarball_sha256: actual_sha256,
-        entries,
-    };
-    let encoded = serde_json::to_vec(&manifest).map_err(str_err)?;
-    fs::write(parent.join(TARBALL_MANIFEST_FILE), encoded).map_err(str_err)?;
+    write_manifest(parent, &entry.sha, &actual_sha256, entries)?;
     Ok(true)
 }
 

@@ -7,8 +7,10 @@ mod plan;
 mod recommend;
 mod registry;
 mod review;
+mod search;
 
 pub(crate) use info::info;
 pub(crate) use links::print_publish_notes;
 pub(crate) use new_app::create as new_app;
 pub(crate) use review::{plan, rank, recommend, review};
+pub(crate) use search::search;

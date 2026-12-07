@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use super::str_err;
 
-const MAX_TAR_MEMBERS: usize = 4096;
-const MAX_TAR_UNCOMPRESSED_BYTES: usize =
+pub(super) const MAX_TAR_MEMBERS: usize = 4096;
+pub(super) const MAX_TAR_UNCOMPRESSED_BYTES: usize =
     exemem_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES;
 const TAR_BLOCK: usize = 512;
 
@@ -307,7 +307,7 @@ fn normalize_tar_path(raw: &str, is_dir: bool) -> Result<Option<String>, String>
     Ok(Some(parts.join("/")))
 }
 
-fn validate_symlink_target(rel_path: &str, target: &str) -> Result<(), String> {
+pub(super) fn validate_symlink_target(rel_path: &str, target: &str) -> Result<(), String> {
     if target.is_empty() || target.contains('\0') || target.starts_with('/') {
         return Err(format!(
             "tarball symlink '{rel_path}' has an invalid target"
