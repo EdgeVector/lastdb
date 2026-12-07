@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use crate::app_registry_index::{self as registry, managed as host};
 
-pub(super) enum UpgradeOutcome {
+pub(crate) enum UpgradeOutcome {
     Current {
         app: String,
         changed: bool,
