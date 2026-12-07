@@ -2,10 +2,12 @@
 
 use app_identity_crypto::SigningKey;
 use encrypted_mailbox::{
-    accept_invite_join, accept_invite_request, invite_response_address, AcceptedInviteJoin,
-    AcceptedInviteRequest, EntryHash, InviteJoin, InviteJoinRead, InviteRequestRead, InviteToken,
-    Millis, ObjectHeader, ObjectKind, ReadKey, Signed, OBJECT_VERSION,
+    accept_invite_join, accept_invite_request, invite_request_address, invite_response_address,
+    AcceptedInviteJoin, AcceptedInviteRequest, EntryHash, InviteJoin, InviteJoinRead,
+    InviteRequestRead, InviteToken, Millis, ObjectHeader, ObjectKind, ReadKey, Signed,
+    OBJECT_VERSION,
 };
+use zeroize::Zeroizing;
 
 use super::super::{contract_err, ensure_enabled, MailboxError};
 use super::token::{encryption_secret, node_key};
@@ -34,9 +36,10 @@ pub fn open_request(
     now_ms: u64,
 ) -> Result<AcceptedInviteRequest, MailboxError> {
     ensure_enabled()?;
-    let (header, plain) = opened(object, &encryption_secret(owner))?;
+    let secret = encryption_secret(owner);
+    let (header, plain) = opened(object, &secret)?;
     let read = InviteRequestRead {
-        address: header.address,
+        address: invite_request_address(token.body.invite_secret.as_bytes()),
         owner: token.body.node_key,
         secret: token.body.invite_secret.clone(),
         token_issued_at_ms: token.body.issued_at_ms.get(),
@@ -73,9 +76,11 @@ pub fn seal_join(
         read_key: ReadKey::from_bytes(*material.read_key).map_err(contract_err)?,
     };
     let signed = Signed::sign_for_header(&header, body, owner).map_err(contract_err)?;
-    let plain = signed
-        .canonical_bytes_for_header(&header)
-        .map_err(contract_err)?;
+    let plain = Zeroizing::new(
+        signed
+            .canonical_bytes_for_header(&header)
+            .map_err(contract_err)?,
+    );
     super::super::seal_mailbox(&header, &plain, material.joiner_encryption.as_bytes())
 }
 
@@ -87,9 +92,10 @@ pub fn open_join(
     now_ms: u64,
 ) -> Result<AcceptedInviteJoin, MailboxError> {
     ensure_enabled()?;
-    let (header, plain) = opened(object, &encryption_secret(joiner))?;
+    let secret = encryption_secret(joiner);
+    let (header, plain) = opened(object, &secret)?;
     let read = InviteJoinRead {
-        address: header.address,
+        address: invite_response_address(token.body.invite_secret.as_bytes()),
         owner: token.body.node_key,
         joiner: node_key(joiner),
         database_id: token.body.database_id,
@@ -102,7 +108,10 @@ pub fn open_join(
     accept_invite_join(&header, &plain, &read).map_err(contract_err)
 }
 
-fn opened(object: &[u8], secret: &[u8; 32]) -> Result<(ObjectHeader, Vec<u8>), MailboxError> {
+fn opened(
+    object: &[u8],
+    secret: &[u8; 32],
+) -> Result<(ObjectHeader, Zeroizing<Vec<u8>>), MailboxError> {
     let sealed = encrypted_mailbox::split_object(object).map_err(contract_err)?;
     let plain = super::super::open_mailbox(object, secret)?;
     Ok((sealed.header, plain))

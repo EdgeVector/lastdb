@@ -71,8 +71,8 @@ macro_rules! redacted_key {
 
             /// Lowercase hex, 64 characters.
             #[must_use]
-            pub fn to_hex(&self) -> String {
-                app_identity_crypto::hex_lower(&self.0)
+            pub fn to_hex(&self) -> Zeroizing<String> {
+                Zeroizing::new(app_identity_crypto::hex_lower(&self.0))
             }
 
             /// Parse lowercase hex. All zeros are rejected.
@@ -94,10 +94,8 @@ macro_rules! redacted_key {
 
         impl Serialize for $name {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut hex = self.to_hex();
-                let encoded = serializer.serialize_str(&hex);
-                hex.zeroize();
-                encoded
+                let hex = self.to_hex();
+                serializer.serialize_str(&hex)
             }
         }
 

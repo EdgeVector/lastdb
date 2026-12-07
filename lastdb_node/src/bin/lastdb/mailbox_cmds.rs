@@ -2,26 +2,35 @@
 //!
 //! The consent-code share commands are a different path and are not called here.
 
+use std::borrow::Cow;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use app_identity_crypto::SigningKey;
 use clap::Subcommand;
-use encrypted_mailbox::{InviteToken, ObjectKind, Role, Signed};
-use lastdb_node::mailbox::invite::{self, IssueInvite, IssuedInvite};
-use lastdb_node::mailbox::{self, fetch_public, MailboxError};
+use encrypted_mailbox::{AcceptedInviteJoin, InviteToken, Role, Signed};
+use lastdb_node::cloud::VerifiedHomeCredentials;
+use lastdb_node::jobs::mailbox_invite::{self, OwnerAnswerContext};
+use lastdb_node::mailbox::invite::{self, IssueInvite, IssuedInvite, OpenInvite};
+use lastdb_node::mailbox::{self, MailboxClient, MailboxError};
 use lastdb_node::offline_home::Directory;
 use lastdb_node::profile::endpoints::Environment;
+use serde_json::{json, Value};
 use zeroize::Zeroizing;
+
+use crate::PostOutcome;
+
+const MIN_GRANT_PERIOD_MS: u64 = 1_000;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum MailboxCommand {
-    /// Create or redeem a mailbox invite.
+    /// Create, redeem, or poll a mailbox invite.
     #[command(subcommand)]
     Invite(InviteCommand),
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand)]
 pub(crate) enum InviteCommand {
     /// Print one redeem command. The token is its argument.
     Create {
@@ -35,14 +44,43 @@ pub(crate) enum InviteCommand {
         #[arg(long)]
         name: String,
     },
-    /// Install check, then spend the one-time token.
+    /// Install check, spend the one-time token, and attach the joined database.
     Redeem {
         /// Token argument from the owner's command.
         token: String,
-        /// Joiner name shown to the owner.
+        /// Joiner name shown to the owner (defaults to the local user or host name).
         #[arg(long)]
-        name: String,
+        name: Option<String>,
     },
+    /// Poll open owner invites using the running daemon socket.
+    Poll {
+        /// Check open invites once and exit instead of polling every 60 seconds.
+        #[arg(long)]
+        once: bool,
+    },
+}
+
+impl fmt::Debug for InviteCommand {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Create {
+                database,
+                role,
+                name,
+            } => formatter
+                .debug_struct("Create")
+                .field("database", database)
+                .field("role", role)
+                .field("name", name)
+                .finish(),
+            Self::Redeem { name, .. } => formatter
+                .debug_struct("Redeem")
+                .field("token", &"[REDACTED]")
+                .field("name", name)
+                .finish(),
+            Self::Poll { once } => formatter.debug_struct("Poll").field("once", once).finish(),
+        }
+    }
 }
 
 pub(crate) fn run(data_dir: Option<PathBuf>, command: MailboxCommand) -> Result<(), String> {
@@ -50,80 +88,175 @@ pub(crate) fn run(data_dir: Option<PathBuf>, command: MailboxCommand) -> Result<
         return Err(MailboxError::Disabled.to_string());
     }
     let MailboxCommand::Invite(invite) = command;
-    let home = lastdb_node::host::resolve_home(data_dir)?;
+    let (resolved_home, socket) = crate::resolve_client_home_and_socket(data_dir.clone())?;
     // The offline home opener refuses a symlink component and reports that as a
     // disk failure. Connect and share contact resolve the path first.
-    let home = std::fs::canonicalize(&home)
+    let home = std::fs::canonicalize(&resolved_home)
         .map_err(|_| "mailbox home must be an existing directory".to_owned())?;
+    let socket = if data_dir.is_some() {
+        lastdb_node::lastdb_uds::socket_path(&home)
+    } else {
+        socket
+    };
     match invite {
         InviteCommand::Create {
             database,
             role,
             name,
-        } => create(&home, &database, &role, &name),
-        InviteCommand::Redeem { token, name } => redeem(&home, &token, &name),
+        } => create(&home, &socket, &database, &role, &name),
+        InviteCommand::Redeem { token, name } => {
+            let token = Zeroizing::new(token);
+            redeem(&home, &socket, &token, name.as_deref())
+        }
+        InviteCommand::Poll { once } => poll_owner(&home, &socket, once),
     }
 }
 
-fn create(home: &Path, database: &str, role: &str, name: &str) -> Result<(), String> {
+fn create(
+    home: &Path,
+    socket: &Path,
+    database: &str,
+    role: &str,
+    name: &str,
+) -> Result<(), String> {
     let role = Role::parse(role).ok_or_else(|| "role must be read, submit, or write".to_owned())?;
-    let key = signing_key(home)?;
+    let seed = identity_seed(home)?;
+    mailbox_invite::require_owned_database(home, &seed, database)?;
+    let creds = mailbox_invite::owner_credentials_checked(home)?;
+    let issued_at_ms = now_ms()?;
+    let key = SigningKey::from_bytes(&seed);
     let issued = invite::issue(
         &key,
         &IssueInvite {
+            env: creds.env,
             display_name: name.to_owned(),
             database_id: database.to_owned(),
             role,
-            now_ms: now_ms()?,
+            now_ms: issued_at_ms,
         },
     )
     .map_err(|error| error.to_string())?;
+    register_voucher(&creds, &issued, issued_at_ms)?;
     invite::save_owner(home, &issued).map_err(|error| error.to_string())?;
-    register_voucher(home, &issued)?;
     println!("{}", issued.command);
     eprintln!(
         "invite ends at {}; request address {}",
         issued.ends_at_ms, issued.request
     );
+    warn_daemon_poll(socket);
     Ok(())
 }
 
-fn register_voucher(home: &Path, issued: &IssuedInvite) -> Result<(), String> {
-    let creds = lastdb_node::cloud::load_verified_cloud_credentials(home)?
-        .ok_or_else(|| "a paid cloud account is required to register an invite".to_owned())?;
-    let env = Environment::for_upgrade()?;
-    if creds.env != env {
-        let _ = invite::finish_owner(home, &issued.request);
-        return Err("saved cloud environment does not match this build".into());
-    }
+fn register_voucher(
+    creds: &VerifiedHomeCredentials,
+    issued: &IssuedInvite,
+    now: u64,
+) -> Result<(), String> {
     let request = exemem_cloud_api::mailbox::MailboxVoucherRequest {
         voucher_hash: issued.voucher_hash_hex.clone(),
         address: issued.request.hex(),
         ends_at_ms: issued.ends_at_ms,
     };
-    let now = now_ms()?;
-    let registered = crate::block_on("mailbox voucher", async {
-        let client = mailbox::MailboxClient::connect(env, creds.api_key.as_str())
+    crate::block_on("mailbox voucher", async {
+        let client = MailboxClient::connect(creds.env, creds.api_key.as_str())
             .map_err(|error| error.to_string())?;
         client
             .register_voucher(&request, now)
             .await
+            .map(|_| ())
             .map_err(|error| error.to_string())
-    });
-    if let Err(error) = registered {
-        let _ = invite::finish_owner(home, &issued.request);
-        return Err(error);
+    })
+}
+
+fn warn_daemon_poll(socket: &Path) {
+    if crate::probe_health(socket).is_err() {
+        eprintln!(
+            "warning: lastdbd is not reachable at {}; start it with LASTDB_MAILBOX=1 (or run 'LASTDB_MAILBOX=1 lastdb mailbox invite poll') so this invite can be answered",
+            socket.display()
+        );
+    } else {
+        eprintln!(
+            "note: lastdbd answers open invites when started with LASTDB_MAILBOX=1 (otherwise run 'LASTDB_MAILBOX=1 lastdb mailbox invite poll')"
+        );
     }
+}
+
+fn redeem(home: &Path, socket: &Path, token_word: &str, name: Option<&str>) -> Result<(), String> {
+    let env = mailbox_invite::joiner_environment(home)?;
+    let token = invite::parse_token(token_word).map_err(|error| error.to_string())?;
+    let seed = identity_seed(home)?;
+    let key = SigningKey::from_bytes(&seed);
+    let joiner_name = name.map_or_else(|| Cow::Owned(invite::default_joiner_name()), Cow::Borrowed);
+    // The release list fetch builds its own runtime. It must run before redeem's.
+    crate::upgrade::require_verified_release(home, env)?;
+    if let Some(opened) = load_saved_join(home, &key, &token)? {
+        attach_joined(home, socket, &seed, env, &opened)?;
+        print_joined(&token, &opened);
+        return Ok(());
+    }
+    let object = stored_request(home, &key, &token, &joiner_name)?;
+    let opened = crate::block_on("mailbox invite", async {
+        invite::spend_request(home, env, &token, &object, now_ms()?)
+            .await
+            .map_err(|error| error.to_string())?;
+        let (resp_bytes, opened) = invite::poll_join_response(env, &key, &token, || {
+            now_ms().map_err(|_| MailboxError::Configuration("clock"))
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        invite::save_response(home, &response_address(&token), &resp_bytes)
+            .map_err(|error| error.to_string())?;
+        Ok(opened)
+    })?;
+    attach_joined(home, socket, &seed, env, &opened)?;
+    print_joined(&token, &opened);
     Ok(())
 }
 
-fn redeem(home: &Path, token_word: &str, name: &str) -> Result<(), String> {
-    let token = invite::parse_token(token_word).map_err(|error| error.to_string())?;
-    let key = signing_key(home)?;
-    // The release list fetch builds its own runtime. It must run before redeem's.
-    crate::upgrade::require_verified_release(home)?;
-    let object = stored_request(home, &key, &token, name)?;
-    crate::block_on("mailbox invite", finish_redeem(home, &key, &token, &object))
+fn load_saved_join(
+    home: &Path,
+    key: &SigningKey,
+    token: &Signed<InviteToken>,
+) -> Result<Option<AcceptedInviteJoin>, String> {
+    let Some(saved) =
+        invite::load_response(home, &response_address(token)).map_err(|err| err.to_string())?
+    else {
+        return Ok(None);
+    };
+    let now = now_ms()?;
+    Ok(invite::open_join(&saved, key, token, now).ok())
+}
+
+fn attach_joined(
+    home: &Path,
+    socket: &Path,
+    seed: &[u8; 32],
+    env: Environment,
+    opened: &AcceptedInviteJoin,
+) -> Result<(), String> {
+    let link = mailbox_invite::encode_join_share_link(env, opened)?;
+    let body = json!({ "link": link.as_str() });
+    match crate::post_json_outcome(
+        socket,
+        "/api/databases/accept",
+        &body,
+        lastdb_node::lastdb_uds::admin_handler_timeout(),
+        "database registration",
+    ) {
+        PostOutcome::Ok(_) => Ok(()),
+        PostOutcome::Unavailable(_) => mailbox_invite::register_joined_offline(home, seed, &link),
+        PostOutcome::Status { message, .. } | PostOutcome::Failed(message) => Err(message),
+    }
+}
+
+fn print_joined(token: &Signed<InviteToken>, opened: &AcceptedInviteJoin) {
+    println!(
+        "joined {} as {} until {}; owner {}",
+        token.body.database_id.to_hex(),
+        token.body.role.wire(),
+        opened.body.grant_until_ms.get(),
+        opened.owner
+    );
 }
 
 fn stored_request(
@@ -144,81 +277,70 @@ fn stored_request(
     Ok(object)
 }
 
-async fn finish_redeem(
-    home: &Path,
-    key: &SigningKey,
-    token: &Signed<InviteToken>,
-    object: &[u8],
-) -> Result<(), String> {
-    spend(home, token, object).await?;
-    let joined = poll_response(key, token).await?;
-    invite::save_response(home, &response_address(token), &joined.object)
-        .map_err(|error| error.to_string())?;
-    println!(
-        "joined {} as {} until {}; owner {}",
-        token.body.database_id.to_hex(),
-        token.body.role.wire(),
-        joined.until_ms,
-        joined.owner
-    );
-    Ok(())
+fn poll_owner(home: &Path, socket: &Path, once: bool) -> Result<(), String> {
+    crate::require_reachable(socket)?;
+    let creds = mailbox_invite::owner_credentials_checked(home)?;
+    let seed = identity_seed(home)?;
+    let key = SigningKey::from_bytes(&seed);
+    crate::block_on("mailbox poll", async {
+        let client = MailboxClient::connect(creds.env, creds.api_key.as_str())
+            .map_err(|error| error.to_string())?;
+        loop {
+            let open = invite::list_open(home).map_err(|err| err.to_string())?;
+            for item in &open {
+                let now = now_ms()?;
+                let ctx = OwnerAnswerContext {
+                    home,
+                    client: &client,
+                    seed: &seed,
+                    key: &key,
+                    now_ms: now,
+                };
+                let _ = mailbox_invite::answer_open_invite(&ctx, item, |joiner| async move {
+                    sign_grant_via_socket(socket, item, joiner, now).map(Some)
+                })
+                .await;
+            }
+            if once
+                || invite::list_open(home)
+                    .map_err(|err| err.to_string())?
+                    .is_empty()
+            {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_secs(invite::OWNER_POLL_SECS)).await;
+        }
+    })
 }
 
-async fn spend(home: &Path, token: &Signed<InviteToken>, object: &[u8]) -> Result<(), String> {
-    let env = Environment::for_upgrade()?;
-    let address = request_address(token);
-    match mailbox::invite_upload(env, &token.body.voucher.to_hex(), object).await {
-        Ok(_) => Ok(()),
-        Err(MailboxError::WriteOnce | MailboxError::Status(403)) => {
-            let stored = invite::load_request(home, &address)
-                .map_err(|error| error.to_string())?
-                .ok_or_else(|| "the sealed request was not stored".to_owned())?;
-            let remote = fetch_public(env, ObjectKind::Mailbox, &address)
-                .await
-                .map_err(|error| error.to_string())?
-                .ok_or_else(|| MailboxError::WriteOnce.to_string())?;
-            invite::retry_decision(&stored, &remote).map_err(|error| error.to_string())?;
-            Ok(())
-        }
-        Err(error) => Err(error.to_string()),
+fn sign_grant_via_socket(
+    socket: &Path,
+    item: &OpenInvite,
+    joiner: encrypted_mailbox::NodeKey,
+    now: u64,
+) -> Result<(String, u64), MailboxError> {
+    let ends = item.token.body.ends_at_ms.get();
+    if ends.saturating_sub(now) < MIN_GRANT_PERIOD_MS {
+        return Err(MailboxError::Expired);
     }
-}
-
-struct Joined {
-    object: Vec<u8>,
-    until_ms: u64,
-    owner: encrypted_mailbox::NodeKey,
-}
-
-async fn poll_response(key: &SigningKey, token: &Signed<InviteToken>) -> Result<Joined, String> {
-    let mut step = 0u32;
-    loop {
-        if now_ms()? >= token.body.ends_at_ms.get() {
-            return Err(MailboxError::Expired.to_string());
-        }
-        tokio::time::sleep(Duration::from_secs(invite::joiner_wait_secs(step))).await;
-        step = step.saturating_add(1);
-        let now = now_ms()?;
-        if now >= token.body.ends_at_ms.get() {
-            return Err(MailboxError::Expired.to_string());
-        }
-        if let Some(object) = fetch_response(token).await? {
-            let opened =
-                invite::open_join(&object, key, token, now).map_err(|error| error.to_string())?;
-            return Ok(Joined {
-                object,
-                until_ms: opened.body.grant_until_ms.get(),
-                owner: opened.owner,
-            });
-        }
-    }
-}
-
-async fn fetch_response(token: &Signed<InviteToken>) -> Result<Option<Vec<u8>>, String> {
-    let env = Environment::for_upgrade()?;
-    fetch_public(env, ObjectKind::Mailbox, &response_address(token))
-        .await
-        .map_err(|error| error.to_string())
+    let body = json!({
+        "action": "grant",
+        "database": item.token.body.database_id.to_hex(),
+        "grantee": joiner.to_hex(),
+        "role": item.token.body.role.wire(),
+        "until_ms": ends,
+    });
+    let raw = crate::post_json_admin(socket, "/v1/x/databases", &body)
+        .map_err(|_| MailboxError::Contract("invite.grant"))?;
+    let reply: Value = crate::parse_json_or_error(&raw, "invite grant")
+        .map_err(|_| MailboxError::Contract("invite.grant"))?;
+    let entry_hash = reply["entry_hash"]
+        .as_str()
+        .ok_or(MailboxError::Contract("invite.grant"))?;
+    let until_ms = reply["until_ms"]
+        .as_u64()
+        .ok_or(MailboxError::Contract("invite.grant"))?;
+    Ok((entry_hash.to_owned(), until_ms))
 }
 
 fn request_address(token: &Signed<InviteToken>) -> encrypted_mailbox::ObjectAddress {
@@ -227,11 +349,6 @@ fn request_address(token: &Signed<InviteToken>) -> encrypted_mailbox::ObjectAddr
 
 fn response_address(token: &Signed<InviteToken>) -> encrypted_mailbox::ObjectAddress {
     encrypted_mailbox::invite_response_address(token.body.invite_secret.as_bytes())
-}
-
-fn signing_key(home: &Path) -> Result<SigningKey, String> {
-    let seed = identity_seed(home)?;
-    Ok(SigningKey::from_bytes(&seed))
 }
 
 fn identity_seed(home: &Path) -> Result<Zeroizing<[u8; 32]>, String> {

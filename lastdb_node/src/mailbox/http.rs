@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use exemem_cloud_api::auth::{CloudApiError, PAID_ACCOUNT_REQUIRED_CODE};
 use exemem_cloud_api::mailbox::{
-    MailboxUploadKind, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE, SIZE_EXCEEDED_FIELD,
+    MailboxUploadKind, CROSS_ACCOUNT_CODE, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE,
+    SIZE_EXCEEDED_FIELD,
 };
 use reqwest::header::{CONTENT_LENGTH, IF_NONE_MATCH};
 use reqwest::{Client, Response, Url};
@@ -18,13 +19,16 @@ use super::MailboxError;
 const JSON_LIMIT: u64 = 16 * 1024;
 const JSON_TIMEOUT: Duration = Duration::from_secs(30);
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(120);
+const PUT_TRIES: u32 = 4;
+const PUT_RETRY_BASE_MS: u64 = 500;
 
 pub(super) fn https_url(raw: &str, err: MailboxError) -> Result<Url, MailboxError> {
     let url = Url::parse(raw).map_err(|_| err)?;
     let secure = url.scheme() == "https"
         && url.host_str().is_some()
         && url.username().is_empty()
-        && url.password().is_none();
+        && url.password().is_none()
+        && url.fragment().is_none();
     if secure {
         Ok(url)
     } else {
@@ -63,6 +67,28 @@ pub(super) async fn put_object(
 ) -> Result<(), MailboxError> {
     let checksum =
         relay_protocol::checksum_sha256_header(sha256).ok_or(MailboxError::Contract("sha256"))?;
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        match put_object_once(http, &url, kind, &checksum, object).await {
+            Ok(()) => return Ok(()),
+            Err(err) if err.is_transient() && attempt < PUT_TRIES => {
+                let shift = attempt.saturating_sub(1).min(4);
+                let delay = Duration::from_millis(PUT_RETRY_BASE_MS.saturating_mul(1u64 << shift));
+                tokio::time::sleep(delay).await;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+async fn put_object_once(
+    http: &Client,
+    url: &Url,
+    kind: MailboxUploadKind,
+    checksum: &str,
+    object: &[u8],
+) -> Result<(), MailboxError> {
     let mut req = http
         .put(url.clone())
         .timeout(TRANSFER_TIMEOUT)
@@ -72,16 +98,16 @@ pub(super) async fn put_object(
     if kind == MailboxUploadKind::Mailbox {
         req = req.header(IF_NONE_MATCH, "*");
     }
-    let (status, body) = exchange(
+    let (status, _) = exchange(
         req.send().await.map_err(|_| MailboxError::Transport)?,
-        &url,
+        url,
         JSON_LIMIT,
     )
     .await?;
     if matches!(status, 200 | 201 | 204) {
         Ok(())
     } else {
-        Err(classify(Some(kind), status, &body))
+        Err(classify_storage(kind, true, status))
     }
 }
 
@@ -111,27 +137,52 @@ pub(super) async fn get_object(
     if status == 200 {
         Ok(Some(body))
     } else {
-        Err(classify(Some(kind), status, &body))
+        Err(classify_storage(kind, false, status))
     }
 }
 
-pub(super) fn classify(kind: Option<MailboxUploadKind>, status: u16, body: &[u8]) -> MailboxError {
-    let parsed = serde_json::from_slice::<CloudApiError>(body).unwrap_or_default();
-    let code = parsed.code.as_deref().or(parsed.error.as_deref());
-    let field = parsed.field.as_deref();
-    if status == 409 && kind == Some(MailboxUploadKind::Mailbox) {
+pub(super) fn classify_api(
+    kind: Option<MailboxUploadKind>,
+    status: u16,
+    body: &[u8],
+) -> MailboxError {
+    let parsed = serde_json::from_slice::<CloudApiError>(body).ok();
+    let code = parsed
+        .as_ref()
+        .and_then(|err| err.code.as_deref().or(err.error.as_deref()));
+    let field = parsed.as_ref().and_then(|err| err.field.as_deref());
+    if matches!(status, 409 | 412) && kind == Some(MailboxUploadKind::Mailbox) {
         return MailboxError::WriteOnce;
     }
     if status == 403 && code == Some(PAID_ACCOUNT_REQUIRED_CODE) {
         return MailboxError::PaymentRequired;
     }
-    if status == 403 && kind == Some(MailboxUploadKind::DeliverObject) {
+    if status == 403
+        && kind == Some(MailboxUploadKind::DeliverObject)
+        && (matches!(
+            code,
+            Some(CROSS_ACCOUNT_CODE | "owner_mismatch" | "not_owner")
+        ) || field == Some("address"))
+    {
         return MailboxError::CrossAccount;
     }
     if status == 413 || field == Some(SIZE_EXCEEDED_FIELD) {
         return MailboxError::SizeExceeded;
     }
     if status == 429 || code == Some(RATE_LIMITED_CODE) || field == Some(QUOTA_BYTES_FIELD) {
+        return MailboxError::RateLimited;
+    }
+    MailboxError::Status(status)
+}
+
+fn classify_storage(kind: MailboxUploadKind, is_put: bool, status: u16) -> MailboxError {
+    if is_put && kind == MailboxUploadKind::Mailbox && matches!(status, 409 | 412) {
+        return MailboxError::WriteOnce;
+    }
+    if status == 413 {
+        return MailboxError::SizeExceeded;
+    }
+    if status == 429 {
         return MailboxError::RateLimited;
     }
     MailboxError::Status(status)

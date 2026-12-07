@@ -3,13 +3,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use encrypted_mailbox::{InviteToken, ObjectAddress, Signed};
+use encrypted_mailbox::{invite_request_address, InviteToken, ObjectAddress, Signed};
+use zeroize::Zeroizing;
+
+use crate::profile::private_fs;
 
 use super::super::MailboxError;
+use super::pending_upload::owner_upload_path;
 use super::token::IssuedInvite;
 
-const OWNER_DIR: &str = "mailbox-invites";
-const REQUEST_DIR: &str = "mailbox-requests";
+pub(super) const OWNER_DIR: &str = "mailbox-invites";
+pub(super) const REQUEST_DIR: &str = "mailbox-requests";
 const RESPONSE_DIR: &str = "mailbox-joins";
 const LIMIT: usize = 64 * 1024;
 
@@ -23,9 +27,9 @@ pub struct OpenInvite {
     pub grant: Option<(String, u64)>,
 }
 
-/// Store the owner's token before the redeem command is printed.
+/// Store the owner's token after its voucher is registered.
 pub fn save_owner(home: &Path, issued: &IssuedInvite) -> Result<(), MailboxError> {
-    write_file(&owner_path(home, &issued.request), &issued.token)
+    write_store_file(&owner_path(home, &issued.request), &issued.token)
 }
 
 /// Store the sealed request before the voucher is spent.
@@ -34,12 +38,12 @@ pub fn save_request(
     address: &ObjectAddress,
     bytes: &[u8],
 ) -> Result<(), MailboxError> {
-    write_file(&request_path(home, address), bytes)
+    write_store_file(&request_path(home, address), bytes)
 }
 
 /// The sealed request this node persisted, if it has one.
 pub fn load_request(home: &Path, address: &ObjectAddress) -> Result<Option<Vec<u8>>, MailboxError> {
-    read_file(&request_path(home, address))
+    read_store_file(&request_path(home, address))
 }
 
 /// Store the sealed response after the joiner accepts it.
@@ -48,7 +52,32 @@ pub fn save_response(
     address: &ObjectAddress,
     bytes: &[u8],
 ) -> Result<(), MailboxError> {
-    write_file(&response_path(home, address), bytes)
+    write_store_file(&response_path(home, address), bytes)
+}
+
+/// The sealed response this joiner already accepted, if it has one.
+pub fn load_response(
+    home: &Path,
+    address: &ObjectAddress,
+) -> Result<Option<Vec<u8>>, MailboxError> {
+    read_store_file(&response_path(home, address))
+}
+
+/// Persist the owner's sealed join before uploading so a retry matches remote bytes.
+pub fn save_owner_join(
+    home: &Path,
+    address: &ObjectAddress,
+    bytes: &[u8],
+) -> Result<(), MailboxError> {
+    write_store_file(&owner_join_path(home, address), bytes)
+}
+
+/// Load the owner's persisted sealed join for `address`, if one was staged.
+pub fn load_owner_join(
+    home: &Path,
+    address: &ObjectAddress,
+) -> Result<Option<Vec<u8>>, MailboxError> {
+    read_store_file(&owner_join_path(home, address))
 }
 
 /// Remember a grant so a later poll does not sign a second one.
@@ -59,7 +88,7 @@ pub fn save_grant(
     until_ms: u64,
 ) -> Result<(), MailboxError> {
     let text = format!("{entry_hash}\n{until_ms}\n");
-    write_file(&grant_path(home, address), text.as_bytes())
+    write_store_file(&grant_path(home, address), text.as_bytes())
 }
 
 /// The grant recorded for `address`, if the owner already signed one.
@@ -67,7 +96,7 @@ pub fn load_grant(
     home: &Path,
     address: &ObjectAddress,
 ) -> Result<Option<(String, u64)>, MailboxError> {
-    let Some(bytes) = read_file(&grant_path(home, address))? else {
+    let Some(bytes) = read_store_file(&grant_path(home, address))? else {
         return Ok(None);
     };
     parse_grant(&bytes)
@@ -81,6 +110,7 @@ pub fn list_open(home: &Path) -> Result<Vec<OpenInvite>, MailboxError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(_) => return Err(MailboxError::Configuration("invite.store")),
     };
+    ensure_private_dir(&dir)?;
     let mut open = Vec::new();
     for entry in entries {
         let Ok(entry) = entry else {
@@ -94,14 +124,12 @@ pub fn list_open(home: &Path) -> Result<Vec<OpenInvite>, MailboxError> {
     Ok(open)
 }
 
-/// Stop watching `address` and remove the token file.
+/// Stop watching `address` and remove its staged files and token file.
 pub fn finish_owner(home: &Path, address: &ObjectAddress) -> Result<(), MailboxError> {
-    let _ = fs::remove_file(grant_path(home, address));
-    match fs::remove_file(owner_path(home, address)) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(MailboxError::Configuration("invite.store")),
-    }
+    let _ = remove_store_file(&grant_path(home, address));
+    let _ = remove_store_file(&owner_join_path(home, address));
+    let _ = remove_store_file(&owner_upload_path(home, address));
+    remove_store_file(&owner_path(home, address))
 }
 
 fn read_open(home: &Path, path: &Path) -> Result<Option<OpenInvite>, MailboxError> {
@@ -114,14 +142,16 @@ fn read_open(home: &Path, path: &Path) -> Result<Option<OpenInvite>, MailboxErro
     let Ok(address) = ObjectAddress::parse(name) else {
         return Ok(None);
     };
-    let Some(bytes) = read_file(path)? else {
+    let Some(bytes) = read_store_file(path)?.map(Zeroizing::new) else {
         return Ok(None);
     };
     let Ok(token) = serde_json::from_slice::<Signed<InviteToken>>(&bytes) else {
         let _ = finish_owner(home, &address);
         return Ok(None);
     };
-    if token.verify().is_err() {
+    if token.verify().is_err()
+        || invite_request_address(token.body.invite_secret.as_bytes()) != address
+    {
         let _ = finish_owner(home, &address);
         return Ok(None);
     }
@@ -146,17 +176,63 @@ fn parse_grant(bytes: &[u8]) -> Result<Option<(String, u64)>, MailboxError> {
     Ok(Some((hash.to_owned(), until)))
 }
 
-fn write_file(path: &Path, bytes: &[u8]) -> Result<(), MailboxError> {
+fn ensure_private_dir(dir: &Path) -> Result<(), MailboxError> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(MailboxError::Configuration("invite.store"));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                if meta.permissions().mode() & 0o077 != 0 {
+                    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+                        .map_err(|_| MailboxError::Configuration("invite.store"))?;
+                }
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => create_private_dir(dir),
+        Err(_) => Err(MailboxError::Configuration("invite.store")),
+    }
+}
+
+fn create_private_dir(dir: &Path) -> Result<(), MailboxError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        match builder.create(dir) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => ensure_private_dir(dir),
+            Err(_) => Err(MailboxError::Configuration("invite.store")),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(dir).map_err(|_| MailboxError::Configuration("invite.store"))
+    }
+}
+
+pub(super) fn write_store_file(path: &Path, bytes: &[u8]) -> Result<(), MailboxError> {
     if bytes.is_empty() || bytes.len() > LIMIT {
         return Err(MailboxError::Contract("invite"));
     }
-    crate::profile::private_fs::write_private(path, bytes)
-        .map_err(|_| MailboxError::Configuration("invite.store"))
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or(MailboxError::Configuration("invite.store"))?;
+    ensure_private_dir(parent)?;
+    private_fs::write_private(path, bytes).map_err(|_| MailboxError::Configuration("invite.store"))
 }
 
-fn read_file(path: &Path) -> Result<Option<Vec<u8>>, MailboxError> {
-    crate::profile::private_fs::read_limited(path, LIMIT)
-        .map_err(|_| MailboxError::Configuration("invite.store"))
+pub(super) fn read_store_file(path: &Path) -> Result<Option<Vec<u8>>, MailboxError> {
+    private_fs::read_limited(path, LIMIT).map_err(|_| MailboxError::Configuration("invite.store"))
+}
+
+pub(super) fn remove_store_file(path: &Path) -> Result<(), MailboxError> {
+    private_fs::remove_private(path).map_err(|_| MailboxError::Configuration("invite.store"))
 }
 
 fn owner_path(home: &Path, address: &ObjectAddress) -> PathBuf {
@@ -174,4 +250,8 @@ fn response_path(home: &Path, address: &ObjectAddress) -> PathBuf {
 fn grant_path(home: &Path, address: &ObjectAddress) -> PathBuf {
     home.join(OWNER_DIR)
         .join(format!("{}.grant", address.hex()))
+}
+
+fn owner_join_path(home: &Path, address: &ObjectAddress) -> PathBuf {
+    home.join(OWNER_DIR).join(format!("{}.join", address.hex()))
 }
