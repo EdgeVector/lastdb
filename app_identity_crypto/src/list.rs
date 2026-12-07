@@ -8,8 +8,8 @@ use crate::{
     revocation::inspect_v2_revocations,
     rotation::{parse_raw_list_doc, signer_authorized_for_publisher, RawListDoc},
     tarball::decode_v2_tarballs,
-    verify, verify_detached_index_signature_with_key, verify_index_envelope_with_key,
-    VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
+    verify, verify_detached_index_signature_with_key, verify_index_envelope_with_key, VerifyingKey,
+    LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 pub use exemem_cloud_api::registry::{

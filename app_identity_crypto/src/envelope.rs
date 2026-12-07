@@ -15,8 +15,7 @@ pub use exemem_cloud_api::registry::IndexSignatureEnvelope;
 pub use exemem_cloud_api::registry::SignedInterfaceListEnvelope as SignedIndexEnvelope;
 
 /// Largest atomic `{ payload, signature }` signed index envelope accepted, in bytes (3 MiB).
-pub const MAX_SIGNED_INDEX_BYTES: usize =
-    exemem_cloud_api::registry::MAX_SIGNED_INDEX_OBJECT_BYTES;
+pub const MAX_SIGNED_INDEX_BYTES: usize = exemem_cloud_api::registry::MAX_SIGNED_INDEX_OBJECT_BYTES;
 
 /// Largest detached index signature envelope accepted before JSON parsing, in bytes (4 KiB).
 pub const MAX_SIGNATURE_ENVELOPE_BYTES: usize = 4096;
