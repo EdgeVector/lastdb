@@ -16,6 +16,8 @@
 //!   `scripts/lints/api_surface.py --check --base <rev>` refuses a removal without it.
 //! - Every entry has exactly one case of the same id in the conformance script, and
 //!   the script fails on an entry without a case and on a case without an entry.
+//!   The `shared-` entries need several nodes and a relay: their case is the shared
+//!   database proof of this repository, which the same script runs.
 //! - When an app breaks on a build that passed conformance, add the missing entry and
 //!   its case here. Do not add the app to LastDB CI.
 //!
@@ -80,5 +82,15 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
         id: "restart",
         since: 1,
         promise: "All of the above hold after a clean stop and start and after a crash.",
+    },
+    AppBehavior {
+        id: "shared-write",
+        since: 1,
+        promise: "In a shared database the same write call answers by what the node's key may do there: applied, pending with a mutation id, or refused; `write_status` then answers pending, published or not accepted for that id.",
+    },
+    AppBehavior {
+        id: "shared-read",
+        since: 1,
+        promise: "A write that is applied or published in a shared database is returned by the same read call on every node that accepted the share, and still after that node restarts.",
     },
 ];

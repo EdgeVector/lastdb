@@ -9,8 +9,9 @@ name: CI required
 # supply-chain check, the cargo-machete unused dependency check, builds, the
 # record home product proof, the app contract conformance check, the schema
 # advisor CLI proof, the upgrade proof,
-# the cloud_backup_protocol check against the deployed LastDB Cloud prod-relay-source
-# ref, and the People sharing proof on a local reference relay.
+# and the cloud_backup_protocol check against the deployed LastDB Cloud prod-relay-source
+# ref. No job installs, runs or checks out an app: the app contract conformance check
+# proves what an app relies on, shared databases included.
 # The single required check is the `ci-required` job at the bottom.
 
 on:
@@ -18,11 +19,6 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      lastdb_source_sha:
-        description: "Optional 40-hex LastDB SHA for the People reference-relay check (default: the event SHA)"
-        type: string
-        required: false
 
 concurrency:
   # A pull request update replaces its older run. Every push to main keeps its own group and always
@@ -374,37 +370,6 @@ jobs:
             --oasdiff "$RUNNER_TEMP/oasdiff/oasdiff" \
             "${flags[@]}"
 
-  people_reference_sharing:
-    name: People sharing on the reference relay
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - name: Check out the workflow's CI helper
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: ci-tools
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.lastdb_source_sha || github.sha }}
-          path: lastdb
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: EdgeVector/people
-          ref: 65dac7b1407afc5f8a09233974f88792e227ecb8
-          path: people
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: lastdb -> target
-          shared-key: people-reference-sharing
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run People direct sharing on loopback
-        working-directory: lastdb
-        run: bash "$GITHUB_WORKSPACE/ci-tools/scripts/ci/people_reference_sharing.sh" "$GITHUB_WORKSPACE/people"
-
   ci-required:
     name: ci-required
     needs:
@@ -420,7 +385,6 @@ jobs:
       - upgrade_proof
       - protocol_pin
       - contracts
-      - people_reference_sharing
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -432,7 +396,7 @@ jobs:
           echo "Required job results: $RESULTS"
           # Every non-test required job must succeed.
           # A skip is a failure.
-          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
+          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success" ]; then
             echo "A required job did not succeed"
             exit 1
           fi

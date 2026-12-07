@@ -121,7 +121,7 @@ def smoke_release(plan_path, bundles, output):
         # Start to one ok health check, 8 records written and read by key and by range, an
         # update, a clean stop and start, a crash stop and start, and reads after each.
         version = operations(node)
-        # Every behavior the app contract promises to an installed app, on the same shipped
+        # Every one-node behavior the app contract promises to an installed app, on the same shipped
         # bytes: each case after a start, a clean restart and a crash.
         contract = app_contract_conformance.run(node)
         node.stop()

@@ -10,7 +10,7 @@ In-repo, single-process, local-filesystem relay harness implementing `relay_prot
 
 ## Scope ceiling (hard boundary)
 
-`reference_relay` is strictly a single-process, local-filesystem harness for `lastdb dev` and isolated CI proofs (such as `.github/workflows/log-sync-proofs.yml`, `people_reference_sharing`, and `relay_probe`).
+`reference_relay` is strictly a single-process, local-filesystem harness for `lastdb dev` and isolated CI proofs (such as `.github/workflows/log-sync-proofs.yml`, `app-contract.yml`, and `relay_probe`).
 
 **Never add any of the following to `reference_relay`:**
 
