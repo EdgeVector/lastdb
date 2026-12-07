@@ -155,6 +155,7 @@ pub(super) struct Scope<'a> {
     outbox: u32,
     pub(super) rows: Vec<Resolution>,
     pub(super) revocations: Vec<registry::SignedAppRevocation>,
+    pub(super) key_rotations: Vec<registry::SignedAppKeyRotation>,
     loaded: BTreeSet<(Option<String>, String)>,
     unavailable: BTreeMap<String, String>,
     compat: verify::CompatibilityTracker,
@@ -179,6 +180,7 @@ impl<'a> Scope<'a> {
             outbox,
             rows: Vec::new(),
             revocations: Vec::new(),
+            key_rotations: Vec::new(),
             loaded: BTreeSet::new(),
             unavailable: BTreeMap::new(),
             compat: verify::CompatibilityTracker::default(),
@@ -227,6 +229,11 @@ impl<'a> Scope<'a> {
                 self.revocations.push(rev.clone());
             }
         }
+        for rot in &catalog.list.key_rotations {
+            if !self.key_rotations.contains(rot) {
+                self.key_rotations.push(rot.clone());
+            }
+        }
         verify::append_candidates(
             &mut self.rows,
             &mut self.compat,
@@ -236,6 +243,18 @@ impl<'a> Scope<'a> {
         )?;
         self.rows
             .retain(|row| !registry::is_entry_revoked(&row.entry, &self.revocations));
+        for row in &mut self.rows {
+            for rev in &self.revocations {
+                if rev.statement.app_id == row.entry.app_id && !row.revocations.contains(rev) {
+                    row.revocations.push(rev.clone());
+                }
+            }
+            for rot in &self.key_rotations {
+                if rot.app_id == row.entry.app_id && !row.key_rotations.contains(rot) {
+                    row.key_rotations.push(rot.clone());
+                }
+            }
+        }
         Ok(None)
     }
 

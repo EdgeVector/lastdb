@@ -3,6 +3,11 @@
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
+#[path = "app_rotate.rs"]
+mod app_rotate;
+
+pub(crate) use app_rotate::RotateKeyArgs;
+
 #[derive(Args, Debug)]
 pub(crate) struct AppEarningsArgs {
     #[command(subcommand)]
@@ -296,6 +301,8 @@ pub(crate) enum AppCommand {
     Withdraw(WithdrawAppArgs),
     /// Submit a root-signed revocation for a compromised app version, commit, or signing key.
     Revoke(RevokeAppArgs),
+    /// Rotate an owned app's root publisher key with a signed continuity handoff.
+    RotateKey(RotateKeyArgs),
     List {
         #[arg(value_name = "APP")]
         app_id: Option<String>,

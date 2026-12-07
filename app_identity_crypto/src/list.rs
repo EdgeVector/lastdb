@@ -171,8 +171,14 @@ fn validate_and_decode_list(
     if raw.list_version == 1 && !raw.revocations.is_empty() {
         return Err("revocations require registry list version 2".into());
     }
+    if raw.list_version == 1 && !raw.key_rotations.is_empty() {
+        return Err("key_rotations require registry list version 2".into());
+    }
     for revocation in &raw.revocations {
         crate::verify_revocation(revocation, channel, api_version)?;
+    }
+    for rotation in &raw.key_rotations {
+        crate::verify_key_rotation(rotation)?;
     }
     let (apps, releases, incompatible) = if raw.list_version == 1 {
         let mut apps = Vec::with_capacity(raw.apps.len());
@@ -214,6 +220,7 @@ fn validate_and_decode_list(
             releases,
             tarballs: raw.tarballs,
             revocations: raw.revocations,
+            key_rotations: raw.key_rotations,
         },
         incompatible,
     })

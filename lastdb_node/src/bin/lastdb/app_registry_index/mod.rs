@@ -47,7 +47,8 @@ mod transition;
 pub(crate) use crate::uds_client::running_node;
 pub use app_identity_crypto::{
     is_entry_revoked, matching_revocation, valid_app_id, valid_source, validate_channel,
-    IncompatibleEntry, InterfaceList, ListEntry, LoadedInterfaceList, SignedAppRevocation,
+    IncompatibleEntry, InterfaceList, ListEntry, LoadedInterfaceList, SignedAppKeyRotation,
+    SignedAppRevocation,
 };
 pub use fetch_cache::{fetch_supported, fetch_supported_fresh};
 pub(crate) use place_schemas::place as place_manifest_schemas;
@@ -339,4 +340,6 @@ pub struct Resolution {
     pub raw_base: Option<String>,
     pub trust: String,
     pub tarball: Option<app_identity_crypto::RegistryTarballMeta>,
+    pub key_rotations: Vec<SignedAppKeyRotation>,
+    pub revocations: Vec<SignedAppRevocation>,
 }

@@ -4,7 +4,8 @@ use serde_json::{json, Map, Value};
 
 use crate::registry::{
     REGISTRY_APPS_PATH, REGISTRY_APP_PATH_TEMPLATE, REGISTRY_APP_REVOKE_PATH_TEMPLATE,
-    REGISTRY_APP_WITHDRAW_PATH_TEMPLATE, REGISTRY_HEALTH_PATH,
+    REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE,
+    REGISTRY_HEALTH_PATH,
 };
 
 fn schema_ref(name: &str) -> Value {
@@ -109,6 +110,7 @@ pub(super) fn add_registry_paths(map: &mut Map<String, Value>) {
         }),
     );
     super::openapi_tarball::add_tarball_path(map, &bearer);
+    add_rotate_key_path(map, &bearer);
     map.insert(
         REGISTRY_HEALTH_PATH.to_owned(),
         json!({
@@ -116,6 +118,28 @@ pub(super) fn add_registry_paths(map: &mut Map<String, Value>) {
                 "summary": "Check app registry API health and active environment",
                 "responses": {
                     "200": ok_response("Registry environment identity", "RegistryHealthResponse")
+                }
+            }
+        }),
+    );
+}
+
+fn add_rotate_key_path(map: &mut Map<String, Value>, bearer: &Value) {
+    map.insert(
+        REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE.to_owned(),
+        json!({
+            "post": {
+                "summary": "Rotate the root publisher key for an owned app",
+                "security": bearer,
+                "parameters": [path_param("app_id", "Lowercase app identifier")],
+                "requestBody": { "required": true, "content": json_content("RotateAppKeyRequest") },
+                "responses": {
+                    "200": ok_response("Rotated root publisher key confirmation", "RotateAppKeyResponse"),
+                    "400": err_response("Invalid key or rotation signature"),
+                    "401": err_response("Rejected developer API key"),
+                    "403": err_response("Root owner key required"),
+                    "404": err_response("App not found"),
+                    "409": err_response("Stale publisher key")
                 }
             }
         }),
