@@ -60,6 +60,65 @@ pub(crate) fn register_for_restore(
     registry::write(home, &file).map_err(|error| error.to_string())
 }
 
+/// Verify that `database_id` is registered and owned (`ReadKey::Derived`) in `home`.
+pub(crate) fn require_owned_database(
+    home: &Path,
+    node_seed: &[u8; 32],
+    database_id: &str,
+) -> Result<(), String> {
+    mutation_log::DatabaseId::from_hex(database_id)
+        .map_err(|_| "database must be a 64-character lowercase hex database id".to_owned())?;
+    let file = registry::load(home, node_seed)?;
+    let Some(entry) = file.databases.iter().find(|entry| entry.id == database_id) else {
+        return Err(format!(
+            "database {database_id} is not registered in {}",
+            home.display()
+        ));
+    };
+    if !matches!(entry.read_key, ReadKey::Derived) {
+        return Err(format!("database {database_id} is not owned by this node"));
+    }
+    Ok(())
+}
+
+/// Persist a received database into `<home>/databases/registry.json` when `lastdbd` is offline.
+pub(crate) fn register_received_offline(
+    home: &Path,
+    node_seed: &[u8; 32],
+    raw_link: &str,
+) -> Result<(), String> {
+    let _home_lock = super::lock_home(home)?;
+    let opened = crate::share_link::open(raw_link).map_err(str::to_owned)?;
+    let id = opened.database_id();
+    let owner = opened.publisher_hex();
+    let key_hex = Zeroizing::new(fold_db::hex::hex_lower(opened.content_key()));
+    let mut file = registry::load(home, node_seed)?;
+    if let Some(existing) = file.databases.iter().find(|row| row.id == id) {
+        if let ReadKey::Given {
+            key: existing_key,
+            owner: existing_owner,
+            ..
+        } = &existing.read_key
+        {
+            if existing_key == key_hex.as_str() && existing_owner == owner {
+                return Ok(());
+            }
+        }
+        return Err("database selector already in use".into());
+    }
+    file.databases.push(Entry {
+        id: id.to_owned(),
+        name: None,
+        read_key: ReadKey::Given {
+            key: key_hex.as_str().to_owned(),
+            owner: owner.to_owned(),
+            link: raw_link.to_owned(),
+        },
+        relay: None,
+    });
+    registry::write(home, &file).map_err(|error| error.to_string())
+}
+
 tokio::task_local! {
     static ACTIVE_STORE: Arc<FoldDB>;
     static ACTIVE_DATABASE_ID: String;

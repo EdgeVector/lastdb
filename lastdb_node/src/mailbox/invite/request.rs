@@ -5,6 +5,7 @@ use encrypted_mailbox::{
     invite_possession_proof, invite_request_address, Hex32, InviteRequest, InviteToken, Millis,
     ObjectHeader, ObjectKind, Signed, OBJECT_VERSION,
 };
+use zeroize::Zeroizing;
 
 use super::super::{ensure_enabled, MailboxError};
 use super::token::{encryption_public, node_key};
@@ -28,6 +29,9 @@ pub fn seal_request(
         return Err(MailboxError::Expired);
     }
     let joiner = node_key(key);
+    if joiner == token.body.node_key {
+        return Err(MailboxError::Contract("invite.request.signer"));
+    }
     let encryption = encryption_public(key)?;
     let address = invite_request_address(token.body.invite_secret.as_bytes());
     let proof = Hex32::from_bytes(invite_possession_proof(
@@ -50,9 +54,11 @@ pub fn seal_request(
         proof,
     };
     let signed = Signed::sign_for_header(&header, body, key).map_err(super::super::contract_err)?;
-    let plain = signed
-        .canonical_bytes_for_header(&header)
-        .map_err(super::super::contract_err)?;
+    let plain = Zeroizing::new(
+        signed
+            .canonical_bytes_for_header(&header)
+            .map_err(super::super::contract_err)?,
+    );
     super::super::seal_mailbox(&header, &plain, token.body.encryption_key.as_bytes())
 }
 
@@ -63,6 +69,36 @@ pub fn retry_decision(local: &[u8], remote: &[u8]) -> Result<RetryDecision, Mail
     } else {
         Err(MailboxError::AlreadyUsed)
     }
+}
+
+/// Sanitized local display name (`1..=80` non-control Unicode scalars) when `--name` is omitted.
+#[must_use]
+pub fn default_joiner_name() -> String {
+    for var in ["USER", "LOGNAME", "HOSTNAME"] {
+        if let Ok(raw) = std::env::var(var) {
+            let cleaned = sanitize_display_name(&raw);
+            if !cleaned.is_empty() {
+                return cleaned;
+            }
+        }
+    }
+    if let Ok(raw) = std::fs::read_to_string("/etc/hostname") {
+        let cleaned = sanitize_display_name(&raw);
+        if !cleaned.is_empty() {
+            return cleaned;
+        }
+    }
+    "Member".to_owned()
+}
+
+fn sanitize_display_name(raw: &str) -> String {
+    raw.chars()
+        .filter(|ch| !ch.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(80)
+        .collect()
 }
 
 pub(crate) fn same_bytes(left: &[u8], right: &[u8]) -> bool {

@@ -1,6 +1,6 @@
 //! Public registry app inspection (`lastdb app info`).
 
-use super::registry::{parse_environment, RegistryClient};
+use super::registry::{resolve_environment, RegistryClient};
 use crate::cli_defs::AppInfoArgs;
 use app_identity_crypto::ListEntry;
 use exemem_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
@@ -12,7 +12,8 @@ pub(crate) fn info(args: &AppInfoArgs) -> Result<(), String> {
     if !app_identity_crypto::valid_app_id(&args.app_id) {
         return Err("invalid app_id".into());
     }
-    let env = parse_environment(&args.registry.env)?;
+    let env = resolve_environment(args.registry.env.as_deref())?;
+    let env_name = env.as_str();
     let client = RegistryClient::new(env, &args.registry.channel)?;
     let list = client.load_list()?;
     let entry = list
@@ -21,8 +22,8 @@ pub(crate) fn info(args: &AppInfoArgs) -> Result<(), String> {
         .find(|row| row.app_id == args.app_id)
         .ok_or_else(|| {
             format!(
-                "app '{}' is not listed on {}/{}",
-                args.app_id, args.registry.env, args.registry.channel
+                "app '{}' is not listed on {env_name}/{}",
+                args.app_id, args.registry.channel
             )
         })?;
     let rank = match client.load_rank() {
@@ -38,14 +39,9 @@ pub(crate) fn info(args: &AppInfoArgs) -> Result<(), String> {
         .filter(|row| row.app_id == args.app_id)
         .collect();
     if args.json {
-        crate::print_pretty_json(&info_json(
-            entry,
-            &args.registry.env,
-            rank.as_ref(),
-            &releases,
-        ));
+        crate::print_pretty_json(&info_json(entry, env_name, rank.as_ref(), &releases));
     } else {
-        print_human_info(entry, &args.registry.env, rank.as_ref(), &releases);
+        print_human_info(entry, env_name, rank.as_ref(), &releases);
     }
     Ok(())
 }

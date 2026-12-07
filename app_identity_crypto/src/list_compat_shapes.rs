@@ -1,7 +1,9 @@
 //! Structural and future-shape predicates for forward-compatible v2 catalog entries.
 
 use crate::list::valid_sha;
-use crate::{valid_source, Access, Dependencies, PublisherDelegation, SchemaSet};
+use crate::{
+    valid_source, Access, Dependencies, DependencyDeclaration as _, PublisherDelegation, SchemaSet,
+};
 use serde_json::{Map, Value};
 
 pub(super) const KNOWN_DELEGATION_FIELDS: &[&str] = &["delegate_key", "app_id", "root_sig"];
@@ -244,4 +246,91 @@ pub(super) fn optional_fields_allow_quarantine(obj: &Map<String, Value>) -> bool
 pub(super) fn has_unrecognized_future_field_shape(obj: &Map<String, Value>) -> bool {
     core_known_fields_present_and_typed(obj)
         && combine_field_checks(optional_field_checks(obj, false), true)
+}
+
+pub(crate) fn check_release_identities(
+    apps: &[crate::ListEntry],
+    releases: &[crate::ListEntry],
+) -> Result<(), String> {
+    #[derive(PartialEq, Eq)]
+    struct ReleaseIdentity<'a> {
+        source: &'a str,
+        sha: &'a str,
+        publisher_key: &'a str,
+    }
+    let mut identities: std::collections::BTreeMap<(&str, &str), (ReleaseIdentity<'_>, bool)> =
+        std::collections::BTreeMap::new();
+    for entry in apps.iter().chain(releases) {
+        let versioned = entry
+            .dependencies
+            .as_ref()
+            .is_some_and(crate::Dependencies::is_versioned);
+        let key = (entry.app_id.as_str(), entry.app_version.as_str());
+        let identity = ReleaseIdentity {
+            source: entry.source.as_str(),
+            sha: entry.sha.as_str(),
+            publisher_key: entry.publisher_key.as_str(),
+        };
+        if let Some((old_identity, old_versioned)) = identities.get_mut(&key) {
+            if (*old_versioned || versioned) && *old_identity != identity {
+                return Err(
+                    "one app version names different source or publisher identities".into(),
+                );
+            }
+            *old_versioned |= versioned;
+        } else {
+            identities.insert(key, (identity, versioned));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_entry_fields(
+    list_version: u32,
+    entry: &crate::ListEntry,
+    channel: &str,
+    api: u32,
+) -> Result<(), String> {
+    use crate::DependencyRequirements as _;
+    if entry.channel != channel
+        || entry.api_version != api
+        || entry.status != "listed"
+        || !crate::valid_app_id(&entry.app_id)
+        || !crate::valid_app_version(&entry.app_version)
+        || !valid_sha(&entry.sha)
+        || !valid_source(&entry.source)
+        || entry.outbox_format_version == Some(0)
+        || entry.publisher_account.is_empty()
+        || entry
+            .audience
+            .as_deref()
+            .is_some_and(|v| v != "public" && v != "private")
+        || entry
+            .access
+            .as_ref()
+            .is_some_and(|a| !crate::access_well_formed(a))
+    {
+        return Err("registry list has an invalid app entry".into());
+    }
+    entry.dependency_requirements()?;
+    if entry.indexer == Some(false)
+        || entry
+            .indexers
+            .as_ref()
+            .is_some_and(|ids| !crate::valid_dependencies(&entry.app_id, ids))
+    {
+        return Err("invalid signed indexer declaration".into());
+    }
+    if list_version == 1
+        && entry
+            .dependencies
+            .as_ref()
+            .is_some_and(crate::Dependencies::is_versioned)
+    {
+        return Err("versioned dependencies require registry list version 2".into());
+    }
+    if list_version == 1 && entry.publisher_delegation.is_some() {
+        return Err("delegated publisher signatures require registry list version 2".into());
+    }
+    Ok(())
 }

@@ -144,3 +144,26 @@ fn prepare_one(app_id: &str, entry: &Value) -> Result<Prepared, (String, String)
     };
     Ok(Prepared { schema, retention })
 }
+
+pub(super) fn node_reason(raw: &str) -> Option<String> {
+    let body = raw.split_once("\r\n\r\n")?.1.trim();
+    if body.is_empty() {
+        return None;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return Some(body.to_owned());
+    };
+    Some(
+        value
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .or_else(|| value.get("error").and_then(Value::as_str))
+            .or_else(|| value.get("message").and_then(Value::as_str))
+            .unwrap_or(body)
+            .to_owned(),
+    )
+}
+
+pub(super) fn refused(name: &str, reason: &str) -> String {
+    format!("schema '{name}' was refused: {reason}")
+}

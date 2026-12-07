@@ -1,6 +1,6 @@
 # laststore
 
-`laststore` is the disk engine of [LastDB](https://thelastdb.com).
+`laststore` is the disk engine of [LastDB](https://lastdb.com).
 LastDB uses disk format v2, which is the module `laststore::disk_run`.
 License: MIT OR Apache-2.0.
 

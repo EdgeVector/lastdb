@@ -45,15 +45,14 @@ REFERENCE_RELAY_ALLOWED_DEPS = (
     "mutation_log", "relay_protocol", "serde", "serde_json", "sha2", "tokio",
 )
 REFERENCE_RELAY_CLOUD_RE = re.compile(
-    r"\baws_sdk\b|\baws_config\b|\bs3::|\br2::|\bdynamodb\b|\bkms\b|\brusoto|\bobject_store\b",
-    re.IGNORECASE,
+    r"\baws_sdk\b|\baws_config\b|\bs3::|\br2::|\bdynamodb\b|\bkms\b|\brusoto|\bobject_store\b", re.IGNORECASE
 )
 ALLOW_URL_PREFIXES = (
-    "lastdb_node/environments.json",
-    "target/",
-    "scripts/lints/source_lints.py",
-    ".git/",
-    ".claude/worktrees/",
+    "lastdb_node/environments.json", "target/", "scripts/lints/source_lints.py", ".git/", ".claude/worktrees/",
+)
+HARDCODED_AWS_URL_RE = re.compile(
+    rb"(?:[a-z0-9]+\.execute-api\.[a-z0-9-]+\.amazonaws\.com"
+    rb"|lastdb-app-registry-[a-z0-9-]+\.s3\.[a-z0-9-]+\.amazonaws\.com)"
 )
 
 
@@ -241,13 +240,14 @@ def _check_no_hardcoded_urls(repo: Path, tracked: list[str]) -> bool:
         if rel.startswith(ALLOW_URL_PREFIXES) or not (repo / rel).is_file():
             continue
         raw = (repo / rel).read_bytes()
-        for host, hbytes in encoded:
-            if hbytes in raw:
-                errors += 1
-                print(f"lint-no-hardcoded-urls: FAIL\n  ./{rel} contains hardcoded gateway hostname '{host}'.", file=sys.stderr)
-                for idx, line in enumerate(raw.decode("utf-8", "replace").splitlines(), 1):
-                    if host in line:
-                        print(f"    {idx}:{line}", file=sys.stderr)
+        found = [h for h, hb in encoded if hb in raw]
+        found.extend(sorted({m.group(0).decode("utf-8") for m in HARDCODED_AWS_URL_RE.finditer(raw)} - set(found)))
+        for host in found:
+            errors += 1
+            print(f"lint-no-hardcoded-urls: FAIL\n  ./{rel} contains hardcoded gateway hostname '{host}'.", file=sys.stderr)
+            for idx, line in enumerate(raw.decode("utf-8", "replace").splitlines(), 1):
+                if host in line:
+                    print(f"    {idx}:{line}", file=sys.stderr)
     if errors:
         return False
     print("lint-no-hardcoded-urls: ok")

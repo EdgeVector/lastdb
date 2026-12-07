@@ -104,6 +104,9 @@ pub fn accept_invite_request(
 ) -> Result<AcceptedInviteRequest, ContractError> {
     check_invite_window(read.token_issued_at_ms, read.token_ends_at_ms, read.now_ms)?;
     let request = opened_signed::<InviteRequest>(header, opened, read.address)?;
+    if request.signer == read.owner {
+        return Err(ContractError::Invalid("invite.request.signer"));
+    }
     if header.issued_at_ms.get() >= read.token_ends_at_ms {
         return Err(ContractError::Invalid("invite.expired"));
     }
@@ -146,7 +149,10 @@ pub fn accept_invite_join(
         return Err(ContractError::Invalid("invite.expired"));
     }
     require_fresh(header.issued_at_ms.get(), read.prior_issued_at_ms)?;
-    if join.signer != read.owner || join.body.joiner != read.joiner {
+    if join.signer != read.owner
+        || join.body.joiner != read.joiner
+        || join.body.joiner == read.owner
+    {
         return Err(ContractError::Invalid("invite.join.signer"));
     }
     if join.body.database_id != read.database_id || join.body.role != read.role {

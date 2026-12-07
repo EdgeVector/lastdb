@@ -21,9 +21,12 @@ through these routes.
 
 ## Launch an app on a database
 
-An installed app keeps using its standard Unix-socket interface. An ordinary
-launch uses `apps.sock`. To start it on a particular database, use its name
-or stable ID with the operator CLI:
+An installed app keeps using its standard Unix-socket interface. On an ordinary
+launch, the launcher asks `POST /api/apps/bind` on `folddb.sock` with
+`{"app":"brain"}` for a per-app capability socket outside the home
+(`/tmp/lastdb-app-<uuid>/<N>`), falling back to `<home>/apps.sock` only when the
+daemon is down or does not serve `/api/apps/bind`. To bind the launch to a
+particular database, pass its name or stable ID with `--db`:
 
 ```sh
 lastdb --db work app prepare brain
@@ -33,19 +36,19 @@ lastdb --db work app run brain brain get project-note
 The prepare command places the installed app's declared schemas in the
 selected database using the same rules as app installation.
 
-The launcher asks the owner socket at `POST /api/apps/bind` with
+With `--db work`, the launcher calls `POST /api/apps/bind` with
 `{"app":"brain","database":"work"}` and gets `{"socket":"…","data_dir":"…"}`.
-LastDB binds the socket to the registered app and the database's ID. The
-launcher supplies the socket and its persistent database-specific data
+LastDB binds the capability socket to the registered app and the database's ID.
+The launcher supplies the socket and its persistent database-specific data
 directory through `LASTDB_SOCKET_PATH` and `LASTDB_APP_DATA`.
 
-On a bound socket, a missing or null database means the bound database and an
-explicit selector must resolve to that same ID. The app's schema and extension
-grants and the node's rights to the database still apply. Database listing
-shows that database only and marks it as the socket's default. Creating or
-accepting another database requires an ordinary app socket. A daemon restart
-closes bound sockets. Relaunch the app
-to connect again with the same database-specific files.
+On a database-bound socket, a missing or null database means the bound database
+and an explicit selector must resolve to that same ID. The app's schema and
+extension grants and the node's rights to the database still apply. Database
+listing shows that database only and marks it as the socket's default. Creating
+or accepting another database requires an unbound app socket. A daemon restart
+closes bound sockets; relaunch the app to bind a fresh socket with the same
+data files.
 
 ## Read
 
@@ -463,22 +466,54 @@ than the raw private URL. `lastdb app show <app>` reads `GET /v1/apps/<app>` for
 the owner, refreshes the saved locator, and displays the list URL (or omits the
 raw URL with `--save`).
 
-`lastdb app withdraw <app> --env <dev|prod> --channel <channel> --api-version <n>`
+`lastdb app publish` also packs a deterministic `.tar.gz` snapshot of the
+published commit (`tarballs/<app_id>/<sha>.tar.gz`) whose SHA-256 and byte size
+are mirrored by the registry and signed into the v2 catalogue. `lastdb app install`
+and `lastdb app upgrade` download, verify, and unpack that mirrored source
+tarball (recording `.lastdb-tarball-manifest.json` and a `.git/lastdb-tarball-head`
+detached-HEAD stub) before falling back to `git clone`. Before publishing,
+`lastdb app install --from-checkout <dir>` stages and activates an unlisted local
+checkout through the same managed pipeline (`trust: "local-checkout"`). Public
+catalogue listings can be browsed with `lastdb app search [query]` and inspected
+(including optional rank scores) with `lastdb app info <app>`.
+
+`lastdb app withdraw <app> --env <dev|prod> --channel <channel> --api-version <n> [--version <ver>]`
 uses the connected owner's temporary publishing credential and the typed
 `POST /v1/apps/<app>/withdraw` contract. The channel and positive app API are
-explicit. Every eligible release of that owned interface is withdrawn from
-both signed list formats, including private lists. `--json` reports only the
-app, environment, channel, API and withdrawal status; it exposes no credential
-or private location. Withdrawal leaves installed copies and data intact.
+explicit. Without `--version`, every eligible release of that owned interface is
+withdrawn from both signed list formats, including private lists; with
+`--version <ver>`, only that single version is yanked while remaining versions
+stay eligible. `--json` reports only the app, environment, channel, API,
+optional `app_version`, and withdrawal status; it exposes no credential or
+private location. Withdrawal leaves installed copies and data intact.
+
+For a compromised release or signing key,
+`lastdb app revoke <app> --channel <channel> [--api-version <n>] (--version <ver> | --sha <sha> | --delegate-key <pubkey> | --publisher-key <pubkey>) [--reason <text>]`
+submits a statement signed by the root publisher key to
+`POST /v1/apps/<app>/revoke`. Signed revocations travel in the v2
+`releases.signed.json` catalogue. When `lastdb app upgrade` or background
+registry polling sees a matching signed revocation for an active installed app,
+it automatically rolls back to a retained unrevoked `previous` version if one is
+available, or otherwise deactivates the app (unregistering its grant, marking
+its receipt `inactive`, holding the revoked SHA in `rejected-source`, and
+refusing launches until a clean release is installed).
+
+`lastdb app rotate-key <app> --new-key <pubkey>` submits a continuity handoff
+signed by the current root publisher key to `POST /v1/apps/<app>/rotate-key`.
+Signed rotation links travel in the v2 catalogue so existing clients verify an
+unrevoked rotation chain from the installed receipt's publisher key to the new
+listing's key and upgrade unattended without `--accept-publisher`.
 
 ## The app socket
 
-A node serves two sockets in its data directory.
+A node serves two fixed sockets in its data directory plus on-demand per-app
+capability sockets outside the home (`POST /api/apps/bind`).
 
 | Socket | File | Serves |
 |---|---|---|
 | Owner socket | `folddb.sock` | The app API, plus databases, sharing, status, request counts, the schema catalog, backup, and admin |
-| App socket | `apps.sock` | Only `/v1/read`, `/v1/write` and `/v1/x/<name>`, to a registered app |
+| Per-app capability socket | `/tmp/lastdb-app-<uuid>/<N>` | Only `/v1/read`, `/v1/write` and `/v1/x/<name>`, pre-bound to one registered app grant (and optional `--db` database) |
+| Shared app socket (fallback) | `apps.sock` | Only `/v1/read`, `/v1/write` and `/v1/x/<name>`, to a registered app identified by `X-LastDB-App` |
 
 - The owner registers one app: `POST /api/apps/register` on the owner socket
   with `{ "app": "notes", "access": { "read": [...], "write": [...], "extensions": [...] }, "data": "<apps root>/notes/data" }`.
@@ -925,15 +960,21 @@ directly.
 - The installer points each of the app's command links at the `lastdb` command.
   Called under the app's command name, `lastdb` finds the app that owns the
   name and starts it. `lastdb app run <app> <command> [args]` does the same by name.
-- The launcher does not call the node. It starts the app's program with
-  `LASTDB_SOCKET_PATH` set to the app socket and `LASTDB_APP` set to the app
-  id in the installed receipt. `POST /api/apps/register` answers with that
-  same id: the node returns the `app` it was sent, and install sends the
-  receipt's app id. Install steps do not receive `LASTDB_APP`. They do receive
-  `LASTDB_APP_ID`, `LASTDB_APP_SOURCE_DIR`, and `LASTDB_APP_SHA` (the listed
-  commit). A registry tarball install has no git history; LastDB plants a
-  detached-HEAD stub so `git rev-parse HEAD` still returns that commit. The
-  launcher starts the program whether the node is up, down, or slow.
+- The launcher asks `POST /api/apps/bind` on `folddb.sock` for a per-app
+  capability socket outside the home (`/tmp/lastdb-app-<uuid>/<N>`, plus any
+  restricted dependency sockets in `LASTDB_BOUND_APP_SOCKETS`) and starts the
+  app's program with `LASTDB_SOCKET_PATH` set to that socket and `LASTDB_APP`
+  set to the app id in the installed receipt. When `--db` is not passed and the
+  node is down or does not serve `POST /api/apps/bind`, the launcher falls back
+  to `<home>/apps.sock` so the program still starts whether the node is up or
+  down. `POST /api/apps/register` answers with that same id: the node returns
+  the `app` it was sent, and install sends the receipt's app id. Install steps
+  do not receive `LASTDB_APP`; they receive `LASTDB_APP_ID`,
+  `LASTDB_APP_SOURCE_DIR`, and `LASTDB_APP_SHA` (the listed commit, and both
+  `@lastdb/app-sdk` and `lastdb_app_client` fall back to `LASTDB_APP_ID` for
+  `X-LastDB-App` when `LASTDB_APP` is unset). A registry tarball or
+  `--from-checkout` install has no git history; LastDB plants a detached-HEAD
+  stub so `git rev-parse HEAD` still returns that commit.
 - On activation, and on rollback, the installer registers that version's
   access, so a process that is already running is served under the new lists
   at once. If activation fails and the previous version is restored, the
@@ -963,19 +1004,22 @@ directly.
   data folder. If the node is not running, the files are still removed and the
   command says the grant was not. Run `lastdb app remove <app>` again when the
   node is up. No stored grant is success.
-- An installed app keeps its publisher key. The install receipt records the
-  key that signed the listing, and an install or upgrade over that receipt is
-  refused when the new listing carries a different key. The refusal names the
-  new key and the command to run. The owner of the machine accepts the change
-  with `lastdb app upgrade <app> --accept-publisher <key>` (`lastdb app install
-  <app>` takes the same flag). The value must equal the `publisher_key` of the
-  new listing exactly; another value is refused and nothing changes. Every
-  other check still applies: the pinned registry key, the list signature, the
+- An installed app keeps its publisher key unless a verified, unrevoked signed
+  key-rotation chain (`lastdb app rotate-key`) connects the receipt's key to the
+  new listing's key. Without such a rotation path, an install or upgrade over
+  that receipt is refused when the new listing carries a different key. The
+  refusal names the new key and the command to run. The owner of the machine
+  accepts an unrotated key change with
+  `lastdb app upgrade <app> --accept-publisher <key>` (`lastdb app install <app>`
+  takes the same flag). The value must equal the `publisher_key` of the new
+  listing exactly; another value is refused and nothing changes. Every other
+  check still applies: the pinned registry key, the list signature, the
   publisher signature over the entry, the app id, the source and the install
   consent. The new receipt records the new key, so a later upgrade needs no
   flag. The flag takes exactly one app, is refused with `--all`, and is never
-  read from the environment. The registry poll never passes it, so a machine
-  with nobody at it never accepts a changed key.
+  read from the environment. The registry poll never passes it, so an unattended
+  machine accepts a changed key only through a verified, unrevoked key-rotation
+  chain.
 - `lastdb app upgrade --all` walks installed apps only. Installed means
   `<apps root>/<app>/current/lastdb-app-install.json` is a file. Remove deletes
   that link and the receipt, so the registry poll does not install the app
@@ -1005,10 +1049,19 @@ directly.
   inside the source tree and is not treated as a service step.
 - The declaration exists to record which app uses which schema (Tom,
   2026-11-17). The node serves an app only the schemas it declared, so the
-  record stays true. Confining an installed app on the owner's machine is not a
-  goal: the launcher applies no sandbox, on any platform. An earlier macOS
-  sandbox profile was removed. It could not nest inside a caller's own
-  profile, and it kept apps that act on the machine from declaring at all.
+  record stays true. On macOS, when an app launch or restricted install step
+  uses an external per-app capability socket (`/tmp/lastdb-app-<uuid>/<N>`) and
+  the process is not already inside a Seatbelt profile (`sandbox_check`, or
+  `LASTDB_DISABLE_APP_SANDBOX=1`), `lastdb` wraps the child in
+  `/usr/bin/sandbox-exec` with a minimal deny-only `(allow default)` Seatbelt
+  profile (`LASTDB_IN_APP_SANDBOX=1`). Compilers, runtimes, network access,
+  `/tmp`, and user workspace files work normally; only writes to `<home>`,
+  reads of sensitive `<home>` state (`identity.key`, `app-grants.json`,
+  `databases`, `data`, `cloud`, `upgrade`, `spool`), `<home>/apps.sock`, other
+  apps' bound sockets, and writes under `<apps_root>` outside the app's own
+  writable directories are denied. On other platforms, or when falling back to
+  `<home>/apps.sock` or already running inside an outer Seatbelt profile, no
+  `sandbox-exec` wrapper is applied.
 - The launcher creates the app's own data folder, `<apps root>/<app>/data`,
   and its `tmp` directory. It names that folder in `LASTDB_APP_DATA`. `TMPDIR`
   points at `tmp`. The grant's `data` is this same folder, stored when the

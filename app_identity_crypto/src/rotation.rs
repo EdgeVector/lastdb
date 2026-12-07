@@ -125,35 +125,39 @@ pub fn verify_key_rotation(rotation: &SignedAppKeyRotation) -> Result<(), String
     })
 }
 
-/// Return whether a valid, loop-free directed rotation path (up to [`MAX_KEY_ROTATION_HOPS`])
-/// connects `from_key` to `to_key` for `app_id` without traversing any revoked `old_publisher_key`.
-#[must_use]
-pub fn has_unrevoked_rotation_path(
+pub(crate) fn self_revoked_keys<'a>(
     app_id: &str,
-    from_key: &str,
-    to_key: &str,
-    rotations: &[SignedAppKeyRotation],
-    revocations: &[SignedAppRevocation],
-) -> bool {
-    if from_key == to_key {
-        return true;
-    }
-    let revoked_keys: HashSet<&str> = revocations
+    revocations: &'a [SignedAppRevocation],
+) -> HashSet<&'a str> {
+    revocations
         .iter()
         .filter(|rev| {
             rev.statement.app_id == app_id
                 && rev.statement.target.target_type == AppRevocationTargetType::PublisherKey
+                && rev.statement.target.value == rev.signer_key
         })
         .map(|rev| rev.statement.target.value.as_str())
-        .collect();
-    if revoked_keys.contains(from_key) {
+        .collect()
+}
+
+pub(crate) fn has_directed_rotation_path(
+    app_id: &str,
+    from_key: &str,
+    to_key: &str,
+    rotations: &[SignedAppKeyRotation],
+    blocked_keys: &HashSet<&str>,
+) -> bool {
+    if from_key == to_key {
+        return !blocked_keys.contains(from_key);
+    }
+    if blocked_keys.contains(from_key) || blocked_keys.contains(to_key) {
         return false;
     }
     let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
     for rot in rotations {
         if rot.app_id == app_id
             && rot.old_publisher_key != rot.new_publisher_key
-            && !revoked_keys.contains(rot.old_publisher_key.as_str())
+            && !blocked_keys.contains(rot.old_publisher_key.as_str())
         {
             edges
                 .entry(rot.old_publisher_key.as_str())
@@ -174,10 +178,149 @@ pub fn has_unrevoked_rotation_path(
             if next == to_key {
                 return true;
             }
-            if !revoked_keys.contains(next) && visited.insert(next) {
+            if !blocked_keys.contains(next) && visited.insert(next) {
                 queue.push_back((next, hops + 1));
             }
         }
     }
     false
+}
+
+pub(crate) fn signer_authorized_for_publisher(
+    app_id: &str,
+    entry_publisher_key: &str,
+    signer_key: &str,
+    rotations: &[SignedAppKeyRotation],
+    revocations: &[SignedAppRevocation],
+) -> bool {
+    if signer_key == entry_publisher_key {
+        return true;
+    }
+    let self_revoked = self_revoked_keys(app_id, revocations);
+    has_directed_rotation_path(
+        app_id,
+        entry_publisher_key,
+        signer_key,
+        rotations,
+        &self_revoked,
+    )
+}
+
+/// Return whether a valid, loop-free directed rotation path (up to [`MAX_KEY_ROTATION_HOPS`])
+/// connects `from_key` to `to_key` for `app_id` without traversing any revoked `old_publisher_key`.
+#[must_use]
+pub fn has_unrevoked_rotation_path(
+    app_id: &str,
+    from_key: &str,
+    to_key: &str,
+    rotations: &[SignedAppKeyRotation],
+    revocations: &[SignedAppRevocation],
+) -> bool {
+    if from_key == to_key {
+        return true;
+    }
+    let self_revoked = self_revoked_keys(app_id, revocations);
+    let mut revoked_keys = self_revoked.clone();
+    for rev in revocations {
+        if rev.statement.app_id == app_id
+            && rev.statement.target.target_type == AppRevocationTargetType::PublisherKey
+            && (rev.signer_key == rev.statement.target.value
+                || has_directed_rotation_path(
+                    app_id,
+                    &rev.statement.target.value,
+                    &rev.signer_key,
+                    rotations,
+                    &self_revoked,
+                ))
+        {
+            revoked_keys.insert(rev.statement.target.value.as_str());
+        }
+    }
+    has_directed_rotation_path(app_id, from_key, to_key, rotations, &revoked_keys)
+}
+
+pub(crate) struct RawListDoc {
+    pub list_version: u32,
+    pub channel: String,
+    pub api_version: u32,
+    pub generated_at: String,
+    pub expires_at: Option<String>,
+    pub environment: Option<String>,
+    pub seq: u64,
+    pub apps: Vec<Value>,
+    pub releases: Vec<Value>,
+    pub tarballs: serde_json::Map<String, Value>,
+    pub revocations: Vec<Value>,
+    pub key_rotations: Vec<SignedAppKeyRotation>,
+}
+
+pub(crate) fn parse_raw_list_doc(bytes: &[u8]) -> Result<RawListDoc, String> {
+    let invalid = |msg: &str| format!("invalid registry list: {msg}");
+    let root: Value = serde_json::from_slice(bytes).map_err(|e| invalid(&e.to_string()))?;
+    let obj = root
+        .as_object()
+        .ok_or_else(|| invalid("expected JSON object"))?;
+    let parse_u32 = |key: &str| -> Result<u32, String> {
+        let n = obj
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| invalid(key))?;
+        u32::try_from(n).map_err(|_| invalid(key))
+    };
+    let parse_opt_str = |key: &str| -> Result<Option<String>, String> {
+        match obj.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s.clone())),
+            Some(_) => Err(invalid(key)),
+        }
+    };
+    let parse_opt_array = |key: &str| -> Result<Vec<Value>, String> {
+        match obj.get(key) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(arr)) => Ok(arr.clone()),
+            Some(_) => Err(invalid(key)),
+        }
+    };
+    let tarballs = match obj.get("tarballs") {
+        None => serde_json::Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => return Err(invalid("tarballs")),
+    };
+    let raw_rotations = parse_opt_array("key_rotations")?;
+    let mut key_rotations = Vec::with_capacity(raw_rotations.len());
+    for rot_val in raw_rotations {
+        key_rotations.push(
+            serde_json::from_value::<SignedAppKeyRotation>(rot_val)
+                .map_err(|e| invalid(&e.to_string()))?,
+        );
+    }
+    Ok(RawListDoc {
+        list_version: parse_u32("list_version")?,
+        channel: obj
+            .get("channel")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("channel"))?
+            .to_owned(),
+        api_version: parse_u32("api_version")?,
+        generated_at: obj
+            .get("generated_at")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("generated_at"))?
+            .to_owned(),
+        expires_at: parse_opt_str("expires_at")?,
+        environment: parse_opt_str("environment")?,
+        seq: obj
+            .get("seq")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| invalid("seq"))?,
+        apps: obj
+            .get("apps")
+            .and_then(Value::as_array)
+            .ok_or_else(|| invalid("apps"))?
+            .clone(),
+        releases: parse_opt_array("releases")?,
+        tarballs,
+        revocations: parse_opt_array("revocations")?,
+        key_rotations,
+    })
 }

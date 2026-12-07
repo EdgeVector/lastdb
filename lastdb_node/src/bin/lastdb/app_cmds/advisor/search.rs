@@ -7,7 +7,7 @@ use exemem_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use super::registry::{parse_environment, RegistryClient};
+use super::registry::{resolve_environment, RegistryClient};
 use crate::cli_defs::AppSearchArgs;
 
 #[derive(Serialize)]
@@ -24,7 +24,8 @@ struct SearchAppRow<'a> {
 
 /// Search or browse listed public apps on the selected registry channel.
 pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
-    let env = parse_environment(&args.registry.env)?;
+    let env = resolve_environment(args.registry.env.as_deref())?;
+    let env_name = env.as_str();
     let client = RegistryClient::new(env, &args.registry.channel)?;
     let (list, descriptions) = client.load_list_with_descriptions()?;
     let rank_scores = load_rank_scores(&client);
@@ -73,24 +74,25 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
     if args.json {
         crate::print_pretty_json(&json!({
             "channel": args.registry.channel,
-            "environment": args.registry.env,
+            "environment": env_name,
             "query": query,
             "apps": rows,
         }));
     } else {
-        print_human(&rows, &args.registry.env, &args.registry.channel, query);
+        print_human(&rows, env_name, &args.registry.channel, query);
     }
     Ok(())
 }
 
 pub(super) fn extract_descriptions(bytes: &[u8]) -> BTreeMap<String, String> {
-    let Ok(doc) =
-        serde_json::from_slice::<exemem_cloud_api::registry::RegistryListDoc<Value>>(bytes)
-    else {
+    let Ok(doc) = serde_json::from_slice::<Value>(bytes) else {
+        return BTreeMap::new();
+    };
+    let Some(apps) = doc.get("apps").and_then(Value::as_array) else {
         return BTreeMap::new();
     };
     let mut descriptions = BTreeMap::new();
-    for entry in doc.apps {
+    for entry in apps {
         if let (Some(app_id), Some(desc)) = (
             entry.get("app_id").and_then(Value::as_str),
             entry.get("description").and_then(Value::as_str),

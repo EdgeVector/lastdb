@@ -113,13 +113,13 @@ fn load_catalog(
         )?
     };
     let mut list = loaded.list;
-    let revocations = list.revocations.clone();
+    let (revs, rots) = (list.revocations.clone(), list.key_rotations.clone());
     list.apps.retain(|e| {
         e.outbox_format_version.is_none_or(|v| v == outbox)
-            && !registry::is_entry_revoked(e, &revocations)
+            && !registry::is_entry_revoked_with_rotations(e, &revs, &rots)
     });
     list.releases
-        .retain(|e| !registry::is_entry_revoked(e, &revocations));
+        .retain(|e| !registry::is_entry_revoked_with_rotations(e, &revs, &rots));
     Ok(Catalog {
         list,
         incompatible: loaded.incompatible,
@@ -171,11 +171,11 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         AppCommand::DevInstall(args) => dev_install::install(&home, &args),
         AppCommand::Show(args) => owner_app::show_owned_app(&home, &args),
         AppCommand::Info(args) => {
-            pin_app_env(&home, Some(&args.registry.env))?;
+            pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::info(&args)
         }
         AppCommand::Search(args) => {
-            pin_app_env(&home, Some(&args.registry.env))?;
+            pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::search(&args)
         }
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
@@ -208,19 +208,19 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             Ok(())
         }
         AppCommand::Review(args) => {
-            pin_app_env(&home, Some(&args.registry.env))?;
+            pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::review(&args)
         }
         AppCommand::Plan(args) => {
-            pin_app_env(&home, Some(&args.registry.env))?;
+            pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::plan(&args)
         }
         AppCommand::Recommend(args) => {
-            pin_app_env(&home, Some(&args.registry.env))?;
+            pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::recommend(&args)
         }
         AppCommand::Rank(args) => {
-            pin_app_env(&home, Some(&args.registry.env))?;
+            pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::rank(&args)
         }
         AppCommand::Earnings(args) => match args.action {

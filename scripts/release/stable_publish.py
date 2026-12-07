@@ -75,9 +75,9 @@ FORMULA_BODY = """  desc "@DESC@"
       Cellar. It does not restart or replace the running service. Run
       `lastdb status` to see the running version and the upgrade state.
 
-      Keep your recovery phrase safe. Use the backup and restore help in the
-      installed lastdb CLI to prepare recovery credentials and select an
-      accepted backup for a fresh destination.
+      Keep your recovery phrase safe. Use `lastdb cloud --help` in the
+      installed lastdb CLI to connect to LastDB Cloud and restore into a fresh
+      home (`lastdb cloud connect`, `lastdb cloud restore`).
 
       The old `folddb` command name still works (symlinked to `lastdb`).
       If you have the old `edgevector/folddb/folddb` formula installed,

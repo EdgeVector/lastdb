@@ -11,10 +11,13 @@ on:
       - lastdb_node/environments.json
       - lastdb_node/src/profile.rs
       - lastdb_node/src/profile/**
+      - lastdb_node/src/exec/app_bindings.rs
+      - lastdb_node/src/exec/calling_app.rs
       - lastdb_node/src/bin/lastdb/app_cmds.rs
       - lastdb_node/src/bin/lastdb/app_cmds/**
       - lastdb_node/src/bin/lastdb/app_registry_index/**
       - lastdb_node/src/bin/lastdb/app_run.rs
+      - lastdb_node/src/bin/lastdb/app_sandbox.rs
   workflow_dispatch:
   schedule:
     # Daily at 09:00 UTC - catch app/lastdb compatibility breakage

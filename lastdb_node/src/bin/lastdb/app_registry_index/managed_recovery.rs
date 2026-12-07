@@ -7,7 +7,7 @@ use std::path::Path;
 use super::managed::{activate, app_root, lock, receipt, ManagedReceipt};
 use super::managed_manifest::InstallPlan;
 use super::managed_receipt_codec as receipt_codec;
-use super::managed_steps::steps;
+use super::managed_steps::{steps, StepPhase};
 use super::{str_err, RECEIPT_FILE};
 
 pub(crate) fn is_rejected_source(root: &Path, sha: &str) -> bool {
@@ -44,6 +44,7 @@ pub(crate) fn rollback_if_safe(
     app: &str,
     home: &Path,
     revocations: &[super::SignedAppRevocation],
+    rotations: &[super::SignedAppKeyRotation],
 ) -> Result<ManagedReceipt, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
@@ -57,7 +58,7 @@ pub(crate) fn rollback_if_safe(
         return Err("rollback target is outside app versions".into());
     }
     let prev_receipt = receipt(&target)?;
-    if super::is_entry_revoked(&prev_receipt.listing, revocations) {
+    if super::is_entry_revoked_with_rotations(&prev_receipt.listing, revocations, rotations) {
         return Err("previous release is also revoked".into());
     }
     let restored = restore_previous(&root, home)?;
@@ -69,31 +70,28 @@ pub(crate) fn rollback_if_safe(
     Ok(restored)
 }
 
-pub(crate) fn deactivate_revoked(
-    app: &str,
+fn deactivate_active_app(
+    root: &Path,
     home: &Path,
-    revocation: &super::SignedAppRevocation,
-) -> Result<ManagedReceipt, String> {
-    let _set_lock = super::dependency_state::lock()?;
-    super::dependency_transaction::recover(home)?;
-    let root = app_root(app)?;
-    let _lock = lock(&root)?;
+    app: &str,
+) -> Result<(ManagedReceipt, bool), String> {
     let mut cur = receipt(&root.join("current"))?;
     if cur.inactive {
-        return Ok(cur);
+        return Ok((cur, false));
     }
     match super::register_grant::unregister(home, app) {
         Ok(_) => {}
         Err(error) if error.contains("failed to connect to daemon socket") => {
             eprintln!(
-                "warning: could not unregister grant for revoked app '{app}' because the node is not running ({error}); continuing deactivation"
+                "warning: could not unregister grant for deactivated app '{app}' because the node is not running ({error}); continuing deactivation"
             );
         }
         Err(error) => return Err(error),
     }
-    if let Ok(plan) = InstallPlan::load(&root.join("current/source"), app) {
+    let source = root.join("current/source");
+    if let Ok(plan) = InstallPlan::load(&source, app) {
         let commands: BTreeSet<String> = plan.links.into_iter().map(|l| l.command).collect();
-        super::remove::files::unlink_commands(app, &root, &commands)?;
+        super::remove::files::unlink_commands(app, root, &commands)?;
     }
     fs::write(
         root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE),
@@ -111,22 +109,67 @@ pub(crate) fn deactivate_revoked(
         let _ = fs::remove_file(&tmp_path);
         str_err(e)
     })?;
+    Ok((cur, true))
+}
+
+pub(crate) fn deactivate_revoked(
+    app: &str,
+    home: &Path,
+    revocation: &super::SignedAppRevocation,
+) -> Result<ManagedReceipt, String> {
+    let _set_lock = super::dependency_state::lock()?;
+    super::dependency_transaction::recover(home)?;
+    let root = app_root(app)?;
+    let _lock = lock(&root)?;
+    let (cur, changed) = deactivate_active_app(&root, home, app)?;
+    if !changed {
+        return Ok(cur);
+    }
     let reason_note = revocation
         .statement
         .reason
         .as_deref()
-        .map(|r| format!("; reason: {r}"))
+        .map(|r| {
+            let clean: String = r.chars().filter(|c| !c.is_control()).collect();
+            format!("; reason: {clean}")
+        })
         .unwrap_or_default();
+    let clean_target: String = revocation
+        .statement
+        .target
+        .value
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
     eprintln!(
         "warning: deactivated compromised app '{}' ({} {}): matched signed revocation for {} '{}' (revoked_at={}, signer_key={}{reason_note})",
         app,
         cur.version,
         cur.sha,
         revocation.statement.target.target_type.as_str(),
-        revocation.statement.target.value,
+        clean_target,
         revocation.statement.revoked_at,
         revocation.signer_key,
     );
+    Ok(cur)
+}
+
+pub(crate) fn deactivate_dependent(
+    app: &str,
+    home: &Path,
+    broken_dep: &str,
+) -> Result<ManagedReceipt, String> {
+    let _set_lock = super::dependency_state::lock()?;
+    super::dependency_transaction::recover(home)?;
+    let root = app_root(app)?;
+    let _lock = lock(&root)?;
+    let (cur, changed) = deactivate_active_app(&root, home, app)?;
+    if changed {
+        eprintln!(
+            "warning: deactivated dependent app '{app}' ({} {}) because required dependency '{broken_dep}' is no longer active",
+            cur.version, cur.sha
+        );
+    }
     Ok(cur)
 }
 
@@ -164,7 +207,14 @@ pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceip
     // A restricted app is probed by `activate` -> `verify` after its prior schemas
     // and grant are restored, matching `stage`.
     if !restricted && !prior.inactive {
-        steps(&source, home, &prior.app_id, &plan.probe, restricted)?;
+        steps(
+            &source,
+            home,
+            &prior.app_id,
+            &plan.probe,
+            restricted,
+            StepPhase::Registered,
+        )?;
     }
     activate(root, &target, home, &prior)?;
     Ok(prior)

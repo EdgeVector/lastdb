@@ -1,12 +1,13 @@
 //! Forward-compatible v2 registry entry inspection and quarantine helpers.
 
-use crate::{valid_app_id, ListEntry};
+use crate::{valid_app_id, ListEntry, RegistryTarballMeta};
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 #[path = "list_compat_shapes.rs"]
 mod shapes;
 
+pub(crate) use shapes::{check_release_identities, validate_entry_fields};
 use shapes::{
     core_known_fields_present_and_typed, has_unrecognized_future_field_shape,
     optional_fields_allow_quarantine, KNOWN_ACCESS_FIELDS, KNOWN_DELEGATION_FIELDS,
@@ -56,6 +57,53 @@ enum EntryOutcome {
 }
 
 type DecodedV2 = (Vec<ListEntry>, Vec<ListEntry>, Vec<IncompatibleEntry>);
+
+pub(crate) fn quarantine_app_by_id(
+    app_id: &str,
+    reason: String,
+    apps: &mut Vec<ListEntry>,
+    releases: &mut Vec<ListEntry>,
+    tarballs: &mut BTreeMap<String, RegistryTarballMeta>,
+    incompatible: &mut Vec<IncompatibleEntry>,
+) {
+    let mut in_apps = false;
+    let mut first_ver = None;
+    apps.retain(|e| {
+        if e.app_id == app_id {
+            in_apps = true;
+            if first_ver.is_none() {
+                first_ver = Some(e.app_version.clone());
+            }
+            false
+        } else {
+            true
+        }
+    });
+    releases.retain(|e| {
+        if e.app_id == app_id {
+            if first_ver.is_none() {
+                first_ver = Some(e.app_version.clone());
+            }
+            false
+        } else {
+            true
+        }
+    });
+    let prefix = format!("{app_id}@");
+    tarballs.retain(|k, _| !k.starts_with(&prefix));
+    record_incompatible(
+        incompatible,
+        IncompatibleEntry {
+            app_id: app_id.to_owned(),
+            app_version: first_ver,
+            in_apps: in_apps
+                || incompatible
+                    .iter()
+                    .any(|old| old.app_id == app_id && old.in_apps),
+            reason,
+        },
+    );
+}
 
 pub(crate) fn decode_v2_entries(
     raw_apps: &[Value],
@@ -133,8 +181,6 @@ fn record_incompatible(entries: &mut Vec<IncompatibleEntry>, inc: IncompatibleEn
     }
 }
 
-/// Top-level unknown fields explicitly scoped to unsigned presentation metadata.
-/// Any other unknown field is treated as potentially security- or signature-relevant.
 fn is_non_security_metadata_field(name: &str) -> bool {
     !name.contains('.') && name.starts_with("display_")
 }

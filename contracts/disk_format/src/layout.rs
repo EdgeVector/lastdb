@@ -122,6 +122,14 @@ pub const UPGRADE_SETUP_PENDING_FILE: &str = "setup-pending";
 pub const UPGRADE_LIST_CACHE_DIR: &str = "list-cache";
 /// Saved pre-adopt service job definition (`<home>/upgrade/job-definition.before-adopt`).
 pub const UPGRADE_BEFORE_ADOPT_FILE: &str = "job-definition.before-adopt";
+/// Open encrypted-mailbox owner invite tokens directory (`<home>/mailbox-invites`).
+pub const MAILBOX_INVITES_DIR: &str = "mailbox-invites";
+/// Saved encrypted-mailbox sealed invite requests directory (`<home>/mailbox-requests`).
+pub const MAILBOX_REQUESTS_DIR: &str = "mailbox-requests";
+/// Saved encrypted-mailbox sealed invite join responses directory (`<home>/mailbox-joins`).
+pub const MAILBOX_JOINS_DIR: &str = "mailbox-joins";
+/// Suffix for recorded grant sidecars inside [`MAILBOX_INVITES_DIR`] (`<address>.grant`).
+pub const MAILBOX_GRANT_SUFFIX: &str = ".grant";
 
 // --- Managed apps root & registry cache entries (`<apps_root>/...`, `<state>/...`) ---
 
@@ -135,6 +143,9 @@ pub const DEPENDENCY_TRANSACTION_FILE: &str = "dependency-transaction.json";
 pub const DEPENDENCY_INSTALL_LOCK_FILE: &str = "dependency-install.lock";
 /// Installed managed app receipt (`<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`).
 pub const MANAGED_RECEIPT_FILE: &str = "lastdb-app-install.json";
+/// Unpacked source tarball or local-checkout integrity manifest
+/// (`<apps_root>/<app_id>/versions/<sha>-<ts>/.lastdb-tarball-manifest.json`).
+pub const TARBALL_MANIFEST_FILE: &str = ".lastdb-tarball-manifest.json";
 /// Per-app install lock (`<apps_root>/<app_id>/install.lock`).
 pub const MANAGED_INSTALL_LOCK_FILE: &str = "install.lock";
 /// Per-app rolled-back source SHA hold marker (`<apps_root>/<app_id>/rejected-source`).

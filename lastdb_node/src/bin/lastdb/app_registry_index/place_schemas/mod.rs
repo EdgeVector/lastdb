@@ -19,6 +19,7 @@ use serde_json::Value;
 mod definition_id;
 pub(crate) use definition_id::portable_id as portable_definition_id;
 mod manifest;
+use manifest::{node_reason, refused};
 
 struct Pending {
     schema: DeclarativeSchemaDefinition,
@@ -49,6 +50,11 @@ pub(crate) fn place_installed(
         None => super::managed::receipt(&current)
             .map_err(|error| format!("app '{app_id}' is not installed: {error}"))?,
     };
+    if receipt.inactive {
+        return Err(format!(
+            "app '{app_id}' is inactive and cannot prepare database schemas"
+        ));
+    }
     let access = receipt
         .listing
         .access
@@ -369,27 +375,4 @@ fn accept_declare(name: &str, raw: &str) -> Result<(), String> {
         return Ok(());
     };
     Err(refused(name, &node_reason(raw).unwrap_or(fallback)))
-}
-
-fn node_reason(raw: &str) -> Option<String> {
-    let body = raw.split_once("\r\n\r\n")?.1.trim();
-    if body.is_empty() {
-        return None;
-    }
-    let Ok(value) = serde_json::from_str::<Value>(body) else {
-        return Some(body.to_owned());
-    };
-    Some(
-        value
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .or_else(|| value.get("error").and_then(Value::as_str))
-            .or_else(|| value.get("message").and_then(Value::as_str))
-            .unwrap_or(body)
-            .to_owned(),
-    )
-}
-
-fn refused(name: &str, reason: &str) -> String {
-    format!("schema '{name}' was refused: {reason}")
 }

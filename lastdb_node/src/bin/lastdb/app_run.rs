@@ -1,8 +1,8 @@
 //! The app launcher. An installed app that declares LastDB access starts
 //! here, on a per-app capability socket outside the LastDB home. The node
 //! binds the socket to that app's grant (and optional target database) and
-//! serves only the schemas its grant allows. On macOS, launches with an
-//! external capability socket run inside a minimal deny-only Seatbelt profile.
+//! serves only the schemas its grant allows. On macOS, restricted launches
+//! always run inside the deny-only Seatbelt profile.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -89,29 +89,30 @@ fn prepare(
 ) -> Result<Command, String> {
     let launch = launch::resolve(app, command)?;
     let root = crate::app_registry_index::managed::app_root(app)?;
-    if launch.receipt.inactive
-        && crate::app_registry_index::managed::is_rejected_source(&root, &launch.receipt.sha)
-    {
-        return Err(format!(
-            "app '{app}' was deactivated after release revocation"
-        ));
+    if launch.receipt.inactive {
+        if crate::app_registry_index::managed::is_rejected_source(&root, &launch.receipt.sha) {
+            return Err(format!(
+                "app '{app}' was deactivated after release revocation"
+            ));
+        }
+        return Err(format!("app '{app}' is inactive and cannot be started"));
     }
     if launch.receipt.listing.access.is_none() {
         return Err(format!(
             "app '{app}' declares no LastDB access; start {command} directly"
         ));
     }
-    // Install registers this id, and the node echoes the id it was sent.
     let app_id = launch.receipt.app_id.clone();
-    let ctx = resolve_sandbox_context(home, app, &app_id, database, false, None)?;
+    let ctx = resolve_sandbox_context(home, app, &app_id, database, false)?;
     validate_app_data(&ctx.paths.data_dir)?;
     let temp = ctx.paths.data_dir.join("tmp");
     std::fs::create_dir_all(&temp)
         .map_err(|error| format!("could not create {}: {error}", temp.display()))?;
     let apps_root = crate::app_registry_index::managed::apps_root()?;
+    let bound_socket = ctx.paths.bound.then_some(ctx.paths.socket.as_path());
     let spec = SandboxSpec {
         home,
-        socket: &ctx.paths.socket,
+        socket: bound_socket,
         apps_root: &apps_root,
         app_data: &ctx.paths.data_dir,
         extra_sockets: &ctx.extra_sockets,
@@ -119,13 +120,14 @@ fn prepare(
         install_source: None,
         step_log: None,
     };
-    let (mut child, sandboxed) = if ctx.paths.bound {
-        app_sandbox::command(launch.program.as_os_str(), &spec)
+    let (mut child, sandboxed) = app_sandbox::command(launch.program.as_os_str(), &spec)?;
+    let advertised_socket = if ctx.paths.bound || !sandboxed {
+        ctx.paths.socket.clone()
     } else {
-        (Command::new(&launch.program), false)
+        temp.join("lastdb-unavailable.sock")
     };
     child
-        .env("LASTDB_SOCKET_PATH", &ctx.paths.socket)
+        .env("LASTDB_SOCKET_PATH", &advertised_socket)
         .env("LASTDB_APP", &app_id)
         .env("LASTDB_APP_DATA", &ctx.paths.data_dir)
         .env("TMPDIR", &temp)
@@ -211,7 +213,6 @@ pub(crate) fn resolve_sandbox_context(
     app_id: &str,
     database: Option<&str>,
     allow_unregistered: bool,
-    root_source: Option<&Path>,
 ) -> Result<AppSandboxContext, String> {
     let paths = resolve_app_paths(home, app, app_id, database, allow_unregistered)?;
     if !paths.bound || app_sandbox::active_or_disabled() {
@@ -232,7 +233,7 @@ pub(crate) fn resolve_sandbox_context(
     );
     let mut extra_sockets = Vec::new();
     let mut extra_writable_dirs = Vec::new();
-    for dep_id in dependency_state::restricted_dependency_closure(app, root_source)? {
+    for dep_id in dependency_state::restricted_dependency_closure(app)? {
         if dep_id == app_id {
             continue;
         }

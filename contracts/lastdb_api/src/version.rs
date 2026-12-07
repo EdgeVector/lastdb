@@ -55,7 +55,7 @@ pub const EXTENSIONS_JSON: &str = r#"["changes","databases"]"#;
 pub const LAUNCHER_ENVIRONMENT: &[(&str, &str)] = &[
     (
         "LASTDB_SOCKET_PATH",
-        "Absolute path of the app socket, apps.sock, under the node home. The launcher sets this without calling the node.",
+        "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/apps/bind, falling back to <home>/apps.sock when the daemon is down or does not serve /api/apps/bind.",
     ),
     (
         "LASTDB_APP",

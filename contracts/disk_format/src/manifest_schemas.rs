@@ -43,6 +43,7 @@ struct DiskFormatSchemas {
     stored_registry_list_file: dto_home::StoredRegistryListFile,
     native_backup_registration_file: dto_home::NativeBackupRegistrationFile,
     origin_app_file: dto_home::OriginAppFile,
+    tarball_manifest_file: dto_home::TarballManifestFile,
 
     // Store KV row schemas (`dto_store` + `dto_store_replay`)
     stored_record_row: dto_store::StoredRecordRow,

@@ -120,11 +120,13 @@ impl DeliverLink {
     /// Fragment after `#`, without a viewer origin.
     #[must_use]
     pub fn fragment(&self) -> String {
+        let secret = self.secret.to_hex();
+        let link_key = self.link_key.to_hex();
         format!(
             "{DELIVER_LINK_VERSION}.{}.{}.{}",
             self.publisher.to_hex(),
-            self.secret.to_hex(),
-            self.link_key.to_hex()
+            secret.as_str(),
+            link_key.as_str()
         )
     }
 

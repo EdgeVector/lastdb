@@ -1,6 +1,6 @@
 //! Review, plan, recommend, and rank entry points for `lastdb app`.
 
-use super::registry::{parse_environment, prepare_definition, RegistryClient, RegistrySnapshot};
+use super::registry::{prepare_definition, resolve_environment, RegistryClient, RegistrySnapshot};
 use crate::cli_defs::{
     AdvisorRegistryArgs, AppPlanArgs, AppRankArgs, AppRecommendArgs, AppReviewArgs,
 };
@@ -31,7 +31,10 @@ fn read_input(input: &str) -> Result<Value, String> {
 }
 
 fn client(registry: &AdvisorRegistryArgs) -> Result<RegistryClient, String> {
-    RegistryClient::new(parse_environment(&registry.env)?, &registry.channel)
+    RegistryClient::new(
+        resolve_environment(registry.env.as_deref())?,
+        &registry.channel,
+    )
 }
 
 fn prepare_schema(schema: &Value) -> Result<Value, String> {
@@ -314,7 +317,7 @@ pub(crate) fn advice_messages_for_manifest(
     channel: &str,
 ) -> Vec<String> {
     let registry = AdvisorRegistryArgs {
-        env: env.to_owned(),
+        env: Some(env.to_owned()),
         channel: channel.to_owned(),
     };
     match review_messages(manifest, &registry) {
