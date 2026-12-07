@@ -40,7 +40,7 @@ pub struct OwnerJoinUpload<'a> {
 }
 
 /// Persist the sealed join before uploading, reuse any unexpired presigned URL,
-/// and complete cleanly on `WriteOnce` (`409` or `412`) when R2 already holds it.
+/// and complete cleanly on `WriteOnce` (`409` or `412`) when the store already holds it.
 pub async fn upload_owner_join(upload: &OwnerJoinUpload<'_>) -> Result<(), MailboxError> {
     let object = if let Some(saved) = load_owner_join(upload.home, &upload.invite.address)? {
         saved

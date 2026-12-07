@@ -857,7 +857,7 @@
             "type": "string"
           },
           "url": {
-            "description": "R2 PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`\n(plus `If-None-Match: *` for write-once `m/<address>`).",
+            "description": "Presigned HTTPS PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`\n(plus `If-None-Match: *` for write-once `m/<address>`).",
             "type": "string"
           }
         },
@@ -1995,7 +1995,7 @@
     }
   },
   "info": {
-    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use https://mailbox.dev.lastdb.com/m/{address} (DEV) and https://mailbox.lastdb.com/m/{address} (PROD), and /d/{address} on the same hosts. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json`.",
+    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration.",
     "title": "Exemem Cloud API (non-relay)",
     "version": "1"
   },
@@ -2392,7 +2392,7 @@
     },
     "/d/{address}": {
       "get": {
-        "description": "https://mailbox.dev.lastdb.com/d/{address} (DEV) and https://mailbox.lastdb.com/d/{address} (PROD). Missing and empty are both 404. No account and no listing.",
+        "description": "https://{mailbox_host}/d/{address} (environments.json: mailbox_origin). Missing and empty are both 404. No account and no listing.",
         "parameters": [
           {
             "description": "64 lowercase hex SHA-256 address",
@@ -2423,12 +2423,13 @@
         },
         "servers": [
           {
-            "description": "DEV public object host. Reads need no account. Listing is not a route.",
-            "url": "https://mailbox.dev.lastdb.com"
-          },
-          {
-            "description": "PROD public object host. Reads need no account. Listing is not a route.",
-            "url": "https://mailbox.lastdb.com"
+            "description": "Public mailbox object origin (environments.json: mailbox_origin). Reads need no account. Listing is not a route.",
+            "url": "https://{mailbox_host}",
+            "variables": {
+              "mailbox_host": {
+                "default": "mailbox.exemem.example"
+              }
+            }
           }
         ],
         "summary": "Public GET of one deliver object",
@@ -2437,7 +2438,7 @@
     },
     "/m/{address}": {
       "get": {
-        "description": "https://mailbox.dev.lastdb.com/m/{address} (DEV) and https://mailbox.lastdb.com/m/{address} (PROD). Missing and empty are both 404. No account and no listing.",
+        "description": "https://{mailbox_host}/m/{address} (environments.json: mailbox_origin). Missing and empty are both 404. No account and no listing.",
         "parameters": [
           {
             "description": "64 lowercase hex SHA-256 address",
@@ -2468,21 +2469,22 @@
         },
         "servers": [
           {
-            "description": "DEV public object host. Reads need no account. Listing is not a route.",
-            "url": "https://mailbox.dev.lastdb.com"
-          },
-          {
-            "description": "PROD public object host. Reads need no account. Listing is not a route.",
-            "url": "https://mailbox.lastdb.com"
+            "description": "Public mailbox object origin (environments.json: mailbox_origin). Reads need no account. Listing is not a route.",
+            "url": "https://{mailbox_host}",
+            "variables": {
+              "mailbox_host": {
+                "default": "mailbox.exemem.example"
+              }
+            }
           }
         ],
-        "summary": "Public GET of one Mailbox object",
+        "summary": "Public GET of one mailbox object",
         "x-exemem-status": "contract-only"
       }
     },
     "/mailbox/v1/invite-upload": {
       "post": {
-        "description": "Contract only. No account. The caller presents the raw voucher and request address. ExeMem hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and creates the write-once charge record for `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing charge record at `m/<address>` answers HTTP 409 `already_exists`.",
+        "description": "Contract only. No account. The caller presents the raw voucher and request address. ExeMem hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` answers HTTP 409 `already_exists`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2532,7 +2534,7 @@
                 }
               }
             },
-            "description": "already_exists: m/<address> is write-once and already has a charge record"
+            "description": "already_exists: m/<address> is write-once and already exists"
           },
           "413": {
             "content": {
@@ -2561,7 +2563,7 @@
     },
     "/mailbox/v1/upload": {
       "post": {
-        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned R2 PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already has a charge record is rejected with HTTP 409 `already_exists`, enforced by a conditional DynamoDB charge-record create and R2 `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, and while live is bound to its creating `user_hash`: same-account uploads overwrite the object and restart its lifecycle, while a cross-account overwrite is rejected with HTTP 403. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads are https://mailbox.dev.lastdb.com/m/{address} and https://mailbox.lastdb.com/m/{address} (DEV and PROD), and https://mailbox.dev.lastdb.com/d/{address} and https://mailbox.lastdb.com/d/{address}.",
+        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already exists is rejected atomically with HTTP 409 `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention window, while a cross-account overwrite is rejected with HTTP 403. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2621,7 +2623,7 @@
                 }
               }
             },
-            "description": "already_exists: m/<address> is write-once and already has a charge record"
+            "description": "already_exists: m/<address> is write-once and already exists"
           },
           "413": {
             "content": {

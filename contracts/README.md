@@ -31,18 +31,17 @@ normative wire or disk specification.
 
 `encrypted_mailbox` is the wire contract for the approved mailbox design: fixed addresses,
 invite request and response addresses, Deliver links, sealed object headers and seal framing,
-and header-bound signing checks. It does not open seals or speak to R2. `POST /mailbox/v1/upload`,
+and header-bound signing checks. It does not open seals or perform network I/O. `POST /mailbox/v1/upload`,
 `POST /mailbox/v1/voucher`, and `POST /mailbox/v1/invite-upload` are documented on the Exemem
-cloud API. `m/<address>` is write-once (HTTP 409
-`already_exists`, enforced by conditional DynamoDB create and R2 `If-None-Match: *`); live
-`d/<address>` objects are bound to their creating `user_hash` (HTTP 403 on cross-account
-overwrite); vouchers are bound exclusively to their registered `m/<address>`. Public reads are
-`GET https://mailbox.dev.lastdb.com/m/<hex>` (DEV) and
-`GET https://mailbox.lastdb.com/m/<hex>` (PROD), and `/d/<hex>` on the same hosts.
+cloud API. `m/<address>` is write-once (HTTP 409 `already_exists`, presigned `If-None-Match: *`); live
+`d/<address>` objects are bound to their creating account (HTTP 403 on cross-account
+overwrite); vouchers are bound exclusively to their registered `m/<address>`. Public reads use
+`GET /m/<hex>` and `GET /d/<hex>` on the environment's `mailbox_origin` (PROD in
+`lastdb_node/environments.json`; DEV in runtime `LASTDB_DEV_ENVIRONMENTS_JSON` /
+`~/.config/lastdb/dev-environments.json`).
 Sync stays on the relay: `log.streams` head listing, then `log.read`.
 
-Stage 2, the R2 bucket and upload service, belongs in `exemem-infra` after this contract
-merges. That change bumps `fold` with `git merge origin/main`.
+The hosted upload and public read service belongs in private `EdgeVector/exemem-infra`.
 
 ## Synchronizing Snapshots & SDK Bindings
 

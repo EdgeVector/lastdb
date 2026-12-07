@@ -18,11 +18,8 @@ pub use transfer::{
 };
 
 use encrypted_mailbox::{ContractError, ObjectAddress, ObjectKind};
-use exemem_cloud_api::mailbox::{
-    DELIVER_DEV_READ_URL, DELIVER_PROD_READ_URL, MAILBOX_DEV_READ_URL, MAILBOX_PROD_READ_URL,
-};
 
-use crate::profile::endpoints::Environment;
+use crate::profile::endpoints::{mailbox_origin_for, Environment};
 
 /// Process environment that turns the client on. Any other value, including
 /// unset, leaves every operation refused.
@@ -41,13 +38,15 @@ pub fn public_read_url(
     address: &ObjectAddress,
 ) -> Result<String, MailboxError> {
     ensure_enabled()?;
-    let template = match (env, kind) {
-        (Environment::Dev, ObjectKind::Mailbox) => MAILBOX_DEV_READ_URL,
-        (Environment::Prod, ObjectKind::Mailbox) => MAILBOX_PROD_READ_URL,
-        (Environment::Dev, ObjectKind::DeliverObject) => DELIVER_DEV_READ_URL,
-        (Environment::Prod, ObjectKind::DeliverObject) => DELIVER_PROD_READ_URL,
+    let origin = mailbox_origin_for(env).trim_end_matches('/');
+    if origin.is_empty() {
+        return Err(MailboxError::Configuration("mailbox_origin"));
+    }
+    let key = match kind {
+        ObjectKind::Mailbox => address.mailbox_key(),
+        ObjectKind::DeliverObject => address.deliver_key(),
     };
-    Ok(template.replace("{address}", &address.hex()))
+    Ok(format!("{origin}/{key}"))
 }
 
 pub(super) fn ensure_enabled() -> Result<(), MailboxError> {
