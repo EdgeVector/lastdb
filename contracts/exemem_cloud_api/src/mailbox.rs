@@ -32,6 +32,8 @@ pub const PRESIGN_TTL_SECONDS: u64 = 300;
 pub const MAX_MAILBOX_UPLOAD_BYTES: u64 = 64 * 1024;
 /// Invite voucher lifetime cap, in milliseconds. Same 24-hour invite end.
 pub const MAX_VOUCHER_LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
+/// Clock-skew leeway above [`MAX_VOUCHER_LIFETIME_MS`] accepted during voucher registration.
+pub const VOUCHER_CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
 /// Cap for a deliver object. Same number as `encrypted_mailbox::MAX_DELIVER_OBJECT_BYTES`.
 pub const MAX_DELIVER_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
 /// Existing storage-quota field on HTTP 429 [`RATE_LIMITED_CODE`].
@@ -42,6 +44,8 @@ pub const SIZE_EXCEEDED_FIELD: &str = "size.max";
 pub const RATE_LIMITED_CODE: &str = "rate_limited";
 /// HTTP 409 error code returned when a write-once `m/<address>` already exists.
 pub const ALREADY_EXISTS_CODE: &str = "already_exists";
+/// HTTP 403 error code returned when a live `d/<address>` belongs to another account.
+pub const CROSS_ACCOUNT_CODE: &str = "cross_account";
 /// DEV public read host.
 pub const MAILBOX_DEV_HOST: &str = "mailbox.dev.lastdb.com";
 /// PROD public read host.
@@ -174,7 +178,7 @@ pub struct MailboxInviteUploadRequest {
 /// Reject a voucher registration whose hash, bound address, or end is malformed.
 ///
 /// `now_ms` is the caller's clock (must be non-zero). The end must fall within
-/// 24 hours after it.
+/// 24 hours (plus [`VOUCHER_CLOCK_SKEW_MS`] clock-skew margin) after it.
 pub fn check_voucher(request: &MailboxVoucherRequest, now_ms: u64) -> Result<(), &'static str> {
     if !is_nonzero_hex64(&request.voucher_hash) {
         return Err("voucher_hash");
@@ -188,7 +192,7 @@ pub fn check_voucher(request: &MailboxVoucherRequest, now_ms: u64) -> Result<(),
     let Some(life) = request.ends_at_ms.checked_sub(now_ms) else {
         return Err("ends_at_ms");
     };
-    if life == 0 || life > MAX_VOUCHER_LIFETIME_MS {
+    if life == 0 || life > MAX_VOUCHER_LIFETIME_MS + VOUCHER_CLOCK_SKEW_MS {
         return Err("ends_at_ms");
     }
     Ok(())

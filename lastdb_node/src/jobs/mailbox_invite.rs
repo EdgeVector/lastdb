@@ -4,21 +4,40 @@
 //! log, and uploads the join. The grant ends at the token end. There is no
 //! revocation. Consent-code invites do not reach this task.
 
+use std::future::Future;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app_identity_crypto::SigningKey;
-use encrypted_mailbox::ObjectKind;
+use encrypted_mailbox::{AcceptedInviteJoin, ObjectKind};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
+use zeroize::Zeroizing;
 
+use crate::cloud::{load_verified_cloud_credentials, VerifiedHomeCredentials};
 use crate::host::Host;
 use crate::log_sync::chain_grant::{self, GrantRequest};
-use crate::mailbox::invite::{self, JoinMaterial, OpenInvite};
-use crate::mailbox::{fetch_public, MailboxClient, MailboxError};
+use crate::mailbox::invite::{self, upload_owner_join, JoinMaterial, OpenInvite, OwnerJoinUpload};
+use crate::mailbox::{MailboxClient, MailboxError};
+use crate::profile::endpoints::Environment;
 
 const MIN_PERIOD_MS: u64 = 1_000;
+
+/// Context for answering one open invite on an owner home.
+pub struct OwnerAnswerContext<'a> {
+    /// Owner home directory.
+    pub home: &'a Path,
+    /// Authenticated paid mailbox client.
+    pub client: &'a MailboxClient,
+    /// Owner 32-byte identity seed.
+    pub seed: &'a [u8; 32],
+    /// Owner Ed25519 signing key.
+    pub key: &'a SigningKey,
+    /// Current wall-clock time in milliseconds since the epoch.
+    pub now_ms: u64,
+}
 
 /// The owner poll when the mailbox flag is on. Otherwise no task.
 pub fn background(
@@ -28,11 +47,164 @@ pub fn background(
     crate::mailbox::enabled().then(|| ("mailbox invite", spawn(host, shutdown)))
 }
 
+/// Strictly parse any explicit `LASTDB_ENV` / `EXEMEM_ENV` override, failing closed on typos.
+pub fn verify_explicit_env() -> Result<Option<Environment>, String> {
+    for var in ["LASTDB_ENV", "EXEMEM_ENV"] {
+        let Ok(raw) = std::env::var(var) else {
+            continue;
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let env = Environment::try_from_str(trimmed).map_err(|_| {
+            format!("{var} has unrecognized value '{trimmed}'; expected 'prod' or 'dev'")
+        })?;
+        return Ok(Some(env));
+    }
+    Ok(None)
+}
+
+/// Load verified cloud credentials for `home` with user-facing CLI error diagnostics.
+pub fn owner_credentials_checked(home: &Path) -> Result<VerifiedHomeCredentials, String> {
+    let explicit = verify_explicit_env()?;
+    let creds = load_verified_cloud_credentials(home)?
+        .ok_or_else(|| "a paid cloud account is required to register an invite".to_owned())?;
+    if let Some(expected) = explicit.or_else(Environment::explicit_from_env) {
+        if creds.env != expected {
+            return Err("saved cloud environment does not match LASTDB_ENV/EXEMEM_ENV".into());
+        }
+    }
+    Ok(creds)
+}
+
+/// Resolve the target environment for `redeem` from `LASTDB_ENV`/`EXEMEM_ENV` or saved credentials.
+pub fn joiner_environment(home: &Path) -> Result<Environment, String> {
+    if let Some(explicit) = verify_explicit_env()? {
+        return Ok(explicit);
+    }
+    if let Some(explicit) = Environment::explicit_from_env() {
+        return Ok(explicit);
+    }
+    if let Ok(Some(creds)) = load_verified_cloud_credentials(home) {
+        return Ok(creds.env);
+    }
+    Ok(Environment::Prod)
+}
+
+/// Load verified cloud credentials for `home` and cross-check any explicit environment override.
+pub fn load_owner_credentials(home: &Path) -> Result<VerifiedHomeCredentials, MailboxError> {
+    let explicit = verify_explicit_env().map_err(|_| MailboxError::Configuration("environment"))?;
+    let creds = load_verified_cloud_credentials(home)
+        .map_err(|_| MailboxError::Configuration("credentials"))?
+        .ok_or(MailboxError::Configuration("credentials"))?;
+    if let Some(expected) = explicit.or_else(Environment::explicit_from_env) {
+        if creds.env != expected {
+            return Err(MailboxError::Configuration("environment"));
+        }
+    }
+    Ok(creds)
+}
+
+/// Verify that `database_id` exists and is owned (`ReadKey::Derived`) in `home`.
+pub fn require_owned_database(
+    home: &Path,
+    node_seed: &[u8; 32],
+    database_id: &str,
+) -> Result<(), String> {
+    crate::host::owned::require_owned_database(home, node_seed, database_id)
+}
+
+/// Encode canonical open-link registration material for an accepted mailbox join.
+pub fn encode_join_share_link(
+    env: Environment,
+    joined: &AcceptedInviteJoin,
+) -> Result<Zeroizing<String>, String> {
+    crate::share_link::encode_mailbox_join(
+        env,
+        joined.owner,
+        joined.body.database_id,
+        joined.body.read_key.as_bytes(),
+    )
+    .map_err(str::to_owned)
+}
+
+/// Register a joined database directly into `<home>/databases/registry.json` when `lastdbd` is offline.
+pub fn register_joined_offline(
+    home: &Path,
+    node_seed: &[u8; 32],
+    raw_link: &str,
+) -> Result<(), String> {
+    crate::host::owned::register_received_offline(home, node_seed, raw_link)
+}
+
+/// Answer one open invite if a valid request has arrived, delegating grant signing when needed.
+pub async fn answer_open_invite<F, Fut>(
+    ctx: &OwnerAnswerContext<'_>,
+    item: &OpenInvite,
+    sign_fn: F,
+) -> Result<(), MailboxError>
+where
+    F: FnOnce(encrypted_mailbox::NodeKey) -> Fut,
+    Fut: Future<Output = Result<Option<(String, u64)>, MailboxError>>,
+{
+    if ctx.now_ms == 0 || ctx.now_ms >= item.token.body.ends_at_ms.get() {
+        return invite::finish_owner(ctx.home, &item.address);
+    }
+    let Some(object) = ctx.client.fetch(ObjectKind::Mailbox, &item.address).await? else {
+        return Ok(());
+    };
+    let accepted = match invite::open_request(&object, ctx.key, &item.token, ctx.now_ms) {
+        Ok(accepted) => accepted,
+        Err(error) if error.is_transient() || matches!(error, MailboxError::Status(_)) => {
+            return Err(error);
+        }
+        Err(_) => return invite::finish_owner(ctx.home, &item.address),
+    };
+    tracing::info!(
+        target: "lastdbd::mailbox",
+        address = %item.address,
+        joiner = %accepted.display_name,
+        fingerprint = %accepted.fingerprint,
+        "invite request accepted"
+    );
+    let (entry_hash, until_ms) = if let Some(grant) = &item.grant {
+        grant.clone()
+    } else {
+        let Some(signed) = sign_fn(accepted.joiner).await? else {
+            return Ok(());
+        };
+        invite::save_grant(ctx.home, &item.address, &signed.0, signed.1)?;
+        signed
+    };
+    let read_key =
+        crate::host::owned::content_encryption_key(ctx.seed, &item.token.body.database_id.to_hex())
+            .map_err(|_| MailboxError::Configuration("read_key"))?;
+    let material = JoinMaterial {
+        joiner: accepted.joiner,
+        joiner_encryption: accepted.encryption_key,
+        read_key: &read_key,
+        entry_hash: &entry_hash,
+        until_ms,
+        now_ms: ctx.now_ms,
+    };
+    upload_owner_join(&OwnerJoinUpload {
+        home: ctx.home,
+        client: ctx.client,
+        invite: item,
+        key: ctx.key,
+        material: &material,
+    })
+    .await
+}
+
 fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> JoinHandle<()> {
     tokio::spawn(
         async move {
             while !shutdown.load(Ordering::Acquire) {
-                pass(&host).await;
+                if !crate::prepare_stop::holding() {
+                    pass(&host).await;
+                }
                 sleep_until(&shutdown, Duration::from_secs(invite::OWNER_POLL_SECS)).await;
             }
         }
@@ -49,6 +221,9 @@ async fn pass(host: &Host) {
         }
     };
     for invite in open {
+        if crate::prepare_stop::holding() {
+            break;
+        }
         if let Err(error) = one(host, &invite).await {
             tracing::warn!(
                 target: "lastdbd::mailbox",
@@ -65,57 +240,28 @@ async fn one(host: &Host, invite: &OpenInvite) -> Result<(), MailboxError> {
     if now == 0 || now >= invite.token.body.ends_at_ms.get() {
         return invite::finish_owner(&host.home, &invite.address);
     }
+    let creds = load_owner_credentials(&host.home)?;
     let Some(seed) = crate::offline_home::read_home_identity_seed(&host.home)
         .map_err(|_| MailboxError::Configuration("identity"))?
     else {
         return Err(MailboxError::Configuration("identity"));
     };
     let key = SigningKey::from_bytes(&seed);
-    let Some(object) = read_request(invite).await? else {
-        return Ok(());
-    };
-    let accepted = match invite::open_request(&object, &key, &invite.token, now) {
-        Ok(accepted) => accepted,
-        Err(error) => return drop_bad_request(host, invite, error),
-    };
-    tracing::info!(
-        target: "lastdbd::mailbox",
-        address = %invite.address,
-        joiner = %accepted.display_name,
-        fingerprint = %accepted.fingerprint,
-        "invite request accepted"
-    );
-    let (entry_hash, until_ms) = match &invite.grant {
-        Some(grant) => grant.clone(),
-        None => sign_grant(host, invite, accepted.joiner, now).await?,
-    };
-    let pending = PendingJoin {
-        invite,
-        key: &key,
+    let client = MailboxClient::connect(creds.env, creds.api_key.as_str())?;
+    let ctx = OwnerAnswerContext {
+        home: &host.home,
+        client: &client,
         seed: &seed,
-        accepted: &accepted,
-        entry_hash: &entry_hash,
-        until_ms,
+        key: &key,
         now_ms: now,
     };
-    upload_join(host, &pending).await
-}
-
-fn drop_bad_request(
-    host: &Host,
-    invite: &OpenInvite,
-    error: MailboxError,
-) -> Result<(), MailboxError> {
-    match error {
-        MailboxError::Transport | MailboxError::RateLimited | MailboxError::Status(_) => Err(error),
-        _ => invite::finish_owner(&host.home, &invite.address),
-    }
-}
-
-async fn read_request(invite: &OpenInvite) -> Result<Option<Vec<u8>>, MailboxError> {
-    let env = crate::profile::endpoints::Environment::for_upgrade()
-        .map_err(|_| MailboxError::Configuration("environment"))?;
-    fetch_public(env, ObjectKind::Mailbox, &invite.address).await
+    answer_open_invite(&ctx, invite, |joiner| async move {
+        let Some(_guard) = crate::prepare_stop::admit() else {
+            return Ok(None);
+        };
+        sign_grant(host, invite, joiner, now).await.map(Some)
+    })
+    .await
 }
 
 async fn sign_grant(
@@ -140,51 +286,7 @@ async fn sign_grant(
     let reply = chain_grant::grant(host, &database, request, host.user_hash.clone())
         .await
         .map_err(|_| MailboxError::Contract("invite.grant"))?;
-    invite::save_grant(
-        &host.home,
-        &invite.address,
-        &reply.entry_hash,
-        reply.until_ms,
-    )?;
     Ok((reply.entry_hash, reply.until_ms))
-}
-
-struct PendingJoin<'a> {
-    invite: &'a OpenInvite,
-    key: &'a SigningKey,
-    seed: &'a [u8; 32],
-    accepted: &'a encrypted_mailbox::AcceptedInviteRequest,
-    entry_hash: &'a str,
-    until_ms: u64,
-    now_ms: u64,
-}
-
-async fn upload_join(host: &Host, pending: &PendingJoin<'_>) -> Result<(), MailboxError> {
-    let creds = crate::cloud::load_verified_cloud_credentials(&host.home)
-        .map_err(|_| MailboxError::Configuration("credentials"))?
-        .ok_or(MailboxError::Configuration("credentials"))?;
-    let expected = crate::profile::endpoints::Environment::for_upgrade()
-        .map_err(|_| MailboxError::Configuration("environment"))?;
-    if creds.env != expected {
-        return Err(MailboxError::Configuration("environment"));
-    }
-    let read_key = crate::host::owned::content_encryption_key(
-        pending.seed,
-        &pending.invite.token.body.database_id.to_hex(),
-    )
-    .map_err(|_| MailboxError::Configuration("read_key"))?;
-    let material = JoinMaterial {
-        joiner: pending.accepted.joiner,
-        joiner_encryption: pending.accepted.encryption_key,
-        read_key: &read_key,
-        entry_hash: pending.entry_hash,
-        until_ms: pending.until_ms,
-        now_ms: pending.now_ms,
-    };
-    let object = invite::seal_join(pending.key, &pending.invite.token, &material)?;
-    let client = MailboxClient::connect(creds.env, creds.api_key.as_str())?;
-    client.upload(&object).await?;
-    invite::finish_owner(&host.home, &pending.invite.address)
 }
 
 async fn sleep_until(shutdown: &AtomicBool, interval: Duration) {

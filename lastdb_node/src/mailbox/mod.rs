@@ -12,7 +12,10 @@ mod transfer;
 use std::fmt;
 
 pub use seal::{open_deliver, open_mailbox, seal_deliver, seal_mailbox};
-pub use transfer::{fetch_public, invite_upload, MailboxClient, StoredObject};
+pub use transfer::{
+    complete_presigned_upload, fetch_public, invite_upload, presign_invite_upload, MailboxClient,
+    StoredObject,
+};
 
 use encrypted_mailbox::{ContractError, ObjectAddress, ObjectKind};
 use exemem_cloud_api::mailbox::{
@@ -73,7 +76,7 @@ pub enum MailboxError {
     Contract(&'static str),
     /// Seal or open failed.
     Seal,
-    /// HTTP 409 on a write-once `m/` object.
+    /// HTTP 409 or 412 on a write-once `m/` object.
     WriteOnce,
     /// HTTP 403 because a live `d/` object belongs to another account.
     CrossAccount,
@@ -91,6 +94,15 @@ pub enum MailboxError {
     Transport,
     /// Another HTTP status.
     Status(u16),
+}
+
+impl MailboxError {
+    /// Whether another HTTP attempt may succeed without changing the request.
+    #[must_use]
+    pub const fn is_transient(self) -> bool {
+        matches!(self, Self::Transport | Self::RateLimited)
+            || matches!(self, Self::Status(code) if code == 408 || (code >= 500 && code <= 599))
+    }
 }
 
 impl fmt::Display for MailboxError {

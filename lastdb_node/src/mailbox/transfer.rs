@@ -9,11 +9,12 @@ use exemem_cloud_api::mailbox::{
 };
 use reqwest::Client;
 use sha2::{Digest, Sha256};
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::cloud_backup_client::build_shared_http_client;
 use crate::profile::endpoints::{exemem_api_url_for, Environment};
 
-use super::http::{classify, field_error, get_object, https_url, post_json, put_object};
+use super::http::{classify_api, field_error, get_object, https_url, post_json, put_object};
 use super::{contract_err, ensure_enabled, public_read_url, MailboxError};
 
 /// Key, checksum, and size of an object that was stored.
@@ -30,8 +31,9 @@ pub struct StoredObject {
 /// Paid mailbox client. Constructing it requires [`super::MAILBOX_FLAG`].
 pub struct MailboxClient {
     env: Environment,
-    api_key: String,
+    api_key: Zeroizing<String>,
     http: Client,
+    transfer: Client,
 }
 
 impl std::fmt::Debug for MailboxClient {
@@ -49,31 +51,51 @@ impl MailboxClient {
         }
         Ok(Self {
             env,
-            api_key: api_key.to_owned(),
+            api_key: Zeroizing::new(api_key.to_owned()),
             http: http_client()?,
+            transfer: transfer_client()?,
         })
     }
 
-    /// `POST /mailbox/v1/upload`, then PUT the object to the 5-minute URL.
-    pub async fn upload(&self, object: &[u8]) -> Result<StoredObject, MailboxError> {
+    /// `POST /mailbox/v1/upload`, returning the 5-minute presigned PUT metadata.
+    pub async fn presign_upload(
+        &self,
+        object: &[u8],
+    ) -> Result<MailboxUploadResponse, MailboxError> {
         ensure_enabled()?;
         let prepared = prepare(object)?;
         let request = MailboxUploadRequest {
             kind: prepared.kind,
             address: prepared.address.hex(),
             size: prepared.size,
-            sha256: prepared.sha256.clone(),
+            sha256: prepared.sha256,
         };
         check_upload(&request).map_err(field_error)?;
-        let response = presign(
+        presign(
             &self.http,
             api_endpoint(self.env, MAILBOX_UPLOAD_PATH)?,
-            Some(&self.api_key),
+            Some(self.api_key.as_str()),
             &request,
             prepared.kind,
         )
-        .await?;
-        store(&self.http, &prepared, response, object).await
+        .await
+    }
+
+    /// PUT `object` to a previously presigned 5-minute upload URL.
+    pub async fn put_presigned(
+        &self,
+        object: &[u8],
+        response: &MailboxUploadResponse,
+    ) -> Result<StoredObject, MailboxError> {
+        ensure_enabled()?;
+        let prepared = prepare(object)?;
+        store(&self.transfer, &prepared, response, object).await
+    }
+
+    /// `POST /mailbox/v1/upload`, then PUT the object to the 5-minute URL.
+    pub async fn upload(&self, object: &[u8]) -> Result<StoredObject, MailboxError> {
+        let response = self.presign_upload(object).await?;
+        self.put_presigned(object, &response).await
     }
 
     /// `POST /mailbox/v1/voucher`. ExeMem stores the hash, not a raw voucher.
@@ -87,12 +109,12 @@ impl MailboxClient {
         let (status, body) = post_json(
             &self.http,
             api_endpoint(self.env, MAILBOX_VOUCHER_PATH)?,
-            Some(&self.api_key),
+            Some(self.api_key.as_str()),
             request,
         )
         .await?;
         if status != 200 {
-            return Err(classify(None, status, &body));
+            return Err(classify_api(None, status, &body));
         }
         serde_json::from_slice(&body).map_err(|_| MailboxError::Contract("voucher.response"))
     }
@@ -107,34 +129,65 @@ impl MailboxClient {
     }
 }
 
+/// Request the 5-minute presigned PUT URL for an invite upload, spending the single-use voucher.
+pub async fn presign_invite_upload(
+    env: Environment,
+    voucher: &str,
+    object: &[u8],
+) -> Result<MailboxUploadResponse, MailboxError> {
+    ensure_enabled()?;
+    let prepared = prepare(object)?;
+    if prepared.kind != MailboxUploadKind::Mailbox {
+        return Err(MailboxError::Contract("object.kind"));
+    }
+    let mut request = MailboxInviteUploadRequest {
+        voucher: voucher.to_owned(),
+        address: prepared.address.hex(),
+        size: prepared.size,
+        sha256: prepared.sha256,
+    };
+    if let Err(field) = check_invite_upload(&request) {
+        request.voucher.zeroize();
+        return Err(field_error(field));
+    }
+    let http = match http_client() {
+        Ok(http) => http,
+        Err(err) => {
+            request.voucher.zeroize();
+            return Err(err);
+        }
+    };
+    let url = match api_endpoint(env, MAILBOX_INVITE_UPLOAD_PATH) {
+        Ok(url) => url,
+        Err(err) => {
+            request.voucher.zeroize();
+            return Err(err);
+        }
+    };
+    let result = presign(&http, url, None, &request, MailboxUploadKind::Mailbox).await;
+    request.voucher.zeroize();
+    result
+}
+
+/// Complete a presigned object PUT using the DNS-rebinding-guarded transfer client.
+pub async fn complete_presigned_upload(
+    object: &[u8],
+    response: &MailboxUploadResponse,
+) -> Result<StoredObject, MailboxError> {
+    ensure_enabled()?;
+    let prepared = prepare(object)?;
+    let transfer = transfer_client()?;
+    store(&transfer, &prepared, response, object).await
+}
+
 /// Invite upload. The voucher replaces the account key. The object must be a mailbox object.
 pub async fn invite_upload(
     env: Environment,
     voucher: &str,
     object: &[u8],
 ) -> Result<StoredObject, MailboxError> {
-    ensure_enabled()?;
-    let prepared = prepare(object)?;
-    if prepared.kind != MailboxUploadKind::Mailbox {
-        return Err(MailboxError::Contract("object.kind"));
-    }
-    let request = MailboxInviteUploadRequest {
-        voucher: voucher.to_owned(),
-        address: prepared.address.hex(),
-        size: prepared.size,
-        sha256: prepared.sha256.clone(),
-    };
-    check_invite_upload(&request).map_err(field_error)?;
-    let http = http_client()?;
-    let response = presign(
-        &http,
-        api_endpoint(env, MAILBOX_INVITE_UPLOAD_PATH)?,
-        None,
-        &request,
-        MailboxUploadKind::Mailbox,
-    )
-    .await?;
-    store(&http, &prepared, response, object).await
+    let response = presign_invite_upload(env, voucher, object).await?;
+    complete_presigned_upload(object, &response).await
 }
 
 /// GET one object from the public host. HTTP 404 is `Ok(None)`.
@@ -181,15 +234,15 @@ async fn presign(
 ) -> Result<MailboxUploadResponse, MailboxError> {
     let (status, bytes) = post_json(http, url, api_key, body).await?;
     if status != 200 {
-        return Err(classify(Some(kind), status, &bytes));
+        return Err(classify_api(Some(kind), status, &bytes));
     }
     serde_json::from_slice(&bytes).map_err(|_| MailboxError::Contract("upload.response"))
 }
 
 async fn store(
-    http: &Client,
+    transfer: &Client,
     prepared: &Prepared,
-    response: MailboxUploadResponse,
+    response: &MailboxUploadResponse,
     object: &[u8],
 ) -> Result<StoredObject, MailboxError> {
     let expected = match prepared.kind {
@@ -199,10 +252,12 @@ async fn store(
     if response.key != expected || response.expires_in_seconds != PRESIGN_TTL_SECONDS {
         return Err(MailboxError::Contract("upload.response"));
     }
+    relay_protocol::presigned::validate_presigned_url("", &response.url)
+        .map_err(|_| MailboxError::Contract("upload.url"))?;
     let url = https_url(&response.url, MailboxError::Contract("upload.url"))?;
-    put_object(http, url, prepared.kind, &prepared.sha256, object).await?;
+    put_object(transfer, url, prepared.kind, &prepared.sha256, object).await?;
     Ok(StoredObject {
-        key: response.key,
+        key: response.key.clone(),
         sha256: prepared.sha256.clone(),
         size: prepared.size,
     })
@@ -234,6 +289,11 @@ fn api_endpoint(env: Environment, path: &str) -> Result<reqwest::Url, MailboxErr
 
 fn http_client() -> Result<Client, MailboxError> {
     build_shared_http_client().map_err(|_| MailboxError::Transport)
+}
+
+fn transfer_client() -> Result<Client, MailboxError> {
+    relay_transfer::upload_client_with_resolver(Some(relay_transfer::dns_resolver("")))
+        .map_err(|_| MailboxError::Transport)
 }
 
 fn acceptable_key(api_key: &str) -> bool {

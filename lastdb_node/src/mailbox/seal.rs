@@ -55,7 +55,10 @@ pub fn seal_mailbox(
 }
 
 /// Open a mailbox object with the receiver's X25519 secret.
-pub fn open_mailbox(object: &[u8], recipient_secret: &[u8; 32]) -> Result<Vec<u8>, MailboxError> {
+pub fn open_mailbox(
+    object: &[u8],
+    recipient_secret: &[u8; 32],
+) -> Result<Zeroizing<Vec<u8>>, MailboxError> {
     ensure_enabled()?;
     let sealed = split_object(object).map_err(contract_err)?;
     require_kind(&sealed.header, ObjectKind::Mailbox)?;
@@ -77,6 +80,7 @@ pub fn open_mailbox(object: &[u8], recipient_secret: &[u8; 32]) -> Result<Vec<u8
     let aad = associated_data(&sealed.header).map_err(contract_err)?;
     let envelope = &sealed.ciphertext[X25519_PUBLIC_KEY_BYTES..];
     fold_db::crypto::envelope::decrypt_envelope_with_aad(key.deref(), &aad, envelope)
+        .map(Zeroizing::new)
         .map_err(|_| MailboxError::Seal)
 }
 
