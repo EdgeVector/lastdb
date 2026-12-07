@@ -348,11 +348,14 @@ fn app_paths(home: &Path, app: &str, phase: StepPhase) -> Result<StepPaths, Stri
     let probe_home = create_probe_home()?;
     #[cfg(unix)]
     if phase == StepPhase::Registered && ctx.paths.bound {
-        let probe_sock = probe_home.path().join(lastdb_node::lastdb_uds::SOCKET_FILE_NAME);
+        let probe_sock = probe_home
+            .path()
+            .join(lastdb_node::lastdb_uds::SOCKET_FILE_NAME);
         std::os::unix::fs::symlink(&ctx.paths.socket, &probe_sock)
             .map_err(|error| format!("could not link {}: {error}", probe_sock.display()))?;
     }
-    ctx.extra_writable_dirs.push(probe_home.path().to_path_buf());
+    ctx.extra_writable_dirs
+        .push(probe_home.path().to_path_buf());
     Ok(StepPaths {
         ctx,
         tmp,

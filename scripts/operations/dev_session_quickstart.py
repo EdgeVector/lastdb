@@ -190,8 +190,9 @@ def prepare_tarball_release(source):
     launcher = source / "bin" / APP
     launcher.write_text(
         "#!/bin/sh\nset -eu\ncd \"$(dirname \"$0\")/..\"\n"
-        "if [ \"${1:-}\" = \"sandbox-probe\" ] || [ \"${1:-}\" = \"af-unix-probe\" ]; then "
-        "exec python3 ./sandbox_probe.py \"$@\"; fi\nexec bun ./app.ts \"$@\"\n"
+        "if [ \"${1:-}\" = \"sandbox-probe\" ]; then shift; exec python3 ./sandbox_probe.py \"$@\"; fi\n"
+        "if [ \"${1:-}\" = \"af-unix-probe\" ]; then exec python3 ./sandbox_probe.py \"$@\"; fi\n"
+        "exec bun ./app.ts \"$@\"\n"
     )
     launcher.chmod(0o755)
     rev2, key = commit(source, "Release 0.1.1 with sandbox probe"), f"url.{source.as_uri()}.insteadOf"
