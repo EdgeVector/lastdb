@@ -162,6 +162,11 @@ pub mod endpoints {
     static HOME_ENV: OnceLock<Environment> = OnceLock::new();
 
     #[must_use]
+    pub fn dev_configuration_error() -> Option<&'static str> {
+        super::dev_endpoints::rejection()
+    }
+
+    #[must_use]
     pub fn registry_index_url_for(env: Environment) -> &'static str {
         match env {
             Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.registry_index),

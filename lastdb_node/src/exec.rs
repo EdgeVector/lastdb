@@ -289,8 +289,9 @@ pub(in crate::exec) fn data_route_budget(route: DataRoute) -> Duration {
             .saturating_add(admin_handler_timeout()),
         // The handler applies the real deadline and maps a timeout into the app
         // API error shape. This budget only keeps that reply from becoming plain text.
-        DataRoute::V1Databases => admin_handler_timeout().saturating_add(handler_timeout()),
-        DataRoute::V1Mailbox => admin_handler_timeout().saturating_add(handler_timeout()),
+        DataRoute::V1Databases | DataRoute::V1Mailbox => {
+            admin_handler_timeout().saturating_add(handler_timeout())
+        }
         _ => handler_timeout(),
     }
 }

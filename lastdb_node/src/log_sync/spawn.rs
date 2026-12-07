@@ -206,9 +206,7 @@ async fn run_turn_and_pause(
     }
 }
 
-/// One turn of every open database of the table, the default database first. A database
-/// whose store is not open runs no turn: `/api/status` names it.
-async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries, fast_proof: bool) {
+async fn open_waiting_databases(host: &Arc<Host>, retries: &mut Retries) {
     // A database that waits for its birth opens when the relay gives it. Its turn runs below.
     for waiting in host.databases.waiting() {
         if crate::soft_restart::requested() {
@@ -226,6 +224,12 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
             super::Waited::Open | super::Waited::Failed(_) => {}
         }
     }
+}
+
+/// One turn of every open database of the table, the default database first. A database
+/// whose store is not open runs no turn: `/api/status` names it.
+async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries, fast_proof: bool) {
+    open_waiting_databases(host, retries).await;
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
     for database in databases {

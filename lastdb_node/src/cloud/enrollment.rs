@@ -153,6 +153,9 @@ pub async fn register_native_device(
     };
     let base = exemem_api_url_for(environment);
     if base.is_empty() {
+        if let Some(reason) = crate::profile::endpoints::dev_configuration_error() {
+            return Err(reason.to_owned());
+        }
         return Err(format!(
             "Exemem API URL for {environment} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
         ));

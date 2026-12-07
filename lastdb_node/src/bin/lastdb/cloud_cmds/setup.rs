@@ -110,6 +110,9 @@ fn initialize(
 pub(super) fn canonical_backup_endpoint(env: Environment) -> Result<String, String> {
     let url = exemem_api_url_for(env);
     if url.is_empty() {
+        if let Some(reason) = lastdb_node::profile::endpoints::dev_configuration_error() {
+            return Err(reason.to_owned());
+        }
         return Err(format!(
             "Exemem API URL for {env} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
         ));

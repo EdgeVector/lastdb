@@ -106,6 +106,7 @@ fn exact(path: &str) -> Option<&'static str> {
         "/v1/write" => "/v1/write",
         "/v1/x/changes" => "/v1/x/changes",
         "/v1/x/databases" => "/v1/x/databases",
+        "/v1/x/mailbox" => "/v1/x/mailbox",
         "/v1/x/app_bind" => "/v1/x/app_bind",
         _ => return None,
     })

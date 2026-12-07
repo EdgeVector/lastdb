@@ -37,6 +37,12 @@ struct RawDevEndpoints {
 }
 
 static DEV_ENDPOINTS: OnceLock<Option<DevEndpoints>> = OnceLock::new();
+static REJECTION: OnceLock<&'static str> = OnceLock::new();
+
+pub(super) fn rejection() -> Option<&'static str> {
+    let _ = get();
+    REJECTION.get().copied()
+}
 
 pub(super) fn get() -> Option<&'static DevEndpoints> {
     DEV_ENDPOINTS.get_or_init(load).as_ref()
@@ -169,6 +175,7 @@ fn validate_dev_url(field: &str, value: Option<&str>) -> Result<(), ()> {
         return Err(());
     }
     if matches_prod_url(trimmed) {
+        let _ = REJECTION.set("runtime DEV configuration collides with a compiled PROD endpoint");
         tracing::warn!(
             "runtime DEV endpoint '{field}' collides with a compiled-in PROD URL; rejecting DEV config"
         );
@@ -193,11 +200,19 @@ fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> bool {
         .registry_list_key
         .as_deref()
         .is_some_and(matches_prod_key)
-        || parsed
-            .node_release_keys
-            .iter()
-            .any(|key| matches_prod_key(key))
     {
+        let _=REJECTION.set("runtime DEV configuration rejected: registry_list_key reuses a compiled PROD public key");
+        tracing::warn!(
+            "runtime DEV registry_list_key reuses a compiled PROD public key; rejecting DEV config"
+        );
+        return false;
+    }
+    if parsed
+        .node_release_keys
+        .iter()
+        .any(|key| matches_prod_key(key))
+    {
+        let _=REJECTION.set("runtime DEV configuration rejected: node_release_keys reuses a compiled PROD public key");
         tracing::warn!(
             "runtime DEV configuration reuses a compiled-in PROD public key; rejecting DEV config"
         );
@@ -230,6 +245,7 @@ fn leak_release_keys(values: &[String]) -> &'static [&'static str] {
 
 fn parse_dev_endpoints(raw: &str) -> Option<DevEndpoints> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        let _ = REJECTION.set("runtime DEV environments configuration is not valid JSON");
         tracing::warn!("runtime DEV environments configuration is not valid JSON");
         return None;
     };
@@ -245,6 +261,7 @@ fn parse_dev_endpoints(raw: &str) -> Option<DevEndpoints> {
         return None;
     }
     let Ok(parsed) = serde_json::from_value::<RawDevEndpoints>(entry) else {
+        let _ = REJECTION.set("runtime DEV environments configuration has invalid field types");
         tracing::warn!("runtime DEV environments configuration has invalid field types");
         return None;
     };
