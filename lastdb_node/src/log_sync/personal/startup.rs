@@ -196,11 +196,8 @@ async fn pull_joined_inner(
 /// behind is prepared in this one pass over the table, so one restart in place moves all of
 /// them in. The pass starts with the default database, so a relay that stops answering is
 /// asked about that one first.
-pub(in crate::log_sync) async fn catch_up_at_start(
-    host: &Arc<Host>,
-    client: &RelayClient,
-) -> HashMap<String, String> {
-    let mut ask = true;
+pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>) -> HashMap<String, String> {
+    let mut clients: HashMap<String, (RelayClient, bool)> = HashMap::new();
     let mut failures = HashMap::new();
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
@@ -208,7 +205,22 @@ pub(in crate::log_sync) async fn catch_up_at_start(
         if mutation_log::DatabaseId::from_hex(&database.id).is_err() {
             continue;
         }
-        if let Err(error) = Box::pin(start(host, client, &database, &mut ask)).await {
+        let Some(base) = crate::log_sync::database_relay_url(host, &database.id) else {
+            continue;
+        };
+        let (client, ask) = match clients.entry(base) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                match RelayClient::for_host(host, entry.key()) {
+                    Ok(client) => entry.insert((client, true)),
+                    Err(error) => {
+                        failures.insert(database.id.clone(), error);
+                        continue;
+                    }
+                }
+            }
+        };
+        if let Err(error) = Box::pin(start(host, client, &database, ask)).await {
             tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "a database did not catch up at start");
             failures.insert(database.id.clone(), error);
         }

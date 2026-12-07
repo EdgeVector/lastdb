@@ -57,6 +57,29 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
+
+/// Trusted route of one database. An explicit process override takes precedence.
+pub(super) fn database_relay_url(host: &crate::host::Host, database_id: &str) -> Option<String> {
+    if let Some(base) = explicit_relay_url() {
+        return Some(base);
+    }
+    if let Some(row) = host.owned.row_of(database_id) {
+        if let Some(base) = row.relay {
+            return (!base.trim().is_empty()).then_some(base);
+        }
+        // Older normal read-link registrations may have no cached route. Derive it
+        // without rewriting their registry or enabling a personal cloud connection.
+        if let crate::host::owned::ReadKey::Given { link, owner, .. } = row.read_key {
+            let opened = crate::share_link::open(&link).ok()?;
+            if opened.database_id() != database_id || opened.publisher_hex() != owner {
+                return None;
+            }
+            let base = opened.relay_url();
+            return (!base.trim().is_empty()).then_some(base);
+        }
+    }
+    relay_base_url(&host.home)
+}
 pub(crate) use personal::{
     held, holds_birth, known_snapshot, last_reclaim, reclaim_status, request_reclaim,
     request_snapshot, snapshot_status, write_path, WritePath, SNAPSHOT_NOT_ADMITTED,
@@ -95,15 +118,7 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
 /// the host boots and before it serves. Any database still holding `Mark::Replacing` after
 /// this step — including on an offline start without a relay — is kept closed.
 pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
-    let mut failures = std::collections::HashMap::new();
-    if let Some(base) = relay_base_url(&host.home) {
-        match relay::RelayClient::for_host(host, &base) {
-            Ok(client) => failures = personal::catch_up_at_start(host, &client).await,
-            Err(error) => {
-                tracing::warn!(target: "lastdbd::log_sync", %error, "the catch-up at start has no relay client");
-            }
-        }
-    }
+    let failures = personal::catch_up_at_start(host).await;
     personal::settle_replacing_at_start(host, &failures).await;
 }
 pub use spawn::spawn;

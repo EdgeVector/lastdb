@@ -95,8 +95,12 @@ async fn one_round(
     if crate::soft_restart::requested() {
         return;
     }
-    let base = crate::cloud::relay_base_url(&host.home)
-        .or_else(|| host.owned.rows().into_iter().find_map(|row| row.relay));
+    let base = crate::cloud::relay_base_url(&host.home).or_else(|| {
+        host.owned
+            .rows()
+            .into_iter()
+            .find_map(|row| super::database_relay_url(host, &row.id))
+    });
     retries.select(base.as_deref());
     match base {
         None => {
@@ -259,9 +263,8 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
         }
         let one = Seen::before(host, database);
         let id = one.database.id.as_str();
-        let route = crate::cloud::explicit_relay_url()
-            .or_else(|| host.owned.row_of(id).and_then(|row| row.relay));
-        if route.is_none() && crate::cloud::relay_base_url(&host.home).is_none() {
+        let route = super::database_relay_url(host, id);
+        if route.is_none() {
             continue;
         }
         let routed = routed_client(host, route.as_deref(), client);
