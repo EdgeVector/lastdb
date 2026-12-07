@@ -328,7 +328,8 @@ Write each schema field once. In `schemas`, `fields` is an object from the
 field name to an object with a required `type` and optional `description`,
 `classifications`, `interest_category`, `version`, `declaration`, and `hash`.
 `schema_type` and `descriptive_name` can be left out. When `record_keys` is
-present, `schema_type` follows `record_keys.primary.kind`. A blank
+present, `schema_type` follows `record_keys.primary.kind`; otherwise it defaults
+to `Hash`. A blank
 `descriptive_name` becomes the schema's local name. Names in the object are
 stored in sorted order. The older form, a `fields` array plus separate
 `field_*` maps, is still read. Do not mix the two in one entry.
