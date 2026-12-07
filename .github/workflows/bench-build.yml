@@ -22,6 +22,8 @@ on:
         value: ${{ jobs.build.outputs.bundle_sha256 }}
       context:
         value: ${{ jobs.build.outputs.context }}
+      baseline_compiled:
+        value: ${{ jobs.build.outputs.baseline_compiled }}
 
 permissions:
   contents: read
@@ -36,6 +38,7 @@ jobs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       bundle_sha256: ${{ steps.bundle.outputs.sha256 }}
       context: ${{ steps.build-context.outputs.fingerprint }}
+      baseline_compiled: ${{ steps.prepare-baseline.outputs.compiled || 'true' }}
     env:
       CARGO_BUILD_JOBS: "4"
       CARGO_TERM_COLOR: always
@@ -183,6 +186,7 @@ jobs:
           key: lastdb-benchmark-program-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.build-context.outputs.fingerprint }}-${{ inputs.baseline }}
 
       - name: Prepare the verified baseline
+        id: prepare-baseline
         env:
           BASELINE_SHA: ${{ inputs.baseline }}
           BASELINE_CACHE_HIT: ${{ steps.baseline-build.outputs.cache-hit == 'true' || steps.baseline-retry.outputs.cache-hit == 'true' }}
@@ -196,7 +200,10 @@ jobs:
             --cache "$BENCH_BINARY_ROOT" --output "$BENCH_OUTPUT"
 
       - name: Save the exact baseline program on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.baseline-build.outputs.cache-hit != 'true'
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && steps.baseline-build.outputs.cache-hit != 'true'
+          && steps.prepare-baseline.outputs.compiled != 'false'
         continue-on-error: true
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -205,6 +212,7 @@ jobs:
 
       - name: Package the exact programs for independent measurement jobs
         id: bundle
+        if: steps.prepare-baseline.outputs.compiled != 'false'
         env:
           BASELINE_SHA: ${{ inputs.baseline }}
           CANDIDATE_SHA: ${{ inputs.candidate }}

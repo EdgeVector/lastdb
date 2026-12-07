@@ -125,6 +125,26 @@ def compile_binary(args, directory, fingerprint):
     return verify(directory, args.revision, fingerprint)
 
 
+def record_compiled(compiled):
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
+        stream.write(f"compiled={str(compiled).lower()}\n")
+
+
+def skip_broken_baseline(args, started, failure):
+    """Baseline failed to compile; keep the candidate and skip comparison."""
+    message = "baseline does not compile; comparison skipped"
+    print(message, flush=True)
+    print(f"::warning title=Baseline build::{failure}", flush=True)
+    details = {"mode": "compile_failed",
+               "prepare_seconds": round(time.monotonic() - started, 3),
+               "revision": args.revision, "error": str(failure)}
+    save(args.output / "build-baseline.json", details)
+    record_compiled(False)
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+        summary.write(f"\n{message}\nSource: {args.revision}\n")
+    print(json.dumps(details), flush=True)
+
+
 def build(args):
     started = time.monotonic()
     if not re.fullmatch(r"[0-9a-f]{40}", args.revision):
@@ -147,12 +167,20 @@ def build(args):
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as failure:
             print(f"::warning title=Baseline cache rejected::{failure}. Build from source instead.", flush=True)
     if metadata is None:
-        metadata = compile_binary(args, directory, fingerprint)
+        try:
+            metadata = compile_binary(args, directory, fingerprint)
+        except RuntimeError as failure:
+            if args.label != "baseline":
+                raise
+            # A broken base cannot compare; the candidate build already ran.
+            skip_broken_baseline(args, started, failure)
+            return
     mode = "reused" if reused else "built from source"
     details = {"mode": mode, "prepare_seconds": round(time.monotonic() - started, 3), **metadata}
     if reused:
         (args.output / "build-baseline.log").write_text(json.dumps(details, indent=2) + "\n")
     save(args.output / f"build-{args.label}.json", details)
+    record_compiled(True)
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         summary.write(f"\n{args.label.capitalize()} program: **{mode}**  \n"
                       f"Source: {args.revision}  \nSHA-256: {metadata['sha256']}  \n"

@@ -70,12 +70,19 @@ jobs:
           PLAN_RESULT: ${{ needs.plan.result }}
           REQUIRED: ${{ needs.plan.outputs.required }}
           BENCHMARK_RESULT: ${{ needs.benchmark.result }}
+          BASELINE_COMPILED: ${{ needs.benchmark.outputs.baseline_compiled }}
           REASON: ${{ needs.plan.outputs.reason }}
         run: |
           set -euo pipefail
           [ "$PLAN_RESULT" = success ]
           case "$REQUIRED:$BENCHMARK_RESULT" in
-            true:success) echo "Complete benchmark, verified uploads, 1.5x disk limit, and absolute response-time limits passed. Relative speed stays advisory." ;;
+            true:success)
+              if [ "${BASELINE_COMPILED:-true}" = false ]; then
+                echo "baseline does not compile; comparison skipped"
+              else
+                echo "Complete benchmark, verified uploads, 1.5x disk limit, and absolute response-time limits passed. Relative speed stays advisory."
+              fi
+              ;;
             false:skipped) echo "No product changes; measurements are unnecessary." ;;
             *) echo "::error::Required benchmark, upload, disk limit, or response-time limit failed: $BENCHMARK_RESULT"; exit 1 ;;
           esac

@@ -929,8 +929,11 @@ directly.
   `LASTDB_SOCKET_PATH` set to the app socket and `LASTDB_APP` set to the app
   id in the installed receipt. `POST /api/apps/register` answers with that
   same id: the node returns the `app` it was sent, and install sends the
-  receipt's app id. Install steps do not receive `LASTDB_APP`. The launcher
-  starts the program whether the node is up, down, or slow.
+  receipt's app id. Install steps do not receive `LASTDB_APP`. They do receive
+  `LASTDB_APP_ID`, `LASTDB_APP_SOURCE_DIR`, and `LASTDB_APP_SHA` (the listed
+  commit). A registry tarball install has no git history; LastDB plants a
+  detached-HEAD stub so `git rev-parse HEAD` still returns that commit. The
+  launcher starts the program whether the node is up, down, or slow.
 - On activation, and on rollback, the installer registers that version's
   access, so a process that is already running is served under the new lists
   at once. If activation fails and the previous version is restored, the
