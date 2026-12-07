@@ -7,6 +7,7 @@ import subprocess
 import sys
 import uuid
 
+import record_sandbox_databases
 from harness import send_unix_request
 from record_runs import require
 
@@ -123,7 +124,7 @@ def read(socket, app=APP, **extra):
     return reply["results"][0]
 
 
-def _install_local_app(apps_root, app_id, extensions, script_text):
+def install_local_app(apps_root, app_id, extensions, script_text, access=None, schemas=None):
     app_dir = (apps_root / app_id).resolve()
     data_dir = app_dir / "data"
     data_dir.mkdir(parents=True, mode=0o700)
@@ -142,6 +143,8 @@ def _install_local_app(apps_root, app_id, extensions, script_text):
             "probe": [{"argv": ["true"]}],
         },
     }
+    if schemas is not None:
+        manifest["schemas"] = schemas
     (source_dir / "lastdb-app.json").write_text(json.dumps(manifest))
     receipt = {
         "app_id": app_id, "sha": "a" * 40, "version": "1.0.0", "channel": "next",
@@ -152,7 +155,7 @@ def _install_local_app(apps_root, app_id, extensions, script_text):
             "source": manifest["source"], "api_version": 1, "lastdb_build": "local",
             "publisher_account": "local", "publisher_key": "", "publisher_sig": "",
             "status": "listed", "published_at": "1970-01-01T00:00:00Z",
-            "access": {"read": {}, "write": {}, "extensions": extensions},
+            "access": access if access is not None else {"read": {}, "write": {}, "extensions": extensions},
             "dependencies": {},
         },
     }
@@ -204,8 +207,8 @@ def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
     if cli is not None:
         apps_root = (node.root / "app-bind-apps").resolve()
         apps_root.mkdir(mode=0o700)
-        w_data = _install_local_app(apps_root, WRAPPER_RUN, ["app_bind"], WRAPPER_SCRIPT)
-        t_data = _install_local_app(apps_root, TARGET_RUN, [], TARGET_SCRIPT)
+        w_data = install_local_app(apps_root, WRAPPER_RUN, ["app_bind"], WRAPPER_SCRIPT)
+        t_data = install_local_app(apps_root, TARGET_RUN, [], TARGET_SCRIPT)
         node.call("/api/apps/register", {
             "app": WRAPPER_RUN, "data": str(w_data),
             "access": {"read": [], "write": [], "extensions": ["app_bind"]},
@@ -275,6 +278,8 @@ def exercise(node, cli=None):
             "bound socket widened the app grant")
 
     tracked_dirs = _exercise_app_bind_extension(node, normal, bound, base, work_id, cli)
+    if cli is not None:
+        record_sandbox_databases.exercise(node, cli, work_id, install_local_app)
 
     node.call("/api/apps/unregister", {"app": APP})
     status, _ = call(bound, "/v1/read", {"reads": [{"schema": "RecordById", "key": {"hash": "app-binding"}}]})

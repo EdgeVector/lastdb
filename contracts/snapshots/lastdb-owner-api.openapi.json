@@ -633,6 +633,10 @@
       "DatabasesListReply": {
         "additionalProperties": true,
         "properties": {
+          "contact": {
+            "description": "This node's public share contact (populated on `POST /v1/x/databases` `action = \"list\"`).",
+            "type": "string"
+          },
           "databases": {
             "items": {
               "$ref": "#/components/schemas/DatabasesListItem"
@@ -641,6 +645,10 @@
           },
           "ok": {
             "type": "boolean"
+          },
+          "recipient_public_key": {
+            "description": "64 lowercase hex public Ed25519 node identity key matching `contact`.",
+            "type": "string"
           },
           "user_hash": {
             "type": "string"

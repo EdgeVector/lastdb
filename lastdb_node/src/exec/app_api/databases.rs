@@ -110,17 +110,8 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
     if action == "schemas" {
         return super::schema_metadata::restrict(response);
     }
-    if let Some(bound) = bound.filter(|_| action == "list") {
-        let mut body: Value = serde_json::from_slice(&response.body)
-            .map_err(|_| HostError::internal("could not read the database list"))?;
-        let rows = body["databases"]
-            .as_array_mut()
-            .ok_or_else(|| HostError::internal("the database list is incomplete"))?;
-        rows.retain(|row| row["id"].as_str() == Some(bound.as_ref()));
-        if let Some(row) = rows.first_mut() {
-            row["default"] = Value::Bool(true);
-        }
-        return Ok(super::ok(&body));
+    if action == "list" {
+        return super::databases_contact::list_with_contact(&response.body, bound.as_deref(), host);
     }
     Ok(response)
 }

@@ -10,16 +10,16 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
 use app_identity_crypto::{Access, SchemaSet, ALL_SCHEMAS};
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use serde_json::Value;
 
+mod app_socket;
 mod definition_id;
 pub(crate) use definition_id::portable_id as portable_definition_id;
 mod manifest;
-use manifest::{node_reason, refused};
+use manifest::refused;
 
 struct Pending {
     schema: DeclarativeSchemaDefinition,
@@ -32,7 +32,7 @@ pub(crate) fn place(
     home: &Path,
     access: &Access,
 ) -> Result<(), String> {
-    place_at(source, app_id, home, access, "")
+    place_at(source, app_id, home, access, None)
 }
 
 pub(crate) fn place_installed(
@@ -60,8 +60,13 @@ pub(crate) fn place_installed(
         .access
         .as_ref()
         .ok_or_else(|| format!("app '{app_id}' declares no LastDB access"))?;
-    let prefix = format!("/api/databases/{database}");
-    place_at(&current.join("source"), app_id, home, access, &prefix)
+    place_at(
+        &current.join("source"),
+        app_id,
+        home,
+        access,
+        Some(database),
+    )
 }
 
 fn place_at(
@@ -69,15 +74,14 @@ fn place_at(
     app_id: &str,
     home: &Path,
     access: &Access,
-    prefix: &str,
+    database: Option<&str>,
 ) -> Result<(), String> {
     let wanted = signed_pairs(access)?;
     let wide = side_is_all(&access.read) || side_is_all(&access.write);
     if wanted.is_empty() && !wide {
         return Ok(());
     }
-    let socket = lastdb_node::lastdb_uds::socket_path(home);
-    let (held, marks) = node_definitions(&socket, prefix)?;
+    let (socket_mode, (held, marks)) = app_socket::node_definitions(home, database)?;
     let mut loaded = None;
     let mut pending = Vec::new();
     for (name, signed_id) in &wanted {
@@ -107,7 +111,7 @@ fn place_at(
         own_schemas(&mut loaded, source, app_id, node, &wanted, &mut pending)?;
     }
     for item in pending {
-        post_one(&socket, app_id, prefix, item)?;
+        app_socket::post_one(&socket_mode, app_id, database, item)?;
     }
     Ok(())
 }
@@ -301,78 +305,4 @@ fn not_placed(name: &str, signed_id: &str, node: &str, manifest: &str) -> String
     format!(
         "schema '{name}' at signed definition {signed_id} was not placed: {node}; manifest: {manifest}"
     )
-}
-
-type Held = (BTreeMap<String, Option<String>>, BTreeMap<String, Value>);
-
-/// The definition id and the field marks of each schema the node holds, by name.
-fn node_definitions(socket: &Path, prefix: &str) -> Result<Held, String> {
-    let path = if prefix.is_empty() {
-        "/api/schemas?include_definition_ids=true".to_owned()
-    } else {
-        format!("{prefix}/schemas?include_definition_ids=true")
-    };
-    let raw = crate::uds_client::get_path_retry(socket, &path, Duration::from_secs(30))
-        .map_err(|error| format!("cannot read schemas from the node: {error}"))?;
-    let held = crate::uds_client::parse_json_response(&raw, "GET /api/schemas")
-        .map_err(|error| format!("cannot read schemas from the node: {error}"))?;
-    let Some(rows) = held
-        .get("data")
-        .unwrap_or(&held)
-        .get("schemas")
-        .and_then(Value::as_array)
-    else {
-        return Err("cannot read schemas from the node: response has no schemas".into());
-    };
-    let (mut out, mut marks) = (BTreeMap::new(), BTreeMap::new());
-    for row in rows {
-        let Some(name) = row.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        if let Some(held) = row.get("field_keys") {
-            marks.insert(name.to_owned(), held.clone());
-        }
-        let id = row
-            .get("definition_id")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        out.insert(name.to_owned(), id);
-    }
-    Ok((out, marks))
-}
-
-fn post_one(socket: &Path, app_id: &str, prefix: &str, item: Pending) -> Result<(), String> {
-    let name = item.schema.name.clone();
-    let namespace = name.split_once('/').map_or("", |(namespace, _)| namespace);
-    let mut body = serde_json::json!({ "app_id": namespace, "schema": item.schema });
-    if let Some(retention) = item.retention {
-        if namespace != app_id {
-            return Err(refused(
-                &name,
-                &format!("app '{app_id}' may not set retention on namespace '{namespace}'"),
-            ));
-        }
-        body["retention"] = retention;
-    }
-    let path = if prefix.is_empty() {
-        "/api/apps/declare-schema".to_owned()
-    } else {
-        format!("{prefix}/apps/declare-schema")
-    };
-    let raw = crate::uds_client::post_json_admin_as(socket, &path, &body, Some(app_id))
-        .map_err(|error| refused(&name, &error))?;
-    accept_declare(&name, &raw)?;
-    // One line per schema this install placed, on stderr so the JSON on
-    // stdout stays whole.
-    eprintln!("placed schema {name} from the app's manifest");
-    Ok(())
-}
-
-fn accept_declare(name: &str, raw: &str) -> Result<(), String> {
-    let Err(fallback) =
-        crate::uds_client::parse_json_response(raw, "POST /api/apps/declare-schema")
-    else {
-        return Ok(());
-    };
-    Err(refused(name, &node_reason(raw).unwrap_or(fallback)))
 }

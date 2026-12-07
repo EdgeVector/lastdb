@@ -349,8 +349,12 @@ pub enum DatabasesRequest {
 /// `DatabasesListReply` from `contracts/snapshots/lastdb-app-api.openapi.json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DatabasesListReply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<String>,
     pub databases: Vec<DatabasesListItem>,
     pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient_public_key: Option<String>,
     pub user_hash: String,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,

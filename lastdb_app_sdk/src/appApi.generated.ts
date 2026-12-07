@@ -386,8 +386,12 @@ export interface DatabasesListItem {
 }
 
 export interface DatabasesListReply {
+  /** This node's public share contact (populated on `POST /v1/x/databases` `action = "list"`). */
+  contact?: string;
   databases: DatabasesListItem[];
   ok: boolean;
+  /** 64 lowercase hex public Ed25519 node identity key matching `contact`. */
+  recipient_public_key?: string;
   user_hash: string;
   [key: string]: unknown;
 }

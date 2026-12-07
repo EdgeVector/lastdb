@@ -6,6 +6,8 @@ mod admin_cmds;
 mod alternate_index_cmd;
 #[path = "lastdb/app_cmds.rs"]
 mod app_cmds;
+#[path = "lastdb/app_databases.rs"]
+mod app_databases;
 #[path = "lastdb/app_registry_index/mod.rs"]
 mod app_registry_index;
 #[path = "lastdb/app_run.rs"]

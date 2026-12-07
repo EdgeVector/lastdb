@@ -128,6 +128,14 @@ pub struct DatabasesListReply {
     pub ok: bool,
     pub user_hash: String,
     pub databases: Vec<DatabasesListItem>,
+    /// This node's public share contact (populated on `POST /v1/x/databases` `action = "list"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub contact: Option<String>,
+    /// 64 lowercase hex public Ed25519 node identity key matching `contact`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub recipient_public_key: Option<String>,
 }
 
 /// create and accept. database is the owner row.
