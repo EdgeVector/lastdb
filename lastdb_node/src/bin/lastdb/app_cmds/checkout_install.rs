@@ -114,6 +114,9 @@ fn build_resolution(
         raw_base: None,
         trust: "local-checkout".to_owned(),
         tarball: None,
+        // A checkout has no registry list, so it carries no signed trust links.
+        key_rotations: Vec::new(),
+        revocations: Vec::new(),
     };
     Ok((resolution, tree_sha256))
 }
